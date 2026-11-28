@@ -47,6 +47,10 @@ on:
         description: "Full 40-character commit SHA selected for this run"
         required: true
         type: string
+      source_commit:
+        description: "Optional full release SHA from this repository; canonical verify/deploy only"
+        required: false
+        type: string
       confirmation:
         description: "Exact confirmation word for the selected mode"
         required: true
@@ -135,6 +139,7 @@ jobs:
           MODE: ${{ inputs.mode }}
           CONFIRMATION: ${{ inputs.confirmation }}
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
           APK_PROFILE: ${{ inputs.apk_profile }}
           DATA_OPERATION: ${{ inputs.data_operation }}
           ROLLBACK_ID: ${{ inputs.rollback_id }}
@@ -143,6 +148,11 @@ jobs:
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          if [[ -n "$SOURCE_COMMIT" ]]; then
+            test "$GITHUB_REF_NAME" = "codex/github-production-deploy-20260916"
+            [[ "$MODE" == "verify" || "$MODE" == "deploy" ]]
+            [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          fi
           if [[ "$MODE" == "update_receiver" || "$MODE" == "diagnose" || "$MODE" == *fcm || "$MODE" == *sse_qa* || "$MODE" == *sse_production ]]; then
             test "$GITHUB_REF_NAME" = "codex/github-production-deploy-20260916"
           fi
@@ -430,9 +440,19 @@ jobs:
               )
           PY
 
+      - name: Checkout pinned release source without running its code
+        if: ${{ inputs.source_commit != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ inputs.source_commit }}
+          path: release-source
+          persist-credentials: false
+
       - name: Build deterministic release package
         env:
           MODE: ${{ inputs.mode }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
           APK_PROFILE: ${{ inputs.apk_profile }}
           DATA_OPERATION: ${{ inputs.data_operation }}
           ROLLBACK_ID: ${{ inputs.rollback_id }}
@@ -452,11 +472,19 @@ jobs:
           python .github/deploy/test_sse_qa_seed_fix_db.py
           python .github/deploy/test_sse_qa_seed_fix_control.py
           python .github/deploy/test_sse_qa_seed_fix_protocol.py
+          python .github/deploy/test_release_source.py
+          release_root=.
+          release_commit="${{ github.sha }}"
+          if [[ -n "$SOURCE_COMMIT" ]]; then
+            test "$(git -C release-source rev-parse HEAD)" = "$SOURCE_COMMIT"
+            release_root=release-source
+            release_commit="$SOURCE_COMMIT"
+          fi
           args=(
-            --root .
-            --files .github/deploy/production-files.txt
+            --root "$release_root"
+            --files "$release_root/.github/deploy/production-files.txt"
             --output "$RUNNER_TEMP/accounting-release.tar.gz"
-            --commit "${{ github.sha }}"
+            --commit "$release_commit"
             --mode "$MODE"
           )
           if [[ "$MODE" == *apk ]]; then
