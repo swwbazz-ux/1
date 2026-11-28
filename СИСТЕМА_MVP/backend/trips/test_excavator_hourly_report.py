@@ -6,6 +6,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import OfflineFieldEvent, OfflineFieldEventStatus
+from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentType, RockType
 from shifts.models import EmployeeShift
 from users.models import Employee, EmployeeAccess, Role
@@ -118,7 +119,7 @@ class ExcavatorHourlyReportTests(TestCase):
         self.trip(self.belaz, captured_at - timedelta(minutes=3), status=TripStatus.CANCELLED)
         self.trip(self.belaz, captured_at - timedelta(minutes=4), excavator=self.other_excavator)
 
-        with self.assertNumQueries(1):
+        with self.assertNumQueries(2):
             report = build_excavator_hourly_report(self.excavator, captured_at=captured_at)
 
         self.assertEqual(report['schema_version'], 2)
@@ -140,6 +141,66 @@ class ExcavatorHourlyReportTests(TestCase):
         self.assertEqual(previous['totals'], {'belaz': 1, 'nhl': 0, 'trip_count': 1})
         self.assertEqual(report['data_quality']['unknown_dump_point_trip_count'], 1)
         self.assertFalse(report['data_quality']['complete'])
+
+    def test_downtimes_are_split_at_hour_boundary_and_grouped_by_reason(self):
+        captured_at = timezone.make_aware(datetime(2026, 9, 14, 11, 24))
+        waiting, _ = DowntimeReason.objects.update_or_create(
+            name='Ожидание самосвалов',
+            defaults={'show_for_excavator_operator': True, 'sort_order': 10},
+        )
+        technical, _ = DowntimeReason.objects.update_or_create(
+            name='Технический простой',
+            defaults={'show_for_excavator_operator': True, 'sort_order': 20},
+        )
+        shift_change, _ = DowntimeReason.objects.update_or_create(
+            name='Пересменка',
+            defaults={'show_for_excavator_operator': True, 'sort_order': 30},
+        )
+        DowntimeEvent.objects.create(
+            equipment=self.excavator,
+            reason=waiting,
+            started_at=timezone.make_aware(datetime(2026, 9, 14, 10, 50)),
+            ended_at=timezone.make_aware(datetime(2026, 9, 14, 11, 18)),
+        )
+        DowntimeEvent.objects.create(
+            equipment=self.excavator,
+            reason=technical,
+            started_at=timezone.make_aware(datetime(2026, 9, 14, 9, 55)),
+            ended_at=timezone.make_aware(datetime(2026, 9, 14, 10, 8)),
+        )
+        DowntimeEvent.objects.create(
+            equipment=self.excavator,
+            reason=shift_change,
+            started_at=timezone.make_aware(datetime(2026, 9, 14, 11, 18)),
+        )
+        DowntimeEvent.objects.create(
+            equipment=self.other_excavator,
+            reason=waiting,
+            started_at=timezone.make_aware(datetime(2026, 9, 14, 11, 0)),
+        )
+
+        report = build_excavator_hourly_report(self.excavator, captured_at=captured_at)
+
+        current, previous = report['hours']
+        self.assertEqual(current['downtimes']['total_seconds'], 24 * 60)
+        self.assertEqual(current['downtimes']['total_label'], '24 мин')
+        self.assertEqual(
+            [(row['reason'], row['duration_seconds']) for row in current['downtimes']['rows']],
+            [('Ожидание самосвалов', 18 * 60), ('Пересменка', 6 * 60)],
+        )
+        self.assertEqual(previous['downtimes']['total_seconds'], 18 * 60)
+        self.assertEqual(
+            [(row['reason'], row['duration_seconds']) for row in previous['downtimes']['rows']],
+            [('Ожидание самосвалов', 10 * 60), ('Технический простой', 8 * 60)],
+        )
+
+    def test_empty_hours_include_explicit_empty_downtime_summary(self):
+        captured_at = timezone.make_aware(datetime(2026, 9, 14, 11, 24))
+
+        report = build_excavator_hourly_report(self.excavator, captured_at=captured_at)
+
+        self.assertTrue(all(hour['downtimes']['is_empty'] for hour in report['hours']))
+        self.assertEqual([hour['downtimes']['total_label'] for hour in report['hours']], ['0 мин', '0 мин'])
 
     def test_empty_report_keeps_grand_total_and_omits_empty_groups(self):
         captured_at = timezone.make_aware(datetime(2026, 9, 14, 11, 24))
@@ -206,7 +267,7 @@ class ExcavatorHourlyReportTests(TestCase):
         )
         self.trip(self.nhl, second_at + timedelta(minutes=4), dump_point=self.point_b)
 
-        with self.assertNumQueries(1):
+        with self.assertNumQueries(2):
             report = build_excavator_hourly_report(self.excavator, captured_at=second_at + timedelta(minutes=15))
         latest, previous = report['hours']
         self.assertEqual(latest['totals'], {'belaz': 0, 'nhl': 1, 'trip_count': 1})

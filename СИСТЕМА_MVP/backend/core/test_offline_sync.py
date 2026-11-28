@@ -2063,6 +2063,39 @@ class OfflineEventSyncTests(TestCase):
         self.assertEqual(Trip.objects.count(), 1)
         self.assertEqual(TripClientAction.objects.filter(action_type='truck_loaded').count(), 1)
 
+    def test_standard_load_ignores_completed_legacy_trip_without_completion_time(self):
+        initial = self.load_event('legacy-completed-load', 1)
+        initial['payload']['load_intent'] = 'standard'
+        accepted = self.sync([initial]).json()['results'][0]
+        old_id = accepted['server_ids']['trip_id']
+        Trip.objects.filter(pk=old_id).update(
+            status=TripStatus.COMPLETED, completed_at=None,
+            operationally_closed_at=None,
+        )
+
+        next_load = self.load_event('after-legacy-completed-load', 2)
+        next_load['payload'].update(load_intent='standard', expected_open_trip_id='')
+        result = self.sync([next_load]).json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        self.assertNotEqual(result['server_ids']['trip_id'], old_id)
+        old = Trip.objects.get(pk=old_id)
+        self.assertEqual(old.status, TripStatus.COMPLETED)
+        self.assertIsNone(old.completed_at)
+        self.assertIsNone(old.superseded_by_id)
+
+    def test_standard_load_preserves_conflict_before_known_historical_completion(self):
+        initial = self.load_event('historical-open-load', 1)
+        initial['payload']['load_intent'] = 'standard'
+        accepted = self.sync([initial]).json()['results'][0]
+        Trip.objects.filter(pk=accepted['server_ids']['trip_id']).update(
+            status=TripStatus.COMPLETED, completed_at=timezone.now() + timedelta(minutes=1),
+        )
+        unseen = self.load_event('before-known-completion', 2)
+        unseen['payload']['load_intent'] = 'standard'
+        result = self.sync([unseen]).json()['results'][0]
+        self.assertEqual(result['code'], 'new_load_confirmation_required')
+        self.assertEqual(Trip.objects.count(), 1)
+
     def test_confirmed_offline_cycle_links_to_pending_load_and_keeps_device_time(self):
         opened_at = timezone.now() - timedelta(minutes=12)
         type(self.shift).objects.filter(pk=self.shift.pk).update(opened_at=opened_at)

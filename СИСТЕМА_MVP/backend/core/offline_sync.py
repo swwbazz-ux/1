@@ -1381,6 +1381,10 @@ def _guard_excavator_load_intent(access, normalized, *, truck, shift, open_trip,
             Trip.objects.select_for_update(of=('self',))
             .filter(truck=truck, loaded_at__lte=occurred_at)
             .exclude(status=TripStatus.CANCELLED)
+            # Legacy completed rows can lack a completion timestamp. They are
+            # terminal, not an unseen open load requiring operator confirmation.
+            # Keep dated completions eligible when replay predates completion.
+            .exclude(status=TripStatus.COMPLETED, completed_at__isnull=True)
             .filter(Q(completed_at__isnull=True) | Q(completed_at__gt=occurred_at))
             .filter(Q(operationally_closed_at__isnull=True) | Q(operationally_closed_at__gt=occurred_at))
             .order_by('-loaded_at', '-pk').first()
