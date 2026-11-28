@@ -56,8 +56,11 @@ GitHub Actions подключается к production отдельным клю�
 
 Release checkout служит только источником файлов и manifest. Его workflow и
 скрипты не исполняются. Builder и тесты протокола берутся из защищённого control
-commit; проверяется точное совпадение source HEAD. В серверный manifest и
-`DEPLOYED_COMMIT` записывается source SHA. Ключ, environment, restricted receiver,
+commit; проверяется точное совпадение source HEAD. В manifest резервной копии
+и строку `RELEASE_OK` записывается source SHA. Legacy-файл `DEPLOYED_COMMIT`
+приёмник не обновляет: после выпуска сверяйте manifest и SHA-256 файлов,
+не считайте старый маркер доказательством фактической версии.
+Ключ, environment, restricted receiver,
 резервирование и проверки готовности сохраняются. Ограничения веток не расширять.
 Для остальных режимов `source_commit` должен быть пустым.
 
