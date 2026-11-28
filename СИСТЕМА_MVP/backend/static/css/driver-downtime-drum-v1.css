@@ -1,0 +1,686 @@
+/* Барабан простоев под циферблатом (вкладка «Работа») — вертикальный цилиндр.
+   Карточки причин стоят по окружности вокруг вертикальной оси (угол и радиус
+   считает скрипт: --card-angle, --drum-radius, --drum-step) и вращаются вместе.
+   Передняя грань подсвечена жёлтым (--driver-yellow), боковые серые и уходят
+   по дуге. Активный простой обозначает мигание контура .driver-drum-link —
+   он единственный, второго кольца вокруг циферблата нет. */
+body.driver-mobile-screen .driver-work-screen {
+    position: relative;
+}
+
+/* Вся сборка (барабан точек, круг с угловыми кнопками; барабан простоев —
+   в своём правиле ниже) смещается по вертикали к середине экрана «Работа»:
+   величину считает driver-downtime-drum-v1.js (syncSlotArrows), обычно 0. */
+body.driver-mobile-screen .driver-work-screen .driver-point-drum,
+body.driver-mobile-screen .driver-work-screen .driver-work-dial-zone {
+    translate: 0 var(--driver-work-assembly-shift, 0px);
+}
+
+body.driver-mobile-screen .driver-downtime-drum {
+    /* Барабан занимает остаток высоты (строка 1fr) и меряет себя контейнерными единицами:
+       ширина колонки = ширина круга, поэтому карточка не шире 44% круга — так линии контура
+       проходят в коридоре между нижними угловыми кнопками (у них занято по 27% с краёв),
+       а высота карточки — от оставшегося места, но не больше 33% круга. */
+    --drum-card-w: clamp(84px, min(40cqw, 100cqh * 1.15), 180px);
+    --drum-card-h: clamp(52px, min(33cqw, 100cqh - 22px), 150px);
+    --drum-radius: 320px;
+    --drum-step: 25.714deg;
+    grid-area: drum;
+    position: relative;
+    /* Сдвиг вниз, чтобы нижняя стрелка «свайп к кругу» встала на том же
+       расстоянии от грани, что и верхняя, плюс общий сдвиг сборки к середине
+       экрана; обе величины считает driver-downtime-drum-v1.js (syncSlotArrows). */
+    translate: 0 calc(var(--drum-bottom-shift, 0px) + var(--driver-work-assembly-shift, 0px));
+    width: var(--driver-work-column);
+    justify-self: center;
+    align-self: stretch;
+    min-height: 0;
+    height: 100%;
+    container-type: size;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    align-content: center;
+    overflow: visible;
+    /* Барабан всегда над кругом: поднятая грань идёт поверх него без переключения слоёв. */
+    z-index: 11;
+}
+
+/* Сцена: перспектива общая для всех граней, боковые грани режутся по ширине колонки. */
+body.driver-mobile-screen .driver-downtime-drum-stage {
+    position: relative;
+    height: min(100%, calc(var(--drum-card-h) + 30px));
+    align-self: center;
+    /* Сцена обрезает грани по своей рамке: без этого боковые грани 3D-сцены вылезают вверх
+       и наползают на нижние угловые кнопки круга. На время подъёма грани обрезка снимается. */
+    overflow: hidden;
+    border-radius: 14px;
+    perspective: 900px;
+    /* Точка схода строго в центре сцены: при 28% дальние грани уезжали вверх и срезались
+       верхним краем сцены — на телефоне это читалось как горизонтальный разрез барабана. */
+    perspective-origin: 50% 50%;
+    touch-action: none;
+    /* Края корпуса уходят в тень — так цилиндр читается круглым. Маска продлена вверх
+       на две высоты сцены: при свайпе грань поднимается над сценой и не должна обрезаться. */
+    /* Позиция 50% при высоте маски 400%: картинка маски лежит от -1.5 до +2.5 высоты сцены. */
+    -webkit-mask: linear-gradient(90deg, transparent 0, #000 7%, #000 93%, transparent 100%) 0 50% / 100% 400% no-repeat;
+    mask: linear-gradient(90deg, transparent 0, #000 7%, #000 93%, transparent 100%) 0 50% / 100% 400% no-repeat;
+}
+
+
+
+body.driver-mobile-screen .driver-downtime-drum-track {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+    transform-style: preserve-3d;
+    transform: translateZ(calc(-1 * var(--drum-radius)));
+    will-change: transform;
+}
+
+body.driver-mobile-screen .driver-downtime-drum-track.is-snapping {
+    transition: transform .34s cubic-bezier(.2, .8, .3, 1);
+}
+
+body.driver-mobile-screen .driver-drum-card {
+    --drum-lift: 0px;
+    --drum-fade: 1;
+    --card-shade: 1;
+    --card-angle: 0deg;
+    /* Цвет по умолчанию для граней без статуса причины (барабан точек разгрузки
+       переопределяет его синим ниже, барабан простоев — по status-* классу). */
+    --drum-reason-accent: rgba(150, 166, 172, .9);
+    --drum-accent: color-mix(in srgb, var(--drum-reason-accent) 45%, transparent);
+    --drum-face-top: #1b2d34;
+    --drum-face-bottom: #0c181e;
+    /* Таймер простоя: кегль (он же высота строки) и отступ от нижней кромки
+       карточки. Отступ минимальный — таймер прижат к самому низу (владелец,
+       28.09.2026). */
+    --drum-timer-fs: clamp(14px, calc(var(--drum-card-h) * 0.19), 23px);
+    --drum-timer-gap: 3px;
+    /* Сколько таймер заходит внутрь тела карточки (у карточки поле 8px снизу):
+       эту высоту подпись резервирует снизу, и текстовая группа не доходит до
+       таймера. Резерв есть всегда, даже без активного простоя, — при старте и
+       остановке простоя текст не прыгает. */
+    --drum-timer-reserve: max(0px, calc(var(--drum-timer-gap) + var(--drum-timer-fs) - 8px));
+    position: absolute;
+    left: calc(var(--drum-card-w) / -2);
+    top: calc(var(--drum-card-h) / -2);
+    width: var(--drum-card-w);
+    height: var(--drum-card-h);
+    margin: 0;
+    padding: 8px 10px;
+    display: grid;
+    /* Единственный (неявный) ряд — сама .driver-drum-card-body — растянут на всю
+       высоту карточки, а не по размеру содержимого: иначе у подписи нет реального
+       бюджета высоты для двоичного сужения, и она садится куда мельче, чем
+       карточка на самом деле позволяет (владелец, 28.09.2026: «текст мелкий»). */
+    grid-template-rows: 1fr;
+    justify-items: center;
+    border: 0;
+    border-radius: 22px;
+    background: transparent;
+    color: color-mix(in srgb, var(--drum-reason-accent) 62%, #8fa0a6);
+    font-weight: 900;
+    line-height: 1.12;
+    text-transform: uppercase;
+    text-align: center;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+    transform-style: preserve-3d;
+    backface-visibility: hidden;
+    --lift-y: 0px;
+    --lift-z: 0px;
+    --lift-tilt: 0deg;
+    /* Подъём: грань отрывается от стенки к зрителю (смещение считает скрипт в осях
+       наклонённого барабана) и разворачивается лицом (--lift-tilt снимает наклон барабана). */
+    transform: rotateY(var(--card-angle)) translateZ(var(--drum-radius)) translate3d(0, var(--lift-y), var(--lift-z)) rotateX(var(--lift-tilt));
+    /* Затухание боковых граней — opacity: композитор применяет его без перерисовки слоя. */
+    opacity: calc(var(--drum-fade) * var(--drum-unavailable, 1));
+    /* Никакой прозрачности и фильтров на самой карточке: они сплющивают её 3D-полоски
+       в плоскость, и грань перестаёт лежать на цилиндре. Гасим полоски и текст по отдельности. */
+    transition: color .18s ease;
+}
+
+body.driver-mobile-screen .driver-drum-card.is-back {
+    visibility: hidden;
+}
+
+body.driver-mobile-screen .driver-drum-card.is-unavailable {
+    --drum-unavailable: .55;
+}
+
+/* Доступность по рейсу на телефоне (driver-downtime-drum-v1.js, syncAvailability)
+   главнее серверной разметки: местная погрузка/разгрузка ещё не дошла до сервера. */
+body.driver-mobile-screen .driver-drum-card.is-local-available {
+    --drum-unavailable: 1;
+}
+
+body.driver-mobile-screen .driver-drum-card.is-local-unavailable {
+    --drum-unavailable: .55;
+}
+
+body.driver-mobile-screen .driver-drum-card.is-settling {
+    transition: transform .24s cubic-bezier(.2, .8, .3, 1), color .18s ease;
+}
+
+body.driver-mobile-screen .driver-drum-card.is-lifting {
+    z-index: 3;
+}
+
+body.driver-mobile-screen .driver-drum-card.is-center {
+    --drum-accent: var(--drum-reason-accent);
+    --drum-face-top: #223439;
+    color: var(--drum-reason-accent);
+}
+
+/* Цвет грани — по статусу причины простоя, тот же признак и та же палитра,
+   что и во вкладке «Простои» (.driver-downtime-list button.status-*,
+   driver-shift-v1.css): активная/центральная грань — этим цветом целиком,
+   боковые (см. --drum-accent/color на .driver-drum-card выше) — приглушённый
+   тон того же цвета, чтобы было видно, какая причина какого цвета, даже пока
+   она не по центру. Статусные цвета не менять — берём готовые токены. */
+body.driver-mobile-screen .driver-drum-card.status-yellow { --drum-reason-accent: var(--driver-yellow); }
+body.driver-mobile-screen .driver-drum-card.status-orange { --drum-reason-accent: #fb923c; }
+body.driver-mobile-screen .driver-drum-card.status-red { --drum-reason-accent: #ff5a47; }
+
+/* Грань — один слой. Выпуклость цилиндра даёт градиент: блик по центру, тень к боковым
+   кромкам; верх и низ срезаны общей «этикеточной» дугой. Ни filter, ни вложенных 3D-слоёв:
+   при вращении браузер только перемещает готовую картинку. */
+body.driver-mobile-screen .driver-drum-card-face {
+    position: absolute;
+    inset: 0;
+    display: block;
+    border-radius: 6px;
+    background:
+        linear-gradient(90deg,
+            rgba(0, 0, 0, .5) 0%,
+            rgba(0, 0, 0, .22) 12%,
+            rgba(0, 0, 0, 0) 32%,
+            rgba(255, 255, 255, .05) 50%,
+            rgba(0, 0, 0, 0) 68%,
+            rgba(0, 0, 0, .22) 88%,
+            rgba(0, 0, 0, .5) 100%),
+        linear-gradient(180deg, var(--drum-face-top), var(--drum-face-bottom) 72%);
+    box-shadow:
+        inset 0 2px 0 var(--drum-accent),
+        inset 0 -2px 0 var(--drum-accent),
+        inset 2px 0 0 var(--drum-accent),
+        inset -2px 0 0 var(--drum-accent),
+        inset 0 6px 12px rgba(255, 255, 255, .05),
+        inset 0 -10px 16px rgba(0, 0, 0, .4);
+    pointer-events: none;
+}
+
+body.driver-mobile-screen .driver-drum-card-body {
+    position: relative;
+    opacity: calc(.35 + .65 * var(--drum-fade));
+    /* Строки грида задаёт конкретный барабан ниже (у простоев — два ряда с
+       полосой таймера, у точек разгрузки таймера нет вовсе — один ряд на всю
+       высоту): один и тот же ряд-с-таймером на ОБЕИХ карточках сдвигал текст
+       точки разгрузки вверх от истинного центра карточки — полоса резервировалась
+       вхолостую, никогда не показывая таймер (владелец, 28.09.2026: «не по
+       центру — в обоих барабанах»). */
+    display: grid;
+    justify-items: center;
+    row-gap: 2px;
+    height: 100%;
+    transform: translateZ(3px);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, .7);
+    /* Сетка без явной ширины сжимает ряд под собственное содержимое: и грид-ряд, и
+       подпись в нём брали ширину не от карточки, а от своего же текста — перенос
+       слов ломался посередине слова («ПОДСЫПК» / «А»), хотя места в карточке
+       хватало. Процентная ширина (100%) здесь не решает: внутри 3D-трансформа и
+       контейнерного запроса она молча резолвится не от карточки, а к ~40% от неё —
+       нужна ширина в абсолютных единицах, отсюда вычет отступов через calc, а не %
+       (пойман и проверен на телефоне 26.09.2026). */
+    width: calc(var(--drum-card-w) - 20px);
+}
+
+/* Барабан простоев: таймер вынесен из потока и прижат к нижней кромке
+   карточки; подпись резервирует его высоту снизу (--drum-timer-reserve), и
+   текстовая группа «ОЖИДАНИЕ + название» центрируется в области над ним. Если
+   места мало, название уменьшается той же CSS-формулой кегля, а не наезжает на
+   таймер; резерв есть всегда — при старте и остановке простоя текст не прыгает. */
+body.driver-mobile-screen .driver-downtime-drum .driver-drum-card-body,
+body.driver-mobile-screen .driver-drum-ghost .driver-drum-card-body {
+    grid-template-rows: minmax(0, 1fr);
+}
+
+/* Летящая копия грани живёт вне барабана — своя копия простоя (с причиной)
+   раскладывается так же, копия точки разгрузки (без таймера) — нет. */
+body.driver-mobile-screen .driver-downtime-drum .driver-drum-card-label,
+body.driver-mobile-screen .driver-drum-ghost[data-driver-drum-reason-id] .driver-drum-card-label {
+    box-sizing: border-box;
+    /* Резерв только СНИЗУ: группа центрируется в области НАД таймером (владелец
+       посмотрел центрирование по всей карточке и вернул прежнее положение,
+       28.09.2026), таймер остаётся прижатым к нижней кромке. 2px — просвет
+       между названием и таймером. */
+    padding-block: 0 calc(var(--drum-timer-reserve) + 2px);
+}
+
+/* Кегль подписи подгоняет driver-drum-label-fit-v1.js: максимально крупно,
+   насколько позволяет карточка, перенос только по словам, никогда не рвём
+   слово посередине. Раньше кегль решался по числу символов во всей подписи
+   (короткая/средняя/длинная классом из шаблона) — «ОФР» вставало крупно, а
+   «Ожидание погрузки» держали мелким, хотя карточка та же ширина; при этом
+   overflow-wrap: anywhere (унаследован от .driver-drum-card) резал длинное
+   слово посередине, если класс всё равно не помещался («ОЖИДАН/ИЕ»,
+   владелец, 27.09.2026). Теперь «Ожидание X» — второстепенное слово сверху
+   мелким фиксированным кеглем (.driver-drum-card-label-minor), главное слово —
+   отдельной строкой (.driver-drum-card-label-main), которая занимает ВЕСЬ
+   остаток высоты карточки (грид-ряд body выше), а не долю по формуле —
+   первая попытка (доля высоты) всё равно держала имя мельче, чем реально
+   позволяет карточка (владелец, 28.09.2026). Одиночные подписи («ОФР»,
+   «Обед») — сразу главная строка без второй. */
+body.driver-mobile-screen .driver-drum-card-label {
+    /* Своя ширина по той же причине и тем же способом, что у .driver-drum-card-body выше. */
+    width: calc(var(--drum-card-w) - 20px);
+    /* Высота — 100% своего ряда грида (вся область над полосой таймера): группа
+       «ОЖИДАНИЕ + название» центрируется в этой стабильной области. */
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    /* Подпись — контейнер размеров: кегль главного слова ниже — чистый CSS от
+       её ширины/высоты (cqw/cqh), браузер пересчитывает его сам при любой
+       раскладке — скрытая вкладка, вращение, подмена фрагмента, поворот экрана
+       — без JS. Размер самой подписи от содержимого не зависит (width/height
+       заданы явно), поэтому size-containment ничего не ломает. */
+    container-type: size;
+    overflow: hidden;
+    /* Статичные параметры названия ставит driver-drum-label-fit-v1.js один раз на
+       текст: --lw — ширина самой длинной строки в em, --ln — число строк. Пока их
+       нет (первый кадр до скрипта), запасные значения дают заведомо мелкий, но
+       целый текст, а не огромный обрезанный. */
+    --lw: 7;
+    --ln: 2;
+    --has-minor: 0;
+}
+
+/* Мелкая строка «ОЖИДАНИЕ» — один размер во всех карточках, в долях высоты
+   области подписи; главное слово ниже вычитает ровно эту высоту. */
+body.driver-mobile-screen .driver-drum-card-label-minor {
+    display: block;
+    flex: none;
+    font-size: clamp(9px, 16cqh, 14px);
+    font-weight: 700;
+    letter-spacing: .04em;
+    opacity: .72;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+/* Главное слово: наибольший кегль, при котором САМАЯ ДЛИННАЯ строка ложится по
+   ширине (100cqw / --lw) и все строки — по высоте за вычетом мелкой строки
+   (… / (--ln × интервал)); потолок 46px. Запас 4% по ширине и 2px по высоте —
+   на расхождение метрик шрифта, округление строк и сглаживание. Текст физически не шире своей рамки: переносит
+   его не браузер, а разметка по строкам (каждая строка — блок без переноса),
+   слово не разрывается никогда. */
+body.driver-mobile-screen .driver-drum-card-label-main {
+    display: block;
+    flex: none;
+    width: 100%;
+    font-size: min(
+        calc(100cqw / (var(--lw) * 1.04)),
+        calc((100cqh - 2px - var(--has-minor) * (clamp(9px, 16cqh, 14px) + 2px)) / (var(--ln) * 1.02)),
+        46px
+    );
+    font-weight: 900;
+    /* line-height близко к 1: у прописных без выносных элементов обычный
+       интерлиньяж даёт невидимый отступ снизу больше, чем сверху, — строка
+       читалась смещённой вверх от центра (владелец, 28.09.2026). */
+    line-height: 1.02;
+    letter-spacing: normal;
+}
+
+body.driver-mobile-screen .driver-drum-card-label-line {
+    display: block;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: keep-all;
+    hyphens: none;
+}
+
+body.driver-mobile-screen .driver-drum-card-total {
+    /* Таймер — вне потока, прижат к нижней кромке карточки (тело карточки
+       отстоит от неё на 8px поля, отсюда -8px + зазор). Один кегль на всех
+       карточках, от высоты карточки, а не от длины названия; заметно мельче
+       названия, но крупнее прежнего (владелец, 28.09.2026: «немного увеличить»). */
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--drum-timer-gap) - 8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--drum-timer-fs);
+    line-height: 1;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .03em;
+    color: #d9e4e7;
+}
+
+/* Таймер светится цветом самой причины — тот же признак, что у рамки и названия
+   карточки (--drum-reason-accent), не отдельный хардкод (владелец, 28.09.2026:
+   «таймер должен светиться тем же цветом, что и сам простой»). */
+body.driver-mobile-screen .driver-drum-card.is-center .driver-drum-card-total {
+    color: var(--drum-reason-accent);
+}
+
+/* Без простоя таймер скрыт ([hidden] из шаблона). Место под него в раскладке
+   не нужно — таймер вне потока, а резерв высоты держит сама подпись
+   (--drum-timer-reserve), так что текст при старте/остановке не прыгает. */
+body.driver-mobile-screen .driver-drum-card-total[hidden] {
+    display: none;
+}
+
+/* Копия передней грани для жеста: сцена барабана всегда обрезана по своей рамке (иначе боковые
+   грани наползают на угловые кнопки), а переключать обрезку в момент жеста нельзя — на телефоне
+   это стоит ~1,4 с. Поэтому вверх/вниз летит копия грани, лежащая поверх экрана. */
+body.driver-mobile-screen .driver-drum-ghost {
+    position: absolute;
+    z-index: 12;
+    margin: 0;
+    transform: translateY(0);
+    transform-style: flat;
+    pointer-events: none;
+    will-change: transform;
+    /* Копия — самостоятельный слой: её перерисовка не трогает остальной экран. */
+    contain: layout paint;
+}
+
+body.driver-mobile-screen .driver-drum-ghost .driver-drum-card-face {
+    --drum-accent: var(--driver-yellow);
+    --drum-face-top: #2a3b40;
+}
+
+body.driver-mobile-screen .driver-drum-ghost.is-drop .driver-drum-card-face {
+    --drum-accent: rgba(150, 166, 172, .9);
+    --drum-face-top: #16242a;
+}
+
+body.driver-mobile-screen .driver-drum-ghost.is-armed .driver-drum-card-face {
+    --drum-accent: #fff1a8;
+    --drum-face-top: #33443f;
+}
+
+body.driver-mobile-screen .driver-drum-ghost.is-settling {
+    transition: transform .22s cubic-bezier(.2, .8, .3, 1), opacity .2s ease;
+    opacity: 0;
+}
+
+/* Оригинал на время жеста прячем через visibility. ИМЕННО visibility: opacity у элемента
+   внутри preserve-3d заставляет браузер пересобрать всю объёмную сцену — замер на живом
+   телефоне 645 мс против 17 мс у visibility. */
+body.driver-mobile-screen .driver-drum-card.is-lifting,
+body.driver-mobile-screen .driver-drum-card.is-dropping {
+    visibility: hidden;
+}
+
+/* Стрелка на верхней кромке передней грани: треугольник вверх (начать) или вниз (завершить). */
+/* Стрелка — СНАРУЖИ карточки, в зазоре между карточкой и кругом, остриём к
+   кругу (у барабана простоев круг сверху — над верхней кромкой). Внутри она
+   отнимала место у текста и на двухстрочных названиях («ЧИСТКА КУЗОВА»)
+   налезала на первую строку (владелец, 28.09.2026). Сцена барабана выше
+   карточки на 30px (по 15px сверху и снизу, .driver-downtime-drum-stage), так
+   что стрелка остаётся внутри обрезки сцены, а по ширине — в «горлышке» между
+   линиями контура (они идут на полширины карточки + 5px от центра). */
+body.driver-mobile-screen .driver-drum-card-arrow {
+    position: absolute;
+    top: -10px;
+    left: 50%;
+    width: 0;
+    height: 0;
+    transform: translateX(-50%) translateZ(3px);
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    border-bottom: 8px solid currentColor;
+    opacity: 0;
+    pointer-events: none;
+}
+
+body.driver-mobile-screen .driver-drum-card.is-center .driver-drum-card-arrow {
+    opacity: .9;
+}
+
+body.driver-mobile-screen .driver-downtime-drum.is-active .driver-drum-card.is-center .driver-drum-card-arrow {
+    border-bottom: 0;
+    border-top: 8px solid currentColor;
+}
+
+/* На гранях внутри барабанов стрелки больше нет — её место занял неподвижный
+   слот ниже (.driver-drum-slot-arrow). Своя стрелка остаётся только у летящей
+   копии грани во время жеста (копия живёт вне барабана). */
+body.driver-mobile-screen .driver-downtime-drum .driver-drum-card-arrow,
+body.driver-mobile-screen .driver-point-drum .driver-drum-card-arrow {
+    display: none;
+}
+
+/* Стрелка «свайп к кругу» — неподвижный слот у центральной грани, в зазоре
+   между гранью и кругом. Раньше стрелка сидела на самой грани внутри сцены
+   барабана, а сцена обрезает всё, что дальше ~11px от грани, — крупнее 8px
+   стрелку было не сделать (владелец, 28.09.2026: «в 2 раза больше и
+   заметнее»). Слот — ребёнок самого барабана (overflow: visible), вне обрезки
+   сцены. Центральная грань всегда стоит по центру барабана по вертикали, так
+   что её кромка — 50% ± половина высоты грани. Высоту стрелки и отступ от
+   кромки ставит driver-downtime-drum-v1.js (syncLinkVars) от фактического
+   зазора до круга: не больше 16px (вдвое против прежних 8px), с просветом
+   2px и до грани, и до круга; вне жеста, не на каждом кадре. Треугольник —
+   clip-path по прямоугольнику цвета currentColor, остриё к кругу. */
+body.driver-mobile-screen .driver-drum-slot-arrow {
+    --slot-h: var(--drum-arrow-h-bottom, 8px);
+    --slot-lift: var(--drum-arrow-lift-bottom, 3px);
+    position: absolute;
+    left: 50%;
+    bottom: calc(50% + var(--drum-card-h) / 2 + var(--slot-lift));
+    width: calc(var(--slot-h) * 1.5);
+    height: var(--slot-h);
+    transform: translateX(-50%);
+    background: currentColor;
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
+    color: rgba(150, 166, 172, .9);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 3;
+}
+
+/* Видна, пока есть центральная грань (без смены её нет); во время жеста
+   прячется — стрелку несёт летящая копия грани. */
+body.driver-mobile-screen .driver-downtime-drum:has(.driver-drum-card.is-center) .driver-drum-slot-arrow {
+    opacity: .9;
+}
+
+body.driver-mobile-screen .driver-downtime-drum:has(.driver-drum-card.is-lifting, .driver-drum-card.is-dropping) .driver-drum-slot-arrow {
+    visibility: hidden;
+}
+
+/* Идёт простой — стрелка вниз («потяни вниз, чтобы завершить»). */
+body.driver-mobile-screen .driver-downtime-drum.is-active .driver-drum-slot-arrow {
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+/* Цвет — цвет центральной грани: тот же статус причины, что и у её рамки. */
+body.driver-mobile-screen .driver-downtime-drum:has(.driver-drum-card.is-center.status-yellow) .driver-drum-slot-arrow { color: var(--driver-yellow); }
+body.driver-mobile-screen .driver-downtime-drum:has(.driver-drum-card.is-center.status-orange) .driver-drum-slot-arrow { color: #fb923c; }
+body.driver-mobile-screen .driver-downtime-drum:has(.driver-drum-card.is-center.status-red) .driver-drum-slot-arrow { color: #ff5a47; }
+
+/* Звёздочка на причине (вкладка «Простои»): причина в барабане быстрого доступа.
+   Без кружка: жёлтая заполненная — в барабане, серый контур — нет. Зона нажатия 28px,
+   сама звезда 14px. Селектор с .driver-downtime-list перебивает общее правило кнопок списка. */
+body.driver-mobile-screen .driver-downtime-list .driver-reason-star,
+body.driver-mobile-screen .driver-reason-star {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 28px;
+    height: 28px;
+    min-height: 0;
+    aspect-ratio: auto;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: rgba(150, 166, 172, .75);
+    z-index: 2;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: color .15s ease, filter .15s ease;
+}
+
+body.driver-mobile-screen .driver-reason-star svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+}
+
+body.driver-mobile-screen .driver-reason-star.is-on {
+    color: var(--driver-yellow);
+    filter: drop-shadow(0 0 4px rgba(255, 209, 42, .55));
+}
+
+body.driver-mobile-screen .driver-reason-star.is-on svg {
+    fill: currentColor;
+}
+
+/* Место под звёздочку: длинные названия переносятся раньше и не заходят под неё. */
+body.driver-mobile-screen .driver-downtime-list .driver-downtime-hold {
+    padding-left: 22px !important;
+    padding-right: 22px !important;
+}
+
+body.driver-mobile-screen .driver-downtime-drum-count {
+    color: #8fa0a6;
+    font-size: 12px;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+/* Барабан зафиксирован на время простоя: боковые грани притушены. Через filter, а не
+   opacity: смена opacity у грани внутри preserve-3d пересобирает всю сцену (776 мс),
+   filter композитор накладывает на готовый слой (17 мс). */
+body.driver-mobile-screen .driver-downtime-drum.is-locked .driver-drum-card:not(.is-center) {
+    filter: brightness(.45);
+}
+
+/* Опускание активной грани «в барабан»: полоски гаснут, кромка серая; «готово» — совсем тёмная. */
+body.driver-mobile-screen .driver-drum-card.is-dropping .driver-drum-card-face {
+    --drum-accent: rgba(150, 166, 172, .7);
+    --drum-face-top: #16242a;
+    animation: none;
+}
+
+body.driver-mobile-screen .driver-drum-card.is-dropping .driver-drum-card-body {
+    color: #c6d2d6;
+}
+
+/* Активный простой: передняя грань, кольцо циферблата и контур мерцают жёлтым в такт. */
+body.driver-mobile-screen .driver-drum-card.is-lifting .driver-drum-card-body {
+    opacity: 1;
+}
+
+/* Контур «кольцо → линии горлышка → рамка грани» — одна непрерывная кривая (свойство d берёт
+   путь из переменной на <html>). Ни одного расчёта на кадр; при обновлении экрана путь
+   остаётся, потому что переменная живёт на корне документа. */
+body.driver-mobile-screen .driver-drum-link {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 9;
+    overflow: visible;
+    pointer-events: none;
+}
+
+body.driver-mobile-screen .driver-drum-link path {
+    d: var(--link-path, path(""));
+    fill: none;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+body.driver-mobile-screen .driver-drum-link-base {
+    stroke: rgba(150, 166, 172, .55);
+    stroke-width: 2;
+}
+
+/* Жёлтый контур — отдельный слой <svg> с will-change: opacity: он растеризуется один
+   раз, а включение, выключение и само мигание меняют только прозрачность слоя
+   (композитор, 17 мс на телефоне). Менять прозрачность отдельных <path> нельзя:
+   внутренние элементы SVG не композитятся, и каждый шаг стоил 0,5–1,6 с перерисовки. */
+body.driver-mobile-screen .driver-drum-link-active-layer {
+    opacity: 0;
+    will-change: opacity;
+}
+
+/* Цвет мигания контура — по статусу АКТИВНОЙ причины простоя (та же палитра,
+   что и цвет карточки): жёлтый как раньше, но для красной причины (поломка,
+   авария) контур и центр круга должны мигать красным, а не жёлтым — иначе
+   водитель не отличит "жду погрузку" от "сломался" по одному миганию
+   (владелец, 28.09.2026). Переменную ставит driver-downtime-drum-v1.js на
+   <html> (syncActive) — тот же приём, что и у --link-path: цвет известен
+   заранее, кадр мигания меняет только прозрачность готового слоя. */
+body.driver-mobile-screen .driver-drum-link-glow {
+    stroke: color-mix(in srgb, var(--driver-downtime-accent, var(--driver-yellow)) 30%, transparent);
+    stroke-width: 9;
+    opacity: .7;
+}
+
+body.driver-mobile-screen .driver-drum-link-live {
+    stroke: var(--driver-downtime-accent, var(--driver-yellow));
+    stroke-width: 2.5;
+}
+
+/* Два состояния — яркий жёлтый и погасший — чередуются раз в 0,6 с. */
+body.driver-mobile-screen .driver-downtime-drum.is-active ~ .driver-drum-link-active-layer {
+    animation: driver-downtime-blink 1.2s steps(1, end) infinite;
+}
+
+/* Обводку контура в момент жеста НЕ трогаем: перекраска этого пути стоит на телефоне
+   1651 мс — «готово» показывает только летящая копия грани. */
+@keyframes driver-downtime-blink {
+    0% { opacity: 1; }
+    50% { opacity: 0; }
+}
+
+/* Сердцевина круга при простое вспыхивает жёлтым вместе с контуром (тот же такт,
+   класс ставится в том же кадре). Слой тона готов заранее — мигает только его
+   прозрачность, как и у контура. */
+body.driver-mobile-screen .driver-work-dial.is-downtime-active .driver-work-wait-tint {
+    border: 2px solid color-mix(in srgb, var(--driver-downtime-accent, var(--driver-yellow)) 95%, transparent);
+    background: radial-gradient(circle at 50% 50%,
+        color-mix(in srgb, var(--driver-downtime-accent, var(--driver-yellow)) 30%, transparent) 0%,
+        color-mix(in srgb, var(--driver-downtime-accent, var(--driver-yellow)) 44%, transparent) 62%,
+        color-mix(in srgb, var(--driver-downtime-accent, var(--driver-yellow)) 62%, transparent) 100%);
+    box-shadow:
+        inset 0 0 36px color-mix(in srgb, var(--driver-downtime-accent, var(--driver-yellow)) 55%, transparent),
+        0 0 26px color-mix(in srgb, var(--driver-downtime-accent, var(--driver-yellow)) 45%, transparent);
+    animation: driver-downtime-blink 1.2s steps(1, end) infinite;
+}
+
+/* Мигание — сигнал состояния, а не украшение: как и контур, работает и при
+   системной настройке «уменьшить анимацию». Перебиваем её общее правило. */
+@media (prefers-reduced-motion: reduce) {
+    body.driver-mobile-screen .driver-work-dial.is-downtime-active .driver-work-wait-tint {
+        animation: driver-downtime-blink 1.2s steps(1, end) infinite;
+    }
+}
+
+

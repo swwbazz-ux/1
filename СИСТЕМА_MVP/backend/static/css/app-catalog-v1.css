@@ -15,13 +15,15 @@
 }
 
 html {
-    min-width: 320px;
+    /* Yields to a viewport narrower than the floor instead of pushing the page
+       past its own right edge; see the same correction in driver-shift-v1.css. */
+    min-width: min(320px, 100%);
     min-height: 100%;
     background: var(--catalog-bg);
 }
 
 body.app-catalog-page {
-    min-width: 320px;
+    min-width: min(320px, 100%);
     min-height: 100vh;
     margin: 0;
     color: var(--catalog-text);
@@ -145,7 +147,42 @@ input {
     flex: 1 0 auto;
 }
 
+.app-catalog-item {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.app-catalog-download {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px 8px;
+    min-height: 44px;
+    padding: 6px 8px;
+    border: 1px solid var(--catalog-border);
+    border-radius: 12px;
+    background: var(--catalog-panel);
+    color: var(--catalog-text);
+    font-size: 13px;
+    font-weight: 800;
+    text-decoration: none;
+}
+
+.app-catalog-download span {
+    color: var(--catalog-muted);
+}
+
+.app-catalog-download:hover,
+.app-catalog-download:focus-visible {
+    border-color: var(--app-accent);
+    background: var(--catalog-panel-strong);
+}
+
 .app-catalog-card {
+    flex: 1;
     position: relative;
     width: 100%;
     min-width: 0;
@@ -458,7 +495,7 @@ input {
         min-height: 0;
         padding-top: max(10px, env(safe-area-inset-top));
         padding-bottom: max(10px, env(safe-area-inset-bottom));
-        overflow: hidden;
+        overflow: auto;
     }
 
     .app-catalog-header {
@@ -589,7 +626,7 @@ input {
     .app-catalog-grid {
         min-height: 0;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        grid-template-rows: repeat(4, minmax(0, 1fr));
+        grid-auto-rows: minmax(min-content, 1fr);
         gap: 7px;
         flex: 1 1 auto;
     }

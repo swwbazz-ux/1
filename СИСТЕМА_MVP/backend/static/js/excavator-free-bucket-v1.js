@@ -23,6 +23,7 @@
     var opener = null;
     var historyOwned = false;
     var closing = false;
+    var bucketCoveringIncoming = new WeakMap();
 
     function text(value) {
         return String(value == null ? "" : value).trim();
@@ -169,6 +170,34 @@
         }
     }
 
+    function acceptanceReferenceSet(items) {
+        return (items || []).reduce(function (references, item) {
+            [item && item.id, item && item.free_bucket_acceptance_id, item && item.client_acceptance_id]
+                .map(text).filter(Boolean).forEach(function (reference) { references[reference] = true; });
+            return references;
+        }, Object.create(null));
+    }
+
+    function confirmedAcceptanceIsAbsent(record, snapshot) {
+        var event = record && record.event;
+        var result = record && record.result || {};
+        if (!event || event.event_type !== "excavator.free_bucket.accepted") return false;
+        snapshot = snapshot || {};
+        var snapshotVersion = Number(snapshot.version || 0);
+        var acceptedVersion = Number(result.server_version || result.version || 0);
+        if (!snapshotVersion || !acceptedVersion || snapshotVersion < acceptedVersion) return false;
+        var references = acceptanceReferenceSet(snapshot.cards || []);
+        var serverId = text(result.server_ids && result.server_ids.free_bucket_acceptance_id);
+        return !references[text(event.event_id)] && (!serverId || !references[serverId]);
+    }
+
+    function serverAcceptanceSnapshot(currentShell) {
+        return {
+            version: Number(root.document && root.document.body && root.document.body.dataset.operationalStateVersion || 0),
+            cards: readEmbeddedCards(currentShell)
+        };
+    }
+
     function useSnapshot(snapshot) {
         snapshot = normalizeSnapshot(snapshot);
         var selectedTruckId = truckIdOf(selectedTruck);
@@ -185,7 +214,7 @@
     function hydrateCatalog(currentShell) {
         var scope = catalogScope();
         var embedded = readEmbeddedCatalog(currentShell);
-        if (embedded && embedded.trucks.length) {
+        if (embedded) {
             useSnapshot(embedded);
             localStorageWrite(scope, embedded);
             idbWrite(scope, embedded).catch(function () {});
@@ -247,6 +276,10 @@
         return pieces.join(" · ");
     }
 
+    function itemCanBeAccepted(item) {
+        return Boolean(item && item.is_active !== false && item.can_accept_free_bucket !== false);
+    }
+
     function appendActiveItems() {
         if (!results) return 0;
         var cards = Array.prototype.slice.call(document.querySelectorAll(
@@ -255,17 +288,24 @@
             return card.dataset.eoFreeBucketUsed !== "1";
         });
         if (!cards.length) return 0;
-        results.appendChild(make("h3", "eo-free-bucket__active-title", "Уже приняты"));
+        results.appendChild(make("h3", "eo-free-bucket__active-title", "Под свободным ковшом"));
         cards.forEach(function (card) {
             var row = make("div", "eo-free-bucket__active-item");
             var copy = make("div");
             copy.appendChild(make("strong", "", "№ " + text(card.dataset.eoTruckNumber)));
+            if (card.dataset.eoFreeBucketDriverSelected === "1") {
+                copy.appendChild(make("span", "", "Под свободным ковшом"));
+                row.appendChild(copy);
+                results.appendChild(row);
+                return;
+            }
             copy.appendChild(make("span", "", card.classList.contains("is-saved-on-device")
                 ? "Сохранено на телефоне" : "Подтверждено сервером"));
             var remove = make("button", "eo-free-bucket__remove", "Убрать");
             remove.type = "button";
             remove.dataset.eoFreeBucketRemove = "1";
             remove.dataset.truckId = text(card.dataset.truckId);
+            remove.dataset.acceptanceId = text(card.dataset.eoFreeBucketAcceptanceId);
             remove.dataset.acceptanceLocalId = text(card.dataset.eoFreeBucketAcceptanceLocalId);
             remove.setAttribute("aria-label", "Убрать самосвал № " + text(card.dataset.eoTruckNumber) + " из свободного ковша");
             row.appendChild(copy);
@@ -299,14 +339,14 @@
             if (acceptButton) acceptButton.disabled = true;
             return;
         }
-        if (matches.length === 1 && matches[0].is_active !== false) selectedTruck = matches[0];
+        if (matches.length === 1 && itemCanBeAccepted(matches[0])) selectedTruck = matches[0];
         else if (!selectedTruck || matches.indexOf(selectedTruck) < 0) selectedTruck = null;
-        if (selectedTruck && selectedTruck.is_active === false) selectedTruck = null;
+        if (selectedTruck && !itemCanBeAccepted(selectedTruck)) selectedTruck = null;
         matches.forEach(function (item) {
             var button = make("button", "eo-free-bucket__result" + (selectedTruck === item ? " is-selected" : ""));
             button.type = "button";
             button.dataset.eoFreeBucketResultId = truckIdOf(item);
-            button.disabled = item.is_active === false;
+            button.disabled = !itemCanBeAccepted(item);
             var copy = make("div");
             copy.appendChild(make("strong", "", "№ " + numberOf(item)));
             copy.appendChild(make("span", "", resultDescription(item) || "Самосвал"));
@@ -355,8 +395,9 @@
     }
 
     function openModal(button) {
-        if (!modal || !shell || shell.dataset.eoCurrentExcavatorId === "") return;
+        if (!modal || !modal.hidden || button.disabled || !shell || shell.dataset.eoCurrentExcavatorId === "") return;
         if (root.ExcavatorHourlyReport && root.ExcavatorHourlyReport.isOpen()) return;
+        if (typeof root.excavatorRoundControlFeedback === "function") root.excavatorRoundControlFeedback();
         opener = button;
         selectedTruck = null;
         input.value = "";
@@ -397,12 +438,24 @@
         var grid = gridForShell();
         if (!grid) return;
         var cards = Array.prototype.filter.call(grid.querySelectorAll("[data-eo-truck-card]"), function (card) {
+            var bucket = bucketCoveringIncoming.get(card);
+            // Cancelling restores the pending transfer. A used truck waits for its fresh trip state.
+            if (bucket && !bucket.isConnected && bucket.dataset.eoFreeBucketUsed !== "1") {
+                card.hidden = false;
+                bucketCoveringIncoming.delete(card);
+            }
             return !card.hidden;
         });
         grid.classList.toggle("is-empty", cards.length === 0);
         grid.classList.toggle("is-many", cards.length > 9);
+        // Ряды по числу видимых карточек. Три зарезервированных ряда на один
+        // самосвал держали пустую середину экрана внутри области самосвалов,
+        // и точкам разгрузки её было не отдать. Высота ряда при этом прежняя,
+        // поэтому сама карточка не меняется.
         grid.classList.toggle("is-rows-4", cards.length > 9);
-        grid.classList.toggle("is-rows-3", cards.length <= 9);
+        grid.classList.toggle("is-rows-3", cards.length > 6 && cards.length <= 9);
+        grid.classList.toggle("is-rows-2", cards.length > 3 && cards.length <= 6);
+        grid.classList.toggle("is-rows-1", cards.length > 0 && cards.length <= 3);
         grid.classList.toggle("is-free-bucket-overflow", cards.length > 12);
         var empty = grid.querySelector(".eo-dashboard-empty");
         if (empty) empty.hidden = cards.length > 0;
@@ -420,8 +473,9 @@
         var truckId = truckIdOf(item) || text(event && event.payload && event.payload.truck_id);
         if (!truckId) return null;
         var existing = cardForTruck(truckId);
-        if (existing) {
-            if (existing.dataset.eoFreeBucket === "1" && event && event.event_id) {
+        if (existing && existing.dataset.eoTransferDirection !== "incoming") {
+            if (existing.dataset.eoFreeBucket !== "1") return null;
+            if (event && event.event_id) {
                 existing.dataset.eoFreeBucketAcceptanceLocalId = event.event_id;
                 existing.classList.toggle("is-free-bucket-conflict", !!conflict);
             }
@@ -472,6 +526,10 @@
         var accent = make("u", "eo-free-bucket-card-accent");
         accent.setAttribute("aria-hidden", "true");
         card.appendChild(accent);
+        if (existing) {
+            existing.hidden = true;
+            bucketCoveringIncoming.set(existing, card);
+        }
         grid.insertBefore(card, grid.firstElementChild);
         if (typeof bindTruckCard === "function") bindTruckCard(card);
         normalizeGrid();
@@ -519,6 +577,15 @@
         return ["conflict", "invalid", "auth_required"].indexOf(event && event.sync_state) >= 0;
     }
 
+    function rejectedAcceptance(event, result) {
+        var status = text(result && result.status) || text(event && event.sync_state);
+        return Boolean(
+            event
+            && event.event_type === "excavator.free_bucket.accepted"
+            && ["conflict", "invalid"].indexOf(status) >= 0
+        );
+    }
+
     function reconcileEvents(events) {
         var cancelled = cancellationReferences(events);
         (events || []).forEach(function (event) {
@@ -532,6 +599,11 @@
         });
         acceptanceEvents(events).forEach(function (event) {
             if (cancelled[event.event_id]) return;
+            if (rejectedAcceptance(event)) {
+                var rejectedCard = cardForAcceptance(event.event_id);
+                if (rejectedCard) rejectedCard.remove();
+                return;
+            }
             var payload = event.payload || {};
             var card = renderLocalCard(findCatalogItem(payload.truck_id, payload), event,
                 terminalAttention(event));
@@ -554,10 +626,61 @@
         normalizeGrid();
     }
 
+    function reconcileConfirmed(records, snapshot) {
+        (records || []).slice().sort(function (left, right) {
+            return Number(left && left.event && left.event.sequence || 0)
+                - Number(right && right.event && right.event.sequence || 0);
+        }).forEach(function (record) {
+            var event = record && record.event;
+            var result = record && record.result || {};
+            if (!event || event.event_type.indexOf("excavator.free_bucket.") !== 0) return;
+            var payload = event.payload || {};
+            if (event.event_type === "excavator.free_bucket.accepted") {
+                if (confirmedAcceptanceIsAbsent(record, snapshot)) {
+                    var absentServerId = text(result.server_ids && result.server_ids.free_bucket_acceptance_id);
+                    storeConsumedReferences([event.event_id, absentServerId], true);
+                    var absentCard = absentServerId ? cardForAcceptance(absentServerId) : cardForAcceptance(event.event_id);
+                    if (absentCard && absentCard.dataset.eoFreeBucket === "1") absentCard.remove();
+                    return;
+                }
+                var acceptedCard = renderLocalCard(findCatalogItem(payload.truck_id, payload), event, false);
+                if (acceptedCard) {
+                    acceptedCard.classList.remove("is-saved-on-device");
+                    acceptedCard.dataset.eoFreeBucketAcceptanceLocalId = event.event_id;
+                    acceptedCard.dataset.eoFreeBucketAcceptanceId = text(
+                        result.server_ids && result.server_ids.free_bucket_acceptance_id
+                    );
+                }
+                return;
+            }
+            var reference = text(payload.free_bucket_acceptance_id || payload.free_bucket_acceptance_local_id);
+            var card = reference ? cardForAcceptance(reference) : cardForTruck(payload.truck_id);
+            if (event.event_type === "excavator.free_bucket.loaded") {
+                storeConsumedReferences(eventAcceptanceReferences(payload), true);
+                removeLoadedCard(card);
+            } else if (event.event_type === "excavator.free_bucket.cancelled") {
+                if (card && card.dataset.eoFreeBucket === "1") card.remove();
+            }
+        });
+        normalizeGrid();
+    }
+
+    function reconcileDurableState(snapshot) {
+        if (!fieldOutbox) return Promise.resolve();
+        var confirmed = typeof fieldOutbox.confirmed === "function"
+            ? fieldOutbox.confirmed()
+            : Promise.resolve([]);
+        return confirmed.then(function (records) { return reconcileConfirmed(records, snapshot); }).then(function () {
+            if (typeof fieldOutbox.pending === "function") {
+                return fieldOutbox.pending().then(reconcileEvents);
+            }
+        });
+    }
+
     function acceptSelected() {
         if (!selectedTruck || !queueEvent || !acceptButton) return;
         var existing = cardForTruck(truckIdOf(selectedTruck));
-        if (existing) {
+        if (existing && existing.dataset.eoTransferDirection !== "incoming") {
             requestClose();
             root.setTimeout(function () { highlightCard(existing); }, 80);
             return;
@@ -588,33 +711,58 @@
         });
     }
 
-    function removeAcceptance(button) {
-        if (!queueEvent) return;
-        var localId = text(button.dataset.acceptanceLocalId);
-        var truckId = text(button.dataset.truckId);
-        if (!localId) {
-            if (typeof showNotice === "function") showNotice("Не найден идентификатор временного приёма.");
-            return;
+    function cancelAcceptedCard(card) {
+        if (!queueEvent || !card || card.dataset.eoFreeBucket !== "1"
+                || card.dataset.eoFreeBucketDriverSelected === "1") return Promise.resolve(false);
+        if (card.dataset.eoFreeBucketCancelPending === "1" || card.dataset.eoFreeBucketUsed === "1") {
+            return Promise.resolve(false);
         }
-        button.disabled = true;
+        var localId = text(card.dataset.eoFreeBucketAcceptanceLocalId);
+        var serverId = text(card.dataset.eoFreeBucketAcceptanceId);
+        var reference = localId || serverId;
+        var truckId = text(card.dataset.truckId);
+        if (!reference) {
+            if (typeof showNotice === "function") showNotice("Не найден идентификатор временного приёма.");
+            return Promise.resolve(false);
+        }
+        var previousCanLoad = text(card.dataset.eoCanLoad);
+        card.dataset.eoFreeBucketCancelPending = "1";
+        card.dataset.eoCanLoad = "0";
+        card.classList.add("is-free-bucket-cancel-pending");
         if (typeof invalidateRefresh === "function") invalidateRefresh();
-        queueEvent("excavator.free_bucket.cancelled", {
-            free_bucket_acceptance_local_id: localId,
+        return queueEvent("excavator.free_bucket.cancelled", {
+            free_bucket_acceptance_id: serverId,
+            free_bucket_acceptance_local_id: serverId ? "" : localId,
             truck_id: Number(truckId)
-        }, {idPrefix: "free-bucket-cancel", dependsOn: [localId]}).then(function () {
-            var card = cardForAcceptance(localId);
-            if (card && card.dataset.eoFreeBucket === "1") card.remove();
+        }, {idPrefix: "free-bucket-cancel", dependsOn: serverId ? [] : [localId]}).then(function () {
+            var current = cardForAcceptance(reference);
+            if (current && current.dataset.eoFreeBucket === "1") current.remove();
             normalizeGrid();
             renderSearch();
             if (typeof showNotice === "function") showNotice("Самосвал убран из свободного ковша");
+            return true;
         }).catch(function (error) {
-            button.disabled = false;
+            delete card.dataset.eoFreeBucketCancelPending;
+            card.dataset.eoCanLoad = previousCanLoad;
+            card.classList.remove("is-free-bucket-cancel-pending");
             if (typeof showNotice === "function") showNotice(error.message || "Не удалось сохранить отмену.");
+            return false;
+        });
+    }
+
+    function removeAcceptance(button) {
+        var reference = text(button && button.dataset.acceptanceLocalId);
+        var card = reference ? cardForAcceptance(reference) : cardForTruck(button && button.dataset.truckId);
+        if (!card) return;
+        button.disabled = true;
+        cancelAcceptedCard(card).then(function (cancelled) {
+            if (!cancelled && button.isConnected) button.disabled = false;
         });
     }
 
     function removeLoadedCard(card) {
         if (!card || card.dataset.eoFreeBucket !== "1") return;
+        card.dataset.eoFreeBucketUsed = "1";
         storeConsumedReferences([
             card.dataset.eoFreeBucketAcceptanceId,
             card.dataset.eoFreeBucketAcceptanceLocalId
@@ -635,6 +783,7 @@
             var card = renderLocalCard(cardItem, event, false);
             if (card) {
                 card.classList.remove("is-saved-on-device");
+                card.dataset.eoFreeBucketDriverSelected = item.driver_selected ? "1" : "0";
                 card.dataset.eoFreeBucketAcceptanceId = text(item.id || item.free_bucket_acceptance_id);
                 card.dataset.eoFreeBucketAcceptanceLocalId = event.event_id;
             }
@@ -646,7 +795,7 @@
         var payload = event.payload || {};
         if (event.event_type === "excavator.free_bucket.accepted") {
             var card = cardForTruck(payload.truck_id);
-            if (card) {
+            if (card && card.dataset.eoFreeBucket === "1") {
                 card.classList.remove("is-saved-on-device");
                 card.dataset.eoFreeBucketAcceptanceLocalId = event.event_id;
                 card.dataset.eoFreeBucketAcceptanceId = text(result && result.server_ids && result.server_ids.free_bucket_acceptance_id);
@@ -666,8 +815,16 @@
     function markAttention(event, result) {
         if (!event || event.event_type.indexOf("excavator.free_bucket.") !== 0) return;
         var payload = event.payload || {};
+        if (rejectedAcceptance(event, result)) {
+            var rejectedCard = cardForAcceptance(event.event_id);
+            if (rejectedCard) rejectedCard.remove();
+            normalizeGrid();
+            renderSearch();
+            if (typeof showNotice === "function") showNotice((result && (result.message || result.error)) || "Самосвал нельзя принять под свободный ковш.");
+            return;
+        }
         var card = cardForTruck(payload.truck_id);
-        if (card) {
+        if (card && card.dataset.eoFreeBucket === "1") {
             card.classList.add("is-free-bucket-conflict");
             card.dataset.eoCanLoad = "0";
             var marker = card.querySelector(".eo-free-bucket-card-marker");
@@ -684,18 +841,18 @@
         bindTruckCard = options.bindTruckCard || bindTruckCard;
         showNotice = options.showNotice || showNotice;
         invalidateRefresh = options.invalidateRefresh || invalidateRefresh;
+        var snapshot = serverAcceptanceSnapshot(shell);
         renderEmbeddedCards(shell);
         hydrateCatalog(shell);
         normalizeGrid();
-        if (fieldOutbox && typeof fieldOutbox.pending === "function") {
-            fieldOutbox.pending().then(reconcileEvents).catch(function () {});
-        }
+        reconcileDurableState(snapshot).catch(function () {});
         if (modal && !modal.hidden) setUnderlyingBlocked(true);
         return {
             reconcileEvents: reconcileEvents,
             handleConfirmed: handleConfirmed,
             markAttention: markAttention,
             markLoaded: removeLoadedCard,
+            cancelAccepted: cancelAcceptedCard,
             normalizeGrid: normalizeGrid
         };
     }
@@ -728,7 +885,7 @@
             var result = event.target.closest && event.target.closest("[data-eo-free-bucket-result-id]");
             if (result) {
                 selectedTruck = catalog.find(function (item) { return truckIdOf(item) === result.dataset.eoFreeBucketResultId; }) || null;
-                if (selectedTruck && selectedTruck.is_active === false) selectedTruck = null;
+                if (selectedTruck && !itemCanBeAccepted(selectedTruck)) selectedTruck = null;
                 renderSearch();
                 return;
             }
@@ -761,27 +918,36 @@
         window.addEventListener("popstate", function () { if (!modal.hidden) finishClose(); });
         window.addEventListener("operational-state-refresh-applied", function () {
             shell = document.querySelector("[data-eo-shell]");
+            var snapshot = serverAcceptanceSnapshot(shell);
             hydrateCatalog(shell);
             renderEmbeddedCards(shell);
             normalizeGrid();
-            if (fieldOutbox && typeof fieldOutbox.pending === "function") {
-                fieldOutbox.pending().then(reconcileEvents).catch(function () {});
-            }
+            reconcileDurableState(snapshot).catch(function () {});
             if (modal && !modal.hidden) setUnderlyingBlocked(true);
         });
     }
 
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, {once: true});
-    else init();
+    if (typeof document !== "undefined") {
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, {once: true});
+        else init();
+    }
 
     root.ExcavatorFreeBucket = {
         init: init,
         attachShell: attachShell,
         reconcileEvents: reconcileEvents,
+        reconcileConfirmed: reconcileConfirmed,
         handleConfirmed: handleConfirmed,
         markAttention: markAttention,
         markLoaded: removeLoadedCard,
+        cancelAccepted: cancelAcceptedCard,
         normalizeGrid: normalizeGrid,
         isOpen: function () { return Boolean(modal && !modal.hidden); }
     };
+
+    if (typeof module !== "undefined" && module.exports) {
+        module.exports = {
+            confirmedAcceptanceIsAbsent: confirmedAcceptanceIsAbsent
+        };
+    }
 })(typeof window !== "undefined" ? window : globalThis);

@@ -277,6 +277,50 @@ body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashbo
     grid-template-rows: repeat(4, minmax(0, 1fr)) !important;
 }
 
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-empty {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr) !important;
+}
+
+body.excavator-operator-screen .eo-dashboard-empty {
+    place-self: center;
+    box-sizing: border-box;
+    max-width: 100%;
+    padding-inline: 12px;
+    gap: clamp(4px, 1.1dvh, 8px);
+    border: 0;
+    background: none;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+body.excavator-operator-screen .eo-dashboard-empty img {
+    display: block;
+    height: clamp(26px, 8dvh, 56px);
+}
+
+body.excavator-operator-screen .eo-dashboard-empty strong {
+    font-size: clamp(16px, min(5vw, 5dvh), 26px);
+    line-height: 1.14;
+}
+
+body.excavator-operator-screen .eo-dashboard-empty span {
+    font-size: clamp(12px, min(3.7vw, 3.8dvh), 16px);
+    line-height: 1.24;
+}
+
+body.excavator-operator-screen .eo-dashboard-shift-closed {
+    display: none;
+}
+
+body.excavator-operator-screen [data-eo-work-available="false"] .eo-dashboard-shift-closed {
+    display: flex;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] [data-eo-work-available="false"] .eo-dashboard-truck-grid {
+    display: none !important;
+}
+
 body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-card {
     --eo-plan-color: rgba(163, 230, 53, 1);
     --eo-plan-color-glow: rgba(163, 230, 53, .72);
@@ -1804,18 +1848,26 @@ body.excavator-operator-screen .eo-shell {
 }
 
 @media (max-width: 370px) {
+    body.excavator-operator-screen {
+        --eo-fixed-header-h: clamp(46px, 6.35dvh, 56px);
+        --app-header-h: var(--eo-fixed-header-h);
+        /* The indicator is 20px wide and needs a further 5px for clearance. */
+        --app-connection-dot-reserve: calc(max(10px, env(safe-area-inset-right, 0px)) + 25px);
+    }
+
     body.excavator-operator-screen .eo-topbar,
     body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-topbar {
-        grid-template-columns: minmax(92px, .72fr) 64px minmax(0, 2.4fr) !important;
+        grid-template-columns: 24% 18% minmax(0, 1fr) !important;
     }
 
     body.excavator-operator-screen .eo-topbar .eo-shift-kind-cell {
-        min-width: 62px !important;
+        min-width: 0 !important;
         padding-inline: 3px !important;
     }
 
-    body.excavator-operator-screen .eo-topbar .eo-shift-status-text {
-        font-size: 10px !important;
+    body.excavator-operator-screen .eo-topbar .eo-topbar-cell img {
+        width: clamp(16px, 5.3vw, 25px) !important;
+        height: clamp(16px, 5.3vw, 25px) !important;
     }
 
 }
@@ -2416,16 +2468,19 @@ body.excavator-operator-screen .eo-shift-metrics .eo-field-card.is-disabled em {
 
 /* v107: readable work location and an always-visible current app version. */
 body.excavator-operator-screen .eo-topbar .eo-face-cell-full {
-    display: grid !important;
-    grid-template-columns: auto minmax(0, 1fr) !important;
+    display: flex !important;
     align-items: center !important;
-    gap: 10px !important;
     min-width: 0 !important;
-    padding-inline: 10px 14px !important;
+    padding-inline-start: 10px !important;
+    padding-inline-end: var(--app-connection-dot-reserve, 44px) !important;
 }
 
 body.excavator-operator-screen .eo-topbar .eo-face-summary {
-    display: contents !important;
+    display: flex !important;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 10px;
+    white-space: normal !important;
 }
 
 body.excavator-operator-screen .eo-topbar .eo-face-coordinates {
@@ -2448,13 +2503,12 @@ body.excavator-operator-screen .eo-topbar .eo-face-coordinates > span + span {
 body.excavator-operator-screen .eo-topbar .eo-face-rock {
     display: block !important;
     min-width: 0 !important;
-    overflow: hidden !important;
     color: #dce7ea !important;
     font-size: clamp(13px, .98vw, 16px) !important;
     font-weight: 650 !important;
     line-height: 1.1 !important;
-    text-overflow: ellipsis !important;
-    white-space: nowrap !important;
+    overflow-wrap: anywhere;
+    white-space: normal !important;
 }
 
 body.excavator-operator-screen .eo-shift-update-group {
@@ -2590,9 +2644,11 @@ body.excavator-operator-screen .eo-shift-occupied {
 
 @media (max-width: 767px) {
     body.excavator-operator-screen .eo-topbar .eo-face-cell-full {
-        grid-template-columns: auto minmax(0, 1fr) !important;
-        gap: clamp(5px, 1.35vw, 8px) !important;
-        padding-inline: clamp(5px, 1.4vw, 8px) !important;
+        padding-inline-start: clamp(5px, 1.4vw, 8px) !important;
+    }
+
+    body.excavator-operator-screen .eo-topbar .eo-face-summary {
+        column-gap: clamp(5px, 1.35vw, 8px);
     }
 
     body.excavator-operator-screen .eo-topbar .eo-face-coordinates {
@@ -3358,6 +3414,64 @@ body.excavator-operator-screen .app-contract-banner [data-app-contract-retry] {
     }
 }
 
+/* «Чёрный рояль»: общий фон четырёх рабочих вкладок. */
+body.excavator-operator-screen main.eo-shell[data-eo-shell] {
+    --eo-shell-finish:
+        linear-gradient(146deg, transparent 34%, rgba(191, 199, 201, .038) 42%, rgba(201, 207, 211, .10) 48%, rgba(213, 215, 216, .055) 50%, rgba(60, 68, 74, .035) 51%, transparent 55%),
+        radial-gradient(ellipse 103% 39% at -22% 19%, #383c41 0%, #1e2227 34%, transparent 73%),
+        radial-gradient(ellipse 93% 36% at 116% 87%, #292c30 0%, transparent 73%),
+        linear-gradient(147deg, #17191d 0%, #0a0c0e 36%, #121519 59%, #090a0c 77%, #16181b);
+    background: var(--eo-shell-finish);
+}
+
+.eo-downtime-edge { display: none; }
+
+@media (any-pointer: coarse) {
+    body:not(.modal-open) .eo-shell[data-eo-active-tab="trucks"]:not([data-eo-downtime-preview]) > .eo-downtime-edge {
+        display: grid;
+        place-items: center end;
+        position: absolute;
+        z-index: 12;
+        top: 50%;
+        right: 0;
+        width: 12px;
+        height: min(144px, 34%);
+        transform: translateY(-50%);
+        pointer-events: none;
+        user-select: none;
+    }
+    .eo-downtime-edge::after {
+        content: "";
+        width: 7px;
+        height: 7px;
+        margin-right: 2px;
+        border-left: 2px solid #edb84b;
+        border-bottom: 2px solid #edb84b;
+        transform: rotate(45deg);
+    }
+}
+
+.eo-shell [data-eo-screen="trucks"],
+.eo-shell [data-eo-screen="events"],
+.eo-shell .mobile-downtime__reasons,
+.eo-shell .eo-dashboard-main-zone,
+.eo-shell .eo-dashboard-truck-grid,
+.eo-shell .eo-dashboard-dump-zone {
+    touch-action: pan-y pinch-zoom;
+}
+
+body.excavator-operator-screen main.eo-shell[data-eo-downtime-preview] .eo-screen.mobile-work-screen[data-eo-screen="events"] {
+    display: grid !important;
+    z-index: 11 !important;
+    pointer-events: none;
+    background: var(--eo-shell-finish) !important;
+    transform: translateX(var(--eo-downtime-offset, 100%));
+}
+
+body.excavator-operator-screen [data-eo-shell] > form > .mobile-work-screen {
+    background: transparent !important;
+}
+
 /* v130: one container-driven Shift layout for every viewport and shift state. */
 body.excavator-operator-screen {
     -webkit-text-size-adjust: 100%;
@@ -3790,4 +3904,415 @@ body.excavator-operator-screen .eo-reading-confirmation__actions button:disabled
     body.excavator-operator-screen .eo-reading-confirmation__actions button {
         min-height: 48px;
     }
+}
+
+/* Переносим слово только если оно шире плитки. Размер названия задаёт
+   общая для обеих ролей классификация в core/dump_point_names.py. */
+body.excavator-operator-screen .eo-dashboard-unload-top strong {
+    display: block;
+    width: 100%;
+    overflow-wrap: anywhere !important;
+    word-break: keep-all !important;
+    hyphens: none !important;
+}
+
+/* Пол в 14 пикселей: ниже название в кабине уже не прочитать мельком. */
+body.excavator-operator-screen .eo-dashboard-unload-card.is-name-medium .eo-dashboard-unload-top strong {
+    font-size: clamp(14px, 3.6vw, 16px) !important;
+}
+
+body.excavator-operator-screen .eo-dashboard-unload-card.is-name-long .eo-dashboard-unload-top strong {
+    font-size: clamp(14px, 3.6vw, 17px) !important;
+}
+
+/* Счётчик привязан к плитке, поэтому название и очередь машин его не сдвигают. */
+body.excavator-operator-screen .eo-dashboard-unload-card {
+    --eo-dump-count-inset: 8px;
+    --eo-dump-count-height: 24px;
+}
+
+body.excavator-operator-screen .eo-dashboard-unload-top {
+    position: static !important;
+    display: block !important;
+    box-sizing: border-box;
+    padding-inline-end: 32px;
+}
+
+body.excavator-operator-screen .eo-dashboard-unload-grid.is-single .eo-dashboard-unload-top {
+    padding-inline-start: 32px;
+}
+
+body.excavator-operator-screen .eo-dashboard-unload-top small {
+    position: absolute !important;
+    inset-block-start: var(--eo-dump-count-inset);
+    inset-inline-end: var(--eo-dump-count-inset);
+    box-sizing: border-box;
+    min-width: 26px !important;
+    height: var(--eo-dump-count-height) !important;
+    padding-inline: 4px;
+    font-size: 14px !important;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* Компактный межстрочный интервал для длинных названий. */
+body.excavator-operator-screen .eo-dashboard-unload-card.is-name-long .eo-dashboard-unload-top strong {
+    line-height: .95 !important;
+}
+
+/* Зона точек разгрузки растёт по содержимому, а не держит постоянную высоту.
+   Замер показал, в чём было дело: при шести точках плитке доставалось 49 px
+   при нужных 48 внутри и 23 px полей — номера самосвалов просто не помещались,
+   и обрезалось самое нужное. Высоту зона берёт из пустой середины экрана:
+   при одном-двух самосвалах над плитками всё равно пусто.
+
+   Нижняя граница у области самосвалов, а не потолок у зоны: так зона не может
+   наехать на карточки, сколько бы точек ни добавили, и правило выражено через
+   то, что защищаем, а не через подобранное число. */
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-screen {
+    --eo-truck-zone-min-h: clamp(190px, 30dvh, 250px);
+    grid-template-rows: minmax(var(--eo-truck-zone-min-h), 1fr) auto !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-dump-zone {
+    height: auto !important;
+    min-height: var(--eo-mobile-dump-zone-h) !important;
+    max-height: none !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-unload-grid,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-unload-grid.is-single {
+    height: 100% !important;
+    /* Ряды растягиваются на всю отведённую высоту. Пока точек мало, плитки
+       остаются полноразмерными — такими, какими их сделал Codex, — и не
+       жмутся к верху, оставляя под собой пустоту. Расти зона начинает только
+       тогда, когда содержимому действительно тесно. */
+    align-content: stretch !important;
+    align-items: stretch !important;
+    grid-auto-rows: auto !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-unload-card {
+    height: auto !important;
+    min-height: 0 !important;
+}
+
+/* Пустая строка номеров не занимает места: плитка, куда никто не едет,
+   ужимается до одного названия. Заглушка «нет» убрана из разметки — она и
+   делала пустую строку неотличимой от занятой. Проверяем именно отсутствие
+   номеров, а не :empty: внутри строки остаются переносы шаблона, и для :empty
+   она пустой уже не считается. */
+body.excavator-operator-screen .eo-dashboard-unload-badges:not(:has(b)) {
+    display: none !important;
+}
+
+/* Единственный допустимый компромисс: когда самосвалов много и места для всего
+   не остаётся, плитки показывают только название. Номера убираются целиком, а
+   не обрезаются — обрезанный номер хуже, чем его отсутствие. */
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-rows-3) .eo-dashboard-unload-badges,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-rows-4) .eo-dashboard-unload-badges,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-many) .eo-dashboard-unload-badges {
+    display: none !important;
+}
+
+/* Область самосвалов занимает столько рядов, сколько карточек, а не три
+   всегда: пустые зарезервированные ряды больше не держат середину экрана
+   занятой, освободившееся место уходит точкам разгрузки.
+
+   Высота ряда берётся из желаемой пропорции карточки (правило ниже), а не из
+   подобранного числа. Прежняя постоянная высота clamp(112px, 15.7dvh, 136px)
+   убрана: она задавала рядам точный размер и перебивала любую пропорцию —
+   именно на этом первая попытка вытянуть карточку не дала на телефоне
+   никакого эффекта, оба варианта дали одинаковые 118×124. */
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid {
+    /* Высота определённая (от своей ячейки), иначе доли 1fr резолвить не от
+       чего и ряды разъезжаются по содержимому. Ограничивает её потолок из
+       желаемой пропорции — правило ниже. */
+    height: 100% !important;
+    align-self: start !important;
+    grid-auto-rows: minmax(0, 1fr) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-1 {
+    grid-template-rows: repeat(1, minmax(0, 1fr)) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-2 {
+    grid-template-rows: repeat(2, minmax(0, 1fr)) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-3 {
+    grid-template-rows: repeat(3, minmax(0, 1fr)) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-4 {
+    grid-template-rows: repeat(4, minmax(0, 1fr)) !important;
+}
+
+/* Когда самосвалов много, места на всё не хватает физически: девять карточек
+   в три ряда и шесть точек не помещаются на экран одновременно. В этом случае
+   зона точек возвращается к своей постоянной высоте, а область самосвалов
+   снова занимает свой ряд целиком — иначе карточки выходят за отведённое им
+   место и НАЕЗЖАЮТ НА ПЛИТКИ. Проверено на устройстве: без этого правила ряд
+   самосвалов ложился поверх точек разгрузки. */
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-rows-3) .eo-dashboard-truck-grid,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-rows-4) .eo-dashboard-truck-grid,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-many) .eo-dashboard-truck-grid {
+    height: 100% !important;
+    align-self: stretch !important;
+    grid-auto-rows: minmax(0, 1fr) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-rows-3) .eo-dashboard-truck-grid.is-rows-3 {
+    grid-template-rows: repeat(3, minmax(0, 1fr)) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-rows-4) .eo-dashboard-truck-grid.is-rows-4 {
+    grid-template-rows: repeat(4, minmax(0, 1fr)) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-rows-3) .eo-dashboard-dump-zone,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-rows-4) .eo-dashboard-dump-zone,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid.is-many) .eo-dashboard-dump-zone {
+    height: var(--eo-mobile-dump-zone-h) !important;
+    min-height: var(--eo-mobile-dump-zone-h) !important;
+    max-height: var(--eo-mobile-dump-zone-h) !important;
+}
+
+/* Плитка без номеров самосвалов центрирует название по высоте. Замер на
+   телефоне при двух точках: плитка вырастала до 156 px, а название оставалось
+   на 28-м пикселе сверху — под ним висела пустота в две трети плитки. Дело не
+   в выравнивании, а в разметке: у плитки четыре ряда «1fr auto auto 1fr», и
+   пустой нижний ряд отжимал название вверх. Когда номеров нет, рядов тоже не
+   нужно четыре — остаётся один, и он центрируется.
+   Считаем по наличию номеров в разметке, а не по видимости: под нагрузкой
+   номера скрыты правилом выше, и такой плитке центрирование нужно ровно так
+   же. */
+body.excavator-operator-screen .eo-dashboard-unload-card:not(:has(.eo-dashboard-unload-badges b)),
+body.excavator-operator-screen .eo-shell[data-driver-manual-eo-shell][data-eo-active-tab="trucks"]:has(.eo-dashboard-truck-grid:is(.is-rows-3, .is-rows-4, .is-many)) .eo-dashboard-unload-card {
+    grid-template-rows: auto !important;
+    align-content: center !important;
+}
+
+/* Для трёх точек название занимает всю ширину под счётчиком в ручном режиме водителя. */
+body.excavator-operator-screen .eo-shell[data-driver-manual-eo-shell][data-eo-active-tab="trucks"] .eo-dashboard-unload-grid.is-count-3 .eo-dashboard-unload-card {
+    padding-block-start: calc(var(--eo-dump-count-inset) + var(--eo-dump-count-height) + 3px) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-unload-grid.is-count-3 .eo-dashboard-unload-card {
+    padding-inline: 4px !important;
+}
+
+body.excavator-operator-screen .eo-dashboard-unload-grid.is-count-3 .eo-dashboard-unload-top {
+    padding-inline-end: 0;
+}
+
+
+/* У многорядной сетки счётчик компактнее, чтобы оставить место названию. */
+body.excavator-operator-screen .eo-shell[data-eo-shell] .eo-dashboard-unload-grid:not(.is-count-1, .is-count-2, .is-count-3) .eo-dashboard-unload-card {
+    --eo-dump-count-height: 16px;
+    --eo-dump-count-inset: 2px;
+    --eo-dump-dense-clearance: 16px;
+    padding-inline: 4px !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-shell] .eo-dashboard-unload-grid:not(.is-count-1, .is-count-2, .is-count-3) .eo-dashboard-unload-top strong {
+    font-size: clamp(14px, 3.6vw, 16px) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-shell] .eo-dashboard-unload-grid:not(.is-count-1, .is-count-2, .is-count-3) .eo-dashboard-unload-top small {
+    min-width: 22px !important;
+    font-size: 12px !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-shell] .eo-dashboard-dump-zone:has(.eo-dashboard-unload-grid:not(.is-count-0, .is-count-1, .is-count-2, .is-count-3)) {
+    --eo-mobile-dump-zone-h: max(224px, 20dvh);
+}
+
+/* Равные ряды сверху и снизу держат название в центре независимо от очереди. */
+body.excavator-operator-screen .eo-shell[data-eo-shell][data-eo-active-tab="trucks"] .eo-dashboard-unload-card {
+    --eo-dump-label-clearance: var(--eo-dump-dense-clearance, calc(var(--eo-dump-count-height) + var(--eo-dump-count-inset)));
+    grid-template-rows: minmax(var(--eo-dump-label-clearance), 1fr) auto minmax(var(--eo-dump-label-clearance), 1fr) !important;
+    align-content: safe center !important;
+    row-gap: 0 !important;
+    padding-block: 2px !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-shell] .eo-dashboard-unload-top {
+    grid-row: 2;
+    padding-inline: 0;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-shell] .eo-dashboard-unload-badges {
+    grid-row: 3;
+    align-self: center !important;
+}
+
+/* Карточка самосвала вытянута по вертикали. Пользователь посмотрел на бой и
+   сказал: «плитку самосвала из вертикальной прямоугольной сделал более
+   квадратную, а мне больше нравится когда она более прямоугольная по
+   вертикали».
+
+   Ширину менять нечем: три колонки на экран, на его телефоне это 117.8 px.
+   Значит форма задаётся высотой, а высоту ограничивает зона самосвалов. При
+   двенадцати карточках желаемая пропорция физически не помещается: четыре
+   ряда по 147 px это 606 px при 385 доступных. Поэтому пропорция здесь —
+   ЖЕЛАЕМАЯ форма, а не обещание: она держится, пока ряды влезают, и уступает,
+   когда иначе пришлось бы листать.
+
+   Записано формулой, а не пикселями, чтобы то же правило подошло карточке
+   экскаватора у водителя: ширина колонки берётся у самой сетки (cqw — процент
+   её ширины), а не из числа, снятого с одного телефона. */
+/* Опора для cqw — РОДИТЕЛЬ сетки, а не сама сетка. Элемент не может измерять
+   сам себя: container-type делает его опорой для потомков, но не для
+   собственных правил. С опорой на самой сетке 100cqw считался от окна (392
+   вместо 370), и карточка выходила на восемь процентов выше заказанного —
+   поймано замером на телефоне, в браузере это выглядело правдоподобно. */
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-main-zone {
+    container-type: inline-size;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid {
+    --eo-truck-card-ratio: 1.25;
+    --eo-truck-col-w: calc((100cqw - 2 * var(--eo-truck-grid-gap-x)) / 3);
+    --eo-truck-row-ideal: calc(var(--eo-truck-col-w) * var(--eo-truck-card-ratio));
+}
+
+/* Потолок сетки: либо все ряды в желаемой пропорции, либо вся доступная
+   высота — что меньше. Ряды внутри делят этот потолок поровну, поэтому при
+   тесноте они ужимаются сами, а прокрутки не появляется никогда. */
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-1 {
+    max-height: min(100%, var(--eo-truck-row-ideal)) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-2 {
+    max-height: min(100%, calc(2 * var(--eo-truck-row-ideal) + var(--eo-truck-grid-gap-y))) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-3 {
+    max-height: min(100%, calc(3 * var(--eo-truck-row-ideal) + 2 * var(--eo-truck-grid-gap-y))) !important;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-4,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-many {
+    max-height: min(100%, calc(4 * var(--eo-truck-row-ideal) + 3 * var(--eo-truck-grid-gap-y))) !important;
+}
+
+/* Ряды всегда делят высоту сетки поровну — и при желаемой пропорции, и при
+   тесноте. Постоянная высота ряда, введённая вместе с плитками, здесь больше
+   не нужна: её работу делает потолок сетки. */
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-1,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-2,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-3,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-rows-4,
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-grid.is-many {
+    grid-auto-rows: minmax(0, 1fr) !important;
+    align-self: start !important;
+    /* Высота обязана быть определённой, иначе доли (1fr) резолвить не от
+       чего и ряды разъезжаются по содержимому. Потолок выше уже ограничил
+       коробку желаемой пропорцией, а здесь ряды делят то, что получилось. */
+    height: 100% !important;
+}
+
+/* Номер самосвала уменьшается вместе с карточкой, а не только по ширине.
+   Пользователь на кадре с двенадцатью карточками: «мне не нравится что
+   название крупное а иконка самосвала совсем маленькая». Так и было: при
+   ужатии карточки рисунок сжимался вместе с высотой, а номер оставался 31 px —
+   подгонка по ширине трогает его только когда не влезает.
+
+   Две точки задал он сам по снимку: полная карточка — 31 px (как сейчас),
+   ужатая до 92 px — 14 px («вот такое соотношение мне нравится»). Между ними
+   ровная прямая, ниже 14 не опускаемся: это пол читаемости в кабине.
+
+   Высоту карточки CSS сам по себе не знает, поэтому карточка объявлена опорой
+   для своих потомков (container-type: size), и высота приходит в cqh. */
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-card {
+    container-type: size;
+}
+
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-card > strong {
+    /* Две точки задал пользователь по снимкам: карточка 92 px → кегль 14,
+       полная 147 px → 31. Но cqh — это ВНУТРЕННЯЯ высота карточки, без её
+       полей (сверху 24.8, снизу 8.7), поэтому те же точки в единицах cqh это
+       58.5 и 113.5. Наклон прямой между ними 0.309.
+       Поймано замером: с точками по внешней высоте номер при девяти карточках
+       стоял на полу 14 вместо ожидаемых 24.5 — в браузере это выглядело
+       правдоподобно, потому что «мелкий шрифт в тесной карточке» и есть
+       ожидаемый вид. */
+    font-size: clamp(14px, calc(14px + (100cqh - 58.5px) * 0.309), 31px) !important;
+}
+
+/* Номер из одних цифр остаётся крупным всегда: «хотя если там будут только
+   цифры то они могут быть крупными». Две-три цифры и в ужатой карточке не
+   спорят с рисунком, а издали читаются лучше. Уступает такой номер только по
+   ширине — этим занимается подгонка, а не это правило. */
+body.excavator-operator-screen .eo-shell[data-eo-active-tab="trucks"] .eo-dashboard-truck-card[data-eo-number-plain="1"] > strong {
+    font-size: 31px !important;
+}
+
+/* На «Работе» у роли и состояния очереди одна строка над ФИО. */
+.eo-operator-caption {
+    position: relative;
+    inline-size: 100%;
+    min-inline-size: 0;
+}
+
+.eo-operator-role { display: block; }
+
+.eo-operator-caption > .eo-offline-sync {
+    inset: 0;
+    max-width: 100% !important;
+    min-height: 0;
+    padding: 0;
+    gap: 4px;
+    justify-content: flex-start;
+    border: 0;
+    background: none;
+    transform: none;
+}
+
+.eo-operator-caption > .eo-offline-sync:not([hidden]):not(.is-synced) + .eo-operator-role {
+    visibility: hidden;
+}
+
+.eo-operator-caption .eo-offline-sync::before { content: none; }
+.eo-operator-caption .eo-offline-sync__count {
+    min-width: 0;
+    padding: 0;
+    background: none;
+}
+
+body.excavator-operator-screen .eo-operator-caption .eo-offline-sync > span {
+    min-width: 0;
+    overflow: hidden;
+    color: inherit !important;
+    font-size: clamp(11px, 3vw, 13px) !important;
+    letter-spacing: normal !important;
+    text-transform: none !important;
+    text-overflow: ellipsis;
+}
+
+.eo-operator-caption .is-offline { color: #ffd45b; }
+.eo-operator-caption .is-syncing { color: #69c9ff; }
+.eo-operator-caption :is(.is-attention, .is-storage-error) { color: #ffaaa3; }
+
+.mobile-shift[data-eo-screen="shift"] .eo-offline-sync {
+    position: static !important;
+    min-width: 0;
+    min-height: 0;
+    padding: 1px 5px;
+    gap: 4px;
+    font-size: clamp(10px, 2.75vw, 12px);
+    transform: none;
+}
+
+.mobile-shift[data-eo-screen="shift"] [data-eo-offline-sync-label] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.eo-operator-caption .eo-offline-sync.is-synced,
+.mobile-shift[data-eo-screen="shift"] .eo-offline-sync.is-synced {
+    display: none;
 }

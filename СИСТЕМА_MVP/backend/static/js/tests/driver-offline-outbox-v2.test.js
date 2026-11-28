@@ -4,12 +4,503 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
     createDriverOfflineOutbox,
+    createDriverManualLoadEvent,
+    createDriverManualLoadCancelledEvent,
+    createDriverManualCompletedEvent,
     createDriverPointChangeEvent,
+    createDriverFreeBucketSelectedEvent,
+    createDriverFreeBucketCancelledEvent,
     isDriverSyncAuthResponse,
+    isDriverSyncInactiveRoleResponse,
+    createDriverSyncSend,
     createDriverDowntimeEndEvent,
+    selectDriverDowntimeProjection,
     localRepository,
     backoff,
 } = require("../driver-offline-outbox-v2.js");
+
+test("manual-load cancellation keeps an exact trip reference and the latest dependency", () => {
+    const serverCancel = createDriverManualLoadCancelledEvent({
+        eventId: "manual-cancel-server",
+        tripId: 81,
+        truckId: 58,
+        excavatorId: 9,
+        dumpPointId: 4,
+        events: [{
+            event_id: "point-change-1",
+            event_type: "driver.trip.dump_point_changed",
+            trip_id: 81,
+            sequence: 7,
+            state: "pending",
+        }],
+    });
+    assert.equal(serverCancel.event_type, "driver.trip.loaded.cancelled");
+    assert.equal(serverCancel.trip_id, 81);
+    assert.equal(serverCancel.local_trip_id, null);
+    assert.deepEqual(serverCancel.depends_on, ["point-change-1"]);
+
+    const localCancel = createDriverManualLoadCancelledEvent({
+        eventId: "manual-cancel-local",
+        localTripId: "manual-load-local",
+        loadEventId: "manual-load-local",
+        truckId: 58,
+        excavatorId: 9,
+        dumpPointId: 4,
+        events: [{
+            event_id: "point-change-local",
+            event_type: "driver.trip.dump_point_changed",
+            local_trip_id: "manual-load-local",
+            sequence: 8,
+            state: "pending",
+        }],
+    });
+    assert.equal(localCancel.trip_id, null);
+    assert.equal(localCancel.local_trip_id, "manual-load-local");
+    assert.deepEqual(localCancel.depends_on, ["point-change-local", "manual-load-local"]);
+    assert.throws(
+        () => createDriverManualLoadCancelledEvent({tripId: 81, localTripId: "manual-load-local"}),
+        /offline_manual_cancel_identity_invalid/
+    );
+});
+
+test("downward swipe completes the exact local or confirmed manual trip through the existing queue", () => {
+    const confirmed = createDriverManualCompletedEvent({
+        eventId: "manual-end-confirmed",
+        tripId: 81,
+        truckId: 58,
+        excavatorId: 9,
+        dumpPointId: 4,
+        events: [{
+            event_id: "point-change-confirmed",
+            event_type: "driver.trip.dump_point_changed",
+            trip_id: 81,
+            sequence: 7,
+            state: "pending",
+        }],
+        contextSnapshot: {source: "driver_manual", action: "manual_completed"},
+    });
+    assert.equal(confirmed.event_type, "driver.trip.manual_completed");
+    assert.equal(confirmed.trip_id, 81);
+    assert.equal(confirmed.local_trip_id, null);
+    assert.deepEqual(confirmed.depends_on, ["point-change-confirmed"]);
+    assert.equal(confirmed.payload.manual_control, true);
+
+    const local = createDriverManualCompletedEvent({
+        eventId: "manual-end-local",
+        localTripId: "manual-load-local",
+        loadEventId: "manual-load-local",
+        truckId: 58,
+        excavatorId: 9,
+        dumpPointId: 4,
+        events: [],
+        contextSnapshot: {source: "driver_manual", action: "manual_completed"},
+    });
+    assert.equal(local.trip_id, null);
+    assert.equal(local.local_trip_id, "manual-load-local");
+    assert.deepEqual(local.depends_on, ["manual-load-local"]);
+    assert.throws(
+        () => createDriverManualCompletedEvent({tripId: 81, localTripId: "manual-load-local"}),
+        /offline_manual_complete_identity_invalid/
+    );
+});
+
+function manualLoad(overrides = {}) {
+    return createDriverManualLoadEvent({
+        eventId: "manual-load-1",
+        occurredAt: "2026-09-21T01:02:03.000Z",
+        truckId: 58,
+        excavatorId: 9,
+        dumpPointId: 4,
+        rockTypeId: 3,
+        assignmentId: 71,
+        placementId: 22,
+        placementUpdatedAt: "2026-09-21T00:00:00Z",
+        loadingHorizon: "15",
+        loadingBlock: "55",
+        transportDistanceKm: "4.2",
+        contextSnapshot: {
+            source: "driver_manual",
+            excavator_id: 9,
+            rock_type_id: 3,
+            dump_points: [{id: 4, name: "СКЛАД 2.1"}],
+            selected_dump_point_id: 4,
+        },
+        ...overrides,
+    });
+}
+
+test("manual load uses stable local identity and an immutable Driver snapshot", async () => {
+    const spec = manualLoad();
+    assert.equal(spec.event_type, "driver.trip.loaded");
+    assert.equal(spec.local_trip_id, spec.event_id);
+    assert.equal(spec.trip_id, null);
+    assert.equal(spec.payload.manual_control, true);
+    assert.equal(spec.payload.assignment_id, 71);
+    assert.equal(spec.payload.free_bucket_acceptance_id, null);
+
+    const box = runtime({send: async () => { throw new Error("offline"); }});
+    const saved = await box.enqueue(spec);
+    spec.context_snapshot.dump_points[0].name = "ПОДМЕНА";
+    assert.equal(saved.context_snapshot.dump_points[0].name, "СКЛАД 2.1");
+    assert.equal(saved.actor_id, 11);
+    assert.equal(saved.role_code, "driver");
+    assert.equal(saved.equipment_id, 58);
+    assert.deepEqual(manualLoad({eventId: "manual-load-2", dependsOn: ["manual-load-1"]}).depends_on, ["manual-load-1"]);
+});
+
+test("manual load rejects missing or ambiguous authority and a foreign truck", async () => {
+    assert.throws(() => manualLoad({assignmentId: null}), /offline_manual_trip_authority_ambiguous/);
+    assert.throws(
+        () => manualLoad({acceptanceId: 91}),
+        /offline_manual_trip_authority_ambiguous/
+    );
+    const box = runtime();
+    await assert.rejects(box.enqueue(manualLoad({truckId: 99})), /offline_manual_trip_truck_mismatch/);
+});
+
+test("point correction can depend on a not-yet-confirmed manual trip", async () => {
+    const box = runtime({send: async () => { throw new Error("offline"); }});
+    const load = await box.enqueue(manualLoad());
+    const point = await box.enqueue(createDriverPointChangeEvent({
+        eventId: "manual-point-1",
+        occurredAt: "2026-09-21T01:03:00.000Z",
+        localTripId: load.local_trip_id,
+        loadEventId: load.event_id,
+        pointId: 5,
+        currentPointId: 4,
+        pointName: "ККД",
+    }));
+    assert.equal(point.trip_id, null);
+    assert.equal(point.local_trip_id, load.local_trip_id);
+    assert.deepEqual(point.depends_on, [load.event_id]);
+});
+
+test("manual trip confirmation survives restart with the server mapping", async () => {
+    const local = storage();
+    const send = async batch => ({results: batch.events.map(event => ({
+        event_id: event.event_id,
+        status: "accepted",
+        server_received_at: "2026-09-21T01:02:05.000Z",
+        server_ids: {trip_id: 451, shift_id: 23},
+        trip_origin: "driver_manual",
+        version: 812,
+    }))});
+    const first = runtime({local, send});
+    await first.enqueue(manualLoad());
+    await first.flush();
+    const restarted = runtime({local, send});
+    const receipt = await restarted.getManualTripProjectionReceipt(23, 58);
+    assert.equal(receipt.event_id, "manual-load-1");
+    assert.equal(receipt.server_ids.trip_id, 451);
+    assert.equal(receipt.trip_origin, "driver_manual");
+    assert.equal(receipt.version, 812);
+    assert.equal((await restarted.pending()).length, 0);
+});
+
+test("terminal downtime events never replace the authoritative active downtime", () => {
+    const projection = selectDriverDowntimeProjection([
+        {
+            event_id: "pending-start",
+            event_type: "driver.downtime.started",
+            sequence: 10,
+            state: "pending",
+            payload: {reason_id: 4},
+        },
+        {
+            event_id: "rejected-switch",
+            event_type: "driver.downtime.started",
+            sequence: 11,
+            state: "conflict",
+            payload: {reason_id: 8},
+        },
+    ]);
+
+    assert.equal(projection.event_id, "pending-start");
+    assert.equal(selectDriverDowntimeProjection([
+        {
+            event_id: "only-terminal-start",
+            event_type: "driver.downtime.started",
+            sequence: 12,
+            state: "invalid",
+            payload: {reason_id: 9},
+        },
+    ]), null);
+});
+
+test("restart recovers only clock conflict and its dependency chain with immutable identity", async () => {
+    const local = storage();
+    const deviceStart = "2036-09-23T10:00:00.000Z";
+    const deviceEnd = "2036-09-23T10:01:00.000Z";
+    const rejected = runtime({
+        local,
+        send: async batch => ({
+            results: batch.events.map(event => ({
+                event_id: event.event_id,
+                status: "conflict",
+                code: event.event_id === "clock-parent" ? "device_clock_ahead" : "dependency_rejected",
+                message: event.event_id === "clock-parent"
+                    ? "Часы устройства опережают сервер"
+                    : "Предыдущее событие требует сверки",
+            })),
+        }),
+    });
+    await rejected.enqueue({
+        event_id: "clock-parent",
+        event_type: "driver.downtime.started",
+        occurred_at: deviceStart,
+        payload: {reason_id: 9},
+    });
+    await rejected.enqueue({
+        event_id: "clock-child",
+        event_type: "driver.downtime.ended",
+        occurred_at: deviceEnd,
+        local_downtime_id: "clock-parent",
+        depends_on: ["clock-parent"],
+        payload: {local_downtime_id: "clock-parent"},
+    });
+    await rejected.flush();
+    assert.deepEqual((await rejected.pending()).map(event => event.state), ["conflict", "conflict"]);
+
+    const delivered = [];
+    const restarted = runtime({
+        local,
+        send: async batch => {
+            delivered.push(structuredClone(batch.events));
+            return {
+                results: batch.events.map(event => ({
+                    event_id: event.event_id,
+                    status: "accepted",
+                    effective_occurred_at: "2026-09-23T00:00:00.000Z",
+                    device_occurred_at: event.occurred_at,
+                    time_source: "server_receipt",
+                })),
+            };
+        },
+    });
+    await restarted.initialize();
+
+    assert.equal(delivered.length, 1);
+    assert.deepEqual(delivered[0].map(event => event.event_id), ["clock-parent", "clock-child"]);
+    assert.deepEqual(delivered[0].map(event => event.sequence), [1, 2]);
+    assert.deepEqual(delivered[0].map(event => event.occurred_at), [deviceStart, deviceEnd]);
+    assert.deepEqual(delivered[0][1].depends_on, ["clock-parent"]);
+    assert.equal((await restarted.pending()).length, 0);
+});
+
+test("restart resends a manual load refused as free_bucket_not_available and its chain", async () => {
+    const local = storage();
+    const loadPayload = {
+        manual_control: true, truck_id: 58, excavator_id: 7, dump_point_id: 3, rock_type_id: 2,
+        assignment_id: null, free_bucket_acceptance_id: null, free_bucket_acceptance_local_id: "fb-select-1",
+    };
+    const rejected = runtime({
+        local,
+        send: async batch => ({
+            results: batch.events.map(event => ({
+                event_id: event.event_id,
+                status: "conflict",
+                code: event.event_id === "fb-load" ? "free_bucket_not_available" : "dependency_rejected",
+                message: event.event_id === "fb-load"
+                    ? "Свободный ковш уже отменён или закрыт."
+                    : "Предыдущее событие требует сверки или отклонено.",
+            })),
+        }),
+    });
+    await rejected.enqueue({
+        event_id: "fb-load",
+        event_type: "driver.trip.loaded",
+        occurred_at: "2026-09-28T13:00:00.000Z",
+        local_trip_id: "fb-load",
+        payload: loadPayload,
+    });
+    await rejected.enqueue({
+        event_id: "fb-complete",
+        event_type: "driver.trip.manual_completed",
+        occurred_at: "2026-09-28T13:05:00.000Z",
+        local_trip_id: "fb-load",
+        depends_on: ["fb-load"],
+        payload: {manual_control: true, truck_id: 58, excavator_id: 7, dump_point_id: 3},
+    });
+    await rejected.flush();
+    assert.deepEqual((await rejected.pending()).map(event => event.state), ["conflict", "conflict"]);
+
+    const delivered = [];
+    const restarted = runtime({
+        local,
+        send: async batch => {
+            delivered.push(batch.events.map(event => event.event_id));
+            return {results: batch.events.map(event => ({event_id: event.event_id, status: "accepted"}))};
+        },
+    });
+    await restarted.initialize();
+
+    assert.deepEqual(delivered.flat(), ["fb-load", "fb-complete"]);
+    assert.equal((await restarted.pending()).length, 0);
+});
+
+test("restart resends a free-bucket selection refused as free_bucket_request_stale and its cancel", async () => {
+    const local = storage();
+    const rejected = runtime({
+        local,
+        send: async batch => ({
+            results: batch.events.map(event => ({
+                event_id: event.event_id,
+                status: "conflict",
+                code: event.event_id === "fb-select" ? "free_bucket_request_stale" : "dependency_rejected",
+                message: "Отклонено.",
+            })),
+        }),
+    });
+    await rejected.enqueue({
+        event_id: "fb-select",
+        event_type: "driver.free_bucket.selected",
+        occurred_at: "2026-09-30T07:21:58.000Z",
+        payload: {truck_id: 58, excavator_id: 7},
+    });
+    await rejected.enqueue({
+        event_id: "fb-cancel",
+        event_type: "driver.free_bucket.cancelled",
+        occurred_at: "2026-09-30T07:21:59.000Z",
+        depends_on: ["fb-select"],
+        payload: {free_bucket_acceptance_id: null, free_bucket_acceptance_local_id: "fb-select"},
+    });
+    await rejected.flush();
+    assert.deepEqual((await rejected.pending()).map(event => event.state), ["conflict", "conflict"]);
+
+    const delivered = [];
+    const restarted = runtime({
+        local,
+        send: async batch => {
+            delivered.push(batch.events.map(event => event.event_id));
+            return {results: batch.events.map(event => ({event_id: event.event_id, status: "accepted"}))};
+        },
+    });
+    await restarted.initialize();
+
+    assert.deepEqual(delivered.flat(), ["fb-select", "fb-cancel"]);
+    assert.equal((await restarted.pending()).length, 0);
+});
+
+test("restart resends bucket refusals the v375 server accepts: point outside the snapshot, another excavator", async () => {
+    const local = storage();
+    const rejected = runtime({
+        local,
+        send: async batch => ({
+            results: batch.events.map(event => ({
+                event_id: event.event_id,
+                status: "conflict",
+                code: event.event_id === "fb-select-2" ? "free_bucket_target_changed" : "free_bucket_work_context_changed",
+                message: "Отклонено.",
+            })),
+        }),
+    });
+    await rejected.enqueue({
+        event_id: "fb-select-2",
+        event_type: "driver.free_bucket.selected",
+        occurred_at: "2026-10-01T08:00:00.000Z",
+        payload: {truck_id: 58, excavator_id: 9},
+    });
+    await rejected.enqueue({
+        event_id: "fb-load-2",
+        event_type: "driver.trip.loaded",
+        occurred_at: "2026-10-01T08:01:00.000Z",
+        local_trip_id: "fb-load-2",
+        payload: {
+            manual_control: true, truck_id: 58, excavator_id: 9, dump_point_id: 3, rock_type_id: 2,
+            assignment_id: null, free_bucket_acceptance_id: null, free_bucket_acceptance_local_id: "fb-select-2",
+        },
+    });
+    await rejected.flush();
+    assert.deepEqual((await rejected.pending()).map(event => event.state), ["conflict", "conflict"]);
+
+    const delivered = [];
+    const restarted = runtime({
+        local,
+        send: async batch => {
+            delivered.push(batch.events.map(event => event.event_id));
+            return {results: batch.events.map(event => ({event_id: event.event_id, status: "accepted"}))};
+        },
+    });
+    await restarted.initialize();
+    assert.deepEqual(delivered.flat(), ["fb-select-2", "fb-load-2"]);
+    assert.equal((await restarted.pending()).length, 0);
+});
+
+test("restart never retries a real domain conflict", async () => {
+    const local = storage();
+    const rejected = runtime({
+        local,
+        send: async batch => ({
+            results: batch.events.map(event => ({
+                event_id: event.event_id,
+                status: "conflict",
+                code: "equipment_context_changed",
+                message: "Техника в событии не совпадает со сменой",
+            })),
+        }),
+    });
+    await rejected.enqueue({
+        event_id: "real-domain-conflict",
+        event_type: "driver.downtime.started",
+        occurred_at: "2036-09-23T10:00:00.000Z",
+        payload: {reason_id: 9},
+    });
+    await rejected.flush();
+
+    let sends = 0;
+    const restarted = runtime({local, send: async () => { sends += 1; return {results: []}; }});
+    await restarted.initialize();
+
+    const events = await restarted.pending();
+    assert.equal(sends, 0);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].state, "conflict");
+    assert.equal(events[0].last_error.code, "equipment_context_changed");
+});
+
+test("confirmed downtime close receipt survives queue removal and restart", async () => {
+    const local = storage();
+    const send = async batch => ({
+        results: batch.events.map((event, index) => ({
+            event_id: event.event_id,
+            status: "accepted",
+            server_received_at: `2026-09-17T00:00:0${index + 1}Z`,
+            server_ids: {downtime_event_id: 701, shift_id: 23},
+        })),
+    });
+    const first = runtime({local, send});
+    await first.enqueue({
+        event_id: "downtime-receipt-start",
+        event_type: "driver.downtime.started",
+        occurred_at: "2026-09-17T00:00:00Z",
+        payload: {reason_id: 9},
+    });
+    await first.flush();
+
+    const second = runtime({local, send});
+    await second.enqueue(createDriverDowntimeEndEvent({
+        eventId: "downtime-receipt-end",
+        occurredAt: "2026-09-17T00:01:00Z",
+        serverId: 701,
+        contextSnapshot: {
+            downtime_projection: {
+                shift_total_seconds: 60,
+                active_elapsed_seconds: 60,
+                reason_totals: {9: 60},
+            },
+        },
+    }));
+    await second.flush();
+
+    const restarted = runtime({local, send});
+    const receipt = await restarted.getDowntimeProjectionReceipt(23, 58);
+    assert.equal((await restarted.pending()).length, 0);
+    assert.equal(receipt.event_type, "driver.downtime.ended");
+    assert.equal(receipt.event_id, "downtime-receipt-end");
+    assert.equal(receipt.server_ids.downtime_event_id, 701);
+    assert.equal(receipt.projection.shift_total_seconds, 60);
+    assert.deepEqual(receipt.projection.reason_totals, {9: 60});
+});
 
 function storage() {
     const values = new Map();
@@ -42,6 +533,26 @@ function runtime({send, local = storage(), accessId = 7, context, batchSize, onS
         })),
     });
 }
+
+test("a projection callback failure does not turn a durable enqueue into a storage error", async () => {
+    let stateCalls = 0;
+    const box = runtime({
+        onState() {
+            stateCalls += 1;
+            throw new Error("broken_projection");
+        },
+        send: async () => { throw new Error("offline"); },
+    });
+    const saved = await box.enqueue({
+        event_id: "durable-despite-projection",
+        event_type: "driver.trip.unloaded",
+        trip_id: 91,
+        payload: {trip_id: 91},
+    });
+    assert.equal(saved.event_id, "durable-despite-projection");
+    assert.equal((await box.pending()).length, 1);
+    assert.equal(stateCalls, 1);
+});
 
 function fakeIndexedDB() {
     const stores = new Map();
@@ -190,6 +701,48 @@ test("parallel flush calls share one request and preserve order and dependency",
     assert.equal(calls, 1);
 });
 
+test("a due terminal action pulls its locally pending dependency into the same batch", async () => {
+    const batches = [];
+    let call = 0;
+    const box = runtime({send: async batch => {
+        batches.push(batch.events.map(event => event.event_id));
+        call += 1;
+        if (call === 1) {
+            return {results: [{
+                event_id: "point-before-unload",
+                status: "retry",
+                code: "temporary",
+                message: "retry parent",
+            }]};
+        }
+        return {results: batch.events.map(event => ({
+            event_id: event.event_id,
+            status: "accepted",
+        }))};
+    }});
+    await box.enqueue({
+        event_id: "point-before-unload",
+        event_type: "driver.trip.dump_point_changed",
+        trip_id: 91,
+        payload: {dump_point_id: 4},
+    });
+    await box.flush();
+    await box.enqueue({
+        event_id: "unload-after-point",
+        event_type: "driver.trip.unloaded",
+        trip_id: 91,
+        depends_on: ["point-before-unload"],
+        payload: {trip_id: 91},
+    });
+    await box.flush();
+
+    assert.deepEqual(batches, [
+        ["point-before-unload"],
+        ["point-before-unload", "unload-after-point"],
+    ]);
+    assert.deepEqual(await box.pending(), []);
+});
+
 test("parallel gestures receive a stable monotonic order", async () => {
     const box = runtime();
     await Promise.all([
@@ -197,6 +750,30 @@ test("parallel gestures receive a stable monotonic order", async () => {
         box.enqueue({event_id: "two", event_type: "driver.trip.dump_point_changed", trip_id: 9, payload: {dump_point_id: 2}}),
     ]);
     assert.deepEqual((await box.pending()).map(event => event.sequence), [1, 2]);
+});
+
+test("replacing Driver access does not reuse a device sequence", async () => {
+    const local = storage();
+    const first = runtime({local, accessId: 7});
+    const firstEvent = await first.enqueue({
+        event_id: "before-access-replacement",
+        event_type: "driver.downtime.started",
+        payload: {reason_id: 1},
+    });
+    const second = runtime({local, accessId: 8, context: {
+        actorId: 11,
+        accessId: 8,
+        shiftId: 23,
+        equipmentId: 58,
+        deviceId: "install-uuid-1",
+    }});
+    const secondEvent = await second.enqueue({
+        event_id: "after-access-replacement",
+        event_type: "driver.downtime.started",
+        payload: {reason_id: 1},
+    });
+    assert.equal(firstEvent.sequence, 1);
+    assert.equal(secondEvent.sequence, 2);
 });
 
 test("legacy unload queue migrates without changing event identity or fact time", async () => {
@@ -241,9 +818,41 @@ test("acknowledged identity tombstone prevents incompatible id reuse", async () 
     await assert.rejects(box.enqueue({...original, trip_id: 2, payload: {trip_id: 2}}), /offline_event_id_reused/);
 });
 
-test("retry backoff is bounded", () => {
+test("retry backoff is bounded to 5-10s while online, not the old 5-minute cap", () => {
+    // Раньше пауза между повторами росла до 5 минут (backoff(20) === 300000) —
+    // на нестабильной, но живой связи водитель мог не увидеть подтверждение
+    // своих действий у машиниста/на пульте минутами (26.09.2026).
     assert.equal(backoff(1), 5000);
-    assert.equal(backoff(20), 300000);
+    assert.equal(backoff(20), 8000);
+});
+
+test("regaining connectivity retries immediately instead of waiting out a stale backoff", async () => {
+    // Раньше 'online' просто звал flush(), а flush() пропускает события, чьё
+    // next_retry_at ещё не наступило — назначенное офлайн-попытками на минуты
+    // вперёд время пережидалось полностью, хотя связь уже вернулась.
+    let attempts = 0;
+    const box = runtime({
+        send: async () => {
+            attempts += 1;
+            if (attempts === 1) throw new Error("offline");
+            return {results: [{event_id: "reconnect-1", status: "accepted"}]};
+        },
+    });
+    await box.enqueue({
+        event_id: "reconnect-1",
+        event_type: "driver.trip.unloaded",
+        trip_id: 1,
+        payload: {trip_id: 1},
+    });
+    await box.flush();
+    assert.equal(attempts, 1);
+    const [scheduled] = await box.pending();
+    assert.ok(Number(scheduled.next_retry_at) > Date.now());
+
+    await box.retryNow();
+
+    assert.equal(attempts, 2);
+    assert.equal((await box.pending()).length, 0);
 });
 
 test("accepted callback runs only after durable removal and published zero state", async () => {
@@ -479,6 +1088,78 @@ test("A to B to A point changes always get new ids CAS state and dependencies", 
     assert.equal(second.payload.expected_actual_dump_point_id, 2);
 });
 
+test("free bucket selection captures the exact truck excavator and catalog snapshot", async () => {
+    const box = runtime({send: async () => { throw new Error("offline"); }});
+    const contextSnapshot = {
+        excavator_id: 17,
+        excavator_label: "ЭКГ-17",
+        loading_horizon: "Горизонт 210",
+        actor_id: 999,
+        access_id: 999,
+        role_code: "dispatcher",
+    };
+    const selected = createDriverFreeBucketSelectedEvent({
+        eventId: "driver-free-select-1",
+        truckId: 58,
+        excavatorId: 17,
+        catalogVersion: 41,
+        catalogGeneratedAt: "2026-09-14T10:00:00Z",
+        contextSnapshot,
+        occurredAt: "2026-09-14T10:01:00Z",
+    });
+    contextSnapshot.excavator_label = "mutated-after-build";
+    const stored = await box.enqueue(selected);
+    assert.equal(stored.event_type, "driver.free_bucket.selected");
+    assert.equal(stored.trip_id, null);
+    assert.deepEqual(stored.depends_on, []);
+    assert.deepEqual(stored.payload, {
+        truck_id: 58,
+        excavator_id: 17,
+        catalog_version: 41,
+        catalog_generated_at: "2026-09-14T10:00:00Z",
+    });
+    assert.deepEqual(stored.context_snapshot, {
+        excavator_id: 17,
+        excavator_label: "ЭКГ-17",
+        loading_horizon: "Горизонт 210",
+        actor_id: 11,
+        access_id: 7,
+        role_code: "driver",
+    });
+    assert.equal(stored.actor_id, 11);
+    assert.equal(stored.access_id, 7);
+    assert.equal(stored.role_code, "driver");
+    assert.equal(stored.occurred_at, "2026-09-14T10:01:00Z");
+    assert.equal((await box.pending()).length, 1);
+    await assert.rejects(
+        box.enqueue({...selected, context_snapshot: {...selected.context_snapshot, excavator_label: "other"}}),
+        /offline_event_id_reused/
+    );
+});
+
+test("free bucket cancellation depends only on an unresolved local selection", () => {
+    const local = createDriverFreeBucketCancelledEvent({
+        eventId: "driver-free-cancel-local",
+        localAcceptanceId: "driver-free-select-1",
+    });
+    assert.deepEqual(local.depends_on, ["driver-free-select-1"]);
+    assert.deepEqual(local.payload, {
+        free_bucket_acceptance_id: null,
+        free_bucket_acceptance_local_id: "driver-free-select-1",
+    });
+
+    const confirmed = createDriverFreeBucketCancelledEvent({
+        eventId: "driver-free-cancel-server",
+        acceptanceId: 701,
+        localAcceptanceId: "driver-free-select-origin-device",
+    });
+    assert.deepEqual(confirmed.depends_on, []);
+    assert.deepEqual(confirmed.payload, {
+        free_bucket_acceptance_id: 701,
+        free_bucket_acceptance_local_id: null,
+    });
+});
+
 test("actual IndexedDB repository path survives a new runtime instance", async () => {
     const indexedDB = fakeIndexedDB();
     const first = runtime({indexedDB, send: async () => { throw new Error("offline"); }});
@@ -490,10 +1171,77 @@ test("actual IndexedDB repository path survives a new runtime instance", async (
     assert.equal(restored.attempt_count, 1);
 });
 
+test("a shift opened on the phone without a network is queued and later actions reference it", async () => {
+    /* Владелец, 30.09.2026: смена открывается по нажатию, без ожидания сервера.
+       Открытие — событие очереди; действия в этой смене несут local_shift_id и
+       зависят от открытия, пока у смены нет серверного ID. */
+    const sent = [];
+    const context = {actorId: 11, accessId: 7, shiftId: "", localShiftId: "", equipmentId: 58, deviceId: "install-uuid-1"};
+    const box = runtime({
+        context,
+        send: async batch => { sent.push(batch); throw new Error("offline"); },
+    });
+    const opening = await box.enqueue({
+        event_id: "driver-shift-open:one",
+        event_type: "driver.shift.opened",
+        local_shift_id: "driver-shift-open:one",
+        payload: {truck_id: 58, start_fuel: "410", start_mileage: "12000", start_engine_hours: "3000"},
+    });
+    assert.equal(opening.shift_id, null);
+    assert.equal(opening.local_shift_id, "driver-shift-open:one");
+    assert.deepEqual(opening.depends_on, []);
+
+    context.shiftId = "driver-shift-open:one";
+    context.localShiftId = "driver-shift-open:one";
+    const downtime = await box.enqueue({
+        event_id: "downtime-in-local-shift",
+        event_type: "driver.downtime.started",
+        payload: {reason_id: 3},
+    });
+    assert.equal(downtime.shift_id, null);
+    assert.equal(downtime.local_shift_id, "driver-shift-open:one");
+    assert.deepEqual(downtime.depends_on, ["driver-shift-open:one"]);
+    assert.equal(downtime.payload.local_shift_id, "driver-shift-open:one");
+
+    context.shiftId = "44";
+    context.localShiftId = "";
+    const later = await box.enqueue({
+        event_id: "downtime-after-server-id",
+        event_type: "driver.downtime.started",
+        payload: {reason_id: 3},
+    });
+    assert.equal(later.shift_id, 44);
+    assert.equal(later.local_shift_id, null);
+    assert.deepEqual(later.depends_on, []);
+    assert.equal(later.payload.local_shift_id, undefined);
+});
+
+test("a shift opening must name itself as the local shift and its own truck", async () => {
+    const box = runtime({context: {actorId: 11, accessId: 7, shiftId: "", equipmentId: 58, deviceId: "install-uuid-1"}});
+    await assert.rejects(
+        box.enqueue({
+            event_id: "driver-shift-open:x", event_type: "driver.shift.opened",
+            local_shift_id: "driver-shift-open:other", payload: {truck_id: 58},
+        }),
+        /offline_shift_open_identity_invalid/
+    );
+    await assert.rejects(
+        box.enqueue({
+            event_id: "driver-shift-open:y", event_type: "driver.shift.opened",
+            local_shift_id: "driver-shift-open:y", payload: {truck_id: 59},
+        }),
+        /offline_shift_open_truck_mismatch/
+    );
+    await assert.rejects(
+        box.enqueue({event_id: "no-shift", event_type: "driver.downtime.started", payload: {reason_id: 1}}),
+        /offline_event_context_incomplete/
+    );
+});
+
 test("local guards reject ungranted or incomplete driver actions before storage", async () => {
     const box = runtime();
     await assert.rejects(
-        box.enqueue({event_id: "open", event_type: "driver.shift.opened", payload: {}}),
+        box.enqueue({event_id: "open", event_type: "driver.shift.reopened", payload: {}}),
         /offline_event_type_not_permitted/
     );
     await assert.rejects(
@@ -505,14 +1253,45 @@ test("local guards reject ungranted or incomplete driver actions before storage"
         /offline_downtime_reason_required/
     );
     await assert.rejects(
-        box.enqueue({event_id: "end", event_type: "driver.downtime.ended", payload: {local_downtime_id: "start"}}),
-        /offline_downtime_reference_required/
-    );
-    await assert.rejects(
         box.enqueue({event_id: "access", event_type: "driver.downtime.started", access_id: 8, payload: {reason_id: 1}}),
         /offline_event_access_mismatch/
     );
+    await assert.rejects(
+        box.enqueue({event_id: "free-incomplete", event_type: "driver.free_bucket.selected", payload: {truck_id: 58}}),
+        /offline_free_bucket_context_incomplete/
+    );
+    await assert.rejects(
+        box.enqueue({event_id: "free-wrong-truck", event_type: "driver.free_bucket.selected", payload: {truck_id: 59, excavator_id: 17}}),
+        /offline_free_bucket_truck_mismatch/
+    );
+    await assert.rejects(
+        box.enqueue({event_id: "free-cancel-unbound", event_type: "driver.free_bucket.cancelled", payload: {free_bucket_acceptance_local_id: "selection-1"}}),
+        /offline_free_bucket_acceptance_required/
+    );
+    await assert.rejects(
+        box.enqueue({event_id: "free-cancel-server-dependent", event_type: "driver.free_bucket.cancelled", depends_on: ["other-device"], payload: {free_bucket_acceptance_id: 701}}),
+        /offline_free_bucket_server_reference_dependency/
+    );
+    await assert.rejects(
+        box.enqueue({event_id: "free-cancel-ambiguous", event_type: "driver.free_bucket.cancelled", payload: {free_bucket_acceptance_id: 701, free_bucket_acceptance_local_id: "selection-1"}}),
+        /offline_free_bucket_acceptance_ambiguous/
+    );
     assert.equal((await box.pending()).length, 0);
+});
+
+test("closing a downtime is always queued, even with no reference to its start yet", async () => {
+    // Раньше здесь требовали ссылку на начало простоя до постановки закрытия в
+    // очередь — водитель мог остаться без возможности завершить простой на
+    // нестабильной связи. Телефон обязан принять закрытие всегда; сервер сам
+    // свяжет его с началом, когда оно синхронизуется.
+    const box = runtime();
+    const queued = await box.enqueue({
+        event_id: "end-no-reference",
+        event_type: "driver.downtime.ended",
+        payload: {}
+    });
+    assert.equal(queued.event_id, "end-no-reference");
+    assert.equal((await box.pending()).length, 1);
 });
 
 test("auth classifier recognizes status redirect to root and login HTML", () => {
@@ -521,4 +1300,308 @@ test("auth classifier recognizes status redirect to root and login HTML", () => 
     assert.equal(isDriverSyncAuthResponse({status: 200, redirected: true, url: "https://driverform.ru/", headers: headers("text/html")}, "", "https://driverform.ru/driver/"), true);
     assert.equal(isDriverSyncAuthResponse({status: 200, redirected: false, url: "https://driverform.ru/offline-events/sync/", headers: headers("text/html")}, '<main data-mobile-role-login></main>', "https://driverform.ru/driver/"), true);
     assert.equal(isDriverSyncAuthResponse({status: 200, redirected: false, url: "https://driverform.ru/offline-events/sync/", headers: headers("application/json")}, '{"ok":true}', "https://driverform.ru/driver/"), false);
+});
+
+test("terminal review records older than the retention window are purged, fresh ones stay", async () => {
+    /* 20.09.2026: на боевом телефоне лежали восемь отклонённых стартов простоя
+       трёхдневной давности — подпись связи вечно показывала «Не подтверждено». */
+    const local = storage();
+    const conflictSend = async batch => ({
+        results: batch.events.map(event => ({event_id: event.event_id, status: "conflict", message: "review"})),
+    });
+    const box = createDriverOfflineOutbox({
+        repository: localRepository(local, 7), localStorage: local, accessId: 7,
+        context: {actorId: 11, accessId: 7, shiftId: 23, equipmentId: 58, deviceId: "install-uuid-1"},
+        send: conflictSend, reviewRetentionMs: 30,
+    });
+    await box.enqueue({event_id: "old-conflict", event_type: "driver.downtime.started", payload: {reason_id: 1}});
+    await box.flush();
+    assert.deepEqual((await box.pending()).map(event => event.state), ["conflict"]);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    await box.enqueue({event_id: "fresh-conflict", event_type: "driver.downtime.started", payload: {reason_id: 2}});
+    await box.flush();
+    assert.deepEqual((await box.pending()).map(event => event.event_id), ["fresh-conflict"], "старая запись убрана, свежая осталась");
+});
+
+/* Часы водителя 24.09.2026: телефон с вручную отведёнными назад часами писал в
+   базу своё время — простой «шёл» полчаса в ту же секунду, как его начали, а
+   переключение причины и вовсе отклонялось как «раньше начала». Событие,
+   ушедшее сразу после создания, теперь помечается для сервера: телефон не мог
+   быть офлайн эти секунды, значит его час просто неверен. */
+test("an event sent right away is marked so the server can use its own receipt time", async () => {
+    const sent = [];
+    const box = runtime({send: async (body) => {
+        sent.push(body);
+        return {results: body.events.map((event) => ({event_id: event.event_id, status: "accepted"}))};
+    }});
+    await box.enqueue(manualLoad());
+    await box.flush();
+
+    assert.equal(sent.length, 1);
+    const wire = sent[0].events[0];
+    assert.equal(wire.sent_live, true, "флаг ставится на верхнем уровне события");
+    assert.equal(wire.payload.sent_live, undefined, "в payload флага нет: payload входит в отпечаток события");
+    assert.equal(wire.created_session, undefined, "служебные поля очереди на сервер не уходят");
+    assert.equal(wire.created_mono, undefined);
+});
+
+
+test("every server acceptance bumps the counter the screen refresh checks (matrix C1b)", async () => {
+    globalThis.driverOutboxAcceptedCount = 0;
+    const box = runtime({
+        send: async batch => ({
+            results: batch.events.map(event => ({
+                event_id: event.event_id,
+                status: event.event_id === "c1b-refused" ? "conflict" : "accepted",
+                code: event.event_id === "c1b-refused" ? "equipment_context_changed" : undefined,
+            })),
+        }),
+    });
+    await box.enqueue({
+        event_id: "c1b-accepted",
+        event_type: "driver.downtime.started",
+        occurred_at: "2026-10-01T08:48:28.237Z",
+        payload: {reason_id: 9},
+    });
+    await box.enqueue({
+        event_id: "c1b-refused",
+        event_type: "driver.downtime.started",
+        occurred_at: "2026-10-01T08:48:30.000Z",
+        payload: {reason_id: 9},
+    });
+    await box.flush();
+    assert.equal(globalThis.driverOutboxAcceptedCount, 1);
+    delete globalThis.driverOutboxAcceptedCount;
+});
+
+test("after a network drop the queue leaves strictly by sequence (battle 02.10, seq 232)", async () => {
+    // Отмена ковша ждала бэкоффа после обрыва, а свежие события ушли раньше
+    // неё. Теперь всё, что ждёт только из-за сети, едет в той же пачке по порядку.
+    const local = storage();
+    let online = false;
+    const batches = [];
+    const box = runtime({
+        local,
+        send: async batch => {
+            if (!online) throw new TypeError("Failed to fetch");
+            batches.push(batch.events.map(event => event.event_id));
+            return {results: batch.events.map(event => ({event_id: event.event_id, status: "accepted"}))};
+        },
+    });
+    await box.enqueue({
+        event_id: "v376-cancel-first",
+        event_type: "driver.downtime.started",
+        occurred_at: "2026-10-01T23:35:39.000Z",
+        payload: {reason_id: 9},
+    });
+    await box.flush();
+    const waiting = (await box.pending()).find(event => event.event_id === "v376-cancel-first");
+    assert.equal(waiting.last_error.code, "network");
+    assert.ok(Number(waiting.next_retry_at) > Date.now());
+
+    online = true;
+    await box.enqueue({
+        event_id: "v376-later",
+        event_type: "driver.downtime.started",
+        occurred_at: "2026-10-01T23:36:51.000Z",
+        payload: {reason_id: 10},
+    });
+    await box.flush();
+
+    assert.deepEqual(batches, [["v376-cancel-first", "v376-later"]]);
+    assert.equal((await box.pending()).length, 0);
+});
+
+test("a server-assigned wait does not hold the rest of the queue", async () => {
+    const local = storage();
+    const batches = [];
+    let first = true;
+    const box = runtime({
+        local,
+        send: async batch => {
+            batches.push(batch.events.map(event => event.event_id));
+            return {results: batch.events.map(event => (
+                first && event.event_id === "v376-server-wait"
+                    ? {event_id: event.event_id, status: "retry", code: "dependency_pending", message: "Ждём."}
+                    : {event_id: event.event_id, status: "accepted"}
+            ))};
+        },
+    });
+    await box.enqueue({
+        event_id: "v376-server-wait",
+        event_type: "driver.downtime.started",
+        occurred_at: "2026-10-01T23:40:00.000Z",
+        payload: {reason_id: 9},
+    });
+    await box.flush();
+    first = false;
+    await box.enqueue({
+        event_id: "v376-after-server-wait",
+        event_type: "driver.downtime.started",
+        occurred_at: "2026-10-01T23:41:00.000Z",
+        payload: {reason_id: 10},
+    });
+    await box.flush();
+    assert.deepEqual(batches, [["v376-server-wait"], ["v376-after-server-wait"]]);
+});
+
+test("restart resends v376 refusals: load during downtime, changed face, cancel of a cancelled bucket, buried next trip", async () => {
+    const local = storage();
+    const codes = {
+        "v376-load-downtime": "equipment_downtime_active",
+        "v376-load-face": "manual_work_context_changed",
+        "v376-cancel": "free_bucket_not_cancellable",
+        "v376-next-load": "dependency_rejected",
+    };
+    const rejected = runtime({
+        local,
+        send: async batch => ({
+            results: batch.events.map(event => ({
+                event_id: event.event_id, status: "conflict", code: codes[event.event_id], message: "Отклонено.",
+            })),
+        }),
+    });
+    const manualPayload = {
+        manual_control: true, truck_id: 58, excavator_id: 9, dump_point_id: 3, rock_type_id: 2,
+        assignment_id: 7, free_bucket_acceptance_id: null, free_bucket_acceptance_local_id: null,
+    };
+    await rejected.enqueue({
+        event_id: "v376-load-downtime", event_type: "driver.trip.loaded",
+        occurred_at: "2026-10-01T23:36:56.000Z", local_trip_id: "v376-load-downtime", payload: manualPayload,
+    });
+    await rejected.enqueue({
+        event_id: "v376-load-face", event_type: "driver.trip.loaded",
+        occurred_at: "2026-10-01T23:37:56.000Z", local_trip_id: "v376-load-face", payload: manualPayload,
+    });
+    await rejected.enqueue({
+        event_id: "v376-cancel", event_type: "driver.free_bucket.cancelled",
+        occurred_at: "2026-10-01T23:38:00.000Z", payload: {free_bucket_acceptance_id: 631},
+    });
+    await rejected.enqueue({
+        event_id: "v376-next-load", event_type: "driver.trip.loaded",
+        occurred_at: "2026-10-01T23:39:04.000Z", local_trip_id: "v376-next-load", payload: manualPayload,
+    });
+    await rejected.flush();
+    assert.deepEqual((await rejected.pending()).map(event => event.state), ["conflict", "conflict", "conflict", "conflict"]);
+
+    const delivered = [];
+    const restarted = runtime({
+        local,
+        send: async batch => {
+            delivered.push(...batch.events.map(event => event.event_id));
+            return {results: batch.events.map(event => ({event_id: event.event_id, status: "accepted"}))};
+        },
+    });
+    await restarted.initialize();
+    assert.deepEqual(delivered, ["v376-load-downtime", "v376-load-face", "v376-cancel", "v376-next-load"]);
+    assert.equal((await restarted.pending()).length, 0);
+});
+
+/* OF-01 (T-020). Роль переведена в просмотр: middleware отвечает 409
+   {"code":"inactive_role"} без results, ещё до view. Раньше клиент считал это
+   сетью и повторял пачку каждые 5-8 с бесконечно, в «на сверке» не переходил,
+   а работник видел «Действие сохранено». Теперь это состояние роли. */
+test("409 inactive_role is a role state, not a network failure", () => {
+    const inactiveBody = '{"ok":false,"error":"Роль неактивна — доступен только просмотр","code":"inactive_role"}';
+    assert.equal(isDriverSyncInactiveRoleResponse({status: 409}, inactiveBody), true);
+    assert.equal(isDriverSyncInactiveRoleResponse({status: 409}, '{"ok":false,"role_active":false}'), true, "role_active:false тоже состояние роли");
+    assert.equal(isDriverSyncInactiveRoleResponse({status: 409}, '{"ok":false,"code":"event_id_reused"}'), false, "другой конфликт остаётся конфликтом");
+    assert.equal(isDriverSyncInactiveRoleResponse({status: 500}, '{"code":"inactive_role"}'), false, "5xx — по-прежнему сбой сервера");
+    assert.equal(isDriverSyncInactiveRoleResponse({status: 200}, '{"ok":true}'), false);
+    assert.equal(isDriverSyncInactiveRoleResponse({status: 409}, "не json"), false);
+});
+
+test("the driver sender keeps its old answers for 401, 5xx and a refused batch", async () => {
+    function sendWith(status, body) {
+        return createDriverSyncSend({
+            fetch: async () => ({
+                status,
+                ok: status >= 200 && status < 300,
+                redirected: false,
+                url: "https://driverform.ru/offline-events/sync/",
+                headers: {get() { return "application/json"; }},
+                text: async () => body,
+            }),
+            url: "/offline-events/sync/",
+            csrfToken: "token",
+            baseUrl: "https://driverform.ru/driver/",
+            isAuthResponse: isDriverSyncAuthResponse,
+        });
+    }
+    const batch = {events: [{event_id: "one"}]};
+    const unauthorized = await sendWith(401, "{}")(batch);
+    assert.deepEqual(unauthorized.results.map(result => [result.status, result.code]), [["auth_required", "auth_required"]]);
+    await assert.rejects(sendWith(500, "{}")(batch), /server_unavailable/);
+    const refusedBatch = await sendWith(400, '{"ok":false}');
+    await assert.rejects(refusedBatch(batch), /sync_rejected/);
+});
+
+test("an inactive role parks the driver queue instead of retrying it forever", async () => {
+    const local = storage();
+    const batches = [];
+    let roleActive = false;
+    const send = createDriverSyncSend({
+        fetch: async (url, init) => {
+            const batch = JSON.parse(init.body);
+            batches.push(batch.events.map(event => event.event_id));
+            if (!roleActive) {
+                return {
+                    status: 409,
+                    ok: false,
+                    redirected: false,
+                    url: "https://driverform.ru/offline-events/sync/",
+                    headers: {get() { return "application/json"; }},
+                    text: async () => '{"ok":false,"error":"Роль неактивна — доступен только просмотр","code":"inactive_role"}',
+                };
+            }
+            return {
+                status: 200,
+                ok: true,
+                redirected: false,
+                url: "https://driverform.ru/offline-events/sync/",
+                headers: {get() { return "application/json"; }},
+                text: async () => JSON.stringify({ok: true, results: batch.events.map(event => ({event_id: event.event_id, status: "accepted"}))}),
+            };
+        },
+        url: "/offline-events/sync/",
+        csrfToken: "token",
+        baseUrl: "https://driverform.ru/driver/",
+        isAuthResponse: isDriverSyncAuthResponse,
+    });
+    const reviews = [];
+    const box = createDriverOfflineOutbox({
+        repository: localRepository(local, 7),
+        localStorage: local,
+        accessId: 7,
+        context: {actorId: 11, accessId: 7, shiftId: 23, equipmentId: 58, deviceId: "install-uuid-1", authGeneration: "generation-1"},
+        send,
+        onReview: (event, result) => reviews.push([event.event_id, result.code, result.message]),
+    });
+    await box.enqueue({
+        event_id: "inactive-role-unload",
+        event_type: "driver.trip.unloaded",
+        occurred_at: "2026-11-13T08:00:00.000Z",
+        trip_id: 91,
+        payload: {trip_id: 91},
+    });
+    await box.flush();
+
+    assert.deepEqual(batches, [["inactive-role-unload"]], "пачка ушла один раз");
+    const parked = await box.pending();
+    assert.equal(parked.length, 1, "запись не удалена и не потеряна");
+    assert.equal(parked[0].state, "auth_required");
+    assert.equal(parked[0].last_error.code, "inactive_role");
+    assert.equal(parked[0].next_retry_at, 0, "повтор по таймеру не назначен");
+    assert.deepEqual(reviews.map(([, code]) => code), ["inactive_role"], "работник видит причину");
+    assert.match(reviews[0][2], /Роль неактивна/);
+
+    await box.flush();
+    await box.retryNow();
+    assert.equal(batches.length, 1, "бесконечного повтора нет");
+
+    roleActive = true;
+    await box.resumeAuthRequired("generation-2");
+    await box.flush();
+    assert.equal(batches.length, 2, "после восстановления роли очередь уходит сама");
+    assert.equal((await box.pending()).length, 0);
 });

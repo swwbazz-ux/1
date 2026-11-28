@@ -1,61 +1,101 @@
+const {excavatorScreenSource} = require("./excavator-screen-source");
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const template = fs.readFileSync(path.join(__dirname, '../../../templates/trips/excavator_work.html'), 'utf8');
+const template = excavatorScreenSource();
+const sharedDragSource = fs.readFileSync(path.join(__dirname, '../excavator-dashboard-drag-v1.js'), 'utf8');
 
 function fixture(manual) {
     const handlers = {}, classes = new Set(), timers = new Map();
-    let timerId = 0, vibrations = 0, pickupTones = 0, audioPrepares = 0, details = 0, sends = 0;
+    let timerId = 0, vibrations = 0, details = 0, sends = 0;
     const delays = [], haptics = [];
+    function classListFor(set) {
+        return {
+            add: (...names) => names.forEach(name => set.add(name)),
+            remove: (...names) => names.forEach(name => set.delete(name)),
+            contains: name => set.has(name),
+            toggle: (name, force) => force ? set.add(name) : set.delete(name),
+        };
+    }
+    function previewNode() {
+        const previewClasses = new Set();
+        return {
+            classList: classListFor(previewClasses), dataset: {},
+            style: {setProperty() {}, transform: ''},
+            querySelectorAll: () => [], appendChild() {}, removeAttribute() {}, setAttribute() {}, remove() {},
+        };
+    }
     const card = {
         disabled: false, style: {},
         dataset: {eoManualAvailable: manual ? '1' : '0', eoTruckInactive: manual ? '1' : '', eoCanLoad: manual ? '0' : '1'},
-        classList: {add: (...names) => names.forEach(n => classes.add(n)), remove: (...names) => names.forEach(n => classes.delete(n)), contains: n => classes.has(n)},
+        classList: classListFor(classes),
         addEventListener: (name, fn) => { handlers[name] = fn; },
         setPointerCapture() {}, releasePointerCapture() {},
         getBoundingClientRect: () => ({left: 0, top: 0, width: 90, height: 90}),
+        cloneNode: () => previewNode(),
+    };
+    const targetClasses = new Set();
+    const target = {
+        dataset: {eoDumpTarget: '9'}, classList: classListFor(targetClasses),
+        getBoundingClientRect: () => ({left: 0, top: 70, right: 120, bottom: 180, width: 120, height: 110}),
+    };
+    const shellClasses = new Set();
+    const shell = {
+        classList: classListFor(shellClasses), addEventListener() {}, removeEventListener() {},
+        querySelectorAll(selector) {
+            if (selector === '[data-eo-truck-card]') return [card];
+            if (selector === '[data-eo-dump-target]') return [target];
+            return [];
+        },
     };
     const context = {
-        activeTruckDrag: null, Math, card,
-        shell: {querySelectorAll: () => [card]},
-        window: {setTimeout: (fn, delay) => {delays.push(delay); timers.set(++timerId, fn); return timerId;}, clearTimeout: id => timers.delete(id)},
+        Math, Number, String, Boolean, Array, Object, card, shell,
+        setTimeout: (fn, delay) => {delays.push(delay); timers.set(++timerId, fn); return timerId;},
+        clearTimeout: id => timers.delete(id),
         navigator: {vibrate: duration => {haptics.push(duration); vibrations++;}},
-        prepareExcavatorPickupAudio: () => {audioPrepares++;},
-        playExcavatorTruckGrabFeedback: () => {haptics.push(70); vibrations++; pickupTones++;},
-        isInactiveTruck: c => c.dataset.eoTruckInactive === '1',
-        isTruckLoadBlocked: c => c.dataset.eoCanLoad === '0',
-        selectTruck() {}, selectDump() {},
-        openTruckDetailCard: () => {details++; return true;},
-        createTruckDragPreview() {}, removeTruckDragPreview() {}, clearDropReady() {},
-        postTruckLoaded: () => {sends++;}, updateTruckDrag() {},
+        matchMedia: () => ({matches: true}),
+        getComputedStyle: () => ({borderRadius: '12px'}),
+        document: {
+            body: {appendChild() {}},
+            createElement: () => ({className: '', setAttribute() {}}),
+            createElementNS: () => ({}),
+        },
     };
+    context.window = context;
+    context.globalThis = context;
     vm.createContext(context);
-    const canStart = template.indexOf('    function canTruckLoad(card)');
-    vm.runInContext(template.slice(canStart, template.indexOf('    function generateClientActionId', canStart)), context);
-    const finishStart = template.indexOf('    function finishTruckDrag(event)');
-    vm.runInContext(template.slice(finishStart, template.indexOf('    shell.addEventListener("dragstart"', finishStart)), context);
-    const start = template.indexOf('    shell.querySelectorAll("[data-eo-truck-card]").forEach(function (card)');
-    vm.runInContext(template.slice(start, template.indexOf('    shell.querySelectorAll("[data-eo-dump-select]")', start)), context);
+    vm.runInContext(sharedDragSource, context);
+    const canLoad = current => current.dataset.eoCanLoad === '1' || (manual && current.classList.contains('is-picked-up'));
+    const controller = context.ExcavatorDashboardDrag.attach({
+        shell,
+        canDrag: canLoad,
+        isManual: () => manual,
+        isInactive: () => manual,
+        isBlocked: () => false,
+        onOpenDetail: () => {details++; return true;},
+        onDrop: () => {sends++;},
+        haptic: duration => {haptics.push(duration); vibrations++;},
+    });
     function fire(name, extra = {}) {
         handlers[name]({pointerId: 1, button: 0, clientX: 10, clientY: 20, preventDefault() {}, stopPropagation() {}, ...extra});
     }
     function hold() {
         const current = [...timers.values()]; timers.clear(); current.forEach(fn => fn());
     }
-    return {card, classes, context, fire, hold, delays, haptics, counts: () => ({vibrations, pickupTones, audioPrepares, details, sends})};
+    return {card, classes, context, controller, canLoad, fire, hold, delays, haptics, counts: () => ({vibrations, details, sends})};
 }
 
 test('passive pickup needs hold, glows and vibrates without opening a modal', () => {
     const f = fixture(true);
     f.fire('pointerdown');
     assert.equal(f.delays[0], 290);
-    assert.equal(f.context.canTruckLoad(f.card), false);
+    assert.equal(f.canLoad(f.card), false);
     f.hold();
-    assert.equal(f.context.canTruckLoad(f.card), true);
+    assert.equal(f.canLoad(f.card), true);
     assert.equal(f.classes.has('is-picked-up'), true);
-    assert.deepEqual(f.counts(), {vibrations: 1, pickupTones: 1, audioPrepares: 1, details: 0, sends: 0});
+    assert.deepEqual(f.counts(), {vibrations: 1, details: 0, sends: 0});
     assert.deepEqual(f.haptics, [70]);
 });
 
@@ -63,7 +103,7 @@ test('release without sending restores passive icon without changing permissions
     const f = fixture(true);
     f.fire('pointerdown'); f.hold(); f.fire('pointerup');
     assert.equal(f.classes.has('is-picked-up'), false);
-    assert.equal(f.context.canTruckLoad(f.card), false);
+    assert.equal(f.canLoad(f.card), false);
     assert.equal(f.card.dataset.eoCanLoad, '0');
     assert.equal(f.counts().sends, 0);
 });
@@ -74,7 +114,6 @@ test('early release, movement and pointer cancellation cannot dispatch', () => {
         f.fire('pointerdown'); f.fire(action, {clientX: 70}); f.hold();
         assert.equal(f.classes.has('is-picked-up'), false, action);
         assert.equal(f.counts().sends, 0);
-        assert.equal(f.counts().pickupTones, 0, action);
         assert.equal(f.counts().vibrations, 0, action);
     }
 });
@@ -83,17 +122,16 @@ test('active icons respond immediately with no hold requirement', () => {
     const f = fixture(false);
     f.fire('pointerdown');
     assert.equal(f.classes.has('is-picked-up'), true);
-    assert.equal(f.context.canTruckLoad(f.card), true);
-    assert.equal(f.counts().pickupTones, 1);
+    assert.equal(f.canLoad(f.card), true);
     assert.equal(f.counts().vibrations, 1);
     f.fire('pointerup');
     assert.equal(f.classes.has('is-picked-up'), false);
 });
 
 test('pickup tone is local, rising and lasts about 170 ms without using the voice player', () => {
-    const start = template.indexOf('function playExcavatorPickupTone()');
-    const end = template.indexOf('function playExcavatorTruckGrabFeedback()', start);
-    const source = template.slice(start, end);
+    const start = sharedDragSource.indexOf('function playPickupTone()');
+    const end = sharedDragSource.indexOf('function playGrabFeedback', start);
+    const source = sharedDragSource.slice(start, end);
     assert.match(source, /var duration = \.17;/);
     assert.match(source, /frequency\.setValueAtTime\(620/);
     assert.match(source, /frequency\.exponentialRampToValueAtTime\(1120/);
@@ -104,8 +142,8 @@ test('pickup tone is local, rising and lasts about 170 ms without using the voic
 test('held passive icon uses the existing dispatch once when dropped on destination', () => {
     const f = fixture(true);
     f.fire('pointerdown'); f.hold();
-    f.context.activeTruckDrag.started = true;
-    f.context.activeTruckDrag.target = {dataset: {eoDumpTarget: '2'}};
+    f.controller.active().started = true;
+    f.controller.active().target = {dataset: {eoDumpTarget: '2'}};
     f.fire('pointerup');
     assert.equal(f.counts().sends, 1);
     assert.equal(f.classes.has('is-picked-up'), false);
@@ -129,9 +167,8 @@ function effectsFixture(reducedMotion = false) {
         document: {createElement: makeNode, createElementNS: makeNode, body: {appendChild: node => nodes.push(node)}},
     };
     vm.createContext(context);
-    const start = template.indexOf('    function moveTruckDragPreview(state, dx, dy)');
-    const end = template.indexOf('    function findDumpTargetIntersectingPreview', start);
-    vm.runInContext(template.slice(start, end), context);
+    context.window.document = context.document;
+    vm.runInContext(sharedDragSource, context);
     const preview = makeNode(); nodes.push(preview);
     const pickupFlare = makeNode(); nodes.push(pickupFlare);
     const state = {preview, pickupFlare, originRect: {left: 10, top: 20, width: 100, height: 100}};
@@ -143,10 +180,10 @@ function effectsFixture(reducedMotion = false) {
 
 test('comet follows one continuous bounded path, fades and releases its RAF and DOM', () => {
     const f = effectsFixture();
-    f.context.createTruckComet(f.state);
+    f.context.window.ExcavatorDashboardDrag.createComet(f.state, 'test-comet');
     const comet = f.state.comet;
     for (let n = 1; n <= 100; n++) {
-        f.context.moveTruckDragPreview(f.state, n * 8, n * 4);
+        f.context.window.ExcavatorDashboardDrag.movePreview(f.state, n * 8, n * 4);
         f.tick(n * 16);
     }
     assert.ok(comet.points.length <= 48);
@@ -162,7 +199,7 @@ test('comet follows one continuous bounded path, fades and releases its RAF and 
     assert.ok(Number(comet.layer.style.opacity) > 0);
     f.tick(2400);
     assert.equal(Number(comet.layer.style.opacity), 0);
-    f.context.removeTruckDragPreview(f.state);
+    f.context.window.ExcavatorDashboardDrag.removePreview(f.state);
     assert.equal(f.frames.size, 0);
     assert.equal(f.nodes.length, 0);
     assert.equal(f.state.comet, null);
@@ -171,30 +208,30 @@ test('comet follows one continuous bounded path, fades and releases its RAF and 
 
 test('larger visual preview preserves the nominal drop hitbox', () => {
     const f = effectsFixture();
-    f.context.moveTruckDragPreview(f.state, 30, 40);
+    f.context.window.ExcavatorDashboardDrag.movePreview(f.state, 30, 40);
     assert.match(f.state.preview.style.transform, /scale\(1\.18\)/);
     assert.deepEqual({...f.state.previewHitRect}, {left: 45, right: 135, top: 65, bottom: 155});
 });
 
 test('slow movement emits the tail outside the card instead of hiding it underneath', () => {
     const f = effectsFixture();
-    f.context.createTruckComet(f.state);
-    f.context.moveTruckDragPreview(f.state, 6, 0);
+    f.context.window.ExcavatorDashboardDrag.createComet(f.state, 'test-comet');
+    f.context.window.ExcavatorDashboardDrag.movePreview(f.state, 6, 0);
     f.tick(16);
     const tail = f.state.comet.points[0];
     const trailingEdge = 60 + 6 - 100 * 1.18 / 2;
     assert.ok(tail.x < trailingEdge);
-    f.context.removeTruckDragPreview(f.state);
+    f.context.window.ExcavatorDashboardDrag.removePreview(f.state);
 });
 
 test('reduced motion keeps static feedback without a comet or pending animation', () => {
     const f = effectsFixture(true);
-    f.context.createTruckComet(f.state);
-    f.context.moveTruckDragPreview(f.state, 30, 40);
+    f.context.window.ExcavatorDashboardDrag.createComet(f.state, 'test-comet');
+    f.context.window.ExcavatorDashboardDrag.movePreview(f.state, 30, 40);
     assert.equal(f.state.comet, undefined);
     assert.equal(f.frames.size, 0);
     assert.match(f.state.preview.style.transform, /scale\(1\)/);
-    f.context.removeTruckDragPreview(f.state);
+    f.context.window.ExcavatorDashboardDrag.removePreview(f.state);
     assert.equal(f.nodes.length, 0);
 });
 
@@ -211,12 +248,11 @@ test('drag copy sheds blocking and transfer decoration while the real truck reta
     const context = {
         window: {matchMedia: () => ({matches: true}), getComputedStyle: () => ({borderRadius: '12px'})},
         document: {body: {appendChild() {}}, createElement: () => ({})},
-        moveTruckDragPreview() {},
     };
     vm.createContext(context);
-    const start = template.indexOf('    function createTruckDragPreview(state)');
-    vm.runInContext(template.slice(start, template.indexOf('    function moveTruckDragPreview', start)), context);
-    context.createTruckDragPreview({card, originRect: {left: 0, top: 0, width: 100, height: 100}});
+    context.window.document = context.document;
+    vm.runInContext(sharedDragSource, context);
+    context.window.ExcavatorDashboardDrag.createPreview({card, originRect: {left: 0, top: 0, width: 100, height: 100}});
     assert.ok(card.classes.includes('is-load-blocked'));
     assert.ok(card.classes.includes('is-shift-pending'));
     assert.ok(cloneClasses.has('is-plan-overrun'));
@@ -229,7 +265,8 @@ test('drag copy sheds blocking and transfer decoration while the real truck reta
 
 test('transfer countdown uses server time and never grants rights at local zero', () => {
     const start = template.indexOf('function bindExcavatorTransferCountdowns(shell)');
-    const end = template.indexOf('// Присутствие истекает', start);
+    const end = template.indexOf('window.excavatorHasPendingWork', start);
+    assert.ok(start >= 0 && end > start, 'The countdown source must have explicit valid bounds');
     const source = template.slice(start, end);
     assert.match(source, /shell\.dataset\.eoServerNow/);
     assert.match(source, /data-eo-transfer-deadline|eoTransferDeadline/);
@@ -323,14 +360,14 @@ test('mutation queues a higher-version fragment behind an invalidated in-flight 
 
 test('truck loaded outbox event carries exact assignment state and immutable context', () => {
     const start = template.indexOf('    function postTruckLoaded(card, dumpTarget)');
-    const end = template.indexOf('    function clearDropReady()', start);
+    const end = template.indexOf('    function isFreeBucketCancelSwipe(', start);
     const source = template.slice(start, end);
-    assert.match(source, /assignment_id:\s*card\.dataset\.assignmentId/);
-    assert.match(source, /event_type:\s*"excavator\.trip\.loaded"/);
+    assert.match(source, /assignment_id:\s*isFreeBucketLoad \? "" : \(card\.dataset\.assignmentId/);
+    assert.match(source, /event_type:\s*isFreeBucketLoad \? "excavator\.free_bucket\.loaded" : "excavator\.trip\.loaded"/);
     assert.match(source, /format_version:\s*1/);
     assert.match(source, /occurred_at:\s*new Date\(\)\.toISOString\(\)/);
     assert.match(source, /local_trip_id:\s*localTripId/);
-    assert.match(source, /depends_on:\s*previous \? \[previous\.event_id\] : \[\]/);
+    assert.match(source, /depends_on:\s*\[[\s\S]*previous \? previous\.event_id : ""[\s\S]*\.filter/);
     assert.match(source, /fieldOutbox\.queue\(event\)\.then/);
     assert.match(source, /fieldOutbox\.allocateSequence\(legacyExcavatorFieldSequence/);
     assert.match(source, /rock_type_id:/);
@@ -432,7 +469,7 @@ test('offline restart restores a valid tab from URL or access-scoped storage', (
 
 test('fragment replacement rebinds outbox dispatch to the new shell without duplicate lifecycle listeners', async () => {
     const start = template.indexOf('function ensureExcavatorFieldOutbox(shell)');
-    const end = template.indexOf('window.initExcavatorWorkShell = function ()', start);
+    const end = template.indexOf('window.ExcavatorWorkRuntime =', start);
     const source = template.slice(start, end);
     const oldShell = {
         name: 'old',

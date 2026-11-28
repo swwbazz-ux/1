@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const {driverScreenSource} = require("./driver-screen-source");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -432,6 +433,31 @@ test("live role switch makes mutations readonly and preserves safe controls", as
     assert.equal(mutationForm.nativeSubmitCount, 1);
 });
 
+test("tablet login and activation remain usable after previous employee loses access", async () => {
+    const runtime = createRuntime();
+    const forms = ["/mining-master/tablet/login/", "/mining-master/tablet/activate/", "/mining-master/tablet/"].map(action => {
+        const form = new FakeFormElement({method: "post", action});
+        form.appendChild(new FakeElement("input"));
+        form.appendChild(new FakeElement("button"));
+        runtime.document.body.appendChild(form);
+        return form;
+    });
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "..", "role-readonly.js"), "utf8"), {
+        window: runtime.window, document: runtime.document, URL,
+        Request: globalThis.Request, Response: globalThis.Response,
+    });
+    runtime.dispatchDocumentEvent("DOMContentLoaded", runtime.document);
+    runtime.window.dispatchEvent({type: "active-role-state-changed", detail: {active: false}});
+    for (const [index, form] of forms.entries()) {
+        const authenticationForm = index < 2;
+        assert.equal(form.children[0].disabled, !authenticationForm);
+        assert.equal(form.children[1].disabled, !authenticationForm);
+        assert.equal(runtime.dispatchDocumentEvent("submit", form).defaultPrevented, !authenticationForm);
+        const response = await runtime.window.fetch(form.action, {method: "POST"});
+        assert.equal(response.status, authenticationForm ? 200 : 409);
+    }
+});
+
 test("ready confirmation is disarmed when the active role changes", () => {
     const basePath = path.resolve(__dirname, "..", "..", "..", "templates", "base.html");
     const baseSource = fs.readFileSync(basePath, "utf8");
@@ -542,7 +568,7 @@ function extractBaseLinkConfirmHandlerSource() {
     return source.slice(start, end);
 }
 
-test("read-only ordinary logout uses the production link handler and mutation confirms stay blocked", () => {
+test("read-only ordinary logout uses the production link handler and mutation confirms stay blocked", async () => {
     const runtime = createRuntime();
     runtime.window.location.href = "http://localhost/mining-master/assignments/";
     let readonly = true;
@@ -579,6 +605,14 @@ test("read-only ordinary logout uses the production link handler and mutation co
                 confirmAccept.disabled = false;
                 confirmAccept.textContent = acceptLabel || "Подтвердить";
             }
+            function clearCachedAuthenticatedRoleShell() { return Promise.resolve(); }
+            ${(() => {
+                const base = fs.readFileSync(path.resolve(__dirname, "../../../templates/base.html"), "utf8");
+                const start = base.indexOf("    function navigateAfterNativeConnectionStop(url)");
+                const end = base.indexOf("    window.navigateAfterNativeConnectionStop", start);
+                assert.ok(start >= 0 && end > start);
+                return base.slice(start, end);
+            })()}
             ${extractBaseOpenConfirmSource()}
             ${extractBaseLinkConfirmHandlerSource()}
             context.readPendingAction = function () {
@@ -599,6 +633,7 @@ test("read-only ordinary logout uses the production link handler and mutation co
     runtime.document.body.appendChild(logoutLink);
 
     const logoutEvent = runtime.dispatchDocumentEvent("click", logoutLabel);
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(logoutEvent.defaultPrevented, true);
     assert.equal(runtime.window.location.href, "http://localhost/logout/");
     assert.equal(confirmModal.hidden, true);
@@ -640,7 +675,7 @@ function extractDriverHoldGuardSource() {
         "users",
         "driver_shift.html"
     );
-    const source = fs.readFileSync(templatePath, "utf8");
+    const source = driverScreenSource();
     const startMarker = "/* DRIVER_ROLE_HOLD_GUARD_START */";
     const endMarker = "/* DRIVER_ROLE_HOLD_GUARD_END */";
     const start = source.indexOf(startMarker);
@@ -660,7 +695,7 @@ function extractDriverShiftCloseBindingSource() {
         "users",
         "driver_shift.html"
     );
-    const source = fs.readFileSync(templatePath, "utf8");
+    const source = driverScreenSource();
     const startMarker = '        if (form && closeButton && closeButton.dataset.driverShiftBound !== "true") {';
     // Раньше границей служила привязка кнопки «Обновить» рядом со сменой. Её
     // убрали совсем: она проверяла обновление веб-оболочки, а стояла во

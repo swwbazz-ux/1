@@ -1,0 +1,950 @@
+name: Production deploy through GitHub
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Safe production operation"
+        required: true
+        default: verify
+        type: choice
+        options:
+          - verify
+          - deploy
+          - verify_migrations
+          - deploy_migrations
+          - verify_apk
+          - publish_apk
+          - verify_data
+          - apply_data
+          - verify_receiver
+          - update_receiver
+          - verify_fcm
+          - configure_fcm
+          - verify_sse_qa
+          - prepare_sse_qa_host_key
+          - install_sse_qa
+          - inspect_sse_qa_https
+          - prepare_sse_qa_https
+          - apply_sse_qa_nginx_limit
+          - rollback_sse_qa_nginx_limit
+          - apply_sse_qa_allow_cidr
+          - restore_sse_qa_allow_cidr
+          - enable_sse_qa
+          - smoke_sse_qa
+          - disable_sse_qa
+          - remove_sse_qa
+          - repair_sse_qa_seed
+          - diagnose
+          - rollback
+      expected_commit:
+        description: "Full 40-character commit SHA selected for this run"
+        required: true
+        type: string
+      confirmation:
+        description: "Exact confirmation word for the selected mode"
+        required: true
+        type: string
+      apk_profile:
+        description: "APK role for verify_apk/publish_apk"
+        required: false
+        default: none
+        type: choice
+        options:
+          - none
+          - driver
+          - excavator
+      data_operation:
+        description: "Target path deploy/data_updates/name.py for data modes"
+        required: false
+        type: string
+      rollback_id:
+        description: "Exact github-... rollback directory for rollback mode"
+        required: false
+        type: string
+      sse_qa_allow_cidr:
+        description: "One approved canonical IPv4 /32 for prepare_sse_qa_https or apply_sse_qa_allow_cidr"
+        required: false
+        type: string
+      diagnostic_operation:
+        description: "Fixed read-only operation for diagnose mode"
+        required: false
+        default: none
+        type: choice
+        options:
+          - none
+          - trip_accounting_incident_v1
+          - infra_capacity_v1
+          - sse_qa_http_503_v1
+          - sse_qa_http_403_v1
+      diagnostic_equipment:
+        description: "Exact or canonical garage number for diagnose mode"
+        required: false
+        type: string
+      diagnostic_from_utc:
+        description: "UTC start for diagnose mode (YYYY-MM-DDTHH:MM:SSZ)"
+        required: false
+        type: string
+      diagnostic_to_utc:
+        description: "UTC end for diagnose mode (YYYY-MM-DDTHH:MM:SSZ, max 24h)"
+        required: false
+        type: string
+      diagnostic_max_rows:
+        description: "Total encrypted report row limit"
+        required: false
+        default: "500"
+        type: choice
+        options:
+          - "100"
+          - "250"
+          - "500"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accounting-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    environment: production
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Validate manual confirmation and revision
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          APK_PROFILE: ${{ inputs.apk_profile }}
+          DATA_OPERATION: ${{ inputs.data_operation }}
+          ROLLBACK_ID: ${{ inputs.rollback_id }}
+          SSE_QA_ALLOW_CIDR: ${{ inputs.sse_qa_allow_cidr }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          if [[ "$MODE" == "update_receiver" || "$MODE" == "diagnose" || "$MODE" == *fcm || "$MODE" == *sse_qa* ]]; then
+            test "$GITHUB_REF_NAME" = "codex/github-production-deploy-20260916"
+          fi
+          case "$MODE" in
+            verify) expected=VERIFY ;;
+            deploy) expected=DEPLOY ;;
+            verify_migrations) expected=VERIFY_MIGRATIONS ;;
+            deploy_migrations) expected=DEPLOY_MIGRATIONS ;;
+            verify_apk) expected=VERIFY_APK ;;
+            publish_apk) expected=PUBLISH_APK ;;
+            verify_data) expected=VERIFY_DATA ;;
+            apply_data) expected=APPLY_DATA ;;
+            verify_receiver) expected=VERIFY_RECEIVER ;;
+            update_receiver) expected=UPDATE_RECEIVER ;;
+            verify_fcm) expected=VERIFY_FCM ;;
+            configure_fcm) expected=CONFIGURE_FCM ;;
+            verify_sse_qa) expected=VERIFY_SSE_QA ;;
+            prepare_sse_qa_host_key) expected=PREPARE_SSE_QA_HOST_KEY ;;
+            install_sse_qa) expected=INSTALL_SSE_QA ;;
+            inspect_sse_qa_https) expected=INSPECT_SSE_QA_HTTPS ;;
+            prepare_sse_qa_https) expected=PREPARE_SSE_QA_HTTPS ;;
+            apply_sse_qa_nginx_limit) expected=APPLY_SSE_QA_NGINX_LIMIT ;;
+            rollback_sse_qa_nginx_limit) expected=ROLLBACK_SSE_QA_NGINX_LIMIT ;;
+            apply_sse_qa_allow_cidr) expected=APPLY_SSE_QA_ALLOW_CIDR ;;
+            restore_sse_qa_allow_cidr) expected=RESTORE_SSE_QA_ALLOW_CIDR ;;
+            enable_sse_qa) expected=ENABLE_SSE_QA ;;
+            smoke_sse_qa) expected=SMOKE_SSE_QA ;;
+            disable_sse_qa) expected=DISABLE_SSE_QA ;;
+            remove_sse_qa) expected=REMOVE_SSE_QA ;;
+            repair_sse_qa_seed) expected=REPAIR_SSE_QA_SEED ;;
+            diagnose) expected=DIAGNOSE ;;
+            rollback) expected=ROLLBACK ;;
+            *) exit 2 ;;
+          esac
+          test "$CONFIRMATION" = "$expected"
+          if [[ "$MODE" == *apk ]]; then
+            [[ "$APK_PROFILE" == "driver" || "$APK_PROFILE" == "excavator" ]]
+          fi
+          if [[ "$MODE" == *data ]]; then
+            [[ "$DATA_OPERATION" =~ ^deploy/data_updates/[A-Za-z0-9._-]+\.py$ ]]
+          fi
+          if [[ "$MODE" == "rollback" ]]; then
+            [[ "$ROLLBACK_ID" =~ ^github-[A-Za-z0-9._-]+$ ]]
+          fi
+          if [[ "$MODE" == "prepare_sse_qa_https" || "$MODE" == "apply_sse_qa_allow_cidr" ]]; then
+            printf '%s' "$SSE_QA_ALLOW_CIDR" | python -c '
+          import ipaddress
+          import sys
+          value = sys.stdin.read(65)
+          try:
+              network = ipaddress.ip_network(value, strict=True)
+          except ValueError:
+              raise SystemExit("selected SSE QA operation requires one canonical IPv4 /32") from None
+          if len(value) > 64 or network.version != 4 or network.prefixlen != 32 or str(network) != value:
+              raise SystemExit("selected SSE QA operation requires one canonical IPv4 /32")
+          '
+          else
+            test -z "$SSE_QA_ALLOW_CIDR"
+          fi
+          if [[ "$MODE" == "apply_sse_qa_allow_cidr" || "$MODE" == "restore_sse_qa_allow_cidr" ]]; then
+            test "$APK_PROFILE" = "none"
+            test -z "$DATA_OPERATION"
+            test -z "$ROLLBACK_ID"
+            python - "$GITHUB_EVENT_PATH" "$MODE" <<'PY'
+          import json
+          import sys
+          inputs = json.load(open(sys.argv[1], encoding="utf-8")).get("inputs") or {}
+          mode = sys.argv[2]
+          expected = {
+            "diagnostic_operation": "none",
+            "diagnostic_equipment": "",
+            "diagnostic_from_utc": "",
+            "diagnostic_to_utc": "",
+            "diagnostic_max_rows": "500",
+          }
+          if any(str(inputs.get(name, "")) != value for name, value in expected.items()):
+            raise SystemExit("SSE QA allow CIDR operation rejects unrelated inputs")
+          cidr = str(inputs.get("sse_qa_allow_cidr", ""))
+          if mode == "restore_sse_qa_allow_cidr" and cidr:
+            raise SystemExit("restore_sse_qa_allow_cidr accepts no CIDR input")
+          PY
+          fi
+          if [[ "$MODE" == "prepare_sse_qa_host_key" ]]; then
+            test "$APK_PROFILE" = "none"
+            test -z "$DATA_OPERATION"
+            test -z "$ROLLBACK_ID"
+            python - "$GITHUB_EVENT_PATH" <<'PY'
+          import json
+          import sys
+          inputs = json.load(open(sys.argv[1], encoding="utf-8")).get("inputs") or {}
+          expected = {
+              "diagnostic_operation": "none",
+              "diagnostic_equipment": "",
+              "diagnostic_from_utc": "",
+              "diagnostic_to_utc": "",
+              "diagnostic_max_rows": "500",
+              "sse_qa_allow_cidr": "",
+          }
+          if any(str(inputs.get(name, "")) != value for name, value in expected.items()):
+              raise SystemExit("prepare_sse_qa_host_key rejects unrelated inputs")
+          PY
+          fi
+          if [[ "$MODE" == "repair_sse_qa_seed" ]]; then
+            test "$APK_PROFILE" = "none"
+            test -z "$DATA_OPERATION"
+            test -z "$ROLLBACK_ID"
+            python - "$GITHUB_EVENT_PATH" <<'PY'
+          import json
+          import sys
+          inputs = json.load(open(sys.argv[1], encoding="utf-8")).get("inputs") or {}
+          expected = {
+              "diagnostic_operation": "none",
+              "diagnostic_equipment": "",
+              "diagnostic_from_utc": "",
+              "diagnostic_to_utc": "",
+              "diagnostic_max_rows": "500",
+              "sse_qa_allow_cidr": "",
+          }
+          if any(str(inputs.get(name, "")) != value for name, value in expected.items()):
+              raise SystemExit("repair_sse_qa_seed rejects unrelated inputs")
+          PY
+          fi
+          if [[ "$MODE" == "apply_sse_qa_nginx_limit" || "$MODE" == "rollback_sse_qa_nginx_limit" ]]; then
+            test "$APK_PROFILE" = "none"
+            test -z "$DATA_OPERATION"
+            test -z "$ROLLBACK_ID"
+            python - "$GITHUB_EVENT_PATH" <<'PY'
+          import json
+          import sys
+          inputs = json.load(open(sys.argv[1], encoding="utf-8")).get("inputs") or {}
+          expected = {
+            "diagnostic_operation": "none",
+            "diagnostic_equipment": "",
+            "diagnostic_from_utc": "",
+            "diagnostic_to_utc": "",
+            "diagnostic_max_rows": "500",
+            "sse_qa_allow_cidr": "",
+          }
+          if any(str(inputs.get(name, "")) != value for name, value in expected.items()):
+            raise SystemExit("SSE QA nginx limit-fix rejects unrelated inputs")
+          PY
+          fi
+
+      - name: Set up Python
+        if: ${{ !contains(inputs.mode, 'apk') }}
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install project dependencies
+        if: ${{ !contains(inputs.mode, 'apk') && !contains(inputs.mode, 'receiver') && !contains(inputs.mode, 'fcm') && !contains(inputs.mode, 'sse_qa') && inputs.mode != 'rollback' && inputs.mode != 'diagnose' }}
+        run: python -m pip install -r "СИСТЕМА_MVP/backend/requirements.txt"
+
+      - name: Prepare runtime directories for checks
+        if: ${{ !contains(inputs.mode, 'apk') && !contains(inputs.mode, 'receiver') && !contains(inputs.mode, 'fcm') && !contains(inputs.mode, 'sse_qa') && inputs.mode != 'rollback' && inputs.mode != 'diagnose' }}
+        working-directory: СИСТЕМА_MVP/backend
+        run: mkdir -p media/employee_photos
+
+      - name: Run Django release checks
+        if: ${{ !contains(inputs.mode, 'apk') && !contains(inputs.mode, 'receiver') && !contains(inputs.mode, 'fcm') && !contains(inputs.mode, 'sse_qa') && inputs.mode != 'rollback' && inputs.mode != 'diagnose' }}
+        working-directory: СИСТЕМА_MVP/backend
+        env:
+          DJANGO_SECRET_KEY: github-production-release-check
+          DJANGO_DEBUG: "True"
+          DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+
+      - name: Set up Java for signed APK
+        if: ${{ contains(inputs.mode, 'apk') }}
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: mobile/capacitor-shell/android/**/*.gradle*
+
+      - name: Set up Node for signed APK
+        if: ${{ contains(inputs.mode, 'apk') }}
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/capacitor-shell/package-lock.json
+
+      - name: Build and verify signed APK
+        if: ${{ contains(inputs.mode, 'apk') }}
+        working-directory: mobile/capacitor-shell
+        env:
+          APK_PROFILE: ${{ inputs.apk_profile }}
+          RELEASE_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          RELEASE_CERT_SHA256: ${{ secrets.ANDROID_RELEASE_CERT_SHA256 }}
+          DRIVER_GOOGLE_SERVICES_JSON: ${{ secrets.DRIVER_GOOGLE_SERVICES_JSON }}
+          EXCAVATOR_GOOGLE_SERVICES_JSON: ${{ secrets.EXCAVATOR_GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_KEYSTORE_B64"
+          test -n "$RELEASE_STORE_PASSWORD"
+          test -n "$RELEASE_KEY_ALIAS"
+          test -n "$RELEASE_KEY_PASSWORD"
+          keystore="$RUNNER_TEMP/copper-release.jks"
+          credentials="$RUNNER_TEMP/keystore-credentials.txt"
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$keystore"
+          chmod 0600 "$keystore"
+          {
+            printf 'storeFile=%s\n' "$keystore"
+            printf 'storePassword=%s\n' "$RELEASE_STORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$RELEASE_KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$RELEASE_KEY_PASSWORD"
+          } > "$credentials"
+          chmod 0600 "$credentials"
+          export COPPER_RELEASE_KEYSTORE_PROPERTIES="$credentials"
+          if [[ "$APK_PROFILE" == "driver" ]]; then
+            test -n "$DRIVER_GOOGLE_SERVICES_JSON"
+            printf '%s' "$DRIVER_GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            chmod 0600 android/app/google-services.json
+            trap 'rm -f android/app/google-services.json' EXIT
+          elif [[ "$APK_PROFILE" == "excavator" ]]; then
+            test -n "$EXCAVATOR_GOOGLE_SERVICES_JSON"
+            printf '%s' "$EXCAVATOR_GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            chmod 0600 android/app/google-services.json
+            trap 'rm -f android/app/google-services.json' EXIT
+          fi
+          npm ci
+          npm test
+          chmod +x android/gradlew
+          npm run "android:release:$APK_PROFILE"
+          apk="dist/$APK_PROFILE-release.apk"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          "$apksigner" verify --verbose "$apk"
+          actual_cert="$($apksigner verify --print-certs "$apk" | sed -n 's/.*SHA-256 digest: //p' | head -1 | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          current_manifest="$RUNNER_TEMP/$APK_PROFILE-current-update.json"
+          current_apk="$RUNNER_TEMP/$APK_PROFILE-current.apk"
+          curl --fail --silent --show-error "https://driverform.ru/media/apk/$APK_PROFILE-update.json" -o "$current_manifest"
+          current_url="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["apkUrl"])' "$current_manifest")"
+          curl --fail --silent --show-error --location "$current_url" -o "$current_apk"
+          expected_cert="$($apksigner verify --print-certs "$current_apk" | sed -n 's/.*SHA-256 digest: //p' | head -1 | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          echo "Built certificate: $actual_cert"
+          echo "Production certificate: $expected_cert"
+          test -n "$actual_cert"
+          test -n "$expected_cert"
+          test "$actual_cert" = "$expected_cert"
+
+      - name: Reject non-incrementing APK version
+        if: ${{ inputs.mode == 'publish_apk' }}
+        working-directory: mobile/capacitor-shell
+        env:
+          APK_PROFILE: ${{ inputs.apk_profile }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          profile = os.environ["APK_PROFILE"]
+          new = json.load(open(f"dist/{profile}-update.json", encoding="utf-8"))
+          with urllib.request.urlopen(f"https://driverform.ru/media/apk/{profile}-update.json") as response:
+              current = json.load(response)
+          if int(new["versionCode"]) <= int(current["versionCode"]):
+              raise SystemExit(
+                  f"versionCode must increase: current={current['versionCode']} new={new['versionCode']}"
+              )
+          PY
+
+      - name: Build deterministic release package
+        env:
+          MODE: ${{ inputs.mode }}
+          APK_PROFILE: ${{ inputs.apk_profile }}
+          DATA_OPERATION: ${{ inputs.data_operation }}
+          ROLLBACK_ID: ${{ inputs.rollback_id }}
+          FCM_SERVICE_ACCOUNT_JSON: ${{ contains(inputs.mode, 'fcm') && secrets.FCM_SERVICE_ACCOUNT_JSON || '' }}
+          SSE_QA_SECRETS_JSON_B64: ${{ inputs.mode == 'install_sse_qa' && secrets.SSE_QA_SECRETS_JSON_B64 || '' }}
+          SSE_QA_CANDIDATE_SHA: 9d336723f3dc2fc574937a57602a27b54c54fd77
+          SSE_QA_CONTROLLER_SHA256: 3e3ee8af9b2877bb93a7487f89a832834331a647d87f721180fe4b2ae8c2ea44
+          SSE_QA_RUNTIME_SHA256: 8717926a7c9d437e96e76243ce9bd2c14acf45b6a8fa325f08e885d9a296366e
+          SSE_QA_HTTPS_CONTROLLER_SHA256: 0d0bb7b151f03a24382a3c723ecb21ad0791450a315248c73d6f94a4c831c7d7
+          SSE_QA_ALLOW_CIDR: ${{ inputs.sse_qa_allow_cidr }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python .github/deploy/test_release_protocol.py
+          python .github/deploy/test_sse_qa_https_control.py
+          python .github/deploy/test_sse_qa_https_release_protocol.py
+          python .github/deploy/test_sse_qa_seed_fix_db.py
+          python .github/deploy/test_sse_qa_seed_fix_control.py
+          python .github/deploy/test_sse_qa_seed_fix_protocol.py
+          args=(
+            --root .
+            --files .github/deploy/production-files.txt
+            --output "$RUNNER_TEMP/accounting-release.tar.gz"
+            --commit "${{ github.sha }}"
+            --mode "$MODE"
+          )
+          if [[ "$MODE" == *apk ]]; then
+            args+=(--apk-dist mobile/capacitor-shell/dist --apk-profile "$APK_PROFILE")
+          elif [[ "$MODE" == *receiver ]]; then
+            args+=(--receiver-source deployment/server/accounting_github_deploy_receiver.py)
+          elif [[ "$MODE" == *fcm ]]; then
+            test -n "$FCM_SERVICE_ACCOUNT_JSON"
+            fcm_credentials="$RUNNER_TEMP/firebase-service-account.json"
+            printf '%s' "$FCM_SERVICE_ACCOUNT_JSON" > "$fcm_credentials"
+            chmod 0600 "$fcm_credentials"
+            trap 'rm -f "$fcm_credentials"' EXIT
+            args+=(--fcm-service-account "$fcm_credentials")
+          elif [[ "$MODE" == *data ]]; then
+            args+=(--operation "$DATA_OPERATION")
+          elif [[ "$MODE" == "diagnose" ]]; then
+            args+=(--event-file "$GITHUB_EVENT_PATH")
+          elif [[ "$MODE" == "repair_sse_qa_seed" ]]; then
+            :
+          elif [[ "$MODE" == *sse_qa* ]]; then
+            qa_candidate_root="$RUNNER_TEMP/sse-qa-candidate"
+            mkdir -p "$qa_candidate_root"
+            git fetch --no-tags --depth=1 origin "$SSE_QA_CANDIDATE_SHA"
+            candidate_resolved="$(git rev-parse 'FETCH_HEAD^{commit}')"
+            test "$candidate_resolved" = "$SSE_QA_CANDIDATE_SHA"
+            git archive --format=tar "$candidate_resolved" deployment/sse-qa-install | \
+              tar -xf - -C "$qa_candidate_root"
+            qa_source="$qa_candidate_root/deployment/sse-qa-install"
+            test -d "$qa_source"
+            base_controller_source="deployment/server/sse_qa_ctl.py"
+            base_controller_actual="$(sha256sum "$base_controller_source" | cut -d' ' -f1)"
+            test "$base_controller_actual" = "$SSE_QA_CONTROLLER_SHA256"
+            https_controller_source="deployment/server/sse_qa_https_ctl.py"
+            https_controller_actual="$(sha256sum "$https_controller_source" | cut -d' ' -f1)"
+            test "$https_controller_actual" = "$SSE_QA_HTTPS_CONTROLLER_SHA256"
+            controller_source="$base_controller_source"
+            controller_expected="$SSE_QA_CONTROLLER_SHA256"
+            controller_name="sse_qa_ctl.py"
+            if [[ "$MODE" == "inspect_sse_qa_https" || "$MODE" == "prepare_sse_qa_https" || "$MODE" == "apply_sse_qa_nginx_limit" || "$MODE" == "rollback_sse_qa_nginx_limit" || "$MODE" == "apply_sse_qa_allow_cidr" || "$MODE" == "restore_sse_qa_allow_cidr" ]]; then
+              controller_source="$https_controller_source"
+              controller_expected="$SSE_QA_HTTPS_CONTROLLER_SHA256"
+              controller_name="sse_qa_https_ctl.py"
+            fi
+            controller_actual="$(sha256sum "$controller_source" | cut -d' ' -f1)"
+            runtime_actual="$(sha256sum "$qa_source/generated/runtime.tar.gz" | cut -d' ' -f1)"
+            test "$controller_actual" = "$controller_expected"
+            test "$runtime_actual" = "$SSE_QA_RUNTIME_SHA256"
+            if [[ "$controller_name" == "sse_qa_ctl.py" ]]; then
+              cp "$controller_source" "$qa_source/scripts/sse_qa_ctl.py"
+            fi
+            printf 'SSE_QA_SOURCE control_sha=%s candidate_sha=%s controller_sha256=%s runtime_sha256=%s\n' \
+              "${{ github.sha }}" "$candidate_resolved" "$controller_actual" "$runtime_actual"
+            qa_build="$RUNNER_TEMP/sse-qa-payload"
+            if [[ "$MODE" == "install_sse_qa" || "$MODE" == "verify_sse_qa" ]]; then
+              cp -a "$qa_source" "$qa_build"
+              rm -rf "$qa_build/generated/wheelhouse" "$qa_build/generated/wheelhouse.sha256" \
+                "$qa_build/PACKAGE_MANIFEST.csv" "$qa_build/evidence/package-self-check.log"
+              mkdir -p "$qa_build/evidence"
+              (cd "$qa_build/generated" && sha256sum -c runtime.sha256)
+              if [[ "$MODE" == "install_sse_qa" ]]; then
+                mkdir -p "$qa_build/generated/wheelhouse"
+                tar -xOf "$qa_build/generated/runtime.tar.gz" backend/requirements.txt > "$RUNNER_TEMP/sse-qa-requirements.txt"
+                python -m pip download --only-binary=:all: \
+                  --dest "$qa_build/generated/wheelhouse" \
+                  -r "$RUNNER_TEMP/sse-qa-requirements.txt" "uvicorn==0.37.0"
+                (cd "$qa_build/generated/wheelhouse" && sha256sum *.whl > ../wheelhouse.sha256)
+              fi
+              python "$qa_build/scripts/finalize_package.py" "$qa_build"
+              python "$qa_build/scripts/package_self_check.py" "$qa_build" | tee "$qa_build/evidence/package-self-check.log"
+              (cd "$qa_build" && zip -q -r -X "$RUNNER_TEMP/sse-qa-install.zip" .)
+            else
+              mkdir -p "$qa_build/scripts"
+              cp "$controller_source" "$qa_build/scripts/$controller_name"
+              (cd "$qa_build" && zip -q -X "$RUNNER_TEMP/sse-qa-install.zip" "scripts/$controller_name")
+            fi
+            args+=(
+              --sse-qa-package "$RUNNER_TEMP/sse-qa-install.zip"
+              --sse-qa-candidate-commit "$candidate_resolved"
+              --sse-qa-controller-sha256 "$base_controller_actual"
+              --sse-qa-runtime-sha256 "$runtime_actual"
+            )
+            if [[ "$MODE" == "inspect_sse_qa_https" || "$MODE" == "prepare_sse_qa_https" || "$MODE" == "apply_sse_qa_nginx_limit" || "$MODE" == "rollback_sse_qa_nginx_limit" || "$MODE" == "apply_sse_qa_allow_cidr" || "$MODE" == "restore_sse_qa_allow_cidr" ]]; then
+              args+=(--sse-qa-https-controller-sha256 "$https_controller_actual")
+            fi
+            if [[ "$MODE" == "prepare_sse_qa_https" ]]; then
+              args+=(--sse-qa-allow-cidr "$SSE_QA_ALLOW_CIDR")
+            fi
+            if [[ "$MODE" == "apply_sse_qa_allow_cidr" ]]; then
+              args+=(--sse-qa-allow-cidr-stdin)
+            fi
+            if [[ "$MODE" == "install_sse_qa" ]]; then
+              test -n "$SSE_QA_SECRETS_JSON_B64"
+              args+=(--sse-qa-secrets-stdin)
+            fi
+          elif [[ "$MODE" == "rollback" ]]; then
+            args+=(--rollback-id "$ROLLBACK_ID")
+          fi
+          if [[ "$MODE" == "install_sse_qa" ]]; then
+            printf '%s' "$SSE_QA_SECRETS_JSON_B64" | base64 --decode | \
+              python .github/deploy/build_release.py "${args[@]}"
+          elif [[ "$MODE" == "apply_sse_qa_allow_cidr" ]]; then
+            printf '%s' "$SSE_QA_ALLOW_CIDR" | \
+              python .github/deploy/build_release.py "${args[@]}"
+          else
+            python .github/deploy/build_release.py "${args[@]}"
+          fi
+
+      - name: Configure pinned SSH transport
+        env:
+          PROD_DEPLOY_KEY: ${{ secrets.PROD_DEPLOY_KEY }}
+          PROD_KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "$HOME/.ssh"
+          printf '%s\n' "$PROD_DEPLOY_KEY" > "$HOME/.ssh/production_deploy"
+          chmod 0600 "$HOME/.ssh/production_deploy"
+          printf '%s\n' "$PROD_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 0600 "$HOME/.ssh/known_hosts"
+
+      - name: Send release to the restricted production receiver
+        if: ${{ inputs.mode != 'diagnose' }}
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USER: ${{ secrets.PROD_USER }}
+        run: |
+          set -euo pipefail
+          cat "$RUNNER_TEMP/accounting-release.tar.gz" | \
+            ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 -i "$HOME/.ssh/production_deploy" \
+              "$PROD_USER@$PROD_HOST"
+
+      - name: Send diagnostic request without logging plaintext
+        id: diagnostic_receiver
+        if: ${{ inputs.mode == 'diagnose' }}
+        timeout-minutes: 3
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USER: ${{ secrets.PROD_USER }}
+        run: |
+          set +e
+          cat "$RUNNER_TEMP/accounting-release.tar.gz" | \
+            ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 -i "$HOME/.ssh/production_deploy" \
+              "$PROD_USER@$PROD_HOST" \
+              > "$RUNNER_TEMP/production-diagnostic-envelope.json" \
+              2> "$RUNNER_TEMP/production-diagnostic-receiver-error.txt"
+          status=$?
+          set -e
+          printf 'receiver_status=%s\n' "$status" >> "$GITHUB_OUTPUT"
+
+      - name: Validate server-encrypted diagnostic artifact
+        id: validate_diagnostic
+        if: ${{ inputs.mode == 'diagnose' && always() }}
+        env:
+          RECEIVER_STATUS: ${{ steps.diagnostic_receiver.outputs.receiver_status }}
+        run: |
+          set -euo pipefail
+          envelope="$RUNNER_TEMP/production-diagnostic-envelope.json"
+          receiver_error="$RUNNER_TEMP/production-diagnostic-receiver-error.txt"
+          encrypted="$RUNNER_TEMP/production-diagnostic-${{ github.run_id }}.cms"
+          trap 'rm -f "$envelope" "$receiver_error"' EXIT
+          if [[ "$RECEIVER_STATUS" == "0" ]]; then
+            set +e
+            python - "$envelope" "$encrypted" <<'PY'
+          import base64
+          import hashlib
+          import json
+          import sys
+          try:
+              report = json.load(open(sys.argv[1], encoding="utf-8"))
+          except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+              raise SystemExit("invalid diagnostic envelope")
+          expected_keys = {
+              "schema", "kind", "operation", "summary", "ciphertext_format",
+              "recipient_fingerprint", "ciphertext_sha256", "ciphertext_base64",
+          }
+          operation = report.get("operation")
+          if operation in {"sse_qa_http_503_v1", "sse_qa_http_403_v1"}:
+              expected_keys.add("public_evidence")
+          if set(report) != expected_keys or report.get("schema") != 1:
+              raise SystemExit("invalid diagnostic envelope contract")
+          if report.get("kind") != "production_diagnostic_ciphertext":
+              raise SystemExit("invalid diagnostic envelope kind")
+          summary = report.get("summary") or {}
+          if operation not in {"trip_accounting_incident_v1", "infra_capacity_v1", "sse_qa_http_503_v1", "sse_qa_http_403_v1"}:
+              raise SystemExit("unexpected diagnostic operation")
+          if report.get("ciphertext_format") != "CMS-DER":
+              raise SystemExit("unexpected diagnostic ciphertext format")
+          expected_recipient = (
+              "62:69:DF:C0:E3:F4:D5:AB:3C:47:07:BA:C3:44:98:7D:B3:CB:B2:63:70:EA:2D:EB:30:71:D9:48:FD:72:B6:AB"
+              if operation == "sse_qa_http_403_v1"
+              else "36:65:5B:1C:BD:66:01:2A:15:2C:97:8B:CF:79:AC:FE:E8:46:5A:7A:1C:50:FD:FD:5C:F7:52:2C:A2:BD:59:6D"
+          )
+          if report.get("recipient_fingerprint") != expected_recipient:
+              raise SystemExit("unexpected diagnostic recipient")
+          rows = summary.get("row_count")
+          truncated = summary.get("truncated")
+          if set(summary) != {"row_count", "truncated"}:
+              raise SystemExit("invalid diagnostic summary")
+          if isinstance(rows, bool) or not isinstance(rows, int) or rows < 0 or rows > 500 or not isinstance(truncated, bool):
+              raise SystemExit("invalid diagnostic summary")
+          try:
+              ciphertext = base64.b64decode(report.get("ciphertext_base64", ""), validate=True)
+          except (ValueError, TypeError):
+              raise SystemExit("invalid diagnostic ciphertext encoding")
+          actual_sha = hashlib.sha256(ciphertext).hexdigest()
+          if not ciphertext or len(ciphertext) > 589824 or actual_sha != report.get("ciphertext_sha256"):
+              raise SystemExit("invalid diagnostic ciphertext")
+          if operation == "sse_qa_http_503_v1":
+              import re
+              evidence = report.get("public_evidence")
+              evidence_keys = {
+                  "cause", "zone", "target_access", "limit_event", "configuration_status",
+                  "ordinary_http_per_ip_limit", "static_per_ip_limit",
+                  "realtime_per_ip_limit", "realtime_total_limit",
+                  "nginx_error_source", "nginx_error_lines",
+                  "nginx_access_source", "nginx_access_lines",
+                  "nginx_site_source", "nginx_site_lines",
+                  "wsgi_source", "wsgi_lines", "nginx_error_offset_minutes",
+                  "target_access_seen", "limit_event_count", "limit_ordinary_count",
+                  "limit_static_count", "limit_realtime_count", "driver_limit_count",
+              }
+              if not isinstance(evidence, dict) or set(evidence) != evidence_keys:
+                  raise SystemExit("invalid SSE QA HTTP 503 public evidence")
+              if evidence["cause"] not in {
+                  "limit_conn_sse_qa_per_ip", "upstream_or_application",
+                  "other_nginx_or_access_layer", "not_established",
+              }:
+                  raise SystemExit("invalid SSE QA HTTP 503 public cause")
+              if evidence["zone"] not in {None, "sse_qa_per_ip"}:
+                  raise SystemExit("invalid SSE QA HTTP 503 public zone")
+              if evidence["configuration_status"] not in {"confirmed", "mismatch", "unavailable"}:
+                  raise SystemExit("invalid SSE QA HTTP 503 public configuration")
+              target_pattern = re.compile(
+                  r"2026-10-04T(?:07:09:(?:3[0-9]|[45][0-9])|07:10:0[0-5])Z "
+                  r"GET /driver/ HTTP/[0-9.]{3,8} "
+                  r"status=503 bytes=(?:unknown|[0-9]+) class=ordinary_http\Z"
+              )
+              limit_pattern = re.compile(
+                  r'2026-10-04T(?:07:09:(?:3[0-9]|[45][0-9])|07:10:0[0-5])Z '
+                  r'limiting connections by zone '
+                  r'"sse_qa_per_ip" request="GET /driver/ HTTP/[0-9.]{3,8}" class=ordinary_http\Z'
+              )
+              if evidence["target_access"] is not None and (
+                  not isinstance(evidence["target_access"], str)
+                  or not target_pattern.fullmatch(evidence["target_access"])
+              ):
+                  raise SystemExit("invalid SSE QA HTTP 503 public access line")
+              if evidence["limit_event"] is not None and (
+                  not isinstance(evidence["limit_event"], str)
+                  or not limit_pattern.fullmatch(evidence["limit_event"])
+              ):
+                  raise SystemExit("invalid SSE QA HTTP 503 public limit line")
+              for field in (
+                  "ordinary_http_per_ip_limit", "static_per_ip_limit",
+                  "realtime_per_ip_limit", "realtime_total_limit",
+              ):
+                  value = evidence[field]
+                  if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 4096):
+                      raise SystemExit("invalid SSE QA HTTP 503 public limit")
+              file_source_pattern = re.compile(
+                  r"(?:ok:ok_regular|"
+                  r"unavailable:(?:missing|type_rejected|symlink_target_rejected|read_error))\Z"
+              )
+              for field in ("nginx_error_source", "nginx_access_source", "nginx_site_source"):
+                  if not isinstance(evidence[field], str) or not file_source_pattern.fullmatch(evidence[field]):
+                      raise SystemExit("invalid SSE QA HTTP 503 public file source")
+              wsgi_source_pattern = re.compile(
+                  r"(?:ok:ok_command|error:command_error|unavailable:command_error|not_required:not_queried)\Z"
+              )
+              if not isinstance(evidence["wsgi_source"], str) or not wsgi_source_pattern.fullmatch(
+                  evidence["wsgi_source"]
+              ):
+                  raise SystemExit("invalid SSE QA HTTP 503 public WSGI source")
+              count_limits = {
+                  "nginx_error_lines": 16 * 1024 * 1024,
+                  "nginx_access_lines": 16 * 1024 * 1024,
+                  "nginx_site_lines": 128 * 1024,
+                  "wsgi_lines": 256 * 1024,
+                  "limit_event_count": 240,
+                  "limit_ordinary_count": 240,
+                  "limit_static_count": 240,
+                  "limit_realtime_count": 240,
+                  "driver_limit_count": 240,
+              }
+              for field, maximum in count_limits.items():
+                  value = evidence[field]
+                  if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
+                      raise SystemExit("invalid SSE QA HTTP 503 public count")
+              if evidence["nginx_error_offset_minutes"] is not None and (
+                  isinstance(evidence["nginx_error_offset_minutes"], bool)
+                  or not isinstance(evidence["nginx_error_offset_minutes"], int)
+                  or not -840 <= evidence["nginx_error_offset_minutes"] <= 840
+              ):
+                  raise SystemExit("invalid SSE QA HTTP 503 public timezone")
+              if not isinstance(evidence["target_access_seen"], bool):
+                  raise SystemExit("invalid SSE QA HTTP 503 public target flag")
+              if (
+                  evidence["limit_ordinary_count"]
+                  + evidence["limit_static_count"]
+                  + evidence["limit_realtime_count"]
+                  != evidence["limit_event_count"]
+                  or evidence["driver_limit_count"] > evidence["limit_ordinary_count"]
+              ):
+                  raise SystemExit("inconsistent SSE QA HTTP 503 public limit counts")
+              if evidence["cause"] == "limit_conn_sse_qa_per_ip" and (
+                  evidence["zone"] != "sse_qa_per_ip" or evidence["limit_event"] is None
+              ):
+                  raise SystemExit("inconsistent SSE QA HTTP 503 public finding")
+              if evidence["configuration_status"] == "confirmed" and (
+                  evidence["ordinary_http_per_ip_limit"] != 8
+                  or evidence["static_per_ip_limit"] != 8
+                  or evidence["realtime_per_ip_limit"] is not None
+                  or evidence["realtime_total_limit"] != 2
+              ):
+                  raise SystemExit("inconsistent SSE QA HTTP 503 public scope")
+          elif operation == "sse_qa_http_403_v1":
+              import re
+              evidence = report.get("public_evidence")
+              evidence_keys = {
+                  "cause", "driver_access_seen", "excavator_access_seen",
+                  "driver_denial_seen", "excavator_denial_seen",
+                  "driver_access_error_client_match", "excavator_access_error_client_match",
+                  "client_addresses_same", "common_client_available",
+                  "driver_matches_applied_allowlist", "excavator_matches_applied_allowlist",
+                  "common_client_matches_applied_allowlist",
+                  "nginx_error_source", "nginx_error_lines",
+                  "nginx_access_source", "nginx_access_lines",
+                  "wsgi_source", "wsgi_lines", "nginx_error_offset_minutes",
+                  "access_row_count", "denial_event_count", "upstream_event_count",
+              }
+              if not isinstance(evidence, dict) or set(evidence) != evidence_keys:
+                  raise SystemExit("invalid SSE QA HTTP 403 public evidence")
+              if evidence["cause"] not in {
+                  "allowlist_access_forbidden_by_rule", "upstream_or_application",
+                  "other_nginx_or_access_layer", "not_established",
+              }:
+                  raise SystemExit("invalid SSE QA HTTP 403 public cause")
+              boolean_fields = {
+                  "driver_access_seen", "excavator_access_seen",
+                  "driver_denial_seen", "excavator_denial_seen",
+                  "driver_access_error_client_match", "excavator_access_error_client_match",
+                  "client_addresses_same", "common_client_available",
+                  "driver_matches_applied_allowlist", "excavator_matches_applied_allowlist",
+                  "common_client_matches_applied_allowlist",
+              }
+              if any(type(evidence[field]) is not bool for field in boolean_fields):
+                  raise SystemExit("invalid SSE QA HTTP 403 public boolean")
+              file_source_pattern = re.compile(
+                  r"(?:ok:ok_regular|unavailable:(?:missing|type_rejected|symlink_target_rejected|read_error))\Z"
+              )
+              for field in ("nginx_error_source", "nginx_access_source"):
+                  if not isinstance(evidence[field], str) or not file_source_pattern.fullmatch(evidence[field]):
+                      raise SystemExit("invalid SSE QA HTTP 403 public file source")
+              if not isinstance(evidence["wsgi_source"], str) or not re.fullmatch(
+                  r"(?:ok:ok_command|error:command_error|unavailable:command_error|not_required:not_queried)\Z",
+                  evidence["wsgi_source"],
+              ):
+                  raise SystemExit("invalid SSE QA HTTP 403 public WSGI source")
+              for field, maximum in {
+                  "nginx_error_lines": 16 * 1024 * 1024,
+                  "nginx_access_lines": 16 * 1024 * 1024,
+                  "wsgi_lines": 256 * 1024,
+                  "access_row_count": 40,
+                  "denial_event_count": 240,
+                  "upstream_event_count": 50,
+              }.items():
+                  value = evidence[field]
+                  if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
+                      raise SystemExit("invalid SSE QA HTTP 403 public count")
+              if evidence["nginx_error_offset_minutes"] is not None and (
+                  isinstance(evidence["nginx_error_offset_minutes"], bool)
+                  or not isinstance(evidence["nginx_error_offset_minutes"], int)
+                  or not -840 <= evidence["nginx_error_offset_minutes"] <= 840
+              ):
+                  raise SystemExit("invalid SSE QA HTTP 403 public timezone")
+              if evidence["client_addresses_same"] != evidence["common_client_available"]:
+                  raise SystemExit("inconsistent SSE QA HTTP 403 common client")
+              if evidence["common_client_matches_applied_allowlist"] and not (
+                  evidence["driver_matches_applied_allowlist"]
+                  and evidence["excavator_matches_applied_allowlist"]
+                  and evidence["client_addresses_same"]
+              ):
+                  raise SystemExit("inconsistent SSE QA HTTP 403 allowlist match")
+              if evidence["cause"] == "allowlist_access_forbidden_by_rule" and not all(
+                  evidence[field]
+                  for field in (
+                      "driver_access_seen", "excavator_access_seen",
+                      "driver_denial_seen", "excavator_denial_seen",
+                      "driver_access_error_client_match", "excavator_access_error_client_match",
+                  )
+              ):
+                  raise SystemExit("inconsistent SSE QA HTTP 403 denial finding")
+          with open(sys.argv[2], "wb") as output:
+              output.write(ciphertext)
+          print(f"DIAGNOSTIC_CAPTURED operation={operation} rows={rows} truncated={str(truncated).lower()}")
+          print(f"DIAGNOSTIC_CIPHERTEXT_SHA256={actual_sha}")
+          if operation == "sse_qa_http_503_v1":
+              print(
+                  "SSE_QA_HTTP_503_FINDING "
+                  f"cause={evidence['cause']} zone={evidence['zone'] or 'none'}"
+              )
+              print(
+                  "SSE_QA_HTTP_503_SCOPE "
+                  f"status={evidence['configuration_status']} "
+                  f"ordinary={evidence['ordinary_http_per_ip_limit']} "
+                  f"static={evidence['static_per_ip_limit']} "
+                  f"realtime_per_ip={evidence['realtime_per_ip_limit']} "
+                  f"realtime_total={evidence['realtime_total_limit']}"
+              )
+              print(
+                  "SSE_QA_HTTP_503_SOURCES "
+                  f"error={evidence['nginx_error_source']}:{evidence['nginx_error_lines']} "
+                  f"access={evidence['nginx_access_source']}:{evidence['nginx_access_lines']} "
+                  f"site={evidence['nginx_site_source']}:{evidence['nginx_site_lines']} "
+                  f"wsgi={evidence['wsgi_source']}:{evidence['wsgi_lines']}"
+              )
+              print(
+                  "SSE_QA_HTTP_503_CORRELATION "
+                  f"error_offset_minutes={evidence['nginx_error_offset_minutes']} "
+                  f"target_access_seen={str(evidence['target_access_seen']).lower()} "
+                  f"limit_events={evidence['limit_event_count']} "
+                  f"ordinary={evidence['limit_ordinary_count']} "
+                  f"static={evidence['limit_static_count']} "
+                  f"realtime={evidence['limit_realtime_count']} "
+                  f"driver={evidence['driver_limit_count']}"
+              )
+              if evidence["target_access"] is not None:
+                  print(f"SSE_QA_HTTP_503_ACCESS {evidence['target_access']}")
+              if evidence["limit_event"] is not None:
+                  print(f"SSE_QA_HTTP_503_LIMIT {evidence['limit_event']}")
+          elif operation == "sse_qa_http_403_v1":
+              print(
+                  "SSE_QA_HTTP_403_FINDING "
+                  f"cause={evidence['cause']} "
+                  f"driver_access={str(evidence['driver_access_seen']).lower()} "
+                  f"excavator_access={str(evidence['excavator_access_seen']).lower()} "
+                  f"driver_denial={str(evidence['driver_denial_seen']).lower()} "
+                  f"excavator_denial={str(evidence['excavator_denial_seen']).lower()}"
+              )
+              print(
+                  "SSE_QA_HTTP_403_CLIENT_COMPARISON "
+                  f"same={str(evidence['client_addresses_same']).lower()} "
+                  f"driver_matches_applied={str(evidence['driver_matches_applied_allowlist']).lower()} "
+                  f"excavator_matches_applied={str(evidence['excavator_matches_applied_allowlist']).lower()} "
+                  f"common_matches_applied={str(evidence['common_client_matches_applied_allowlist']).lower()}"
+              )
+              print(
+                  "SSE_QA_HTTP_403_SOURCES "
+                  f"error={evidence['nginx_error_source']}:{evidence['nginx_error_lines']} "
+                  f"access={evidence['nginx_access_source']}:{evidence['nginx_access_lines']} "
+                  f"wsgi={evidence['wsgi_source']}:{evidence['wsgi_lines']} "
+                  f"error_offset_minutes={evidence['nginx_error_offset_minutes']}"
+              )
+          PY
+            report_code=$?
+            set -e
+            if [[ "$report_code" == "0" ]]; then
+              report_status=ok
+            else
+              report_status=invalid
+              echo "DIAGNOSTIC_ENVELOPE_INVALID"
+            fi
+          else
+            report_status=receiver_error
+            echo "DIAGNOSTIC_FAILURE_CAPTURED receiver_status=$RECEIVER_STATUS"
+            if [[ -f "$receiver_error" ]]; then
+              echo "DIAGNOSTIC_ERROR_SHA256=$(sha256sum "$receiver_error" | cut -d' ' -f1)"
+            fi
+          fi
+          printf 'report_status=%s\n' "$report_status" >> "$GITHUB_OUTPUT"
+
+      - name: Upload encrypted diagnostic artifact
+        if: ${{ inputs.mode == 'diagnose' && always() && steps.validate_diagnostic.outputs.report_status == 'ok' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: production-diagnostic-${{ github.run_id }}
+          path: ${{ runner.temp }}/production-diagnostic-${{ github.run_id }}.cms
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Fail after preserving encrypted diagnostic error
+        if: ${{ inputs.mode == 'diagnose' && always() && steps.validate_diagnostic.outputs.report_status != 'ok' }}
+        run: |
+          echo "Restricted production diagnostic request failed before a valid encrypted artifact was produced."
+          exit 1
+
+      - name: Verify public web health
+        if: ${{ inputs.mode == 'deploy' || inputs.mode == 'deploy_migrations' || inputs.mode == 'apply_data' || inputs.mode == 'rollback' }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 6 --retry-delay 5 --retry-all-errors https://driverform.ru/ >/dev/null
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors https://driverform.ru/driver-sw.js >/dev/null
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors https://driverform.ru/excavator-sw.js >/dev/null
+
+      - name: Verify published APK and manifest
+        if: ${{ inputs.mode == 'publish_apk' }}
+        working-directory: mobile/capacitor-shell
+        env:
+          APK_PROFILE: ${{ inputs.apk_profile }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, urllib.request
+          profile = os.environ["APK_PROFILE"]
+          expected = json.load(open(f"dist/{profile}-update.json", encoding="utf-8"))
+          with urllib.request.urlopen(f"https://driverform.ru/media/apk/{profile}-update.json") as response:
+              published = json.load(response)
+          if published != expected:
+              raise SystemExit("published APK manifest differs from the release")
+          with urllib.request.urlopen(published["apkUrl"]) as response:
+              apk = response.read()
+          if hashlib.sha256(apk).hexdigest() != published["sha256"]:
+              raise SystemExit("published APK SHA-256 mismatch")
+          PY
+
+      - name: Remove transient release archive
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          rm -f -- "$RUNNER_TEMP/accounting-release.tar.gz"

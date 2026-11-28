@@ -6,7 +6,11 @@
     var STORE_NAME = "events";
     var LEGACY_PREFIX = "excavator-field-outbox-v1:";
     var RETRY_BASE_MS = 2000;
-    var RETRY_MAX_MS = 60000;
+    // Карьер: связь бывает нестабильна без браузерного online/offline события
+    // (сервер временно не отвечает, а не пропадает интерфейс) — окно старого
+    // отказа 60 с держало «куда ехать» у водителя слишком долго. 80 машин с
+    // повтором раз в 8 с — для сервера не нагрузка.
+    var RETRY_MAX_MS = 8000;
     var DEFAULT_BATCH_SIZE = 25;
 
     function clone(value) {
@@ -18,6 +22,26 @@
             || String(left.event_id || "").localeCompare(String(right.event_id || ""));
     }
 
+    /* Метка этой загрузки страницы и монотонные часы. По ним видно, ушло ли
+       событие сразу после создания или пролежало в очереди. Date.now() для
+       этого не годится: именно его и переставляют вручную, а performance.now()
+       к часам не привязан и назад не идёт. Метка страницы обязательна: после
+       перезагрузки отсчёт performance.now() начинается заново, и без неё
+       пролежавшее событие выглядело бы только что созданным. */
+    var PAGE_SESSION = "page-" + Math.random().toString(36).slice(2) + "-" + Date.now().toString(36);
+    var SENT_LIVE_WINDOW_MS = 10000;
+
+    function monotonicNow() {
+        var clock = root && root.performance;
+        return (clock && typeof clock.now === "function") ? clock.now() : NaN;
+    }
+
+    function eventWasSentLive(event) {
+        return event.created_session === PAGE_SESSION
+            && isFinite(Number(event.created_mono))
+            && (monotonicNow() - Number(event.created_mono)) < SENT_LIVE_WINDOW_MS;
+    }
+
     function wireEvent(event) {
         var value = clone(event);
         delete value.sync_state;
@@ -25,6 +49,20 @@
         delete value.next_retry_at;
         delete value.last_error;
         delete value.last_error_code;
+        delete value.created_session;
+        delete value.created_mono;
+        return value;
+    }
+
+    function outgoingEvent(event) {
+        /* Событие, ушедшее сразу после нажатия, сервер применяет по времени
+           своей расписки: телефон не мог быть офлайн эти секунды, значит его
+           час просто неверен, а не действие давнее. Флаг живёт на верхнем
+           уровне, а не в payload: payload входит в отпечаток события, а при
+           повторе очереди флаг обязан смениться — иначе сервер сочтёт повтор
+           другим событием, и действие машиниста потеряется. */
+        var value = wireEvent(event);
+        if (eventWasSentLive(event)) value.sent_live = true;
         return value;
     }
 
@@ -44,13 +82,66 @@
             JSON.stringify(canonicalValue(wireEvent(right)));
     }
 
+    function recoverableDeviceClockConflict(event) {
+        if (!event || event.sync_state !== "conflict") return false;
+        return event.last_error_code === "device_clock_ahead"
+            || /(часы|время) устройства.*опережа(ют|ет) сервер/i.test(String(event.last_error || ""));
+    }
+
+    function recoverableDependencyConflict(event) {
+        if (!event || event.sync_state !== "conflict") return false;
+        return event.last_error_code === "dependency_rejected"
+            || /предыдущее (событие|связанное действие).*требует сверки/i.test(String(event.last_error || ""));
+    }
+
+    function recoverableRemovedRefusal(event) {
+        if (!event || event.sync_state !== "conflict") return false;
+        return event.event_type === "excavator.trip.loaded"
+            && event.last_error_code === "post_unload_cooldown";
+    }
+
+    function confirmedRemovedRefusalRecovery(confirmation) {
+        var result = confirmation && confirmation.result;
+        if (!result || (result.status !== "accepted" && result.status !== "deduplicated")) return false;
+        var direct = result.conflict_recovery;
+        var dependent = result.dependency_recovery;
+        return Boolean(
+            direct && direct.reason === "removed_refusal"
+            || dependent && dependent.reason === "removed_refusal_chain"
+        );
+    }
+
+    /* 409 inactive_role от ActiveRoleSessionMiddleware (users/middleware.py:197-251):
+       роль переведена в просмотр, и POST /offline-events/sync/ отклонён до view —
+       в теле только {ok:false, code, error}, без results. Это не сеть: повтор
+       каждые 2-8 с ничего не изменит, а события при этом навсегда оставались
+       «Ожидает отправки» и никогда не попадали в «Нужна сверка».
+       Отправитель экрана отдаёт только текст отказа, поэтому распознаём и текст
+       middleware; структурированный код (code/role_active) имеет приоритет. */
+    var INACTIVE_ROLE_MARKER = /inactive_role|роль\s+неактивна/i;
+    var INACTIVE_ROLE_MESSAGE = "Роль неактивна — доступен только просмотр";
+    function inactiveRoleRefusal(error) {
+        if (!error) return false;
+        if (String(error.code || "") === "inactive_role") return true;
+        if (error.role_active === false || error.roleActive === false) return true;
+        return INACTIVE_ROLE_MARKER.test(String(error.message || error || ""));
+    }
+
     function createLocalStorageAdapter(storage, queueKey) {
         var key = LEGACY_PREFIX + queueKey;
         var sequenceKey = key + ":sequence";
+        var confirmedKey = key + ":confirmed";
         function read() {
             var parsed = JSON.parse(storage.getItem(key) || "[]");
             if (!Array.isArray(parsed)) throw new Error("Повреждена локальная очередь погрузок.");
             return parsed.sort(compareEvents);
+        }
+        function readConfirmed() {
+            var parsed = JSON.parse(storage.getItem(confirmedKey) || "[]");
+            if (!Array.isArray(parsed)) throw new Error("Повреждён журнал подтверждённых действий.");
+            return parsed.sort(function (left, right) {
+                return compareEvents(left.event || {}, right.event || {});
+            });
         }
         return {
             kind: "localStorage",
@@ -65,6 +156,26 @@
             remove: function (eventId) {
                 storage.setItem(key, JSON.stringify(read().filter(function (item) {
                     return item.event_id !== eventId;
+                })));
+                return Promise.resolve();
+            },
+            confirmed: function () { return Promise.resolve(readConfirmed().map(clone)); },
+            getConfirmed: function (eventId) {
+                var record = readConfirmed().find(function (item) {
+                    return item.event && item.event.event_id === eventId;
+                });
+                return Promise.resolve(record ? clone(record) : null);
+            },
+            confirm: function (event, result) {
+                var records = readConfirmed().filter(function (item) {
+                    return !item.event || item.event.event_id !== event.event_id;
+                });
+                records.push({event: clone(event), result: clone(result || {}), confirmed_at: new Date().toISOString()});
+                storage.setItem(confirmedKey, JSON.stringify(records.sort(function (left, right) {
+                    return compareEvents(left.event || {}, right.event || {});
+                }).slice(-200)));
+                storage.setItem(key, JSON.stringify(read().filter(function (item) {
+                    return item.event_id !== event.event_id;
                 })));
                 return Promise.resolve();
             },
@@ -107,6 +218,10 @@
     function createIndexedDbAdapter(indexedDB, queueKey) {
         var dbPromise = openIndexedDb(indexedDB);
         var sequenceStorageId = queueKey + ":__sequence__";
+        var confirmationQueueKey = queueKey + ":confirmations";
+        function confirmationStorageId(eventId) {
+            return queueKey + ":__confirmed__:" + eventId;
+        }
         function transaction(mode, operation) {
             return dbPromise.then(function (db) {
                 return new Promise(function (resolve, reject) {
@@ -140,6 +255,39 @@
             },
             remove: function (eventId) {
                 return transaction("readwrite", function (store) { store.delete(queueKey + ":" + eventId); });
+            },
+            confirmed: function () {
+                return dbPromise.then(function (db) {
+                    var tx = db.transaction(STORE_NAME, "readonly");
+                    var index = tx.objectStore(STORE_NAME).index("queue_key");
+                    return idbRequest(index.getAll(confirmationQueueKey)).then(function (rows) {
+                        return rows.map(function (row) { return clone(row.confirmation); }).sort(function (left, right) {
+                            return compareEvents(left.event || {}, right.event || {});
+                        });
+                    });
+                });
+            },
+            getConfirmed: function (eventId) {
+                return dbPromise.then(function (db) {
+                    var tx = db.transaction(STORE_NAME, "readonly");
+                    return idbRequest(tx.objectStore(STORE_NAME).get(confirmationStorageId(eventId))).then(function (row) {
+                        return row ? clone(row.confirmation) : null;
+                    });
+                });
+            },
+            confirm: function (event, result) {
+                return transaction("readwrite", function (store) {
+                    store.put({
+                        storage_id: confirmationStorageId(event.event_id),
+                        queue_key: confirmationQueueKey,
+                        confirmation: {
+                            event: clone(event),
+                            result: clone(result || {}),
+                            confirmed_at: new Date().toISOString()
+                        }
+                    });
+                    store.delete(queueKey + ":" + event.event_id);
+                });
             },
             replace: function (events) {
                 return dbPromise.then(function (db) {
@@ -256,6 +404,18 @@
             return adapterPromise.then(function (adapter) { return adapter.remove(eventId); });
         }
 
+        function confirmations() {
+            return adapterPromise.then(function (adapter) { return adapter.confirmed(); });
+        }
+
+        function getConfirmed(eventId) {
+            return adapterPromise.then(function (adapter) { return adapter.getConfirmed(eventId); });
+        }
+
+        function confirm(event, result) {
+            return adapterPromise.then(function (adapter) { return adapter.confirm(event, result); });
+        }
+
         function queue(event) {
             return list().then(function (events) {
                 var existing = events.find(function (item) { return item.event_id === event.event_id; });
@@ -265,15 +425,28 @@
                     }
                     return clone(existing);
                 }
+                return getConfirmed(event.event_id).then(function (acknowledged) {
+                    if (acknowledged) {
+                        if (!sameWireEvent(acknowledged.event, event)) {
+                            throw new Error("Идентификатор события уже занят другим действием.");
+                        }
+                        return Object.assign(clone(acknowledged.event), {
+                            sync_state: "confirmed",
+                            server_result: clone(acknowledged.result || {})
+                        });
+                    }
                 var stored = Object.assign({}, clone(event), {
                     sync_state: "pending",
                     attempt_count: Number(event.attempt_count || 0),
                     next_retry_at: Number(event.next_retry_at || 0),
-                    last_error: String(event.last_error || "")
+                    last_error: String(event.last_error || ""),
+                    created_session: PAGE_SESSION,
+                    created_mono: monotonicNow()
                 });
                 return persist(stored).then(function () {
                     storageError = null;
                     return list().then(function (next) { notify(next, {reason: "queued", event: clone(stored)}); return clone(stored); });
+                });
                 });
             });
         }
@@ -313,6 +486,36 @@
                 next_retry_at: Date.now() + retryDelay(attempts),
                 last_error: String(errorText || "Сервер временно недоступен")
             });
+        }
+
+        /* Неактивная роль — состояние допуска, а не отказ события: записи не
+           удаляем и не повторяем по таймеру. auth_required — существующий
+           терминальный статус очереди: он уходит из «Ожидает отправки» в
+           «Нужна сверка» и возобновляется при загрузке экрана с рабочей ролью
+           (restore({resumeAuthRequired: true})), то есть после восстановления
+           роли работа уходит сама. */
+        function parkInactiveRole(events) {
+            var chain = Promise.resolve();
+            events.forEach(function (event) {
+                chain = chain.then(function () {
+                    return updateEvent(event.event_id, {
+                        sync_state: "auth_required",
+                        last_error_code: "inactive_role",
+                        last_error: INACTIVE_ROLE_MESSAGE,
+                        next_retry_at: 0
+                    }).then(function () {
+                        if (typeof options.onAttention === "function") {
+                            options.onAttention(clone(event), {
+                                event_id: event.event_id,
+                                status: "auth_required",
+                                code: "inactive_role",
+                                message: INACTIVE_ROLE_MESSAGE
+                            });
+                        }
+                    });
+                });
+            });
+            return chain;
         }
 
         function eligible(events) {
@@ -401,7 +604,7 @@
                         ) {
                             return markRetry(event, "Сервер не вернул ID созданного рейса.");
                         }
-                        return remove(event.event_id).then(list).then(function (remaining) {
+                        return confirm(event, result).then(list).then(function (remaining) {
                             notify(remaining, {reason: "confirmed", event: clone(event)});
                             if (typeof options.onConfirmed === "function") return options.onConfirmed(clone(event), clone(result));
                         });
@@ -409,6 +612,7 @@
                     if (status === "conflict" || status === "invalid" || status === "auth_required") {
                         return updateEvent(event.event_id, {
                             sync_state: status,
+                            last_error_code: String(result.code || ""),
                             last_error: String(result.message || result.error || status),
                             next_retry_at: 0
                         }).then(function () {
@@ -437,13 +641,14 @@
                             notify(sending, {reason: "sending"});
                             var request;
                             try {
-                                request = options.send(batch.map(wireEvent));
+                                request = options.send(batch.map(outgoingEvent));
                             } catch (error) {
                                 request = Promise.reject(error);
                             }
                             return Promise.resolve(request).then(function (payload) {
                                 return applyResults(batch, payload);
                             }, function (error) {
+                                if (inactiveRoleRefusal(error)) return parkInactiveRole(batch);
                                 var chain = Promise.resolve();
                                 batch.forEach(function (event) {
                                     chain = chain.then(function () { return markRetry(event, error.message || error); });
@@ -466,15 +671,49 @@
 
         function restore(restoreOptions) {
             restoreOptions = restoreOptions || {};
-            return list().then(function (events) {
+            return Promise.all([list(), confirmations()]).then(function (stored) {
+                var events = stored[0];
+                var confirmed = stored[1];
+                var recoverable = Object.create(null);
+                confirmed.forEach(function (confirmation) {
+                    if (
+                        confirmedRemovedRefusalRecovery(confirmation)
+                        && confirmation.event
+                        && confirmation.event.event_id
+                    ) {
+                        recoverable[confirmation.event.event_id] = true;
+                    }
+                });
+                events.forEach(function (event) {
+                    if (recoverableDeviceClockConflict(event) || recoverableRemovedRefusal(event)) {
+                        recoverable[event.event_id] = true;
+                    }
+                });
+                var changed = true;
+                while (changed) {
+                    changed = false;
+                    events.forEach(function (event) {
+                        if (
+                            recoverableDependencyConflict(event)
+                            && !recoverable[event.event_id]
+                            && (event.depends_on || []).some(function (dependency) { return recoverable[dependency]; })
+                        ) {
+                            recoverable[event.event_id] = true;
+                            changed = true;
+                        }
+                    });
+                }
                 var chain = Promise.resolve();
                 events.forEach(function (event) {
                     if (
                         event.sync_state === "syncing"
                         || (event.sync_state === "auth_required" && restoreOptions.resumeAuthRequired === true)
+                        || recoverable[event.event_id]
                     ) {
                         event.sync_state = "pending";
                         event.next_retry_at = 0;
+                        event.last_error_code = "";
+                        event.last_error = "";
                     }
                     chain = chain.then(function () { return persist(event); });
                 });
@@ -511,6 +750,12 @@
             queue: queue,
             flush: flush,
             pending: list,
+            confirmed: confirmations,
+            getServerMapping: function (eventId) {
+                return getConfirmed(String(eventId || "")).then(function (record) {
+                    return record && record.result ? clone(record.result.server_ids || null) : null;
+                });
+            },
             allocateSequence: allocateSequence,
             discardUnsent: discardUnsent,
             retryNow: retryNow,

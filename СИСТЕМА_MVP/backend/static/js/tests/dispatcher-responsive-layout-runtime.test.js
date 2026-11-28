@@ -20,20 +20,24 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const {dispatcherScreenSource} = require("./dispatcher-screen-source");
+const {dispatcherStyleSource} = require("./dispatcher-style-source");
 
 const BACKEND = path.resolve(__dirname, "..", "..", "..");
-const TEMPLATE = fs.readFileSync(
-    path.join(BACKEND, "templates", "trips", "dispatcher_control.html"),
+const TEMPLATE = dispatcherScreenSource();
+const BOARD_RUNTIME = fs.readFileSync(
+    path.join(BACKEND, "static", "js", "dispatcher-board-v1.js"),
+    "utf8"
+);
+const MUTATIONS_RUNTIME = fs.readFileSync(
+    path.join(BACKEND, "static", "js", "dispatcher-board-mutations-v1.js"),
     "utf8"
 );
 const SCRIPT = fs.readFileSync(
-    path.join(BACKEND, "static", "js", "dispatcher-control-v1.js"),
+    path.join(BACKEND, "static", "js", "dispatcher-complex-truck-racks-v1.js"),
     "utf8"
 );
-const CSS = fs.readFileSync(
-    path.join(BACKEND, "static", "css", "dispatcher-control-v1.css"),
-    "utf8"
-);
+const CSS = dispatcherStyleSource();
 
 const GAP = 6;
 const MAX = { w: 168, h: 124 };
@@ -150,7 +154,7 @@ test("плитка не становится вертикальной: кори�
 
 test("размер плитки один на всей доске", () => {
     for (const source of [TEMPLATE, SCRIPT]) {
-        assert.match(source, /function refreshAllComplexTruckRacks/);
+        assert.match(source, /function refresh(?:AllComplexTruckRacks|All)\(/);
         assert.match(source, /if \(!common \|\| \(size\.w \* size\.h\) < \(common\.w \* common\.h\)\)/);
         assert.match(source, /applyComplexTruckLayout\(m\.rack, m\.tiles, m\.empty, common/);
     }
@@ -191,6 +195,34 @@ test("номер не лежит поверх картинки", () => {
     assert.match(
         CSS,
         /\.complex-truck-tile > strong,[\s\S]*?\.complex-truck-tile > img,[\s\S]*?\.complex-truck-tile > span \{[^}]*position: static;/s
+    );
+});
+
+test("полное имя экскаватора в гараже не делит верхнюю строку с планом", () => {
+    assert.match(
+        TEMPLATE,
+        /<strong title="\{\{ tile\.display_name \}\}">\{\{ tile\.display_name \}\}<\/strong>/
+    );
+    assert.doesNotMatch(TEMPLATE, /tile\.display_name\|truncate/);
+    assert.match(
+        TEMPLATE,
+        /\{% if tile\.plan_has_plan %\}<em class="dispatcher-tile-plan-percent">\{\{ tile\.plan_percent_label \}\}<\/em>\{% endif %\}/
+    );
+
+    const nameRule = CSS.match(/\.dispatcher-excavator-garage-tile strong \{([^}]*)\}/);
+    assert.ok(nameRule, "стиль полного имени гаражного экскаватора не найден");
+    assert.match(nameRule[1], /right:\s*14px;/);
+    assert.match(nameRule[1], /font-size:\s*clamp\(10px, \.68vw, 12px\);/);
+    assert.match(nameRule[1], /white-space:\s*nowrap;/);
+
+    const planRule = CSS.match(/\.dispatcher-excavator-garage-tile \.dispatcher-tile-plan-percent \{([^}]*)\}/);
+    assert.ok(planRule, "стиль процента плана гаражного экскаватора не найден");
+    assert.match(planRule[1], /top:\s*17px;/);
+    assert.doesNotMatch(planRule[1], /top:\s*3px;/);
+
+    assert.match(
+        MUTATIONS_RUNTIME,
+        /slot \? "<strong>" \+ escapeHtml\(slot\) \+ "<\/strong>"/
     );
 });
 
@@ -278,7 +310,7 @@ test("карточка, собранная скриптом в пустой зо
        мобильного контура; на настольном пульте она растворяется, иначе
        области сетки head/info не находят своих элементов. */
     assert.match(CSS, /> \.complex-work-head \{[^}]*display: contents;/s);
-    for (const source of [TEMPLATE, SCRIPT]) {
+    for (const source of [TEMPLATE, MUTATIONS_RUNTIME]) {
         const from = source.indexOf('targetCard.innerHTML =');
         assert.notEqual(from, -1, "сборщик карточки не найден");
         const builder = source.slice(from, source.indexOf("tile.remove();", from));
@@ -290,4 +322,13 @@ test("карточка, собранная скриптом в пустой зо
         /* Полоса — только на настольном пульте, у горного мастера её нет. */
         assert.match(builder, /mining-master-mobile-screen/);
     }
+});
+
+test("desktop-доска делегирует раскладку отдельному владельцу", () => {
+    assert.match(SCRIPT, /function createDispatcherComplexTruckRacks\(options\)/);
+    assert.match(SCRIPT, /global\.createDispatcherComplexTruckRacks = createDispatcherComplexTruckRacks/);
+    assert.match(SCRIPT, /sortEquipmentList\(rack, "\.complex-truck-tile"\)/);
+    assert.doesNotMatch(BOARD_RUNTIME, /function complexTileForGrid\(/);
+    assert.doesNotMatch(BOARD_RUNTIME, /function watchComplexTruckRacks\(/);
+    assert.match(BOARD_RUNTIME, /var complexTruckRacks = options\.complexTruckRacks \|\| \{\}/);
 });

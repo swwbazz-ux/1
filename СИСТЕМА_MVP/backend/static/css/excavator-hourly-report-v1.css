@@ -321,6 +321,79 @@ body.eo-hourly-report-open {
     line-height: 1.25;
 }
 
+.eo-hourly-report__downtimes {
+    padding: 10px 12px 11px;
+    border-top: 1px solid rgba(109, 139, 146, .55);
+    background: rgba(9, 27, 33, .5);
+}
+
+.eo-hourly-report__downtime-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+    margin-bottom: 4px;
+}
+
+.eo-hourly-report__downtime-header > strong {
+    min-width: 0;
+    color: #aac0c5;
+    font-size: clamp(15px, 4.2vw, 18px);
+    line-height: 1.15;
+}
+
+.eo-hourly-report__downtime-total {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    border: 1px solid color-mix(in srgb, var(--eo-hour-accent) 26%, transparent);
+    border-radius: 12px;
+    background: var(--eo-hour-soft);
+    color: var(--eo-hour-accent);
+    font-size: clamp(13px, 3.8vw, 16px);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.eo-hourly-report__downtime-list {
+    display: grid;
+}
+
+.eo-hourly-report__downtime-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: baseline;
+    padding: 6px 0 4px;
+    border-top: 1px solid rgba(109, 139, 146, .32);
+    color: #d4e0e2;
+    font-size: clamp(13px, 3.9vw, 16px);
+    line-height: 1.2;
+}
+
+.eo-hourly-report__downtime-row span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.eo-hourly-report__downtime-row strong {
+    color: #edf5f6;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.eo-hourly-report__downtime-empty {
+    margin: 0;
+    padding: 7px 0 2px;
+    border-top: 1px solid rgba(109, 139, 146, .32);
+    color: #81999e;
+    font-size: 13px;
+    line-height: 1.2;
+}
+
 .eo-hourly-report__meta {
     display: grid;
     gap: 4px;

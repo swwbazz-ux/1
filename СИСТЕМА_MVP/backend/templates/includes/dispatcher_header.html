@@ -5,19 +5,37 @@
 
     <section class="dispatcher-command-main" aria-label="{% if dispatcher_main_label %}{{ dispatcher_main_label }}{% else %}Текущий раздел{% endif %}">
         <div class="dispatcher-command-context">
-            <strong>{% if dispatcher_header_screen %}{{ dispatcher_header_screen }}{% else %}Пульт смены{% endif %}</strong>
+            <strong>{% if deputy_dispatcher_viewer %}Диспетчерский пульт{% elif dispatcher_header_screen %}{{ dispatcher_header_screen }}{% else %}Пульт смены{% endif %}</strong>
             <span class="dispatcher-command-shift-name">{% if dispatcher_header_shift_label %}{{ dispatcher_header_shift_label }}{% elif dispatcher_header.shift_label %}{{ dispatcher_header.shift_label }}{% elif shift_label %}{{ shift_label }}{% else %}Первая смена{% endif %}</span>
-            <span class="dispatcher-command-date">{% if current_date %}{{ current_date }}{% elif dispatcher_header.current_date %}{{ dispatcher_header.current_date }}{% else %}{{ dispatcher_dashboard.current_date }}{% endif %}</span>
+            <span class="dispatcher-command-date">{% if dispatcher_header_shift_date %}{{ dispatcher_header_shift_date }}{% elif dispatcher_header.current_date %}{{ dispatcher_header.current_date }}{% elif current_date %}{{ current_date }}{% else %}{{ dispatcher_dashboard.current_date }}{% endif %}</span>
             <span class="dispatcher-command-time-range">{% if dispatcher_header_time_range %}{{ dispatcher_header_time_range }}{% elif dispatcher_header.dispatcher_header_time_range %}{{ dispatcher_header.dispatcher_header_time_range }}{% else %}07:00-19:00{% endif %}</span>
         </div>
-        {% include "includes/dispatcher_nav.html" %}
+        {% if deputy_dispatcher_viewer %}
+            <span>Зам. начальника горного участка · Только просмотр</span>
+        {% else %}
+            {% include "includes/dispatcher_nav.html" %}
+        {% endif %}
+        {% if dispatcher_nav_active == "control" and not mining_master_mobile_enabled %}
+        {# Живой поиск техники: набранный номер подсвечивает машину везде, где она стоит на пульте. Только на пульте смены — на других экранах доски нет. #}
+        <label class="dispatcher-equipment-search" data-dispatcher-equipment-search-box>
+            <svg class="dispatcher-equipment-search-cap" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="2.2"></circle><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path></svg>
+            <input type="search" autocomplete="off" spellcheck="false" maxlength="3" aria-label="Найти технику по номеру" title="Номер техники: начните печатать в любом месте пульта" data-dispatcher-equipment-search>
+            <b class="dispatcher-equipment-search-count" data-dispatcher-equipment-search-count hidden></b>
+        </label>
+        {% endif %}
     </section>
 
+    {% if deputy_dispatcher_viewer %}
+    <nav class="dispatcher-command-actions deputy-board-navigation" aria-label="Навигация замначальника">
+        <a class="dispatcher-utility-link" href="{% url 'deputy_mining_manager_placement' %}">← Вернуться в расстановку</a>
+    </nav>
+    {% else %}
     <section class="dispatcher-command-actions" aria-label="{% if dispatcher_actions_label %}{{ dispatcher_actions_label }}{% else %}Действия смены{% endif %}">
         <span class="dispatcher-shift-slot">
             {% include "includes/dispatcher_shift_action.html" %}
         </span>
-        <div class="dispatcher-command-utility"{% if access.role.code == 'dispatcher' %} style="width: calc(100% + 42px); max-width: 342px; grid-template-columns: 38px 38px repeat(2, minmax(0, 1fr)); column-gap: 8px;"{% endif %}>
+        {% if not request.mining_master_tablet_control %}
+        <div class="dispatcher-command-utility"{% if access.role.code == 'dispatcher' %} style="width: calc(100% + 88px); max-width: 388px; grid-template-columns: 38px 38px 38px repeat(2, minmax(0, 1fr)); column-gap: 8px;"{% endif %}>
             {% if access.role.code == 'dispatcher' %}
                 <a
                     class="dispatcher-theme-button"
@@ -31,13 +49,30 @@
                         <path d="M4 19V13H9V19M9.5 19V9H14.5V19M15 19V5H20V19M3 19.5H21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
                     </svg>
                 </a>
+                <button
+                    type="button"
+                    class="dispatcher-theme-button dispatcher-sound-button"
+                    data-dispatcher-sound-toggle
+                    aria-pressed="true"
+                    aria-label="Выключить звуковые оповещения"
+                    title="Звуковые оповещения включены"
+                >
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+                        <path d="M5 10V14H9L14 18V6L9 10H5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path>
+                        <path d="M17 9C18.3 10.5 18.3 13.5 17 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
+                        <path d="M19.5 6.5C22 9.5 22 14.5 19.5 17.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
+                        <path data-dispatcher-sound-muted-mark d="M4 4L20 20" stroke="currentColor" stroke-width="2" stroke-linecap="round" hidden></path>
+                    </svg>
+                </button>
             {% endif %}
             <button type="button" class="dispatcher-theme-button" data-dispatcher-theme-toggle title="День / Ночь">Д/Н</button>
             <a class="dispatcher-utility-link dispatcher-utility-back" href="{% url 'role_home' %}"><span aria-hidden="true"></span>Назад</a>
             <a class="dispatcher-utility-link dispatcher-utility-exit" href="{% url 'logout' %}"><span aria-hidden="true"></span>Выйти</a>
         </div>
+        {% endif %}
     </section>
 
+    {% endif %}
     <section class="dispatcher-clock dispatcher-radial-clock" aria-label="{% if dispatcher_clock_label %}{{ dispatcher_clock_label }}{% else %}Текущее время{% endif %}">
         <svg class="dispatcher-radial-clock-ring" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
             <circle class="dispatcher-radial-clock-base" cx="60" cy="60" r="52"></circle>
@@ -47,7 +82,7 @@
         <span class="dispatcher-radial-clock-dot" aria-hidden="true"></span>
         <span class="dispatcher-radial-clock-face">
             <strong>{% if current_time %}{{ current_time }}{% elif dispatcher_header.current_time %}{{ dispatcher_header.current_time }}{% else %}{{ dispatcher_dashboard.current_time }}{% endif %}</strong>
-            <span>{% if current_date %}{{ current_date }}{% elif dispatcher_header.current_date %}{{ dispatcher_header.current_date }}{% else %}{{ dispatcher_dashboard.current_date }}{% endif %}</span>
+            <span>{% if dispatcher_clock_date %}{{ dispatcher_clock_date }}{% elif dispatcher_header.clock_date %}{{ dispatcher_header.clock_date }}{% elif current_date %}{{ current_date }}{% elif dispatcher_header.current_date %}{{ dispatcher_header.current_date }}{% else %}{{ dispatcher_dashboard.current_date }}{% endif %}</span>
             <em>{% if dispatcher_clock_caption %}{{ dispatcher_clock_caption }}{% else %}текущее время{% endif %}</em>
         </span>
     </section>

@@ -177,6 +177,11 @@ WEBPUSH_VAPID_PRIVATE_KEY = os.getenv('DJANGO_WEBPUSH_VAPID_PRIVATE_KEY', '').st
 WEBPUSH_VAPID_PUBLIC_KEY = os.getenv('DJANGO_WEBPUSH_VAPID_PUBLIC_KEY', '').strip()
 WEBPUSH_CONTACT = os.getenv('DJANGO_WEBPUSH_CONTACT', 'mailto:admin@driverform.ru').strip()
 
+# Ключ Firebase хранится вне репозитория. Если путь не задан,
+# native push молча отключён, а остальные каналы работают как прежде.
+FCM_SERVICE_ACCOUNT_FILE = os.getenv('DJANGO_FCM_SERVICE_ACCOUNT_FILE', '').strip()
+FCM_PROJECT_ID = os.getenv('DJANGO_FCM_PROJECT_ID', '').strip()
+
 # Куда писать человеку, если система не нашла его номер. Ссылка на переписку в
 # мессенджере: номер в карточке правит администратор, и адресовать надо к нему,
 # а не к горному мастеру. Пустая строка — экран просто не покажет кнопку.
@@ -281,15 +286,20 @@ EXCAVATOR_QA_PIN = os.getenv('EXCAVATOR_QA_PIN', '').strip()
 # приложения работают с одной изолированной QA-базой и одним симулятором.
 DRIVER_QA_PHONE = os.getenv('DRIVER_QA_PHONE', '').strip()
 DRIVER_QA_PIN = os.getenv('DRIVER_QA_PIN', '').strip()
+# Отдельный доступ администратора нужен для QA-монитора и active probe.
+# После reset_excavator_qa он создаётся заново только из защищённого QA .env.
+ADMIN_QA_PHONE = os.getenv('ADMIN_QA_PHONE', '').strip()
+ADMIN_QA_PIN = os.getenv('ADMIN_QA_PIN', '').strip()
+EXCAVATOR_QA_REDIS_DB = os.getenv('EXCAVATOR_QA_REDIS_DB', '').strip()
+EXCAVATOR_QA_FIREBASE_PROJECT_ID = os.getenv(
+    'EXCAVATOR_QA_FIREBASE_PROJECT_ID',
+    '',
+).strip()
 EXCAVATOR_QA_TICK_SECONDS = _env_positive_int('EXCAVATOR_QA_TICK_SECONDS', 2)
 EXCAVATOR_QA_TRANSIT_SECONDS = _env_positive_int('EXCAVATOR_QA_TRANSIT_SECONDS', 12)
 EXCAVATOR_QA_TRUCK_COUNT = _env_positive_int('EXCAVATOR_QA_TRUCK_COUNT', 4)
 EXCAVATOR_QA_PLAN_TRIPS = _env_positive_int('EXCAVATOR_QA_PLAN_TRIPS', 20)
 DRIVER_QA_LOADING_SECONDS = _env_positive_int('DRIVER_QA_LOADING_SECONDS', 8)
-TRUCK_POST_UNLOAD_COOLDOWN_SECONDS = _env_positive_int(
-    'TRUCK_POST_UNLOAD_COOLDOWN_SECONDS',
-    600,
-)
 
 PORTAL_PRIVATE_MEDIA_ROOT = BASE_DIR / 'private_media'
 ROTATIONS_PRIVATE_MEDIA_ROOT = BASE_DIR / 'private_media' / 'rotations'
@@ -340,7 +350,7 @@ RATING_TV_QA_REPLAY_ARTIFACT = Path(
 )
 RATING_TV_QA_REPLAY_SHA256 = os.getenv(
     'RATING_TV_QA_REPLAY_SHA256',
-    'D48D515AA3CC9341AA31357D48C49982A4C3056E3D0E1A4D141DB1A4BA9C5106',
+    '1B60A59D7E42C83768AA76A1E0B2BD0627309654FCA99CB7B72FE302D64CEF95',
 ).strip().upper()
 RATING_TV_QA_FORMULA_REPLAY_DAY_ENABLED = _env_bool(
     'RATING_TV_QA_FORMULA_REPLAY_DAY_ENABLED',

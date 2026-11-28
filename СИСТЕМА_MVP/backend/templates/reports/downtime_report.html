@@ -1,10 +1,10 @@
-{% extends "base.html" %}
+{% extends "reports/management_linked_base.html" %}
 
 {% block title %}Отчет по простоям техники{% endblock %}
 {% block body_class %}dispatcher-control-screen{% endblock %}
 
 {% block body %}
-<main class="dispatcher-shell dispatcher-analytics-shell management-linked-report{% if access.role.code == 'dispatcher' %} is-dispatcher-report{% endif %}" data-dispatcher-theme>
+<main class="dispatcher-shell dispatcher-analytics-shell management-linked-report{% if access.role.code == 'dispatcher' or request.mining_master_tablet_control %} is-dispatcher-report{% endif %}" data-dispatcher-theme>
     <section class="dispatcher-analytics-board management-dashboard-board management-linked-report-board" aria-label="Простои">
         {% include "reports/includes/management_report_header.html" with active="downtime" title="Простои" subtitle="События простоев, причины, техника, длительность и критичность." export_url=export_url %}
         <div class="management-linked-report-content">
@@ -40,12 +40,14 @@
     <section class="card dispatcher-linked-actions-card">
         <div class="actions">
             <a class="button-link" href="{% url 'downtime_report_export' %}{% if filters.query_string %}?{{ filters.query_string }}{% endif %}">Выгрузить в Excel</a>
-            <a class="button-link button-secondary" href="{% url 'mechanic_dashboard' %}">Экран механиков</a>
-            {% if access.role.code == 'dispatcher' or access.role.code == 'admin' %}
-                <a class="button-link button-secondary" href="{% url 'dispatcher_control' %}">Диспетчерский пульт</a>
+            {% if not request.mining_master_tablet_control %}
+                <a class="button-link button-secondary" href="{% url 'mechanic_dashboard' %}">Экран механиков</a>
+            {% endif %}
+            {% if access.role.code == 'dispatcher' or request.mining_master_tablet_control or access.role.code == 'admin' %}
+                <a class="button-link button-secondary" href="{% url 'dispatcher_control' %}">{% if request.mining_master_tablet_control %}Пульт горного мастера{% else %}Диспетчерский пульт{% endif %}</a>
             {% endif %}
             {% if access.role.code == 'manager' or access.role.code == 'admin' %}
-                <a class="button-link button-secondary" href="{% url 'management_dashboard' %}">Витрина руководства</a>
+                <a class="button-link button-secondary" href="{% url 'management_dashboard' %}{% if filters.date_from %}?date={{ filters.date_from|urlencode }}{% endif %}">Витрина руководства</a>
             {% endif %}
             {% if selected_single_date %}
                 <a class="button-link button-secondary" href="{% url 'customer_daily_report' %}?date={{ selected_single_date }}">Суточный отчет за дату</a>

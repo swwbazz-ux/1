@@ -1,0 +1,516 @@
+/* Угловая кнопка свободного ковша — сама и есть признак режима (плашку
+   «Свободный ковш · …» над барабаном убрали, владелец, 28.09.2026): выключен —
+   обычная приглушённая кнопка; включён (is-current, ставит driver-free-bucket-v1.js)
+   — яркая, насыщенным цветом режима, со светящейся рамкой и значком, как
+   активная кнопка «рука» ручного режима (.mobile-dial-action--manual.is-on). */
+body.driver-mobile-screen .mobile-dial-action--free-bucket:not(.is-current) .mobile-dial-action__face {
+    stroke-opacity: .42;
+}
+
+body.driver-mobile-screen .mobile-dial-action--free-bucket:not(.is-current) .mobile-dial-action__icon {
+    opacity: .55;
+}
+
+body.driver-mobile-screen .mobile-dial-action--free-bucket.is-current .mobile-dial-action__face {
+    fill: #221b33;
+    stroke-opacity: 1;
+    stroke-width: 2.4;
+}
+
+body.driver-mobile-screen .mobile-dial-action--free-bucket.is-current .mobile-dial-action__icon {
+    filter:
+        drop-shadow(0 0 5px rgba(var(--mobile-dial-accent-rgb), .75))
+        drop-shadow(0 1px 1px rgba(0, 0, 0, .6));
+}
+
+body.driver-mobile-screen .mobile-dial-action--free-bucket.is-local .mobile-dial-action__face {
+    stroke-dasharray: 5 4;
+}
+
+body.driver-mobile-screen .mobile-dial-action--free-bucket.is-review .mobile-dial-action__face {
+    stroke: #ff9c76;
+}
+
+body.driver-mobile-screen .driver-work-context-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+/* Окно выбора свободного ковша — в общем стиле окон водителя: то же окно, что
+   у выбора точки разгрузки (.driver-unload-sheet / -dialog / -tile,
+   mobile-dial-actions-v1.css): окно по центру, скругление 18px, плоские тёмные
+   карточки со скруглением как у плиток точек, простая рамка по цвету состояния,
+   те же кнопки «закрыть» и «отмена». Акцент окна и выбранной карточки — цвет
+   режима «свободный ковш», тот же токен, что у его угловой кнопки
+   (--driver-free-bucket-accent-rgb) (владелец, 28.09.2026: окно было «чужим» —
+   свои скругления и палитра). Номер экскаватора остаётся крупным. */
+body.driver-mobile-screen .driver-free-bucket-sheet {
+    --fb-rgb: var(--driver-free-bucket-accent-rgb, 172, 156, 199);
+    position: fixed;
+    inset: 0;
+    z-index: 170;
+    overflow: auto;
+    display: grid;
+    place-items: center;
+    padding: max(18px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom));
+    background: rgba(0, 7, 10, .78);
+    overscroll-behavior: contain;
+}
+
+body.driver-mobile-screen .driver-free-bucket-sheet[hidden] {
+    display: none;
+}
+
+body.driver-mobile-screen .driver-free-bucket-dialog {
+    position: relative;
+    width: min(100%, 430px);
+    max-height: min(86dvh, 680px);
+    margin: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    /* Верхний отступ несёт закреплённая шапка (.driver-free-bucket-top). */
+    padding: 0 18px 18px;
+    border: 1px solid rgba(var(--fb-rgb), .55);
+    border-radius: 18px;
+    color: #edf7f8;
+    background:
+        linear-gradient(145deg, rgba(21, 43, 50, .98), rgba(4, 17, 22, .99) 62%),
+        #07151a;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, .62), inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+
+/* Закреплённая шапка: заголовок, строка состояния и «закрыть» остаются на месте,
+   пока сетка из до десяти плиток прокручивается под ними. Фон непрозрачный, той
+   же основы, что окно; тонкая нижняя кромка цветом режима. */
+body.driver-mobile-screen .driver-free-bucket-top {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    margin: 0 -18px 12px;
+    padding: 18px 18px 10px;
+    background: linear-gradient(145deg, rgb(21, 43, 50), rgb(11, 28, 34) 70%);
+    border-bottom: 1px solid rgba(var(--fb-rgb), .22);
+}
+
+/* «Закрыть» — на одной оси с заголовком: и кружок, и строка заголовка ровно
+   44px высотой от верхнего отступа шапки, отступ от правого края равен левому
+   отступу заголовка (18px). Крестик — по центру кружка: сетка, без отступов
+   кнопки (владелец, 28.09.2026: «стоит криво»). */
+body.driver-mobile-screen .driver-free-bucket-close {
+    position: absolute;
+    top: 18px;
+    right: 18px;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid rgba(151, 181, 190, .28);
+    border-radius: 50%;
+    background: rgba(255, 255, 255, .05);
+    color: #cad8dc;
+    font-size: 28px;
+    font-weight: 300;
+    line-height: 1;
+}
+
+/* Крест — SVG 20×20 по центру кружка (геометрия, а не базовая линия шрифта). */
+body.driver-mobile-screen .driver-free-bucket-close svg {
+    display: block;
+    width: 20px;
+    height: 20px;
+}
+
+body.driver-mobile-screen .driver-free-bucket-close path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+}
+
+body.driver-mobile-screen .driver-free-bucket-head {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    gap: 6px;
+    margin: 0 62px 0 0;
+    padding: 0;
+    text-transform: none;
+}
+
+body.driver-mobile-screen .driver-free-bucket-head h2 {
+    margin: 0;
+    color: rgb(var(--fb-rgb));
+    font-size: clamp(21px, 5.8vw, 27px);
+    line-height: 1.1;
+}
+
+body.driver-mobile-screen .driver-free-bucket-head p {
+    margin: 0;
+    color: #9bb1b8;
+    font-size: 14px;
+    line-height: 1.35;
+}
+
+body.driver-mobile-screen .driver-free-bucket-head .driver-free-bucket-primary {
+    color: #9bb1b8;
+}
+
+body.driver-mobile-screen .driver-free-bucket-primary strong {
+    color: #edf7f8;
+}
+
+body.driver-mobile-screen .driver-free-bucket-current {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 12px;
+    /* Просвет от кружка «закрыть» (18–62px шапки) до этого блока — не меньше 8px. */
+    margin: 12px 0 0;
+    padding: 10px 13px;
+    border: 1px solid rgba(var(--fb-rgb), .45);
+    border-radius: 12px;
+    background: rgba(var(--fb-rgb), .1);
+}
+
+body.driver-mobile-screen .driver-free-bucket-current[hidden] {
+    display: none;
+}
+
+body.driver-mobile-screen .driver-free-bucket-current span {
+    color: #8fa7ae;
+    font-size: 12px;
+    text-transform: uppercase;
+}
+
+body.driver-mobile-screen .driver-free-bucket-current strong {
+    grid-column: 1 / -1;
+    color: #f2f7f8;
+    font-size: 20px;
+    overflow-wrap: anywhere;
+}
+
+body.driver-mobile-screen .driver-free-bucket-current small {
+    grid-column: 1 / -1;
+    color: rgb(var(--fb-rgb));
+    font-size: 13px;
+}
+
+body.driver-mobile-screen .driver-free-bucket-current small.is-review {
+    color: #f59e8b;
+}
+
+body.driver-mobile-screen .driver-free-bucket-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 0;
+}
+
+/* Плитка экскаватора — настоящая объёмная кнопка в языке карточек барабанов
+   (.driver-drum-card-face, driver-downtime-drum-v1.css): тот же радиус 6px, та
+   же рамка — 2px вставная окантовка цветом режима, тот же градиент сверху вниз
+   с бликом по верхней кромке и затемнением по краям, тень под кнопкой.
+   Внутри — иконка экскаватора (тот же силуэт, что в шапке машиниста:
+   img/equipment/excavator-*.png, через маску, окрашен в цвет свободного ковша)
+   и крупный номер, оба по центру плитки. Нажатие — кнопка «проседает»:
+   сдвиг на 2px и затемнение отдельным слоем (только transform/opacity, без
+   перерисовки теней и фильтров); выбранная «горит»: полная окантовка и
+   свечение; недоступная (забой не заполнен или основное закрепление) —
+   плоская и приглушённая, без свечения, чтобы доступные читались сразу
+   (владелец, 28.09.2026: «плоские 2D-зоны», «выглядит мёртвой»). Строка
+   статуса вынесена к нижней кромке и центр не сдвигает; line-height ~1 — та же
+   компенсация под заглавные, что у подписей барабанов. */
+body.driver-mobile-screen .driver-free-bucket-tile {
+    --fb-frame: rgba(var(--fb-rgb), .58);
+    --fb-icon: rgba(var(--fb-rgb), .92);
+    position: relative;
+    min-width: 0;
+    width: 100%;
+    /* До десяти плиток по две в ряд: на узком экране кнопка ужимается, но не ниже
+       ~64px — чтобы попадать пальцем. Сетка при нехватке места прокручивается. */
+    min-height: clamp(64px, 26vw, 104px);
+    container-type: inline-size;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: clamp(3px, 1.4vw, 8px);
+    padding: clamp(10px, 2.8vw, 14px) clamp(8px, 2.4vw, 12px) clamp(18px, 4.4vw, 22px);
+    border: 0;
+    border-radius: 6px;
+    color: #eef5f7;
+    text-align: center;
+    text-transform: none;
+    background:
+        linear-gradient(90deg,
+            rgba(0, 0, 0, .5) 0%,
+            rgba(0, 0, 0, .22) 12%,
+            rgba(0, 0, 0, 0) 32%,
+            rgba(255, 255, 255, .05) 50%,
+            rgba(0, 0, 0, 0) 68%,
+            rgba(0, 0, 0, .22) 88%,
+            rgba(0, 0, 0, .5) 100%),
+        linear-gradient(180deg, rgba(var(--fb-rgb), .18), transparent 58%),
+        linear-gradient(180deg, #1b2d34, #0c181e 72%);
+    box-shadow:
+        inset 0 2px 0 var(--fb-frame),
+        inset 0 -2px 0 var(--fb-frame),
+        inset 2px 0 0 var(--fb-frame),
+        inset -2px 0 0 var(--fb-frame),
+        inset 0 6px 12px rgba(255, 255, 255, .05),
+        inset 0 -10px 16px rgba(0, 0, 0, .4),
+        0 5px 12px rgba(0, 0, 0, .55),
+        0 0 12px rgba(var(--fb-rgb), .14);
+    filter: none;
+    transition: transform .08s ease;
+}
+
+/* Иконка: силуэт экскаватора через маску, окрашен в цвет режима. */
+body.driver-mobile-screen .driver-free-bucket-tile::before {
+    content: "";
+    width: clamp(44px, 14vw, 58px);
+    aspect-ratio: 35 / 24;
+    background: var(--fb-icon);
+    -webkit-mask: url(../img/equipment/excavator-gray.png) center / contain no-repeat;
+    mask: url(../img/equipment/excavator-gray.png) center / contain no-repeat;
+}
+
+/* Слой затемнения при нажатии — включается только прозрачностью. */
+body.driver-mobile-screen .driver-free-bucket-tile::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: rgba(0, 0, 0, .22);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .08s ease;
+}
+
+body.driver-mobile-screen .driver-free-bucket-tile:not(:disabled):active {
+    transform: translateY(2px) scale(.985);
+}
+
+body.driver-mobile-screen .driver-free-bucket-tile:not(:disabled):active::after {
+    opacity: 1;
+}
+
+/* Выбранная «горит»: насыщенная окантовка, светлый лиловый фон, заметное свечение
+   вокруг плитки и светлый номер — видно с первого взгляда (владелец, 28.09.2026:
+   «ярче, чем сейчас»). Всё статично, только цвета и тени без анимации. */
+body.driver-mobile-screen .driver-free-bucket-tile.is-current {
+    --fb-frame: rgb(var(--fb-rgb));
+    --fb-icon: #ffffff;
+    color: #ffffff;
+    /* Заливка заметно светлее остальных плиток: лиловая, почти без тёмной основы. */
+    background:
+        linear-gradient(90deg,
+            rgba(0, 0, 0, .22) 0%,
+            rgba(0, 0, 0, .06) 12%,
+            rgba(0, 0, 0, 0) 32%,
+            rgba(255, 255, 255, .1) 50%,
+            rgba(0, 0, 0, 0) 68%,
+            rgba(0, 0, 0, .06) 88%,
+            rgba(0, 0, 0, .22) 100%),
+        linear-gradient(180deg, rgba(var(--fb-rgb), .92), rgba(var(--fb-rgb), .62) 62%, rgba(var(--fb-rgb), .5)),
+        #2a2340;
+    box-shadow:
+        inset 0 3px 0 var(--fb-frame),
+        inset 0 -3px 0 var(--fb-frame),
+        inset 3px 0 0 var(--fb-frame),
+        inset -3px 0 0 var(--fb-frame),
+        inset 0 6px 12px rgba(255, 255, 255, .14),
+        inset 0 -10px 16px rgba(0, 0, 0, .18),
+        0 5px 12px rgba(0, 0, 0, .55),
+        0 0 0 3px rgb(var(--fb-rgb)),
+        0 0 16px rgba(var(--fb-rgb), .95),
+        0 0 36px rgba(var(--fb-rgb), .7);
+}
+
+body.driver-mobile-screen .driver-free-bucket-tile.is-current .driver-free-bucket-tile-number {
+    text-shadow:
+        0 1px 0 rgba(0, 0, 0, .55),
+        0 0 8px rgba(255, 255, 255, .35);
+}
+
+body.driver-mobile-screen .driver-free-bucket-tile.is-current .driver-free-bucket-tile-status {
+    color: #ffffff;
+    opacity: .95;
+}
+
+/* Неактивные (основное закрепление, незаполненный забой) — заметно темнее и
+   глуше остальных, чтобы доступные и особенно выбранная читались с первого
+   взгляда (владелец, 28.09.2026: «все одинаково бледные»). */
+body.driver-mobile-screen .driver-free-bucket-tile:disabled {
+    --fb-frame: rgba(142, 169, 181, .12);
+    --fb-icon: rgba(110, 128, 136, .38);
+    cursor: default;
+    color: #55656b;
+    background:
+        linear-gradient(90deg, rgba(0, 0, 0, .4) 0%, rgba(0, 0, 0, 0) 30%, rgba(0, 0, 0, 0) 70%, rgba(0, 0, 0, .4) 100%),
+        linear-gradient(180deg, #0e1a1f, #060e12 72%);
+    box-shadow:
+        inset 0 2px 0 var(--fb-frame),
+        inset 0 -2px 0 var(--fb-frame),
+        inset 2px 0 0 var(--fb-frame),
+        inset -2px 0 0 var(--fb-frame),
+        inset 0 -10px 16px rgba(0, 0, 0, .35);
+    opacity: .85;
+}
+
+/* Основное закрепление — не серое, а «своё»: спокойный голубой ручного режима
+   (тот же токен, что у кнопки «рука»), иконка и подпись «ОСНОВНОЙ» в тон;
+   нажать по-прежнему нельзя. Три состояния с первого взгляда: выбранный —
+   ярко, цвет ковша; основной — спокойный свой цвет; недоступный — серый. */
+body.driver-mobile-screen .driver-free-bucket-tile:disabled[data-is-primary="true"] {
+    --fb-frame: rgba(var(--driver-manual-accent-rgb, 104, 205, 242), .48);
+    --fb-icon: rgba(var(--driver-manual-accent-rgb, 104, 205, 242), .7);
+    color: rgba(var(--driver-manual-accent-rgb, 104, 205, 242), .8);
+    background:
+        linear-gradient(90deg, rgba(0, 0, 0, .4) 0%, rgba(0, 0, 0, 0) 30%, rgba(0, 0, 0, 0) 70%, rgba(0, 0, 0, .4) 100%),
+        linear-gradient(180deg, rgba(var(--driver-manual-accent-rgb, 104, 205, 242), .14), transparent 60%),
+        linear-gradient(180deg, #12242c, #0a171d 72%);
+    box-shadow:
+        inset 0 2px 0 var(--fb-frame),
+        inset 0 -2px 0 var(--fb-frame),
+        inset 2px 0 0 var(--fb-frame),
+        inset -2px 0 0 var(--fb-frame),
+        inset 0 -10px 16px rgba(0, 0, 0, .3);
+    opacity: 1;
+}
+
+/* Номер: кегль подгоняется по ширине плитки от длины номера (--fb-len ставят
+   шаблон и driver-free-bucket-v1.js) — длинный подрядный номер вроде «ЭКС-ПОДР-12»
+   ужимается целиком, без переноса по буквам, как подписи в барабанах. Средняя
+   ширина знака в этом шрифте (заглавные, цифры, дефис) ≈ 0.56em — замерено на
+   телефоне: «ЭКС-ПОДР-12» при 0.64 занимал 119px из 157 доступных. */
+body.driver-mobile-screen .driver-free-bucket-tile-number {
+    position: relative;
+    max-width: 100%;
+    white-space: nowrap;
+    color: inherit;
+    font-size: min(clamp(24px, 7.6vw, 32px), calc(90cqw / (var(--fb-len, 5) * 0.56)));
+    font-weight: 900;
+    line-height: 1.02;
+    text-transform: none;
+    text-shadow: 0 1px 0 rgba(0, 0, 0, .7);
+}
+
+body.driver-mobile-screen .driver-free-bucket-tile-status {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: clamp(5px, 1.4vw, 8px);
+    color: inherit;
+    opacity: .85;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .06em;
+    line-height: 1;
+    text-transform: uppercase;
+}
+
+body.driver-mobile-screen .driver-free-bucket-tile-status:empty {
+    display: none;
+}
+
+body.driver-mobile-screen .driver-free-bucket-message,
+body.driver-mobile-screen .driver-free-bucket-empty {
+    color: #9bb1b8;
+    font-size: 13px;
+    line-height: 1.35;
+}
+
+body.driver-mobile-screen .driver-free-bucket-empty {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 18px;
+    border: 1px dashed rgba(137, 169, 180, .28);
+    border-radius: 12px;
+    text-align: center;
+}
+
+body.driver-mobile-screen .driver-free-bucket-message {
+    min-height: 18px;
+    margin: 10px 2px 0;
+}
+
+body.driver-mobile-screen .driver-free-bucket-message.is-error {
+    color: #f59e8b;
+}
+
+body.driver-mobile-screen .driver-free-bucket-cancel,
+body.driver-mobile-screen .driver-free-bucket-remove {
+    width: 100%;
+    min-height: 48px;
+    margin-top: 13px;
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+body.driver-mobile-screen .driver-free-bucket-cancel {
+    border: 1px solid rgba(137, 169, 180, .3);
+    background: rgba(255, 255, 255, .05);
+    color: #b6c7cc;
+}
+
+body.driver-mobile-screen .driver-free-bucket-remove {
+    border: 1px solid rgba(245, 158, 139, .45);
+    background: rgba(245, 158, 139, .08);
+    color: #f59e8b;
+}
+
+body.driver-mobile-screen .driver-free-bucket-remove + .driver-free-bucket-cancel {
+    margin-top: 8px;
+}
+
+body.driver-mobile-screen .driver-free-bucket-tile:focus-visible,
+body.driver-mobile-screen .driver-free-bucket-close:focus-visible,
+body.driver-mobile-screen .driver-free-bucket-cancel:focus-visible,
+body.driver-mobile-screen .driver-free-bucket-remove:focus-visible {
+    outline: 3px solid rgba(var(--fb-rgb), .7);
+    outline-offset: 2px;
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+    body.driver-mobile-screen .driver-free-bucket-sheet {
+        align-items: center;
+        padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    }
+
+    body.driver-mobile-screen .driver-free-bucket-dialog {
+        max-height: calc(100dvh - 16px);
+    }
+
+    body.driver-mobile-screen .driver-free-bucket-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+/* Узкий экран: по-прежнему две в ряд, только иконка и номер чуть меньше. */
+@media (max-width: 350px) {
+    body.driver-mobile-screen .driver-free-bucket-grid {
+        gap: 8px;
+    }
+
+    body.driver-mobile-screen .driver-free-bucket-tile::before {
+        width: clamp(34px, 12vw, 44px);
+    }
+
+    body.driver-mobile-screen .driver-free-bucket-tile-number {
+        font-size: clamp(20px, 7vw, 26px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body.driver-mobile-screen .driver-free-bucket-sheet,
+    body.driver-mobile-screen .driver-free-bucket-dialog,
+    body.driver-mobile-screen .driver-free-bucket-tile {
+        scroll-behavior: auto;
+        transition: none !important;
+        animation: none !important;
+    }
+}

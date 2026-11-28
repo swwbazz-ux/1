@@ -293,6 +293,9 @@ class Employee(models.Model):
     is_protected = models.BooleanField(
         'Защищённая карточка', default=False, db_default=False,
     )
+    allow_parallel_role_shifts = models.BooleanField(
+        'Параллельные смены владельца', default=False, db_default=False, editable=False,
+    )
     created_at = models.DateTimeField('Создан', auto_now_add=True)
     updated_at = models.DateTimeField('Обновлен', auto_now=True)
 
@@ -302,6 +305,15 @@ class Employee(models.Model):
         ordering = ['full_name']
         base_manager_name = 'objects'
         constraints = [
+            models.CheckConstraint(
+                condition=models.Q(allow_parallel_role_shifts=False) | models.Q(is_protected=True),
+                name='parallel_shifts_require_protected_employee',
+            ),
+            models.UniqueConstraint(
+                fields=['allow_parallel_role_shifts'],
+                condition=models.Q(allow_parallel_role_shifts=True),
+                name='one_employee_with_parallel_role_shifts',
+            ),
             models.CheckConstraint(
                 condition=(
                     models.Q(brigade_number__isnull=True)
@@ -583,8 +595,22 @@ class ProductionSpecialization(models.Model):
 class PersonnelPosition(models.Model):
     """Official personnel position imported from 1C or selected in the employee card."""
 
+    class SettlementCategory(models.TextChoices):
+        UNCLASSIFIED = '', 'Не указана'
+        WORKER = 'worker', 'Рабочий'
+        ITR = 'itr', 'ИТР'
+
     code = models.SlugField('Код должности', max_length=96, unique=True)
     name = models.CharField('Кадровая должность', max_length=255, unique=True)
+    settlement_category = models.CharField(
+        'Категория для расселения',
+        max_length=8,
+        choices=SettlementCategory.choices,
+        default=SettlementCategory.UNCLASSIFIED,
+        blank=True,
+        help_text='Для авторасселения рабочих и ИТР по разным комнатам.',
+    )
+    requires_equipment = models.BooleanField('Требуется техника', default=False, db_default=False)
     requires_specialization = models.BooleanField(
         'Требует производственную специализацию',
         default=False,
@@ -612,6 +638,17 @@ class PersonnelPosition(models.Model):
 
     def __str__(self):
         return self.name
+
+    def clean(self):
+        super().clean()
+        if self.requires_equipment and self.settlement_category == self.SettlementCategory.ITR:
+            raise ValidationError({'requires_equipment': 'Для ИТР в расселении показывается должность.'})
+
+    @property
+    def settlement_category_label(self):
+        return dict(self.SettlementCategory.choices).get(
+            self.settlement_category, self.SettlementCategory.UNCLASSIFIED.label,
+        )
 
 
 class TemporaryWorkTransfer(models.Model):
@@ -719,6 +756,10 @@ class EmployeeAccess(models.Model):
     is_active = models.BooleanField('Активен', default=True)
     created_at = models.DateTimeField('Создан', auto_now_add=True)
     deactivated_at = models.DateTimeField('Отключен', null=True, blank=True)
+    # Личный набор причин простоя для барабана на экране «Работа» (id причин в порядке
+    # справочника). Пустой список — набор не задан, барабан показывает все причины.
+    driver_quick_reasons = models.JSONField('Причины простоя в барабане водителя', default=list, blank=True)
+    driver_quick_reasons_updated_at = models.DateTimeField('Барабан настроен', null=True, blank=True)
 
     class Meta:
         verbose_name = 'Доступ сотрудника'
@@ -922,6 +963,70 @@ class WebPushSubscription(models.Model):
 
     def __str__(self):
         return f'{self.employee} / {self.endpoint[:40]}'
+
+
+class NativePushDevice(models.Model):
+    """Нативный push-токен мобильного приложения сотрудника.
+
+    Провайдер хранится явно: серверный контракт не зависит от конкретного
+    доставщика и позволяет подключать FCM и RuStore Push параллельно.
+    """
+
+    class Provider(models.TextChoices):
+        FCM = 'fcm', 'Firebase Cloud Messaging'
+        RUSTORE = 'rustore', 'RuStore Push'
+
+    class Platform(models.TextChoices):
+        ANDROID = 'android', 'Android'
+
+    employee = models.ForeignKey(
+        Employee,
+        verbose_name='Сотрудник',
+        on_delete=models.CASCADE,
+        related_name='native_push_devices',
+    )
+    provider = models.CharField(
+        'Провайдер',
+        max_length=16,
+        choices=Provider.choices,
+        default=Provider.FCM,
+    )
+    token = models.CharField('Токен устройства', max_length=4096)
+    platform = models.CharField(
+        'Платформа',
+        max_length=16,
+        choices=Platform.choices,
+        default=Platform.ANDROID,
+    )
+    app_id = models.CharField('Идентификатор приложения', max_length=160)
+    is_active = models.BooleanField('Активен', default=True)
+    failure_count = models.PositiveSmallIntegerField('Неудач подряд', default=0)
+    last_success_at = models.DateTimeField('Последняя доставка', null=True, blank=True)
+    created_at = models.DateTimeField('Создан', auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Нативное push-устройство'
+        verbose_name_plural = 'Нативные push-устройства'
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['provider', 'token'],
+                name='nativepush_provider_token_uniq',
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=['employee', 'is_active'],
+                name='nativepush_emp_active_idx',
+            ),
+            models.Index(
+                fields=['provider', 'is_active'],
+                name='nativepush_prov_active_idx',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.employee} / {self.provider} / {self.app_id}'
 
 
 class PushNotification(models.Model):

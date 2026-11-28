@@ -1,5 +1,7 @@
 from django.urls import path
 
+from core.snapshot import operational_snapshot_view
+
 from .pwa_views import (
     management_manifest_view,
     management_service_worker_view,
@@ -28,12 +30,14 @@ from .live_monitor_views import (
     system_admin_force_close_shift_view,
     system_admin_force_end_sessions_view,
     system_admin_live_monitor_view,
+    system_admin_probe_connection_view,
 )
 from .start_views import universal_start_view
 from .client_errors import client_error_report_view
 from .field_test_views import system_admin_field_test_view
 from .enter_employee_views import system_admin_enter_employee_view
 from .push_views import (
+    native_push_register_view,
     push_mark_shown_view,
     push_pending_view,
     push_public_key_view,
@@ -48,6 +52,7 @@ from .views import (
     app_choose_view,
     driver_accept_assignment_view,
     driver_downtime_action_view,
+    driver_quick_reasons_view,
     driver_close_shift_view,
     driver_manifest_view,
     driver_registration_view,
@@ -90,6 +95,8 @@ urlpatterns = [
     path('push/pending/', push_pending_view, name='push_pending'),
     path('push/shown/', push_mark_shown_view, name='push_mark_shown'),
     path('push/test/', push_test_view, name='push_test'),
+    path('driver/push/native/', native_push_register_view, name='driver_native_push_register'),
+    path('excavator/push/native/', native_push_register_view, name='excavator_native_push_register'),
     path('client-error/', client_error_report_view, name='client_error_report'),
     path('', login_view, name='login'),
     path('activate-access/', activate_access_view, name='activate_access'),
@@ -123,11 +130,12 @@ urlpatterns = [
     path('system-admin-sw.js', system_admin_service_worker_view, name='system_admin_service_worker'),
     path('driver.webmanifest', driver_manifest_view, name='driver_manifest'),
     path('driver-sw.js', driver_service_worker_view, name='driver_service_worker'),
-    path('driver/', driver_shift_view, name='driver_work'),
+    path('driver/', operational_snapshot_view(driver_shift_view), name='driver_work'),
     path('driver/registration/', driver_registration_view, name='driver_registration'),
-    path('driver/shift/', driver_shift_view, name='driver_shift'),
+    path('driver/shift/', operational_snapshot_view(driver_shift_view), name='driver_shift'),
     path('driver/shift/close/', driver_close_shift_view, name='driver_close_shift'),
     path('driver/downtime/', driver_downtime_action_view, name='driver_downtime_action'),
+    path('driver/quick-reasons/', driver_quick_reasons_view, name='driver_quick_reasons'),
     path('driver/assignment/<int:assignment_id>/accept/', driver_accept_assignment_view, name='driver_accept_assignment'),
     path('system-admin/', system_admin_dashboard_view, name='system_admin_dashboard'),
     path(
@@ -136,6 +144,11 @@ urlpatterns = [
         name='system_admin_registration_dashboard',
     ),
     path('system-admin/live/', system_admin_live_monitor_view, name='system_admin_live_monitor'),
+    path(
+        'system-admin/live/access/<int:access_id>/probe/',
+        system_admin_probe_connection_view,
+        name='system_admin_probe_connection',
+    ),
     path('system-admin/enter/', system_admin_enter_employee_view, name='system_admin_enter_employee'),
     path('system-admin/field-test/', system_admin_field_test_view, name='system_admin_field_test'),
     path(

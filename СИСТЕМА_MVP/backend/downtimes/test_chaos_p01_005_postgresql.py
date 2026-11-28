@@ -7,13 +7,13 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.messages import get_messages
 from django.db import close_old_connections, connection
-from django.db.models.query import QuerySet
 from django.test import Client, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from assignments.models import AssignmentStatus, HaulAssignment
 from core.models import OperationalStateEvent
+from downtimes import views as downtime_views
 from downtimes.forms import MechanicDowntimeCreateForm
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import (
@@ -43,8 +43,8 @@ class DowntimePostgreSQLConcurrencyRegressionTests(TransactionTestCase):
             name='Машинист экскаватора',
         )
 
-        self.excavator_type = EquipmentType.objects.create(name='Экскаватор CHAOS PG 005')
-        self.truck_type = EquipmentType.objects.create(name='Самосвал CHAOS PG 005')
+        self.excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        self.truck_type = EquipmentType.objects.create(name='Самосвал')
         self.truck_model = EquipmentModel.objects.create(
             equipment_type=self.truck_type,
             name='Самосвал CHAOS PG 005',
@@ -65,8 +65,9 @@ class DowntimePostgreSQLConcurrencyRegressionTests(TransactionTestCase):
             garage_number='CHAOS-PG-005-LOAD-TRUCK',
         )
         self.rock = RockType.objects.create(
-            name='Руда CHAOS PG 005',
+            name='Скальная порода',
             density='2.6000',
+            loosening_factor='1.5000',
         )
         self.dump_point = DumpPoint.objects.create(name='ККД CHAOS PG 005')
 
@@ -325,6 +326,34 @@ class DowntimePostgreSQLConcurrencyRegressionTests(TransactionTestCase):
             result,
         )
 
+    def test_driver_workflow_downtime_start_check_runs_on_postgresql(self):
+        # PostgreSQL rejects FOR UPDATE over the nullable dump point joins unless
+        # the lock is limited to the trip row itself.
+        from django.db import transaction
+
+        from downtimes.driver_workflow import (
+            TRUCK_WAITING_LOADING_REASON_NAME,
+            driver_downtime_start_conflict,
+        )
+
+        truck = Equipment.objects.create(
+            equipment_type=self.truck_type,
+            model=self.truck_model,
+            garage_number='CHAOS-PG-005-FOR-UPDATE-TRUCK',
+        )
+        Trip.objects.create(
+            excavator=self.excavator,
+            truck=truck,
+            excavator_operator=self.operator,
+            rock_type=self.rock,
+            dump_point=self.dump_point,
+            status=TripStatus.LOADED_WAITING_UNLOAD,
+        )
+        reason, _ = DowntimeReason.objects.get_or_create(name=TRUCK_WAITING_LOADING_REASON_NAME)
+        with transaction.atomic():
+            conflict = driver_downtime_start_conflict(reason, truck)
+        self.assertEqual(conflict[0], 'empty_truck_required')
+
     def test_two_mechanics_create_only_one_open_downtime(self):
         first_session = self.session_key_for_access(self.mechanic_one_access)
         second_session = self.session_key_for_access(self.mechanic_two_access)
@@ -454,10 +483,10 @@ class DowntimePostgreSQLConcurrencyRegressionTests(TransactionTestCase):
         thread_state = local()
         production_saved = Event()
         release_production = Event()
-        mechanic_equipment_lock_attempted = Event()
+        mechanic_journal_lock_attempted = Event()
         production_ended_at = {}
         original_event_save = DowntimeEvent.save
-        original_queryset_get = QuerySet.get
+        original_lock_production_state = downtime_views.lock_production_state
 
         def coordinated_event_save(instance, *args, **kwargs):
             result = original_event_save(instance, *args, **kwargs)
@@ -474,14 +503,13 @@ class DowntimePostgreSQLConcurrencyRegressionTests(TransactionTestCase):
                     raise TimeoutError('Погрузка не получила разрешение завершить транзакцию.')
             return result
 
-        def observed_queryset_get(queryset, *args, **kwargs):
-            if (
-                getattr(thread_state, 'kind', '') == 'mechanic_close'
-                and queryset.model is Equipment
-                and queryset.query.select_for_update
-            ):
-                mechanic_equipment_lock_attempted.set()
-            return original_queryset_get(queryset, *args, **kwargs)
+        def coordinated_lock_production_state():
+            # Единый порядок блокировок: журнал производства раньше техники.
+            # Раньше механик ждал строку техники; теперь он обязан ждать
+            # журнал, который держит незавершённая погрузка.
+            if getattr(thread_state, 'kind', '') == 'mechanic_close':
+                mechanic_journal_lock_attempted.set()
+            return original_lock_production_state()
 
         def worker(kind, callable_):
             close_old_connections()
@@ -503,7 +531,10 @@ class DowntimePostgreSQLConcurrencyRegressionTests(TransactionTestCase):
 
         with (
             patch.object(DowntimeEvent, 'save', new=coordinated_event_save),
-            patch.object(QuerySet, 'get', new=observed_queryset_get),
+            patch(
+                'downtimes.views.lock_production_state',
+                new=coordinated_lock_production_state,
+            ),
             ThreadPoolExecutor(max_workers=2) as executor,
         ):
             load_future = executor.submit(
@@ -527,14 +558,15 @@ class DowntimePostgreSQLConcurrencyRegressionTests(TransactionTestCase):
                     'mechanic_close',
                     lambda: self.post_mechanic_close(mechanic_session, event.pk),
                 )
-                if not mechanic_equipment_lock_attempted.wait(timeout=10):
+                if not mechanic_journal_lock_attempted.wait(timeout=10):
                     if mechanic_future.done():
                         self.fail(
-                            'Закрытие Механиком завершилось до Equipment-lock: '
+                            'Закрытие Механиком завершилось до блокировки журнала: '
                             f'{mechanic_future.result()!r}'
                         )
                     self.fail(
-                        'Механик не использовал Equipment FOR UPDATE перед закрытием.'
+                        'Закрытие Механиком не дошло до блокировки журнала '
+                        'производства перед закрытием простоя.'
                     )
                 if mechanic_future.done():
                     self.fail(

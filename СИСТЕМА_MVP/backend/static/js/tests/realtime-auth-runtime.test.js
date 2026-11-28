@@ -166,7 +166,7 @@ function createRuntime(options) {
             return null;
         },
     });
-    const localStorage = createStorage({
+    const localStorage = runtimeOptions.localStorage || createStorage({
         [MOBILE_QUEUE_KEY]: JSON.stringify([{id: "pending-action"}]),
     });
     const sessionStorage = createStorage();
@@ -527,7 +527,8 @@ test("server restart recovery applies a higher version through custom refresh", 
     await settlePromises();
 
     assert.equal(runtime.fetchCalls.length, 1);
-    assert.equal(runtime.document.body.classList.contains("is-realtime-stale"), true);
+    assert.equal(runtime.document.body.classList.contains("is-realtime-stale"), false);
+    assert.equal(runtime.document.body.dataset.connectionState, "weak");
     assert.equal(runtime.window.AppRealtime.getDebugState().currentVersion, 7);
 
     runtime.window.AppRealtime.poll({force: true});
@@ -622,6 +623,7 @@ test("custom refresh false keeps the version pending until a retry applies it", 
     assert.equal(runtime.refreshSkippedEvents.length, 0);
     assert.equal(runtime.reloads.length, 0);
 
+    runtime.advanceTime(2000);
     runtime.runTimeoutsUpTo(2000);
     await settlePromises();
 
@@ -724,6 +726,7 @@ test("system admin uses the generic safe reload after server recovery", async ()
     assert.equal(runtime.fetchCalls.length, 1);
     assert.equal(runtime.reloads.length, 0, "pending mobile work must defer a full reload");
     runtime.localStorage.removeItem(MOBILE_QUEUE_KEY);
+    runtime.advanceTime(2000);
     runtime.runTimeoutsUpTo(2000);
     await settlePromises();
 
@@ -731,6 +734,57 @@ test("system admin uses the generic safe reload after server recovery", async ()
     assert.equal(runtime.sessionStorage.getItem("operational-state-version"), "8");
     assert.equal(runtime.refreshSkippedEvents.length, 0);
     assert.equal(runtime.window.AppRealtime.getDebugState().authEnded, false);
+});
+
+test("system admin reopens with an old delivery cursor without reloading for unchanged data", async () => {
+    const configLine = BASE_TEMPLATE_SOURCE
+        .split(/\r?\n/)
+        .find((line) => line.includes('name: "system-admin"'));
+    const screen = vm.runInNewContext("(" + configLine.trim().replace(/,$/, "") + ")");
+    const sessionRevision = "2026-11-20T23:15:00+00:00";
+    const oldDeliveryKey = "operational-delivery-v1:"
+        + encodeURIComponent("||admin|||" + sessionRevision) + ":legacy";
+    const localStorage = createStorage({[oldDeliveryKey]: JSON.stringify({
+        appliedVersion: 500,
+        pendingVersion: 500,
+    })});
+    const state = {
+        version: 500,
+        role_active: true,
+        role_app_code: "admin",
+        session_revision: sessionRevision,
+        relevant: false,
+        events: [],
+    };
+
+    for (let visit = 0; visit < 3; visit += 1) {
+        const runtime = createRuntime({
+            currentHref: "https://admin.localhost/system-admin/employees/?personnel_position=42",
+            appRoleCode: "admin",
+            initialVersion: 0,
+            idleDelayMs: 2500,
+            localStorage,
+            screens: [screen],
+            fetch: () => Promise.resolve(response(200, state)),
+        });
+        await settlePromises();
+        runtime.advanceTime(2500);
+        runtime.runTimeoutsUpTo(2500);
+        await settlePromises();
+
+        assert.equal(runtime.reloads.length, 0, "the unchanged server version must not reload the page");
+        assert.equal(runtime.document.body.dataset.connectionState, "ok");
+        assert.equal(runtime.window.AppRealtime.getDebugState().pendingVersion, null);
+
+        state.version += 1;
+        state.relevant = true;
+        state.events = [{version: state.version, type: "employee_changed"}];
+        await runtime.window.AppRealtime.poll();
+        await settlePromises();
+        assert.equal(runtime.reloads.length, 1, "a relevant change in the open page still triggers a refresh");
+        state.relevant = false;
+        state.events = [];
+    }
 });
 
 test("offline state is recoverable and does not terminate authentication", async () => {
@@ -743,7 +797,7 @@ test("offline state is recoverable and does not terminate authentication", async
     await settlePromises();
 
     assert.equal(runtime.fetchCalls.length, 0);
-    assert.equal(runtime.window.AppRealtime.getDebugState().consecutiveFailures, 1);
+    assert.equal(runtime.window.AppRealtime.getDebugState().consecutiveFailures, 0);
     assert.notEqual(runtime.window.AppRealtime.getDebugState().authEnded, true);
     assert.deepEqual(runtime.readonlyCalls, []);
     assert.deepEqual(runtime.activeRoleEvents, []);
@@ -1035,7 +1089,7 @@ test("Excavator BFCache recovery reconciles its first known version despite irre
     assert.equal(runtime.fetchCalls.length, 1);
     assert.equal(customRefreshCalls.length, 1, "BFCache restore must reconcile even without a prior client version");
     assert.equal(customRefreshCalls[0].foregroundReconcile, true);
-    assert.equal(customRefreshCalls[0].reconcileReason, "pageshow_persisted");
+    assert.equal(customRefreshCalls[0].reconcileReason, "pagehide", "coalesced wake retains its original background cause");
     assert.equal(customRefreshCalls[0].version, 12);
     assert.equal(runtime.window.AppRealtime.getDebugState().currentVersion, 12);
 });
@@ -1068,6 +1122,7 @@ test("foreground reconciliation stays pending while a worker edits and applies a
     assert.equal(runtime.window.AppRealtime.getDebugState().foregroundReconcileRequested, true);
 
     runtime.document.activeElement = null;
+    runtime.advanceTime(1000);
     runtime.runTimeoutsUpTo(1000);
     await settlePromises();
 
@@ -1114,7 +1169,7 @@ test("a touch after a missed Android lifecycle gap forces one server reconciliat
     }));
     await settlePromises();
 
-    runtime.advanceTime(13_000);
+    runtime.advanceTime(16_000);
     runtime.document.dispatchEvent({type: "pointerdown"});
     runtime.flushZeroTimers();
     await settlePromises();
@@ -1321,39 +1376,25 @@ test("native Driver reveal reconciles its same-version shell before the first DO
     assert.equal(runtime.window.AppRealtime.getDebugState().foregroundReconcileRequested, false);
 });
 
-test("forced catch-up ignores the aborted older response without clearing the new poll", async () => {
+test("force shares a healthy owner; a paused generation cannot clear its replacement", async () => {
     const resolvers = [];
-    const runtime = createRuntime({
-        fetch() {
-            return new Promise((resolve) => {
-                resolvers.push(resolve);
-            });
-        },
-    });
+    const runtime = createRuntime({fetch() { return new Promise(resolve => resolvers.push(resolve)); }});
     await settlePromises();
-    assert.equal(runtime.fetchCalls.length, 1);
-
     runtime.window.AppRealtime.poll({force: true});
-    await settlePromises();
+    assert.equal(runtime.fetchCalls.length, 1, "force must not cancel healthy transport");
+    runtime.document.hidden = true;
+    runtime.document.dispatchEvent({type: "visibilitychange"});
+    runtime.document.hidden = false;
+    runtime.document.dispatchEvent({type: "visibilitychange"});
+    runtime.flushZeroTimers();
     assert.equal(runtime.fetchCalls.length, 2);
-
-    resolvers[0](response(200, {
-        version: 99,
-        role_active: true,
-        relevant: false,
-    }));
+    resolvers[0](response(200, {version: 99, relevant: false}));
     await settlePromises();
     assert.equal(runtime.window.AppRealtime.getDebugState().pollInFlight, true);
     assert.equal(runtime.window.AppRealtime.getDebugState().currentVersion, 7);
-
     runtime.window.AppRealtime.poll();
-    assert.equal(runtime.fetchCalls.length, 2, "the new in-flight request must stay protected");
-
-    resolvers[1](response(200, {
-        version: 8,
-        role_active: true,
-        relevant: false,
-    }));
+    assert.equal(runtime.fetchCalls.length, 2);
+    resolvers[1](response(200, {version: 8, relevant: false}));
     await settlePromises();
     assert.equal(runtime.window.AppRealtime.getDebugState().pollInFlight, false);
     assert.equal(runtime.window.AppRealtime.getDebugState().currentVersion, 8);

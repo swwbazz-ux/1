@@ -13,8 +13,8 @@ from django.utils import timezone
 
 from core.db_locks import lock_idempotency_key
 from core.production_time import (
+    assigned_shift_open_bounds,
     production_day_bounds,
-    production_shift_type,
     production_work_date_for_shift,
 )
 from trips.models import Trip, TripStatus
@@ -56,6 +56,23 @@ class DriverShiftCloseConfirmationRequired(Exception):
 
 class DriverShiftCloseIdempotencyConflict(ValidationError):
     pass
+
+
+def driver_open_shift_queryset(employee):
+    """Open driver shifts accepted by both the work screen and recovery truth.
+
+    ``workplace_code`` was added after the first driver shifts existed. Keep
+    the explicit driver code and the legacy empty-code truck shape in one
+    domain helper so the screen and background voice recovery cannot drift.
+    """
+    return (
+        EmployeeShift.objects
+        .filter(employee=employee, closed_at__isnull=True)
+        .filter(
+            Q(workplace_code='driver')
+            | Q(workplace_code='', equipment__equipment_type__name='Самосвал')
+        )
+    )
 
 
 def _canonical_driver_close_reading(value):
@@ -177,10 +194,7 @@ def open_shift_conflict_message(shift, *, equipment=None):
     return f'Смена на технике {equipment} уже открыта другим сотрудником.'
 
 
-# Одна открытая смена на сотрудника во всех контурах (unique_open_shift_per_employee).
-# Когда один человек с несколькими ролями открывает смену в новой роли, а в
-# старой она ещё открыта, все экраны предлагают одно и то же: «завершить её и
-# начать» — вместо отказа (или, как у мастера до 10.09.2026, белого экрана 500).
+# Общая пересменка для сотрудников без разрешения на параллельные смены.
 WORKPLACE_ROLE_LABELS = {
     'driver': 'Водитель',
     'excavator_operator': 'Машинист экскаватора',
@@ -197,6 +211,29 @@ WORKPLACE_ROLE_LABELS_GENITIVE = {
 }
 OTHER_ROLE_SHIFT_OPEN_CODE = 'other_role_shift_open'
 OTHER_ROLE_SHIFT_FIELD = 'close_other_role_shift'
+
+
+def can_work_parallel_roles(employee):
+    from users.models import Employee, EmployeeAccess
+
+    return (
+        employee.allow_parallel_role_shifts
+        and employee.is_protected
+        and employee.is_active
+        and employee.status == Employee.Status.ACTIVE
+        and EmployeeAccess.objects.filter(
+            employee=employee,
+            role__code='admin',
+            role__is_active=True,
+            is_active=True,
+            status=EmployeeAccess.Status.ACTIVATED,
+        ).exists()
+    )
+
+
+def employee_shift_scope(workplace_code, *, parallel_roles):
+    """Keep old unclassified shifts in scope until their role is known."""
+    return Q(workplace_code__in=(workplace_code, '')) if parallel_roles else Q()
 
 
 def workplace_role_label(workplace_code):
@@ -239,6 +276,8 @@ class OtherRoleShiftOpen(ValidationError):
 def find_other_role_open_shift(employee, *, workplace_code, for_update=True):
     """Открытая смена сотрудника в другой роли (пустой workplace_code — старые
     записи, их роль неизвестна, поэтому они не считаются «другой ролью»)."""
+    if can_work_parallel_roles(employee):
+        return None
     queryset = EmployeeShift.objects.select_related('employee', 'equipment', 'equipment__equipment_type')
     if for_update:
         queryset = queryset.select_for_update(of=('self',))
@@ -251,17 +290,23 @@ def find_other_role_open_shift(employee, *, workplace_code, for_update=True):
     )
 
 
-def handover_other_role_shift(shift, *, closed_by):
+def handover_other_role_shift(shift, *, closed_by, closed_at=None):
     """Служебно закрыть смену в другой роли по подтверждению самого сотрудника.
 
     Конечные показания техники не запрашиваются — их некому и негде ввести на
     экране другой роли; смена помечается служебным закрытием, как при закрытии
-    диспетчером, незавершённые рейсы уходят в перенос."""
-    now = timezone.now()
+    диспетчером, незавершённые рейсы уходят в перенос.
+
+    ``closed_at`` — время открытия новой смены с телефона: смена, открытая без
+    связи, закрывает прежнюю тем моментом, когда человек действительно
+    пересел, а не моментом, когда событие дошло до сервера."""
+    now = closed_at or timezone.now()
     shift.closed_at = now
     shift.closed_by = closed_by
     shift.is_service_closed = True
     shift.save(update_fields=['closed_at', 'closed_by', 'is_service_closed'])
+    from trips.free_bucket import cancel_free_bucket_acceptances_for_shift
+    cancel_free_bucket_acceptances_for_shift(shift, cancelled_at=now)
     from downtimes.driver_workflow import close_workflow_downtimes
     close_workflow_downtimes(shift.equipment, ended_at=now)
     from trips.models import OPEN_TRIP_STATUSES
@@ -623,6 +668,7 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
     if existing_shift:
         return existing_shift, False
     from references.models import Equipment
+    from trips.manual_loading import attach_pending_excavator_trip_to_driver_shift
     try:
         with transaction.atomic():
             lock_idempotency_key('driver_shift_opened', client_action_id)
@@ -663,9 +709,11 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
                 close_other=close_other_role_shift,
                 closed_by=employee,
             )
+            parallel_roles = can_work_parallel_roles(employee)
             employee_open_shift = (
                 EmployeeShift.objects
                 .select_related('employee', 'equipment', 'equipment__equipment_type')
+                .filter(employee_shift_scope('driver', parallel_roles=parallel_roles))
                 .filter(employee=employee, closed_at__isnull=True)
                 .order_by('id')
                 .first()
@@ -705,12 +753,14 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
                 opened_by=employee,
                 shift_type=locked_assignment.shift_type,
                 workplace_code='driver',
+                parallel_role_slot=parallel_roles,
                 watch_period=watch_period,
                 equipment=equipment,
                 opened_at=opened_at,
                 **readings,
             )
             assign_shift_plan_snapshot(shift)
+            attach_pending_excavator_trip_to_driver_shift(shift)
             corrections = []
             if previous_shift:
                 for start_field, end_field, metric in DRIVER_SHIFT_READING_FIELDS:
@@ -764,6 +814,137 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
                 equipment=work_assignment.equipment,
             )
         ) from error
+
+
+def open_driver_shift_from_device(
+    *, employee, equipment, shift_type, readings, client_action_id, opened_at,
+):
+    """Открыть смену водителя по факту действия на телефоне (очередь без связи).
+
+    Телефон — источник времени открытия. При сверке события:
+    * время открытия — время телефона (``opened_at``);
+    * открытая смена того же сотрудника, с учётом разрешения на параллельные роли, а
+      также чужая открытая смена на этом самосвале закрываются служебно
+      моментом открытия новой (решение Б «завершить и начать»);
+    * показания пишутся как введены, проверка топлива по баку — только в журнал.
+
+    Возвращает ``(shift, created, notes)``; ``notes`` — расхождения для
+    технического журнала вызывающего кода. Повтор того же ``client_action_id``
+    возвращает уже созданную смену без второй записи.
+    """
+    existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id)
+    if existing_shift:
+        return existing_shift, False, []
+    from references.models import Equipment
+    from trips.manual_loading import attach_pending_excavator_trip_to_driver_shift
+    from users.models import Employee
+
+    notes = []
+    with transaction.atomic():
+        lock_idempotency_key('driver_shift_opened', client_action_id)
+        existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id)
+        if existing_shift:
+            return existing_shift, False, []
+        employee = Employee.objects.select_for_update().get(pk=employee.pk)
+        parallel_roles = can_work_parallel_roles(employee)
+        if parallel_roles and EmployeeShift.objects.filter(
+            employee=employee, workplace_code='', closed_at__isnull=True,
+        ).exists():
+            raise ValidationError('У открытой смены не определена роль. Нужна сверка.')
+        equipment = (
+            Equipment.objects
+            .select_for_update(of=('self',))
+            .select_related('model')
+            .get(pk=equipment.pk)
+        )
+        displaced = list(
+            EmployeeShift.objects
+            .select_for_update(of=('self',))
+            .select_related('equipment', 'equipment__equipment_type')
+            .filter(closed_at__isnull=True)
+            .filter(
+                (Q(employee=employee) & employee_shift_scope('driver', parallel_roles=parallel_roles))
+                | Q(equipment=equipment)
+            )
+            .order_by('opened_at', 'id')
+        )
+        for previous in displaced:
+            # Открытие не может закрыть смену раньше её собственного начала:
+            # если прежняя открыта позже (отметка долго лежала без связи),
+            # она закрывается своим же началом — интервалы не пересекаются.
+            closed_at = max(opened_at, previous.opened_at)
+            handover_other_role_shift(previous, closed_by=employee, closed_at=closed_at)
+            notes.append(
+                f'служебно закрыта смена #{previous.pk} ({previous.workplace_code or "без роли"}, '
+                f'сотрудник #{previous.employee_id}, техника #{previous.equipment_id}) '
+                f'временем {closed_at.isoformat()}'
+            )
+        for field_name in ('start_fuel', 'start_mileage', 'start_engine_hours'):
+            if not shift_reading_is_whole(readings.get(field_name)):
+                notes.append(f'{field_name}={readings.get(field_name)} не целое — записано как введено')
+        try:
+            validate_driver_fuel_reading(equipment, readings.get('start_fuel'))
+        except ValidationError as error:
+            notes.append('топливо: ' + '; '.join(error.messages))
+        previous_shift = EmployeeShift.objects.filter(
+            equipment=equipment, closed_at__isnull=False,
+        ).order_by('-closed_at').first()
+        watch_period = resolve_published_watch_period_for_shift(
+            employee=employee,
+            equipment=equipment,
+            shift_type=shift_type,
+            role_code='driver',
+            opened_at=opened_at,
+        )
+        shift = EmployeeShift.objects.create(
+            employee=employee,
+            opened_by=employee,
+            shift_type=shift_type,
+            workplace_code='driver',
+            parallel_role_slot=parallel_roles,
+            watch_period=watch_period,
+            equipment=equipment,
+            opened_at=opened_at,
+            **readings,
+        )
+        assign_shift_plan_snapshot(shift)
+        attach_pending_excavator_trip_to_driver_shift(shift)
+        corrections = []
+        if previous_shift:
+            for start_field, end_field, metric in DRIVER_SHIFT_READING_FIELDS:
+                inherited = getattr(previous_shift, end_field)
+                actual = getattr(shift, start_field)
+                if inherited is not None and actual != inherited:
+                    corrections.append(ShiftReadingCorrection(
+                        equipment=equipment,
+                        new_shift=shift,
+                        previous_shift=previous_shift,
+                        metric=metric,
+                        transferred_value=inherited,
+                        actual_value=actual,
+                        employee=employee,
+                    ))
+            ShiftReadingCorrection.objects.bulk_create(corrections)
+        response = {'ok': True, 'shift_id': shift.pk, 'truck_id': equipment.pk, 'driver_id': employee.pk}
+        ShiftClientAction.objects.create(
+            action_type='driver_shift_opened',
+            client_action_id=client_action_id,
+            employee=employee,
+            shift=shift,
+            response_payload=response,
+        )
+        from core.models import bump_operational_state
+        if corrections:
+            bump_operational_state(
+                'DriverShift:readings_corrected', event_type='shift_readings_corrected',
+                object_type='EmployeeShift', object_id=shift.pk,
+                payload={**response, 'previous_shift_id': previous_shift.pk, 'fields': [item.metric for item in corrections]},
+            )
+        bump_operational_state(
+            'DriverShift:opened', event_type='driver_shift_opened', object_type='EmployeeShift', object_id=shift.pk,
+            payload=response,
+        )
+        return shift, True, notes
 
 
 def close_driver_shift(
@@ -828,16 +1009,29 @@ def close_driver_shift(
         for field, value in readings.items():
             setattr(locked_shift, field, value)
         received_at = timezone.now()
+        device_occurred_at = occurred_at
         closed_at = occurred_at or received_at
+        clock_adjusted = False
         if timezone.is_naive(closed_at):
             raise ValidationError('Время закрытия смены должно содержать часовой пояс.')
-        if closed_at < locked_shift.opened_at:
-            raise ValidationError('Время закрытия смены раньше времени открытия смены.')
         if closed_at > received_at + timedelta(minutes=5):
-            raise ValidationError('Часы устройства заметно опережают сервер. Требуется сверка.')
+            closed_at = received_at
+            clock_adjusted = True
+        if closed_at < locked_shift.opened_at:
+            # A close request for this still-open shift cannot legitimately
+            # precede its opening. If the server receives it while the shift is
+            # open, use the receipt time and retain the device value in the
+            # idempotent action response for audit.
+            if received_at >= locked_shift.opened_at:
+                closed_at = received_at
+                clock_adjusted = True
+            else:
+                raise ValidationError('Время закрытия смены раньше времени открытия смены.')
         locked_shift.closed_at = closed_at
         locked_shift.closed_by = employee
         locked_shift.save(update_fields=[*readings, 'closed_at', 'closed_by'])
+        from trips.free_bucket import cancel_free_bucket_acceptances_for_shift
+        cancel_free_bucket_acceptances_for_shift(locked_shift, cancelled_at=closed_at)
         from downtimes.driver_workflow import close_workflow_downtimes
         close_workflow_downtimes(locked_shift.equipment, ended_at=locked_shift.closed_at)
         Trip.objects.filter(
@@ -857,6 +1051,12 @@ def close_driver_shift(
         response = {
             'ok': True, 'shift_id': locked_shift.pk, 'truck_id': locked_shift.equipment_id, 'driver_id': employee.pk,
             'anomalous_readings_confirmed': bool(warnings),
+            'device_clock_adjusted': clock_adjusted,
+            'device_occurred_at': (
+                device_occurred_at.isoformat() if device_occurred_at else None
+            ),
+            'effective_occurred_at': closed_at.isoformat(),
+            'time_source': 'server_receipt' if clock_adjusted or device_occurred_at is None else 'driver_device',
         }
         ShiftClientAction.objects.create(
             action_type='driver_shift_closed', client_action_id=client_action_id,
@@ -1073,29 +1273,29 @@ def shift_plan_totals_for_dates(dates):
     }
 
 
-def shift_plan_totals_by_shift(date):
-    return shift_plan_totals_for_dates([date])[date]['by_shift']
-
-
 def shift_plan_totals(date):
     return shift_plan_totals_for_dates([date])[date]
 
 
-def get_equipment_shift_plan(equipment, date, shift_type):
-    if not equipment or not date or not shift_type:
-        return None
+def active_equipment_shift_plans(date, shift_type):
     return (
         EquipmentShiftPlan.objects
         .select_related('shift_plan', 'equipment', 'employee')
         .filter(
-            equipment=equipment,
             is_active=True,
             shift_plan__date=date,
             shift_plan__shift_type=shift_type,
             shift_plan__is_active=True,
         )
-        .first()
+        # Several named plans can exist for the same equipment and period.
+        .order_by('shift_plan__date', 'shift_plan__shift_type', 'equipment__garage_number', 'pk')
     )
+
+
+def get_equipment_shift_plan(equipment, date, shift_type):
+    if not equipment or not date or not shift_type:
+        return None
+    return active_equipment_shift_plans(date, shift_type).filter(equipment=equipment).first()
 
 
 def get_equipment_plan_group(equipment):
@@ -1167,6 +1367,27 @@ def assign_shift_plan_snapshot(shift):
     return calculate_open_shift_progress(shift)
 
 
+def refresh_open_shift_plan_snapshots_for_group(group):
+    """Reassign the current plan to open shifts affected by a group save."""
+    if not group or not group.pk:
+        return 0
+
+    current_equipment_ids = group.equipment.values_list('id', flat=True)
+    open_shifts = (
+        EmployeeShift.objects
+        .select_related('equipment', 'equipment__equipment_type')
+        .filter(closed_at__isnull=True)
+        .filter(Q(plan_group_id=group.pk) | Q(equipment_id__in=current_equipment_ids))
+        .distinct()
+        .order_by('id')
+    )
+    updated_count = 0
+    for shift in open_shifts:
+        assign_shift_plan_snapshot(shift)
+        updated_count += 1
+    return updated_count
+
+
 def equipment_is_excavator(equipment):
     return bool(equipment and equipment.equipment_type and 'экскаватор' in equipment.equipment_type.name.lower())
 
@@ -1179,11 +1400,11 @@ def equipment_shift_trip_queryset(equipment, date, shift_type):
     if not equipment or not date or not shift_type:
         return Trip.objects.none()
 
-    production_start, production_end = production_day_bounds(date)
+    assigned_start, assigned_end = assigned_shift_open_bounds(date, shift_type)
     shift_filter = {
         'shift_type': shift_type,
-        'opened_at__gte': production_start,
-        'opened_at__lt': production_end,
+        'opened_at__gte': assigned_start,
+        'opened_at__lt': assigned_end,
     }
     if equipment_is_excavator(equipment):
         query = Q(loading_shift__equipment=equipment, **{f'loading_shift__{key}': value for key, value in shift_filter.items()})
@@ -1278,6 +1499,46 @@ def calculate_progress_from_snapshot_facts(shift, facts=None):
     return result
 
 
+def calculate_plan_group_progress_from_facts(equipment, group, date, shift_type, facts=None):
+    """Calculate current-period progress when equipment has no shift snapshot."""
+    facts = normalize_trip_facts(facts)
+    result = {
+        'equipment': equipment,
+        'date': date,
+        'shift_type': shift_type,
+        'shift': None,
+        'plan': None,
+        'plan_group': group,
+        'plan_group_name': group.name if group else '',
+        'plan_status': PlanAssignmentStatus.NO_PLAN_GROUP,
+        'calculation_mode': group.calculation_mode if group else '',
+        'plan_value': None,
+        **facts,
+        'progress_percent': None,
+    }
+    if not group:
+        return result
+    if (
+        not group.is_active
+        or (group.active_from and date and group.active_from > date)
+        or not group.plan_value
+        or Decimal(group.plan_value) <= 0
+    ):
+        result['plan_status'] = PlanAssignmentStatus.NO_ACTIVE_PLAN
+        return result
+
+    result['plan_status'] = PlanAssignmentStatus.ASSIGNED
+    result['plan_value'] = group.plan_value
+    if group.calculation_mode == PlanCalculationMode.TRIPS:
+        progress_percent = percent(result['trip_count'], group.plan_value)
+    elif group.calculation_mode == PlanCalculationMode.TONNAGE:
+        progress_percent = percent(result['tonnage'], group.plan_value)
+    else:
+        progress_percent = percent(result['volume_m3'], group.plan_value)
+    result['progress_percent'] = progress_percent
+    return result
+
+
 def calculate_progress_from_snapshot(shift, trips):
     return calculate_progress_from_snapshot_facts(shift, aggregate_trip_facts(trips))
 
@@ -1285,6 +1546,11 @@ def calculate_progress_from_snapshot(shift, trips):
 def calculate_progress_from_trip_queryset(equipment, date, shift_type, trips):
     plan = get_equipment_shift_plan(equipment, date, shift_type)
     facts = aggregate_trip_facts(trips)
+    return calculate_legacy_equipment_progress(equipment, date, shift_type, plan, facts)
+
+
+def calculate_legacy_equipment_progress(equipment, date, shift_type, plan, facts):
+    facts = normalize_trip_facts(facts)
     trip_count = facts['trip_count']
     volume_m3 = facts['volume_m3']
     tonnage = facts['tonnage']
@@ -1383,8 +1649,57 @@ def calculate_truck_shift_progress(truck, reference_shift=None):
     return empty_progress(truck, status=PlanAssignmentStatus.NO_PLAN_GROUP)
 
 
-def calculate_truck_progress_for_excavator_shift(truck, excavator_shift):
-    return calculate_truck_shift_progress(truck, reference_shift=excavator_shift)
+def calculate_truck_shift_progress_batch(trucks, open_shifts_by_truck_id, reference_shift):
+    """Calculate Excavator cards using the open shifts already loaded for the screen."""
+    trucks_by_id = {truck.pk: truck for truck in trucks}
+    open_shifts = {
+        truck_id: shift for truck_id, shift in open_shifts_by_truck_id.items()
+        if truck_id in trucks_by_id
+    }
+    trips = Trip.objects.filter(status=TripStatus.COMPLETED)
+    open_shift_facts = {
+        (row['truck_id'], row['unloading_shift_id']): row
+        for row in trips.filter(
+            truck_id__in=open_shifts,
+            unloading_shift_id__in=[shift.pk for shift in open_shifts.values()],
+        ).order_by().values('truck_id', 'unloading_shift_id').annotate(
+            trip_count=Count('id'), volume_m3=Sum('volume_m3'), tonnage=Sum('tonnage'),
+        )
+    }
+    result = {
+        truck_id: calculate_progress_from_snapshot_facts(shift, open_shift_facts.get((truck_id, shift.pk)))
+        for truck_id, shift in open_shifts.items()
+    }
+    remaining = trucks_by_id.keys() - open_shifts.keys()
+    if not remaining:
+        return result
+    if not reference_shift.opened_at or not reference_shift.shift_type:
+        result.update((truck_id, empty_progress(trucks_by_id[truck_id], status=PlanAssignmentStatus.NO_PLAN_GROUP))
+                      for truck_id in remaining)
+        return result
+
+    shift_type = reference_shift.shift_type
+    date = production_work_date_for_shift(reference_shift.opened_at, shift_type)
+    period_start, period_end = assigned_shift_open_bounds(date, shift_type)
+    plans = {}
+    for plan in active_equipment_shift_plans(date, shift_type).filter(equipment_id__in=remaining):
+        plans.setdefault(plan.equipment_id, plan)
+    period_facts = {
+        row['unloading_shift__equipment_id']: row
+        for row in trips.filter(
+            unloading_shift__equipment_id__in=remaining,
+            unloading_shift__shift_type=shift_type,
+            unloading_shift__opened_at__gte=period_start,
+            unloading_shift__opened_at__lt=period_end,
+        ).order_by().values('unloading_shift__equipment_id').annotate(
+            trip_count=Count('id'), volume_m3=Sum('volume_m3'), tonnage=Sum('tonnage'),
+        )
+    }
+    for truck_id in remaining:
+        result[truck_id] = calculate_legacy_equipment_progress(
+            trucks_by_id[truck_id], date, shift_type, plans.get(truck_id), period_facts.get(truck_id),
+        )
+    return result
 
 
 def calculate_open_shift_progress(open_shift):
@@ -1793,9 +2108,11 @@ def _open_excavator_shift_atomic(
             code=OTHER_ROLE_SHIFT_OPEN_CODE,
             extra={'other_role_shift': error.prompt},
         ) from error
+    parallel_roles = can_work_parallel_roles(employee)
     employee_open_shift = (
         EmployeeShift.objects
         .select_related('employee', 'equipment', 'equipment__equipment_type')
+        .filter(employee_shift_scope('excavator_operator', parallel_roles=parallel_roles))
         .filter(employee=employee, closed_at__isnull=True)
         .order_by('id')
         .first()
@@ -1837,6 +2154,7 @@ def _open_excavator_shift_atomic(
         equipment=equipment,
         shift_type=shift_type,
         workplace_code='excavator_operator',
+        parallel_role_slot=parallel_roles,
         start_fuel=fuel,
         start_mileage=None,
         start_engine_hours=engine_hours,
@@ -1957,6 +2275,7 @@ def open_excavator_shift(
         employee_open_shift = (
             EmployeeShift.objects
             .select_related('employee', 'equipment', 'equipment__equipment_type')
+            .filter(employee_shift_scope('excavator_operator', parallel_roles=can_work_parallel_roles(employee)))
             .filter(employee=employee, closed_at__isnull=True)
             .order_by('id')
             .first()
@@ -2139,6 +2458,8 @@ def close_excavator_shift(
     shift.closed_at = closed_at
     shift.closed_by = employee
     shift.save(update_fields=['end_fuel', 'end_mileage', 'end_engine_hours', 'closed_at', 'closed_by'])
+    from trips.free_bucket import cancel_free_bucket_acceptances_for_shift
+    cancel_free_bucket_acceptances_for_shift(shift, cancelled_at=closed_at)
     from downtimes.driver_workflow import close_workflow_downtimes
     close_workflow_downtimes(shift.equipment, ended_at=shift.closed_at)
     # Переходное право существует только до конца конкретной смены старого

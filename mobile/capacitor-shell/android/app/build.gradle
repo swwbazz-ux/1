@@ -144,10 +144,16 @@ android {
             boolean inAppUpdaterEnabled = Boolean.parseBoolean(
                     profile.getProperty('inAppUpdaterEnabled', 'true')
             )
+            boolean nativePushEnabled = Boolean.parseBoolean(
+                    profile.getProperty('nativePushEnabled', 'true')
+            )
             String updateManifestUrl = profile.getProperty('updateManifestUrl', '').trim()
             boolean driverVoiceAlertsEnabled = Boolean.parseBoolean(profile.getProperty('driverVoiceAlertsEnabled', 'false'))
             long alertCueDurationMs = Long.parseLong(profile.getProperty('alertCueDurationMs', '720'))
             long voiceAfterCueDelayMs = Long.parseLong(profile.getProperty('voiceAfterCueDelayMs', '200'))
+            int webViewTextZoomPercent = Integer.parseInt(
+                    profile.getProperty('webViewTextZoomPercent', '0')
+            )
             String splashBackgroundColor = profile.getProperty('splashBackgroundColor', '').trim()
             String splashAccentColor = profile.getProperty('splashAccentColor', '').trim()
             String splashIconResource = profile.getProperty('splashIconResource', '').trim()
@@ -175,6 +181,12 @@ android {
             if (alertCueDurationMs < 0L || voiceAfterCueDelayMs < 0L) {
                 throw new GradleException("Audio alert delays must not be negative in ${profileDir}/app.properties")
             }
+            if (webViewTextZoomPercent != 0
+                    && (webViewTextZoomPercent < 50 || webViewTextZoomPercent > 200)) {
+                throw new GradleException(
+                        "webViewTextZoomPercent must be 0 or between 50 and 200 in ${profileDir}/app.properties"
+                )
+            }
 
             create(profileId) {
                 dimension "role"
@@ -200,6 +212,7 @@ android {
                 buildConfigField "long", "HEARTBEAT_INTERVAL_MS", "${heartbeatIntervalMs}L"
                 buildConfigField "String", "UPDATE_MANIFEST_URL", javaStringLiteral(updateManifestUrl)
                 buildConfigField "boolean", "IN_APP_UPDATER_ENABLED", inAppUpdaterEnabled.toString()
+                buildConfigField "boolean", "NATIVE_PUSH_ENABLED", nativePushEnabled.toString()
                 buildConfigField "long", "UPDATE_CHECK_INTERVAL_MS", "${updateCheckIntervalMs}L"
                 buildConfigField "String", "SYNC_AUTH_HEADER", javaStringLiteral(profile.getProperty('syncAuthHeader', 'Authorization'))
                 buildConfigField "String", "SYNC_AUTH_TOKEN", javaStringLiteral(syncToken)
@@ -209,6 +222,7 @@ android {
                 buildConfigField "boolean", "DRIVER_VOICE_ALERTS_ENABLED", Boolean.toString(driverVoiceAlertsEnabled)
                 buildConfigField "long", "ALERT_CUE_DURATION_MS", "${alertCueDurationMs}L"
                 buildConfigField "long", "VOICE_AFTER_CUE_DELAY_MS", "${voiceAfterCueDelayMs}L"
+                buildConfigField "int", "WEB_VIEW_TEXT_ZOOM_PERCENT", webViewTextZoomPercent.toString()
                 buildConfigField "String", "SPLASH_BACKGROUND_COLOR", javaStringLiteral(splashBackgroundColor)
                 buildConfigField "String", "SPLASH_ACCENT_COLOR", javaStringLiteral(splashAccentColor)
                 buildConfigField "String", "SPLASH_ICON_RESOURCE", javaStringLiteral(splashIconResource)
@@ -257,6 +271,8 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    implementation platform('com.google.firebase:firebase-bom:34.19.0')
+    implementation 'com.google.firebase:firebase-messaging'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

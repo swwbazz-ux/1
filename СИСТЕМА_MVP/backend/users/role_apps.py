@@ -8,7 +8,7 @@ from django.http import HttpResponse, JsonResponse
 
 
 APP_CONTRACT_VERSION = 'pwa-contract-v1'
-STATIC_ASSET_RELEASE = 'ready-core-traffic-v179'
+STATIC_ASSET_RELEASE = 'field-delivery-v185'
 READY_TRAFFIC_ROLE_CODES = frozenset({
     'admin',
     'oup',
@@ -53,6 +53,29 @@ async function cacheFirstReleaseStatic(request) {
 # фоновый модуль забирает сам. Так содержимое не проходит через чужой
 # push-сервис и всегда показывается актуальным.
 PUSH_SERVICE_WORKER_JS = r"""
+async function markNotificationsShown(ids, csrfToken) {
+  if (!ids.length) return;
+  try {
+    await fetch("/push/shown/", {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRFToken": csrfToken || "",
+        "X-Requested-With": "XMLHttpRequest"
+      },
+      body: JSON.stringify({ ids: ids })
+    });
+  } catch (error) {}
+}
+
+async function hasVisibleDispatcherWindow() {
+  if (ROLE_CODE !== "dispatcher") return false;
+  const clientList = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  return clientList.some(client => client.visibilityState === "visible");
+}
+
 async function showPendingNotifications() {
   let payload = null;
   try {
@@ -79,6 +102,13 @@ async function showPendingNotifications() {
   }
 
   const csrfToken = payload.csrf_token || "";
+  const pendingIds = payload.notifications.map(item => item.id).filter(Boolean);
+  // Открытый Пульт уже показывает свежее состояние и играет штатный звук.
+  // Не дублируем его системным banner-уведомлением Windows.
+  if (await hasVisibleDispatcherWindow()) {
+    await markNotificationsShown(pendingIds, csrfToken);
+    return;
+  }
   const shownIds = [];
   for (const item of payload.notifications) {
     shownIds.push(item.id);
@@ -102,19 +132,7 @@ async function showPendingNotifications() {
     try { await self.registration.navigator.setAppBadge(payload.badge || 0); } catch (error) {}
   }
 
-  try {
-    await fetch("/push/shown/", {
-      method: "POST",
-      credentials: "include",
-      cache: "no-store",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CSRFToken": csrfToken,
-        "X-Requested-With": "XMLHttpRequest"
-      },
-      body: JSON.stringify({ ids: shownIds })
-    });
-  } catch (error) {}
+  await markNotificationsShown(shownIds, csrfToken);
 }
 
 self.addEventListener("push", event => {
@@ -219,7 +237,7 @@ ROLE_APPS = (
         icon_slug='driver',
         manifest_url='/driver.webmanifest',
         service_worker_url='/driver-sw.js',
-        shell_version='driver-mobile-shell-v215',
+        shell_version='driver-mobile-shell-v385',
     ),
     RoleApp(
         role_code='excavator_operator',
@@ -236,7 +254,7 @@ ROLE_APPS = (
         icon_slug='excavator',
         manifest_url='/excavator.webmanifest',
         service_worker_url='/excavator-sw.js',
-        shell_version='excavator-mobile-shell-v244',
+        shell_version='excavator-mobile-shell-v282',
     ),
     RoleApp(
         role_code='mining_master',
@@ -253,7 +271,7 @@ ROLE_APPS = (
         icon_slug='mining-master',
         manifest_url='/mining-master-manifest.webmanifest',
         service_worker_url='/mining-master-sw.js',
-        shell_version='mining-master-mobile-shell-v164',
+        shell_version='mining-master-mobile-shell-v167',
     ),
     RoleApp(
         role_code='deputy_mining_manager',
@@ -273,7 +291,7 @@ ROLE_APPS = (
         icon_slug='deputy-mining-manager',
         manifest_url='/deputy-mining-manager.webmanifest',
         service_worker_url='/deputy-mining-manager-sw.js',
-        shell_version='deputy-mining-manager-desktop-shell-v17',
+        shell_version='deputy-mining-manager-desktop-shell-v26',
     ),
     RoleApp(
         role_code='dispatcher',
@@ -290,7 +308,7 @@ ROLE_APPS = (
         icon_slug='dispatcher',
         manifest_url='/dispatcher.webmanifest',
         service_worker_url='/dispatcher-sw.js',
-        shell_version='dispatcher-desktop-shell-v125',
+        shell_version='dispatcher-desktop-shell-v171',
     ),
     RoleApp(
         role_code='settlement_clerk',
@@ -350,9 +368,10 @@ ROLE_APPS = (
         subdomain='site-manager',
         name='Начальник участка',
         short_name='Начальник участка',
-        description='Согласование запросов сотрудников на продление вахты.',
-        start_url='/site-manager/extensions/',
+        description='Витрина руководства и согласование продлений вахты.',
+        start_url='/site-manager/',
         legacy_scope='/site-manager/',
+        manifest_id='/site-manager/extensions/',
         orientation='any',
         theme_color='#8A5A23',
         background_color='#101820',
@@ -360,7 +379,7 @@ ROLE_APPS = (
         icon_slug='site-manager',
         manifest_url='/site-manager.webmanifest',
         service_worker_url='/site-manager-sw.js',
-        shell_version='site-manager-shell-v8',
+        shell_version='site-manager-shell-v10',
     ),
     RoleApp(
         role_code='mechanic',
@@ -644,7 +663,13 @@ self.addEventListener("message", event => {{
 
 
 def add_release_static_cache(worker_script, role_code):
-    release_static_paths = ['/static/js/realtime-client.js']
+    release_static_paths = ['/static/js/realtime-client.js', '/static/js/connection-indicators-v1.js']
+    if role_code in {'driver', 'excavator_operator'}:
+        release_static_paths.extend([
+            '/static/js/client-error-report.js',
+            '/static/js/application-session-heartbeat.js',
+            '/static/js/native-background-connection-v1.js',
+        ])
     if role_code != 'dispatcher':
         release_static_paths.insert(0, '/static/css/app.css')
     release_helper = RELEASE_STATIC_SERVICE_WORKER_JS.replace(

@@ -1,8 +1,12 @@
+{% load static %}
 {% if dispatcher_header.can_toggle_shift %}
     <form class="dispatcher-shift-form" method="post" action="{% if dispatcher_header.shift_form_action %}{{ dispatcher_header.shift_form_action }}{% else %}{% url 'dispatcher_toggle_shift' %}{% endif %}">
         {% csrf_token %}
+        {% if dispatcher_header.tablet_handover_token %}
+            <input type="hidden" name="tablet_handover_token" value="{{ dispatcher_header.tablet_handover_token }}">
+        {% endif %}
         {% if not dispatcher_header.shift_form_action %}
-            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <input type="hidden" name="next" value="{{ dispatcher_shift_return_url|default:request.path }}">
         {% endif %}
         {% if not dispatcher_header.shift_is_open and dispatcher_header.other_role_shift_prompt %}
             {# Одна открытая смена на сотрудника: подтверждение в окне закрывает смену другой роли #}
@@ -39,14 +43,16 @@
                 value="{{ dispatcher_header.shift_start_value|default:'start' }}"
                 class="dispatcher-shift-button"
                 {% if dispatcher_header.shift_button_marker %}data-mm-shift-control{% endif %}
-                data-confirm="{% if dispatcher_header.other_role_shift_prompt %}{{ dispatcher_header.other_role_shift_prompt.question }}{% else %}{{ dispatcher_header.shift_start_confirm|default:'Начать смену горного диспетчера?' }}{% endif %}"
-                data-confirm-delay="10"
+                {% if not request.mining_master_tablet_control or dispatcher_header.other_role_shift_prompt %}
+                    data-confirm="{% if dispatcher_header.other_role_shift_prompt %}{{ dispatcher_header.other_role_shift_prompt.question }}{% else %}{{ dispatcher_header.shift_start_confirm|default:'Начать смену горного диспетчера?' }}{% endif %}"
+                    data-confirm-delay="10"
+                {% endif %}
             >{{ dispatcher_header.shift_start_label|default:"Начать смену" }}</button>
         {% endif %}
     </form>
     {% if dispatcher_header.requires_shift_reauth %}
-        <div class="app-confirm-modal" hidden data-shared-shift-login-modal>
-            <form class="app-confirm-dialog shared-shift-dialog" method="post" action="{% if dispatcher_header.shift_form_action %}{{ dispatcher_header.shift_form_action }}{% else %}{% url 'dispatcher_toggle_shift' %}{% endif %}" role="dialog" aria-modal="true" aria-labelledby="shared-shift-login-title">
+        <div class="app-confirm-modal" hidden data-shared-shift-login-modal{% if request.mining_master_tablet_control %} data-tablet-personal-login{% endif %}>
+            <form class="app-confirm-dialog shared-shift-dialog" method="post" action="{% if dispatcher_header.shift_form_action %}{{ dispatcher_header.shift_form_action }}{% else %}{% url 'dispatcher_toggle_shift' %}{% endif %}" role="dialog" aria-modal="true" aria-labelledby="shared-shift-login-title"{% if request.mining_master_tablet_control %} data-tablet-shift-entry{% endif %}>
                 {% csrf_token %}
                 <div class="shared-shift-accent" aria-hidden="true"></div>
                 <button class="shared-shift-close" type="button" aria-label="Закрыть" data-shared-shift-login-cancel>×</button>
@@ -57,141 +63,46 @@
                         <span>Телефон</span>
                         <span class="shared-shift-phone-shell">
                             <span class="shared-shift-country-code">+7 <span aria-hidden="true">⌄</span></span>
-                            <input type="text" name="reauth_phone" inputmode="numeric" autocomplete="tel" maxlength="13" pattern="[0-9]{3}-[0-9]{3}-[0-9]{2}-[0-9]{2}" placeholder="999-000-00-00" data-shared-shift-phone required>
+                            <input
+                                type="text" name="reauth_phone" inputmode="numeric" autocomplete="tel"{% if request.mining_master_tablet_control %} enterkeyhint="next"{% endif %}
+                                maxlength="{% if request.mining_master_tablet_control %}24{% else %}13{% endif %}"
+                                pattern="{% if request.mining_master_tablet_control %}[0-9]{3} [0-9]{3} [0-9]{2} [0-9]{2}{% else %}[0-9]{3}-[0-9]{3}-[0-9]{2}-[0-9]{2}{% endif %}"
+                                placeholder="{% if request.mining_master_tablet_control %}000 000 00 00{% else %}999-000-00-00{% endif %}"
+                                data-shared-shift-phone{% if request.mining_master_tablet_control %} data-tablet-phone{% endif %} required
+                            >
                         </span>
-                        <small>Введите номер телефона в формате +7 XXX-XXX-XX-XX</small>
+                        <small>Введите номер телефона в формате {% if request.mining_master_tablet_control %}+7 000 000 00 00{% else %}+7 XXX-XXX-XX-XX{% endif %}</small>
                     </label>
-                    <label class="shared-shift-login-field">
-                        <span>{{ dispatcher_header.shift_reauth_code_label|default:"Код мастера" }}</span>
-                        <input type="text" name="reauth_access_code" inputmode="numeric" autocomplete="one-time-code" placeholder="00-00-00" maxlength="8" pattern="[0-9]{2}-[0-9]{2}-[0-9]{2}" data-shared-shift-code required>
-                        <small>Код состоит из 6 цифр</small>
-                    </label>
-                    <fieldset class="shared-shift-device-choice">
-                        <legend>Устройство</legend>
-                        <label class="shared-shift-device-option">
-                            <input type="radio" name="device_kind" value="personal" {% if dispatcher_header.session_device_kind == "personal" %}checked{% endif %}>
-                            <span>Личное</span>
-                        </label>
-                        <label class="shared-shift-device-option">
-                            <input type="radio" name="device_kind" value="shared" {% if dispatcher_header.session_device_kind != "personal" %}checked{% endif %}>
-                            <span>Общее</span>
-                        </label>
-                    </fieldset>
+                    <div class="shared-shift-login-field shared-shift-pin-field">
+                        <div class="credential-field credential-field--labeled">
+                            <label class="shared-shift-login-field" for="shared-shift-pin">
+                                <span>{{ dispatcher_header.shift_reauth_code_label|default:"Код мастера" }}</span>
+                                <input id="shared-shift-pin" type="password" name="reauth_access_code" inputmode="numeric"{% if request.mining_master_tablet_control %} enterkeyhint="done"{% endif %} autocomplete="off" placeholder="00-00-00" maxlength="8" pattern="[0-9]{2}-[0-9]{2}-[0-9]{2}" aria-describedby="shared-shift-pin-hint" data-shared-shift-code required>
+                            </label>
+                            {% include "includes/credential_visibility_button.html" with field_id="shared-shift-pin" only %}
+                        </div>
+                        <small id="shared-shift-pin-hint">Код состоит из 6 цифр</small>
+                    </div>
+                    <input type="hidden" name="device_kind" value="shared">
+                    {% if request.mining_master_tablet_control %}
+                        <a href="{% url 'mining_master_tablet_login' %}?intent=start_shift" class="shared-shift-first-entry">Первый вход сотрудника</a>
+                    {% endif %}
                     <input type="hidden" name="{{ dispatcher_header.shift_action_field_name|default:'shift_action' }}" value="{{ dispatcher_header.shift_start_value|default:'start' }}">
                 </div>
                 <div class="app-confirm-actions">
                     <button class="secondary" type="button" data-shared-shift-login-cancel>Отмена</button>
-                    <button class="danger" type="submit">Начать смену</button>
+                    <button class="danger" type="submit">{% if request.mining_master_tablet_control %}Готово{% else %}Начать смену{% endif %}</button>
                 </div>
             </form>
         </div>
         <script>
-        (function () {
-            var modal = document.querySelector("[data-shared-shift-login-modal]");
-            var openButtons = document.querySelectorAll("[data-shared-shift-login-open]");
-            if (!modal || !openButtons.length) {
-                return;
-            }
-            var cancelButton = modal.querySelector("[data-shared-shift-login-cancel]");
-            var firstInput = modal.querySelector("[data-shared-shift-phone]");
-            var codeInput = modal.querySelector("[data-shared-shift-code]");
-            function formatPhone(value) {
-                var digits = String(value || "").replace(/\D/g, "");
-                if (digits.charAt(0) === "8") {
-                    digits = "7" + digits.slice(1);
-                }
-                if (digits.charAt(0) === "7") {
-                    digits = digits.slice(1);
-                }
-                digits = digits.slice(0, 10);
-                var result = digits.slice(0, 3);
-                if (digits.length > 3) {
-                    result += "-" + digits.slice(3, 6);
-                }
-                if (digits.length > 6) {
-                    result += "-" + digits.slice(6, 8);
-                }
-                if (digits.length > 8) {
-                    result += "-" + digits.slice(8, 10);
-                }
-                return result;
-            }
-            function formatAccessCode(value) {
-                var digits = String(value || "").replace(/\D/g, "").slice(0, 6);
-                var result = digits.slice(0, 2);
-                if (digits.length > 2) {
-                    result += "-" + digits.slice(2, 4);
-                }
-                if (digits.length > 4) {
-                    result += "-" + digits.slice(4, 6);
-                }
-                return result;
-            }
-            function normalizeCode() {
-                if (!codeInput) {
-                    return;
-                }
-                codeInput.value = formatAccessCode(codeInput.value);
-            }
-            function normalizePhone() {
-                if (!firstInput) {
-                    return;
-                }
-                firstInput.value = formatPhone(firstInput.value);
-            }
-            function closeModal() {
-                modal.hidden = true;
-            }
-            openButtons.forEach(function (openButton) {
-                openButton.addEventListener("click", function () {
-                    modal.hidden = false;
-                    normalizePhone();
-                    if (firstInput) {
-                        firstInput.focus();
-                        firstInput.setSelectionRange(firstInput.value.length, firstInput.value.length);
-                    }
-                });
-            });
-            if (firstInput) {
-                firstInput.addEventListener("input", normalizePhone);
-                firstInput.addEventListener("focus", normalizePhone);
-                firstInput.addEventListener("keydown", function (event) {
-                    return;
-                });
-                normalizePhone();
-            }
-            if (codeInput) {
-                codeInput.addEventListener("input", normalizeCode);
-                codeInput.addEventListener("paste", function (event) {
-                    var clipboard = event.clipboardData || window.clipboardData;
-                    if (!clipboard) {
-                        return;
-                    }
-                    event.preventDefault();
-                    codeInput.value = formatAccessCode(clipboard.getData("text"));
-                    normalizeCode();
-                });
-                normalizeCode();
-            }
-            if (cancelButton) {
-                cancelButton.addEventListener("click", closeModal);
-            }
-            modal.addEventListener("click", function (event) {
-                if (event.target === modal) {
-                    closeModal();
-                }
-            });
-            document.addEventListener("keydown", function (event) {
-                if (event.key === "Escape" && !modal.hidden) {
-                    closeModal();
-                }
-            });
-        })();
+            {% include "includes/tablet-runtime/shared-shift-login.js" %}
         </script>
     {% endif %}
 {% endif %}
 {% if not dispatcher_header.can_toggle_shift %}
     {% if dispatcher_header.can_service_close_blocking_shift %}
+        <link rel="stylesheet" href="{% static 'css/dispatcher-blocking-shift.css' %}">
         <form
             method="post"
             action="{% url 'dispatcher_service_close_shift' dispatcher_header.blocking_shift.id %}"
@@ -199,13 +110,13 @@
             data-confirm="Закрыть предыдущую смену служебно?"
         >
             {% csrf_token %}
-            <span class="dispatcher-blocking-shift-summary">
-                Смену блокирует {{ dispatcher_header.blocking_shift.employee }}
-                с {{ dispatcher_header.blocking_shift.opened_at|date:"d.m.Y H:i" }}
+            <span class="dispatcher-blocking-shift-summary" title="{{ dispatcher_header.blocking_shift.employee }} · смена открыта {{ dispatcher_header.blocking_shift.opened_at|date:'d.m.Y H:i' }}">
+                <span class="dispatcher-blocking-owner">{{ dispatcher_header.blocking_shift.employee }}</span>
+                <time datetime="{{ dispatcher_header.blocking_shift.opened_at|date:'c' }}">с {{ dispatcher_header.blocking_shift.opened_at|date:"d.m H:i" }}</time>
             </span>
-            <label>
-                <span class="visually-hidden">Причина служебного закрытия</span>
-                <input type="text" name="reason" required maxlength="255" placeholder="Укажите причину">
+            <label class="dispatcher-close-reason">
+                <span>Причина закрытия</span>
+                <input type="text" name="reason" required maxlength="255">
             </label>
             {% if dispatcher_header.blocking_shift.equipment %}
                 <label>
@@ -226,8 +137,8 @@
             <button
                 type="submit"
                 title="Закрыть предыдущую смену служебно"
-                aria-label="Закрыть предыдущую смену служебно"
-            >Закрыть</button>
+                aria-label="Закрыть смену предыдущего диспетчера"
+            >Закрыть смену</button>
         </form>
     {% else %}
         <span class="dispatcher-shift-placeholder" aria-hidden="true"></span>

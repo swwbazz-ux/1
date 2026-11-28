@@ -13,9 +13,11 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.contrib.staticfiles import finders
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.template.loader import render_to_string
 from django.test import Client, TestCase, override_settings
-from django.urls import reverse
+from django.test.utils import CaptureQueriesContext
+from django.urls import resolve, reverse
 from django.utils import timezone
 
 from assignments.models import (
@@ -38,7 +40,7 @@ from assignments.services import (
 )
 from core.models import OperationalStateEvent
 from users.role_apps import ROLE_APPS_BY_CODE, STATIC_ASSET_RELEASE
-from core.production_time import production_work_date
+from core.production_time import assigned_shift_open_bounds, production_work_date, production_work_date_for_shift
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.equipment_states import upsert_default_equipment_states
 from references.models import (
@@ -57,9 +59,11 @@ from shifts.models import (
     EmployeeShift,
     ExcavatorShiftReadingConfirmation,
     EquipmentPlanGroup,
+    EquipmentShiftPlan,
     PlanAssignmentStatus,
     PlanCalculationMode,
     ShiftClientAction,
+    ShiftPlan,
     ShiftReadingCorrection,
 )
 from shifts.services import assign_shift_plan_snapshot, progress_cycle_visual_context
@@ -68,11 +72,34 @@ from trips.models import DispatcherActionLog, DispatcherActionType, Trip, TripCl
 from trips.views import (
     build_dispatcher_dashboard_context,
     dispatcher_empty_snapshot_progress,
+    excavator_assigned_truck_counts,
     reconcile_excavator_waiting_for_trucks,
     finalize_trip_unloaded,
     get_operational_state_version,
 )
 from users.models import DriverPrimaryRegistration, Employee, EmployeeAccess, Role
+
+
+# Версия оболочки живёт в одном месте — role_apps. Жёстко вписанная строка уже
+# не раз оставляла набор красным после обычного подъёма версии и маскировала
+# настоящие поломки, поэтому тесты берут её оттуда же, откуда её берёт экран.
+EXCAVATOR_SHELL_VERSION = ROLE_APPS_BY_CODE['excavator_operator'].shell_version
+
+
+def excavator_screen_script(*module_names):
+    """Вынесенные модули экрана Экскаваторщика как один источник.
+
+    Часть поведения переехала из инлайна шаблона в отдельные файлы статики,
+    и в HTML-ответе этих строк больше нет. Проверять поведение надо там, где
+    оно теперь живёт, — тем же приёмом, что уже принят для экрана водителя.
+    """
+    sources = []
+    for module_name in module_names:
+        module_path = finders.find(f'js/{module_name}')
+        assert module_path, f'Не найден статический модуль js/{module_name}'
+        with open(module_path, encoding='utf-8') as handle:
+            sources.append(handle.read())
+    return '\n'.join(sources)
 
 
 class DispatcherSharedShiftStartTests(TestCase):
@@ -108,8 +135,8 @@ class DispatcherSharedShiftStartTests(TestCase):
         self.assertContains(response, 'placeholder="00-00-00"')
         self.assertContains(response, 'maxlength="8"')
         self.assertContains(response, 'pattern="[0-9]{2}-[0-9]{2}-[0-9]{2}"')
-        self.assertContains(response, 'name="device_kind"')
-        self.assertContains(response, 'value="shared"')
+        self.assertContains(response, 'type="hidden" name="device_kind" value="shared"')
+        self.assertNotContains(response, 'shared-shift-device-choice')
 
     def test_empty_dispatcher_snapshot_uses_night_production_date_after_midnight(self):
         shift = EmployeeShift.objects.create(
@@ -144,6 +171,82 @@ class DispatcherSharedShiftStartTests(TestCase):
         )
         self.assertEqual(shift.workplace_code, 'dispatcher')
         self.assertEqual(shift.opened_by, self.current_dispatcher)
+
+    def test_dispatcher_fragment_shift_form_returns_to_full_page(self):
+        session = self.client.session
+        session['device_kind'] = 'personal'
+        session.save()
+        EmployeeShift.objects.create(
+            employee=self.current_dispatcher,
+            workplace_code='dispatcher',
+            shift_type='day',
+            opened_at=timezone.now(),
+            opened_by=self.current_dispatcher,
+        )
+
+        response = self.client.get(
+            reverse('dispatcher_control'),
+            {
+                'truck': '7',
+                '_operational_fragment': 'dispatcher',
+                '_operational_version': '123',
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload['contract'], 'operational-fragment-v1')
+        self.assertIn('name="next" value="/dispatcher/control/?truck=7"', payload['html'])
+        self.assertNotIn('_operational_fragment', payload['html'])
+        self.assertNotIn('_operational_version', payload['html'])
+
+    def test_dispatcher_shift_action_strips_fragment_parameters_from_next(self):
+        session = self.client.session
+        session['device_kind'] = 'personal'
+        session.save()
+        shift = EmployeeShift.objects.create(
+            employee=self.current_dispatcher,
+            workplace_code='dispatcher',
+            shift_type='day',
+            opened_at=timezone.now(),
+            opened_by=self.current_dispatcher,
+        )
+
+        response = self.client.post(
+            reverse('dispatcher_toggle_shift'),
+            {
+                'shift_action': 'end',
+                'next': (
+                    f'{reverse("dispatcher_control")}?truck=7&'
+                    '_operational_fragment=dispatcher&_operational_version=123'
+                ),
+            },
+        )
+
+        shift.refresh_from_db()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], f'{reverse("dispatcher_control")}?truck=7')
+        self.assertIsNotNone(shift.closed_at)
+
+    def test_dispatcher_shift_action_rejects_external_next_and_referer(self):
+        session = self.client.session
+        session['device_kind'] = 'personal'
+        session.save()
+
+        for payload, referer in (
+            ({'shift_action': 'unknown', 'next': 'https://attacker.example/collect'}, ''),
+            ({'shift_action': 'unknown', 'next': '//attacker.example/collect'}, ''),
+            ({'shift_action': 'unknown'}, 'https://attacker.example/collect'),
+            ({'shift_action': 'unknown', 'next': '/dispatcher/control/\r\nLocation: https://attacker.example/'}, ''),
+        ):
+            with self.subTest(payload=payload, referer=referer):
+                response = self.client.post(
+                    reverse('dispatcher_toggle_shift'),
+                    payload,
+                    **({'HTTP_REFERER': referer} if referer else {}),
+                )
+
+                self.assertRedirects(response, reverse('dispatcher_control'))
 
     def test_personal_admin_uses_own_dispatcher_access_without_second_pin(self):
         admin_role = Role.objects.create(code='admin', name='Администратор')
@@ -196,7 +299,7 @@ class DispatcherSharedShiftStartTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'У вас уже открыта смена')
+        self.assertContains(response, 'Подтвердите её завершение, чтобы начать смену Горного диспетчера.')
         self.assertFalse(
             EmployeeShift.objects.filter(
                 employee=self.current_dispatcher,
@@ -207,46 +310,83 @@ class DispatcherSharedShiftStartTests(TestCase):
 
     def test_dispatcher_truck_actions_use_local_dom_update_hook(self):
         response = self.client.get(reverse('dispatcher_control'))
-        dispatcher_script_path = (
+        dispatcher_static = (
             Path(__file__).resolve().parents[1]
             / 'static'
             / 'js'
-            / 'dispatcher-control-v1.js'
         )
-        dispatcher_script = dispatcher_script_path.read_text(encoding='utf-8')
+        dispatcher_script = '\n'.join(
+            (dispatcher_static / name).read_text(encoding='utf-8')
+            for name in (
+                'dispatcher-transport-v1.js',
+                'dispatcher-detail-settings-v1.js',
+                'dispatcher-detail-charts-v1.js',
+                'dispatcher-detail-v1.js',
+                'dispatcher-equipment-card-trigger-v1.js',
+                'dispatcher-equipment-search-v1.js',
+                'dispatcher-board-layout-v1.js',
+                'dispatcher-complex-truck-racks-v1.js',
+                'dispatcher-board-dnd-v1.js',
+                'dispatcher-board-mutations-v1.js',
+                'dispatcher-board-actions-v1.js',
+                'dispatcher-board-v1.js',
+                'dispatcher-fragment-reconciler-v1.js',
+                'dispatcher-realtime-v1.js',
+                'dispatcher-control-v1.js',
+            )
+        )
 
         self.assertContains(response, 'js/dispatcher-control-v1.js')
+        self.assertContains(response, 'js/dispatcher-transport-v1.js')
+        self.assertContains(response, 'js/dispatcher-detail-settings-v1.js')
+        self.assertContains(response, 'js/dispatcher-detail-charts-v1.js')
+        self.assertContains(response, 'js/dispatcher-detail-v1.js')
+        self.assertContains(response, 'js/dispatcher-equipment-card-trigger-v1.js')
+        self.assertContains(response, 'js/dispatcher-equipment-search-v1.js')
+        self.assertContains(response, 'js/dispatcher-board-layout-v1.js')
+        self.assertContains(response, 'js/dispatcher-complex-truck-racks-v1.js')
+        self.assertContains(response, 'js/dispatcher-board-dnd-v1.js')
+        self.assertContains(response, 'js/dispatcher-board-mutations-v1.js')
+        self.assertContains(response, 'js/dispatcher-board-actions-v1.js')
+        self.assertContains(response, 'js/dispatcher-board-v1.js')
+        self.assertContains(response, 'js/dispatcher-fragment-reconciler-v1.js')
+        self.assertContains(response, 'js/dispatcher-realtime-v1.js')
+        self.assertContains(response, 'js/dispatcher-sounds-v1.js')
+        self.assertContains(response, 'data-dispatcher-sound-toggle')
+        self.assertContains(response, 'data-push-invite')
+        self.assertContains(response, 'Включите системные уведомления')
         for marker in (
             'function applyDesktopTruckAction',
-            'function sortDesktopEquipmentList',
+            'function sortEquipmentList',
             'function compareDesktopEquipmentTiles',
             'function removeDuplicateDesktopTruckTiles',
-            'function reconcileDesktopTruckUniqueness',
+            'function reconcileTruckUniqueness',
             'function refreshDesktopBoardIntegrity',
             'function refreshDesktopBoardAfterStructuralAction',
             'moveDesktopTruckToComplex',
             'releaseDesktopComplexTrucks',
             'activateDesktopComplexFromExcavatorTile',
             'moveDesktopComplexToExcavatorGarage',
-            'confirmDesktopOptimisticBoardAction',
             'function applyDispatcherOperationalStateRefresh',
             'function refreshDispatcherDesktopBoardFromServer',
             'bindDispatcherDesktopInteractions',
-            'window.initAppConfirmForms',
-            'window.initDispatcherThemeControls',
-            'window.initDispatcherRadialClocks',
+            'hostWindow.initAppConfirmForms',
+            'hostWindow.initDispatcherThemeControls',
+            'hostWindow.initDispatcherRadialClocks',
             'eventsTruncated',
             'function hasDispatcherRelevantEvents',
             'return Array.isArray(events) && events.length > 0;',
-            'markDispatcherLocalAssignmentApplied',
-            'dispatcherIncomingRefreshQueueGraceMs',
-            'dispatcherMobileSyncFlushDelayMs = 300',
+            'incomingRefreshQueueGraceMs',
+            'DISPATCHER_SYNC_REQUEST_TIMEOUT_MS = 12000',
+            'window.DispatcherSyncDebug',
             'isDispatcherSyncQueueBlockingRefresh',
             'type: "assign"',
             'type: "release"',
             'type: "release_complex"',
         ):
             self.assertIn(marker, dispatcher_script)
+        self.assertNotIn('canTrustLocalDispatcherAssignmentEvents', dispatcher_script)
+        self.assertNotIn('localAssignmentAppliedUntil', dispatcher_script)
 
     def test_dispatcher_screen_has_own_pwa_and_sync_overlay(self):
         response = self.client.get(reverse('dispatcher_control'))
@@ -261,7 +401,48 @@ class DispatcherSharedShiftStartTests(TestCase):
         self.assertContains(response, reverse('dispatcher_manifest'))
         self.assertContains(response, 'rel="manifest"')
         self.assertContains(response, '/dispatcher-sw.js')
+        self.assertContains(response, 'dispatcher-desktop-shell-v171')
+        for stylesheet in (
+            'dispatcher-control-v1.css',
+            'dispatcher-workspace-v1.css',
+            'dispatcher-detail-v1.css',
+            'dispatcher-adaptive-v1.css',
+            'dispatcher-detail-overrides-v1.css',
+            'dispatcher-canvas-v1.css',
+        ):
+            self.assertContains(
+                response,
+                f'css/{stylesheet}?v=dispatcher-desktop-shell-v171',
+            )
         self.assertIn('dispatcherServiceWorkerScope || "/dispatcher/"', dispatcher_script)
+        self.assertContains(
+            response,
+            'js/dispatcher-canvas-v1.js?v=dispatcher-desktop-shell-v171',
+        )
+        self.assertContains(
+            response,
+            'js/dispatcher-haul-assignment-state-v1.js?v=dispatcher-desktop-shell-v171',
+        )
+        self.assertContains(
+            response,
+            'js/dispatcher-equipment-card-trigger-v1.js?v=dispatcher-desktop-shell-v171',
+        )
+        self.assertContains(
+            response,
+            'js/dispatcher-board-layout-v1.js?v=dispatcher-desktop-shell-v171',
+        )
+        self.assertContains(
+            response,
+            'js/dispatcher-board-dnd-v1.js?v=dispatcher-desktop-shell-v171',
+        )
+        self.assertContains(
+            response,
+            'js/dispatcher-board-mutations-v1.js?v=dispatcher-desktop-shell-v171',
+        )
+        self.assertContains(
+            response,
+            'js/dispatcher-board-actions-v1.js?v=dispatcher-desktop-shell-v171',
+        )
         self.assertIn('registration.update()', dispatcher_script)
         self.assertIn('SKIP_WAITING', dispatcher_script)
         self.assertContains(response, 'data-app-sync-overlay')
@@ -284,7 +465,8 @@ class DispatcherSharedShiftStartTests(TestCase):
         self.assertContains(response, '{name: "excavator", role: "excavator_operator", mode: "custom"')
         self.assertContains(response, '{name: "driver", role: "driver", mode: "custom"')
         self.assertIn('is-realtime-stale', dispatcher_script)
-        self.assertContains(response, 'Связь с сервером потеряна. Экран может отставать.')
+        self.assertContains(response, 'Проверяем связь…')
+        self.assertContains(response, 'data-connection-indicator')
         self.assertNotContains(response, '/mining-master-sw.js')
 
         realtime_client = Path(__file__).resolve().parents[1] / 'static' / 'js' / 'realtime-client.js'
@@ -300,12 +482,11 @@ class DispatcherSharedShiftStartTests(TestCase):
         self.assertIn('initialVersion', script)
         self.assertIn('previousVersion', script)
         self.assertIn('buildOperationalStatePollUrl', script)
-        self.assertIn('include_events", "1"', script)
+        self.assertIn('url.searchParams.set("include_events", connectionOnly ? "0" : "1")', script)
         self.assertIn('operational-state-refresh-deferred', script)
         self.assertIn('pending_mobile_queue', script)
-        self.assertIn('refreshMobileBoard: true', dispatcher_script)
-        self.assertIn('request.refreshMobileBoard && !freshQueue.length', dispatcher_script)
-        self.assertIn('dispatcherMobileSyncFlushDelayMs', dispatcher_script)
+        self.assertNotIn('refreshMobileBoardFromServer', dispatcher_script)
+        self.assertNotIn('bindMiningMasterMobileScreens', dispatcher_script)
         self.assertNotIn('delayMs : 5000', response.content.decode('utf-8'))
         self.assertIn('operational-state-update-available', script)
         self.assertIn('has-realtime-update', script)
@@ -349,6 +530,16 @@ class DispatcherSharedShiftStartTests(TestCase):
         self.assertIn('self.addEventListener("fetch"', script)
         self.assertIn('SKIP_WAITING', script)
         self.assertIn('GET_VERSION', script)
+
+    def test_dispatcher_pwa_routes_are_served_by_isolated_module(self):
+        self.assertEqual(
+            resolve(reverse('dispatcher_manifest')).func.__module__,
+            'trips.dispatcher_pwa',
+        )
+        self.assertEqual(
+            resolve(reverse('dispatcher_service_worker')).func.__module__,
+            'trips.dispatcher_pwa',
+        )
 
     def test_shared_desktop_blocks_direct_start_without_reauth(self):
         response = self.client.post(reverse('dispatcher_toggle_shift'), {'shift_action': 'start'})
@@ -480,6 +671,15 @@ class DispatcherSharedShiftStartTests(TestCase):
 
 
 class DispatcherGarageCurrentStateTests(TestCase):
+    FIXED_DAY_SHIFT_OPENED_AT = datetime(
+        2026,
+        9,
+        21,
+        10,
+        0,
+        tzinfo=ZoneInfo('Asia/Vladivostok'),
+    )
+
     def setUp(self):
         self.dispatcher = Employee.objects.create(full_name='Диспетчер смены')
         self.shift = EmployeeShift.objects.create(
@@ -503,7 +703,7 @@ class DispatcherGarageCurrentStateTests(TestCase):
             is_critical=True,
         )
 
-    def build_dashboard(self):
+    def build_dashboard(self, *, reporting_period=None):
         active_trips = Trip.objects.filter(status__in=(TripStatus.ACTIVE, TripStatus.LOADED_WAITING_UNLOAD))
         return build_dispatcher_dashboard_context(
             dispatcher_shift=self.shift,
@@ -516,6 +716,7 @@ class DispatcherGarageCurrentStateTests(TestCase):
             trucks=Equipment.objects.filter(equipment_type=self.truck_type).order_by('garage_number'),
             excavators=Equipment.objects.filter(equipment_type=self.excavator_type).order_by('garage_number'),
             recent_dispatcher_actions=[],
+            reporting_period=reporting_period,
         )
 
     def create_plan_group(self, *, equipment, mode, value, name='Группа плана', is_active=True):
@@ -638,6 +839,7 @@ class DispatcherGarageCurrentStateTests(TestCase):
         self.assertNotIn('13', complex_names)
 
     def test_carryover_trip_is_visible_but_not_counted_in_new_shift_kpi(self):
+        self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT
         old_operator = Employee.objects.create(full_name='Машинист старой смены')
         old_loading_shift = EmployeeShift.objects.create(
             employee=old_operator,
@@ -683,6 +885,7 @@ class DispatcherGarageCurrentStateTests(TestCase):
         )
 
     def test_trip_loaded_after_boundary_counts_for_actual_loading_shift(self):
+        self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT
         new_operator = Employee.objects.create(full_name='Машинист новой смены')
         new_loading_shift = EmployeeShift.objects.create(
             employee=new_operator,
@@ -904,6 +1107,347 @@ class DispatcherGarageCurrentStateTests(TestCase):
         self.assertEqual(tile['plan']['percent'], 33)
         self.assertEqual(tile['plan']['fact_plan_label'], '1 / 3 рейса')
         self.assertEqual(tile['plan']['value'], truck_shift.plan_value)
+        self.assertFalse(tile['plan_inactive_fill'])
+
+    def test_assigned_truck_without_open_shift_uses_current_group_plan_with_neutral_fill(self):
+        self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT
+        self.shift.save(update_fields=['opened_at'])
+        self.create_plan_group(
+            equipment=self.assigned_truck,
+            mode=PlanCalculationMode.TRIPS,
+            value='4.00',
+            name='Самосвалы без открытой смены',
+        )
+        ExcavatorPlacement.objects.create(
+            excavator=self.excavator,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+        )
+        HaulAssignment.objects.create(
+            truck=self.assigned_truck,
+            excavator=self.excavator,
+            status=AssignmentStatus.ACCEPTED,
+        )
+        excavator_shift = self.open_equipment_shift(
+            self.excavator,
+            employee_name='Машинист экскаватора',
+        )
+        completed_trip = self.create_completed_trip(
+            truck=self.assigned_truck,
+            excavator=self.excavator,
+            loading_shift=excavator_shift,
+        )
+        Trip.objects.filter(pk=completed_trip.pk).update(
+            created_at=self.shift.opened_at + timedelta(minutes=5),
+            completed_at=self.shift.opened_at + timedelta(minutes=10),
+        )
+
+        dashboard = self.build_dashboard()
+        assigned_tile = next(
+            tile
+            for card in dashboard['complex_cards']
+            for tile in card['active_truck_tiles']
+            if tile['name'] == '13'
+        )
+
+        self.assertFalse(assigned_tile['has_current_shift'])
+        self.assertEqual(assigned_tile['plan_status'], PlanAssignmentStatus.ASSIGNED)
+        self.assertEqual(assigned_tile['plan_group_name'], 'Самосвалы без открытой смены')
+        self.assertEqual(assigned_tile['plan_calculation_mode'], PlanCalculationMode.TRIPS)
+        self.assertEqual(assigned_tile['plan_value'], '4')
+        self.assertEqual(assigned_tile['plan_fact_value'], '1')
+        self.assertEqual(assigned_tile['percent'], 25)
+        self.assertTrue(assigned_tile['plan_inactive_fill'])
+
+    def test_truck_without_open_shift_keeps_its_own_plan_when_reassigned(self):
+        self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT
+        self.shift.save(update_fields=['opened_at'])
+        truck_plan = self.create_plan_group(
+            equipment=self.free_truck,
+            mode=PlanCalculationMode.TRIPS,
+            value='4.00',
+            name='Сменный план самосвалов',
+        )
+        truck_plan.equipment.add(self.assigned_truck)
+        self.create_plan_group(
+            equipment=self.excavator,
+            mode=PlanCalculationMode.VOLUME,
+            value='5000.00',
+            name='Сменный план экскаваторов',
+        )
+        for excavator in (self.excavator, self.idle_excavator):
+            ExcavatorPlacement.objects.create(excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE)
+        for truck in (self.free_truck, self.assigned_truck):
+            HaulAssignment.objects.create(truck=truck, excavator=self.excavator, status=AssignmentStatus.ACCEPTED)
+        excavator_shift = self.open_equipment_shift(
+            self.excavator,
+            employee_name='Машинист первого экскаватора',
+        )
+        next_excavator_shift = self.open_equipment_shift(
+            self.idle_excavator,
+            employee_name='Машинист второго экскаватора',
+        )
+        loaded_at = self.shift.opened_at + timedelta(minutes=5)
+        Trip.objects.create(
+            truck=self.free_truck,
+            excavator=self.excavator,
+            loading_shift=excavator_shift,
+            rock_type=self.rock,
+            dump_point=self.dump_point,
+            volume_m3='50.00',
+            loaded_at=loaded_at,
+            status=TripStatus.UNCONTROLLED,
+        )
+        # Опоздавшая запись с разгрузкой в текущей смене всё равно
+        # относится к предыдущей смене по времени погрузки.
+        previous_trip = self.create_completed_trip(truck=self.free_truck, excavator=self.excavator)
+        Trip.objects.filter(pk=previous_trip.pk).update(
+            loaded_at=self.shift.opened_at.replace(hour=6, minute=59),
+            created_at=loaded_at,
+        )
+        Trip.objects.create(
+            truck=self.assigned_truck,
+            excavator=self.excavator,
+            loading_shift=excavator_shift,
+            rock_type=self.rock,
+            dump_point=self.dump_point,
+            loaded_at=loaded_at,
+            status=TripStatus.CANCELLED,
+        )
+
+        def complexes_by_excavator(dashboard):
+            return {card['card_id']: card for card in dashboard['complex_cards']}
+
+        def percentages_by_truck(card):
+            return {tile['name']: tile['percent'] for tile in card['active_truck_tiles']}
+
+        first_key = f'complex-equipment-{self.excavator.pk}'
+        next_key = f'complex-equipment-{self.idle_excavator.pk}'
+        complexes = complexes_by_excavator(self.build_dashboard())
+        self.assertEqual(percentages_by_truck(complexes[first_key]), {'10': 25, '13': 0})
+        self.assertEqual(complexes[first_key]['percent'], 1)
+
+        HaulAssignment.objects.filter(truck=self.free_truck).update(status=AssignmentStatus.CANCELLED)
+        HaulAssignment.objects.create(
+            truck=self.free_truck,
+            excavator=self.idle_excavator,
+            status=AssignmentStatus.ACCEPTED,
+        )
+        complexes = complexes_by_excavator(self.build_dashboard())
+        self.assertEqual(percentages_by_truck(complexes[next_key]), {'10': 25})
+
+        Trip.objects.create(
+            truck=self.free_truck,
+            excavator=self.idle_excavator,
+            loading_shift=next_excavator_shift,
+            rock_type=self.rock,
+            dump_point=self.dump_point,
+            volume_m3='50.00',
+            loaded_at=loaded_at + timedelta(minutes=30),
+            status=TripStatus.LOADED_WAITING_UNLOAD,
+        )
+
+        dashboard = self.build_dashboard()
+        complexes = complexes_by_excavator(dashboard)
+        self.assertEqual(percentages_by_truck(complexes[first_key]), {'13': 0})
+        self.assertEqual(percentages_by_truck(complexes[next_key]), {'10': 50})
+        self.assertEqual(complexes[first_key]['percent'], 1)
+        self.assertFalse(complexes[next_key]['plan_has_plan'])
+        assigned_tile = complexes[next_key]['active_truck_tiles'][0]
+        self.assertFalse(assigned_tile['has_current_shift'])
+        self.assertTrue(assigned_tile['plan_inactive_fill'])
+        self.assertEqual(assigned_tile['plan_group_name'], truck_plan.name)
+        self.assertEqual(dashboard['equipment_cards'][str(self.free_truck.pk)]['plan']['fact_plan_label'], '2 / 4 рейса')
+        board_html = render_to_string(
+            'trips/includes/dispatcher_board.html',
+            {
+                'dispatcher_dashboard': dashboard,
+                'mining_master_mobile_enabled': False,
+            },
+        )
+        for number, percent in (('10', 50), ('13', 0)):
+            with self.subTest(truck=number):
+                tile_tag = re.search(
+                    r'<article class="dispatcher-truck-tile complex-truck-tile[^>]*'
+                    rf'data-equipment-name="{number}"[^>]*>',
+                    board_html,
+                )
+                self.assertIsNotNone(tile_tag)
+                self.assertIn('is-inactive-plan-fill', tile_tag.group(0))
+                self.assertIn(f'--tile-progress: {percent}%;', tile_tag.group(0))
+                self.assertIn(f'data-plan-percent="{percent}"', tile_tag.group(0))
+
+        # Смена мастера началась после первой погрузки. План самосвала
+        # по-прежнему учитывает её в том же производственном периоде.
+        with patch('trips.views.timezone.now', return_value=excavator_shift.opened_at + timedelta(hours=1)):
+            tablet_dashboard = self.build_dashboard(reporting_period={
+                'starts_at': loaded_at + timedelta(minutes=10),
+            })
+        tablet_complexes = complexes_by_excavator(tablet_dashboard)
+        self.assertEqual(percentages_by_truck(tablet_complexes[first_key]), {'13': 0})
+        self.assertEqual(percentages_by_truck(tablet_complexes[next_key]), {'10': 50})
+        self.assertEqual(
+            tablet_dashboard['equipment_cards'][str(self.free_truck.pk)]['plan']['progress_loop_percent'],
+            50,
+        )
+
+    def test_assigned_truck_with_open_shift_keeps_its_own_snapshot_plan(self):
+        self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT
+        self.shift.save(update_fields=['opened_at'])
+        self.create_plan_group(
+            equipment=self.assigned_truck,
+            mode=PlanCalculationMode.TRIPS,
+            value='4.00',
+            name='Самосвалы тест личного snapshot',
+        )
+        self.create_plan_group(
+            equipment=self.excavator,
+            mode=PlanCalculationMode.VOLUME,
+            value='5000.00',
+            name='Экскаваторы тест приоритета snapshot',
+        )
+        ExcavatorPlacement.objects.create(
+            excavator=self.excavator,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+        )
+        HaulAssignment.objects.create(
+            truck=self.assigned_truck,
+            excavator=self.excavator,
+            status=AssignmentStatus.ACCEPTED,
+        )
+        truck_shift = self.open_equipment_shift(
+            self.assigned_truck,
+            employee_name='Водитель самосвала',
+        )
+        excavator_shift = self.open_equipment_shift(
+            self.excavator,
+            employee_name='Машинист экскаватора',
+        )
+        self.create_completed_trip(
+            truck=self.assigned_truck,
+            excavator=self.excavator,
+            unloading_shift=truck_shift,
+            loading_shift=excavator_shift,
+            volume='2652.00',
+        )
+
+        dashboard = self.build_dashboard()
+        assigned_tile = next(
+            tile
+            for card in dashboard['complex_cards']
+            for tile in card['active_truck_tiles']
+            if tile['name'] == '13'
+        )
+
+        self.assertTrue(assigned_tile['has_current_shift'])
+        self.assertEqual(assigned_tile['plan_group_name'], 'Самосвалы тест личного snapshot')
+        self.assertEqual(assigned_tile['plan_calculation_mode'], PlanCalculationMode.TRIPS)
+        self.assertEqual(assigned_tile['plan_value'], '4')
+        self.assertEqual(assigned_tile['plan_fact_value'], '1')
+        self.assertEqual(assigned_tile['percent'], 25)
+        self.assertFalse(assigned_tile['plan_inactive_fill'])
+
+    def test_master_truck_tile_and_card_use_the_whole_driver_shift(self):
+        self.create_plan_group(equipment=self.assigned_truck, mode=PlanCalculationMode.TRIPS, value='4.00')
+        ExcavatorPlacement.objects.create(excavator=self.excavator, zone=ExcavatorPlacement.Zone.ACTIVE)
+        HaulAssignment.objects.create(
+            truck=self.assigned_truck, excavator=self.excavator, status=AssignmentStatus.ACCEPTED,
+        )
+        driver_shift = self.open_equipment_shift(self.assigned_truck, employee_name='Водитель самосвала')
+        master_started_at = driver_shift.opened_at + timedelta(minutes=20)
+        for _ in range(2):
+            self.create_completed_trip(truck=self.assigned_truck, excavator=self.excavator, unloading_shift=driver_shift)
+        later_trip = self.create_completed_trip(
+            truck=self.assigned_truck, excavator=self.excavator, unloading_shift=driver_shift,
+        )
+        Trip.objects.filter(pk=later_trip.pk).update(completed_at=master_started_at + timedelta(minutes=4))
+
+        # A trip completed during the master's period without credit to this driver
+        # shift belongs in the master's report, but contributes nothing to the tile.
+        other_trip = self.create_completed_trip(truck=self.assigned_truck, excavator=self.excavator)
+        Trip.objects.filter(pk=other_trip.pk).update(completed_at=master_started_at + timedelta(minutes=6))
+
+        def assigned_tile(dashboard):
+            return next(
+                tile
+                for complex_card in dashboard['complex_cards']
+                for tile in complex_card['active_truck_tiles']
+                if tile['name'] == self.assigned_truck.garage_number
+            )
+
+        dispatcher = self.build_dashboard()
+        tablet = self.build_dashboard(reporting_period={'starts_at': master_started_at})
+        for dashboard in (dispatcher, tablet):
+            tile = assigned_tile(dashboard)
+            plan = dashboard['equipment_cards'][str(self.assigned_truck.pk)]['plan']
+            self.assertEqual(tile['plan_fact_value'], '3')
+            self.assertEqual(tile['percent'], 75)
+            self.assertEqual(tile['plan_visual']['loop_progress'], 75)
+            self.assertEqual(plan['progress_percent'], 75)
+            self.assertEqual(plan['progress_loop_percent'], 75)
+
+    def test_inactive_truck_plan_uses_seven_to_seven_period_without_dispatcher_shift(self):
+        self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT
+        self.shift.save(update_fields=['opened_at'])
+        self.create_plan_group(
+            equipment=self.assigned_truck,
+            mode=PlanCalculationMode.TRIPS,
+            value='4.00',
+            name='Самосвалы без смены диспетчера',
+        )
+        ExcavatorPlacement.objects.create(
+            excavator=self.excavator,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+        )
+        HaulAssignment.objects.create(
+            truck=self.assigned_truck,
+            excavator=self.excavator,
+            status=AssignmentStatus.ACCEPTED,
+        )
+        completed_trip = self.create_completed_trip(
+            truck=self.assigned_truck,
+            excavator=self.excavator,
+        )
+        Trip.objects.filter(pk=completed_trip.pk).update(
+            created_at=self.FIXED_DAY_SHIFT_OPENED_AT + timedelta(minutes=5),
+            completed_at=self.FIXED_DAY_SHIFT_OPENED_AT + timedelta(minutes=10),
+        )
+        yesterday_trip = self.create_completed_trip(truck=self.assigned_truck, excavator=self.excavator)
+        Trip.objects.filter(pk=yesterday_trip.pk).update(loaded_at=self.FIXED_DAY_SHIFT_OPENED_AT - timedelta(days=1))
+        cancelled_trip = self.create_completed_trip(truck=self.assigned_truck, excavator=self.excavator)
+        Trip.objects.filter(pk=cancelled_trip.pk).update(status=TripStatus.CANCELLED, loaded_at=self.FIXED_DAY_SHIFT_OPENED_AT)
+
+        with patch(
+            'core.production_time.timezone.now',
+            return_value=self.FIXED_DAY_SHIFT_OPENED_AT + timedelta(hours=1),
+        ):
+            dashboard = build_dispatcher_dashboard_context(
+                dispatcher_shift=None,
+                active_trips=Trip.objects.none(),
+                pending_assignments=HaulAssignment.objects.filter(status=AssignmentStatus.PENDING),
+                accepted_assignments=HaulAssignment.objects.filter(status=AssignmentStatus.ACCEPTED),
+                recent_completed_trips=Trip.objects.none(),
+                open_shifts=EmployeeShift.objects.none(),
+                open_mechanic_downtimes=DowntimeEvent.objects.none(),
+                trucks=Equipment.objects.filter(equipment_type=self.truck_type).order_by('garage_number'),
+                excavators=Equipment.objects.filter(equipment_type=self.excavator_type).order_by('garage_number'),
+                recent_dispatcher_actions=[],
+            )
+
+        assigned_tile = next(
+            tile
+            for card in dashboard['complex_cards']
+            for tile in card['active_truck_tiles']
+            if tile['name'] == '13'
+        )
+        self.assertFalse(assigned_tile['has_current_shift'])
+        self.assertEqual(assigned_tile['plan_group_name'], 'Самосвалы без смены диспетчера')
+        self.assertEqual(assigned_tile['plan_fact_value'], '1')
+        self.assertEqual(assigned_tile['percent'], 25)
+        self.assertTrue(assigned_tile['plan_inactive_fill'])
+        card = dashboard['equipment_cards'][str(self.assigned_truck.pk)]
+        metrics = {row['label']: row['value'] for row in card['shift_report']['metrics']}
+        self.assertEqual(metrics['Рейсы'], '1')
+        self.assertEqual(metrics['Завершены'], '1')
 
     def test_dispatcher_dashboard_returns_excavator_snapshot_plan_progress(self):
         self.create_plan_group(
@@ -1136,6 +1680,26 @@ class DispatcherDowntimeControlTests(TestCase):
         downtime.refresh_from_db()
         self.assertIsNone(downtime.ended_at)
 
+    def test_inactive_role_blocks_downtime_close_before_mutation(self):
+        downtime = self.create_downtime(self.excavator, self.excavator_reason)
+
+        with patch(
+            'trips.views.role_session_state',
+            return_value={'is_active': False},
+        ):
+            response = self.close_downtime(downtime)
+
+        self.assertEqual(response.status_code, 409, response.content)
+        self.assertEqual(response.json()['error'], 'inactive_role')
+        downtime.refresh_from_db()
+        self.assertIsNone(downtime.ended_at)
+        self.assertFalse(
+            OperationalStateEvent.objects.filter(
+                reason='Dispatcher:downtime_closed',
+                object_id=str(downtime.id),
+            ).exists()
+        )
+
     def test_unauthenticated_close_is_forbidden(self):
         downtime = self.create_downtime(self.truck, self.truck_reason)
 
@@ -1197,6 +1761,31 @@ class DispatcherDowntimeControlTests(TestCase):
         self.assertContains(response, 'data-gd-downtime-timer')
         self.assertContains(response, 'data-gd-detail-downtime-close')
         self.assertContains(response, 'data-dispatcher-downtime-close-url-template=')
+
+    def test_dispatcher_complexes_stay_in_number_order_through_a_downtime_and_resume(self):
+        cat = Equipment.objects.create(equipment_type=self.excavator_type, garage_number='CAT-9')
+        last = Equipment.objects.create(equipment_type=self.excavator_type, garage_number='10')
+        for excavator in (last, cat):
+            ExcavatorPlacement.objects.create(excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE)
+
+        def assert_order():
+            url = reverse('dispatcher_control')
+            response = self.client.get(url)
+            zones = response.context['dispatcher_dashboard']['complex_zones']
+            self.assertEqual([zone['id'] for zone in zones[:3]], ['K-5', 'K-CAT-9', 'K-10'])
+            self.assertTrue(all(zone['is_empty'] for zone in zones[3:]))
+            fragment = self.client.get(url, {'_operational_fragment': 'dispatcher'})
+            self.assertEqual(fragment.status_code, 200)
+            markup = fragment.json()['html']
+            ids = [f'data-zone-id="equipment-{machine.pk}"' for machine in (self.excavator, cat, last)]
+            self.assertEqual([markup.index(key) for key in ids], sorted(markup.index(key) for key in ids))
+            return zones[2]
+
+        self.assertFalse(assert_order()['active_downtime']['active'])
+        downtime = self.create_downtime(last, self.excavator_reason)
+        self.assertEqual(assert_order()['active_downtime']['event_id'], downtime.pk)
+        self.assertEqual(self.close_downtime(downtime).status_code, 200)
+        self.assertFalse(assert_order()['active_downtime']['active'])
 
 
 class ExcavatorWorkServerIntegrationTests(TestCase):
@@ -1362,25 +1951,46 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertContains(response, '/excavator-sw.js')
         self.assertContains(response, 'data-app-service-worker-scope="/excavator/"')
         self.assertNotContains(response, 'navigator.serviceWorker.register("/excavator-sw.js"')
-        self.assertContains(response, 'excavator-mobile-shell-v244')
-        self.assertContains(response, '/static/js/excavator-field-outbox-v1.js?v=1')
+        self.assertContains(response, EXCAVATOR_SHELL_VERSION)
+        self.assertContains(
+            response,
+            f'/static/js/excavator-field-outbox-v1.js?v={EXCAVATOR_SHELL_VERSION}',
+        )
         self.assertContains(response, '/static/css/excavator-offline-v1.css?v=1')
         self.assertContains(response, 'data-eo-offline-sync-url="/offline-events/sync/"')
         self.assertContains(response, '/static/js/mobile-shift-unified-v1.js')
-        self.assertContains(response, 'window.MobileShiftHold.bind(shiftButton')
+        self.assertIn(
+            'window.MobileShiftHold.bind(shiftButton',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
         self.assertContains(response, 'mobile-shift__version')
-        self.assertContains(response, 'Версия 236')
+        self.assertContains(
+            response,
+            f"Версия {EXCAVATOR_SHELL_VERSION.rsplit('-v', 1)[-1]}",
+        )
         self.assertContains(response, '/static/js/mobile-operational-sounds-v1.js')
         self.assertContains(response, 'data-mobile-sound-profile="excavator"')
         self.assertContains(response, 'data-mobile-sound-base="/static/audio/excavator/"')
-        self.assertContains(response, 'playExcavatorAssignmentAlerts(operations)')
-        self.assertContains(response, 'window.handleOperationalStateSignals = function (context)')
+        self.assertIn(
+            'playExcavatorAssignmentAlerts(operations)',
+            excavator_screen_script('excavator-work-feedback-v1.js'),
+        )
+        self.assertIn(
+            'window.handleOperationalStateSignals = function (context)',
+            excavator_screen_script('excavator-work-feedback-v1.js'),
+        )
         self.assertContains(response, 'data-assignment-id=')
-        self.assertContains(response, 'action === "close" ? "shift_end" : "shift_start"')
-        self.assertContains(response, 'action === "close" ? "voice_shift_closed" : "voice_shift_opened"')
-        self.assertContains(response, 'card.dataset.eoLoadActionId')
-        self.assertContains(response, 'actionOwner.dataset.eoCancelActionId')
-        self.assertContains(response, 'shiftPendingActionId')
+        self.assertIn(
+            'action === "close" ? "shift_end" : "shift_start"',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn(
+            'action === "close" ? "voice_shift_closed" : "voice_shift_opened"',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn('card.dataset.eoLoadActionId', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('actionOwner.dataset.eoCancelActionId', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('shiftPendingActionId', excavator_screen_script('excavator-work-screen-v1.js'))
         self.assertContains(response, 'data-eo-shift-scroll')
         self.assertContains(response, 'data-eo-shift-inputs')
 
@@ -1388,20 +1998,33 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertContains(response, 'data-mobile-shift-field="fuel"')
         self.assertContains(response, 'data-mobile-shift-field="fuel_limit"')
         self.assertContains(response, 'mobile-shift__field--reference')
-        self.assertContains(response, 'Лимит топлива')
-        self.assertContains(response, 'Для этой модели')
-        self.assertContains(response, '<strong>0</strong><em>л</em>', html=True)
+        self.assertContains(response, 'Топливо в литрах')
+        self.assertContains(response, 'Бак 7000 л')
+        self.assertContains(
+            response,
+            '<strong data-eo-shift-fuel-liters>0</strong><em>л</em>',
+            html=True,
+        )
         self.assertContains(response, 'data-mobile-shift-field="engine_hours"')
         self.assertNotContains(response, 'data-mobile-shift-field="mileage"')
         self.assertNotContains(response, 'data-eo-shift-review')
         self.assertNotContains(response, 'Проверить показания')
-        self.assertContains(response, 'shiftScreen.dataset.eoShiftDirty === "true"')
+        self.assertIn(
+            'shiftScreen.dataset.eoShiftDirty === "true"',
+            excavator_screen_script('excavator-work-runtime-v1.js'),
+        )
         self.assertNotContains(response, 'firstErrorField.scrollIntoView')
-        self.assertContains(response, 'var isSoftBlocked = shiftServerBlocked || !validation.valid;')
-        self.assertContains(response, 'shiftButton.disabled = false;')
-        self.assertContains(response, 'shiftButton.setAttribute("aria-disabled", isSoftBlocked ? "true" : "false");')
-        self.assertContains(response, 'canStart: function ()')
-        self.assertContains(response, 'onBlockedPress: function ()')
+        self.assertIn(
+            'var isSoftBlocked = shiftServerBlocked || !validation.valid;',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn('shiftButton.disabled = false;', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn(
+            'shiftButton.setAttribute("aria-disabled", isSoftBlocked ? "true" : "false");',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn('canStart: function ()', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('onBlockedPress: function ()', excavator_screen_script('excavator-work-screen-v1.js'))
         self.assertNotContains(response, 'class="eo-pin-icon"')
         self.assertContains(response, 'class="eo-face-coordinates"')
         self.assertContains(response, 'class="eo-face-rock"')
@@ -1420,19 +2043,28 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertNotContains(response, 'data-eo-hold-label="Применить настройки"')
         self.assertContains(response, 'data-eo-settings-applied="')
         self.assertContains(response, 'data-eo-settings-applied="false"')
-        self.assertContains(response, 'appliedExcavatorSettingsSnapshot')
-        self.assertContains(response, 'currentExcavatorSettingsSnapshot() !== appliedExcavatorSettingsSnapshot')
-        self.assertContains(response, 'data.work_context_changed && data.active_downtime_reason')
-        self.assertContains(response, '? "events"')
+        self.assertIn('appliedExcavatorSettingsSnapshot', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn(
+            'currentExcavatorSettingsSnapshot() !== appliedExcavatorSettingsSnapshot',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn(
+            'data.work_context_changed && data.active_downtime_reason',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn('? "events"', excavator_screen_script('excavator-work-screen-v1.js'))
         self.assertContains(response, 'Простои')
         self.assertContains(response, '>Работа</span>')
         self.assertContains(response, '>Простой</span>')
         self.assertContains(response, 'mm-mobile-nav-icon')
         self.assertContains(response, 'data-eo-tab="shift" data-eo-pwa-update-nav-target')
-        self.assertContains(response, 'tab.setAttribute("aria-current", "page")')
-        self.assertContains(response, 'if (name !== "events") return;')
-        self.assertContains(response, 'syncDowntimeStatus()')
-        self.assertContains(response, 'cache: "no-store"')
+        self.assertIn(
+            'tab.setAttribute("aria-current", "page")',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn('if (name !== "events") return;', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('syncDowntimeStatus()', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('cache: "no-store"', excavator_screen_script('excavator-work-screen-v1.js'))
         self.assertNotContains(response, 'class="eo-nav-clock"')
         self.assertNotContains(response, 'class="eo-nav-bell"')
         self.assertNotContains(response, 'data-eo-icon-idle')
@@ -1445,13 +2077,13 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertIn('.mm-mobile-nav-item.is-active.has-pwa-update', nav_css)
         self.assertIn('.mm-mobile-nav-item:not(.is-active).has-pwa-update', nav_css)
         self.assertNotContains(response, 'Отпустить сюда')
-        self.assertContains(response, 'resolveExcavatorUpdateVersion')
-        self.assertContains(response, 'renderUpdateModal')
+        self.assertIn('resolveExcavatorUpdateVersion', excavator_screen_script('excavator-work-pwa-v1.js'))
+        self.assertIn('renderUpdateModal', excavator_screen_script('excavator-work-pwa-v1.js'))
         self.assertNotContains(response, 'fetchServerVersion')
         self.assertNotContains(response, '?version_check')
-        self.assertContains(response, 'serverContractVersion')
-        self.assertContains(response, 'syncContractState')
-        self.assertContains(response, 'normalizeExcavatorVersion')
+        self.assertIn('serverContractVersion', excavator_screen_script('excavator-work-pwa-v1.js'))
+        self.assertIn('syncContractState', excavator_screen_script('excavator-work-pwa-v1.js'))
+        self.assertIn('normalizeExcavatorVersion', excavator_screen_script('excavator-work-pwa-v1.js'))
         self.assertNotContains(response, '<button class="eo-shift-update-button"')
         self.assertNotContains(response, 'data-eo-pwa-update-check-label')
         self.assertNotContains(response, 'data-eo-pwa-update-check-version')
@@ -1468,15 +2100,18 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         response = self.client.get(reverse('excavator_work'))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'excavator-mobile-shell-v244')
-        self.assertContains(response, '/static/js/excavator-field-outbox-v1.js?v=1')
+        self.assertContains(response, EXCAVATOR_SHELL_VERSION)
+        self.assertContains(
+            response,
+            f'/static/js/excavator-field-outbox-v1.js?v={EXCAVATOR_SHELL_VERSION}',
+        )
         self.assertContains(response, '/static/css/excavator-offline-v1.css?v=1')
         self.assertContains(response, 'data-eo-offline-sync-url="/offline-events/sync/"')
-        self.assertContains(response, 'event_type: "excavator.trip.loaded"')
-        self.assertContains(response, 'event_type: "excavator.trip.loaded.cancelled"')
-        self.assertContains(response, '"excavator.downtime.started"')
-        self.assertContains(response, '"excavator.downtime.ended"')
-        self.assertContains(response, '"excavator.shift.closed"')
+        self.assertIn('"excavator.trip.loaded"', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('"excavator.trip.loaded.cancelled"', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('"excavator.downtime.started"', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('"excavator.downtime.ended"', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('"excavator.shift.closed"', excavator_screen_script('excavator-work-screen-v1.js'))
 
     def test_browser_excavator_keeps_automatic_pwa_update_ui_without_manual_controls(self):
         response = self.client.get(reverse('excavator_work'))
@@ -1617,19 +2252,22 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertIn('data-eo-dump-persisted="true"', dump_tag)
         self.assertIn('aria-label="Дробилка. Активная точка разгрузки."', dump_tag)
         self.assertNotIn('is-dump-pending"', dump_tag)
-        self.assertContains(response, 'registration && registration.active')
+        self.assertIn('registration && registration.active', excavator_screen_script('excavator-work-pwa-v1.js'))
         self.assertNotContains(response, 'newVersion || "new"')
         self.assertNotContains(response, 'registration.active || navigator.serviceWorker.controller')
         self.assertContains(response, reverse('excavator_work_settings'))
         self.assertContains(response, reverse('excavator_shift_action'))
         self.assertContains(response, reverse('excavator_truck_loaded_cancel'))
 
-        self.assertContains(response, 'eo-truck-detail-cards-data')
+        self.assertIn('eo-truck-detail-cards-data', excavator_screen_script('excavator-work-runtime-v1.js'))
         self.assertContains(response, 'data-eo-truck-detail')
         self.assertContains(response, 'data-eo-truck-detail-id')
-        self.assertContains(response, 'openTruckDetailCard')
-        self.assertContains(response, 'truckLongPressTimer')
-        self.assertContains(response, 'truck-drag-preview')
+        self.assertIn('openTruckDetailCard', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertContains(response, 'excavator-dashboard-drag-v1.js')
+        drag_module = excavator_screen_script('excavator-dashboard-drag-v1.js')
+        self.assertIn('holdTimer', drag_module)
+        self.assertIn('longPressOpened', drag_module)
+        self.assertIn('truck-drag-preview', drag_module)
         self.assertContains(response, 'data-eo-shift-url')
         self.assertContains(response, 'data-eo-truck-loaded-cancel-url')
         self.assertContains(response, 'data-eo-shift-button')
@@ -1661,31 +2299,44 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertNotContains(response, 'Факт</span><strong>0 рейс.</strong>')
         self.assertNotContains(response, 'data-eo-open-face-settings')
         self.assertNotContains(response, '+ Добавить')
-        self.assertContains(response, 'Удерживайте 1 секунду, чтобы закрыть смену')
+        self.assertIn(
+            'Удерживайте 1 секунду, чтобы закрыть смену',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
         self.assertContains(response, 'Удерживайте 2 секунды, чтобы выйти')
         self.assertContains(response, 'data-eo-settings-url')
         self.assertContains(response, 'data-eo-rock-select')
         self.assertContains(response, 'data-eo-dump-points-input')
-        self.assertContains(response, 'dump_point_ids')
+        self.assertIn('dump_point_ids', excavator_screen_script('excavator-work-screen-v1.js'))
         self.assertContains(response, 'data-eo-apply-settings')
         self.assertContains(response, 'aria-label="Настройки уже применены"')
         self.assertNotContains(response, 'Удерживайте 2 секунды, чтобы применить настройки')
-        self.assertContains(response, 'window.applyOperationalStateRefresh')
-        self.assertContains(response, 'refreshExcavatorWorkFromServer')
-        self.assertContains(response, 'function hasExcavatorRelevantEvents')
-        self.assertContains(response, 'return Array.isArray(events) && events.length > 0;')
+        self.assertIn('window.applyOperationalStateRefresh', excavator_screen_script('excavator-work-runtime-v1.js'))
+        self.assertIn('refreshExcavatorWorkFromServer', excavator_screen_script('excavator-work-runtime-v1.js'))
+        self.assertIn('function hasExcavatorRelevantEvents', excavator_screen_script('excavator-work-runtime-v1.js'))
+        self.assertIn(
+            'return Array.isArray(events) && events.length > 0;',
+            excavator_screen_script('excavator-work-runtime-v1.js'),
+        )
         self.assertContains(response, 'data-eo-pwa-update-modal')
         self.assertContains(response, 'data-eo-pwa-update-badge')
         self.assertNotContains(response, 'data-eo-refresh-work')
-        self.assertContains(response, 'refreshExcavatorWorkFromServer({ preserveTab: true, pendingOwner: "shift" })')
-        self.assertContains(response, 'shiftScreen.dataset.eoShiftDirty = "false"')
+        self.assertRegex(
+            excavator_screen_script('excavator-work-screen-v1.js'),
+            r'refreshExcavatorWorkFromServer\(\{\s*preserveTab:\s*true,\s*'
+            r'pendingOwner:\s*"shift",\s*suppressAssignmentAlert:\s*true\s*\}\)',
+        )
+        self.assertIn(
+            'shiftScreen.dataset.eoShiftDirty = "false"',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
         self.assertContains(response, 'class="eo-dashboard-head"')
         self.assertContains(response, 'class="eo-dashboard-main-zone"')
         self.assertContains(response, 'class="eo-dashboard-dump-zone"')
         self.assertContains(response, 'data-eo-screen="trucks" data-eo-work-available="true"')
         self.assertNotContains(response, 'data-eo-screen="trucks" data-eo-work-available="true" aria-disabled="true"')
         self.assertContains(response, 'class="eo-dashboard-plan-widget"')
-        self.assertContains(response, 'aria-label="Нет активного плана"')
+        self.assertContains(response, 'aria-label="Открыть почасовой отчёт. Нет активного плана"')
         self.assertNotContains(response, '<small>Выполнение нормы</small>')
         self.assertContains(response, 'class="eo-topbar-cell eo-shift-kind-cell"')
         self.assertContains(response, 'class="eo-shift-status-text"')
@@ -1708,16 +2359,20 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertNotContains(response, 'class="eo-event-actions"')
         self.assertIn('Перегон', [card['name'] for card in response.context['downtime_reason_cards']])
         self.assertContains(response, 'data-eo-dump-target')
-        self.assertContains(response, 'class="eo-truck-grid eo-dashboard-truck-grid is-rows-3"')
-        self.assertContains(response, 'addEventListener("pointerdown"')
+        # Рядов столько, сколько карточек. Три зарезервированных ряда на один
+        # самосвал держали пустую середину экрана внутри области самосвалов, и
+        # точкам разгрузки её было не отдать — а им её не хватало на номера.
+        self.assertEqual(len(response.context['truck_cards']), 1)
+        self.assertContains(response, 'class="eo-truck-grid eo-dashboard-truck-grid is-rows-1"')
+        self.assertIn('addEventListener("pointerdown"', excavator_screen_script('excavator-work-screen-v1.js'))
         self.assertNotContains(response, 'document.elementFromPoint')
-        self.assertContains(response, 'findDumpTargetIntersectingPreview')
+        self.assertIn('findIntersectingTarget', drag_module)
         self.assertContains(response, 'data-eo-dump-queue-modal')
         self.assertContains(response, 'data-eo-dump-queue-gesture-hint')
-        self.assertContains(response, 'isReturnReady')
-        self.assertContains(response, 'event.clientY <= dialogRect.top + 12')
+        self.assertIn('isReturnReady', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('event.clientY <= dialogRect.top + 12', excavator_screen_script('excavator-work-screen-v1.js'))
         self.assertNotContains(response, 'data-eo-dump-return-zone')
-        self.assertContains(response, 'truck_loaded_cancel')
+        self.assertIn('truck_loaded_cancel', excavator_screen_script('excavator-work-screen-v1.js'))
         self.assertContains(response, 'Ожидание самосвалов')
         self.assertContains(response, 'Дробилка')
         self.assertContains(response, 'Первичная сульфидная руда')
@@ -1736,7 +2391,10 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertContains(response, 'Назначена')
         self.assertContains(response, 'data-eo-equipment-state="assigned"')
         self.assertContains(response, 'data-eo-can-load="1"')
-        self.assertContains(response, 'card.dataset.eoEquipmentState = "loaded_waiting_unload";')
+        self.assertIn(
+            'card.dataset.eoEquipmentState = "loaded_waiting_unload";',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
         self.assertNotContains(response, 'ожидает сервер')
         self.assertNotContains(response, 'Под погрузкой')
         self.assertContains(response, 'mobile-shift__action--danger')
@@ -1793,7 +2451,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
 
     def test_excavator_progress_cycle_visual_context_preserves_completed_boundaries(self):
         cases = {
-            0: (0, 0, 'green'),
+            0: (0, 0, ''),
             45: (45, 0, 'green'),
             99: (99, 0, 'green'),
             100: (100, 0, 'green'),
@@ -1882,6 +2540,44 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertContains(response, '--eo-truck-progress: 49%;')
         self.assertContains(response, 'data-plan-loop-percent="49"')
         self.assertContains(response, 'data-plan-completed-loops="0"')
+
+    def test_excavator_truck_plan_without_open_shift_keeps_completed_trips_in_period(self):
+        loading_shift = EmployeeShift.objects.get(employee=self.operator, equipment=self.excavator)
+        work_date = production_work_date_for_shift(loading_shift.opened_at, loading_shift.shift_type)
+        start, _ = assigned_shift_open_bounds(work_date, loading_shift.shift_type)
+        self.truck_shift.opened_at = start
+        self.truck_shift.shift_type = loading_shift.shift_type
+        self.truck_shift.closed_at = start + timedelta(hours=4)
+        self.truck_shift.save(update_fields=['opened_at', 'shift_type', 'closed_at'])
+        old_shift = EmployeeShift.objects.create(
+            employee=self.driver, equipment=self.truck, shift_type=loading_shift.shift_type,
+            opened_at=start - timedelta(days=1), closed_at=start - timedelta(hours=12),
+        )
+        plan = ShiftPlan.objects.create(date=work_date, shift_type=loading_shift.shift_type)
+        EquipmentShiftPlan.objects.create(
+            shift_plan=plan, equipment=self.truck, calculation_mode=PlanCalculationMode.VOLUME,
+            plan_volume_m3='100.00',
+        )
+        for status, volume, excavator, unloading_shift in [
+            (TripStatus.COMPLETED, '20.00', self.excavator, self.truck_shift),
+            (TripStatus.COMPLETED, '15.00', self.other_excavator, self.truck_shift),
+            (TripStatus.COMPLETED, '60.00', self.excavator, old_shift),
+            (TripStatus.CANCELLED, '70.00', self.excavator, self.truck_shift),
+            (TripStatus.LOADED_WAITING_UNLOAD, '40.00', self.excavator, self.truck_shift),
+        ]:
+            Trip.objects.create(
+                excavator=excavator, truck=self.truck, driver=self.driver,
+                loading_shift=loading_shift, unloading_shift=unloading_shift,
+                rock_type=self.rock, dump_point=self.dump_point, volume_m3=volume, status=status,
+                loaded_at=start + timedelta(hours=1),
+            )
+
+        response = self.client.get(reverse('excavator_work'))
+
+        self.assertEqual(response.status_code, 200)
+        card = next(card for card in response.context['truck_cards'] if card['number'] == '21')
+        self.assertEqual(card['plan_percent'], 35)
+        self.assertEqual(card['plan_value'], Decimal('100.00'))
 
     def test_truck_plan_percent_matches_dispatcher_driver_and_excavator(self):
         loading_shift = EmployeeShift.objects.get(employee=self.operator, equipment=self.excavator)
@@ -2520,6 +3216,35 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         trip.refresh_from_db()
         self.assertTrue(trip.is_carryover)
 
+    def test_handover_credits_completed_trip_to_the_loading_driver_not_the_unloader(self):
+        # Дневной водитель грузится, не разгружается и закрывает смену; сменщик
+        # получает самосвал гружёным и разгружает его. Рейс обязан остаться за
+        # тем, кто грузил, — а не перейти на того, кто нажал «разгрузка».
+        loading_driver = self.driver
+        self.truck_shift.closed_at = timezone.now()
+        self.truck_shift.save(update_fields=['closed_at'])
+        handover_driver, _, handover_shift = self.create_registered_driver_shift(
+            self.truck, full_name='Сидоров С.С.', access_code='200001',
+        )
+        trip = Trip.objects.create(
+            excavator=self.excavator,
+            truck=self.truck,
+            driver=loading_driver,
+            loading_shift=self.truck_shift,
+            excavator_operator=self.operator,
+            rock_type=self.rock,
+            dump_point=self.dump_point,
+            assigned_dump_point=self.dump_point,
+            volume_m3='40.00',
+            status=TripStatus.LOADED_WAITING_UNLOAD,
+        )
+
+        finalize_trip_unloaded(trip, driver=handover_driver, unloading_shift=handover_shift)
+
+        trip.refresh_from_db()
+        self.assertEqual(trip.driver_id, loading_driver.id)
+        self.assertEqual(trip.unloading_shift_id, handover_shift.id)
+
     def test_excavator_suspicious_close_requires_confirmation_without_mutation(self):
         shift = EmployeeShift.objects.get(employee=self.operator, closed_at__isnull=True)
         response = self.client.post(
@@ -3028,7 +3753,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
 
     def test_excavator_shift_open_inherits_previous_equipment_meter_values_when_blank(self):
         previous_shift = EmployeeShift.objects.get(employee=self.operator, closed_at__isnull=True)
-        previous_shift.end_fuel = '87.50'
+        previous_shift.end_fuel = '6160.00'
         previous_shift.end_mileage = '1234.00'
         previous_shift.end_engine_hours = '1208.25'
         previous_shift.closed_at = timezone.now()
@@ -3053,7 +3778,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
                 'action': 'open',
                 'client_action_id': 'shift-open-inherit-meters',
                 'excavator_id': self.excavator.id,
-                'fuel': '88',
+                'fuel_percent': '88',
                 'engine_hours': '1208',
             }),
             content_type='application/json',
@@ -3061,7 +3786,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         shift = EmployeeShift.objects.get(id=response.json()['shift_id'])
-        self.assertEqual(str(shift.start_fuel), '88.00')
+        self.assertEqual(str(shift.start_fuel), '6160.00')
         self.assertIsNone(shift.start_mileage)
         self.assertEqual(str(shift.start_engine_hours), '1208.00')
 
@@ -3397,7 +4122,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         for reason in created_reasons:
             self.assertIn(reason.id, rendered_ids)
             self.assertContains(response, f'data-eo-downtime-reason-id="{reason.id}"')
-            self.assertContains(response, 'eo-reason-action')
+            self.assertIn('eo-reason-action', excavator_screen_script('excavator-work-runtime-v1.js'))
             self.assertContains(response, f'data-eo-reason-label>{reason.button_label}</span>')
         self.assertNotIn(hidden_reason.id, rendered_ids)
         self.assertNotIn(wrong_type_reason.id, rendered_ids)
@@ -3492,9 +4217,18 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertContains(response, 'mobile-shift__action--primary')
         self.assertContains(response, '<span data-eo-shift-label data-mobile-shift-label>Начать смену</span>', html=True)
         self.assertNotContains(response, 'mobile-shift__assignment')
-        self.assertContains(response, 'return isShiftCloseAction() ? shiftHoldMs : 1000;')
-        self.assertContains(response, 'shiftLabel.textContent = action === "close" ? "Закрываем смену" : "Открываем смену";')
-        self.assertContains(response, 'showExcavatorNotice("Удерживайте кнопку");')
+        self.assertIn(
+            'return isShiftCloseAction() ? shiftHoldMs : 1000;',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn(
+            'shiftLabel.textContent = action === "close" ? "Закрываем смену" : "Открываем смену";',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn(
+            'showExcavatorNotice("Удерживайте кнопку");',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
         self.assertNotContains(response, 'shiftLabel.textContent = "Держите";')
 
         self.assertContains(response, 'data-eo-settings-available="false"')
@@ -3511,11 +4245,17 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
             )
         self.assertContains(response, 'mobile-face mobile-work-controls is-shift-inactive')
         self.assertNotContains(response, 'data-eo-face-inactive-notice')
-        self.assertContains(response, 'showExcavatorNotice("Смена не активна. Сначала начните смену.", { variant: "shift-lock" });')
-        self.assertContains(response, 'faceScreen.addEventListener("click"')
-        self.assertContains(response, 'eventsScreen.addEventListener("click"')
-        self.assertContains(response, 'workScreen.addEventListener("click"')
-        self.assertContains(response, 'event.target.closest(".eo-dashboard-truck-grid, .eo-dashboard-unload-grid")')
+        self.assertIn(
+            'showExcavatorNotice("Смена не активна. Сначала начните смену.", { variant: "shift-lock" });',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn('faceScreen.addEventListener("click"', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('eventsScreen.addEventListener("click"', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn('workScreen.addEventListener("click"', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn(
+            'event.target.closest(".eo-dashboard-truck-grid, .eo-dashboard-unload-grid")',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
         for card in response.context['truck_cards']:
             self.assertRegex(
                 response.content.decode('utf-8'),
@@ -3597,24 +4337,37 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.context['shift_action_block_message'],
-            'Для модели не настроен допустимый объём топлива.',
+            'Для этого экскаватора не настроена вместимость топливного бака. '
+            'Обратитесь к администратору.',
         )
         shift_marker_index = html.index('data-eo-shift-button')
         shift_tag = html[html.rfind('<button', 0, shift_marker_index):html.index('>', shift_marker_index) + 1]
         self.assertIn('data-eo-shift-action="open"', shift_tag)
         self.assertIn('data-eo-shift-server-blocked="true"', shift_tag)
         self.assertIn(
-            'data-eo-shift-block-message="Для модели не настроен допустимый объём топлива."',
+            'data-eo-shift-block-message="Для этого экскаватора не настроена вместимость топливного бака. '
+            'Обратитесь к администратору."',
             shift_tag,
         )
         self.assertIn('aria-disabled="true"', shift_tag)
-        self.assertIn('aria-label="Для модели не настроен допустимый объём топлива."', shift_tag)
+        self.assertIn(
+            'aria-label="Для этого экскаватора не настроена вместимость топливного бака. '
+            'Обратитесь к администратору."',
+            shift_tag,
+        )
         self.assertNotIn(' disabled', shift_tag)
         self.assertContains(response, 'data-mobile-shift-field="fuel_limit"')
         self.assertContains(response, 'mobile-shift__field--reference')
-        self.assertContains(response, '<strong>—</strong><em>л</em>', html=True)
-        self.assertContains(response, 'shiftButton.disabled = false;')
-        self.assertContains(response, 'showExcavatorNotice(shiftBlockMessage || "Смена сейчас недоступна.");')
+        self.assertContains(
+            response,
+            '<strong data-eo-shift-fuel-liters>0</strong><em>л</em>',
+            html=True,
+        )
+        self.assertIn('shiftButton.disabled = false;', excavator_screen_script('excavator-work-screen-v1.js'))
+        self.assertIn(
+            'showExcavatorNotice(shiftBlockMessage || "Смена сейчас недоступна.");',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
 
         shared_css = (
             Path(__file__).resolve().parents[1]
@@ -3664,6 +4417,59 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         )
 
 
+    def test_excavator_shell_and_precache_share_one_cache_key(self):
+        """Одна версия оболочки во всех активных ресурсах экрана и precache.
+
+        Смешение HTML новой версии с CSS/JS предыдущей уже ломало полевой
+        экран: страница обновлялась, а стили и код оставались из прошлой
+        оболочки. Проверка держит единый cache key и запрещает случайно
+        забытый старый суффикс у активного ресурса.
+        """
+        shell_version = ROLE_APPS_BY_CODE['excavator_operator'].shell_version
+        page = self.client.get(reverse('excavator_work')).content.decode('utf-8')
+        worker = self.client.get(reverse('excavator_service_worker')).content.decode('utf-8')
+        core_assets = worker.split('const CORE_ASSETS = [', 1)[1].split('];', 1)[0]
+
+        for source_name, source in (('excavator_work', page), ('excavator_sw', worker)):
+            found = set(re.findall(r'excavator-mobile-shell-v\d+', source))
+            with self.subTest(source=source_name):
+                self.assertTrue(found, f'{source_name} не содержит версии оболочки')
+                self.assertEqual(found, {shell_version})
+
+        page_assets = set(re.findall(
+            r"(/static/[^\"'>\s]+\?v=excavator-mobile-shell-v\d+)", page,
+        ))
+        self.assertTrue(page_assets, 'На экране нет версионированных ресурсов оболочки')
+        for asset_url in sorted(page_assets):
+            with self.subTest(asset=asset_url):
+                self.assertIn(
+                    f'"{asset_url}"',
+                    core_assets,
+                    f'{asset_url} подключён на экране, но не попал в precache service worker',
+                )
+
+    def test_excavator_truck_number_fit_loads_after_shared_label_module(self):
+        """Общее правило вмещения подписи подключено раньше связки экрана.
+
+        Связка зовёт EquipmentLabelFit у каждой карточки самосвала. Если общий
+        модуль окажется ниже по странице или пропадёт совсем, номер молча
+        останется прежнего размера — ровно тот вид, из-за которого «ТЕСТ-1»
+        вылезал за края карточки на бою. Порядок здесь и есть работающая часть
+        правки, поэтому он закреплён проверкой, а не комментарием.
+        """
+        page = self.client.get(reverse('excavator_work')).content.decode('utf-8')
+
+        shared = page.find('equipment-label-fit-v1.js')
+        glue = page.find('excavator-truck-number-fit-v1.js')
+
+        self.assertNotEqual(shared, -1, 'Общий модуль вмещения подписи не подключён к экрану')
+        self.assertNotEqual(glue, -1, 'Связка подгонки номеров самосвалов не подключена к экрану')
+        self.assertLess(
+            shared,
+            glue,
+            'Общий модуль обязан идти раньше связки: иначе подгонка не найдёт правило',
+        )
+
     def test_excavator_manifest_is_installable_pwa_manifest(self):
         response = self.client.get(reverse('excavator_manifest'))
         manifest = json.loads(response.content.decode('utf-8'))
@@ -3686,7 +4492,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Content-Type'], 'application/javascript; charset=utf-8')
         self.assertEqual(response['Service-Worker-Allowed'], '/excavator/')
-        self.assertIn('excavator-mobile-shell-v244', script)
+        self.assertIn(EXCAVATOR_SHELL_VERSION, script)
         self.assertIn(
             'const PRIVACY_POLICY_URL = "/company/privacy/?from=role-login";',
             script,
@@ -3761,7 +4567,10 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertIn('/static/img/start/start-hero-v1.jpg', script)
         self.assertIn('/static/js/mobile-shift-unified-v1.js', script)
         self.assertIn('/static/js/mobile-operational-sounds-v1.js', script)
-        self.assertIn('/static/js/excavator-field-outbox-v1.js?v=1', script)
+        self.assertIn(
+            f'/static/js/excavator-field-outbox-v1.js?v={EXCAVATOR_SHELL_VERSION}',
+            script,
+        )
         self.assertIn('/static/css/excavator-offline-v1.css?v=1', script)
         self.assertIn('/static/audio/excavator/excavator_truck_assigned.wav', script)
         self.assertIn('/static/audio/excavator/excavator_action_ok.wav', script)
@@ -3823,18 +4632,18 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
 
     def test_excavator_shift_keyboard_overlays_stable_layout(self):
         response = self.client.get(reverse('excavator_work'))
-        html = response.content.decode('utf-8')
+        runtime = excavator_screen_script('excavator-work-runtime-v1.js')
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn('function syncExcavatorKeyboardState(metrics)', html)
-        self.assertIn('[data-eo-face-horizon], [data-eo-face-block]', html)
-        self.assertIn('shell.dataset.eoImeOpen = "true"', html)
-        self.assertIn('delete shell.dataset.eoImeOpen', html)
+        self.assertIn('function syncExcavatorKeyboardState(metrics)', runtime)
+        self.assertIn('[data-eo-face-horizon], [data-eo-face-block]', runtime)
+        self.assertIn('shell.dataset.eoImeOpen = "true"', runtime)
+        self.assertIn('delete shell.dataset.eoImeOpen', runtime)
         self.assertLess(
-            html.index('syncExcavatorKeyboardState(metrics);'),
-            html.index('metrics.height < 320'),
+            runtime.index('syncExcavatorKeyboardState(metrics);'),
+            runtime.index('metrics.height < 320'),
         )
-        self.assertIn('excavatorStableViewportHeight : metrics.height', html)
+        self.assertIn('excavatorStableViewportHeight : metrics.height', runtime)
 
         css_path = (
             Path(__file__).resolve().parents[1]
@@ -3847,7 +4656,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertNotIn('data-mobile-shift-ime-open', css)
         self.assertNotIn('.eo-shell[data-eo-ime-open="true"] .mobile-shift__actions', css)
 
-    def test_excavator_face_uses_shared_shift_controls_and_residual_grid(self):
+    def test_excavator_face_uses_downtime_field_sizes_and_scrollable_destinations(self):
         response = self.client.get(reverse('excavator_work'))
         html = response.content.decode('utf-8')
 
@@ -3859,8 +4668,9 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertIn('mobile-shift__action--primary mobile-face__apply', html)
         self.assertIn('inputmode="numeric" pattern="[0-9]*" name="loading_horizon"', html)
         self.assertIn('inputmode="numeric" pattern="[0-9]*" name="loading_block"', html)
-        self.assertIn('applySettings.addEventListener("click"', html)
-        self.assertNotIn('registerHoldAction(applySettings', html)
+        screen = excavator_screen_script('excavator-work-screen-v1.js')
+        self.assertIn('applySettings.addEventListener("click"', screen)
+        self.assertNotIn('registerHoldAction(applySettings', screen)
         self.assertNotIn('data-eo-apply-settings data-eo-instant="true"', html)
         self.assertNotIn('class="eo-face-form"', html)
         self.assertNotIn('class="eo-large-field"', html)
@@ -3872,13 +4682,13 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertIn('data-eo-dump-persisted="false"', dump_tag)
         self.assertIn('aria-label="Дробилка. Будет добавлена после применения."', dump_tag)
         self.assertNotIn('is-dump-applied', dump_tag)
-        self.assertIn('? "applied"', html)
-        self.assertIn('? "pending-add"', html)
-        self.assertIn('? "pending-remove"', html)
-        self.assertIn('button.classList.toggle("is-dump-applied", state === "applied");', html)
-        self.assertIn('button.classList.toggle("is-dump-pending", state === "pending-add");', html)
-        self.assertIn('button.classList.toggle("is-dump-pending-remove", state === "pending-remove");', html)
-        self.assertIn('replacePersistedDumpPointIds(savedIds);', html)
+        self.assertIn('? "applied"', screen)
+        self.assertIn('? "pending-add"', screen)
+        self.assertIn('? "pending-remove"', screen)
+        self.assertIn('button.classList.toggle("is-dump-applied", state === "applied");', screen)
+        self.assertIn('button.classList.toggle("is-dump-pending", state === "pending-add");', screen)
+        self.assertIn('button.classList.toggle("is-dump-pending-remove", state === "pending-remove");', screen)
+        self.assertIn('replacePersistedDumpPointIds(savedIds);', screen)
 
         css_path = (
             Path(__file__).resolve().parents[1]
@@ -3887,25 +4697,23 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
             / 'mobile-face-unified-v1.css'
         )
         css = css_path.read_text(encoding='utf-8')
-        self.assertIn('--mobile-face-settings-pad: clamp(3px, .9vw, 6px)', css)
-        self.assertIn('var(--mobile-face-settings-pad) + var(--mobile-face-settings-pad)', css)
         self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr))', css)
-        self.assertIn('grid-template-rows: repeat(2, minmax(0, 1fr))', css)
+        self.assertIn('grid-template-rows: repeat(2, var(--mobile-face-setting-h))', css)
+        self.assertIn('grid-template-columns: auto minmax(0, 1fr)', css)
         self.assertIn('mobile-face__setting--rock', html)
         self.assertIn('.mobile-face .mobile-face__setting--rock', css)
         self.assertIn('grid-column: 1 / -1', css)
         self.assertIn('font-size: clamp(14px, min(4vw, 3.4cqh), 19px)', css)
         self.assertIn('hyphens: auto', css)
-        self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr))', css)
-        self.assertIn('grid-auto-rows: minmax(0, 1fr)', css)
+        self.assertIn('grid-auto-rows: var(--mobile-face-option-h)', css)
+        self.assertIn('block-size: var(--mobile-face-option-h)', css)
+        self.assertIn('overflow-y: auto;', css)
+        self.assertIn('touch-action: pan-y;', css)
+        self.assertIn('data-eo-face-scroll="destinations"', html)
         self.assertIn('grid-template-columns: minmax(0, .42fr) minmax(0, .58fr)', css)
-        self.assertIn('font-size: 11px !important;', css)
         self.assertIn('white-space: normal !important;', css)
-        self.assertIn('padding: var(--mobile-face-settings-pad);', css)
-        self.assertIn('border: 1px solid var(--mobile-shift-border);', css)
         self.assertIn('appearance: none;', css)
-        self.assertIn('text-align: center !important;', css)
-        self.assertIn('text-align-last: center;', css)
+        self.assertIn('text-align-last: right;', css)
         self.assertIn('.mobile-shift__metric-value::after', css)
         self.assertIn('.mobile-face__actions.mobile-shift__actions', css)
         self.assertIn('overflow: hidden !important', css)
@@ -4245,7 +5053,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
 
         last_sent_cards = [card for card in response.context['dump_cards'] if card['is_last_sent']]
         self.assertEqual([card['point'].id for card in last_sent_cards], [second_dump.id])
-        self.assertContains(response, 'is-last-dump')
+        self.assertIn('is-last-dump', excavator_screen_script('excavator-work-screen-v1.js'))
 
     def test_excavator_dump_queue_marks_newest_open_trip_for_direct_swipe_return(self):
         shift = EmployeeShift.objects.get(employee=self.operator, closed_at__isnull=True)
@@ -4285,8 +5093,18 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         html = response.content.decode('utf-8')
         self.assertEqual(len(re.findall(r'<b[^>]*data-eo-last-sent-truck="true"[^>]*>', html)), 1)
         self.assertEqual(len(re.findall(r'<b[^>]*data-eo-last-sent-truck="false"[^>]*>', html)), 1)
-        self.assertContains(response, 'function isDumpReturnSwipe')
-        self.assertContains(response, 'returnLastTruckFromDump(target)')
+        self.assertContains(response, 'excavator-dump-return-swipe-v1.js')
+        self.assertIn(
+            'function isDumpReturnSwipe',
+            excavator_screen_script('excavator-dump-return-swipe-v1.js'),
+        )
+        # Возврат самосвала теперь вызывается модулем свайпа через onReturn,
+        # а не напрямую из обработчика в шаблоне.
+        self.assertIn(
+            'function returnLastTruckFromDump(dumpTarget)',
+            excavator_screen_script('excavator-work-screen-v1.js'),
+        )
+        self.assertIn('onReturn: returnLastTruckFromDump', excavator_screen_script('excavator-work-screen-v1.js'))
 
     def post_truck_loaded(
         self, *, client_action_id='load-1', truck=None, dump_point=None,
@@ -4367,7 +5185,8 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(pending.status, AssignmentStatus.ACCEPTED)
         return previous, pending
 
-    def test_driver_accept_does_not_finish_timed_transfer(self):
+    def test_driver_accept_finishes_the_transfer_at_the_tap(self):
+        # Решение 233 (02.10.2026) по решению 136: «ПРИНЯТЬ» = «Перейти сейчас».
         previous = HaulAssignment.objects.get(
             truck=self.truck,
             excavator=self.excavator,
@@ -4390,11 +5209,14 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
 
         self.assertEqual(accepted.status_code, 200)
         self.assertTrue(accepted.json()['ok'])
-        self.assertTrue(accepted.json()['transfer_pending'])
+        self.assertFalse(accepted.json()['transfer_pending'])
+        self.assertTrue(accepted.json()['applied'])
         pending.refresh_from_db()
-        self.assertEqual(pending.status, AssignmentStatus.PENDING)
-        self.assertIsNotNone(pending.accepted_at)
-        self.assertTrue(
+        previous.refresh_from_db()
+        self.assertEqual(pending.status, AssignmentStatus.ACCEPTED)
+        self.assertEqual(pending.effective_at, pending.accepted_at)
+        self.assertEqual(previous.ended_at, pending.accepted_at)
+        self.assertFalse(
             HaulAssignmentHandoff.objects.filter(
                 truck=self.truck,
                 source_assignment=previous,
@@ -4403,7 +5225,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
             ).exists()
         )
 
-    def test_driver_accept_keeps_from_free_assignment_pending_until_deadline(self):
+    def test_driver_accept_applies_from_free_assignment_at_the_tap(self):
         free_truck = Equipment.objects.create(
             equipment_type=self.truck_type,
             garage_number='79',
@@ -4431,13 +5253,13 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         )
 
         self.assertEqual(accepted.status_code, 200)
-        self.assertTrue(accepted.json()['transition_pending'])
+        self.assertFalse(accepted.json()['transition_pending'])
         pending.refresh_from_db()
-        self.assertEqual(pending.status, AssignmentStatus.PENDING)
-        self.assertEqual(pending.effective_at, deadline)
-        self.assertIsNotNone(pending.accepted_at)
+        self.assertEqual(pending.status, AssignmentStatus.ACCEPTED)
+        self.assertLess(pending.effective_at, deadline)
+        self.assertEqual(pending.effective_at, pending.accepted_at)
 
-    def test_driver_accept_keeps_release_pending_until_deadline(self):
+    def test_driver_accept_applies_release_at_the_tap(self):
         pending, created = schedule_haul_release(
             truck=self.truck,
             assigned_by=self.operator,
@@ -4455,11 +5277,11 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         )
 
         self.assertEqual(accepted.status_code, 200)
-        self.assertTrue(accepted.json()['transition_pending'])
+        self.assertFalse(accepted.json()['transition_pending'])
         pending.refresh_from_db()
-        self.assertEqual(pending.status, AssignmentStatus.PENDING)
-        self.assertEqual(pending.effective_at, deadline)
-        self.assertIsNotNone(pending.accepted_at)
+        # Снятие применяется сразу: самосвал освобождён временем нажатия.
+        self.assertIsNotNone(pending.ended_at)
+        self.assertLess(pending.effective_at, deadline)
 
     def test_timer_applies_reassignment_and_expires_transfer(self):
         previous = HaulAssignment.objects.get(
@@ -5399,6 +6221,57 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(waiting.employee, self.operator)
         self.assertEqual(waiting.comment, 'Автоматически по производственному событию')
 
+    def test_waiting_truck_counts_batch_active_shifts_and_downtimes(self):
+        with CaptureQueriesContext(connection) as one_truck:
+            self.assertEqual(excavator_assigned_truck_counts(self.excavator), (1, 1, False, True))
+
+        trucks = []
+        for index in range(4):
+            truck = Equipment.objects.create(
+                equipment_type=self.truck_type, model=self.truck_model, garage_number=str(81 + index),
+            )
+            self.create_registered_driver_shift(truck, access_code=str(200081 + index))
+            HaulAssignment.objects.create(
+                truck=truck, excavator=self.excavator, status=AssignmentStatus.ACCEPTED,
+            )
+            trucks.append(truck)
+        repair = DowntimeReason.objects.create(name='Ремонт самосвала для проверки автоожидания')
+        DowntimeEvent.objects.create(equipment=trucks[0], reason=repair, started_at=timezone.now())
+
+        with self.assertNumQueries(len(one_truck)):
+            self.assertEqual(excavator_assigned_truck_counts(self.excavator), (5, 4, False, True))
+
+    def test_automatic_waiting_requires_open_driver_shifts_for_all_assigned_trucks(self):
+        truck = Equipment.objects.create(equipment_type=self.truck_type, garage_number='88')
+        _, _, driver_shift = self.create_registered_driver_shift(truck, access_code='200088')
+        driver_shift.closed_at = timezone.now()
+        driver_shift.save(update_fields=['closed_at'])
+        HaulAssignment.objects.create(
+            truck=truck, excavator=self.excavator, status=AssignmentStatus.ACCEPTED,
+        )
+        repair = DowntimeReason.objects.create(name='Ремонт второго назначенного самосвала')
+        DowntimeEvent.objects.create(equipment=truck, reason=repair, started_at=timezone.now())
+        active_waiting = DowntimeEvent.objects.filter(
+            equipment=self.excavator, reason=self.reason, ended_at__isnull=True,
+        )
+        fragment = {'_operational_fragment': 'excavator'}
+
+        response = self.post_truck_loaded(client_action_id='last-available-other-shift-closed')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.client.get(reverse('excavator_work'), fragment).status_code, 200)
+        self.assertFalse(active_waiting.exists())
+
+        driver_shift.closed_at = None
+        driver_shift.save(update_fields=['closed_at'])
+        self.assertEqual(self.client.get(reverse('excavator_work'), fragment).status_code, 200)
+        waiting = active_waiting.get()
+
+        driver_shift.closed_at = timezone.now()
+        driver_shift.save(update_fields=['closed_at'])
+        self.assertEqual(self.client.get(reverse('excavator_work'), fragment).status_code, 200)
+        waiting.refresh_from_db()
+        self.assertIsNotNone(waiting.ended_at)
+
     def test_waiting_does_not_start_with_inactive_assigned_truck(self):
         self.truck.is_active = False
         self.truck.save(update_fields=['is_active'])
@@ -5466,7 +6339,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(waiting.employee, self.operator)
         self.assertEqual(waiting.comment, 'Автоматически по производственному событию')
 
-    def test_trip_unloaded_keeps_excavator_waiting_during_return_cooldown(self):
+    def test_trip_unloaded_closes_excavator_waiting_when_truck_is_immediately_loadable(self):
         load_response = self.post_truck_loaded(client_action_id='waiting-unload')
         trip = Trip.objects.get(id=json.loads(load_response.content.decode('utf-8'))['trip_id'])
         waiting = DowntimeEvent.objects.get(
@@ -5478,14 +6351,9 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         finalize_trip_unloaded(trip, driver=self.driver, unloading_shift=self.truck_shift)
 
         waiting.refresh_from_db()
-        self.assertIsNone(waiting.ended_at)
-
-        trip.refresh_from_db()
-        trip.completed_at = timezone.now() - timedelta(minutes=11)
-        trip.save(update_fields=['completed_at'])
-        self.client.get(reverse('excavator_work'))
-        waiting.refresh_from_db()
         self.assertIsNotNone(waiting.ended_at)
+        self.assertGreaterEqual(waiting.ended_at, trip.completed_at)
+        self.assertLess(waiting.ended_at - trip.completed_at, timedelta(seconds=1))
 
     def test_truck_loaded_reuses_same_client_action_id(self):
         first_response = self.post_truck_loaded(client_action_id='same-action')
@@ -5535,34 +6403,42 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(Trip.objects.count(), 1)
 
-    def test_truck_loaded_rejects_assigned_truck_without_open_driver_shift(self):
+    @override_settings(EXCAVATOR_MANUAL_LOADING_ENABLED=False)
+    def test_truck_loaded_records_fact_without_assigned_driver(self):
+        from trips.manual_loading import MANUAL_DUMP_CARD_VISIBILITY, reconcile_expired_manual_trips
+
         self.truck_shift.closed_at = timezone.now()
         self.truck_shift.save(update_fields=['closed_at'])
 
         response = self.post_truck_loaded(client_action_id='no-driver-shift')
 
-        self.assertEqual(response.status_code, 409)
-        payload = json.loads(response.content.decode('utf-8'))
-        self.assertFalse(payload['ok'])
-        self.assertEqual(payload['load_block_reason_code'], 'no_driver')
-        self.assertEqual(payload['load_block_reason_label'], 'Водитель не назначен')
-        self.assertEqual(payload['error'], 'Водитель не назначен')
-        self.assertEqual(Trip.objects.count(), 0)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['ok'])
+        trip = Trip.objects.get()
+        self.assertTrue(trip.driver_participation_recorded)
+        self.assertIsNone(trip.driver_control_shift_id)
+        self.assertIsNone(trip.actual_dump_point_id)
+        self.assertEqual(
+            reconcile_expired_manual_trips(now=trip.created_at + MANUAL_DUMP_CARD_VISIBILITY),
+            [trip.pk],
+        )
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.UNCONTROLLED)
+        self.assertIsNone(trip.completed_at)
 
-    def test_truck_loaded_rejects_assigned_driver_without_open_shift(self):
+    def test_truck_loaded_records_fact_when_assigned_driver_has_no_open_shift(self):
         self.create_driver_assignment(self.truck, driver=self.driver, shift=self.truck_shift)
         self.truck_shift.closed_at = timezone.now()
         self.truck_shift.save(update_fields=['closed_at'])
 
         response = self.post_truck_loaded(client_action_id='driver-shift-not-started')
 
-        self.assertEqual(response.status_code, 409)
-        payload = json.loads(response.content.decode('utf-8'))
-        self.assertFalse(payload['ok'])
-        self.assertEqual(payload['load_block_reason_code'], 'driver_shift_not_started')
-        self.assertEqual(payload['load_block_reason_label'], 'Смена водителя не начата')
-        self.assertEqual(payload['error'], 'Смена водителя не начата')
-        self.assertEqual(Trip.objects.count(), 0)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['ok'])
+        trip = Trip.objects.get()
+        self.assertEqual(trip.truck_id, self.truck.id)
+        self.assertTrue(trip.driver_participation_recorded)
+        self.assertIsNone(trip.driver_control_shift_id)
 
     def test_truck_loaded_rejects_assigned_truck_with_active_downtime(self):
         DowntimeEvent.objects.create(
@@ -5649,7 +6525,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(event.payload['assigned_dump_point_id'], self.dump_point.id)
         self.assertEqual(event.payload['dump_point_name'], self.dump_point.name)
 
-    def test_dispatcher_assigned_truck_load_unload_cycle_waits_ten_minutes_before_reuse(self):
+    def test_dispatcher_assigned_truck_load_unload_cycle_allows_immediate_reuse(self):
         kkd = DumpPoint.objects.create(name='ККД')
         assignment = HaulAssignment.objects.get(truck=self.truck, excavator=self.excavator)
         start_response = self.client.get(reverse('excavator_work'))
@@ -5694,26 +6570,117 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
 
         finish_response = self.client.get(reverse('excavator_work'))
         finish_cards_by_number = {card['number']: card for card in finish_response.context['truck_cards']}
-        cooldown_card = finish_cards_by_number['21']
-        self.assertEqual(cooldown_card['equipment_state_code'], 'waiting')
-        self.assertEqual(cooldown_card['load_block_reason_code'], 'post_unload_cooldown')
-        self.assertIn('Возвращается к экскаватору', cooldown_card['status_label'])
-        self.assertFalse(cooldown_card['can_drag'])
-        self.assertFalse(cooldown_card['can_load'])
+        returned_card = finish_cards_by_number['21']
+        self.assertEqual(returned_card['equipment_state_code'], 'assigned')
+        self.assertEqual(returned_card['load_block_reason_code'], '')
+        self.assertEqual(returned_card['status_label'], 'Назначена')
+        self.assertTrue(returned_card['can_drag'])
+        self.assertTrue(returned_card['can_load'])
 
-        blocked_reload = self.post_truck_loaded(client_action_id='cycle-too-early')
-        self.assertEqual(blocked_reload.status_code, 409)
-        self.assertEqual(blocked_reload.json()['load_block_reason_code'], 'post_unload_cooldown')
+        immediate_reload = self.post_truck_loaded(client_action_id='cycle-immediate-reload')
+        self.assertEqual(immediate_reload.status_code, 200, immediate_reload.content)
+        next_trip = Trip.objects.get(pk=immediate_reload.json()['trip_id'])
+        self.assertNotEqual(next_trip.pk, trip.pk)
+        self.assertEqual(next_trip.status, TripStatus.LOADED_WAITING_UNLOAD)
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.COMPLETED)
 
-        trip.completed_at = timezone.now() - timedelta(minutes=11)
-        trip.save(update_fields=['completed_at'])
-        returned_response = self.client.get(reverse('excavator_work'))
-        returned_cards = {card['number']: card for card in returned_response.context['truck_cards']}
-        self.assertEqual(returned_cards['21']['equipment_state_code'], 'assigned')
-        self.assertTrue(returned_cards['21']['can_drag'])
-        self.assertTrue(returned_cards['21']['can_load'])
+        lost_response_retry = self.post_truck_loaded(client_action_id='cycle-immediate-reload')
+        self.assertEqual(lost_response_retry.status_code, 200, lost_response_retry.content)
+        self.assertEqual(lost_response_retry.json()['trip_id'], next_trip.pk)
+        self.assertEqual(Trip.objects.count(), 2)
 
-    def test_waiting_for_unloading_uses_one_tap_and_closes_with_trip(self):
+    @override_settings(TRUCK_POST_UNLOAD_COOLDOWN_SECONDS=600)
+    def test_completed_trip_age_and_garage_number_never_restore_post_unload_cooldown(self):
+        """Old environment value and the former TEST-1 exception cannot revive E2."""
+        for garage_number in ('21', 'ТЕСТ-1'):
+            self.truck.garage_number = garage_number
+            self.truck.save(update_fields=['garage_number'])
+            for elapsed_seconds in (0, 1, 599, 600):
+                with self.subTest(garage_number=garage_number, elapsed_seconds=elapsed_seconds):
+                    savepoint = transaction.savepoint()
+                    try:
+                        completed_at = timezone.now() - timedelta(seconds=elapsed_seconds)
+                        previous_trip = Trip.objects.create(
+                            excavator=self.excavator,
+                            truck=self.truck,
+                            excavator_operator=self.operator,
+                            driver=self.driver,
+                            unloading_shift=self.truck_shift,
+                            rock_type=self.rock,
+                            dump_point=self.dump_point,
+                            assigned_dump_point=self.dump_point,
+                            actual_dump_point=self.dump_point,
+                            status=TripStatus.COMPLETED,
+                            loaded_at=completed_at - timedelta(minutes=5),
+                            completed_at=completed_at,
+                        )
+
+                        screen = self.client.get(reverse('excavator_work'))
+                        card = next(
+                            item for item in screen.context['truck_cards']
+                            if item['assignment'].truck_id == self.truck.id
+                        )
+                        self.assertEqual(card['load_block_reason_code'], '')
+                        self.assertEqual(card['equipment_state_code'], 'assigned')
+                        self.assertTrue(card['can_drag'])
+                        self.assertTrue(card['can_load'])
+
+                        loaded = self.post_truck_loaded(
+                            client_action_id=f'e2-{garage_number}-{elapsed_seconds}',
+                        )
+                        self.assertEqual(loaded.status_code, 200, loaded.content)
+                        next_trip = Trip.objects.get(pk=loaded.json()['trip_id'])
+                        self.assertNotEqual(next_trip.pk, previous_trip.pk)
+                        previous_trip.refresh_from_db()
+                        self.assertEqual(previous_trip.status, TripStatus.COMPLETED)
+                        self.assertEqual(previous_trip.completed_at, completed_at)
+                    finally:
+                        transaction.savepoint_rollback(savepoint)
+
+    @override_settings(
+        EXCAVATOR_MANUAL_LOADING_ENABLED=True,
+        TRUCK_POST_UNLOAD_COOLDOWN_SECONDS=600,
+    )
+    def test_passive_driver_manual_load_remains_available_immediately_after_unload(self):
+        completed_at = timezone.now()
+        previous_trip = Trip.objects.create(
+            excavator=self.excavator,
+            truck=self.truck,
+            excavator_operator=self.operator,
+            driver=self.driver,
+            unloading_shift=self.truck_shift,
+            rock_type=self.rock,
+            dump_point=self.dump_point,
+            assigned_dump_point=self.dump_point,
+            actual_dump_point=self.dump_point,
+            status=TripStatus.COMPLETED,
+            loaded_at=completed_at - timedelta(minutes=5),
+            completed_at=completed_at,
+        )
+
+        screen = self.client.get(reverse('excavator_work'))
+        card = next(
+            item for item in screen.context['truck_cards']
+            if item['assignment'].truck_id == self.truck.id
+        )
+        self.assertEqual(card['load_block_reason_code'], 'driver_offline')
+        self.assertTrue(card['manual_available'])
+        self.assertNotIn('Возвращается к экскаватору', card['status_label'])
+
+        loaded = self.post_truck_loaded(
+            client_action_id='e2-passive-manual-immediate',
+            manual_control=True,
+        )
+        self.assertEqual(loaded.status_code, 200, loaded.content)
+        next_trip = Trip.objects.get(pk=loaded.json()['trip_id'])
+        self.assertNotEqual(next_trip.pk, previous_trip.pk)
+        self.assertTrue(next_trip.driver_participation_recorded)
+        self.assertIsNone(next_trip.driver_control_shift_id)
+        previous_trip.refresh_from_db()
+        self.assertEqual(previous_trip.status, TripStatus.COMPLETED)
+
+    def test_waiting_for_unloading_uses_hold_and_closes_with_trip(self):
         driver_client = self.client_class()
         session = driver_client.session
         session['employee_access_id'] = self.driver_access.id
@@ -5746,7 +6713,8 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
                     work_response.context['driver_dial_note'],
                     waiting_reason.button_label.upper(),
                 )
-                self.assertContains(work_response, 'data-driver-unload-one-tap="true"')
+                # Разгрузка и в ожидании разгрузки — удержанием со шкалой (26.09.2026).
+                self.assertContains(work_response, 'data-driver-unload-one-tap="false"')
                 self.assertContains(work_response, 'is-waiting-unload')
 
                 complete_response = driver_client.post(
@@ -6091,7 +7059,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertContains(response, 'data-eo-active-duration')
         self.assertContains(response, 'data-eo-active-started-at=')
         self.assertContains(response, 'data-eo-downtime-state="waiting"')
-        self.assertContains(response, 'startDowntimeTimer')
+        self.assertIn('startDowntimeTimer', excavator_screen_script('excavator-work-screen-v1.js'))
         self.assertContains(response, '>00:')
         self.assertNotContains(response, 'eo-downtime-clock')
 
@@ -6340,7 +7308,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertContains(response, 'data-eo-close-event')
         self.assertContains(response, 'disabled aria-disabled="true"')
         self.assertContains(response, 'mobile-shift__action mobile-shift__action--danger')
-        self.assertContains(response, 'is-disabled')
+        self.assertIn('is-disabled', excavator_screen_script('excavator-work-screen-v1.js'))
         self.assertContains(response, 'class="mobile-shift__actions mobile-downtime__actions"')
         self.assertContains(response, '<span data-mobile-shift-label>Завершить простой</span>', html=True)
 
@@ -6364,25 +7332,34 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         response = self.client.get(reverse('excavator_work'))
         html = response.content.decode('utf-8')
 
-        self.assertIn('button.addEventListener("click", function (event)', html)
-        self.assertIn('closeEvent.addEventListener("click", function (event)', html)
-        self.assertIn('var downtimeActionPending = false;', html)
-        self.assertIn('if (downtimeActionPending || button.disabled', html)
-        self.assertIn('downtimeStatusSyncGeneration += 1;', html)
-        self.assertIn('|| downtimeActionPending', html)
-        self.assertIn('if (downtimeActionPending) return Promise.resolve(null);', html)
-        self.assertIn('if (!eventsScreen || eventsScreen.dataset.eoDowntimeAvailable !== "true") {', html)
-        self.assertIn('if (!eventsScreen || eventsScreen.dataset.eoDowntimeAvailable !== "true") return;', html)
-        self.assertIn('.eo-reason-action.is-pending, [data-eo-close-event].is-pending', html)
-        self.assertIn('previousSelectedReason', html)
-        self.assertIn('var excavatorWorkMutationGeneration = 0;', html)
-        self.assertIn('mutationGeneration !== excavatorWorkMutationGeneration', html)
-        self.assertGreaterEqual(html.count('invalidateExcavatorWorkRefresh();'), 2)
-        self.assertNotIn('window.MobileShiftHold.bind(closeEvent', html)
-        self.assertNotIn('closeEventHoldController', html)
-        self.assertNotIn('Удерживайте 2 секунды, чтобы завершить простой', html)
-        self.assertNotIn('function registerHoldAction', html)
-        self.assertNotIn('window.openAppConfirmDialog(', html)
+        source = excavator_screen_script('excavator-work-screen-v1.js', 'excavator-work-runtime-v1.js')
+        self.assertIn('button.addEventListener("click", function (event)', source)
+        self.assertIn('closeEvent.addEventListener("click", function (event)', source)
+        self.assertIn('var downtimeActionPending = false;', source)
+        self.assertIn('if (downtimeActionPending || button.disabled', source)
+        self.assertIn('downtimeStatusSyncGeneration += 1;', source)
+        self.assertIn('|| downtimeActionPending', source)
+        self.assertIn(
+            'if (downtimeActionPending || (shell && shell.dataset && '
+            'shell.dataset.eoHasPendingFieldEvents === "true")) return Promise.resolve(null);',
+            source,
+        )
+        self.assertIn('if (!eventsScreen || eventsScreen.dataset.eoDowntimeAvailable !== "true") {', source)
+        self.assertIn('if (!eventsScreen || eventsScreen.dataset.eoDowntimeAvailable !== "true") return;', source)
+        self.assertIn('.eo-reason-action.is-pending, [data-eo-close-event].is-pending', source)
+        self.assertIn('previousSelectedReason', source)
+        self.assertIn('var excavatorWorkMutationGeneration = 0;', source)
+        self.assertIn('mutationGeneration !== excavatorWorkMutationGeneration', source)
+        self.assertGreaterEqual(source.count('invalidateExcavatorWorkRefresh();'), 2)
+        self.assertNotIn('window.MobileShiftHold.bind(closeEvent', source)
+        self.assertNotIn('closeEventHoldController', source)
+        self.assertNotIn('Удерживайте 2 секунды, чтобы завершить простой', source)
+        self.assertNotIn('function registerHoldAction', source)
+        downtime_control_script = source[
+            source.index('var downtimeActionPending = false;'):
+            source.index('var shiftPendingActionId = "";')
+        ]
+        self.assertNotIn('window.openAppConfirmDialog(', downtime_control_script)
         self.assertNotIn('eo-hold-action', html)
         self.assertNotIn('data-eo-instant', html)
 
@@ -6435,7 +7412,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertIn('--ms-card-pad-y: 1px;', shift_css)
         self.assertIn('--ms-summary-size: 15px;', shift_css)
         self.assertIn('block-size: 100%;', shift_css)
-        self.assertIn('--eo-topbar-text-size: clamp(11px, 2.8vw, 14px);', shift_css)
+        self.assertIn('--eo-topbar-text-size: clamp(10px, 2.8vw, 14px);', shift_css)
         self.assertIn('.eo-topbar .eo-face-rock', shift_css)
         self.assertIn('--mobile-shift-role-header-h: var(--driver-header-h);', shift_css)
         self.assertIn('--mobile-shift-role-header-h: var(--eo-fixed-header-h);', shift_css)
@@ -6455,9 +7432,11 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertIn('.mobile-downtime__reason.eo-reason-action.is-selected::after', work_tabs_css)
         self.assertIn('.mobile-downtime__reason.eo-reason-action.is-used:not(.is-selected)', work_tabs_css)
         self.assertIn('color: #ff6658 !important;', work_tabs_css)
-        self.assertIn('button.classList.toggle("is-used", isVisible);', html)
-        self.assertNotIn('rotate(" + tilt + "deg)', html)
-        self.assertIn('findDumpTargetIntersectingPreview', html)
+        screen = excavator_screen_script('excavator-work-screen-v1.js')
+        drag = excavator_screen_script('excavator-dashboard-drag-v1.js')
+        self.assertIn('button.classList.toggle("is-used", isVisible);', screen)
+        self.assertNotIn('rotate(" + tilt + "deg)', drag)
+        self.assertIn('findIntersectingTarget', drag)
         self.assertIn('@keyframes eo-truck-preview-float', legacy_css)
         self.assertIn('.eo-shell.is-truck-drag-active[data-eo-active-tab="trucks"] .eo-dashboard-unload-grid', legacy_css)
         self.assertNotIn('transform: scale(1.045) !important;', legacy_css)

@@ -8,6 +8,7 @@
     <title>{% block title %}MVP учетной системы{% endblock %}</title>
     <link rel="icon" href="{% static 'favicon.ico' %}">
     <link rel="stylesheet" href="{% static 'css/app.css' %}?v={{ static_asset_release }}">
+    {% include "includes/credential_visibility_assets.html" %}
     {% block app_stylesheets %}{% endblock %}
     <style>
         .app-sync-overlay {
@@ -100,10 +101,40 @@
             box-shadow: 0 0 14px rgba(255, 212, 91, .82);
         }
         /* Цвет связи держим одной переменной: её же берут кольца планов в шапках
-           приложений, чтобы связь везде читалась одинаково. */
-        body { --app-connection-color: #58df52; }
-        body[data-connection-state="weak"] { --app-connection-color: #ffd45b; }
-        body[data-connection-state="lost"] { --app-connection-color: #ff5a50; }
+           приложений, чтобы связь везде читалась одинаково.
+           Объявлена она на самих индикаторах, а не на body: смена унаследованной
+           переменной на body заставляет браузер пересчитать стили всего экрана —
+           на телефоне водителя это 1,5 с замирания при каждой сверке с сервером
+           (состояние связи мигает ok → recovering → ok каждые 20 с). */
+        .app-connection-dot,
+        .driver-online-dot,
+        .mm-mobile-plan-ring[data-connection-indicator] { --app-connection-color: #58df52; }
+        body[data-connection-state="unknown"] .app-connection-dot,
+        body[data-connection-state="unknown"] .driver-online-dot,
+        body[data-connection-state="unknown"] .mm-mobile-plan-ring[data-connection-indicator] { --app-connection-color: #8b9da3; }
+        body[data-connection-state="weak"] .app-connection-dot,
+        body[data-connection-state="weak"] .driver-online-dot,
+        body[data-connection-state="weak"] .mm-mobile-plan-ring[data-connection-indicator] { --app-connection-color: #ffd45b; }
+        body[data-connection-state="lost"] .app-connection-dot,
+        body[data-connection-state="lost"] .driver-online-dot,
+        body[data-connection-state="lost"] .mm-mobile-plan-ring[data-connection-indicator] { --app-connection-color: #ff5a50; }
+        body[data-connection-state="recovering"] .app-connection-dot,
+        body[data-connection-state="recovering"] .driver-online-dot,
+        body[data-connection-state="recovering"] .mm-mobile-plan-ring[data-connection-indicator] { --app-connection-color: #78c9ee; }
+        body[data-connection-state="unknown"].driver-mobile-screen .driver-online-dot,
+        body[data-connection-state="recovering"].driver-mobile-screen .driver-online-dot {
+            background: var(--app-connection-color);
+            box-shadow: 0 0 12px var(--app-connection-color);
+            animation: none;
+        }
+
+        /* Индикатор связи висит над шапкой в отдельном слое, поэтому шапка сама
+           обязана оставить под него место — иначе её правый текст уходит под
+           кружок. Резерв объявлен одной переменной, чтобы приложения ролей
+           считали его одинаково на любом экране. */
+        :root {
+            --app-connection-dot-reserve: calc(max(10px, env(safe-area-inset-right, 0px)) + 34px);
+        }
 
         .app-connection-dot {
             position: fixed;
@@ -147,6 +178,46 @@
         .app-realtime-status[hidden] {
             display: none;
         }
+        /* Заставка на время подготовки экрана. Экраны диспетчера рисуются
+           внутри холста постоянного размера, а масштаб под окно считает
+           скрипт — до этого страница успевает показаться неразмеченной, «в
+           куче». Прячем её до готовности и показываем кружок. */
+        .app-screen-boot {
+            position: fixed;
+            inset: 0;
+            z-index: 10100;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            background: #0b1622;
+            color: #9fb3c8;
+            font-size: 13px;
+            font-weight: 800;
+            letter-spacing: .04em;
+            text-transform: uppercase;
+        }
+        body.is-screen-booting .app-screen-boot {
+            display: flex;
+        }
+        body.is-screen-booting .dispatcher-canvas {
+            visibility: hidden;
+        }
+        .app-screen-boot__spinner {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            border: 3px solid rgba(159, 179, 200, .25);
+            border-top-color: #60a5fa;
+            animation: app-screen-boot-spin .8s linear infinite;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .app-screen-boot__spinner { animation-duration: 2.4s; }
+        }
+        @keyframes app-screen-boot-spin {
+            to { transform: rotate(360deg); }
+        }
         .app-realtime-update {
             position: fixed;
             left: 50%;
@@ -171,6 +242,10 @@
             pointer-events: none;
             transition: opacity 160ms ease, transform 160ms ease;
         }
+        .app-realtime-update > span {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
         .app-realtime-update.is-visible {
             opacity: 1;
             pointer-events: auto;
@@ -181,6 +256,10 @@
         }
         .app-realtime-update__button {
             flex: 0 0 auto;
+            width: auto; /* глобальное правило `button { width: 100% }` из app.css
+                            растягивало кнопку на всю плашку и выталкивало её
+                            за край, а текст сжимало в столбик из одного слова */
+            min-width: 0;
             border: 0;
             border-radius: 6px;
             padding: 8px 10px;
@@ -1590,15 +1669,46 @@
     })(window, document);
     /* APP_PWA_CONTRACT_GUARD_END */
     </script>
-    <script src="{% static 'js/role-readonly.js' %}?v=role-readonly-v6"></script>
+    <script src="{% static 'js/role-readonly.js' %}?v=role-readonly-v7"></script>
     {% if observer_mode %}<script src="{% static 'js/observer-mode.js' %}?v={{ static_asset_release }}" defer></script>{% endif %}
+    {% if dispatcher_duty_recorder %}<script src="{% static 'js/dispatcher-duty-offline.js' %}?v=1" data-owner="{{ dispatcher_duty_recorder.owner }}" data-ticket="{{ dispatcher_duty_recorder.ticket }}" data-server-ms="{{ dispatcher_duty_recorder.server_ms }}" data-endpoint="{% url 'dispatcher_duty_observations' %}" defer></script>{% endif %}
     {% if role_session_authenticated and not observer_mode %}<script src="{% static 'js/application-session-heartbeat.js' %}?v={{ static_asset_release }}" defer></script>{% endif %}
     {% if is_native_app and role_session_authenticated and not observer_mode %}<script src="{% static 'js/native-background-connection-v1.js' %}?v={{ static_asset_release }}" defer></script>{% endif %}
     <script src="{% static 'js/client-error-report.js' %}?v={{ static_asset_release }}" defer></script>
+    <script src="{% static 'js/connection-indicators-v1.js' %}?v={{ static_asset_release }}" defer></script>
     {% if role_session_authenticated and not observer_mode and role_app and not is_native_app %}<script src="{% static 'js/push-notifications.js' %}?v={{ static_asset_release }}" defer></script>{% endif %}
     {% block extra_head %}{% endblock %}
 </head>
-<body class="{% block body_class %}{% endblock %}{% if observer_mode %} is-observer-mode{% if observer_control %} is-observer-control{% endif %}{% if observer_is_self %} is-observer-self{% endif %}{% endif %}" data-realtime-screen="{% block realtime_screen %}{% endblock %}" data-realtime-mode="{% block realtime_mode %}{% endblock %}" data-realtime-role="{% block realtime_role %}{% endblock %}" data-operational-state-version="{{ operational_state_version|default:0 }}" data-role-access-active="{{ role_access_is_active|yesno:'true,false' }}" data-native-app="{{ is_native_app|yesno:'true,false' }}" data-native-client-version="{{ native_app_version }}" data-app-contract-version="{{ app_contract_version }}" data-app-shell-version="{{ app_shell_version }}" data-app-role-code="{{ app_role_code }}" data-app-service-worker-url="{{ app_service_worker_url }}" data-app-service-worker-scope="{{ app_service_worker_scope }}" data-app-contract-ready="false" data-observer-mode="{{ observer_mode|yesno:'true,false' }}" data-observer-control="{{ observer_control|yesno:'true,false' }}" data-observer-token="{{ observer_token }}">
+<body class="{% block body_class %}{% endblock %}{% if observer_mode %} is-observer-mode{% if observer_control %} is-observer-control{% endif %}{% if observer_is_self %} is-observer-self{% endif %}{% endif %}" data-connection-state="unknown" data-realtime-screen="{% block realtime_screen %}{% endblock %}" data-realtime-mode="{% block realtime_mode %}{% endblock %}" data-realtime-role="{% block realtime_role %}{% endblock %}" data-operational-state-version="{{ operational_state_version|default:0 }}" data-role-access-active="{{ role_access_is_active|yesno:'true,false' }}" data-native-app="{{ is_native_app|yesno:'true,false' }}" data-native-client-version="{{ native_app_version }}" data-app-contract-version="{{ app_contract_version }}" data-app-shell-version="{{ app_shell_version }}" data-app-role-code="{{ app_role_code }}" data-app-service-worker-url="{{ app_service_worker_url }}" data-app-service-worker-scope="{{ app_service_worker_scope }}" data-app-contract-ready="false" data-sse-pilot-enabled="{% if sse_pilot_enabled %}true{% else %}false{% endif %}" data-observer-mode="{{ observer_mode|yesno:'true,false' }}" data-observer-control="{{ observer_control|yesno:'true,false' }}" data-observer-token="{{ observer_token }}">
+<div class="app-screen-boot" data-app-screen-boot aria-hidden="true"><span class="app-screen-boot__spinner"></span><span>Готовим экран</span></div>
+<script>
+(function () {
+    // Заставку включаем сразу, до отрисовки содержимого, и только на экранах
+    // диспетчера — они живут в холсте и до его расчёта выглядят разъехавшимися.
+    // Снимаем, когда разметка загружена и холст успел посчитать масштаб;
+    // страховка по таймеру — чтобы экран не остался под заставкой, если
+    // скрипт холста почему-то не отработает.
+    var body = document.body;
+    if (!body || body.className.indexOf("dispatcher-control-screen") < 0) return;
+    body.classList.add("is-screen-booting");
+    var done = false;
+    function ready() {
+        if (done) return;
+        done = true;
+        body.classList.remove("is-screen-booting");
+    }
+    function afterCanvas() {
+        var frame = window.requestAnimationFrame || function (fn) { return window.setTimeout(fn, 16); };
+        frame(function () { frame(ready); });
+    }
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", afterCanvas, {once: true});
+    } else {
+        afterCanvas();
+    }
+    window.setTimeout(ready, 4000);
+})();
+</script>
 {% if is_yandex_android and not observer_mode %}
 <div class="app-yandex-warning-banner" data-yandex-warning role="status" aria-live="polite">
     <span><strong>Это Яндекс Браузер.</strong> Приложение может установиться неправильно — со своей строкой снизу. Нажмите «Скопировать ссылку», откройте Google Chrome и вставьте её в адресную строку.</span>
@@ -1621,7 +1731,7 @@
     <button type="button" class="app-inactive-role-reclaim" data-inactive-role-reclaim>Продолжить здесь</button>
 </div>
 {% endif %}
-{% if role_session_authenticated and not observer_mode and role_app %}{% include "includes/push_setup.html" %}{% endif %}
+{% if role_session_authenticated and not observer_mode and role_app and not request.mining_master_tablet_control and not request.mining_master_tablet_auth %}{% include "includes/push_setup.html" %}{% endif %}
 {% block body %}{% endblock %}
 
 <div class="app-sync-overlay" data-app-sync-overlay hidden aria-live="polite" aria-busy="true">
@@ -1638,13 +1748,13 @@
    запасной путь: realtime-client прячет её, если на экране есть индикатор
    связи, а индикатор ниже стоит на всех экранах. -->
 <div class="app-realtime-status" data-app-realtime-status hidden role="status" aria-live="polite">
-    Связь с сервером потеряна. Экран может отставать.
+    Проверяем связь…
 </div>
 
 <!-- Один индикатор на все приложения: зелёный — связь есть, жёлтый — связь
    пропадает, красный — потеряна. У водителя и горного мастера индикатор свой,
    встроенный в шапку, поэтому там этот скрыт. -->
-<span class="app-connection-dot" data-connection-indicator role="status" aria-live="polite" title="Связь с сервером" data-state-label="связь есть">
+<span class="app-connection-dot" data-connection-indicator role="status" aria-live="polite" title="Проверяем связь…" data-state-label="Проверяем связь…">
     <i aria-hidden="true"></i>
 </span>
 
@@ -2399,12 +2509,27 @@ window.AppOperationalFragment = (function () {
 
     function request(screen, version, options) {
         options = options || {};
-        var url = new URL(window.location.href);
+        var snapshotMode = options.snapshot === true || !!options.snapshotUrl;
+        var url;
+        try {
+            url = new URL(options.snapshotUrl || window.location.href, window.location.origin);
+        } catch (error) {
+            url = new URL(window.location.href);
+        }
+        /* snapshot_url comes from the authenticated SSE endpoint, but keep the
+           fragment helper same-origin even if a malformed payload reaches it. */
+        if (url.origin !== window.location.origin) {
+            url = new URL(window.location.href);
+        }
         ["_driver_refresh", "_eo_refresh", "_mm_refresh"].forEach(function (name) {
             url.searchParams.delete(name);
         });
+        url.searchParams.delete("_operational_snapshot");
         url.searchParams.set("_operational_fragment", String(screen || ""));
         url.searchParams.set("_operational_version", String(Number(version || 0)));
+        if (snapshotMode) {
+            url.searchParams.set("_operational_snapshot", "1");
+        }
         var controller = window.AbortController ? new window.AbortController() : null;
         var timeoutMs = Number(options.timeoutMs) > 0
             ? Number(options.timeoutMs)
@@ -2442,6 +2567,12 @@ window.AppOperationalFragment = (function () {
                 error.status = response.status;
                 throw error;
             }
+            var contentType = response.headers && response.headers.get("Content-Type");
+            if (response.redirected || !/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(contentType || "")) {
+                var responseError = new Error("operational fragment unexpected response");
+                responseError.code = "OPERATIONAL_FRAGMENT_INVALID_RESPONSE";
+                throw responseError;
+            }
             return response.json();
         }).then(function (payload) {
             if (
@@ -2449,10 +2580,16 @@ window.AppOperationalFragment = (function () {
                 payload.contract !== contract ||
                 payload.screen !== screen ||
                 typeof payload.html !== "string" ||
+                typeof payload.version !== "number" ||
+                !Number.isSafeInteger(payload.version) ||
+                payload.version < 0 ||
                 Number(payload.version || 0) < Number(version || 0)
             ) {
-                throw new Error("operational fragment contract mismatch");
+                var contractError = new Error("operational fragment contract mismatch");
+                contractError.code = "OPERATIONAL_FRAGMENT_INVALID_PAYLOAD";
+                throw contractError;
             }
+            if (snapshotMode) payload.snapshot_version = Number(payload.version || 0);
             return payload;
         });
         return Promise.race([requestPromise, timeoutPromise]).catch(function (error) {
@@ -2476,16 +2613,57 @@ window.AppOperationalFragment = (function () {
         return roots.length === 1 ? roots[0] : null;
     }
 
+    function captureView(root, panelSelector, keyAttribute) {
+        var snapshot = {
+            rootTop: root ? Number(root.scrollTop || 0) : 0,
+            rootLeft: root ? Number(root.scrollLeft || 0) : 0,
+            windowX: Number(window.scrollX || 0),
+            windowY: Number(window.scrollY || 0),
+            panelSelector: panelSelector,
+            keyAttribute: keyAttribute,
+            panels: []
+        };
+        if (root && panelSelector && root.querySelectorAll) {
+            Array.prototype.forEach.call(root.querySelectorAll(panelSelector), function (panel) {
+                var key = panel.getAttribute(keyAttribute);
+                if (key !== null) snapshot.panels.push({key: key, top: Number(panel.scrollTop || 0), left: Number(panel.scrollLeft || 0)});
+            });
+        }
+        return snapshot;
+    }
+
+    function restoreView(root, snapshot) {
+        if (!root || !snapshot) return;
+        root.scrollTop = snapshot.rootTop;
+        root.scrollLeft = snapshot.rootLeft;
+        if (snapshot.panelSelector && root.querySelectorAll) {
+            Array.prototype.forEach.call(root.querySelectorAll(snapshot.panelSelector), function (panel) {
+                var key = panel.getAttribute(snapshot.keyAttribute);
+                var saved = snapshot.panels.find(function (item) { return item.key === key; });
+                if (saved) { panel.scrollTop = saved.top; panel.scrollLeft = saved.left; }
+            });
+        }
+        if (typeof window.scrollTo === "function") window.scrollTo(snapshot.windowX, snapshot.windowY);
+    }
+
     return {
         contract: contract,
         request: request,
-        parseRoot: parseRoot
+        parseRoot: parseRoot,
+        captureView: captureView,
+        restoreView: restoreView
     };
 })();
 /* OPERATIONAL_FRAGMENT_CLIENT_END */
 
 window.AppRealtimeConfig = {
-    stateUrl: "{% url 'operational_state_version' %}",
+    stateUrl: "{% if deputy_dispatcher_viewer %}{% url 'deputy_dispatcher_state' %}{% else %}{% url 'operational_state_version' %}{% endif %}",
+    sseUrl: "/realtime/stream/",
+    sseEnabled: document.body.dataset.ssePilotEnabled === "true",
+    sseHeartbeatTimeoutMs: 30000,
+    sseReconnectMaxMs: 30000,
+    sseTruthRefreshIntervalMs: 60000,
+    loginUrl: {% if deputy_dispatcher_viewer %}"{{ deputy_dispatcher_login_url|escapejs }}"{% else %}window.location.pathname.indexOf('/mining-master/tablet/') === 0 ? '/mining-master/tablet/login/' : '/'{% endif %},
     initialVersion: Number(document.body.dataset.operationalStateVersion || 0),
     workPollIntervalMs: 5000,
     observerPollIntervalMs: 15000,
@@ -2494,26 +2672,299 @@ window.AppRealtimeConfig = {
     maxSilentMs: 7000,
     mobileQueueKey: "mining-master-mobile-sync-queue-v1",
     screens: [
+        {name: "mining-master-tablet", role: "mining_master", mode: "custom", path: "^/mining-master/tablet/?$", customRefresh: true},
+        {name: "mining-master-tablet-shift-report", role: "mining_master", mode: "custom", path: "^/mining-master/tablet/dispatcher/shift-reports/(?:trucks|excavation|hourly-grid|hourly)/?$", customRefresh: true},
+        {name: "mining-master-tablet-reports", role: "mining_master", mode: "manual", path: "^/mining-master/tablet/(?:dispatcher|reports)/"},
+        {name: "deputy-dispatcher-control", role: "deputy_mining_manager", mode: "custom", path: "^/deputy-mining-manager/dispatcher/?$", customRefresh: true},
         {name: "dispatcher-control", role: "dispatcher", mode: "custom", path: "^/dispatcher/control/?$", customRefresh: true},
-        {name: "dispatcher-shift-report", role: "dispatcher", mode: "custom", path: "^/dispatcher/shift-reports/(?:trucks|excavation|hourly)/?$", customRefresh: true},
+        {name: "dispatcher-shift-report", role: "dispatcher", mode: "custom", path: "^/dispatcher/shift-reports/(?:trucks|excavation|hourly-grid|hourly)/?$", customRefresh: true},
         {name: "dispatcher-reports", role: "dispatcher", mode: "manual", path: "^/dispatcher/"},
-        {name: "mining-master", role: "mining_master", mode: "custom", path: "^/mining-master/", customRefresh: true},
+        {name: "mining-master", role: "mining_master", mode: "custom", path: "^/mining-master/(?!tablet/)", customRefresh: true},
         {name: "excavator", role: "excavator_operator", mode: "custom", path: "^/excavator/work/?$", customRefresh: true, foregroundReconcile: true, pollIntervalMs: 2000},
         {name: "driver", role: "driver", mode: "custom", path: "^/driver/(?:shift(?:/close)?/?)?$", customRefresh: true, foregroundReconcile: true, pollIntervalMs: 2000},
-        {name: "system-admin", role: "system_admin", mode: "observer", path: "^/system-admin/"},
+        // Admin pages reload with fresh HTML and do not expose a journal cursor for that HTML.
+        {name: "system-admin", role: "system_admin", mode: "observer", path: "^/system-admin/", persistDeliveryCursor: false},
         {name: "management-shift-analytics", role: "management", mode: "custom", path: "^/reports/shift-analytics/?$", customRefresh: true},
         {name: "management-dynamics", role: "management", mode: "custom", path: "^/reports/management/dynamics/?$", customRefresh: true},
         {name: "management-reports", role: "management", mode: "manual", path: "^/reports/"}
     ],
     customRefreshPaths: [
-        "^/mining-master/",
+        "^/mining-master/(?!tablet/)",
+        "^/mining-master/tablet/?$",
+        "^/mining-master/tablet/dispatcher/shift-reports/(?:trucks|excavation|hourly-grid|hourly)/?$",
         "^/excavator/work/?$",
         "^/driver/(?:shift(?:/close)?/?)?$",
         "^/reports/shift-analytics/?$",
         "^/reports/management/dynamics/?$"
     ]
 };
+var managementHeader = document.querySelector("[data-management-workplace-header]");
+if (managementHeader) {
+    var managementLiveScreen = document.querySelector(
+        "[data-management-overview-live], [data-shift-analytics-refresh-root], [data-management-dynamics-refresh-root]"
+    );
+    window.AppRealtimeConfig.screens.unshift({
+        name: managementLiveScreen && managementLiveScreen.hasAttribute("data-management-overview-live")
+            ? "management-overview" : "management-workplace",
+        role: "management",
+        roleAppCode: managementHeader.dataset.managementRole,
+        mode: managementLiveScreen ? "custom" : "connection",
+        path: "^/",
+        customRefresh: Boolean(managementLiveScreen),
+        persistDeliveryCursor: false,
+        transportIndicator: true
+    });
+}
 </script>
-<script src="{% static 'js/realtime-client.js' %}?v={{ static_asset_release }}"></script>
+<script src="{% static 'js/realtime-client.js' %}?v={{ static_asset_release }}{% if access.role.code == 'manager' or access.role.code == 'site_manager' or access.role.code == 'admin' %}-management-connection-v1{% elif app_role_code == 'admin' %}-admin-realtime-v2{% endif %}"></script>
+<script>
+(function dispatcherBoardSelfHeal() {
+    /* Самовосстановление настольного пульта.
+
+       Наблюдение с боевого (Chrome и Яндекс одинаково): после нескольких минут
+       простоя пульт внешне цел, но карточка техники отвечает «Данные
+       изменились — закройте карточку и откройте её снова», а действия
+       молчат. Причина — доска на экране отстала от версии сервера: пульт
+       обновляет доску только когда это «безопасно» (нет фокуса в поле ввода,
+       открытого окна, перетаскивания, неотправленных действий), и если
+       что-то из этого залипло, обновление откладывается бесконечно. Карточка
+       же сверяет версию доски с версией сервера и при расхождении отказывает.
+
+       Три лекарства, от мягкого к жёсткому:
+       1) доска отстала дольше двух минут — принудительно перечитать её с
+          сервера (сняв залипший фокус с поля ввода, если дело в нём);
+       2) карточка отказана как устаревшая — закрыть её, догнать доску и
+          открыть карточку заново без участия человека;
+       3) скрипты были приостановлены, сервер не отвечает после возвращения
+          в окно или доска не догоняется — безопасная перезагрузка страницы,
+          не чаще раза в три минуты.
+       На здоровом пульте условия не наступают, код молчит. */
+    var TICK_MS = 5000;
+    var FREEZE_GAP_MS = 90000;
+    var RESUME_WAIT_MS = 10000;
+    var STALE_SUCCESS_MS = 90000;
+    var DRIFT_REFRESH_MS = 120000;
+    var DRIFT_RELOAD_MS = 240000;
+    var MIN_RELOAD_INTERVAL_MS = 180000;
+    var CARD_RETRY_MIN_INTERVAL_MS = 15000;
+    var STALE_CARD_TEXT = "Данные изменились";
+    var STORAGE_KEY = "dispatcher-self-heal-reload-at";
+
+    function isDesktopBoard() {
+        return !!document.querySelector(".dispatcher-board")
+            && !document.body.classList.contains("mining-master-mobile-screen")
+            && document.body.dataset.nativeApp !== "true";
+    }
+    if (!document.body || !isDesktopBoard()) return;
+
+    var lastTick = Date.now();
+    var freezeDetectedAt = 0;
+    var driftSince = 0;
+    var driftRefreshRequestedAt = 0;
+    var checkTimer = null;
+    var lastCardRetryAt = 0;
+    var cardRecoveryBusy = false;
+    var log = [];
+
+    function note(event, extra) {
+        log.push({at: new Date().toISOString(), event: event, extra: extra === undefined ? null : extra});
+        if (log.length > 40) log.shift();
+    }
+    function realtimeState() {
+        var client = window.AppRealtime;
+        return client && typeof client.getDebugState === "function" ? client.getDebugState() : null;
+    }
+    function boardVersion() {
+        var board = document.querySelector(".dispatcher-board");
+        var parsed = Number(board && board.dataset ? board.dataset.operationalStateVersion : 0);
+        return Number.isFinite(parsed) ? parsed : 0;
+    }
+    function serverVersion(state) {
+        if (!state) return 0;
+        return Math.max(
+            Number(state.observedVersion || 0),
+            Number(state.currentVersion || 0),
+            Number(state.pendingReconcileVersion || 0)
+        );
+    }
+    function detailLayer() {
+        return document.querySelector("[data-gd-equipment-detail]");
+    }
+    function cardOpen() {
+        var layer = detailLayer();
+        return !!layer && !layer.hidden;
+    }
+    function unsafeNow() {
+        var guard = window.AppPwaContractGuard;
+        if (guard && typeof guard.hasUnsafeWorkInProgress === "function" && guard.hasUnsafeWorkInProgress()) return true;
+        return !!document.querySelector('.is-dragging, .dispatcher-dragging, [data-dispatcher-action-pending="true"], .app-confirm-modal:not([hidden])');
+    }
+    function recentlyReloaded() {
+        try {
+            var at = Number(window.sessionStorage.getItem(STORAGE_KEY) || 0);
+            return at && Date.now() - at < MIN_RELOAD_INTERVAL_MS;
+        } catch (error) { return false; }
+    }
+    function reloadBoard(reason) {
+        if (recentlyReloaded() || document.hidden === true) return;
+        if (unsafeNow() || cardOpen()) { scheduleCheck(reason); return; }
+        try { window.sessionStorage.setItem(STORAGE_KEY, String(Date.now())); } catch (error) {}
+        note("reload", reason);
+        if (typeof window.showAppSyncOverlay === "function") {
+            window.showAppSyncOverlay({
+                title: "Возобновляем пульт",
+                text: "Загружаем свежую расстановку с сервера."
+            });
+        }
+        window.setTimeout(function () { window.location.reload(); }, 120);
+    }
+    function releaseStuckFocus() {
+        var active = document.activeElement;
+        var tag = active && active.tagName ? active.tagName.toLowerCase() : "";
+        if (active && (tag === "input" || tag === "textarea" || tag === "select") && typeof active.blur === "function") {
+            active.blur();
+            note("blur-stuck-input", tag);
+            return true;
+        }
+        return false;
+    }
+    function forceBoardRefresh(reason, version) {
+        if (typeof window.applyOperationalStateRefresh !== "function") return Promise.resolve(null);
+        note("force-refresh", reason + ":" + version);
+        if (window.AppRealtime && typeof window.AppRealtime.wake === "function") {
+            try { window.AppRealtime.wake("self_heal_" + reason, {explicit: true, reconcile: true}); } catch (error) {}
+        }
+        return Promise.resolve().then(function () {
+            /* Версию просим «текущую» (0): сервер отдаёт свежую доску вместе с
+               её номером. Запрос номера новее серверного отвергается как
+               несовпадение контракта, а реальный номер здесь знать не обязательно. */
+            return window.applyOperationalStateRefresh({
+                version: 0,
+                previousVersion: boardVersion(),
+                events: [],
+                eventsTruncated: true,
+                screen: "dispatcher-control",
+                mode: "custom",
+                role: "dispatcher"
+            });
+        }).then(function (result) {
+            note("force-refresh-result", result ? (result.applied ? "applied" : (result.reason || "deferred")) : "empty");
+            return result;
+        }, function (error) {
+            note("force-refresh-error", String(error && error.message || error));
+            return null;
+        });
+    }
+    function scheduleCheck(reason) {
+        if (checkTimer !== null) return;
+        var armedAt = Date.now();
+        checkTimer = window.setTimeout(function () {
+            checkTimer = null;
+            if (document.hidden === true) return;
+            var state = realtimeState();
+            var lastSuccess = state ? Number(state.lastSuccessAt || 0) : 0;
+            if (lastSuccess >= armedAt) { freezeDetectedAt = 0; return; }
+            reloadBoard(reason);
+        }, RESUME_WAIT_MS);
+    }
+    function onResume(reason) {
+        if (document.hidden === true) return;
+        var state = realtimeState();
+        var lastSuccess = state ? Number(state.lastSuccessAt || 0) : 0;
+        var stale = !lastSuccess || Date.now() - lastSuccess > STALE_SUCCESS_MS;
+        if (freezeDetectedAt || stale) scheduleCheck(reason);
+    }
+    function inspectDrift() {
+        if (document.hidden === true || cardOpen() || unsafeNow()) { driftSince = 0; return; }
+        var state = realtimeState();
+        var server = serverVersion(state);
+        var board = boardVersion();
+        if (!server || !board || server <= board) { driftSince = 0; driftRefreshRequestedAt = 0; return; }
+        var now = Date.now();
+        if (!driftSince) { driftSince = now; return; }
+        var age = now - driftSince;
+        if (age >= DRIFT_RELOAD_MS) { reloadBoard("board-drift"); return; }
+        if (age >= DRIFT_REFRESH_MS && now - driftRefreshRequestedAt > 30000) {
+            driftRefreshRequestedAt = now;
+            releaseStuckFocus();
+            forceBoardRefresh("drift", server);
+        }
+    }
+    function recoverStaleCard() {
+        var layer = detailLayer();
+        var message = document.querySelector("[data-gd-detail-load-message]");
+        if (!layer || layer.hidden || !message) return;
+        if (String(message.textContent || "").indexOf(STALE_CARD_TEXT) < 0) return;
+        var now = Date.now();
+        if (cardRecoveryBusy || now - lastCardRetryAt < CARD_RETRY_MIN_INTERVAL_MS) return;
+        var cardId = String(layer.dataset.gdActiveCardId || "");
+        if (!cardId) return;
+        cardRecoveryBusy = true;
+        lastCardRetryAt = now;
+        note("stale-card", cardId);
+        var closeButton = layer.querySelector("button[data-gd-detail-close]");
+        if (closeButton) closeButton.click();
+        /* Закрытие карточки будит опрос и сброс очереди — пару мгновений пульт
+           считает себя занятым. Даём ему успокоиться, при «занят» повторяем раз. */
+        var attempt = function (retriesLeft) {
+            return forceBoardRefresh("stale-card", serverVersion(realtimeState())).then(function (result) {
+                var busy = result && result.deferred && /busy/.test(String(result.reason || ""));
+                if (busy && retriesLeft > 0) {
+                    return new Promise(function (resolve) { window.setTimeout(resolve, 1500); }).then(function () {
+                        return attempt(retriesLeft - 1);
+                    });
+                }
+                return result;
+            });
+        };
+        window.setTimeout(function () {
+            attempt(2).then(function (result) {
+                cardRecoveryBusy = false;
+                if (!result || result.applied !== true) { note("reopen-skipped", result ? result.reason : "no-result"); return; }
+                var tile = document.querySelector('[data-equipment-card-id="' + cardId + '"]');
+                if (tile) { note("reopen-card", cardId); tile.click(); }
+            });
+        }, 350);
+    }
+    var messageNode = document.querySelector("[data-gd-detail-load-message]");
+    if (messageNode && typeof MutationObserver === "function") {
+        new MutationObserver(function () { recoverStaleCard(); })
+            .observe(messageNode, {childList: true, characterData: true, subtree: true});
+    }
+
+    window.setInterval(function () {
+        var now = Date.now();
+        if (now - lastTick > FREEZE_GAP_MS) {
+            freezeDetectedAt = now;
+            note("freeze-gap", now - lastTick);
+            onResume("timer-gap");
+        }
+        lastTick = now;
+        inspectDrift();
+    }, TICK_MS);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) onResume("visible"); });
+    window.addEventListener("focus", function () { onResume("focus"); });
+    window.addEventListener("pageshow", function () { onResume("pageshow"); });
+    document.addEventListener("resume", function () { onResume("resume"); });
+    document.addEventListener("pointerdown", function () { onResume("pointer"); }, {passive: true, capture: true});
+
+    window.DispatcherSelfHeal = {
+        version: 2,
+        log: log,
+        state: function () {
+            return {
+                boardVersion: boardVersion(),
+                serverVersion: serverVersion(realtimeState()),
+                driftSince: driftSince,
+                freezeDetectedAt: freezeDetectedAt
+            };
+        },
+        inspectDrift: inspectDrift,
+        recoverStaleCard: recoverStaleCard,
+        forceBoardRefresh: forceBoardRefresh
+    };
+})();
+</script>
+
 </body>
 </html>

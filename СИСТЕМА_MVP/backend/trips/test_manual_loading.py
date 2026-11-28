@@ -7,6 +7,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from . import manual_loading as manual_loading_module
 from . import tests as fixtures
 from .manual_loading import truck_driver_participation
 from .models import OPEN_TRIP_STATUSES, Trip, TripStatus
@@ -64,6 +65,9 @@ class ManualLoadingTests(TestCase):
         self.assertIsNone(trip.actual_dump_point_id)
         self.assertIsNone(trip.completed_at)
         self.assertEqual(calculate_open_shift_progress(self.shift)['trip_count'], 1)
+        self.assertFalse(DowntimeEvent.objects.filter(
+            equipment=self.excavator, reason__name='Ожидание самосвалов', ended_at__isnull=True,
+        ).exists())
 
     def test_passive_requires_deliberate_manual_action(self):
         self.assertEqual(self.send(manual=False).status_code, 409)
@@ -176,10 +180,14 @@ class ManualLoadingTests(TestCase):
         self.assertEqual(self.send().status_code, 409)
 
     @override_settings(EXCAVATOR_MANUAL_LOADING_ENABLED=False)
-    def test_feature_can_be_disabled(self):
+    def test_disabled_manual_mode_records_load_but_does_not_allow_replacement(self):
         self.truck_shift.closed_at = timezone.now()
         self.truck_shift.save()
-        self.assertEqual(self.send().status_code, 409)
+        first = self.send()
+        self.assertEqual(first.status_code, 200)
+        trip = Trip.objects.get(pk=first.json()['trip_id'])
+        self.assertIsNone(trip.driver_control_shift_id)
+        self.assertEqual(self.send(previous=trip).status_code, 409)
 
     def test_screen_exposes_manual_permission_and_presence(self):
         response = self.client.get(reverse('excavator_work'))
@@ -216,7 +224,7 @@ class ManualLoadingTests(TestCase):
         self.assertIsNone(trip.driver_control_shift_id)
         self.assertEqual(trip.excavator_id, self.excavator.id)
 
-    def test_manual_dump_badge_expires_from_persisted_trip_without_changing_trip(self):
+    def test_manual_dump_badge_expiry_reconciles_passive_trip(self):
         response = self.send(action='manual-preview-expiry')
         self.assertEqual(response.status_code, 200, response.content)
         trip = Trip.objects.get(pk=response.json()['trip_id'])
@@ -228,18 +236,23 @@ class ManualLoadingTests(TestCase):
         self.assertEqual([row['trip_id'] for row in dump_card['pending_trucks']], [trip.id])
         self.assertEqual(dump_card['pending_trucks'][0]['auto_hide_at'], expected_deadline)
 
-        Trip.objects.filter(pk=trip.pk).update(created_at=timezone.now() - timedelta(minutes=5, seconds=1))
+        expired_created_at = timezone.now() - timedelta(minutes=5, seconds=1)
+        Trip.objects.filter(pk=trip.pk).update(created_at=expired_created_at)
         expired = self.client.get(reverse('excavator_work'))
         dump_card = next(card for card in expired.context['dump_cards'] if card['point'].id == self.dump_point.id)
         self.assertEqual(dump_card['pending_trucks'], [])
-        self.assertEqual(expired.context['active_trips_count'], 1)
+        self.assertEqual(expired.context['active_trips_count'], 0)
         truck_card = next(
             card for card in expired.context['truck_cards']
             if card['assignment'].truck_id == self.truck.id
         )
-        self.assertEqual(truck_card['open_trip_id'], trip.id)
+        self.assertEqual(truck_card['open_trip_id'], '')
         trip.refresh_from_db()
-        self.assertEqual(trip.status, TripStatus.LOADED_WAITING_UNLOAD)
+        self.assertEqual(trip.status, TripStatus.UNCONTROLLED)
+        self.assertEqual(
+            trip.operationally_closed_at,
+            expired_created_at + timedelta(minutes=5),
+        )
         self.assertIsNone(trip.completed_at)
         self.assertIsNone(trip.unload_received_at)
 
@@ -357,3 +370,120 @@ class ManualLoadingTests(TestCase):
         self.assertFalse(event_is_relevant(event(None), self.driver_access))
         self.assertFalse(event_is_relevant(event(self.shift.pk), self.driver_access))
         self.assertTrue(event_is_relevant(event(self.truck_shift.pk), self.driver_access))
+
+
+@override_settings(EXCAVATOR_MANUAL_LOADING_ENABLED=True)
+class ManualTripAutoReconcileTests(TestCase):
+    """Боевой случай 20.09.2026: пульт диспетчера показывал самосвал «на
+    разгрузку», а экран водителя — «на загрузку»; и пульт, и экскаваторщик
+    держали устаревшую картинку сколько угодно долго, пока кто-то вручную не
+    перезагружал страницу целиком. Обычный фоновый опрос (тот же запрос,
+    который телефон и браузер каждой роли шлют каждые несколько секунд) её не
+    гасил — reconcile_expired_manual_trips() вызывался только из полной
+    перезагрузки dispatcher_control_view / excavator_work_view."""
+
+    create_registered_driver_shift = fixtures.ExcavatorWorkServerIntegrationTests.create_registered_driver_shift
+    send = ManualLoadingTests.send
+    presence = ManualLoadingTests.presence
+
+    def setUp(self):
+        fixtures.ExcavatorWorkServerIntegrationTests.setUp(self)
+        self.shift = EmployeeShift.objects.get(employee=self.operator, closed_at__isnull=True)
+        manual_loading_module._manual_trip_reconcile_next_check = 0.0
+        manual_loading_module._manual_trip_reconcile_running = False
+        try:
+            manual_loading_module._MANUAL_TRIP_RECONCILE_LOCK_PATH.unlink()
+        except FileNotFoundError:
+            pass
+
+    def make_expired_passive_trip(self, **send_kwargs):
+        self.truck_shift.closed_at = timezone.now()
+        self.truck_shift.save(update_fields=['closed_at'])
+        response = self.send(**send_kwargs)
+        self.assertEqual(response.status_code, 200, response.content)
+        trip = Trip.objects.get(pk=response.json()['trip_id'])
+        self.assertIsNone(trip.driver_control_shift_id)
+        self.assertEqual(trip.status, TripStatus.LOADED_WAITING_UNLOAD)
+        stale = timezone.now() - timedelta(seconds=400)
+        Trip.objects.filter(pk=trip.pk).update(created_at=stale, loaded_at=stale)
+        # Смена должна снова быть открытой, чтобы следующая погрузка на этот
+        # самосвал не упала на «нет смены на технике» в других тестах ниже.
+        self.truck_shift.closed_at = None
+        self.truck_shift.save(update_fields=['closed_at'])
+        return trip
+
+    def test_ordinary_poll_expires_a_stale_passive_trip_for_every_role(self):
+        trip = self.make_expired_passive_trip()
+
+        # Не полная перезагрузка страницы — тот самый realtime-опрос,
+        # который каждая роль шлёт каждые несколько секунд.
+        response = self.client.get(
+            reverse('operational_state_version'), {'include_events': '0'},
+        )
+        self.assertEqual(response.status_code, 200)
+
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.UNCONTROLLED)
+
+    def test_reconcile_is_throttled_across_consecutive_polls(self):
+        first = self.make_expired_passive_trip(action='throttle-first')
+        self.assertEqual(
+            manual_loading_module.reconcile_expired_manual_trips_throttled(),
+            [first.pk],
+        )
+
+        second = self.make_expired_passive_trip(action='throttle-second')
+        # В пределах окна троттлинга второй вызов подряд ничего не делает —
+        # иначе каждый опрос долбил бы базу проверкой раз в несколько секунд.
+        self.assertEqual(
+            manual_loading_module.reconcile_expired_manual_trips_throttled(),
+            [],
+        )
+        second.refresh_from_db()
+        self.assertEqual(second.status, TripStatus.LOADED_WAITING_UNLOAD)
+
+    @override_settings(EXCAVATOR_MANUAL_LOADING_ENABLED=False)
+    def test_throttled_reconcile_is_a_noop_when_manual_loading_is_disabled(self):
+        self.assertEqual(
+            manual_loading_module.reconcile_expired_manual_trips_throttled(),
+            [],
+        )
+
+    def test_shift_closed_after_loading_also_expires(self):
+        """Боевой случай 20.09.2026, рейс id 1816 на бою: driver_control_shift
+        был установлен ПРАВИЛЬНО в момент погрузки, но та смена закрылась через
+        минуту, и рейс провисел «на разгрузку» больше четырёх часов — старая
+        проверка смотрела только на пустой control_shift, а этот не пуст,
+        просто указывает на мёртвую смену."""
+        self.presence('online')
+        response = self.send(action='closed-shift-orphan')
+        self.assertEqual(response.status_code, 200, response.content)
+        trip = Trip.objects.get(pk=response.json()['trip_id'])
+        self.assertEqual(trip.driver_control_shift_id, self.truck_shift.pk)
+        self.assertEqual(trip.status, TripStatus.LOADED_WAITING_UNLOAD)
+
+        stale = timezone.now() - timedelta(seconds=400)
+        self.truck_shift.closed_at = stale
+        self.truck_shift.save(update_fields=['closed_at'])
+
+        cleared = manual_loading_module.reconcile_expired_manual_trips_throttled()
+        self.assertEqual(cleared, [trip.pk])
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.UNCONTROLLED)
+
+    def test_recently_closed_shift_is_not_expired_yet(self):
+        """Смена, закрытая только что, не должна мгновенно гасить рейс — иначе
+        водитель, честно закрывший смену сразу после погрузки, терял бы
+        видимость своего же рейса раньше, чем успевает его выгрузить."""
+        self.presence('online')
+        response = self.send(action='fresh-closed-shift')
+        self.assertEqual(response.status_code, 200, response.content)
+        trip = Trip.objects.get(pk=response.json()['trip_id'])
+        self.assertEqual(trip.driver_control_shift_id, self.truck_shift.pk)
+
+        self.truck_shift.closed_at = timezone.now()
+        self.truck_shift.save(update_fields=['closed_at'])
+
+        self.assertEqual(manual_loading_module.reconcile_expired_manual_trips_throttled(), [])
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.LOADED_WAITING_UNLOAD)

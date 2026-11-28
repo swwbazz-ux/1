@@ -1,0 +1,2 @@
+СИСТЕМА_MVP/backend/core/offline_sync.py
+СИСТЕМА_MVP/backend/trips/excavator_hourly_report.py

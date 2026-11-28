@@ -556,6 +556,56 @@ class DriverShiftLifecycleTests(TestCase):
                 client_action_id='same-close',
             )
 
+    def test_driver_close_future_device_clock_uses_server_time_and_stays_idempotent(self):
+        shift = self.open_shift()
+        device_occurred_at = timezone.now() + timedelta(hours=10)
+
+        closed, created = close_driver_shift(
+            shift=shift,
+            employee=self.driver,
+            readings=self.close_readings(),
+            client_action_id='future-clock-close',
+            occurred_at=device_occurred_at,
+        )
+        repeated, created_again = close_driver_shift(
+            shift=shift,
+            employee=self.driver,
+            readings=self.close_readings(),
+            client_action_id='future-clock-close',
+            occurred_at=device_occurred_at,
+        )
+
+        action = ShiftClientAction.objects.get(client_action_id='future-clock-close')
+        self.assertTrue(created)
+        self.assertFalse(created_again)
+        self.assertEqual(repeated.pk, closed.pk)
+        self.assertTrue(action.response_payload['device_clock_adjusted'])
+        self.assertEqual(action.response_payload['device_occurred_at'], device_occurred_at.isoformat())
+        self.assertEqual(action.response_payload['effective_occurred_at'], closed.closed_at.isoformat())
+        self.assertEqual(action.response_payload['time_source'], 'server_receipt')
+        self.assertLess(closed.closed_at, device_occurred_at)
+
+    def test_driver_close_one_minute_behind_opening_uses_server_time(self):
+        shift = self.open_shift()
+        shift.opened_at = timezone.now() - timedelta(seconds=10)
+        shift.save(update_fields=['opened_at'])
+        device_occurred_at = timezone.now() - timedelta(minutes=1)
+
+        closed, created = close_driver_shift(
+            shift=shift,
+            employee=self.driver,
+            readings=self.close_readings(),
+            client_action_id='behind-clock-close',
+            occurred_at=device_occurred_at,
+        )
+
+        action = ShiftClientAction.objects.get(client_action_id='behind-clock-close')
+        self.assertTrue(created)
+        self.assertGreaterEqual(closed.closed_at, shift.opened_at)
+        self.assertTrue(action.response_payload['device_clock_adjusted'])
+        self.assertEqual(action.response_payload['device_occurred_at'], device_occurred_at.isoformat())
+        self.assertEqual(action.response_payload['time_source'], 'server_receipt')
+
     def test_open_and_close_emit_realtime_events(self):
         shift = self.open_shift()
         close_driver_shift(
@@ -847,6 +897,59 @@ class ShiftPlanServiceTests(TestCase):
         progress = calculate_open_shift_progress(shift)
 
         self.assertEqual(progress['date'], timezone.datetime(2026, 7, 23).date())
+
+    def test_open_shift_progress_counts_trips_at_assigned_shift_boundary(self):
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        truck_type = EquipmentType.objects.create(name='Самосвал')
+        rock = RockType.objects.create(name='Скальная порода')
+        dump_point = DumpPoint.objects.create(name='BOUNDARY-DUMP')
+        cases = (
+            ('day', timezone.datetime(2026, 9, 22, 0, 35), timezone.datetime(2026, 9, 22).date()),
+            ('night', timezone.datetime(2026, 9, 23, 10, 0), timezone.datetime(2026, 9, 22).date()),
+        )
+
+        for index, (shift_type, naive_opened_at, expected_date) in enumerate(cases, start=1):
+            with self.subTest(shift_type=shift_type):
+                opened_at = timezone.make_aware(
+                    naive_opened_at,
+                    ZoneInfo('Asia/Vladivostok'),
+                )
+                excavator = Equipment.objects.create(
+                    equipment_type=excavator_type,
+                    garage_number=f'BOUNDARY-EXC-{index}',
+                )
+                truck = Equipment.objects.create(
+                    equipment_type=truck_type,
+                    garage_number=f'BOUNDARY-TRUCK-{index}',
+                )
+                employee = Employee.objects.create(
+                    full_name=f'Машинист границы {index}',
+                )
+                shift = EmployeeShift.objects.create(
+                    employee=employee,
+                    shift_type=shift_type,
+                    equipment=excavator,
+                    opened_at=opened_at,
+                    plan_status='',
+                )
+                Trip.objects.create(
+                    excavator=excavator,
+                    truck=truck,
+                    excavator_operator=employee,
+                    loading_shift=shift,
+                    rock_type=rock,
+                    dump_point=dump_point,
+                    status=TripStatus.LOADED_WAITING_UNLOAD,
+                    volume_m3='40.00',
+                    tonnage='80.00',
+                )
+
+                progress = calculate_open_shift_progress(shift)
+
+                self.assertEqual(progress['date'], expected_date)
+                self.assertEqual(progress['trip_count'], 1)
+                self.assertEqual(progress['volume_m3'], Decimal('40.00'))
+                self.assertEqual(progress['tonnage'], Decimal('80.00'))
 
     def test_truck_progress_reference_shift_fallback_uses_production_date(self):
         truck_type = EquipmentType.objects.create(name='Самосвал')

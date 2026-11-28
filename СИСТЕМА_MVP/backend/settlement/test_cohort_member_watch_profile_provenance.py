@@ -557,7 +557,7 @@ class CohortMemberWatchProfileProvenanceSchemaTests(TestCase):
         self.assertEqual(defaults['watch_profile_fingerprint'].field.default, '')
         self.assertEqual(
             MigrationLoader(None).graph.leaf_nodes('settlement'),
-            [('settlement', '0019_cohort_member_watch_profile_provenance')],
+            [('settlement', '0023_alter_settlementplacementevent_event_type')],
         )
 
 
@@ -576,7 +576,11 @@ class CohortMemberWatchProfileProvenanceMigrationTests(TransactionTestCase):
     @staticmethod
     def _migrate(target):
         executor = MigrationExecutor(connection)
-        targets = [target, ('rotations', '0008_employee_watch_profile_change')]
+        targets = [
+            target,
+            ('rotations', '0008_employee_watch_profile_change'),
+            *executor.loader.graph.leaf_nodes('users'),
+        ]
         executor.migrate(targets)
         return executor.loader.project_state(targets).apps
 

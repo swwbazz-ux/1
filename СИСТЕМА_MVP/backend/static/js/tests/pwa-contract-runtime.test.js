@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 "use strict";
 
+const {excavatorScreenSource} = require("./excavator-screen-source");
 const assert = require("node:assert/strict");
+const {driverScreenSource} = require("./driver-screen-source");
+const {dispatcherScreenSource} = require("./dispatcher-screen-source");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -10,30 +13,9 @@ const vm = require("node:vm");
 const backendRoot = path.resolve(__dirname, "../../..");
 const baseTemplatePath = path.join(backendRoot, "templates", "base.html");
 const baseTemplate = fs.readFileSync(baseTemplatePath, "utf8");
-const driverTemplatePath = path.join(
-    backendRoot,
-    "templates",
-    "users",
-    "driver_shift.html"
-);
-const excavatorTemplatePath = path.join(
-    backendRoot,
-    "templates",
-    "trips",
-    "excavator_work.html"
-);
-const miningMasterTemplatePath = path.join(
-    backendRoot,
-    "templates",
-    "trips",
-    "dispatcher_control.html"
-);
-const driverTemplate = fs.readFileSync(driverTemplatePath, "utf8");
-const excavatorTemplate = fs.readFileSync(excavatorTemplatePath, "utf8");
-const miningMasterTemplate = fs.readFileSync(
-    miningMasterTemplatePath,
-    "utf8"
-);
+const driverTemplate = driverScreenSource();
+const excavatorTemplate = excavatorScreenSource();
+const miningMasterTemplate = dispatcherScreenSource();
 const excavatorCssPath = path.join(
     backendRoot,
     "static",
@@ -3094,6 +3076,7 @@ test("all role PWA cache prefixes are unique and cleanup stays role-scoped", () 
     const explicitWorkerFiles = [
         path.join(backendRoot, "users", "views.py"),
         path.join(backendRoot, "trips", "views.py"),
+        path.join(backendRoot, "trips", "dispatcher_pwa.py"),
         path.join(backendRoot, "assignments", "views.py"),
         path.join(backendRoot, "assignments", "deputy_views.py"),
     ];

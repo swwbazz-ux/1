@@ -19,8 +19,12 @@ from django.utils.dateparse import parse_datetime
 from openpyxl import load_workbook
 from PIL import Image
 
-from assignments.models import AssignmentStatus, EquipmentAssignment, ExcavatorPlacement, HaulAssignment, WorkShiftType
-from core.models import OperationalStateEvent
+from assignments.models import AssignmentStatus, EquipmentAssignment, ExcavatorDumpPointSetting, ExcavatorPlacement, HaulAssignment, WorkShiftType
+from core.models import (
+    OperationalStateEvent,
+    OperationalStateVersion,
+    bump_operational_state,
+)
 from core.production_time import production_work_date
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import (
@@ -36,10 +40,49 @@ from references.models import (
 )
 from reports.models import PilotFeedback, ReportTemplate, ReportType
 from shifts.models import AchievementPrize, DriverShiftReadingConfirmation, EmployeeShift, EquipmentPlanGroup, EquipmentShiftPlan, PlanAssignmentStatus, PlanCalculationMode, ShiftClientAction, ShiftPlan
-from trips.models import DispatcherActionLog, DispatcherActionType, Trip, TripClientAction, TripStatus
+from trips.models import DispatcherActionLog, DispatcherActionType, FreeBucketAcceptance, FreeBucketAcceptanceStatus, Trip, TripClientAction, TripStatus
 
 from .forms import AdminEmployeeEditForm
-from .models import AdminActionLog, AdminConflict, DriverPrimaryRegistration, Employee, EmployeeAccess, Role
+from .models import (
+    AdminActionLog,
+    AdminConflict,
+    ContractorOrganization,
+    DriverPrimaryRegistration,
+    Employee,
+    EmployeeAccess,
+    Role,
+)
+
+
+
+def driver_stylesheet():
+    """Стили экрана водителя вынесены из шаблона в отдельный файл, поэтому
+    проверки вёрстки читают его, а не HTML-ответ."""
+    return Path(finders.find('css/driver-shift-v1.css')).read_text(encoding='utf-8')
+
+
+DRIVER_SCREEN_SCRIPTS = (
+    'js/excavator-dashboard-drag-v1.js',
+    'js/excavator-dump-return-swipe-v1.js',
+    'js/driver-manual-excavator-workspace-v1.js',
+    'js/driver-haptics-v1.js',
+    'js/driver-native-push-v1.js',
+    'js/driver-shift-fragment-v1.js',
+    'js/driver-shift-gestures-v1.js',
+    'js/driver-shift-voice-v1.js',
+    'js/driver-shift-refresh-v1.js',
+    'js/driver-shift-close-v1.js',
+    'js/driver-shift-v1.js',
+)
+
+
+def driver_script():
+    """Код экрана водителя вынесен из шаблона в static/js и разложен по темам,
+    поэтому проверки поведения читают эти файлы, а не HTML-ответ."""
+    return '\n'.join(
+        Path(finders.find(name)).read_text(encoding='utf-8')
+        for name in DRIVER_SCREEN_SCRIPTS
+    )
 
 
 class AccessLoginTests(TestCase):
@@ -149,6 +192,193 @@ class AccessLoginTests(TestCase):
             status=status,
         )
 
+    def test_driver_free_bucket_catalog_is_complete_and_contains_all_dump_points(self):
+        from .views import driver_free_bucket_payload
+
+        truck = self.create_registered_driver_shift()
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        primary = Equipment.objects.create(equipment_type=excavator_type, garage_number='FB-1')
+        alternate = Equipment.objects.create(equipment_type=excavator_type, garage_number='FB-2')
+        assignment = HaulAssignment.objects.create(
+            truck=truck,
+            excavator=primary,
+            status=AssignmentStatus.ACCEPTED,
+            accepted_at=timezone.now(),
+        )
+        rock = RockType.objects.create(name='Free bucket rock')
+        north = DumpPoint.objects.create(name='Free bucket north')
+        south = DumpPoint.objects.create(name='Free bucket south')
+        ExcavatorPlacement.objects.create(
+            excavator=primary,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+            work_rock_type=rock,
+            work_dump_point=north,
+            loading_horizon='Primary horizon',
+            loading_block='Primary block',
+        )
+        alternate_placement = ExcavatorPlacement.objects.create(
+            excavator=alternate,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+            work_rock_type=rock,
+            loading_horizon='Alternate horizon',
+            loading_block='Alternate block',
+        )
+        ExcavatorDumpPointSetting.objects.create(
+            placement=alternate_placement,
+            dump_point=north,
+            transport_distance_km=Decimal('1.20'),
+            position=0,
+        )
+        ExcavatorDumpPointSetting.objects.create(
+            placement=alternate_placement,
+            dump_point=south,
+            transport_distance_km=Decimal('2.40'),
+            position=1,
+        )
+
+        catalog, state, acceptance = driver_free_bucket_payload(
+            current_truck=truck,
+            current_assignment=assignment,
+            version=41,
+        )
+        alternate_item = next(item for item in catalog['excavators'] if item['id'] == alternate.id)
+        primary_item = next(item for item in catalog['excavators'] if item['id'] == primary.id)
+
+        self.assertTrue(catalog['complete'])
+        self.assertEqual(catalog['version'], 41)
+        self.assertEqual([item['name'] for item in alternate_item['dump_points']], [north.name, south.name])
+        self.assertTrue(alternate_item['available'])
+        self.assertTrue(primary_item['is_primary'])
+        self.assertFalse(state['active'])
+        self.assertIsNone(acceptance)
+
+    def test_driver_free_bucket_active_state_uses_immutable_acceptance_snapshot(self):
+        from .views import driver_free_bucket_payload
+
+        truck = self.create_registered_driver_shift()
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        primary = Equipment.objects.create(equipment_type=excavator_type, garage_number='FB-P')
+        alternate = Equipment.objects.create(equipment_type=excavator_type, garage_number='FB-A')
+        assignment = HaulAssignment.objects.create(
+            truck=truck,
+            excavator=primary,
+            status=AssignmentStatus.ACCEPTED,
+            accepted_at=timezone.now(),
+        )
+        current_rock = RockType.objects.create(name='Current placement rock')
+        current_dump = DumpPoint.objects.create(name='Current placement dump')
+        ExcavatorPlacement.objects.create(
+            excavator=alternate,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+            work_rock_type=current_rock,
+            work_dump_point=current_dump,
+            loading_horizon='Current horizon',
+            loading_block='Current block',
+        )
+        shift = EmployeeShift.objects.get(employee=self.employee, closed_at__isnull=True)
+        acceptance = FreeBucketAcceptance.objects.create(
+            client_acceptance_id='driver-free-bucket-snapshot-1',
+            truck=truck,
+            excavator=alternate,
+            requested_by=self.employee,
+            requesting_shift=shift,
+            primary_assignment=assignment,
+            status=FreeBucketAcceptanceStatus.REQUESTED,
+            occurred_at=timezone.now(),
+            work_context_snapshot={
+                'format_version': 1,
+                'rock_type_id': current_rock.id,
+                'rock_type_name': 'Immutable rock',
+                'loading_horizon': 'Immutable horizon',
+                'loading_block': 'Immutable block',
+                'dump_points': [
+                    {'id': current_dump.id, 'name': 'Immutable dump', 'transport_distance_km': '3.10'},
+                ],
+            },
+        )
+
+        catalog, state, active = driver_free_bucket_payload(
+            current_truck=truck,
+            current_assignment=assignment,
+            version=42,
+            open_shift=shift,
+        )
+
+        self.assertEqual(active, acceptance)
+        self.assertTrue(catalog['complete'])
+        self.assertTrue(state['active'])
+        self.assertEqual(state['selection']['rock_type'], 'Immutable rock')
+        self.assertEqual(state['selection']['loading_horizon'], 'Immutable horizon')
+        self.assertEqual(state['selection']['loading_block'], 'Immutable block')
+        self.assertEqual(state['selection']['dump_point'], 'Immutable dump')
+        self.assertEqual(state['selection']['dump_points'][0]['name'], 'Immutable dump')
+
+        response = self.client.get('/driver/', HTTP_HOST='localhost')
+        html = response.content.decode('utf-8')
+        # Над кругом теперь барабан точек; значок свободного ковша переехал в него,
+        # а порода и забой видны на скрытом экране ручного режима (проверка ниже).
+        main_card = html.split('data-driver-point-drum', 1)[1].split('class="driver-work-dial-zone"', 1)[0]
+        compact_label = f'Свободный ковш · {state["selection"]["label"]}'
+        # Плашки «Свободный ковш · …» над барабаном больше нет (владелец, 28.09.2026):
+        # признак режима — сама угловая кнопка свободного ковша, яркая, когда он включён.
+        self.assertNotIn('data-driver-free-bucket-chip', main_card)
+        self.assertNotIn(compact_label, main_card)
+        self.assertIn('data-driver-point-name="Immutable dump"', main_card)
+        self.assertNotIn('Current placement rock', main_card)
+        manual_workspace = html.split('<section class="driver-manual-workspace"', 1)[1].split(
+            '<nav class="mm-mobile-bottom-nav driver-bottom-nav"', 1,
+        )[0]
+        self.assertIn('data-driver-manual-free-bucket-open', manual_workspace)
+        self.assertIn('Immutable rock', manual_workspace)
+        self.assertIn('Immutable horizon', manual_workspace)
+        self.assertIn('Immutable block', manual_workspace)
+        self.assertIn('Immutable dump', manual_workspace)
+        self.assertIn(f'data-driver-manual-excavator-id="{alternate.id}"', manual_workspace)
+        self.assertNotIn('Current placement rock', manual_workspace)
+        # Точка текущего размещения не должна быть ВЫБИРАЕМОЙ, пока действует
+        # снимок приёмки. В разметке она присутствовать может: рабочее место
+        # намеренно несёт запасной контекст в base_event_context, чтобы после
+        # отмены свободного ковша вернуться в ручной режим сразу, не дожидаясь
+        # ответа сервера. Поэтому проверяется признак карточки, а не строка.
+        self.assertNotIn('data-eo-dump-name="Current placement dump"', manual_workspace)
+        dial_zone = html.split('class="driver-work-dial-zone"', 1)[1].split(
+            'class="driver-free-bucket-sheet"', 1,
+        )[0]
+        self.assertIn(
+            f'data-driver-dial-label>{state["selection"]["label"]}</strong>',
+            dial_zone,
+        )
+        self.assertNotIn(compact_label, dial_zone)
+
+    def test_driver_free_bucket_rejects_inactive_rock_setting(self):
+        from .views import driver_free_bucket_payload
+
+        truck = self.create_registered_driver_shift()
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        alternate = Equipment.objects.create(equipment_type=excavator_type, garage_number='FB-INACTIVE')
+        inactive_rock = RockType.objects.create(name='Inactive free bucket rock', is_active=False)
+        dump_point = DumpPoint.objects.create(name='Active free bucket dump')
+        ExcavatorPlacement.objects.create(
+            excavator=alternate,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+            work_rock_type=inactive_rock,
+            work_dump_point=dump_point,
+            loading_horizon='Horizon',
+            loading_block='Block',
+        )
+
+        catalog, _state, _acceptance = driver_free_bucket_payload(
+            current_truck=truck,
+            current_assignment=None,
+            version=43,
+        )
+        item = next(candidate for candidate in catalog['excavators'] if candidate['id'] == alternate.id)
+
+        self.assertFalse(item['available'])
+        self.assertIn('rock_type', item['missing_fields'])
+        self.assertIsNone(item['rock_type_id'])
+        self.assertEqual(item['rock_type'], '')
+
     def test_registered_driver_opens_shift_screen(self):
         truck_type = EquipmentType.objects.create(name='Самосвал')
         truck = Equipment.objects.create(equipment_type=truck_type, garage_number='10')
@@ -176,7 +406,7 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, '0 шт.')
         self.assertContains(response, 'mobile-shift__actions')
         self.assertContains(response, 'aria-label="Удерживайте 1 секунду, чтобы начать смену"')
-        self.assertContains(response, 'function bindDriverShiftHoldAction(form, button, options)')
+        self.assertIn('function bindDriverShiftHoldAction(form, button, options)', driver_script())
         self.assertContains(response, '/static/js/mobile-shift-unified-v1.js')
         self.assertNotContains(response, 'class="driver-form-card"')
         self.assertEqual(self.client.session.get('employee_access_id'), self.access.id)
@@ -192,11 +422,11 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, 'data-mobile-shift-state="open"')
         self.assertContains(response, 'Показатели техники')
         self.assertContains(response, 'Итог смены')
-        self.assertContains(response, 'data-driver-shift-close-button')
+        self.assertIn('data-driver-shift-close-button', driver_script())
         self.assertContains(response, 'aria-label="Удерживайте 1 секунду, чтобы закрыть смену"')
-        self.assertContains(response, 'holdMs: 1000')
-        self.assertContains(response, 'data-driver-shift-inputs')
-        self.assertContains(response, 'data-driver-shift-scroll')
+        self.assertIn('holdMs: 1000', driver_script())
+        self.assertIn('data-driver-shift-inputs', driver_script())
+        self.assertIn('data-driver-shift-scroll', driver_script())
         self.assertContains(response, "css/mobile-shift-unified-v1.css")
         self.assertNotContains(response, 'mobile-shift__assignment')
         self.assertContains(response, 'mobile-shift__readings')
@@ -213,13 +443,12 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, 'step="1"')
         self.assertNotContains(response, 'inputmode="decimal"')
         self.assertContains(response, '>Закрыть смену<')
-        self.assertContains(response, 'Начало')
         self.assertContains(response, '12560')
         self.assertContains(response, '1354')
         self.assertContains(response, '>Выйти<')
         self.assertContains(response, '/static/js/mobile-shift-unified-v1.js')
-        self.assertContains(response, 'data-mobile-shift-label')
-        self.assertContains(response, 'if (logoutLabel) logoutLabel.textContent = "Выходим";')
+        self.assertIn('data-mobile-shift-label', driver_script())
+        self.assertIn('if (logoutLabel) logoutLabel.textContent = "Выходим";', driver_script())
         self.assertNotContains(response, '>Закрытие смены<')
         self.assertNotContains(response, 'Проверить показания')
         self.assertNotContains(response, 'data-eo-shift-review')
@@ -229,17 +458,17 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, 'data-driver-manifest-view-open="timeline"')
         self.assertContains(response, 'data-driver-report-delivery')
         self.assertContains(response, 'Подготовить путёвку')
-        self.assertContains(response, 'Открыть группу')
+        self.assertIn('Открыть группу', driver_script())
         self.assertContains(response, 'https://max.ru/join/haXmcD7Efa-2_dVX3_VLqfftNKU1QyMlnVTWgiQSDdE')
         self.assertNotContains(response, 'data-driver-report-share')
         self.assertNotContains(response, 'navigator.share')
-        self.assertContains(response, 'buildDriverShiftReportText')
-        self.assertContains(response, 'createDriverReportDeliveryController')
-        self.assertContains(response, 'grid-auto-rows: minmax(64px, auto);')
-        self.assertContains(response, 'overflow-x: hidden;')
-        self.assertContains(response, 'overflow-y: auto;')
-        self.assertContains(response, 'overscroll-behavior-y: contain;')
-        self.assertContains(response, 'touch-action: pan-y;')
+        self.assertIn('buildDriverShiftReportText', driver_script())
+        self.assertIn('createDriverReportDeliveryController', driver_script())
+        self.assertIn('grid-auto-rows: minmax(64px, auto);', driver_stylesheet())
+        self.assertIn('overflow-x: hidden;', driver_stylesheet())
+        self.assertIn('overflow-y: auto;', driver_stylesheet())
+        self.assertIn('overscroll-behavior-y: contain;', driver_stylesheet())
+        self.assertIn('touch-action: pan-y;', driver_stylesheet())
         self.assertContains(response, 'Событий в текущей смене пока нет')
 
     def test_shared_shift_hold_distinguishes_soft_and_native_disabled_actions(self):
@@ -285,28 +514,28 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, reverse('driver_manifest'))
         self.assertContains(response, 'rel="manifest"')
         self.assertContains(response, '/driver-sw.js')
-        self.assertContains(response, 'driver-mobile-shell-v215')
+        self.assertContains(response, 'driver-mobile-shell-v385')
         self.assertContains(response, '/static/js/mobile-operational-sounds-v1.js')
         self.assertContains(
             response,
-            '/static/js/driver-offline-outbox-v2.js?v=driver-mobile-shell-v215',
+            '/static/js/driver-offline-outbox-v2.js?v=driver-mobile-shell-v385',
         )
         self.assertContains(
             response,
-            '/static/css/mobile-shift-unified-v1.css?v=driver-mobile-shell-v215',
+            '/static/css/mobile-shift-unified-v1.css?v=driver-mobile-shell-v385',
         )
         self.assertContains(
             response,
-            '/static/js/mobile-shift-unified-v1.js?v=driver-mobile-shell-v215',
+            '/static/js/mobile-shift-unified-v1.js?v=driver-mobile-shell-v385',
         )
         self.assertContains(response, 'data-mobile-sound-profile="driver"')
-        self.assertContains(response, 'playDriverSound("truck_assigned")')
-        self.assertContains(response, 'driverAppliedActionVoice(actionKind, freshShell)')
-        self.assertContains(response, 'voice_shift_opened')
-        self.assertContains(response, 'voice_shift_closed')
-        self.assertContains(response, 'voice_downtime_started')
-        self.assertContains(response, 'voice_downtime_finished')
-        self.assertContains(response, 'voice_trip_finished')
+        self.assertIn('playDriverSound("truck_assigned")', driver_script())
+        self.assertIn('driverAppliedActionVoice(actionKind, freshShell)', driver_script())
+        self.assertIn('voice_shift_opened', driver_script())
+        self.assertIn('voice_shift_closed', driver_script())
+        self.assertIn('voice_downtime_started', driver_script())
+        self.assertIn('voice_downtime_finished', driver_script())
+        self.assertIn('voice_trip_finished', driver_script())
         self.assertNotContains(response, 'driverAppliedActionSound(actionKind, freshShell)')
         self.assertContains(response, 'data-driver-pwa-update-modal')
         self.assertContains(response, 'data-driver-pwa-update-badge')
@@ -314,128 +543,131 @@ class AccessLoginTests(TestCase):
             response,
             'mode: "custom", path: "^/driver/(?:shift(?:/close)?/?)?$"',
         )
-        self.assertContains(response, 'window.applyOperationalStateRefresh')
-        self.assertContains(response, 'window.bindDriverMobileShell')
-        self.assertContains(response, 'body.set("occurred_at", occurredAt)')
+        self.assertIn('window.applyOperationalStateRefresh', driver_script())
+        self.assertIn('window.bindDriverMobileShell', driver_script())
+        self.assertIn('body.set("occurred_at", occurredAt)', driver_script())
         self.assertNotContains(response, '?version_check')
         self.assertNotContains(response, 'navigator.serviceWorker.register("/driver-sw.js"')
         self.assertNotContains(response, 'window.' + 'alert')
-        self.assertContains(response, '--driver-nav-total-h')
-        self.assertContains(response, '--driver-edge: clamp(16px, 5vw, 34px)')
-        self.assertContains(response, '--driver-header-h: 54px')
-        self.assertContains(response, '--driver-header-total-h')
-        self.assertContains(response, '--driver-nav-content-h: var(--mobile-shift-role-nav-h, 78px)')
-        self.assertContains(response, 'height: var(--driver-header-total-h)')
-        self.assertContains(response, 'height: var(--driver-nav-total-h, 78px)')
-        self.assertContains(response, 'grid-template-columns: minmax(0, 1fr) auto')
+        self.assertIn('--driver-nav-total-h', driver_stylesheet())
+        self.assertIn('--driver-edge: clamp(16px, 5vw, 34px)', driver_stylesheet())
+        self.assertIn('--driver-header-h: 54px', driver_stylesheet())
+        self.assertIn('--driver-header-total-h', driver_stylesheet())
+        self.assertIn('--driver-nav-content-h: var(--mobile-shift-role-nav-h, 78px)', driver_stylesheet())
+        self.assertIn('height: var(--driver-header-total-h)', driver_stylesheet())
+        self.assertIn('height: var(--driver-nav-total-h, 78px)', driver_stylesheet())
+        self.assertIn('grid-template-columns: minmax(0, 1fr) auto', driver_stylesheet())
         self.assertContains(response, 'class="driver-header-id')
         self.assertContains(response, 'Самосвал')
-        self.assertContains(response, 'white-space: nowrap')
-        self.assertContains(response, 'text-overflow: clip')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-online::after')
-        self.assertContains(response, 'display: none !important')
+        self.assertIn('white-space: nowrap', driver_stylesheet())
+        self.assertIn('text-overflow: clip', driver_stylesheet())
+        self.assertIn('body.driver-mobile-screen .driver-online::after', driver_stylesheet())
+        self.assertIn('display: none !important', driver_stylesheet())
         self.assertNotContains(response, '>Активная смена<')
-        self.assertContains(response, '--driver-dial-size: clamp(220px, min(92vw, 62dvh), 520px)')
-        self.assertContains(response, 'grid-template-areas:')
-        self.assertContains(response, '"context"')
-        self.assertContains(response, '"dial"')
-        self.assertContains(response, '"assign"')
-        self.assertContains(response, 'gap: var(--driver-work-gap)')
-        self.assertContains(response, 'class="driver-work-context-card"')
-        self.assertContains(response, '--driver-work-column: min(100%, 720px)')
-        self.assertContains(response, 'class="driver-work-context-heading"')
-        self.assertContains(response, 'class="driver-work-context-machine"')
-        self.assertContains(response, 'class="driver-work-context-geology"')
-        self.assertContains(response, 'class="driver-work-context-geology-values"')
-        self.assertContains(response, 'Место погрузки · порода')
-        self.assertContains(response, 'class="driver-work-context-location"')
-        self.assertContains(response, 'class="driver-work-context-rock"')
-        self.assertContains(response, 'Комплекс')
+        # Круг — строго во всю ширину колонки; ограничение по высоте только аварийное.
+        self.assertIn('width: min(100%, 520px, calc(100dvh', driver_stylesheet())
+        self.assertIn('grid-template-areas:', driver_stylesheet())
+        self.assertIn('"pointdrum"', driver_stylesheet())
+        self.assertIn('"dial"', driver_stylesheet())
+        self.assertIn('"drum"', driver_stylesheet())
+        self.assertIn('"assign"', driver_script())
+        # Над кругом барабан точек, под ним барабан простоев: остаток высоты делят поровну.
+        self.assertIn('grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);', driver_stylesheet())
+        self.assertIn('gap: var(--driver-work-gap)', driver_stylesheet())
+        self.assertNotContains(response, 'class="driver-work-context-card"')
+        self.assertContains(response, 'data-driver-point-drum')
+        self.assertIn('--driver-work-column: min(100%, 720px)', driver_stylesheet())
+        self.assertNotContains(response, 'data-driver-free-bucket-chip')
         self.assertNotContains(response, 'function enhanceDriverContextLine()')
         self.assertContains(response, 'class="driver-work-ticks"')
         self.assertContains(response, 'data-driver-dial-label')
-        self.assertContains(response, 'className = "driver-work-label-line"')
-        self.assertContains(response, 'function splitDriverDialLabel(text)')
-        self.assertContains(response, 'function preferredDriverDialFontSize(coreWidth, lineCount, textLength)')
-        self.assertContains(response, 'function minimumDriverDialFontSize(lineCount, textLength)')
-        self.assertContains(response, 'function fitDriverDialLabel(label, force)')
-        self.assertContains(response, 'Math.min(60, Math.max(50, coreWidth * 0.23))')
-        self.assertContains(response, 'Math.min(54, Math.max(42, coreWidth * 0.2))')
-        self.assertContains(response, 'Math.min(48, Math.max(35, coreWidth * 0.18))')
-        self.assertContains(response, 'Math.min(40, Math.max(30, coreWidth * 0.15))')
-        self.assertContains(response, 'return 25')
-        self.assertContains(response, 'has-multiline-label')
-        self.assertContains(response, 'row-gap: 6px')
-        self.assertContains(response, 'row-gap: 4px')
-        self.assertContains(response, 'line-height: 1.04')
-        self.assertContains(response, 'font-size: 22px')
-        self.assertContains(response, 'font-size: 15px')
-        self.assertContains(response, 'linear-gradient(180deg, rgba(153,255,104,0.08)')
-        self.assertContains(response, 'linear-gradient(90deg, transparent, rgba(20,54,35,0.34)')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-work-dial-button.is-loaded .driver-work-percent')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-work-dial-core::before')
-        self.assertContains(response, 'isolation: isolate')
-        self.assertContains(response, '-webkit-background-clip: text')
-        self.assertContains(response, '-webkit-text-fill-color: transparent')
-        self.assertContains(response, 'drop-shadow(0 3px 2px rgba(0,0,0,0.46))')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-work-dial-button.is-holding .driver-work-label')
-        self.assertContains(response, 'transform: translateY(2px)')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-work-ticks::before')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-work-ticks::after')
-        self.assertContains(response, 'repeating-conic-gradient(from -0.35deg')
-        self.assertContains(response, 'stroke-linecap: round')
+        self.assertIn('className = "driver-work-label-line"', driver_script())
+        self.assertIn('function splitDriverDialLabel(text)', driver_script())
+        self.assertIn('function preferredDriverDialFontSize(coreWidth, lineCount, textLength)', driver_script())
+        self.assertIn('function minimumDriverDialFontSize(lineCount, textLength)', driver_script())
+        self.assertIn('function fitDriverDialLabel(label, force)', driver_script())
+        self.assertIn('Math.min(60, Math.max(50, coreWidth * 0.23))', driver_script())
+        self.assertIn('Math.min(54, Math.max(42, coreWidth * 0.2))', driver_script())
+        self.assertIn('Math.min(48, Math.max(35, coreWidth * 0.18))', driver_script())
+        self.assertIn('Math.min(40, Math.max(30, coreWidth * 0.15))', driver_script())
+        self.assertIn('return 25', driver_script())
+        self.assertIn('has-multiline-label', driver_script())
+        self.assertIn('row-gap: 6px', driver_stylesheet())
+        self.assertIn('row-gap: 4px', driver_stylesheet())
+        self.assertIn('line-height: 1.04', driver_stylesheet())
+        self.assertIn('font-size: 22px', driver_stylesheet())
+        self.assertIn('font-size: 15px', driver_stylesheet())
+        self.assertIn('linear-gradient(180deg, rgba(153,255,104,0.08)', driver_stylesheet())
+        self.assertIn('linear-gradient(90deg, transparent, rgba(20,54,35,0.34)', driver_stylesheet())
+        self.assertIn('body.driver-mobile-screen .driver-work-dial-button.is-loaded .driver-work-percent', driver_stylesheet())
+        self.assertIn('body.driver-mobile-screen .driver-work-dial-core::before', driver_stylesheet())
+        self.assertIn('isolation: isolate', driver_stylesheet())
+        # Зелень загруженного круга — готовые слои; градиента по тексту и фильтров нет.
+        self.assertContains(response, 'class="driver-work-loaded-halo"')
+        self.assertContains(response, 'class="driver-work-loaded-tint"')
+        self.assertNotContains(response, '-webkit-text-fill-color: transparent')
+        self.assertNotContains(response, 'drop-shadow(0 3px 2px rgba(0,0,0,0.46))')
+        self.assertIn('body.driver-mobile-screen .driver-work-dial-button.is-holding .driver-work-dial-core', driver_stylesheet())
+        self.assertIn('transform: scale(0.985)', driver_stylesheet())
+        self.assertIn('body.driver-mobile-screen .driver-work-ticks::before', driver_stylesheet())
+        self.assertIn('body.driver-mobile-screen .driver-work-ticks::after', driver_stylesheet())
+        self.assertIn('repeating-conic-gradient(from -0.35deg', driver_stylesheet())
+        self.assertIn('stroke-linecap: round', driver_stylesheet())
         self.assertContains(response, 'class="driver-work-over-progress"')
-        self.assertContains(response, 'class="driver-work-hold-bar is-core"')
-        self.assertContains(response, 'class="driver-work-hold-bar is-outer"')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-work-hold-bar.is-core')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-work-hold-bar.is-outer')
-        self.assertContains(response, 'conic-gradient(')
-        self.assertContains(response, 'var(--driver-hold-angle)')
-        self.assertContains(response, 'transform: scaleX(-1)')
-        self.assertContains(response, 'inset: 13%')
-        self.assertContains(response, 'inset: 1.5%')
+        # Кольцо удержания: две половины-окна с полукольцами, которые только поворачиваются.
+        self.assertContains(response, 'class="driver-work-hold-ring"')
+        self.assertContains(response, 'class="driver-work-hold-half is-right"')
+        self.assertContains(response, 'class="driver-work-hold-half is-left"')
+        self.assertIn('.driver-work-hold-ring {', driver_stylesheet())
+        self.assertIn('@keyframes driver-hold-right', driver_stylesheet())
+        self.assertNotContains(response, 'driver-work-hold-bar')
+        self.assertNotContains(response, '--driver-hold-color')
+        self.assertNotContains(response, 'var(--driver-hold-angle)')
+        self.assertNotContains(response, 'driver-work-hold-progress')
         self.assertNotContains(response, 'class="driver-work-hold-svg"')
-        self.assertContains(response, 'width: 74%')
-        self.assertContains(response, 'width: max-content')
+        self.assertIn('width: 74%', driver_stylesheet())
+        self.assertIn('width: max-content', driver_stylesheet())
         self.assertNotContains(response, '--driver-dial-size: clamp(260px, 76vw, 380px)')
-        self.assertContains(response, 'var holdMs = Math.max(0, Number(options.holdMs || 2000))')
-        self.assertContains(
-            response,
-            'holdButton.style.setProperty("--driver-hold", percent.toFixed(2))',
-        )
-        self.assertContains(response, '((percent / 100) * 360).toFixed(2) + "deg"')
-        self.assertContains(response, 'window.requestAnimationFrame(function ()')
+        self.assertIn('var holdMs = Math.max(0, Number(options.holdMs || 2000))', driver_script())
+        self.assertIn('if (typeof options.onProgress === "function")', driver_script())
+        self.assertIn('timerId = window.setTimeout(complete, holdMs)', driver_script())
         self.assertContains(response, 'data-driver-progress=')
-        self.assertContains(response, 'function syncDriverDialProgress()')
+        self.assertIn('function syncDriverDialProgress()', driver_script())
         self.assertContains(response, '--driver-progress-capped')
         self.assertContains(response, '--driver-over-progress')
-        self.assertContains(response, 'is-over-plan')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-work-dial-button.is-pending .driver-work-label')
-        self.assertContains(response, 'max-width: 88%')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-work-dial-button.is-pending .driver-work-percent')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-work-assignment')
-        self.assertContains(response, 'width: min(var(--driver-dial-size), 100%)')
-        self.assertContains(response, 'max-width: 520px')
-        self.assertContains(response, '--driver-dial-size: clamp(320px, min(42vw, 58dvh), 520px)')
-        self.assertContains(response, 'max-width: 520px')
+        self.assertIn('is-over-plan', driver_stylesheet())
+        # Бирюзовой «ОТПРАВКИ» на круге нет (владелец, 30.09.2026): is-pending — только замок.
+        self.assertIn('body.driver-mobile-screen .driver-work-dial-button.is-pending {\n    pointer-events: none;\n}', driver_stylesheet())
+        self.assertNotIn('.driver-work-dial-button.is-pending .driver-work-label', driver_stylesheet())
+        self.assertNotIn('.driver-work-dial-button.is-pending .driver-work-percent', driver_stylesheet())
+        self.assertNotContains(response, 'data-driver-pending-label')
+        self.assertIn('body.driver-mobile-screen .driver-work-assignment-note {', driver_stylesheet())
+        self.assertIn('width: min(var(--driver-dial-size), 100%)', driver_stylesheet())
+        self.assertIn('max-width: 520px', driver_stylesheet())
+        self.assertIn('--driver-dial-size: clamp(320px, min(42vw, 58dvh), 520px)', driver_stylesheet())
+        self.assertIn('max-width: 520px', driver_stylesheet())
         self.assertNotContains(response, 'width: min(var(--driver-dial-size), 57dvh, 100%)')
         self.assertNotContains(response, '"context dial"')
         self.assertNotContains(response, '"assign dial"')
-        self.assertContains(response, 'grid-template-rows: auto minmax(0, 1fr) auto')
-        self.assertContains(response, '[data-driver-tab-panel="downtimes"].is-active')
-        self.assertContains(response, 'max-height: 100%')
-        self.assertContains(response, 'padding: 0 0 max(10px, var(--driver-safe-bottom, 0px))')
-        self.assertContains(response, 'width: 100%')
-        self.assertContains(response, 'max-width: none')
-        self.assertContains(response, 'min-width: 320px')
+        self.assertIn('grid-template-rows: auto minmax(0, 1fr) auto', driver_stylesheet())
+        self.assertIn('[data-driver-tab-panel="downtimes"].is-active', driver_stylesheet())
+        self.assertIn('max-height: 100%', driver_stylesheet())
+        self.assertIn('padding: 0 0 max(10px, var(--driver-safe-bottom, 0px))', driver_stylesheet())
+        self.assertIn('width: 100%', driver_stylesheet())
+        self.assertIn('max-width: none', driver_stylesheet())
+        # Пол ширины обязан уступать экрану: на телефоне с 1080 точками и
+        # плотностью 3.5 видимая ширина 308.6, и жёсткие 320px выносили правый
+        # столбец кнопок за край на каждом экране водителя.
+        self.assertIn('min-width: min(320px, 100%)', driver_stylesheet())
+        self.assertNotIn('min-width: 320px;', driver_stylesheet())
         self.assertNotContains(response, 'width: min(100vw, 430px)')
         self.assertNotContains(response, 'max-width: 430px')
         self.assertNotContains(response, 'margin: 0 auto')
-        self.assertContains(response, 'position: fixed')
-        self.assertContains(response, 'right: 0')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-bottom-nav .mm-mobile-nav-item.is-active::after')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-bottom-nav .mm-mobile-nav-item:focus-visible')
-        self.assertContains(response, 'body.driver-mobile-screen .driver-nav-truck')
+        self.assertIn('position: fixed', driver_stylesheet())
+        self.assertIn('right: 0', driver_stylesheet())
+        self.assertIn('body.driver-mobile-screen .driver-bottom-nav .mm-mobile-nav-item.is-active::after', driver_stylesheet())
+        self.assertIn('body.driver-mobile-screen .driver-bottom-nav .mm-mobile-nav-item:focus-visible', driver_stylesheet())
+        self.assertIn('body.driver-mobile-screen .driver-nav-truck', driver_stylesheet())
         self.assertNotContains(response, 'driver-work-' + 'bottom-nav')
 
     def test_browser_driver_keeps_pwa_update_ui(self):
@@ -519,7 +751,7 @@ class AccessLoginTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Service-Worker-Allowed'], '/driver/')
-        self.assertIn('driver-mobile-shell-v215', script)
+        self.assertIn('driver-mobile-shell-v385', script)
         self.assertIn(
             'const PRIVACY_POLICY_URL = "/company/privacy/?from=role-login";',
             script,
@@ -559,7 +791,11 @@ class AccessLoginTests(TestCase):
         self.assertIn('function driverShellStaticDependencies', script)
         self.assertIn('async function driverShellClosureComplete', script)
         self.assertIn('cacheAuthenticatedDriverShell(cache, url, response)', script)
-        self.assertIn('networkFirstDriverShell(request)', script)
+        # Оболочка — проверенная копия из кэша сразу, свежая в фоне (30.09.2026).
+        self.assertIn('cacheFirstDriverShell(event, request)', script)
+        self.assertIn('NETWORK_FALLBACK_TIMEOUT_MS', script)
+        self.assertIn('/static/img/equipment/excavator-gray.png', script)
+        self.assertIn('/static/js/driver-local-shift-v1.js', script)
         self.assertIn('migratePreviousAuthenticatedShell()', script)
         self.assertIn('if (!prepared) return [];', script)
         self.assertIn('Authenticated driver shell is unavailable', script)
@@ -583,7 +819,10 @@ class AccessLoginTests(TestCase):
         self.assertIn('/static/audio/driver/driver_connection_lost_notice.wav', script)
         self.assertIn('/static/audio/driver/driver_connection_restored_notice.wav', script)
         self.assertNotIn('ignoreSearch: true', script)
-        self.assertIn('networkFirstStatic(request)', script)
+        # Статика водителя не ждёт сеть: с версией — из кэша, прочая — из кэша
+        # с обновлением в фоне (30.09.2026).
+        self.assertIn('cacheFirstVersionedStatic(request)', script)
+        self.assertIn('staleWhileRevalidateStatic(event, request)', script)
         self.assertIn('GET_VERSION', script)
         self.assertIn('SKIP_WAITING', script)
         self.assertIn('skipWaiting', script)
@@ -685,13 +924,13 @@ class AccessLoginTests(TestCase):
             started_at=timezone.now() - timedelta(minutes=20),
             ended_at=timezone.now(),
         )
-        OperationalStateEvent.objects.create(
-            key='production',
-            version=1,
+        bump_operational_state(
+            'Trip:test_reset_fixture',
             event_type='trip_changed',
             object_type='Trip',
-            object_id=str(trip.id),
+            object_id=trip.id,
         )
+        old_journal_epoch = OperationalStateVersion.objects.get(key='production').journal_epoch
 
         session = self.client.session
         session['employee_access_id'] = admin_access.id
@@ -712,6 +951,10 @@ class AccessLoginTests(TestCase):
         self.assertTrue(EmployeeShift.objects.filter(id=shift.id).exists())
         self.assertTrue(ShiftPlan.objects.filter(id=plan.id).exists())
         self.assertTrue(OperationalStateEvent.objects.filter(event_type='test_shift_data_reset').exists())
+        self.assertNotEqual(
+            OperationalStateVersion.objects.get(key='production').journal_epoch,
+            old_journal_epoch,
+        )
         self.assertTrue(AdminActionLog.objects.filter(action='Сброшены тестовые показатели смены').exists())
 
     def test_admin_employee_list_can_filter_by_access_status(self):
@@ -853,7 +1096,9 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, '2468')
         self.assertContains(response, 'ожидает первого входа')
         self.assertContains(response, 'employee-login-share')
-        self.assertContains(response, 'https://driverform.ru')
+        expected_start_url = f'http://localhost{reverse("universal_start")}'
+        self.assertEqual(response.context['employee_start_url'], expected_start_url)
+        self.assertContains(response, f'data-login-url="{expected_start_url}"', html=False)
         self.assertContains(response, 'Телефон: +79990000000')
         self.assertContains(response, 'Пин код: 246824')
         self.assertContains(response, 'Скопировать')
@@ -947,7 +1192,10 @@ class AccessLoginTests(TestCase):
         self.assertEqual(employee_access.access_code, '654321')
         self.assertEqual(employee_access.status, EmployeeAccess.Status.ACTIVATED)
         self.assertEqual(employee_access.activated_at, activated_at)
-        self.assertEqual(employee_access.last_login_at, last_login_at)
+        # T-021: смена прав отзывает прежний вход, поэтому поколение сессии
+        # (last_login_at) осознанно сдвигается вперёд, а не сохраняется.
+        self.assertIsNotNone(employee_access.last_login_at)
+        self.assertGreater(employee_access.last_login_at, last_login_at)
         self.assertTrue(employee_access.is_active)
         self.assertEqual(lock_order[:2], ['employee', 'access'])
         self.assertEqual(EmployeeAccess.objects.filter(employee=employee).count(), 1)
@@ -1337,6 +1585,10 @@ class AccessLoginTests(TestCase):
             status=EmployeeAccess.Status.ACTIVATED,
         )
         excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        contractor = ContractorOrganization.objects.create(
+            name='ООО «Подрядный экскаватор»',
+            short_name='Подрядный экскаватор',
+        )
 
         self.client.post('/', {'access_code': '1000'}, follow=True, HTTP_HOST='localhost')
         model_page = self.client.get('/system-admin/references/equipment-models/', HTTP_HOST='localhost')
@@ -1369,17 +1621,19 @@ class AccessLoginTests(TestCase):
                 'model': str(equipment_model.id),
                 'garage_number': 'ПОДР-SANY-01',
                 'vin': '',
+                'contractor_organization': str(contractor.id),
                 'is_active': 'on',
             },
             HTTP_HOST='localhost',
         )
+        self.assertEqual(equipment_response.status_code, 302)
         equipment = Equipment.objects.get(garage_number='ПОДР-SANY-01')
 
         self.assertEqual(model_response.status_code, 302)
         self.assertEqual(equipment_model.body_volume_m3, Decimal('4.50'))
-        self.assertEqual(equipment_response.status_code, 302)
         self.assertEqual(equipment.model, equipment_model)
         self.assertFalse(equipment.is_own)
+        self.assertEqual(equipment.contractor_organization, contractor)
 
     def test_admin_saves_active_achievement_prize_image_from_reference_screen(self):
         admin_role = Role.objects.create(code='admin', name='Администратор')
@@ -1812,21 +2066,28 @@ class AccessLoginTests(TestCase):
         expected_order = [
             'name="full_name"',
             'name="birth_date"',
+            'name="personnel_number"',
+            'name="sex"',
+            'name="personnel_department"',
             'name="phone"',
             'name="personnel_position"',
-            'name="personnel_department"',
+            'name="employment_type"',
+            'name="contractor_organization"',
+            'name="contractor_access_from"',
+            'name="contractor_access_until"',
             'name="base_specialization"',
             'id="employee-status-readonly"',
             'name="hired_at"',
             'name="dismissed_at"',
             'name="work_schedule"',
             'name="brigade_number"',
+            'name="watch_composition"',
             'name="residence_text"',
             'name="role"',
-            'name="assignment_shift_type"',
-            'name="assignment_equipment"',
             'name="comment"',
             'name="hr_data"',
+            'name="assignment_shift_type"',
+            'name="assignment_equipment"',
         ]
         positions = [html.index(marker) for marker in expected_order]
         self.assertEqual(positions, sorted(positions))
@@ -2747,6 +3008,76 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, 'Укажите целое число без точки и запятой.')
         self.assertFalse(EmployeeShift.objects.filter(employee=self.employee, closed_at__isnull=True).exists())
 
+    def test_driver_manifest_data_carries_the_whole_shift_with_phone_ids(self):
+        # Путёвка на телефоне сводит свой журнал с данными сервера по серверным
+        # и местным номерам. Раньше путёвка брала первые 30 рейсов смены —
+        # 31-й и дальше молча пропадали и из путёвки, и из счётчиков точек.
+        truck = self.create_registered_driver_shift()
+        shift = EmployeeShift.objects.get(employee=self.employee, closed_at__isnull=True)
+        now = timezone.now()
+        EmployeeShift.objects.filter(pk=shift.pk).update(opened_at=now - timedelta(hours=10))
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='7')
+        rock = RockType.objects.create(name='Скальная масса')
+        dump_point = DumpPoint.objects.create(name='Отвал 3')
+        trips = []
+        for index in range(35):
+            trips.append(Trip.objects.create(
+                excavator=excavator,
+                truck=truck,
+                driver=self.employee,
+                unloading_shift=shift,
+                rock_type=rock,
+                dump_point=dump_point,
+                status=TripStatus.COMPLETED,
+                loaded_at=now - timedelta(minutes=400 - index * 10),
+                completed_at=now - timedelta(minutes=395 - index * 10),
+            ))
+        TripClientAction.objects.create(
+            action_type='driver_manual_loaded',
+            client_action_id='driver-manual-load:phone-35',
+            trip=trips[-1],
+            actor=self.employee,
+        )
+
+        response = self.client.get('/driver/?tab=manifest', HTTP_HOST='localhost')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-driver-report-trip-total="35"')
+        self.assertContains(response, 'data-driver-manifest-data="{&quot;shift&quot;')
+        data = response.context['driver_manifest_data']
+        self.assertEqual(data['shift']['id'], shift.id)
+        self.assertEqual(len(data['trips']), 35)
+        last = next(row for row in data['trips'] if row['id'] == trips[-1].id)
+        self.assertEqual(last['local_ids'], ['driver-manual-load:phone-35'])
+        self.assertEqual(last['excavator'], '7')
+        self.assertEqual(last['dump_point'], 'Отвал 3')
+        self.assertEqual(last['status'], TripStatus.COMPLETED)
+        self.assertEqual(data['labels']['excavators'][str(excavator.id)], '7')
+        self.assertEqual(data['utc_offset_minutes'], 600)
+
+    def test_driver_manifest_version_precedes_source_reads_and_exposes_reason_flows(self):
+        from core.models import OperationalStateVersion
+        from users.views import driver_open_shift_queryset
+
+        self.create_registered_driver_shift()
+        OperationalStateVersion.objects.update_or_create(key='production', defaults={'version': 40})
+
+        def concurrent_source_read(employee):
+            # Закрытие на другом устройстве между началом запроса и чтением
+            # строк: прежние данные не должны получить новую версию 41.
+            OperationalStateVersion.objects.filter(key='production').update(version=41)
+            return driver_open_shift_queryset(employee)
+
+        with patch('users.views.driver_open_shift_queryset', side_effect=concurrent_source_read):
+            response = self.client.get('/driver/?tab=manifest', HTTP_HOST='localhost')
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.context['driver_manifest_data']
+        self.assertEqual(payload['state_version'], 40)
+        reason = DowntimeReason.objects.get(name='Ожидание погрузки')
+        self.assertEqual(payload['labels']['reason_flows'][str(reason.id)], 'waiting_loading')
+
     def test_driver_manifest_keeps_last_closed_shift_report(self):
         truck = self.create_registered_driver_shift()
         shift = EmployeeShift.objects.get(employee=self.employee, closed_at__isnull=True)
@@ -2837,9 +3168,9 @@ class AccessLoginTests(TestCase):
         assignment = HaulAssignment.objects.create(truck=truck, excavator=excavator)
 
         shift_response = self.client.get('/driver/shift/', HTTP_HOST='localhost')
-        self.assertContains(shift_response, 'driver-work-context-card')
+        self.assertContains(shift_response, 'data-driver-point-drum')
         self.assertContains(shift_response, 'ВЫ НАЗНАЧЕНЫ НА ЭКС-1')
-        self.assertContains(shift_response, 'ПРИНЯТЬ')
+        self.assertContains(shift_response, 'mobile-dial-action--spare is-assignment')
         self.assertContains(shift_response, 'НА ЗАГРУЗКУ')
         self.assertContains(shift_response, '1')
         self.assertContains(shift_response, 'driver-work-dial-button is-empty')
@@ -2863,6 +3194,202 @@ class AccessLoginTests(TestCase):
         self.assertContains(accepted_response, 'К-1')
         self.assertContains(accepted_response, 'ЭКС-1')
         self.assertNotContains(accepted_response, 'ВЫ НАЗНАЧЕНЫ НА ЭКС-1')
+
+    def test_driver_manual_workspace_reuses_excavator_dashboard_with_primary_context(self):
+        truck = self.create_registered_driver_shift()
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='ЭКС-91')
+        assignment = HaulAssignment.objects.create(
+            truck=truck,
+            excavator=excavator,
+            status=AssignmentStatus.ACCEPTED,
+            accepted_at=timezone.now(),
+        )
+        rock = RockType.objects.create(name='Первичная руда')
+        first = DumpPoint.objects.create(name='СКЛАД 2.1')
+        second = DumpPoint.objects.create(name='ККД')
+        alternate = DumpPoint.objects.create(name='ПОДСЫПКА')
+        placement = ExcavatorPlacement.objects.create(
+            excavator=excavator,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+            work_rock_type=rock,
+            work_dump_point=first,
+            loading_horizon='15',
+            loading_block='55',
+        )
+        ExcavatorDumpPointSetting.objects.create(
+            placement=placement,
+            dump_point=first,
+            transport_distance_km=Decimal('1.20'),
+            position=0,
+        )
+        ExcavatorDumpPointSetting.objects.create(
+            placement=placement,
+            dump_point=second,
+            transport_distance_km=Decimal('2.40'),
+            position=1,
+        )
+
+        driver_shift = EmployeeShift.objects.get(employee=self.employee, closed_at__isnull=True)
+        for point in (first, first, second):
+            Trip.objects.create(
+                truck=truck,
+                excavator=excavator,
+                driver=self.employee,
+                loading_shift=driver_shift,
+                unloading_shift=driver_shift,
+                rock_type=rock,
+                dump_point=point,
+                assigned_dump_point=point,
+                status=TripStatus.COMPLETED,
+                completed_at=timezone.now(),
+            )
+
+        response = self.client.get('/driver/', HTTP_HOST='localhost')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-driver-dial-manual-toggle')
+        self.assertContains(response, 'data-driver-manual-workspace')
+        self.assertContains(response, 'data-driver-manual-free-bucket-open')
+        self.assertContains(response, 'data-driver-manual-action-row', count=1)
+        self.assertEqual(
+            response.content.decode().count(' data-driver-manual-trip-timer role="timer"'),
+            1,
+        )
+        self.assertContains(response, 'data-driver-manual-trip-timer-value', count=1)
+        self.assertContains(response, 'ОЖИДАЕТ ОТПРАВКИ')
+        self.assertContains(response, 'data-driver-manual-source-row', count=1)
+        response_html = response.content.decode()
+        base_context_match = re.search(
+            r'<script id="driver-manual-workspace-base-context-data" type="application/json">(.*?)</script>',
+            response_html,
+        )
+        self.assertIsNotNone(base_context_match)
+        base_context = json.loads(base_context_match.group(1))
+        self.assertEqual(base_context['authority_type'], 'assignment')
+        self.assertEqual(base_context['assignment_id'], assignment.id)
+        self.assertEqual(base_context['excavator_id'], excavator.id)
+        self.assertEqual(
+            [point['id'] for point in base_context['dump_points']],
+            [first.id, second.id],
+        )
+        self.assertEqual(
+            [point['completed_count'] for point in base_context['dump_points']],
+            [2, 1],
+        )
+        self.assertEqual(
+            [point['is_last_sent'] for point in base_context['dump_points']],
+            [False, True],
+        )
+        self.assertEqual(
+            [point['id'] for point in base_context['reroute_points']],
+            [second.id, alternate.id, first.id],
+        )
+        self.assertContains(response, '<i data-driver-manual-primary-point ', count=2)
+        self.assertContains(response, '<i data-driver-manual-reroute-point ', count=3)
+        self.assertRegex(
+            response.content.decode(),
+            rf'data-driver-manual-primary-point-id="{second.id}"[^>]*data-driver-manual-primary-point-count="1"[^>]*data-driver-manual-primary-point-last="true"',
+        )
+        self.assertContains(response, 'ОБЫЧНЫЙ РЕЖИМ')
+        self.assertContains(response, 'ИЗМЕНИТЬ ТОЧКУ')
+        self.assertContains(response, 'Сначала создайте рейс')
+        self.assertContains(response, 'data-driver-manual-excavator-id="%s"' % excavator.id)
+        self.assertContains(response, 'data-driver-manual-dump-target', count=2)
+        self.assertRegex(
+            response.content.decode(),
+            rf'data-eo-dump-target="{first.id}"[^>]*data-driver-manual-completed-count="2"[^>]*data-driver-manual-last-sent="false"',
+        )
+        self.assertRegex(
+            response.content.decode(),
+            rf'data-eo-dump-target="{second.id}"[^>]*data-driver-manual-completed-count="1"[^>]*data-driver-manual-last-sent="true"',
+        )
+        self.assertContains(response, 'СКЛАД 2.1')
+        self.assertContains(response, 'ККД')
+        self.assertContains(response, 'Первичная руда')
+        self.assertContains(response, 'Гор. 15')
+        self.assertContains(response, 'Бл. 55')
+        self.assertContains(response, 'data-driver-manual-result')
+        self.assertNotContains(response, 'рейс не создан')
+        self.assertContains(response, '/static/js/excavator-dashboard-drag-v1.js?v=driver-mobile-shell-v385')
+        self.assertContains(response, '/static/js/excavator-dump-return-swipe-v1.js?v=driver-mobile-shell-v385')
+        self.assertContains(response, '/static/js/driver-manual-excavator-workspace-v1.js?v=driver-mobile-shell-v385')
+        self.assertContains(response, '/static/css/excavator-work-v55-shift.css?v=driver-mobile-shell-v385')
+        self.assertContains(response, '/static/css/excavator-manual-loading-v1.css?v=driver-mobile-shell-v385')
+        self.assertContains(response, '/static/css/excavator-free-bucket-v1.css?v=driver-mobile-shell-v385')
+
+        active_trip = Trip.objects.create(
+            truck=truck,
+            excavator=excavator,
+            driver=self.employee,
+            loading_shift=EmployeeShift.objects.get(employee=self.employee, closed_at__isnull=True),
+            rock_type=rock,
+            dump_point=first,
+            assigned_dump_point=first,
+            status=TripStatus.LOADED_WAITING_UNLOAD,
+        )
+        blocked = self.client.get('/driver/', HTTP_HOST='localhost')
+        self.assertNotContains(blocked, 'data-driver-dial-manual-toggle')
+        self.assertContains(blocked, 'Ручной режим недоступен во время активного рейса')
+
+        TripClientAction.objects.create(
+            trip=active_trip,
+            actor=self.employee,
+            action_type='driver_manual_loaded',
+            client_action_id='driver-manual-render-test',
+        )
+        restored_manual = self.client.get('/driver/', HTTP_HOST='localhost')
+        self.assertContains(restored_manual, 'data-driver-dial-manual-toggle')
+        self.assertContains(restored_manual, 'data-driver-active-trip-origin="driver_manual"')
+        self.assertContains(restored_manual, f'data-driver-active-trip-id="{active_trip.id}"')
+        self.assertContains(restored_manual, 'data-driver-has-loaded-trip="false"')
+        self.assertRegex(
+            restored_manual.content.decode(),
+            r'<div class="driver-work-dial is-empty[^>]*>',
+        )
+        self.assertNotContains(restored_manual, f'data-driver-trip-id="{active_trip.id}"')
+        self.assertRegex(
+            restored_manual.content.decode(),
+            r'data-driver-hold-button[^>]*disabled aria-disabled="true"',
+        )
+
+        restored_context_match = re.search(
+            r'<script id="driver-manual-workspace-base-context-data" type="application/json">(.*?)</script>',
+            restored_manual.content.decode(),
+        )
+        self.assertIsNotNone(restored_context_match)
+        restored_context = json.loads(restored_context_match.group(1))
+        self.assertEqual(
+            [point['completed_count'] for point in restored_context['dump_points']],
+            [3, 1],
+        )
+
+        active_trip.status = TripStatus.CANCELLED
+        active_trip.cancelled_at = timezone.now()
+        active_trip.save(update_fields=['status', 'cancelled_at'])
+        after_cancel = self.client.get('/driver/', HTTP_HOST='localhost')
+        cancelled_context_match = re.search(
+            r'<script id="driver-manual-workspace-base-context-data" type="application/json">(.*?)</script>',
+            after_cancel.content.decode(),
+        )
+        self.assertIsNotNone(cancelled_context_match)
+        cancelled_context = json.loads(cancelled_context_match.group(1))
+        self.assertEqual(
+            [point['completed_count'] for point in cancelled_context['dump_points']],
+            [2, 1],
+        )
+
+    def test_driver_manual_workspace_shows_honest_empty_assignment(self):
+        self.create_registered_driver_shift()
+
+        response = self.client.get('/driver/', HTTP_HOST='localhost')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-driver-dial-manual-toggle')
+        self.assertContains(response, 'Нет назначения')
+        self.assertContains(response, 'Экскаватор не назначен')
+        self.assertContains(response, 'Нет точек')
+        self.assertContains(response, 'Нет настроенных точек разгрузки')
 
     def test_driver_receives_dispatcher_assignment_excavator_context_and_loaded_trip_chain(self):
         self.employee.full_name = 'Петров Петр Петрович'
@@ -2934,7 +3461,7 @@ class AccessLoginTests(TestCase):
         self.assertContains(initial_driver_response, 'Самосвал 54 · Петров П.П.')
         self.assertContains(initial_driver_response, 'ВЫ НАЗНАЧЕНЫ НА ЭКС-1')
         self.assertContains(initial_driver_response, 'НА ЗАГРУЗКУ')
-        self.assertContains(initial_driver_response, 'ПРИНЯТЬ')
+        self.assertContains(initial_driver_response, 'mobile-dial-action--spare is-assignment')
 
         accept_response = self.client.post(
             reverse('driver_accept_assignment', args=[assignment.id]),
@@ -2942,7 +3469,11 @@ class AccessLoginTests(TestCase):
         )
         assignment.refresh_from_db()
         self.assertEqual(accept_response.status_code, 302)
+        # «ПРИНЯТЬ» = «Перейти сейчас» (решение 136, владелец 02.10.2026): перевод
+        # применён временем нажатия, а не через 5 минут.
         self.assertEqual(assignment.status, AssignmentStatus.ACCEPTED)
+        self.assertIsNotNone(assignment.accepted_at)
+        self.assertEqual(assignment.effective_at, assignment.accepted_at)
 
         excavator_role = Role.objects.create(code='excavator_operator', name='Машинист экскаватора')
         excavator_operator = Employee.objects.create(
@@ -2985,10 +3516,10 @@ class AccessLoginTests(TestCase):
 
         self.assertEqual(settings_response.status_code, 200)
         self.assertContains(context_driver_response, 'ЭКС-1')
-        self.assertContains(context_driver_response, 'Комплекс К-1')
-        self.assertContains(context_driver_response, 'Горизонт 75')
-        self.assertContains(context_driver_response, 'Блок 52')
-        self.assertContains(context_driver_response, 'Скальная порода')
+        self.assertEqual(context_driver_response.context['driver_complex_label'], 'К-1')
+        # Над кругом — барабан точек, назначенных экскаватору (горизонт и порода теперь
+        # только на скрытом экране ручного режима).
+        self.assertContains(context_driver_response, f'data-driver-point-id="{dump_point.id}"')
         self.assertContains(context_driver_response, 'driver-work-dial-button is-empty')
 
         load_response = operator_client.post(
@@ -3018,10 +3549,8 @@ class AccessLoginTests(TestCase):
         self.assertContains(loaded_driver_response, 'ТОЧКА РАЗГРУЗКИ')
         self.assertContains(loaded_driver_response, 'driver-work-dial-button is-loaded')
         self.assertContains(loaded_driver_response, 'ЭКС-1')
-        self.assertContains(loaded_driver_response, 'Комплекс К-1')
-        self.assertContains(loaded_driver_response, 'Горизонт 75')
-        self.assertContains(loaded_driver_response, 'Блок 52')
-        self.assertContains(loaded_driver_response, 'Скальная порода')
+        self.assertEqual(loaded_driver_response.context['driver_complex_label'], 'К-1')
+        self.assertContains(loaded_driver_response, f'data-driver-point-id="{dump_point.id}"')
 
         complete_response = self.client.post(
             f'/driver/trip/{trip.id}/complete/',
@@ -3039,10 +3568,8 @@ class AccessLoginTests(TestCase):
         self.assertContains(empty_driver_response, 'НА ЗАГРУЗКУ')
         self.assertContains(empty_driver_response, 'driver-work-dial-button is-empty')
         self.assertContains(empty_driver_response, 'ЭКС-1')
-        self.assertContains(empty_driver_response, 'Комплекс К-1')
-        self.assertContains(empty_driver_response, 'Горизонт 75')
-        self.assertContains(empty_driver_response, 'Блок 52')
-        self.assertContains(empty_driver_response, 'Скальная порода')
+        self.assertEqual(empty_driver_response.context['driver_complex_label'], 'К-1')
+        self.assertContains(empty_driver_response, f'data-driver-point-id="{dump_point.id}"')
         self.assertTrue(
             OperationalStateEvent.objects.filter(
                 event_type='assignment_changed',
@@ -3101,7 +3628,7 @@ class AccessLoginTests(TestCase):
         self.assertContains(shift_response, 'К-1')
         self.assertContains(shift_response, 'ЭКС-1')
         self.assertContains(shift_response, 'ВЫ НАЗНАЧЕНЫ НА ЭКС-2')
-        self.assertContains(shift_response, 'ПРИНЯТЬ')
+        self.assertContains(shift_response, 'mobile-dial-action--spare is-assignment')
         self.assertNotContains(shift_response, '668:')
 
     def test_excavator_creates_trip_and_driver_completes_it(self):
@@ -3187,10 +3714,8 @@ class AccessLoginTests(TestCase):
 
         driver_shift_response = driver_client.get('/driver/shift/', HTTP_HOST='localhost')
         self.assertContains(driver_shift_response, 'ККД')
-        self.assertContains(driver_shift_response, 'Горизонт 75')
-        self.assertContains(driver_shift_response, 'Блок 52')
         self.assertContains(driver_shift_response, 'ТОЧКА РАЗГРУЗКИ')
-        self.assertContains(driver_shift_response, 'Выбор точки')
+        self.assertContains(driver_shift_response, 'Изменить точку разгрузки')
         self.assertNotContains(driver_shift_response, 'Активный рейс')
         self.assertNotContains(driver_shift_response, 'Разгрузился')
 
@@ -3235,6 +3760,101 @@ class AccessLoginTests(TestCase):
                 trip=trip,
                 actor=self.employee,
             ).exists()
+        )
+
+    def test_driver_dump_point_modal_uses_compact_action_and_all_active_points(self):
+        truck = self.create_registered_driver_shift()
+        trip = self.create_driver_trip(truck)
+        for index in range(12):
+            DumpPoint.objects.create(name=f'Точка {index:02d}')
+        inactive = DumpPoint.objects.create(name='Закрытая точка', is_active=False)
+
+        response = self.client.get(reverse('driver_shift'), HTTP_HOST='localhost')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-mobile-dial-action="manual" disabled aria-disabled="true"')
+        self.assertContains(response, 'data-mobile-dial-action="dump-point" data-driver-point-open')
+        self.assertContains(response, 'data-mobile-dial-action="free-bucket" disabled aria-disabled="true"')
+        self.assertContains(response, 'Изменить точку разгрузки')
+        self.assertContains(response, f'Рейс №{trip.id}')
+        self.assertContains(response, 'Текущая')
+        self.assertContains(response, 'Точка 11')
+        self.assertNotContains(response, inactive.name)
+        self.assertNotContains(response, 'driver-work-context-card" role="button"')
+
+    def test_driver_dump_point_action_is_disabled_without_open_trip(self):
+        self.create_registered_driver_shift()
+
+        response = self.client.get(reverse('driver_shift'), HTTP_HOST='localhost')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-mobile-dial-action="dump-point" disabled aria-disabled="true"')
+        self.assertNotContains(response, 'data-mobile-dial-action="dump-point" data-driver-point-open')
+        # Окно смены точки есть всегда, но закрыто, а его плитки неактивны: открыть его
+        # без рейса нечем. Постоянная разметка нужна, чтобы разгрузка не меняла структуру
+        # экрана и его можно было обновлять послойно.
+        self.assertContains(response, 'aria-labelledby="driver-unload-title" hidden>')
+        self.assertNotContains(response, "driver_change_unload_point")
+        self.assertNotContains(response, '<form method="post" action="/driver/trip/')
+
+    def test_driver_selecting_current_dump_point_is_server_noop(self):
+        truck = self.create_registered_driver_shift()
+        trip = self.create_driver_trip(truck)
+        before_event_count = OperationalStateEvent.objects.count()
+
+        response = self.client.post(
+            reverse('driver_change_unload_point', args=[trip.id]),
+            {'client_action_id': 'driver-current-point-noop', 'dump_point': trip.dump_point_id},
+            HTTP_HOST='localhost',
+        )
+
+        self.assertEqual(response.status_code, 302)
+        trip.refresh_from_db()
+        self.assertEqual(trip.assigned_dump_point_id, trip.dump_point_id)
+        self.assertIsNone(trip.actual_dump_point_id)
+        self.assertEqual(Trip.objects.count(), 1)
+        self.assertFalse(
+            TripClientAction.objects.filter(client_action_id='driver-current-point-noop').exists()
+        )
+        self.assertEqual(OperationalStateEvent.objects.count(), before_event_count)
+
+    def test_driver_dump_point_action_id_cannot_be_reused_for_another_point(self):
+        truck = self.create_registered_driver_shift()
+        trip = self.create_driver_trip(truck)
+        first_point = DumpPoint.objects.create(name='Склад для первого выбора')
+        incompatible_point = DumpPoint.objects.create(name='Склад для подмены')
+        url = reverse('driver_change_unload_point', args=[trip.id])
+
+        first_response = self.client.post(
+            url,
+            {'client_action_id': 'driver-point-immutable', 'dump_point': first_point.id},
+            HTTP_HOST='localhost',
+        )
+        exact_repeat_response = self.client.post(
+            url,
+            {'client_action_id': 'driver-point-immutable', 'dump_point': first_point.id},
+            HTTP_HOST='localhost',
+        )
+        repeated_response = self.client.post(
+            url,
+            {'client_action_id': 'driver-point-immutable', 'dump_point': incompatible_point.id},
+            follow=True,
+            HTTP_HOST='localhost',
+        )
+
+        self.assertEqual(first_response.status_code, 302)
+        self.assertEqual(exact_repeat_response.status_code, 302)
+        self.assertEqual(repeated_response.status_code, 200)
+        self.assertContains(repeated_response, 'Идентификатор действия уже использован для другого выбора.')
+        trip.refresh_from_db()
+        self.assertEqual(trip.actual_dump_point_id, first_point.id)
+        self.assertEqual(trip.dump_point_id, first_point.id)
+        self.assertEqual(
+            TripClientAction.objects.filter(
+                action_type='change_actual_unload_point',
+                client_action_id='driver-point-immutable',
+            ).count(),
+            1,
         )
 
     def test_driver_sees_truck_loaded_event_from_excavator_realtime_shell(self):
@@ -3325,7 +3945,62 @@ class AccessLoginTests(TestCase):
         self.assertContains(driver_shift_response, 'ККД')
         self.assertContains(driver_shift_response, 'window.applyOperationalStateRefresh')
         self.assertContains(driver_shift_response, 'data-realtime-mode="custom"')
-        self.assertContains(driver_shift_response, 'driver-mobile-shell-v215')
+        self.assertContains(driver_shift_response, 'driver-mobile-shell-v385')
+
+    def test_driver_quick_reasons_render_stars_and_drum_subset(self):
+        self.create_registered_driver_shift()
+        DowntimeReason.objects.all().update(show_for_truck_driver=False)
+        reasons = [
+            DowntimeReason.objects.create(name=f'Быстрая причина {index}', short_label=f'Б{index}', show_for_truck_driver=True, sort_order=index)
+            for index in range(1, 6)
+        ]
+        self.access.driver_quick_reasons = [reasons[0].id, reasons[2].id, reasons[4].id]
+        self.access.save(update_fields=['driver_quick_reasons'])
+        response = self.client.get(reverse('driver_work') + '?tab=work')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-driver-reason-star-id="%d" aria-pressed="true"' % reasons[0].id)
+        self.assertContains(response, 'data-driver-reason-star-id="%d" aria-pressed="false"' % reasons[1].id)
+        self.assertContains(response, 'data-driver-drum-reason-id="%d" data-driver-drum-quick="1"' % reasons[0].id)
+        self.assertContains(response, 'data-driver-drum-reason-id="%d" data-driver-drum-quick="0" hidden' % reasons[1].id)
+
+    def test_driver_quick_reasons_default_shows_every_reason_in_drum(self):
+        self.create_registered_driver_shift()
+        DowntimeReason.objects.all().update(show_for_truck_driver=False)
+        reasons = [
+            DowntimeReason.objects.create(name=f'Обычная причина {index}', short_label=f'О{index}', show_for_truck_driver=True, sort_order=index)
+            for index in range(1, 4)
+        ]
+        # Набор короче минимума считается незаданным — в барабане все причины.
+        self.access.driver_quick_reasons = [reasons[0].id]
+        self.access.save(update_fields=['driver_quick_reasons'])
+        response = self.client.get(reverse('driver_work') + '?tab=work')
+        for reason in reasons:
+            self.assertContains(response, 'data-driver-drum-reason-id="%d" data-driver-drum-quick="1"' % reason.id)
+        self.assertNotContains(response, 'data-driver-drum-quick="0"')
+
+    def test_driver_quick_reasons_endpoint_enforces_minimum_and_keeps_reference_order(self):
+        self.create_registered_driver_shift()
+        DowntimeReason.objects.all().update(show_for_truck_driver=False)
+        reasons = [
+            DowntimeReason.objects.create(name=f'Настройка {index}', short_label=f'Н{index}', show_for_truck_driver=True, sort_order=index)
+            for index in range(1, 5)
+        ]
+        url = reverse('driver_quick_reasons')
+        response = self.client.post(url, data=json.dumps({'reason_ids': [reasons[0].id, reasons[1].id]}), content_type='application/json')
+        self.assertEqual(response.status_code, 422)
+        response = self.client.post(
+            url,
+            data=json.dumps({'reason_ids': [reasons[3].id, reasons[0].id, 999999, reasons[2].id]}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.access.refresh_from_db()
+        self.assertEqual(self.access.driver_quick_reasons, [reasons[0].id, reasons[2].id, reasons[3].id])
+        self.assertIsNotNone(self.access.driver_quick_reasons_updated_at)
+        response = self.client.post(url, data=json.dumps({'reason_ids': []}), content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.access.refresh_from_db()
+        self.assertEqual(self.access.driver_quick_reasons, [])
 
     def test_driver_downtime_buttons_are_rendered_from_server_reference(self):
         truck = self.create_registered_driver_shift()
@@ -3366,7 +4041,7 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, 'driver-downtime-state-icon-pause')
         self.assertContains(response, 'class="driver-downtime-list"')
         self.assertContains(response, 'aria-label="Начать простой: Фронт"')
-        self.assertContains(response, 'registerDriverDowntimeAction')
+        self.assertIn('registerDriverDowntimeAction', driver_script())
         self.assertNotContains(response, 'registerDriverDowntimeHold')
         self.assertNotContains(response, 'Удерживайте полсекунды')
         self.assertNotContains(response, 'driverShiftOpenConfirmed')
@@ -3417,7 +4092,8 @@ class AccessLoginTests(TestCase):
     def test_driver_downtime_json_keeps_per_reason_shift_totals(self):
         truck = self.create_registered_driver_shift()
         shift = EmployeeShift.objects.get(employee=self.employee, closed_at__isnull=True)
-        shift.opened_at = timezone.now() - timedelta(hours=1)
+        now = datetime(2026, 9, 15, 1, 0, tzinfo=ZoneInfo('UTC'))
+        shift.opened_at = now - timedelta(hours=1)
         shift.save(update_fields=['opened_at'])
         first_reason = DowntimeReason.objects.create(
             name='Тест история простоя 1',
@@ -3429,7 +4105,6 @@ class AccessLoginTests(TestCase):
             short_label='История 2',
             show_for_truck_driver=True,
         )
-        now = timezone.now()
         DowntimeEvent.objects.create(
             equipment=truck,
             employee=self.employee,
@@ -3438,36 +4113,98 @@ class AccessLoginTests(TestCase):
             ended_at=now - timedelta(minutes=8),
         )
 
-        start_response = self.client.post(
-            reverse('driver_downtime_action'),
-            data=json.dumps({'action': 'start', 'reason_id': second_reason.id}),
-            content_type='application/json',
-            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
-            HTTP_ACCEPT='application/json',
-            HTTP_HOST='localhost',
-        )
+        with patch('users.views.timezone.now', return_value=now):
+            start_response = self.client.post(
+                reverse('driver_downtime_action'),
+                data=json.dumps({'action': 'start', 'reason_id': second_reason.id}),
+                content_type='application/json',
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+                HTTP_ACCEPT='application/json',
+                HTTP_HOST='localhost',
+            )
 
         self.assertEqual(start_response.status_code, 200)
         start_payload = start_response.json()
         self.assertEqual(start_payload['reason_totals'][str(first_reason.id)], 120)
-        self.assertIn(str(second_reason.id), start_payload['reason_totals'])
+        self.assertEqual(start_payload['reason_totals'].get(str(second_reason.id), 0), 0)
         self.assertEqual(start_payload['reason_id'], second_reason.id)
         self.assertTrue(start_payload['active'])
 
-        close_response = self.client.post(
-            reverse('driver_downtime_action'),
-            data=json.dumps({'action': 'close'}),
-            content_type='application/json',
-            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
-            HTTP_ACCEPT='application/json',
-            HTTP_HOST='localhost',
-        )
+        with patch('users.views.timezone.now', return_value=now + timedelta(seconds=7)):
+            close_response = self.client.post(
+                reverse('driver_downtime_action'),
+                data=json.dumps({'action': 'close'}),
+                content_type='application/json',
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+                HTTP_ACCEPT='application/json',
+                HTTP_HOST='localhost',
+            )
 
         self.assertEqual(close_response.status_code, 200)
         close_payload = close_response.json()
         self.assertFalse(close_payload['active'])
-        self.assertGreaterEqual(close_payload['reason_totals'][str(second_reason.id)], 0)
+        self.assertEqual(close_payload['reason_totals'][str(second_reason.id)], 7)
         self.assertEqual(close_payload['reason_totals'][str(first_reason.id)], 120)
+
+    def test_driver_downtime_switch_closes_previous_interval_without_resetting_total(self):
+        truck = self.create_registered_driver_shift()
+        shift = EmployeeShift.objects.get(employee=self.employee, closed_at__isnull=True)
+        base_time = timezone.now()
+        shift.opened_at = base_time - timedelta(hours=1)
+        shift.save(update_fields=['opened_at'])
+        first_reason = DowntimeReason.objects.create(
+            name='Тест переключения 1',
+            short_label='Первый',
+            show_for_truck_driver=True,
+        )
+        second_reason = DowntimeReason.objects.create(
+            name='Тест переключения 2',
+            short_label='Второй',
+            show_for_truck_driver=True,
+        )
+
+        def post_reason(reason, at):
+            with patch('users.views.timezone.now', return_value=at):
+                return self.client.post(
+                    reverse('driver_downtime_action'),
+                    data=json.dumps({'action': 'start', 'reason_id': reason.id}),
+                    content_type='application/json',
+                    HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+                    HTTP_ACCEPT='application/json',
+                    HTTP_HOST='localhost',
+                )
+
+        first_response = post_reason(first_reason, base_time)
+        switch_response = post_reason(second_reason, base_time + timedelta(seconds=7))
+        repeat_response = post_reason(second_reason, base_time + timedelta(seconds=10))
+        with patch('users.views.timezone.now', return_value=base_time + timedelta(seconds=12)):
+            close_response = self.client.post(
+                reverse('driver_downtime_action'),
+                data=json.dumps({'action': 'close'}),
+                content_type='application/json',
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+                HTTP_ACCEPT='application/json',
+                HTTP_HOST='localhost',
+            )
+
+        self.assertEqual(first_response.status_code, 200)
+        self.assertEqual(switch_response.status_code, 200)
+        self.assertEqual(switch_response.json()['action'], 'downtime_switched')
+        self.assertEqual(repeat_response.status_code, 200)
+        self.assertEqual(repeat_response.json()['action'], 'downtime_unchanged')
+        self.assertEqual(close_response.status_code, 200)
+        intervals = list(DowntimeEvent.objects.filter(equipment=truck).order_by('started_at', 'id'))
+        self.assertEqual(len(intervals), 2)
+        self.assertEqual(intervals[0].reason, first_reason)
+        self.assertEqual(intervals[0].started_at, base_time)
+        self.assertEqual(intervals[0].ended_at, base_time + timedelta(seconds=7))
+        self.assertEqual(intervals[1].reason, second_reason)
+        self.assertEqual(intervals[1].started_at, base_time + timedelta(seconds=7))
+        self.assertEqual(intervals[1].ended_at, base_time + timedelta(seconds=12))
+        close_payload = close_response.json()
+        self.assertEqual(close_payload['reason_totals'][str(first_reason.id)], 7)
+        self.assertEqual(close_payload['reason_totals'][str(second_reason.id)], 5)
+        self.assertEqual(close_payload['shift_total_seconds'], 12)
 
     def test_driver_downtime_action_validates_reason_by_workplace_and_equipment_type(self):
         truck = self.create_registered_driver_shift()
@@ -3491,7 +4228,7 @@ class AccessLoginTests(TestCase):
             follow=True,
             HTTP_HOST='localhost',
         )
-        allowed_response = self.client.post(
+        self.client.post(
             reverse('driver_downtime_action'),
             {'reason_id': allowed_reason.id},
             follow=True,
@@ -3592,16 +4329,18 @@ class AccessLoginTests(TestCase):
             response,
             'driver-work-dial is-empty is-waiting-operation is-waiting-loading',
         )
+        # Круг устроен одинаково в обоих состояниях: без рейса та же кнопка выключена.
         self.assertContains(
             response,
             'driver-work-dial-button is-empty is-waiting-operation is-waiting-loading" '
-            'data-driver-work-dial-control aria-disabled="true"',
+            'type="button" data-driver-work-dial-control data-driver-hold-button '
+            'disabled aria-disabled="true"',
         )
         self.assertContains(response, '>ОЖИДАНИЕ ПОГРУЗКИ</em>')
         self.assertNotContains(response, '>ПРИЧИНА ПРОСТОЯ</em>')
         self.assertNotContains(response, 'data-driver-unload-one-tap="true"')
 
-    def test_driver_unloading_wait_renders_yellow_one_tap_work_dial(self):
+    def test_driver_unloading_wait_renders_yellow_hold_work_dial(self):
         truck = self.create_registered_driver_shift()
         trip = self.create_driver_trip(truck)
         reason = DowntimeReason.objects.get(name='Ожидание разгрузки ККД')
@@ -3627,7 +4366,9 @@ class AccessLoginTests(TestCase):
             response,
             'driver-work-dial-button is-loaded is-waiting-operation is-waiting-unload',
         )
-        self.assertContains(response, 'data-driver-unload-one-tap="true"')
+        # Разгрузка и в ожидании разгрузки — удержанием со шкалой, не одним касанием.
+        self.assertContains(response, 'data-driver-unload-one-tap="false"')
+        self.assertContains(response, 'Удерживайте 1 секунду.')
         self.assertContains(response, '>ОЖИДАНИЕ ККД</em>')
 
     def test_driver_waiting_loading_is_rejected_after_trip_is_loaded(self):
@@ -3652,7 +4393,8 @@ class AccessLoginTests(TestCase):
         self.assertContains(
             screen_response,
             'data-driver-unavailable-message="Самосвал уже загружен"',
-            count=1,
+            # Ожидание погрузки, заправка, ТО, чистка кузова — только на пустом самосвале.
+            count=4,
         )
         self.assertEqual(action_response.status_code, 409)
         self.assertEqual(action_response.json()['code'], 'empty_truck_required')
@@ -3684,10 +4426,51 @@ class AccessLoginTests(TestCase):
         self.assertContains(
             screen_response,
             'data-driver-unavailable-message="Самосвал уже загружен"',
-            count=1,
+            # Ожидание погрузки, заправка, ТО, чистка кузова — только на пустом самосвале.
+            count=4,
         )
         self.assertEqual(action_response.status_code, 409)
         self.assertEqual(action_response.json()['code'], 'empty_truck_required')
+        self.assertFalse(DowntimeEvent.objects.filter(equipment=truck).exists())
+
+    def test_driver_point_unloading_wait_requires_trip_to_that_point(self):
+        truck = self.create_registered_driver_shift()
+        trip = self.create_driver_trip(truck)
+        skdr, _ = DumpPoint.objects.get_or_create(name='СКДР')
+        Trip.objects.filter(pk=trip.pk).update(dump_point=skdr, assigned_dump_point=skdr)
+        reason = DowntimeReason.objects.get(name='Ожидание разгрузки ККД')
+
+        response = self.client.post(
+            reverse('driver_downtime_action'),
+            data=json.dumps({'action': 'start', 'reason_id': reason.id}),
+            content_type='application/json',
+            HTTP_HOST='localhost',
+            HTTP_ACCEPT='application/json',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'dump_point_mismatch')
+        self.assertFalse(DowntimeEvent.objects.filter(equipment=truck).exists())
+        page = self.client.get('/driver/', HTTP_HOST='localhost')
+        self.assertContains(page, 'data-driver-unavailable-message="Только при рейсе на ККД"')
+
+    def test_driver_empty_only_downtimes_are_blocked_on_loaded_truck(self):
+        truck = self.create_registered_driver_shift()
+        self.create_driver_trip(truck)
+        for name in ('Чистка кузова', 'ТО', 'Заправка'):
+            with self.subTest(reason=name):
+                reason = DowntimeReason.objects.get(name=name)
+                response = self.client.post(
+                    reverse('driver_downtime_action'),
+                    data=json.dumps({'action': 'start', 'reason_id': reason.id}),
+                    content_type='application/json',
+                    HTTP_HOST='localhost',
+                    HTTP_ACCEPT='application/json',
+                    HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+                )
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.json()['code'], 'empty_truck_required')
         self.assertFalse(DowntimeEvent.objects.filter(equipment=truck).exists())
 
     def test_driver_unloading_wait_rejects_legacy_active_trip(self):
@@ -3710,15 +4493,23 @@ class AccessLoginTests(TestCase):
 
     def test_driver_loaded_truck_can_start_each_unloading_wait_flow(self):
         truck = self.create_registered_driver_shift()
-        self.create_driver_trip(truck)
+        trip = self.create_driver_trip(truck)
         unloading_wait_names = (
             'Ожидание разгрузки',
             'Ожидание разгрузки ККД',
             'Ожидание разгрузки СКДР',
         )
+        # Ожидание разгрузки на конкретной точке — только при рейсе на эту точку.
+        point_for_reason = {
+            'Ожидание разгрузки ККД': 'ККД',
+            'Ожидание разгрузки СКДР': 'СКДР',
+        }
 
         for reason in DowntimeReason.objects.filter(name__in=unloading_wait_names).order_by('name'):
             with self.subTest(reason=reason.name):
+                if reason.name in point_for_reason:
+                    point, _ = DumpPoint.objects.get_or_create(name=point_for_reason[reason.name])
+                    Trip.objects.filter(pk=trip.pk).update(dump_point=point, assigned_dump_point=point)
                 response = self.client.post(
                     reverse('driver_downtime_action'),
                     data=json.dumps({
@@ -4744,49 +5535,82 @@ class AccessLoginTests(TestCase):
         placement = ExcavatorPlacement.objects.get(excavator=excavator)
         self.assertEqual(placement.zone, ExcavatorPlacement.Zone.INACTIVE)
 
-    def test_dispatcher_shift_metrics_start_from_open_shift(self):
-        truck_type = EquipmentType.objects.create(name='Самосвал')
-        excavator_type = EquipmentType.objects.create(name='Экскаватор')
-        truck = Equipment.objects.create(equipment_type=truck_type, garage_number='10')
-        excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='1')
-        rock = RockType.objects.create(name='Скальная порода', density='2.6000', loosening_factor='1.5000')
-        dump_point = DumpPoint.objects.create(name='ККД')
-        dispatcher_role = Role.objects.create(code='dispatcher', name='Диспетчер')
-        dispatcher = Employee.objects.create(full_name='Тестовый диспетчер')
-        access = EmployeeAccess.objects.create(employee=dispatcher, role=dispatcher_role, access_code='5000')
-        old_trip = Trip.objects.create(
-            excavator=excavator,
-            truck=truck,
-            rock_type=rock,
-            dump_point=dump_point,
-            status=TripStatus.ACTIVE,
-            volume_m3=Decimal('57.00'),
+    def test_dispatcher_shift_metrics_follow_loading_shift_attribution(self):
+        fixed_now = datetime(
+            2026, 9, 21, 10, 0,
+            tzinfo=ZoneInfo('Asia/Vladivostok'),
         )
-        old_trip.created_at = timezone.now() - timedelta(hours=2)
-        old_trip.save(update_fields=['created_at'])
-        EmployeeShift.objects.create(
-            employee=dispatcher,
-            shift_type='day',
-            workplace_code='dispatcher',
-            opened_at=timezone.now() - timedelta(hours=1),
-            opened_by=dispatcher,
-        )
-        Trip.objects.create(
-            excavator=excavator,
-            truck=truck,
-            rock_type=rock,
-            dump_point=dump_point,
-            status=TripStatus.ACTIVE,
-            volume_m3=Decimal('22.00'),
-        )
-        session = self.client.session
-        session['employee_access_id'] = access.id
-        session.save()
 
-        response = self.client.get('/dispatcher/control/', HTTP_HOST='localhost')
+        with patch('django.utils.timezone.now', return_value=fixed_now):
+            truck_type = EquipmentType.objects.create(name='Самосвал')
+            excavator_type = EquipmentType.objects.create(name='Экскаватор')
+            old_truck = Equipment.objects.create(equipment_type=truck_type, garage_number='09')
+            current_truck = Equipment.objects.create(equipment_type=truck_type, garage_number='10')
+            excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='1')
+            rock = RockType.objects.create(
+                name='Скальная порода',
+                density='2.6000',
+                loosening_factor='1.5000',
+            )
+            dump_point = DumpPoint.objects.create(name='ККД')
+            dispatcher_role = Role.objects.create(code='dispatcher', name='Диспетчер')
+            dispatcher = Employee.objects.create(full_name='Тестовый диспетчер')
+            access = EmployeeAccess.objects.create(
+                employee=dispatcher,
+                role=dispatcher_role,
+                access_code='5000',
+            )
+            old_operator = Employee.objects.create(full_name='Машинист прошлой смены')
+            current_operator = Employee.objects.create(full_name='Машинист текущей смены')
+            old_loading_shift = EmployeeShift.objects.create(
+                employee=old_operator,
+                shift_type='night',
+                equipment=excavator,
+                opened_at=fixed_now.replace(hour=19) - timedelta(days=1),
+                closed_at=fixed_now.replace(hour=7),
+            )
+            current_loading_shift = EmployeeShift.objects.create(
+                employee=current_operator,
+                shift_type='day',
+                equipment=excavator,
+                opened_at=fixed_now.replace(hour=7),
+            )
+            EmployeeShift.objects.create(
+                employee=dispatcher,
+                shift_type='day',
+                workplace_code='dispatcher',
+                opened_at=fixed_now.replace(hour=7),
+                opened_by=dispatcher,
+            )
+            Trip.objects.create(
+                excavator=excavator,
+                truck=old_truck,
+                loading_shift=old_loading_shift,
+                rock_type=rock,
+                dump_point=dump_point,
+                status=TripStatus.LOADED_WAITING_UNLOAD,
+                volume_m3=Decimal('57.00'),
+            )
+            Trip.objects.create(
+                excavator=excavator,
+                truck=current_truck,
+                loading_shift=current_loading_shift,
+                rock_type=rock,
+                dump_point=dump_point,
+                status=TripStatus.LOADED_WAITING_UNLOAD,
+                volume_m3=Decimal('22.00'),
+            )
+            session = self.client.session
+            session['employee_access_id'] = access.id
+            session.save()
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context['dispatcher_dashboard']['dispatcher_kpis']['fact_tons'], '22')
+            response = self.client.get('/dispatcher/control/', HTTP_HOST='localhost')
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.context['dispatcher_dashboard']['dispatcher_kpis']['fact_tons'],
+                '22',
+            )
 
     def test_dispatcher_service_action_preserves_current_filters(self):
         truck_type = EquipmentType.objects.create(name='Самосвал')
@@ -5602,7 +6426,7 @@ class AccessLoginTests(TestCase):
         rock = RockType.objects.create(name='Rock')
         dump_point = DumpPoint.objects.create(name='Dump')
         mechanic_role = Role.objects.create(code='mechanic', name='Mechanic')
-        operator_role = Role.objects.create(code='excavator_operator', name='Operator')
+        Role.objects.create(code='excavator_operator', name='Operator')
         mechanic = Employee.objects.create(full_name='Mechanic MVP')
         operator = Employee.objects.create(full_name='Operator MVP')
         EmployeeAccess.objects.create(employee=mechanic, role=mechanic_role, access_code='7000')
@@ -5851,7 +6675,7 @@ class AccessLoginTests(TestCase):
         excavator_type = EquipmentType.objects.create(name='Excavator')
         excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='1')
         dispatcher_role = Role.objects.create(code='dispatcher', name='Dispatcher')
-        mechanic_role = Role.objects.create(code='mechanic', name='Mechanic')
+        Role.objects.create(code='mechanic', name='Mechanic')
         dispatcher = Employee.objects.create(full_name='Dispatcher MVP')
         mechanic = Employee.objects.create(full_name='Mechanic MVP')
         EmployeeAccess.objects.create(employee=dispatcher, role=dispatcher_role, access_code='5000')
@@ -5876,7 +6700,7 @@ class AccessLoginTests(TestCase):
         excavator_type = EquipmentType.objects.create(name='Excavator')
         excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='1')
         dispatcher_role = Role.objects.create(code='dispatcher', name='Dispatcher')
-        mechanic_role = Role.objects.create(code='mechanic', name='Mechanic')
+        Role.objects.create(code='mechanic', name='Mechanic')
         dispatcher = Employee.objects.create(full_name='Dispatcher MVP')
         mechanic = Employee.objects.create(full_name='Mechanic MVP')
         EmployeeAccess.objects.create(employee=dispatcher, role=dispatcher_role, access_code='5000')
@@ -5916,7 +6740,7 @@ class AccessLoginTests(TestCase):
         excavator_type = EquipmentType.objects.create(name='Excavator')
         excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='1')
         manager_role = Role.objects.create(code='manager', name='Manager')
-        mechanic_role = Role.objects.create(code='mechanic', name='Mechanic')
+        Role.objects.create(code='mechanic', name='Mechanic')
         manager = Employee.objects.create(full_name='Manager MVP')
         mechanic = Employee.objects.create(full_name='Mechanic MVP')
         EmployeeAccess.objects.create(employee=manager, role=manager_role, access_code='6000')

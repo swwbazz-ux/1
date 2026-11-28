@@ -4,10 +4,12 @@ from datetime import datetime, timedelta
 from contextlib import nullcontext
 from decimal import Decimal
 from io import BytesIO
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
+from django import forms
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.forms import modelform_factory
 from django.forms.models import construct_instance
@@ -26,23 +28,26 @@ from openpyxl import Workbook
 
 from assignments.models import (
     AssignmentStatus,
+    ExcavatorDumpPointSetting,
     ExcavatorPlacement,
     HaulAssignment,
     HaulAssignmentAction,
 )
 from assignments.services import (
     WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES,
-    apply_pending_haul_assignment,
+    accept_haul_assignment_now,
     clear_active_equipment_assignment,
     get_active_equipment_assignment,
     reconcile_due_haul_assignments,
     work_assignment_state,
 )
 from core.models import (
+    OfflineFieldEvent,
     OperationalStateEvent,
     OperationalStateVersion,
     bump_operational_state,
     lock_production_state,
+    rotate_operational_journal_epoch,
 )
 from core.operational_fragments import operational_fragment_response
 from downtimes.driver_workflow import (
@@ -52,6 +57,9 @@ from downtimes.driver_workflow import (
     driver_downtime_opens_work,
     driver_downtime_requires_empty_truck,
     driver_downtime_requires_loaded_trip,
+    driver_downtime_required_dump_point_key,
+    driver_downtime_start_conflict,
+    driver_downtime_unavailable_message,
 )
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import (
@@ -63,6 +71,7 @@ from references.models import (
     EquipmentState,
     EquipmentType,
     RockType,
+    TruckCapacityRule,
 )
 from reports.forms import RatingPeriodReferenceForm
 from reports.models import RatingPeriod, ReportTemplate
@@ -85,6 +94,7 @@ from shifts.services import (
     DriverShiftCloseConfirmationRequired,
     DriverShiftCloseIdempotencyConflict,
     driver_close_request_signature,
+    driver_open_shift_queryset,
     ensure_driver_close_action_matches,
     find_other_role_open_shift,
     open_driver_shift,
@@ -95,6 +105,7 @@ from shifts.services import (
     plan_unit_label,
     progress_cycle_visual_context,
     recent_shift_reading_corrections,
+    refresh_open_shift_plan_snapshots_for_group,
 )
 from trips.manual_loading import trip_driver_control_filter
 from trips.models import DispatcherActionLog, OPEN_TRIP_STATUSES, Trip, TripClientAction, TripStatus
@@ -105,8 +116,8 @@ from .access_auth import (
     find_unactivated_accesses_by_phone,
 )
 from .app_catalog import (
-    APP_CATALOG_ROLE_CODES,
-    APP_CATALOG_ROLES,
+    PUBLIC_APP_CATALOG_ROLE_CODES,
+    PUBLIC_APP_CATALOG_ROLES,
     app_catalog_public_url,
     app_catalog_items,
     role_app_qr_asset_path,
@@ -142,7 +153,6 @@ from .forms import (
     DriverCloseShiftForm,
     DriverOpenShiftForm,
     DriverPrimaryRegistrationForm,
-    is_valid_russian_mobile_phone,
     normalize_phone,
     PersonnelPositionReferenceForm,
 )
@@ -161,8 +171,13 @@ from .models import (
     WatchComposition,
     WorkSchedule,
 )
-from .live_monitor import attach_application_presence, application_presence_by_employee_ids
+from .live_monitor import (
+    attach_application_presence,
+    application_presence_by_employee_ids,
+    force_end_access_sessions,
+)
 from .registration_dashboard import build_registration_dashboard
+from .redaction import redact_log_values
 from .oup_undo import (
     get_oup_action_undo_state,
     undo_oup_action,
@@ -237,7 +252,7 @@ INTERFACE_MAP = [
             {'title': 'Зам. начальника горного участка', 'url': '/deputy-mining-manager/', 'code': 'роль зам. начальника', 'note': 'Расстановка сотрудников по технике на две смены'},
             {'title': 'Отдел управления персоналом', 'url': '/oup/', 'code': '800000 / роль ОУП', 'note': 'Создание, ведение и увольнение сотрудников'},
             {'title': 'Табельщик', 'url': '/timekeeper/', 'code': '900000 / роль табельщика', 'note': 'Сбор данных перевахты, Excel и оформление одобренных продлений'},
-            {'title': 'Начальник участка', 'url': '/site-manager/extensions/', 'code': '910000 / роль начальника участка', 'note': 'Согласование заявок на продление вахты'},
+            {'title': 'Начальник участка', 'url': '/site-manager/', 'code': '910000 / роль начальника участка', 'note': 'Согласование заявок на продление вахты'},
             {'title': 'Ответ сотрудника по перевахте', 'url': '/my/rotation/', 'code': '920000 / любой активный доступ', 'note': 'Маршрут, даты, смена или запрос на продление'},
             {'title': 'Диспетчерский пульт', 'url': '/dispatcher/control/', 'code': '5000', 'note': 'Контроль активных рейсов и назначений'},
             {'title': 'Механическая служба', 'url': '/mechanic/downtimes/', 'code': '7000 / роль механика', 'note': 'Открытие и закрытие механических простоев по технике'},
@@ -275,7 +290,7 @@ DEMO_ACCESS_CODES = [
 ]
 
 
-DRIVER_SHELL_VERSION = 'driver-mobile-shell-v215'
+DRIVER_SHELL_VERSION = 'driver-mobile-shell-v385'
 
 DRIVER_MANIFEST = {
     'id': '/driver/',
@@ -331,6 +346,26 @@ const CORE_ASSETS = [
     PRIVACY_POLICY_URL,
     "/static/portal/css/portal-shell-v5.css?v=7",
     "/static/js/driver-offline-outbox-v2.js?v={DRIVER_SHELL_VERSION}",
+    "/static/js/driver-local-shift-v1.js?v={DRIVER_SHELL_VERSION}",
+    "/static/js/driver-manifest-local-v1.js?v={DRIVER_SHELL_VERSION}",
+    "/static/js/driver-haptics-v1.js?v={DRIVER_SHELL_VERSION}",
+    "/static/js/driver-native-push-v1.js?v={DRIVER_SHELL_VERSION}",
+    "/static/css/mobile-dial-actions-v1.css?v={DRIVER_SHELL_VERSION}",
+    "/static/js/mobile-dial-actions-v1.js?v={DRIVER_SHELL_VERSION}",
+    "/static/css/driver-free-bucket-v1.css?v={DRIVER_SHELL_VERSION}",
+    "/static/js/driver-free-bucket-v1.js?v={DRIVER_SHELL_VERSION}",
+    "/static/css/excavator-work-v55.css?v={DRIVER_SHELL_VERSION}",
+    "/static/css/excavator-work-v55-final.css?v={DRIVER_SHELL_VERSION}",
+    "/static/css/excavator-work-v55-shift.css?v={DRIVER_SHELL_VERSION}",
+    "/static/css/excavator-manual-loading-v1.css?v={DRIVER_SHELL_VERSION}",
+    "/static/css/excavator-free-bucket-v1.css?v={DRIVER_SHELL_VERSION}",
+    "/static/css/driver-manual-excavator-workspace-v1.css?v={DRIVER_SHELL_VERSION}",
+    "/static/js/excavator-dashboard-drag-v1.js?v={DRIVER_SHELL_VERSION}",
+    "/static/js/excavator-dump-return-swipe-v1.js?v={DRIVER_SHELL_VERSION}",
+    "/static/js/equipment-label-fit-v1.js?v={DRIVER_SHELL_VERSION}",
+    "/static/js/driver-manual-excavator-workspace-v1.js?v={DRIVER_SHELL_VERSION}",
+    "/static/css/driver-downtime-drum-v1.css?v={DRIVER_SHELL_VERSION}",
+    "/static/js/driver-downtime-drum-v1.js?v={DRIVER_SHELL_VERSION}",
     "/static/portal/js/portal-shell-v5.js",
     "/static/css/app.css",
     "/static/css/mobile-role-login-v1.css",
@@ -347,6 +382,18 @@ const CORE_ASSETS = [
     "/static/img/pwa/driver-maskable-512.png",
     "/static/img/start/start-hero-v1.webp",
     "/static/img/start/start-hero-v1.jpg",
+    // Иконки техники окна свободного ковша и ручного режима: без них окно
+    // без сети показывало пустые плитки, на слабой сети ждало их каждый раз.
+    "/static/img/equipment/excavator-gray.png",
+    "/static/img/equipment/excavator-yellow.png",
+    "/static/img/equipment/excavator-blue.png",
+    "/static/img/equipment/excavator-green.png",
+    "/static/img/equipment/excavator-red.png",
+    "/static/img/equipment/truck-gray.png",
+    "/static/img/equipment/truck-yellow.png",
+    "/static/img/equipment/truck-blue.png",
+    "/static/img/equipment/truck-green.png",
+    "/static/img/equipment/truck-red.png",
     "/static/audio/driver/driver_truck_assigned.wav",
     "/static/audio/driver/driver_action_ok.wav",
     "/static/audio/driver/driver_action_error.wav",
@@ -398,11 +445,42 @@ self.addEventListener("activate", (event) => {{
     );
 }});
 
+// Приложение не ждёт сеть (владелец, 30.09.2026). Раньше всё — оболочка,
+// статика, картинки — шло «сначала сеть» без срока: на слабом сигнале каждый
+// запуск и каждый файл висели, пока сеть не ответит или не оборвётся. Теперь:
+// версионированная статика (?v=) — из кэша, в сеть только если её там нет;
+// прочая статика и картинки — из кэша сразу, обновление в фоне; оболочка —
+// проверенная копия из кэша сразу, свежая в фоне; сеть без кэша — со сроком,
+// как у машиниста (fetchWithExcavatorTimeout, Codex c05a5925).
+const NETWORK_FALLBACK_TIMEOUT_MS = 3500;
+// Проверенная оболочка из кэша моложе этого срока в сеть не перепроверяется:
+// быстрый перезапуск не должен давать ни одного запроса оболочки и статики.
+// Текущее состояние экран всё равно сверяет фрагментом (driver-shift-v1.js).
+const SHELL_REVALIDATE_AFTER_MS = 15 * 60 * 1000;
+
+async function fetchWithDriverTimeout(request, options) {{
+    if (typeof AbortController !== "function") return fetch(request, options);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), NETWORK_FALLBACK_TIMEOUT_MS);
+    try {{
+        return await fetch(request, Object.assign({{}}, options || {{}}, {{ signal: controller.signal }}));
+    }} finally {{
+        clearTimeout(timeout);
+    }}
+}}
+
+function offlineStaticResponse() {{
+    return new Response(
+        "Ресурс недоступен без сети.",
+        {{ status: 503, headers: {{ "Content-Type": "text/plain; charset=utf-8" }} }}
+    );
+}}
+
 async function networkFirst(request, fallbackUrl) {{
     const cache = await caches.open(CACHE_NAME);
     try {{
         const freshRequest = new Request(request, {{ cache: "no-store" }});
-        const response = await fetch(freshRequest);
+        const response = await fetchWithDriverTimeout(freshRequest);
         if (response && response.ok) {{
             cache.put(request, response.clone());
         }}
@@ -460,6 +538,13 @@ async function cacheAuthenticatedDriverShell(cache, shellUrl, response) {{
     if (!dependencies.length) return false;
     try {{
         for (const dependency of dependencies) {{
+            // Файл с версией в адресе не меняется, пока версия та же: повторно
+            // его не качаем — фоновое обновление оболочки при каждом запуске
+            // иначе тянуло бы всю статику заново.
+            if (dependency.includes("?v=") || dependency.includes("&v=")) {{
+                const cached = await cache.match(dependency);
+                if (cached && cached.ok) continue;
+            }}
             const request = new Request(dependency, {{ cache: "no-store", credentials: "same-origin" }});
             const asset = await fetch(request);
             if (!asset || !asset.ok) return false;
@@ -529,32 +614,110 @@ async function matchDriverShellAcrossCaches(request) {{
     return null;
 }}
 
-async function networkFirstDriverShell(request) {{
+async function matchCurrentDriverShell(request) {{
     const cache = await caches.open(CACHE_NAME);
+    for (const candidate of [request, APP_SHELL_URL, LEGACY_SHELL_URL]) {{
+        const response = await cache.match(candidate);
+        if (await driverShellClosureComplete(cache, response)) return response;
+    }}
+    return null;
+}}
+
+function offlineShellResponse() {{
+    return new Response(
+        '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
+        + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        + '<title>Нет связи</title><style>body{{margin:0;min-height:100vh;display:grid;place-items:center;'
+        + 'background:#030708;color:#e6f0f2;font:18px/1.4 system-ui,sans-serif;text-align:center;padding:24px}}'
+        + 'button{{margin-top:20px;padding:14px 28px;font-size:18px;border-radius:12px;border:0;'
+        + 'background:#1f8a70;color:#fff}}</style></head><body><main><h1>Нет связи с сервером</h1>'
+        + '<p>Приложение ещё ни разу не открывалось на этом телефоне с сетью, поэтому показать его нечем.'
+        + ' Как только появится связь, экран откроется сам.</p>'
+        + '<button type="button" onclick="location.reload()">Повторить</button></main>'
+        + '<script>setTimeout(function(){{location.reload()}},10000)</script></body></html>',
+        {{ status: 503, headers: {{ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }} }}
+    );
+}}
+
+async function cacheFirstDriverShell(event, request) {{
+    const cache = await caches.open(CACHE_NAME);
+    // Ответ отдаётся, как только пришли заголовки; тело кладётся в кэш в фоне.
+    // Если дожидаться записи в кэш, остановившееся после заголовков тело
+    // подвешивало бы и открытие экрана (разбор c05a5925, 30.09.2026).
+    const revalidation = async () => {{
+        try {{
+            const response = await fetch(new Request(request, {{ cache: "no-store" }}));
+            event.waitUntil(
+                cacheAuthenticatedDriverShell(cache, request, response.clone()).catch(() => false)
+            );
+            return response;
+        }} catch (error) {{
+            return null;
+        }}
+    }};
+    const cached = await matchCurrentDriverShell(request);
+    // Экран — сразу из проверенного кэша; свежая оболочка ложится в кэш в фоне
+    // (не чаще SHELL_REVALIDATE_AFTER_MS) и пригодится при следующем запуске.
+    // Текущее состояние смены и рейса экран догружает сам (фрагмент).
+    if (cached) {{
+        const cachedAt = Date.parse(cached.headers.get("Date") || "") || 0;
+        if (!cachedAt || Date.now() - cachedAt > SHELL_REVALIDATE_AFTER_MS) {{
+            event.waitUntil(revalidation());
+        }}
+        return cached;
+    }}
+    const pending = revalidation();
+    event.waitUntil(pending);
+    const fresh = await Promise.race([
+        pending,
+        new Promise((resolve) => setTimeout(() => resolve(null), NETWORK_FALLBACK_TIMEOUT_MS)),
+    ]);
+    if (fresh) return fresh;
+    return (await matchDriverShellAcrossCaches(request)) || offlineShellResponse();
+}}
+
+async function cacheFirstVersionedStatic(request) {{
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(request);
+    if (cached && cached.ok) return cached;
     try {{
-        const freshRequest = new Request(request, {{ cache: "no-store" }});
-        const response = await fetch(freshRequest);
-        await cacheAuthenticatedDriverShell(cache, request, response);
+        const response = await fetchWithDriverTimeout(request);
+        if (response && response.ok) cache.put(request, response.clone()).catch(() => undefined);
         return response;
     }} catch (error) {{
-        return (await matchDriverShellAcrossCaches(request)) || Response.error();
+        return (await matchStaticAcrossDriverCaches(request)) || offlineStaticResponse();
     }}
 }}
 
-async function networkFirstStatic(request) {{
-    const cache = await caches.open(CACHE_NAME);
-    try {{
-        const response = await fetch(request, {{ cache: "no-store" }});
-        if (response && response.ok) {{
-            await cache.put(request, response.clone());
-        }}
-        return response;
-    }} catch (error) {{
-        return (await cache.match(request)) || new Response(
-            "Ресурс недоступен без сети.",
-            {{ status: 503, headers: {{ "Content-Type": "text/plain; charset=utf-8" }} }}
-        );
+// Тот же файл из кэша прежней версии оболочки — пока новая ещё докачивается.
+async function matchStaticAcrossDriverCaches(request) {{
+    const names = (await caches.keys()).filter((name) => name.startsWith(CACHE_PREFIX));
+    for (const name of names.reverse()) {{
+        const cached = await (await caches.open(name)).match(request, {{ ignoreSearch: false }});
+        if (cached && cached.ok) return cached;
     }}
+    return null;
+}}
+
+async function staleWhileRevalidateStatic(event, request) {{
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(request);
+    const refresh = (async () => {{
+        try {{
+            const response = await fetchWithDriverTimeout(request, {{ cache: "no-store" }});
+            if (response && response.ok) {{
+                event.waitUntil(cache.put(request, response.clone()).catch(() => undefined));
+            }}
+            return response;
+        }} catch (error) {{
+            return null;
+        }}
+    }})();
+    if (cached && cached.ok) {{
+        event.waitUntil(refresh);
+        return cached;
+    }}
+    return (await refresh) || offlineStaticResponse();
 }}
 
 self.addEventListener("fetch", (event) => {{
@@ -575,7 +738,7 @@ self.addEventListener("fetch", (event) => {{
         return;
     }}
     if (request.mode === "navigate" || url.pathname === APP_SHELL_URL || url.pathname === LEGACY_SHELL_URL) {{
-        event.respondWith(networkFirstDriverShell(request));
+        event.respondWith(cacheFirstDriverShell(event, request));
         return;
     }}
     if (url.pathname === MANIFEST_URL) {{
@@ -583,7 +746,18 @@ self.addEventListener("fetch", (event) => {{
         return;
     }}
     if (url.pathname.startsWith("/static/")) {{
-        event.respondWith(networkFirstStatic(request));
+        // Статика выпуска (общий сборщик role_apps.add_release_static_cache) —
+        // своим штатным путём, прочая версионированная — из кэша, остальное —
+        // из кэша с обновлением в фоне.
+        event.respondWith(
+            typeof isReleaseStaticRequest === "function" && isReleaseStaticRequest(url) ? cacheFirstReleaseStatic(request)
+                : url.searchParams.has("v") ? cacheFirstVersionedStatic(request)
+                // Картинки и звуки предзагружены при установке каждой версии
+                // (CORE_ASSETS) — берутся из кэша без фоновых запросов.
+                : url.pathname.startsWith("/static/img/") || url.pathname.startsWith("/static/audio/")
+                    ? cacheFirstVersionedStatic(request)
+                : staleWhileRevalidateStatic(event, request)
+        );
     }}
 }});
 
@@ -607,6 +781,28 @@ self.addEventListener("message", (event) => {{
         }}
         return;
     }}
+    if (event.data.type === "REFRESH_AUTHENTICATED_SHELL") {{
+        // Экран подтвердил действия на сервере или уходит в фон: кладём в кэш
+        // свежую страницу. Без этого перезапуск без сети показывал состояние
+        // с последней загрузки (не чаще SHELL_REVALIDATE_AFTER_MS): отменённый
+        // ковш, уже разгруженный рейс (матрица без сети A2/B4, 30.09.2026).
+        // Записи того же адреса с параметрами (?tab=…) убираем — они бы
+        // перекрыли свежую страницу при холодном старте.
+        const work = caches.open(CACHE_NAME).then(async (cache) => {{
+            const response = await fetchWithDriverTimeout(
+                new Request(APP_SHELL_URL, {{ cache: "no-store", credentials: "same-origin" }})
+            );
+            if (!(await cacheAuthenticatedDriverShell(cache, APP_SHELL_URL, response))) return false;
+            const keys = await cache.keys();
+            await Promise.all(keys.map((request) => {{
+                const url = new URL(request.url);
+                return url.pathname === APP_SHELL_URL && url.search ? cache.delete(request) : false;
+            }}));
+            return true;
+        }}).catch(() => false);
+        event.waitUntil(work);
+        return;
+    }}
     if (event.data.type === "GET_VERSION" && event.ports && event.ports[0]) {{
         event.ports[0].postMessage({{
             version: CACHE_NAME,
@@ -619,12 +815,21 @@ self.addEventListener("message", (event) => {{
 """.strip()
 
 
+def _session_generation_is_stale(request, access):
+    """Поколение сессии не совпадает с текущим у доступа (сессия отозвана)."""
+    session_generation = request.session.get(ACTIVE_ROLE_GENERATION_SESSION_KEY)
+    if not access.last_login_at or not session_generation:
+        return False
+    parsed_generation = parse_datetime(str(session_generation))
+    return bool(parsed_generation and parsed_generation != access.last_login_at)
+
+
 def get_current_access(request):
     access_id = request.session.get('employee_access_id')
     if not access_id:
         return None
-    expire_due_temporary_work_transfers()
-    access_queryset = (
+    expired_transfers = expire_due_temporary_work_transfers()
+    access = (
         EmployeeAccess.objects
         .select_related('employee', 'role')
         .filter(
@@ -635,11 +840,24 @@ def get_current_access(request):
             employee__status=Employee.Status.ACTIVE,
             role__is_active=True,
         )
+        .first()
     )
+    if (
+        access
+        and expired_transfers
+        and any(
+            transfer.employee_id == access.employee_id
+            for transfer in expired_transfers
+        )
+    ):
+        # Истечение перевода только что пересобрало доступ этого сотрудника и
+        # отозвало его сессии. Текущую сессию закрываем, иначе ответ на этот
+        # запрос сохранит её заново со старым поколением.
+        request.session.flush()
+        return None
     role_app = get_role_app_for_request(request)
-    if role_app:
-        access_queryset = access_queryset.filter(role__code=role_app.role_code)
-    access = access_queryset.first()
+    if access and role_app and access.role.code != role_app.role_code:
+        access = None
     if access and not employee_has_effective_access_role(access.employee, access.role.code):
         return None
     return access
@@ -672,7 +890,6 @@ def log_admin_action(actor, action, obj=None, old_value='', new_value='', commen
         new_value=new_value,
         comment=comment,
     )
-
 
 
 def redirect_after_admin_action(request, fallback_view, **kwargs):
@@ -772,15 +989,22 @@ def _phone_accesses_have_duplicate_role(candidates):
     return False
 
 
-def _phone_access_conflict_response(request, candidates, *, role_app, allowed_role_codes, login_role_app, phone):
+def _phone_access_conflict_response(
+    request, candidates, *, role_app, allowed_role_codes, login_role_app, phone,
+    allow_same_employee_multiple_roles=False,
+):
     """Номер с несколькими записями доступа.
 
     Дубли одной роли — «нужна помощь администратора». Разные роли на общем
     входе driverform.ru — не ошибка, а сотрудник с несколькими ролями: вход
     продолжается как обычно (номер → PIN), а после PIN он выбирает приложение
-    на экране /apps/choose/. Возвращает None, когда конфликта нет."""
-    if not _phone_accesses_have_duplicate_role(candidates) and role_app is None and not allowed_role_codes:
-        return None
+    на экране /apps/choose/. Для целевого входа можно разрешить переход к PIN
+    при нескольких действующих ролях одной карточки сотрудника."""
+    if not _phone_accesses_have_duplicate_role(candidates):
+        if role_app is None and not allowed_role_codes:
+            return None
+        if allow_same_employee_multiple_roles and len({access.employee_id for access in candidates}) == 1:
+            return None
     return render(
         request,
         'users/login_phone_not_found.html',
@@ -794,9 +1018,8 @@ def _phone_access_conflict_response(request, candidates, *, role_app, allowed_ro
     )
 
 
-def _own_catalog_apps(employee):
-    """Активированные роли сотрудника, у которых есть приложение в каталоге,
-    в порядке каталога: [(app, access), ...]."""
+def _own_catalog_apps(employee, *, include_admin_clerk=True):
+    """Доступные приложения сотрудника и запись для входа в каждое из них."""
     accesses = {
         access.role.code: access
         for access in EmployeeAccess.objects
@@ -806,12 +1029,15 @@ def _own_catalog_apps(employee):
             is_active=True,
             status=EmployeeAccess.Status.ACTIVATED,
             role__is_active=True,
-            role__code__in=APP_CATALOG_ROLE_CODES,
+            role__code__in=PUBLIC_APP_CATALOG_ROLE_CODES,
         )
         if employee_has_effective_access_role(access.employee, access.role.code)
     }
+    # Администратор уже допущен к /clerk/ со своей записью доступа.
+    if include_admin_clerk and 'admin' in accesses:
+        accesses.setdefault('settlement_clerk', accesses['admin'])
     result = []
-    for role_code in APP_CATALOG_ROLE_CODES:
+    for role_code in PUBLIC_APP_CATALOG_ROLE_CODES:
         app = get_role_app(role_code)
         if app is not None and role_code in accesses:
             result.append((app, accesses[role_code]))
@@ -832,10 +1058,15 @@ def app_choose_view(request):
     own_apps = _own_catalog_apps(access.employee)
     if request.method == 'POST':
         role_code = (request.POST.get('role_code') or '').strip()
-        target = next((item_access for app, item_access in own_apps if app.role_code == role_code), None)
-        if target is None:
+        selected = next((item for item in own_apps if item[0].role_code == role_code), None)
+        if selected is None:
             messages.error(request, 'Это приложение вам не назначено.')
             return redirect('app_choose')
+        app, target = selected
+        if app.role_code == 'settlement_clerk' and access.role.code == 'admin':
+            return redirect(app.start_url)
+        if app.role_code != target.role.code and target.pk == access.pk:
+            return redirect(app.start_url)
         try:
             with transaction.atomic():
                 activate_role_session(request, target)
@@ -843,7 +1074,7 @@ def app_choose_view(request):
             messages.error(request, '; '.join(error.messages))
             return redirect('app_choose')
         request.session.cycle_key()
-        return redirect(_role_landing_url(target))
+        return redirect(app.start_url)
     if not own_apps:
         return redirect(_role_landing_url(access))
     response = render(
@@ -855,7 +1086,7 @@ def app_choose_view(request):
             'own_apps': [
                 {
                     'role_code': app.role_code,
-                    'label': dict(APP_CATALOG_ROLES).get(app.role_code, app.short_name),
+                    'label': dict(PUBLIC_APP_CATALOG_ROLES).get(app.role_code, app.short_name),
                     'description': app.description,
                     'icon_url': app.icon_192_url,
                     'theme_color': app.theme_color,
@@ -895,7 +1126,7 @@ def app_catalog_view(request):
 
 @require_GET
 def app_catalog_qr_view(request, role_code):
-    if role_code not in APP_CATALOG_ROLE_CODES:
+    if role_code not in PUBLIC_APP_CATALOG_ROLE_CODES:
         raise Http404
     response = redirect(static(role_app_qr_asset_path(role_code)))
     response['Cache-Control'] = 'public, max-age=86400'
@@ -995,7 +1226,10 @@ def login_view(
     allowed_role_codes=None,
     target_role_app=None,
     forced_next_url='',
+    allow_same_employee_multiple_active_roles=False,
 ):
+    if request.session.get('mining_master_tablet_device'):
+        return redirect('mining_master_tablet_login')
     role_app = get_role_app_for_request(request)
     login_role_app = target_role_app or role_app
     combined_mobile_login = bool(
@@ -1024,6 +1258,13 @@ def login_view(
         ),
     )
     current_access = get_current_access(request) if request.method == 'GET' else None
+    if (
+        current_access
+        and role_app
+        and role_app.role_code == 'deputy_mining_manager'
+        and not role_session_state(request, current_access)['is_active']
+    ):
+        current_access = None
     rating_tv_reauthentication_required = bool(
         current_access
         and next_url == reverse('driver_rating_tv')
@@ -1108,6 +1349,7 @@ def login_view(
                 request, activated,
                 role_app=role_app, allowed_role_codes=allowed_role_codes,
                 login_role_app=login_role_app, phone=phone,
+                allow_same_employee_multiple_roles=allow_same_employee_multiple_active_roles,
             )
             if conflict is not None:
                 return conflict
@@ -1241,6 +1483,7 @@ def login_view(
                 else None
             ),
             role_codes=allowed_role_codes,
+            preferred_role_code='admin' if target_role_app and target_role_app.role_code == 'settlement_clerk' else None,
         )
         if access and not employee_has_effective_access_role(
             access.employee,
@@ -1356,13 +1599,13 @@ def login_view(
             request.session.cycle_key()
             set_session_device_kind(request, selected_device_kind)
             landing_url = next_url or _role_landing_url(access)
-            # Единый вход, несколько ролей на одном номере и PIN: после PIN —
-            # выбор приложения одним нажатием, а не первая попавшаяся роль.
+            # Вход по телефону предлагает все рабочие места. Старый вход
+            # только по коду сохраняет стартовый экран своей назначенной роли.
             if (
                 not next_url
                 and role_app is None
                 and not allowed_role_codes
-                and len(_own_catalog_apps(locked_access.employee)) > 1
+                and len(_own_catalog_apps(locked_access.employee, include_admin_clerk=bool(phone))) > 1
             ):
                 landing_url = reverse('app_choose')
             response = _login_redirect_response(request, landing_url)
@@ -1535,6 +1778,8 @@ def reclaim_role_session_view(request):
 
 
 def activate_access_view(request):
+    if request.session.get('mining_master_tablet_device'):
+        return redirect('mining_master_tablet_activate')
     access_id = request.session.get('pending_activation_access_id')
     if not access_id:
         return redirect('login')
@@ -1655,6 +1900,8 @@ def activate_access_view(request):
 
 
 def logout_view(request):
+    from trips.dispatcher_duty import record_dispatcher_logout
+    record_dispatcher_logout(request)
     request.session.flush()
     return redirect('login')
 
@@ -1675,7 +1922,7 @@ def role_home_view(request):
     if access.role.code == 'timekeeper':
         return redirect('rotation_timekeeper_dashboard')
     if access.role.code == 'site_manager':
-        return redirect('rotation_site_manager_queue')
+        return redirect('rotation_site_manager_home')
     if access.role.code == 'employee_portal':
         return redirect('rotation_employee_home')
     if access.role.code == 'excavator_operator':
@@ -1788,6 +2035,7 @@ def system_admin_reset_shift_test_data_view(request):
         Trip.objects.all().delete()
         DowntimeEvent.objects.all().delete()
         OperationalStateEvent.objects.all().delete()
+        rotate_operational_journal_epoch()
         bump_operational_state(
             'SystemAdmin:test_shift_data_reset',
             event_type='test_shift_data_reset',
@@ -2010,9 +2258,9 @@ def get_system_admin_reference_configs():
             'model': PersonnelPosition,
             'form_class': PersonnelPositionReferenceForm,
             'description': 'Официальные должности из 1С. Одна должность действует у сотрудника одновременно; она определяет допустимые базовые специализации.',
-            'fields': ['name', 'code', 'requires_specialization', 'allowed_specializations', 'default_specialization', 'is_active'],
+            'fields': ['name', 'code', 'settlement_category', 'requires_equipment', 'requires_specialization', 'allowed_specializations', 'default_specialization', 'is_active'],
             'search_fields': ['name', 'code', 'allowed_specializations__name', 'default_specialization__name'],
-            'preview_fields': ['code', 'requires_specialization', 'allowed_specializations', 'default_specialization', 'is_active'],
+            'preview_fields': ['code', 'settlement_category', 'requires_equipment', 'requires_specialization', 'allowed_specializations', 'default_specialization', 'is_active'],
             'prefetch_related': ['allowed_specializations'],
             'select_related': ['default_specialization'],
             'initial': {'is_active': True},
@@ -2139,6 +2387,7 @@ def get_system_admin_reference_configs():
             'title': 'Породы',
             'section': 'Производство',
             'model': RockType,
+            'description': 'Породы, плотности и кубатура рейса для каждой модели самосвала.',
             'search_fields': ['name'],
             'preview_fields': ['name', 'density', 'loosening_factor'],
             'admin_url': '/admin/references/rocktype/',
@@ -2349,6 +2598,101 @@ def get_reference_record_preview(record, config):
     return preview
 
 
+class CapacityDecimalField(forms.DecimalField):
+    def to_python(self, value):
+        if isinstance(value, str):
+            value = value.strip().replace(',', '.')
+        return super().to_python(value)
+
+
+def build_rock_capacity_rules_form(rock_type=None, data=None):
+    existing_rules = {}
+    if rock_type and rock_type.pk:
+        existing_rules = {
+            rule.equipment_model_id: rule
+            for rule in TruckCapacityRule.objects.filter(rock_type=rock_type).select_related('equipment_model')
+        }
+
+    truck_models = (
+        EquipmentModel.objects
+        .filter(equipment_type__name__icontains='Самосвал')
+        .filter(Q(is_active=True) | Q(id__in=existing_rules))
+        .select_related('equipment_type')
+        .order_by('name', 'id')
+        .distinct()
+    )
+
+    capacity_form = forms.Form(data=data)
+    capacity_form.capacity_models = {}
+    capacity_form.capacity_rows = []
+    for equipment_model in truck_models:
+        field_name = f'capacity_model_{equipment_model.id}'
+        current_rule = existing_rules.get(equipment_model.id)
+        capacity_form.fields[field_name] = CapacityDecimalField(
+            label=f'Кубатура для {equipment_model.name}, м³',
+            required=False,
+            min_value=Decimal('0.01'),
+            max_digits=10,
+            decimal_places=2,
+            initial=current_rule.volume_m3 if current_rule else None,
+            widget=forms.TextInput(attrs={
+                'class': 'rock-capacity-input',
+                'inputmode': 'decimal',
+                'placeholder': 'Например, 52',
+                'autocomplete': 'off',
+            }),
+        )
+        capacity_form.capacity_models[field_name] = equipment_model
+
+    for field_name, equipment_model in capacity_form.capacity_models.items():
+        current_rule = existing_rules.get(equipment_model.id)
+        capacity_form.capacity_rows.append({
+            'model': equipment_model,
+            'field': capacity_form[field_name],
+            'has_explicit_rule': current_rule is not None,
+            'fallback_volume': equipment_model.body_volume_m3,
+        })
+    return capacity_form
+
+
+def save_rock_capacity_rules(rock_type, capacity_form):
+    changes = []
+    existing_rules = {
+        rule.equipment_model_id: rule
+        for rule in TruckCapacityRule.objects.filter(rock_type=rock_type)
+    }
+    for field_name, equipment_model in capacity_form.capacity_models.items():
+        new_volume = capacity_form.cleaned_data.get(field_name)
+        current_rule = existing_rules.get(equipment_model.id)
+        old_volume = current_rule.volume_m3 if current_rule else None
+        if new_volume is None:
+            if current_rule:
+                current_rule.delete()
+            else:
+                continue
+        elif current_rule:
+            if current_rule.volume_m3 == new_volume:
+                continue
+            current_rule.volume_m3 = new_volume
+            current_rule.save(update_fields=['volume_m3'])
+        else:
+            TruckCapacityRule.objects.create(
+                equipment_model=equipment_model,
+                rock_type=rock_type,
+                volume_m3=new_volume,
+            )
+        changes.append({
+            'model': equipment_model.name,
+            'old': old_volume,
+            'new': new_volume,
+        })
+    return changes
+
+
+def format_capacity_change_value(value):
+    return f'{value} м³' if value is not None else 'общий объем модели'
+
+
 def _add_validation_error_to_form(form, error):
     if hasattr(error, 'message_dict'):
         for field_name, field_messages in error.message_dict.items():
@@ -2408,6 +2752,7 @@ def system_admin_reference_detail_view(request, reference_code):
     status_filter = request.GET.get('status', '').strip()
     edit_id = request.GET.get('edit', '').strip()
     selected_record = None
+    rock_capacity_form = None
     if edit_id.isdigit():
         selected_record = get_object_or_404(build_reference_queryset(config), id=edit_id)
 
@@ -2429,6 +2774,7 @@ def system_admin_reference_detail_view(request, reference_code):
         record = None
         if record_id.isdigit():
             record = get_object_or_404(model, id=record_id)
+            selected_record = record
 
         if action in {'disable', 'enable'} and record and hasattr(record, 'is_active'):
             try:
@@ -2489,7 +2835,11 @@ def system_admin_reference_detail_view(request, reference_code):
             return redirect(reference_detail_redirect_url(record.id))
 
         form = form_class(request.POST, request.FILES, instance=record)
-        if form.is_valid():
+        if reference_code == 'rocks':
+            rock_capacity_form = build_rock_capacity_rules_form(record, data=request.POST)
+        form_is_valid = form.is_valid()
+        capacity_form_is_valid = rock_capacity_form.is_valid() if rock_capacity_form else True
+        if form_is_valid and capacity_form_is_valid:
             saved_record = form.save(commit=False)
             saved_record = prepare_reference_record_for_save(reference_code, saved_record, access)
             try:
@@ -2517,6 +2867,47 @@ def system_admin_reference_detail_view(request, reference_code):
                             old_audit_value,
                             saved_record.audit_value(),
                         )
+                elif reference_code == 'rocks':
+                    with transaction.atomic():
+                        saved_record.save()
+                        form.save_m2m()
+                        capacity_changes = save_rock_capacity_rules(
+                            saved_record,
+                            rock_capacity_form,
+                        )
+                        log_admin_action(
+                            access.employee,
+                            f'Справочник: {config["title"]}',
+                            saved_record,
+                            '',
+                            'Сохранено',
+                        )
+                        if capacity_changes:
+                            log_admin_action(
+                                access.employee,
+                                'Справочник: кубатура самосвалов по породе',
+                                saved_record,
+                                old_value='; '.join(
+                                    f'{item["model"]}: {format_capacity_change_value(item["old"])}'
+                                    for item in capacity_changes
+                                ),
+                                new_value='; '.join(
+                                    f'{item["model"]}: {format_capacity_change_value(item["new"])}'
+                                    for item in capacity_changes
+                                ),
+                            )
+                elif reference_code == 'equipment-plan-groups':
+                    with transaction.atomic():
+                        saved_record.save()
+                        form.save_m2m()
+                        refreshed_open_shifts = refresh_open_shift_plan_snapshots_for_group(saved_record)
+                        log_admin_action(
+                            access.employee,
+                            f'Справочник: {config["title"]}',
+                            saved_record,
+                            '',
+                            f'Сохранено; открытых смен пересчитано: {refreshed_open_shifts}',
+                        )
                 else:
                     saved_record.save()
                     form.save_m2m()
@@ -2535,6 +2926,8 @@ def system_admin_reference_detail_view(request, reference_code):
     else:
         form_initial = None if selected_record else config.get('initial')
         form = form_class(instance=selected_record, initial=form_initial)
+        if reference_code == 'rocks':
+            rock_capacity_form = build_rock_capacity_rules_form(selected_record)
 
     records_queryset = build_reference_queryset(config)
     if query:
@@ -2573,6 +2966,9 @@ def system_admin_reference_detail_view(request, reference_code):
             'query': query,
             'status_filter': status_filter,
             'has_active_status': hasattr(model, 'is_active'),
+            'show_rock_capacity_settings': reference_code == 'rocks',
+            'rock_capacity_form': rock_capacity_form,
+            'rock_capacity_rows': rock_capacity_form.capacity_rows if rock_capacity_form else [],
             'rating_period_automation': (
                 _rating_period_automation_context()
                 if reference_code == 'rating-periods'
@@ -2714,6 +3110,7 @@ def system_admin_logs_view(request):
     oup_total = AdminActionLog.objects.filter(action__startswith='ОУП:').count()
     logs = list(logs[:200])
     for log in logs:
+        redact_log_values(log)
         action_text = f'{log.action} {log.object_type}'.lower()
         if log.action.startswith('ОУП:'):
             log.type_label = 'ОУП'
@@ -2996,7 +3393,7 @@ def system_admin_employee_create_view(request):
                         employee,
                         new_value=(
                             f'Доступ: {role or "не требуется"}; '
-                            f'назначение: {assignment_label}; пинкод: {code}'
+                            f'назначение: {assignment_label}; пинкод выдан'
                         ),
                     )
                     messages.success(
@@ -3231,7 +3628,7 @@ def system_admin_generate_access_view(request, employee_id):
                         'block_reason': '',
                     },
                 )
-                log_admin_action(access.employee, 'Выдан новый первичный пинкод', employee_access, new_value=code)
+                log_admin_action(access.employee, 'Выдан новый первичный пинкод', employee_access, new_value='PIN изменён')
             messages.success(request, f'Новый первичный пинкод: {code}')
     return redirect_after_admin_action(request, 'system_admin_employee_detail', employee_id=employee.id)
 
@@ -3303,6 +3700,8 @@ def system_admin_change_access_role_view(request, access_id):
         )
         employee_access.role = new_role
         employee_access.save(update_fields=['role'])
+        # Смена прав — новый вход: старые сессии этого доступа больше не действуют.
+        force_end_access_sessions(access=employee_access)
 
     log_admin_action(
         admin_access.employee,
@@ -3405,6 +3804,7 @@ def system_admin_access_action_view(request, access_id, action):
                     employee_access.blocked_at = timezone.now()
                     employee_access.block_reason = form.cleaned_data['reason']
                     employee_access.save(update_fields=['status', 'is_active', 'blocked_at', 'block_reason'])
+                    force_end_access_sessions(access=employee_access)
                     log_admin_action(admin_access.employee, 'Заблокирован доступ', employee_access, comment=employee_access.block_reason)
                     messages.success(request, 'Доступ заблокирован.')
             elif action == 'unblock':
@@ -3424,6 +3824,9 @@ def system_admin_access_action_view(request, access_id, action):
                 employee_access.block_reason = ''
                 employee_access.deactivated_at = None
                 employee_access.save(update_fields=['status', 'is_active', 'blocked_at', 'block_reason', 'deactivated_at'])
+                # Исторические блокировки не удаляли строки сессий: не даём
+                # старой cookie ожить после разблокировки.
+                force_end_access_sessions(access=employee_access)
                 if employee.status in {
                     Employee.Status.NOT_ACTIVATED,
                     Employee.Status.DEACTIVATED,
@@ -3438,6 +3841,7 @@ def system_admin_access_action_view(request, access_id, action):
                 employee_access.is_active = False
                 employee_access.deactivated_at = timezone.now()
                 employee_access.save(update_fields=['status', 'is_active', 'deactivated_at'])
+                force_end_access_sessions(access=employee_access)
                 clear_active_equipment_assignment(
                     employee=employee,
                     assigned_by=admin_access.employee,
@@ -3509,6 +3913,8 @@ def restore_employee_access(employee, requested_access_id=None):
             'block_reason',
         ]
     )
+    # Восстановление старого доступа — тоже новый вход: снимаем прежние сессии.
+    force_end_access_sessions(access=employee_access)
     return employee_access, 'restored'
 
 
@@ -3637,6 +4043,8 @@ def system_admin_employee_status_action_view(request, employee_id, action):
                 employee.status = Employee.Status.DEACTIVATED
                 employee.is_active = False
                 employee.accesses.update(status=EmployeeAccess.Status.DEACTIVATED, is_active=False, deactivated_at=timezone.now())
+                for employee_access in employee.accesses.select_related('role'):
+                    force_end_access_sessions(access=employee_access)
                 clear_active_equipment_assignment(employee=employee, assigned_by=access.employee)
                 messages.success(request, 'Сотрудник деактивирован.')
                 log_admin_action(access.employee, 'Сотрудник деактивирован', employee)
@@ -3644,6 +4052,8 @@ def system_admin_employee_status_action_view(request, employee_id, action):
                 employee.status = Employee.Status.ARCHIVED
                 employee.is_active = False
                 employee.accesses.update(status=EmployeeAccess.Status.DEACTIVATED, is_active=False, deactivated_at=timezone.now())
+                for employee_access in employee.accesses.select_related('role'):
+                    force_end_access_sessions(access=employee_access)
                 clear_active_equipment_assignment(employee=employee, assigned_by=access.employee)
                 messages.success(request, 'Сотрудник отправлен в архив.')
                 log_admin_action(access.employee, 'Сотрудник отправлен в архив', employee)
@@ -3823,6 +4233,102 @@ def driver_report_duration_label(seconds, *, total=False):
     return f'{rounded_minutes} мин.'
 
 
+def driver_manifest_payload(*, shift, trips, downtime_events, reasons, state_version=0):
+    """Путёвка смены для телефона: рейсы и простои с серверными и местными ID.
+
+    Телефон сводит их со своим журналом смены (driver-manifest-local-v1.js):
+    строка, которую он записал без связи, и та же строка от сервера — одна
+    строка (по ID рейса/простоя или по ID события телефона). Здесь только
+    неизменные значения: данные лежат внутри фрагмента экрана, и всё, что
+    меняется со временем само, заставляло бы подменять экран на каждом опросе.
+    """
+    def iso(value):
+        return value.isoformat() if value else None
+
+    if not shift:
+        return None
+    trip_ids = [trip.id for trip in trips]
+    trip_local_ids = {trip_id: set() for trip_id in trip_ids}
+    for trip_id, event_id, local_trip_id in (
+        OfflineFieldEvent.objects
+        .filter(trip_id__in=trip_ids, status='accepted', role_code='driver')
+        .values_list('trip_id', 'event_id', 'local_trip_id')
+    ):
+        trip_local_ids[trip_id].update(value for value in (event_id, local_trip_id) if value)
+    for trip_id, client_action_id in (
+        TripClientAction.objects
+        .filter(trip_id__in=trip_ids, action_type__in=['driver_manual_loaded', 'trip_unloaded'])
+        .values_list('trip_id', 'client_action_id')
+    ):
+        if client_action_id:
+            trip_local_ids[trip_id].add(client_action_id)
+    downtime_ids = [event.id for event in downtime_events]
+    downtime_local_ids = {downtime_id: set() for downtime_id in downtime_ids}
+    for downtime_id, event_id, local_downtime_id in (
+        OfflineFieldEvent.objects
+        .filter(downtime_event_id__in=downtime_ids, status='accepted', role_code='driver')
+        .values_list('downtime_event_id', 'event_id', 'local_downtime_id')
+    ):
+        downtime_local_ids[downtime_id].update(value for value in (event_id, local_downtime_id) if value)
+    local_shift_id = (
+        OfflineFieldEvent.objects
+        .filter(shift=shift, event_type='driver.shift.opened', status='accepted')
+        .values_list('event_id', flat=True)
+        .first()
+    )
+    excavators = {
+        str(item.id): str(item.garage_number or '')
+        for item in Equipment.objects.filter(equipment_type__name='Экскаватор').only('id', 'garage_number')
+    }
+    trip_rows = []
+    for trip in trips:
+        point = trip.actual_dump_point or trip.dump_point or trip.assigned_dump_point
+        trip_rows.append({
+            'id': trip.id,
+            'local_ids': sorted(trip_local_ids.get(trip.id) or []),
+            'status': trip.status,
+            'excavator_id': trip.excavator_id,
+            'excavator': trip.excavator.garage_number if trip.excavator_id else '—',
+            'dump_point_id': point.id if point else None,
+            'dump_point': str(point) if point else '—',
+            'loaded_at': iso(trip.loaded_at or trip.created_at),
+            'completed_at': iso(trip.completed_at),
+            'load_time_source': trip.load_time_source,
+            'unload_time_source': trip.unload_time_source,
+        })
+    downtime_rows = [
+        {
+            'id': event.id,
+            'local_ids': sorted(downtime_local_ids.get(event.id) or []),
+            'reason_id': event.reason_id,
+            'reason': event.reason.button_label,
+            'started_at': iso(event.started_at),
+            'ended_at': iso(event.ended_at),
+        }
+        for event in downtime_events
+    ]
+    offset = timezone.localtime(shift.opened_at).utcoffset()
+    return {
+        'shift': {
+            'id': shift.id,
+            'local_id': local_shift_id or '',
+            'opened_at': iso(shift.opened_at),
+            'closed_at': iso(shift.closed_at),
+            'truck_id': shift.equipment_id,
+            'shift_type': shift.shift_type,
+        },
+        'state_version': state_version,
+        'utc_offset_minutes': int(offset.total_seconds() // 60) if offset else 0,
+        'trips': trip_rows,
+        'downtimes': downtime_rows,
+        'labels': {
+            'excavators': excavators,
+            'reasons': {str(reason.id): reason.button_label for reason in reasons},
+            'reason_flows': {str(reason.id): driver_downtime_flow(reason) for reason in reasons},
+        },
+    }
+
+
 def driver_shift_downtime_seconds_by_reason(equipment, shift, *, until=None):
     if not equipment or not shift or not shift.opened_at:
         return {}
@@ -3960,26 +4466,217 @@ def driver_prefixed_context_value(prefix, value):
     return f'{prefix} {value}'
 
 
-def driver_compact_context_value(prefix, compact_prefix, value):
-    value = str(value or '').strip()
-    if not value:
-        return f'{compact_prefix}—'
-    for candidate in (prefix, compact_prefix):
-        if value.lower().startswith(candidate.lower()):
-            value = value[len(candidate):].strip()
-            break
-    return f'{compact_prefix}{value}'
+def driver_free_bucket_payload(*, current_truck, current_assignment, version, open_shift=None):
+    """Build the real, cacheable driver-side free-bucket directory and state."""
+    from trips.models import FreeBucketAcceptance
 
-
-def driver_open_shift_queryset(employee):
-    return (
-        EmployeeShift.objects
-        .filter(employee=employee, closed_at__isnull=True)
+    generated_at = timezone.now().isoformat()
+    primary_excavator_id = current_assignment.excavator_id if current_assignment else None
+    placements = list(
+        ExcavatorPlacement.objects
         .filter(
-            Q(workplace_code='driver')
-            | Q(workplace_code='', equipment__equipment_type__name='Самосвал')
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+            excavator__is_active=True,
+            excavator__equipment_type__name='Экскаватор',
         )
+        .select_related(
+            'excavator',
+            'excavator__equipment_type',
+            'work_rock_type',
+            'work_dump_point',
+        )
+        .prefetch_related('dump_point_settings__dump_point')
+        .order_by('excavator__garage_number', 'excavator_id')
     )
+    excavators = []
+    catalog_missing_fields = set()
+    for placement in placements:
+        dump_points = [
+            {
+                'id': setting.dump_point_id,
+                'name': str(setting.dump_point),
+                'transport_distance_km': (
+                    str(setting.transport_distance_km)
+                    if setting.transport_distance_km is not None else ''
+                ),
+            }
+            for setting in placement.dump_point_settings.all()
+            if setting.dump_point.is_active
+        ]
+        if (
+            not dump_points
+            and placement.work_dump_point_id
+            and placement.work_dump_point.is_active
+        ):
+            dump_points.append({
+                'id': placement.work_dump_point_id,
+                'name': str(placement.work_dump_point),
+                'transport_distance_km': (
+                    str(placement.transport_distance_km)
+                    if placement.transport_distance_km is not None else ''
+                ),
+            })
+        missing_fields = []
+        if not placement.loading_horizon:
+            missing_fields.append('loading_horizon')
+        if not placement.loading_block:
+            missing_fields.append('loading_block')
+        if not placement.work_rock_type_id or not placement.work_rock_type.is_active:
+            missing_fields.append('rock_type')
+        if not dump_points:
+            missing_fields.append('dump_points')
+        catalog_missing_fields.update(missing_fields)
+        excavators.append({
+            'id': placement.excavator_id,
+            'label': driver_excavator_short_label(placement.excavator),
+            'complex_label': driver_complex_label_for_excavator(placement.excavator),
+            'is_primary': placement.excavator_id == primary_excavator_id,
+            'available': not missing_fields,
+            'loading_horizon': str(placement.loading_horizon or ''),
+            'loading_block': str(placement.loading_block or ''),
+            'rock_type_id': (
+                placement.work_rock_type_id
+                if placement.work_rock_type and placement.work_rock_type.is_active
+                else None
+            ),
+            'rock_type': (
+                str(placement.work_rock_type)
+                if placement.work_rock_type and placement.work_rock_type.is_active
+                else ''
+            ),
+            'dump_point_id': dump_points[0]['id'] if dump_points else None,
+            'dump_point': dump_points[0]['name'] if dump_points else '',
+            'dump_points': dump_points,
+            'transport_distance_km': (
+                str(placement.transport_distance_km)
+                if placement.transport_distance_km is not None else ''
+            ),
+            'placement_updated_at': (
+                placement.work_context_updated_at.isoformat()
+                if placement.work_context_updated_at else ''
+            ),
+            'missing_fields': missing_fields,
+        })
+
+    active_acceptance = None
+    if current_truck and open_shift:
+        # Право на свободный ковш живёт внутри смены, в которой его запросили:
+        # при закрытии смены незакрытые заявки гасит
+        # cancel_free_bucket_acceptances_for_shift(). Без привязки к смене здесь
+        # заявка из прошлой (или просто другой) смены протекала на экран новой
+        # и подменяла собой настоящее назначение — водитель видел старый
+        # экскаватор, не мог ни выбрать другой, ни отменить этот.
+        # Тот же общий признак «право активно», что у пульта и экскаваторщика
+        # (жива смена, не старше срока с момента включения) — для запроса и
+        # принятия. Использованное право (USED) для экрана водителя живо только
+        # пока его рейс открыт: свободный ковш — на ОДИН рейс, после разгрузки
+        # режим сам выключается и остаётся основное назначение (владелец,
+        # 28.09.2026). Раньше USED считался активным до конца смены — режим
+        # оставался включённым после завершённого рейса. Пятиминутное окно
+        # карточки у экскаваторщика здесь не действует; статус USED остаётся
+        # в истории, ничего не отменяется задним числом.
+        from trips.free_bucket import active_free_bucket_acceptance_filter
+        from trips.models import OPEN_TRIP_STATUSES
+        active_acceptance = (
+            FreeBucketAcceptance.objects
+            .filter(
+                (active_free_bucket_acceptance_filter() & ~Q(status='used'))
+                | Q(status='used', used_trip__status__in=OPEN_TRIP_STATUSES),
+                truck=current_truck,
+                requesting_shift=open_shift,
+            )
+            .select_related('excavator', 'excavator__equipment_type')
+            .order_by('-occurred_at', '-id')
+            .first()
+        )
+    active_item = next(
+        (item for item in excavators if active_acceptance and item['id'] == active_acceptance.excavator_id),
+        None,
+    )
+    if active_acceptance:
+        immutable_snapshot = dict(getattr(active_acceptance, 'work_context_snapshot', {}) or {})
+        immutable_display = immutable_snapshot.get('display')
+        if isinstance(immutable_display, dict):
+            immutable_snapshot = immutable_display
+        immutable_dump_points = list(immutable_snapshot.get('dump_points') or [])
+        immutable_primary_dump_point = (
+            immutable_dump_points[0]
+            if immutable_dump_points and isinstance(immutable_dump_points[0], dict)
+            else {}
+        )
+        immutable_missing_fields = []
+        if not immutable_snapshot.get('loading_horizon'):
+            immutable_missing_fields.append('loading_horizon')
+        if not immutable_snapshot.get('loading_block'):
+            immutable_missing_fields.append('loading_block')
+        if not (
+            immutable_snapshot.get('rock_type_name')
+            or immutable_snapshot.get('rock_type')
+        ):
+            immutable_missing_fields.append('rock_type')
+        if not immutable_dump_points:
+            immutable_missing_fields.append('dump_points')
+        immutable_missing_fields = list(
+            immutable_snapshot.get('missing_fields')
+            or immutable_missing_fields
+        )
+        active_item = {
+            'id': active_acceptance.excavator_id,
+            'label': str(immutable_snapshot.get('excavator_label') or driver_excavator_short_label(active_acceptance.excavator)),
+            'complex_label': str(immutable_snapshot.get('complex_label') or driver_complex_label_for_excavator(active_acceptance.excavator)),
+            'is_primary': bool(immutable_snapshot.get('is_primary')),
+            'available': not immutable_missing_fields,
+            'loading_horizon': str(immutable_snapshot.get('loading_horizon') or ''),
+            'loading_block': str(immutable_snapshot.get('loading_block') or ''),
+            'rock_type_id': immutable_snapshot.get('rock_type_id'),
+            'rock_type': str(
+                immutable_snapshot.get('rock_type_name')
+                or immutable_snapshot.get('rock_type')
+                or ''
+            ),
+            'dump_point_id': (
+                immutable_snapshot.get('dump_point_id')
+                or immutable_primary_dump_point.get('id')
+            ),
+            'dump_point': str(
+                immutable_snapshot.get('dump_point')
+                or immutable_primary_dump_point.get('name')
+                or ''
+            ),
+            'dump_points': immutable_dump_points,
+            'transport_distance_km': str(
+                immutable_snapshot.get('transport_distance_km')
+                or immutable_primary_dump_point.get('transport_distance_km')
+                or ''
+            ),
+            'placement_updated_at': str(immutable_snapshot.get('placement_updated_at') or ''),
+            'missing_fields': immutable_missing_fields,
+        }
+
+    catalog = {
+        'schema': 'driver-free-bucket-catalog-v1',
+        'generated_at': generated_at,
+        'version': int(version or 0),
+        'complete': True,
+        'stale': False,
+        'missing_fields': sorted(catalog_missing_fields),
+        'primary_assignment_label': driver_excavator_short_label(
+            current_assignment.excavator if current_assignment else None
+        ),
+        'excavators': excavators,
+    }
+    state = {
+        'schema': 'driver-free-bucket-state-v1',
+        'generated_at': generated_at,
+        'version': int(version or 0),
+        'active': bool(active_acceptance),
+        'acceptance_id': active_acceptance.id if active_acceptance else None,
+        'acceptance_local_id': active_acceptance.client_acceptance_id if active_acceptance else '',
+        'status': active_acceptance.status if active_acceptance else '',
+        'can_cancel': bool(active_acceptance and active_acceptance.status in {'requested', 'accepted'}),
+        'selection': active_item,
+    }
+    return catalog, state, active_acceptance
 
 
 def driver_assignment_countdown_label(assignment):
@@ -4028,6 +4725,16 @@ def driver_shift_view(request):
         return redirect('role_home')
     registration = getattr(access.employee, 'driver_registration', None)
 
+    # Версия фиксируется ДО чтения источников путёвки: параллельное закрытие
+    # простоя не должно присвоить старым строкам новую версию состояния.
+    operational_state_version = (
+        OperationalStateVersion.objects
+        .filter(key='production')
+        .values_list('version', flat=True)
+        .first()
+        or 0
+    )
+
     posted_client_action_id = request.POST.get('client_action_id', '').strip() if request.method == 'POST' else ''
     if posted_client_action_id and ShiftClientAction.objects.filter(
         action_type='driver_shift_opened',
@@ -4070,8 +4777,23 @@ def driver_shift_view(request):
             busy_shift,
             equipment=work_assignment.equipment,
         )
-    current_truck = open_shift.equipment if open_shift else None
-    assigned_truck = work_assignment.equipment if work_assignment and assignment_state == 'assigned' else None
+    # Смена открывается на телефоне без ожидания сервера (владелец, 30.09.2026).
+    # Поэтому страница при закрытой смене рисует рабочий экран назначенного
+    # самосвала — выключенным; driver-local-shift-v1.js включает его сразу после
+    # того, как открытие записано в очередь телефона. Так же сделано у
+    # машиниста (Codex, c05a5925). Только GET: POST-действия по-прежнему требуют
+    # серверной смены.
+    driver_prepared_truck = (
+        work_assignment.equipment
+        if (
+            request.method == 'GET'
+            and not open_shift
+            and work_assignment
+            and assignment_state == 'assigned'
+        )
+        else None
+    )
+    current_truck = open_shift.equipment if open_shift else driver_prepared_truck
     assignment_truck = (
         work_assignment.equipment
         if work_assignment and assignment_state in {'assigned', 'assignment_conflict'}
@@ -4083,6 +4805,8 @@ def driver_shift_view(request):
     current_assignment = None
     pending_assignment_action = None
     active_trip = None
+    driver_active_trip_origin = ''
+    driver_manual_trip_event = None
     active_downtime = None
     shift_trips = []
     if current_truck:
@@ -4116,7 +4840,28 @@ def driver_shift_view(request):
             'dump_point',
             'assigned_dump_point',
             'actual_dump_point',
+            'free_bucket_acceptance',
         ).order_by('-created_at').first()
+        if active_trip:
+            active_trip_action_types = set(
+                TripClientAction.objects.filter(trip=active_trip).values_list('action_type', flat=True)
+            )
+            if active_trip_action_types & {'truck_loaded', 'free_bucket_loaded'}:
+                driver_active_trip_origin = 'excavator'
+            elif 'driver_manual_loaded' in active_trip_action_types:
+                driver_active_trip_origin = 'driver_manual'
+                driver_manual_trip_event = (
+                    OfflineFieldEvent.objects
+                    .filter(
+                        trip=active_trip,
+                        event_type='driver.trip.loaded',
+                        status='accepted',
+                    )
+                    .order_by('sequence', 'id')
+                    .first()
+                )
+            else:
+                driver_active_trip_origin = 'excavator'
         active_downtime = (
             DowntimeEvent.objects
             .select_related('reason', 'reason__equipment_state')
@@ -4138,10 +4883,13 @@ def driver_shift_view(request):
             .filter(
                 Q(unloading_shift=report_shift)
                 | Q(loading_shift=report_shift)
+                | Q(driver_control_shift=report_shift)
                 | legacy_driver_trip_filter
             )
             .distinct()
-            .order_by('created_at')[:30]
+            # Вся смена: срез [:30] молча обрезал путёвку и счётчики точек на
+            # тридцать первом рейсе. Предел здесь — сама смена, не история.
+            .order_by('created_at')
         )
 
     for trip in shift_trips:
@@ -4236,22 +4984,31 @@ def driver_shift_view(request):
     active_tab = request.GET.get('tab', 'work' if open_shift else 'shift')
     if active_tab not in {'work', 'shift', 'downtimes', 'manifest'}:
         active_tab = 'work'
+    # Ручная «точковка» ведёт собственный цикл погрузка→погрузка. Она не должна
+    # превращать обычный круг Водителя в кнопку разгрузки: круг принадлежит
+    # только фактической погрузке, пришедшей от Машиниста экскаватора.
+    driver_standard_active_trip = (
+        active_trip if driver_active_trip_origin != 'driver_manual' else None
+    )
     driver_status = 'ПУСТОЙ'
     driver_status_class = 'is-empty'
     driver_target_label = '—'
-    driver_trip_context_source = active_trip
-    if active_trip:
+    driver_trip_context_source = driver_standard_active_trip
+    if driver_standard_active_trip:
         driver_status = 'ЗАГРУЖЕН'
         driver_status_class = 'is-loaded'
-        driver_target_label = active_trip.actual_dump_point or active_trip.dump_point
+        driver_target_label = (
+            driver_standard_active_trip.actual_dump_point
+            or driver_standard_active_trip.dump_point
+        )
     elif active_downtime:
         driver_status = active_downtime.reason.button_label
         driver_status_class = 'is-downtime'
 
     driver_has_open_trip = bool(active_trip)
     driver_has_loaded_trip = bool(
-        active_trip
-        and active_trip.status == TripStatus.LOADED_WAITING_UNLOAD
+        driver_standard_active_trip
+        and driver_standard_active_trip.status == TripStatus.LOADED_WAITING_UNLOAD
     )
     active_downtime_flow = driver_downtime_flow(
         active_downtime.reason if active_downtime else None
@@ -4263,14 +5020,60 @@ def driver_shift_view(request):
         not driver_has_open_trip
         and active_downtime_flow == DRIVER_DOWNTIME_FLOW_WAITING_LOADING
     )
+    # Ожидание разгрузки идёт и у ручного рейса: круг водителя (driver-point-drum-v1.js)
+    # тогда тоже завершает рейс одним касанием.
     driver_unloading_wait_active = bool(
-        driver_has_loaded_trip
+        (
+            driver_has_loaded_trip
+            or (active_trip and active_trip.status == TripStatus.LOADED_WAITING_UNLOAD)
+        )
         and active_downtime_flow == DRIVER_DOWNTIME_FLOW_WAITING_UNLOAD
     )
 
-    driver_work_excavator = active_trip.excavator if active_trip else (current_assignment.excavator if current_assignment else None)
+    (
+        driver_free_bucket_catalog,
+        driver_free_bucket_state,
+        driver_free_bucket_acceptance,
+    ) = driver_free_bucket_payload(
+        current_truck=current_truck,
+        current_assignment=current_assignment,
+        version=operational_state_version,
+        open_shift=open_shift,
+    )
+    # Рейс, погруженный под свободный ковш, ещё открыт: режим ковша на экране
+    # водителя живёт до разгрузки (свободный ковш — на один рейс, владелец
+    # 28.09.2026). Раньше при любом открытом рейсе модуль ковша выключался
+    # целиком (флаг на оболочке, окно не рендерилось) — ковш гас через
+    # полсекунды после погрузки и круг становился синим, как в обычном
+    # ручном режиме (боевой Infinix, 29.09.2026). Выбрать другой экскаватор
+    # во время рейса по-прежнему нельзя: select() на телефоне не пускает при
+    # живом или использованном праве.
+    driver_free_bucket_trip_open = bool(
+        active_trip
+        and driver_free_bucket_acceptance
+        and driver_free_bucket_acceptance.status == 'used'
+        and driver_free_bucket_acceptance.used_trip_id == active_trip.id
+    )
+    # current_truck есть либо у открытой смены, либо у подготовленной (см.
+    # driver_prepared_truck): окно ковша и каталог рисуются заранее, кнопка при
+    # закрытой смене выключена до открытия на телефоне.
+    driver_free_bucket_can_open = bool(
+        current_truck and (not active_trip or driver_free_bucket_trip_open)
+    )
+    driver_free_bucket_primary_label = driver_excavator_short_label(
+        current_assignment.excavator if current_assignment else None
+    )
+    driver_work_excavator = (
+        driver_standard_active_trip.excavator
+        if driver_standard_active_trip
+        else driver_free_bucket_acceptance.excavator
+        if driver_free_bucket_acceptance
+        else current_assignment.excavator
+        if current_assignment
+        else None
+    )
     driver_work_context_placement = None
-    if driver_work_excavator:
+    if driver_work_excavator and not driver_free_bucket_acceptance:
         driver_work_context_placement = (
             ExcavatorPlacement.objects
             .select_related('work_rock_type', 'work_dump_point')
@@ -4313,6 +5116,386 @@ def driver_shift_view(request):
         driver_prefixed_context_value('Блок', getattr(driver_trip_context_source, 'loading_block', '')),
         str(driver_context_rock or '—'),
     ]
+
+    # Ручной экран водителя использует тот же рабочий компонент, что и экран
+    # машиниста экскаватора. Основное назначение не меняется: если водитель
+    # выбрал свободный ковш, рабочая карточка и точки берутся из неизменяемого
+    # снимка этого временного выбора только на одну будущую погрузку.
+    driver_manual_event_context = (
+        dict(driver_manual_trip_event.context_snapshot or {})
+        if driver_manual_trip_event else {}
+    )
+    driver_manual_selection = (
+        driver_free_bucket_state['selection']
+        if driver_free_bucket_state['active'] and driver_free_bucket_state['selection']
+        else None
+    )
+    # The temporary free-bucket context must never replace the primary assignment
+    # snapshot.  The browser needs both contexts at the same time so a durable
+    # local cancellation can return the manual workspace immediately, without
+    # waiting for the next realtime fragment.
+    driver_manual_primary_placement = None
+    driver_manual_primary_dump_points = []
+    if current_assignment:
+        driver_manual_primary_placement = (
+            ExcavatorPlacement.objects
+            .select_related('work_rock_type', 'work_dump_point')
+            .filter(excavator=current_assignment.excavator)
+            .first()
+        )
+        if driver_manual_primary_placement:
+            driver_manual_primary_dump_points = list(
+                ExcavatorDumpPointSetting.objects
+                .filter(
+                    placement=driver_manual_primary_placement,
+                    dump_point__is_active=True,
+                )
+                .select_related('dump_point')
+                .order_by('position', 'id')
+            )
+            if (
+                not driver_manual_primary_dump_points
+                and driver_manual_primary_placement.work_dump_point_id
+                and driver_manual_primary_placement.work_dump_point.is_active
+            ):
+                driver_manual_primary_dump_points = [
+                    SimpleNamespace(
+                        dump_point=driver_manual_primary_placement.work_dump_point,
+                        transport_distance_km=driver_manual_primary_placement.transport_distance_km,
+                    )
+                ]
+    driver_manual_excavator = (
+        active_trip.excavator
+        if driver_active_trip_origin == 'driver_manual' and active_trip else
+        driver_free_bucket_acceptance.excavator
+        if driver_manual_selection and driver_free_bucket_acceptance
+        else current_assignment.excavator
+        if current_assignment else None
+    )
+    driver_manual_card_assignment = current_assignment
+    if driver_manual_trip_event:
+        manual_assignment_id = (driver_manual_trip_event.payload or {}).get('assignment_id')
+        driver_manual_card_assignment = (
+            HaulAssignment.objects.filter(pk=manual_assignment_id).first()
+            if manual_assignment_id else None
+        ) or SimpleNamespace(id='', truck=current_truck)
+    driver_manual_placement = None
+    driver_manual_dump_points = []
+    if driver_manual_trip_event and isinstance(driver_manual_event_context.get('dump_points'), list):
+        driver_manual_dump_points = [
+            {
+                'point': SimpleNamespace(id=point.get('id')),
+                'name': str(point.get('name') or ''),
+                'transport_distance_km': str(point.get('transport_distance_km') or ''),
+            }
+            for point in driver_manual_event_context['dump_points']
+            if isinstance(point, dict) and point.get('id') and point.get('name')
+        ]
+    elif driver_manual_selection:
+        driver_manual_dump_points = [
+            {
+                'point': SimpleNamespace(id=point.get('id')),
+                'name': str(point.get('name') or ''),
+                'transport_distance_km': str(point.get('transport_distance_km') or ''),
+            }
+            for point in driver_manual_selection.get('dump_points', [])
+            if point.get('id') and point.get('name')
+        ]
+    elif current_assignment:
+        driver_manual_placement = driver_manual_primary_placement
+        driver_manual_dump_points = list(driver_manual_primary_dump_points)
+
+    driver_manual_plan_visual = {
+        'loop_progress': 0,
+        'completed_loops': 0,
+        'phase': 'empty',
+        'has_completed_loops': False,
+        'is_overrun': False,
+    }
+    driver_manual_excavator_label = (
+        str(driver_manual_event_context.get('excavator_label') or '')
+        or (driver_manual_selection['label'] if driver_manual_selection else '')
+        or driver_excavator_short_label(driver_manual_excavator)
+    )
+    driver_manual_complex_label = (
+        str(driver_manual_event_context.get('complex_label') or '')
+        or (driver_manual_selection['complex_label'] if driver_manual_selection else '')
+        or driver_complex_label_for_excavator(driver_manual_excavator)
+    )
+    driver_manual_rock_label = (
+        str(driver_manual_event_context.get('rock_type_name') or '')
+        or (driver_manual_selection['rock_type'] if driver_manual_selection else '')
+        or (
+            str(driver_manual_placement.work_rock_type)
+            if driver_manual_placement and driver_manual_placement.work_rock_type_id else ''
+        )
+        or (str(active_trip.rock_type) if driver_active_trip_origin == 'driver_manual' and active_trip else '')
+    )
+    driver_manual_cards = []
+    if driver_manual_card_assignment and driver_manual_excavator:
+        driver_manual_cards.append({
+            'assignment': driver_manual_card_assignment,
+            'equipment_id': driver_manual_excavator.id,
+            'manual_available': False,
+            'driver_presence_code': 'online',
+            'driver_presence_label': 'Назначен водителю',
+            'open_trip_id': '',
+            'number': driver_manual_excavator_label,
+            'equipment_state_code': '',
+            'status_key': 'yellow',
+            'status_label': driver_manual_complex_label,
+            'target_label': driver_manual_rock_label,
+            'is_selected': True,
+            'is_locked': False,
+            'is_inactive': False,
+            'is_load_blocked': False,
+            'can_drag': True,
+            'can_load': True,
+            'is_handoff_completion': False,
+            'transfer': None,
+            'foreign_free_bucket': None,
+            'load_block_reason_code': '',
+            'load_block_reason_label': '',
+            'icon': 'img/equipment/excavator-yellow.png',
+            'plan_has_plan': False,
+            'plan_percent': 0,
+            'plan_visual': driver_manual_plan_visual,
+            'plan_status': 'no_plan_group',
+            'plan_status_key': 'empty',
+            'plan_short_label': (
+                'Свободный ковш'
+                if driver_manual_selection or driver_manual_event_context.get('authority_type') == 'free_bucket'
+                else 'Ручной режим'
+            ),
+        })
+    driver_manual_trip_counts = {}
+    driver_manual_last_dump_point_id = None
+    if driver_manual_excavator:
+        for trip in shift_trips:
+            if trip.status == TripStatus.CANCELLED or trip.excavator_id != driver_manual_excavator.id:
+                continue
+            point_id = trip.assigned_dump_point_id or trip.dump_point_id
+            if not point_id:
+                continue
+            driver_manual_trip_counts[point_id] = driver_manual_trip_counts.get(point_id, 0) + 1
+            driver_manual_last_dump_point_id = point_id
+
+    driver_manual_dump_cards = [
+        {
+            'point': setting['point'] if isinstance(setting, dict) else setting.dump_point,
+            'name': setting['name'] if isinstance(setting, dict) else str(setting.dump_point),
+            'name_size_class': (
+                'is-name-long'
+                if len(setting['name'] if isinstance(setting, dict) else str(setting.dump_point)) > 18 else
+                'is-name-medium'
+                if len(setting['name'] if isinstance(setting, dict) else str(setting.dump_point)) > 10 else
+                'is-name-short'
+            ),
+            'status_key': 'green',
+            'transport_distance_km': (
+                setting['transport_distance_km']
+                if isinstance(setting, dict) else setting.transport_distance_km or ''
+            ),
+            'completed_count': driver_manual_trip_counts.get(
+                (setting['point'] if isinstance(setting, dict) else setting.dump_point).id,
+                0,
+            ),
+            'pending_trucks': [],
+            'is_last_sent': (
+                (setting['point'] if isinstance(setting, dict) else setting.dump_point).id
+                == driver_manual_last_dump_point_id
+            ),
+        }
+        for setting in driver_manual_dump_points
+    ]
+    if not driver_manual_event_context:
+        driver_manual_event_context = {
+            'source': 'driver_manual',
+            'authority_type': 'free_bucket' if driver_manual_selection else 'assignment',
+            'truck_id': current_truck.id if current_truck else None,
+            'excavator_id': driver_manual_excavator.id if driver_manual_excavator else None,
+            'excavator_label': driver_manual_excavator_label,
+            'complex_label': driver_manual_complex_label,
+            'assignment_id': current_assignment.id if current_assignment and not driver_manual_selection else None,
+            'free_bucket_acceptance_id': (
+                driver_free_bucket_acceptance.id if driver_manual_selection and driver_free_bucket_acceptance else None
+            ),
+            'free_bucket_acceptance_local_id': (
+                driver_free_bucket_state.get('acceptance_local_id') if driver_manual_selection else ''
+            ),
+            'placement_id': driver_manual_placement.id if driver_manual_placement else None,
+            'placement_updated_at': (
+                driver_manual_selection.get('placement_updated_at')
+                if driver_manual_selection else
+                driver_manual_placement.work_context_updated_at.isoformat()
+                if driver_manual_placement and driver_manual_placement.work_context_updated_at else None
+            ),
+            'rock_type_id': (
+                driver_manual_selection.get('rock_type_id')
+                if driver_manual_selection else
+                driver_manual_placement.work_rock_type_id if driver_manual_placement else None
+            ),
+            'rock_type_name': driver_manual_rock_label,
+            'loading_horizon': (
+                driver_manual_selection.get('loading_horizon')
+                if driver_manual_selection else
+                driver_manual_placement.loading_horizon if driver_manual_placement else ''
+            ),
+            'loading_block': (
+                driver_manual_selection.get('loading_block')
+                if driver_manual_selection else
+                driver_manual_placement.loading_block if driver_manual_placement else ''
+            ),
+            'dump_points': [
+                {
+                    'id': card['point'].id,
+                    'name': card['name'],
+                    'transport_distance_km': card['transport_distance_km'] or None,
+                }
+                for card in driver_manual_dump_cards
+            ],
+        }
+    if active_trip and driver_active_trip_origin == 'driver_manual':
+        driver_manual_event_context.update({
+            'event_id': driver_manual_trip_event.event_id if driver_manual_trip_event else '',
+            'local_trip_id': driver_manual_trip_event.local_trip_id if driver_manual_trip_event else '',
+            'active_trip_id': active_trip.id,
+            'active_trip_loaded_at': (
+                active_trip.loaded_at.isoformat() if active_trip.loaded_at else active_trip.created_at.isoformat()
+            ),
+            'selected_dump_point_id': active_trip.dump_point_id,
+            'selected_dump_point_name': str(active_trip.dump_point),
+        })
+    driver_manual_primary_trip_counts = {}
+    driver_manual_primary_last_dump_point_id = None
+    if current_assignment:
+        for trip in shift_trips:
+            if trip.status == TripStatus.CANCELLED or trip.excavator_id != current_assignment.excavator_id:
+                continue
+            point_id = trip.assigned_dump_point_id or trip.dump_point_id
+            if not point_id:
+                continue
+            driver_manual_primary_trip_counts[point_id] = (
+                driver_manual_primary_trip_counts.get(point_id, 0) + 1
+            )
+            driver_manual_primary_last_dump_point_id = point_id
+    driver_manual_primary_context = {
+        'source': 'driver_manual',
+        'authority_type': 'assignment',
+        'truck_id': current_truck.id if current_truck else None,
+        'excavator_id': current_assignment.excavator_id if current_assignment else None,
+        'excavator_label': driver_excavator_short_label(
+            current_assignment.excavator if current_assignment else None
+        ),
+        'complex_label': driver_complex_label_for_excavator(
+            current_assignment.excavator if current_assignment else None
+        ),
+        'assignment_id': current_assignment.id if current_assignment else None,
+        'free_bucket_acceptance_id': None,
+        'free_bucket_acceptance_local_id': '',
+        'placement_id': (
+            driver_manual_primary_placement.id
+            if driver_manual_primary_placement else None
+        ),
+        'placement_updated_at': (
+            driver_manual_primary_placement.work_context_updated_at.isoformat()
+            if driver_manual_primary_placement
+            and driver_manual_primary_placement.work_context_updated_at else None
+        ),
+        'rock_type_id': (
+            driver_manual_primary_placement.work_rock_type_id
+            if driver_manual_primary_placement else None
+        ),
+        'rock_type_name': (
+            str(driver_manual_primary_placement.work_rock_type)
+            if driver_manual_primary_placement
+            and driver_manual_primary_placement.work_rock_type_id else ''
+        ),
+        'loading_horizon': (
+            driver_manual_primary_placement.loading_horizon
+            if driver_manual_primary_placement else ''
+        ),
+        'loading_block': (
+            driver_manual_primary_placement.loading_block
+            if driver_manual_primary_placement else ''
+        ),
+        'dump_points': [
+            {
+                'id': setting.dump_point.id,
+                'name': str(setting.dump_point),
+                'transport_distance_km': (
+                    str(setting.transport_distance_km)
+                    if setting.transport_distance_km is not None else ''
+                ),
+                'completed_count': driver_manual_primary_trip_counts.get(
+                    setting.dump_point.id,
+                    0,
+                ),
+                'is_last_sent': (
+                    setting.dump_point.id == driver_manual_primary_last_dump_point_id
+                ),
+                'one_off': False,
+            }
+            for setting in driver_manual_primary_dump_points
+        ],
+    }
+    # Как и ковш: при подготовленном самосвале кнопка рисуется рабочей, но
+    # выключенной, пока смена не открыта на телефоне (data-driver-shift-gated).
+    driver_manual_can_open = bool(
+        current_truck
+        and (not active_trip or driver_active_trip_origin == 'driver_manual')
+    )
+    driver_manual_blocked_reason = (
+        'Ручной режим недоступен во время активного рейса'
+        if active_trip and driver_active_trip_origin != 'driver_manual' else
+        'Откройте смену, чтобы использовать ручной режим'
+        if not open_shift and not current_truck else
+        'Сначала выберите самосвал для текущей смены'
+        if not current_truck else
+        ''
+    )
+    driver_manual_workspace = {
+        'can_open': driver_manual_can_open,
+        'blocked_reason': driver_manual_blocked_reason,
+        'excavator_label': driver_manual_excavator_label or 'Ручной режим',
+        'horizon': (
+            driver_manual_event_context.get('loading_horizon')
+            if driver_manual_event_context else
+            driver_manual_selection['loading_horizon']
+            if driver_manual_selection else
+            driver_manual_placement.loading_horizon if driver_manual_placement else ''
+        ),
+        'block': (
+            driver_manual_event_context.get('loading_block')
+            if driver_manual_event_context else
+            driver_manual_selection['loading_block']
+            if driver_manual_selection else
+            driver_manual_placement.loading_block if driver_manual_placement else ''
+        ),
+        'rock_label': driver_manual_rock_label,
+        'cards': driver_manual_cards,
+        'dump_cards': driver_manual_dump_cards,
+        'event_context': driver_manual_event_context,
+        'base_event_context': driver_manual_primary_context,
+        'active_trip_origin': driver_active_trip_origin,
+        'active_trip_id': active_trip.id if active_trip else None,
+        'active_trip_loaded_at': (
+            active_trip.loaded_at.isoformat() if active_trip and active_trip.loaded_at else ''
+        ),
+    }
+    if driver_free_bucket_acceptance and driver_free_bucket_state['selection']:
+        free_bucket_selection = driver_free_bucket_state['selection']
+        driver_excavator_label = free_bucket_selection['label']
+        driver_complex_label = free_bucket_selection['complex_label']
+        driver_geology_parts = [
+            driver_prefixed_context_value(
+                'Горизонт', free_bucket_selection['loading_horizon'],
+            ),
+            driver_prefixed_context_value(
+                'Блок', free_bucket_selection['loading_block'],
+            ),
+            free_bucket_selection['rock_type'] or '—',
+        ]
     driver_context_parts = [driver_complex_label, *driver_geology_parts]
     driver_context_label = ' · '.join(driver_context_parts)
     if active_trip:
@@ -4321,6 +5504,15 @@ def driver_shift_view(request):
             active_downtime.reason.button_label.upper()
             if driver_unloading_wait_active
             else 'ТОЧКА РАЗГРУЗКИ'
+        )
+    elif driver_free_bucket_acceptance:
+        # The mode is shown by the compact context chip. Keeping only the
+        # excavator here prevents long labels from overflowing the main dial.
+        driver_dial_label = driver_excavator_label
+        driver_dial_note = (
+            'ПОГРУЖЕН'
+            if driver_free_bucket_acceptance.status == 'used'
+            else 'ПОД СВОБОДНЫЙ КОВШ'
         )
     elif driver_loading_wait_active:
         # Во время ожидания сохраняем полезный ориентир погрузки в крупной
@@ -4338,11 +5530,18 @@ def driver_shift_view(request):
     driver_assignment_action_label = ''
     driver_assignment_effective_at = ''
     driver_assignment_countdown = '05:00'
+    # Короткая цель для подписи круга и угла «ПРИНЯТЬ» (v377): строка-плашка
+    # во всю ширину ложилась на барабан простоев и её нельзя было нажать.
+    driver_assignment_target_label = ''
+    # Водитель уже нажал «ПРИНЯТЬ»: угол гаснет, подпись круга тикает до срока.
+    driver_assignment_accepted = bool(pending_assignment_action and pending_assignment_action.accepted_at)
     if pending_assignment_action:
         if pending_assignment_action.action == HaulAssignmentAction.RELEASE:
             action_label = 'НАЗНАЧЕНИЕ СНЯТО'
+            driver_assignment_target_label = 'СНЯТО'
         else:
-            action_label = f'ВЫ НАЗНАЧЕНЫ НА {driver_excavator_short_label(pending_assignment_action.excavator)}'
+            driver_assignment_target_label = driver_excavator_short_label(pending_assignment_action.excavator)
+            action_label = f'ВЫ НАЗНАЧЕНЫ НА {driver_assignment_target_label}'
         driver_assignment_action_label = action_label
         driver_assignment_countdown = driver_assignment_countdown_label(pending_assignment_action)
         driver_new_assignment_label = (
@@ -4355,13 +5554,28 @@ def driver_shift_view(request):
     downtime_reasons = list(
         DowntimeReason.for_workplace('truck_driver', downtime_equipment_type)
     )
+    driver_quick_reason_ids = driver_quick_reason_ids_for(access, downtime_reasons)
+    driver_manifest_data = driver_manifest_payload(
+        shift=report_shift if report_truck else None,
+        trips=shift_trips,
+        downtime_events=driver_shift_downtime_events,
+        reasons=downtime_reasons,
+        state_version=operational_state_version,
+    )
     downtime_calculated_at = timezone.now()
     downtime_reason_totals = driver_shift_downtime_seconds_by_reason(
         open_shift.equipment if open_shift else current_truck,
         open_shift,
         until=downtime_calculated_at,
     )
+    driver_downtime_truck_loaded = bool(
+        active_trip and active_trip.status == TripStatus.LOADED_WAITING_UNLOAD
+    )
+    driver_downtime_dump_point = (
+        (active_trip.actual_dump_point or active_trip.dump_point) if active_trip else None
+    )
     for reason in downtime_reasons:
+        reason.driver_in_drum = (not driver_quick_reason_ids) or reason.id in driver_quick_reason_ids
         reason.driver_workflow = driver_downtime_flow(reason)
         reason.driver_requires_loaded_trip = driver_downtime_requires_loaded_trip(reason)
         reason.driver_requires_empty_truck = driver_downtime_requires_empty_truck(reason)
@@ -4371,17 +5585,38 @@ def driver_shift_view(request):
             reason.driver_total_seconds
             or (active_downtime and active_downtime.reason_id == reason.id)
         )
-        reason.driver_unavailable_message = ''
-        if reason.driver_requires_loaded_trip and not driver_has_loaded_trip:
-            reason.driver_unavailable_message = 'Доступно только после погрузки'
-        elif reason.driver_requires_empty_truck and driver_has_open_trip:
+        # Доступность по правилам driver_workflow. Гружёный — по любому открытому
+        # рейсу, включая ручной (у него active_trip есть, а обычного круга нет).
+        reason.driver_unavailable_message = driver_downtime_unavailable_message(
+            reason,
+            truck_loaded=driver_downtime_truck_loaded,
+            dump_point=driver_downtime_dump_point,
+        )
+        if reason.driver_requires_empty_truck and driver_has_open_trip:
             reason.driver_unavailable_message = 'Самосвал уже загружен'
-    unload_points = DumpPoint.objects.filter(is_active=True).order_by('name')[:10]
+        reason.driver_dump_point_key = driver_downtime_required_dump_point_key(reason)
+    # Полный серверный справочник активных точек должен остаться доступен и
+    # после offline-перезапуска; срез первых десяти скрывал допустимые точки.
+    unload_points = [
+        {'id': point.id, 'name': str(point)}
+        for point in DumpPoint.objects.filter(is_active=True).order_by('name')
+    ]
+    # Ручная смена точки относится только к уже созданному ручному рейсу.
+    # Полный активный справочник сохраняем отдельно: обычное окно текущего
+    # рейса может быть ограничено неизменяемым снимком свободного ковша.
+    driver_manual_primary_context['reroute_points'] = list(unload_points)
     active_trip_assigned_dump_point = None
+    active_trip_current_dump_point = None
     active_trip_actual_dump_point_id = None
     if active_trip:
+        from trips.free_bucket import free_bucket_snapshot_dump_points_for_trip
+
+        free_bucket_unload_points = free_bucket_snapshot_dump_points_for_trip(active_trip)
+        if free_bucket_unload_points is not None:
+            unload_points = free_bucket_unload_points
         active_trip_assigned_dump_point = active_trip.assigned_dump_point or active_trip.dump_point
-        active_trip_actual_dump_point_id = (active_trip.actual_dump_point_id or active_trip.dump_point_id)
+        active_trip_current_dump_point = active_trip.actual_dump_point or active_trip.dump_point
+        active_trip_actual_dump_point_id = active_trip_current_dump_point.id
     active_downtime_elapsed_seconds = 0
     active_downtime_elapsed_label = '00:00:00'
     shift_downtime_total_seconds = sum(downtime_reason_totals.values())
@@ -4459,14 +5694,31 @@ def driver_shift_view(request):
             instance=open_shift,
             initial={'client_action_id': secrets.token_urlsafe(24)},
         )
+    # Вторая, скрытая форма смены: телефон переключает «открыта ↔ закрыта» сам,
+    # без ответа сервера (driver-local-shift-v1.js). При открытой смене
+    # заготовлена форма открытия следующей, при закрытой — форма закрытия.
+    # Свои id полей, чтобы не совпасть с основной формой на той же странице.
+    driver_next_open_form = None
+    driver_local_close_form = None
+    if request.method == 'GET' and assignment_state == 'assigned':
+        if open_shift:
+            driver_next_open_form = DriverOpenShiftForm(
+                initial={
+                    'start_fuel': open_shift.start_fuel,
+                    'start_mileage': open_shift.start_mileage,
+                    'start_engine_hours': open_shift.start_engine_hours,
+                    'client_action_id': secrets.token_urlsafe(24),
+                },
+                employee=access.employee,
+                work_assignment=work_assignment,
+                auto_id='driver_next_open_%s',
+            )
+        elif driver_prepared_truck:
+            driver_local_close_form = DriverCloseShiftForm(
+                initial={'client_action_id': secrets.token_urlsafe(24)},
+                auto_id='driver_local_close_%s',
+            )
 
-    operational_state_version = (
-        OperationalStateVersion.objects
-        .filter(key='production')
-        .values_list('version', flat=True)
-        .first()
-        or 0
-    )
     response = render(
         request,
         'users/driver_shift.html',
@@ -4483,9 +5735,12 @@ def driver_shift_view(request):
             'work_assignment_shift_label': work_assignment.work_shift_label if work_assignment else '',
             'work_assignment_equipment': assignment_truck,
             'current_assignment': current_assignment,
-            'active_trip': active_trip,
+            'active_trip': driver_standard_active_trip,
             'form': form,
             'close_form': close_form,
+            'driver_next_open_form': driver_next_open_form,
+            'driver_local_close_form': driver_local_close_form,
+            'driver_prepared_truck': driver_prepared_truck,
             'close_review': getattr(request, '_driver_close_confirmation', None),
             'last_closed_shift': last_closed_shift,
             'active_tab': active_tab,
@@ -4499,11 +5754,21 @@ def driver_shift_view(request):
             'shift_downtime_report_total_label': shift_downtime_report_total_label,
             'active_downtime_status_key': active_downtime_status_key,
             'downtime_reasons': downtime_reasons,
+            'driver_quick_reason_ids': driver_quick_reason_ids,
+            'driver_quick_reasons_min': DRIVER_QUICK_REASONS_MIN,
+            'driver_quick_reasons_updated_at': (
+                access.driver_quick_reasons_updated_at.isoformat()
+                if access.driver_quick_reasons_updated_at else ''
+            ),
             'shift_trips': shift_trips,
             'shift_trip_count': shift_trip_count,
             'driver_shift_report_trip_rows': driver_shift_report_trip_rows,
             'driver_shift_downtime_rows': driver_shift_downtime_rows,
             'driver_shift_timeline': driver_shift_timeline,
+            'driver_manifest_data': driver_manifest_data,
+            # Атрибутом, а не <script>: разбор фрагмента при подмене экрана
+            # выбрасывает скрипты, и путёвка оставалась без свежих данных.
+            'driver_manifest_json': json.dumps(driver_manifest_data, ensure_ascii=False),
             'driver_shift_report_date': timezone.localtime(report_shift.opened_at).strftime('%d.%m.%Y') if report_shift else '—',
             'driver_shift_report_shift': report_shift.get_shift_type_display() if report_shift else 'Смена не открыта',
             'driver_shift_report_driver': driver_employee_short_name(access.employee),
@@ -4524,6 +5789,10 @@ def driver_shift_view(request):
             'driver_status_class': driver_status_class,
             'driver_has_open_trip': driver_has_open_trip,
             'driver_has_loaded_trip': driver_has_loaded_trip,
+            'driver_free_bucket_can_open': driver_free_bucket_can_open,
+            'driver_free_bucket_catalog': driver_free_bucket_catalog,
+            'driver_free_bucket_state': driver_free_bucket_state,
+            'driver_free_bucket_primary_label': driver_free_bucket_primary_label,
             'driver_waiting_operation_active': driver_waiting_operation_active,
             'driver_loading_wait_active': driver_loading_wait_active,
             'driver_unloading_wait_active': driver_unloading_wait_active,
@@ -4535,20 +5804,25 @@ def driver_shift_view(request):
             'driver_excavator_label': driver_excavator_label,
             'driver_complex_label': driver_complex_label,
             'driver_geology_parts': driver_geology_parts,
+            'driver_manual_workspace': driver_manual_workspace,
             'driver_context_parts': driver_context_parts,
             'driver_context_label': driver_context_label,
             'driver_dial_label': driver_dial_label,
             'driver_dial_note': driver_dial_note,
             'driver_new_assignment_label': driver_new_assignment_label,
             'driver_assignment_action_label': driver_assignment_action_label,
+            'driver_assignment_target_label': driver_assignment_target_label,
+            'driver_assignment_accepted': driver_assignment_accepted,
             'driver_assignment_effective_at': driver_assignment_effective_at,
             'driver_assignment_countdown': driver_assignment_countdown,
             'pending_assignment_action': pending_assignment_action,
             'unload_points': unload_points,
             'active_trip_assigned_dump_point': active_trip_assigned_dump_point,
+            'active_trip_current_dump_point': active_trip_current_dump_point,
             'active_trip_actual_dump_point_id': active_trip_actual_dump_point_id,
             'trip_status_loaded': TripStatus.LOADED_WAITING_UNLOAD,
             'driver_shell_version': DRIVER_SHELL_VERSION,
+            'driver_operational_fragment': requested_fragment == 'driver',
             'driver_auth_generation': request.session.get(ACTIVE_ROLE_GENERATION_SESSION_KEY, ''),
             'operational_state_version': operational_state_version,
         },
@@ -4559,6 +5833,10 @@ def driver_shift_view(request):
             screen='driver',
             selector='[data-driver-shell]',
             version=operational_state_version,
+            extra={
+                'driver_free_bucket_catalog': driver_free_bucket_catalog,
+                'driver_free_bucket_state': driver_free_bucket_state,
+            },
         )
     response['Cache-Control'] = 'no-cache'
     return response
@@ -4598,34 +5876,21 @@ def driver_accept_assignment_view(request, assignment_id):
     # экскаваторщика: production -> truck -> haul assignments. Раньше здесь
     # сначала блокировалось назначение, из-за чего параллельное принятие и DnD
     # могли упереться друг в друга.
-    lock_production_state()
-    Equipment.objects.select_for_update().get(pk=open_shift.equipment_id)
-    assignment = get_object_or_404(
-        HaulAssignment.objects.select_for_update(),
-        id=assignment_id,
-        truck_id=open_shift.equipment_id,
-        status=AssignmentStatus.PENDING,
-        ended_at__isnull=True,
+    # «ПРИНЯТЬ» = «Перейти сейчас» (решение 136; решение владельца 02.10.2026):
+    # водитель уже под новым экскаватором — перевод применяется временем нажатия.
+    # Срок в 5 минут остаётся только для молчания. Уже применённое по сроку или
+    # отменённое диспетчером назначение — не ошибка: экран просто обновится.
+    get_object_or_404(HaulAssignment, id=assignment_id, truck_id=open_shift.equipment_id)
+    assignment, applied_now = accept_haul_assignment_now(
+        assignment_id, truck_id=open_shift.equipment_id, at=timezone.now(),
     )
-    kept_pending = bool(
-        assignment.effective_at
-        and assignment.effective_at > timezone.now()
-    )
-    if kept_pending:
-        # Подтверждение водителя не является подтверждением физического прибытия
-        # и не сокращает единый серверный срок перевода.
-        if assignment.accepted_at is None:
-            assignment.accepted_at = timezone.now()
-            assignment.save(update_fields=['accepted_at'])
-        applied = assignment
-    else:
-        applied = apply_pending_haul_assignment(assignment.id)
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
         return JsonResponse({
-            'ok': bool(applied),
+            'ok': True,
             'action': assignment.action,
-            'transfer_pending': kept_pending,
-            'transition_pending': kept_pending,
+            'applied': applied_now,
+            'transfer_pending': False,
+            'transition_pending': False,
         })
     return redirect('driver_work')
 
@@ -4822,6 +6087,71 @@ def driver_close_shift_view(request):
     return driver_shift_view(request)
 
 
+DRIVER_QUICK_REASONS_MIN = 3
+
+
+def driver_quick_reason_ids_for(access, reasons):
+    """Личный набор причин для барабана: только существующие для этого водителя,
+    без дублей, в порядке справочника. Короче минимума — считается незаданным."""
+    available = [reason.id for reason in reasons]
+    raw = access.driver_quick_reasons if isinstance(access.driver_quick_reasons, list) else []
+    chosen = set()
+    for value in raw:
+        try:
+            chosen.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    ids = [reason_id for reason_id in available if reason_id in chosen]
+    if len(ids) < DRIVER_QUICK_REASONS_MIN:
+        return []
+    return ids
+
+
+@require_POST
+def driver_quick_reasons_view(request):
+    """Сохранить личный набор причин простоя для барабана водителя."""
+    access_id = request.session.get('employee_access_id')
+    if not access_id:
+        return JsonResponse({'ok': False, 'error': 'Нет доступа к экрану водителя.'}, status=403)
+    access = EmployeeAccess.objects.select_related('employee', 'role').filter(id=access_id, is_active=True).first()
+    if not access or access.role.code != 'driver':
+        return JsonResponse({'ok': False, 'error': 'Нет доступа к экрану водителя.'}, status=403)
+    payload = driver_json_payload(request)
+    raw_ids = payload.get('reason_ids') if isinstance(payload, dict) else None
+    if raw_ids is None and hasattr(payload, 'getlist'):
+        raw_ids = payload.getlist('reason_ids')
+    if isinstance(raw_ids, str):
+        raw_ids = [part for part in raw_ids.split(',') if part.strip()]
+    if not isinstance(raw_ids, (list, tuple)):
+        raw_ids = []
+    available = list(DowntimeReason.for_workplace('truck_driver'))
+    available_ids = {reason.id for reason in available}
+    chosen = set()
+    for value in raw_ids:
+        try:
+            reason_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if reason_id in available_ids:
+            chosen.add(reason_id)
+    ids = [reason.id for reason in available if reason.id in chosen]
+    if ids and len(ids) < DRIVER_QUICK_REASONS_MIN:
+        return JsonResponse({
+            'ok': False,
+            'error': f'В барабане должно быть не меньше {DRIVER_QUICK_REASONS_MIN} причин.',
+            'min': DRIVER_QUICK_REASONS_MIN,
+        }, status=422)
+    access.driver_quick_reasons = ids
+    access.driver_quick_reasons_updated_at = timezone.now()
+    access.save(update_fields=['driver_quick_reasons', 'driver_quick_reasons_updated_at'])
+    return JsonResponse({
+        'ok': True,
+        'reason_ids': ids,
+        'updated_at': access.driver_quick_reasons_updated_at.isoformat(),
+        'min': DRIVER_QUICK_REASONS_MIN,
+    })
+
+
 @transaction.atomic
 def driver_downtime_action_view(request):
     wants_json = driver_wants_json(request)
@@ -4871,6 +6201,10 @@ def driver_downtime_action_view(request):
 
     payload = driver_json_payload(request)
     action = (payload.get('action') or '').strip()
+    # Порядок блокировок: журнал производства, затем техника (как в
+    # завершении рейса, trips/views.py:6998). Обратный порядок давал дедлок с
+    # опросом состояния/reconciler (T-016, PostgreSQL).
+    lock_production_state()
     locked_equipment = Equipment.objects.select_for_update().get(pk=open_shift.equipment_id)
     open_shift.equipment = locked_equipment
     if action == 'close':
@@ -4911,56 +6245,22 @@ def driver_downtime_action_view(request):
         messages.error(request, 'Причина простоя не найдена.')
         return redirect(f'{reverse("driver_work")}?tab=downtimes')
     workflow = driver_downtime_flow(reason)
-    if driver_downtime_requires_empty_truck(reason):
-        open_trip = (
-            Trip.objects
-            .select_for_update()
-            .filter(
-                truck=open_shift.equipment,
-                status__in=OPEN_TRIP_STATUSES,
+    # Гружёный / пустой самосвал и точка рейса — общие правила driver_workflow.
+    start_conflict = driver_downtime_start_conflict(reason, open_shift.equipment)
+    if start_conflict:
+        code, error = start_conflict
+        if wants_json:
+            return JsonResponse(
+                {
+                    'ok': False,
+                    'error': error,
+                    'code': code,
+                    'workflow': workflow,
+                },
+                status=409,
             )
-            .order_by('-created_at')
-            .first()
-        )
-        if open_trip:
-            error = 'Ожидание погрузки нельзя начать: самосвал уже загружен.'
-            if wants_json:
-                return JsonResponse(
-                    {
-                        'ok': False,
-                        'error': error,
-                        'code': 'empty_truck_required',
-                        'workflow': workflow,
-                    },
-                    status=409,
-                )
-            messages.error(request, error)
-            return redirect(f'{reverse("driver_work")}?tab=downtimes')
-    if driver_downtime_requires_loaded_trip(reason):
-        loaded_trip = (
-            Trip.objects
-            .select_for_update()
-            .filter(
-                truck=open_shift.equipment,
-                status=TripStatus.LOADED_WAITING_UNLOAD,
-            )
-            .order_by('-created_at')
-            .first()
-        )
-        if not loaded_trip:
-            error = 'Этот простой доступен только после погрузки самосвала.'
-            if wants_json:
-                return JsonResponse(
-                    {
-                        'ok': False,
-                        'error': error,
-                        'code': 'loaded_trip_required',
-                        'workflow': workflow,
-                    },
-                    status=409,
-                )
-            messages.error(request, error)
-            return redirect(f'{reverse("driver_work")}?tab=downtimes')
+        messages.error(request, error)
+        return redirect(f'{reverse("driver_work")}?tab=downtimes')
     active_event = (
         DowntimeEvent.objects
         .select_for_update(of=('self',))
@@ -4982,10 +6282,22 @@ def driver_downtime_action_view(request):
                 )
             messages.error(request, error)
             return redirect(f'{reverse("driver_work")}?tab=downtimes')
-        active_event.reason = reason
-        active_event.save(update_fields=['reason'])
-        event = active_event
-        action_label = 'downtime_updated'
+        if active_event.reason_id == reason.id:
+            # Re-selecting the current reason must not reset its timer.
+            event = active_event
+            action_label = 'downtime_unchanged'
+        else:
+            switched_at = timezone.now()
+            active_event.ended_at = switched_at
+            active_event.save(update_fields=['ended_at'])
+            event = DowntimeEvent.objects.create(
+                equipment=open_shift.equipment,
+                employee=access.employee,
+                reason=reason,
+                started_at=switched_at,
+                comment='Зафиксировано водителем самосвала',
+            )
+            action_label = 'downtime_switched'
     else:
         event = DowntimeEvent.objects.create(
             equipment=open_shift.equipment,

@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 
+from django.db import transaction
+from django.db.models import Q
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from .active_role import role_session_state
-from .models import PushNotification, WebPushSubscription
+from .models import NativePushDevice, PushNotification, WebPushSubscription
 from .webpush import notify_employee, public_key_for_browser, push_is_configured
 
 
@@ -18,6 +20,7 @@ from .webpush import notify_employee, public_key_for_browser, push_is_configured
 PENDING_LIMIT = 5
 # По этой пометке экран настройки отличает проверку от рабочих событий.
 TEST_NOTIFICATION_KIND = 'setup_test'
+DISPATCHER_NOTIFICATION_PREFIX = 'dispatcher_'
 
 
 def _current_access(request):
@@ -32,6 +35,21 @@ def _payload(request):
         except (ValueError, UnicodeDecodeError):
             return {}
     return request.POST
+
+
+def _pending_notifications_for_access(access):
+    """Не даёт ролевому push попасть в другое приложение того же сотрудника."""
+    queryset = PushNotification.objects.filter(
+        employee=access.employee,
+        shown_at__isnull=True,
+    )
+    role_code = access.role.code if access.role_id else ''
+    if role_code == 'dispatcher':
+        return queryset.filter(
+            Q(kind__startswith=DISPATCHER_NOTIFICATION_PREFIX)
+            | Q(kind=TEST_NOTIFICATION_KIND)
+        )
+    return queryset.exclude(kind__startswith=DISPATCHER_NOTIFICATION_PREFIX)
 
 
 @require_GET
@@ -76,6 +94,57 @@ def push_subscribe_view(request):
 
 
 @require_POST
+def native_push_register_view(request):
+    """Привязать нативный push-токен к текущей полевой роли."""
+    access = _current_access(request)
+    if not access:
+        return JsonResponse({'ok': False, 'error': 'Нужно войти в приложение.'}, status=401)
+    if not access.role_id or access.role.code not in {'driver', 'excavator_operator'}:
+        return JsonResponse({'ok': False, 'error': 'Этот push-канал недоступен текущей роли.'}, status=403)
+
+    payload = _payload(request)
+    if not hasattr(payload, 'get'):
+        return JsonResponse({'ok': False, 'error': 'Некорректные данные push-устройства.'}, status=400)
+
+    token = str(payload.get('token') or '').strip()
+    provider = str(payload.get('provider') or NativePushDevice.Provider.FCM).strip().lower()
+    platform = str(payload.get('platform') or NativePushDevice.Platform.ANDROID).strip().lower()
+    app_id = str(payload.get('app_id') or '').strip()
+
+    if not token or len(token) > NativePushDevice._meta.get_field('token').max_length:
+        return JsonResponse({'ok': False, 'error': 'Некорректный push-токен.'}, status=400)
+    if provider not in NativePushDevice.Provider.values:
+        return JsonResponse({'ok': False, 'error': 'Неподдерживаемый push-провайдер.'}, status=400)
+    if platform not in NativePushDevice.Platform.values:
+        return JsonResponse({'ok': False, 'error': 'Неподдерживаемая платформа.'}, status=400)
+    if not app_id or len(app_id) > NativePushDevice._meta.get_field('app_id').max_length:
+        return JsonResponse({'ok': False, 'error': 'Некорректный идентификатор приложения.'}, status=400)
+
+    # Токен уникален у провайдера: при повторном входе на том же
+    # телефоне безопасно переназначаем его текущему сотруднику.
+    with transaction.atomic():
+        device, created = NativePushDevice.objects.update_or_create(
+            provider=provider,
+            token=token,
+            defaults={
+                'employee': access.employee,
+                'platform': platform,
+                'app_id': app_id,
+                'is_active': True,
+                'failure_count': 0,
+                'last_success_at': None,
+            },
+        )
+
+    return JsonResponse({
+        'ok': True,
+        'registered': True,
+        'created': created,
+        'provider': device.provider,
+    })
+
+
+@require_POST
 def push_unsubscribe_view(request):
     payload = _payload(request)
     endpoint = str(payload.get('endpoint') or '').strip()
@@ -96,14 +165,10 @@ def push_pending_view(request):
         return JsonResponse({'ok': False, 'error': 'Нужно войти в приложение.'}, status=401)
 
     pending = list(
-        PushNotification.objects
-        .filter(employee=access.employee, shown_at__isnull=True)
+        _pending_notifications_for_access(access)
         .order_by('-created_at')[:PENDING_LIMIT]
     )
-    unread_total = PushNotification.objects.filter(
-        employee=access.employee,
-        shown_at__isnull=True,
-    ).count()
+    unread_total = _pending_notifications_for_access(access).count()
     response = JsonResponse({
         'ok': True,
         'badge': unread_total,
@@ -144,18 +209,12 @@ def push_mark_shown_view(request):
         except (TypeError, ValueError):
             continue
 
-    queryset = PushNotification.objects.filter(
-        employee=access.employee,
-        shown_at__isnull=True,
-    )
+    queryset = _pending_notifications_for_access(access)
     if ids:
         queryset = queryset.filter(id__in=ids)
     queryset.update(shown_at=timezone.now())
 
-    unread_total = PushNotification.objects.filter(
-        employee=access.employee,
-        shown_at__isnull=True,
-    ).count()
+    unread_total = _pending_notifications_for_access(access).count()
     return JsonResponse({'ok': True, 'badge': unread_total})
 
 

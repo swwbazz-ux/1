@@ -1,11 +1,33 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { readFileSync, statSync } from "node:fs";
 import { test } from "node:test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const backendRoot = resolve(root, "..", "..", "СИСТЕМА_MVP", "backend");
+const {excavatorScreenSource} = createRequire(import.meta.url)(
+  resolve(backendRoot, "static/js/tests/excavator-screen-source.js")
+);
+
+// Разметка, стили и код экрана водителя разложены по отдельным файлам —
+// собираем тот же набор, что и СИСТЕМА_MVP/backend/static/js/tests/driver-screen-source.js,
+// чтобы регулярки видели код независимо от того, в каком из файлов он сейчас лежит.
+function driverScreenSource() {
+  return [
+    resolve(backendRoot, "templates", "users", "driver_shift.html"),
+    resolve(backendRoot, "static", "js", "driver-shift-fragment-v1.js"),
+    resolve(backendRoot, "static", "js", "driver-shift-gestures-v1.js"),
+    resolve(backendRoot, "static", "js", "driver-shift-voice-v1.js"),
+    resolve(backendRoot, "static", "js", "driver-shift-refresh-v1.js"),
+    resolve(backendRoot, "static", "js", "driver-shift-close-v1.js"),
+    resolve(backendRoot, "static", "js", "driver-shift-v1.js"),
+  ]
+    .map((file) => readFileSync(file, "utf8"))
+    .join("\n");
+}
 
 function profile(name) {
   return Object.fromEntries(
@@ -25,8 +47,8 @@ const expectedProfiles = {
     startUrl: "https://excavator.driverform.ru/excavator/work/",
     applicationId: "ru.copperresources.excavator",
     appName: "Экскаваторщик",
-    versionCode: "42",
-    versionName: "0.1.26",
+    versionCode: "62",
+    versionName: "0.1.36",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#FFD200",
     splashIconResource: "app_icon",
@@ -36,8 +58,8 @@ const expectedProfiles = {
     startUrl: "https://driver.driverform.ru/driver/",
     applicationId: "ru.copperresources.driver",
     appName: "Водитель",
-    versionCode: "46",
-    versionName: "0.1.28",
+    versionCode: "56",
+    versionName: "0.1.35",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#8CFF2E",
     splashIconResource: "app_icon",
@@ -47,8 +69,8 @@ const expectedProfiles = {
     startUrl: "https://qa-driver.driverform.ru/driver/",
     applicationId: "ru.copperresources.driver.qa",
     appName: "Водитель QA",
-    versionCode: "7",
-    versionName: "1.0.6-qa",
+    versionCode: "12",
+    versionName: "1.0.11-qa",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#8CFF2E",
     splashIconResource: "app_icon",
@@ -58,8 +80,8 @@ const expectedProfiles = {
     startUrl: "https://driver.driverform.ru/driver/",
     applicationId: "ru.copperresources.driver",
     appName: "Водитель",
-    versionCode: "47",
-    versionName: "0.1.28",
+    versionCode: "58",
+    versionName: "0.1.32",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#8CFF2E",
     splashIconResource: "app_icon",
@@ -69,8 +91,8 @@ const expectedProfiles = {
     startUrl: "https://qa-driver.driverform.ru/driver/",
     applicationId: "ru.copperresources.driver",
     appName: "Водитель",
-    versionCode: "46",
-    versionName: "0.1.28-rc",
+    versionCode: "57",
+    versionName: "0.1.32-rc",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#8CFF2E",
     splashIconResource: "app_icon",
@@ -80,8 +102,8 @@ const expectedProfiles = {
     startUrl: "https://qa-excavator.driverform.ru/excavator/work/",
     applicationId: "ru.copperresources.excavator.qa",
     appName: "Экскаваторщик QA",
-    versionCode: "10",
-    versionName: "1.0.9-qa",
+    versionCode: "12",
+    versionName: "1.0.11-qa",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#FFD200",
     splashIconResource: "app_icon",
@@ -91,8 +113,8 @@ const expectedProfiles = {
     startUrl: "https://excavator.driverform.ru/excavator/work/",
     applicationId: "ru.copperresources.excavator",
     appName: "Экскаваторщик",
-    versionCode: "44",
-    versionName: "0.1.26",
+    versionCode: "64",
+    versionName: "0.1.29",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#FFD200",
     splashIconResource: "app_icon",
@@ -102,8 +124,8 @@ const expectedProfiles = {
     startUrl: "https://qa-excavator.driverform.ru/excavator/work/",
     applicationId: "ru.copperresources.excavator",
     appName: "Экскаваторщик",
-    versionCode: "43",
-    versionName: "0.1.26-rc",
+    versionCode: "63",
+    versionName: "0.1.29-rc",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#FFD200",
     splashIconResource: "app_icon",
@@ -154,6 +176,33 @@ test("profiles remain isolated by URL and application id", () => {
   assert.notEqual(excavator.alertChannelId, driver.alertChannelId);
 });
 
+test("every field profile pins native WebView text zoom to the workstation scale", () => {
+  // Both field applications suffered from the phone's largest system font, so
+  // each of their profiles pins the scale the operational layout was built for.
+  for (const profileName of [
+    "driver", "driver_qa", "driver_rustore_qa", "driver_rustore",
+    "excavator", "excavator_qa", "excavator_rustore_qa", "excavator_rustore",
+  ]) {
+    assert.equal(profile(profileName).webViewTextZoomPercent, "100");
+  }
+
+  const gradle = readFileSync(resolve(root, "android", "app", "build.gradle"), "utf8");
+  const activity = readFileSync(
+    resolve(root, "android", "app", "src", "main", "java", "ru", "copperresources", "mobile", "MainActivity.java"),
+    "utf8"
+  );
+  assert.match(gradle, /WEB_VIEW_TEXT_ZOOM_PERCENT/);
+  assert.match(activity, /configureProfileWebViewTextZoom\(webView\)/);
+  assert.match(activity, /getSettings\(\)\.setTextZoom\(BuildConfig\.WEB_VIEW_TEXT_ZOOM_PERCENT\)/);
+  assert.doesNotMatch(activity, /compensatedZoom/);
+  assert.match(activity, /onPageStarted\(WebView loadingWebView\)[\s\S]*?configureProfileWebViewTextZoom\(loadingWebView\)/);
+  assert.match(activity, /onPageLoaded\(WebView loadedWebView\)[\s\S]*?configureProfileWebViewTextZoom\(loadedWebView\)/);
+  assert.match(
+    activity,
+    /public void onResume\(\)[\s\S]*?configureProfileWebViewTextZoom\(getBridge\(\)\.getWebView\(\)\)/
+  );
+});
+
 test("QA and RuStore variants keep role identity but disable sideload updates", () => {
   for (const role of ["excavator", "driver"]) {
     const qa = profile(`${role}_qa`);
@@ -172,6 +221,9 @@ test("QA and RuStore variants keep role identity but disable sideload updates", 
     assert.equal(rustoreQa.applicationId, rustore.applicationId);
     assert.notEqual(rustoreQa.serverUrl, rustore.serverUrl);
     assert.ok(Number(profile(role).versionCode) <= Number(rustoreQa.versionCode));
+    if (role === "driver") {
+      assert.ok(Number(profile(role).versionCode) < Number(rustoreQa.versionCode));
+    }
     assert.ok(Number(rustore.versionCode) > Number(rustoreQa.versionCode));
     assert.ok(Number(rustore.versionCode) > Number(profile(role).versionCode));
   }
@@ -261,6 +313,8 @@ test("operational cues stay dynamic when Android shows a heads-up notification",
   const notifications = readFileSync(resolve(javaRoot, "AppNotifications.java"), "utf8");
   const announcer = readFileSync(resolve(javaRoot, "OperationalVoiceAnnouncer.java"), "utf8");
   const service = readFileSync(resolve(javaRoot, "ConnectivityForegroundService.java"), "utf8");
+  const connectionVoiceGate = readFileSync(resolve(javaRoot, "ConnectionVoiceGate.java"), "utf8");
+  const connectionVoiceStability = readFileSync(resolve(javaRoot, "ConnectionVoiceStability.java"), "utf8");
   const plugin = readFileSync(resolve(javaRoot, "NativeSoundPlugin.java"), "utf8");
 
   for (const cue of [
@@ -445,6 +499,8 @@ test("both production profiles package every approved operational voice phrase",
   const player = readFileSync(resolve(javaRoot, "OperationalVoicePlayer.java"), "utf8");
   const announcer = readFileSync(resolve(javaRoot, "OperationalVoiceAnnouncer.java"), "utf8");
   const service = readFileSync(resolve(javaRoot, "ConnectivityForegroundService.java"), "utf8");
+  const connectionVoiceGate = readFileSync(resolve(javaRoot, "ConnectionVoiceGate.java"), "utf8");
+  const connectionVoiceStability = readFileSync(resolve(javaRoot, "ConnectionVoiceStability.java"), "utf8");
   assert.match(plugin, /public void announceOperational\(PluginCall call\)/);
   assert.match(player, /VOICE_AFTER_CUE_DELAY_MS/);
   assert.match(player, /AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK/);
@@ -452,7 +508,13 @@ test("both production profiles package every approved operational voice phrase",
   assert.match(service, /showLatestAssignmentAlert/);
   assert.match(service, /CONNECTION_LOSS_ANNOUNCED/);
   assert.match(service, /connectionLossWasAnnounced && !AppVisibility\.isForeground\(\)/);
-  assert.match(service, /shouldAnnounceConnectionLoss && !AppVisibility\.isForeground\(\)/);
+  assert.match(service, /ConnectionVoiceStability\.Action\.LOSS_READY/);
+  assert.match(service, /ConnectionVoiceStability\.Action\.RECOVERY_READY/);
+  assert.match(plugin, /ConnectionVoiceGate\.confirmLoss/);
+  assert.match(plugin, /ConnectionVoiceGate\.confirmRecovery/);
+  assert.match(connectionVoiceGate, /LOSS_COOLDOWN_MS = 5 \* 60_000L/);
+  assert.match(connectionVoiceStability, /LOSS_STABLE_MS = 30_000L/);
+  assert.match(connectionVoiceStability, /RECOVERY_SUCCESS_COUNT = 3/);
 });
 
 test("recorded equipment numbers are packaged and routed through native sequences", () => {
@@ -484,8 +546,8 @@ test("recorded equipment numbers are packaged and routed through native sequence
   const announcer = readFileSync(resolve(javaRoot, "OperationalVoiceAnnouncer.java"), "utf8");
   const service = readFileSync(resolve(javaRoot, "ConnectivityForegroundService.java"), "utf8");
   const sounds = readFileSync(resolve(root, "..", "..", "СИСТЕМА_MVP", "backend", "static", "js", "mobile-operational-sounds-v1.js"), "utf8");
-  const driverTemplate = readFileSync(resolve(root, "..", "..", "СИСТЕМА_MVP", "backend", "templates", "users", "driver_shift.html"), "utf8");
-  const excavatorTemplate = readFileSync(resolve(root, "..", "..", "СИСТЕМА_MVP", "backend", "templates", "trips", "excavator_work.html"), "utf8");
+  const driverTemplate = driverScreenSource();
+  const excavatorTemplate = excavatorScreenSource();
 
   assert.match(plugin, /public void announceEquipment\(PluginCall call\)/);
   assert.match(plugin, /public void announceEquipmentBatch\(PluginCall call\)/);
@@ -510,9 +572,12 @@ test("recorded equipment numbers are packaged and routed through native sequence
   assert.match(excavatorTemplate, /excavator_truck_removed/);
   assert.match(excavatorTemplate, /excavator_truck_sent/);
   const excavatorShellVersion = excavatorTemplate.match(
-    /var excavatorShellVersion = "(excavator-mobile-shell-v\d+)";/
+    /data-eo-pwa-version="(excavator-mobile-shell-v\d+)"/
   )?.[1];
-  assert.equal(excavatorShellVersion, "excavator-mobile-shell-v235");
+  const roleApps = readFileSync(resolve(root, "..", "..", "СИСТЕМА_MVP", "backend", "users", "role_apps.py"), "utf8");
+  const declaredShell = roleApps.match(/shell_version=['"](excavator-mobile-shell-v\d+)['"]/)?.[1];
+  assert.ok(declaredShell, "excavator role must declare a shell version");
+  assert.equal(excavatorShellVersion, declaredShell);
   const excavatorAssetVersions = [
     ...excavatorTemplate.matchAll(/\?v=(excavator-mobile-shell-v\d+)/g),
   ].map((match) => match[1]);
@@ -526,7 +591,7 @@ test("foreground driver screen uses the same deduplicated recorded voice bridge"
   const service = readFileSync(resolve(javaRoot, "ConnectivityForegroundService.java"), "utf8");
   const player = readFileSync(resolve(javaRoot, "DriverVoicePlayer.java"), "utf8");
   const sounds = readFileSync(resolve(root, "..", "..", "СИСТЕМА_MVP", "backend", "static", "js", "mobile-operational-sounds-v1.js"), "utf8");
-  const driverTemplate = readFileSync(resolve(root, "..", "..", "СИСТЕМА_MVP", "backend", "templates", "users", "driver_shift.html"), "utf8");
+  const driverTemplate = driverScreenSource();
 
   assert.match(plugin, /@PluginMethod\s+public void announceDumpPoint\(PluginCall call\)/);
   assert.match(plugin, /call\.getData\(\)\.opt\(name\)/);
@@ -535,8 +600,10 @@ test("foreground driver screen uses the same deduplicated recorded voice bridge"
   const announcer = readFileSync(resolve(javaRoot, "DriverDumpPointAnnouncer.java"), "utf8");
   assert.match(plugin, /DriverDumpPointAnnouncer\.announce/);
   assert.match(announcer, /private static DriverVoicePlayer sharedPlayer/);
-  assert.match(announcer, /lastScheduledTripId/);
-  assert.match(announcer, /last_driver_dump_point_alert_trip_id[\s\S]*?tripId == persistedTripId[\s\S]*?tripId == lastScheduledTripId/);
+  assert.match(announcer, /OperationalVoiceAnnouncer\.claimOperation/);
+  assert.match(announcer, /"driver-dump:" \+ tripId \+ ":"/);
+  assert.match(announcer, /dumpPointId > 0L[\s\S]*?displayName\.toLowerCase/);
+  assert.match(announcer, /OperationalVoiceAnnouncer\.commitOperation/);
   assert.match(announcer, /sharedPlayer\.announce\([\s\S]*?0L,[\s\S]*?playCue/);
   assert.match(announcer, /sharedPlayer\.announce\([\s\S]*?preferences\.edit\(\)/);
   assert.match(plugin, /result\.announced[\s\S]*?cuePlayed/);
@@ -641,7 +708,7 @@ test("native heartbeat follows the active-shift lifecycle and reports the exact 
   assert.match(pendingShiftClose, /field_errors/);
   assert.match(pendingShiftClose, /warnings/);
   assert.match(pendingShiftClose, /markAttention\(Context context, String expectedClientActionId, String responseBody\)/);
-  assert.match(service, /runHeartbeat\(\)[\s\S]*?flushPendingDriverShiftClose\(\)[\s\S]*?requestHeartbeat\(\)/);
+  assert.match(service, /runHeartbeat\(\)[\s\S]*?flushPendingDriverShiftClose\(\)[\s\S]*?requestHeartbeat\(sentPresenceProbeId\)/);
   assert.match(service, /onTaskRemoved\(Intent rootIntent\)[\s\S]*?PendingDriverShiftClose\.hasPending\(this\)[\s\S]*?scheduleHeartbeat\(0L\)/);
   assert.match(service, /requestDriverShiftClose[\s\S]*?X-CSRFToken[\s\S]*?client_action_id[\s\S]*?shift_id[\s\S]*?reading_confirmation_token/);
   assert.match(service, /statusCode == 401 \|\| result\.statusCode == 403[\s\S]*?PendingDriverShiftClose\.markAuthRequired[\s\S]*?FlushResult\.AUTH_REQUIRED/);
@@ -799,6 +866,8 @@ test("native updater is profile-driven, deferrable and verifies the APK", () => 
   assert.match(updater, /data-native-app-version/);
   assert.match(updater, /Update checksum mismatch/);
   assert.match(updater, /Update signing certificate mismatch/);
+  assert.match(updater, /archiveFlags = flags \| PackageManager\.GET_SIGNATURES;/);
+  assert.match(updater, /getPackageArchiveInfo\(apk\.getAbsolutePath\(\), archiveFlags\)/);
   assert.match(updater, /activity\.getPackageName\(\)\.equals\(archive\.packageName\)/);
   assert.match(updater, /!hostResumed \|\| !pageLoaded/);
   assert.match(activity, /onPageStarted\(loadingWebView\)[\s\S]*?appUpdateManager\.onPageStarted\(loadingWebView\)/);

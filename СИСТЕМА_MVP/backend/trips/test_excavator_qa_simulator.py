@@ -9,7 +9,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from assignments.models import AssignmentStatus, EquipmentAssignment, HaulAssignment
-from assignments.services import apply_pending_haul_assignment
+from assignments.services import (
+    apply_pending_haul_assignment,
+    reconcile_due_haul_assignments,
+)
 from core.qa_environment import require_excavator_qa_environment
 from downtimes.models import DowntimeReason
 from shifts.models import (
@@ -19,6 +22,7 @@ from shifts.models import (
     PlanCalculationMode,
 )
 from shifts.services import open_driver_shift
+from users.models import EmployeeAccess
 
 from .models import Trip, TripStatus
 from .qa_simulator import (
@@ -37,6 +41,8 @@ class ExcavatorQASimulatorTests(TestCase):
             'EXCAVATOR_QA_PIN': '314159',
             'DRIVER_QA_PHONE': '+7 911 111-11-12',
             'DRIVER_QA_PIN': '271828',
+            'ADMIN_QA_PHONE': '+7 922 222-22-23',
+            'ADMIN_QA_PIN': '161803',
             'EXCAVATOR_QA_TRUCK_COUNT': 3,
             'EXCAVATOR_QA_TRANSIT_SECONDS': 5,
             'EXCAVATOR_QA_PLAN_TRIPS': 20,
@@ -102,6 +108,13 @@ class ExcavatorQASimulatorTests(TestCase):
             '271828',
         )
         self.assertEqual(first.human_driver.phone, '79111111112')
+        admin_access = EmployeeAccess.objects.get(
+            employee__personnel_number='RUSTORE-QA-ADMIN',
+            role__code='admin',
+        )
+        self.assertEqual(admin_access.employee.phone, '79222222223')
+        self.assertEqual(admin_access.access_code, '161803')
+        self.assertEqual(admin_access.status, EmployeeAccess.Status.ACTIVATED)
         self.assertFalse(
             EmployeeShift.objects.filter(
                 employee=first.human_driver,
@@ -145,6 +158,8 @@ class ExcavatorQASimulatorTests(TestCase):
         self.assertIn('ручной самосвал QA-DRIVER-T-01', output)
         self.assertNotIn('79111111112', output)
         self.assertNotIn('271828', output)
+        self.assertNotIn('79222222223', output)
+        self.assertNotIn('161803', output)
 
     def test_tick_waits_for_human_to_open_excavator_shift(self):
         with self.qa_settings():
@@ -210,6 +225,13 @@ class ExcavatorQASimulatorTests(TestCase):
                 driver=scenario.human_driver,
                 unloading_shift=driver_shift,
             )
+            reloaded_tick = run_excavator_qa_tick(
+                now=now + timedelta(seconds=7),
+            )
+            next_trip = Trip.objects.exclude(pk=trip.pk).get(
+                truck=scenario.human_driver_truck,
+                excavator=scenario.driver_bot_excavator,
+            )
 
         self.assertTrue(created)
         self.assertEqual(driver_shift.plan_group.code, 'rustore-qa-driver')
@@ -232,6 +254,10 @@ class ExcavatorQASimulatorTests(TestCase):
         self.assertEqual(trip.status, TripStatus.COMPLETED)
         self.assertEqual(trip.driver, scenario.human_driver)
         self.assertEqual(trip.unloading_shift, driver_shift)
+        self.assertEqual(reloaded_tick['driver_state'], 'loaded_waiting_unload')
+        self.assertEqual(reloaded_tick['driver_loaded'], 1)
+        self.assertEqual(next_trip.status, TripStatus.LOADED_WAITING_UNLOAD)
+        self.assertGreaterEqual(next_trip.loaded_at, trip.completed_at)
 
     def test_prepared_driver_completes_the_real_http_workflow(self):
         with self.qa_settings():
@@ -268,8 +294,12 @@ class ExcavatorQASimulatorTests(TestCase):
                 HTTP_HOST='localhost',
             )
             assignment.refresh_from_db()
+            pending_after_accept = assignment.status
+            transition_at = assignment.effective_at
+            reconcile_due_haul_assignments(now=transition_at)
+            assignment.refresh_from_db()
             loaded_tick = run_excavator_qa_tick(
-                now=assignment.accepted_at + timedelta(seconds=6)
+                now=assignment.accepted_at + timedelta(seconds=6),
             )
             trip = Trip.objects.get(truck=scenario.human_driver_truck)
             loaded_page = self.client.get(
@@ -284,8 +314,10 @@ class ExcavatorQASimulatorTests(TestCase):
 
         self.assertEqual(open_response.status_code, 302)
         self.assertEqual(assignment_tick['driver_state'], 'assignment_pending')
-        self.assertContains(pending_page, 'ПРИНЯТЬ')
+        self.assertContains(pending_page, 'mobile-dial-action--spare is-assignment')
         self.assertEqual(accept_response.status_code, 302)
+        # «ПРИНЯТЬ» = «Перейти сейчас» (решение 136, владелец 02.10.2026).
+        self.assertEqual(pending_after_accept, AssignmentStatus.ACCEPTED)
         self.assertEqual(assignment.status, AssignmentStatus.ACCEPTED)
         self.assertEqual(loaded_tick['driver_loaded'], 1)
         self.assertContains(loaded_page, 'ТОЧКА РАЗГРУЗКИ')
@@ -417,5 +449,9 @@ class ExcavatorQASimulatorTests(TestCase):
                 prepare_excavator_qa_scenario()
 
         with self.qa_settings(DRIVER_QA_PHONE='+7 900 000-00-03'):
+            with self.assertRaisesMessage(ValueError, 'must differ'):
+                prepare_excavator_qa_scenario()
+
+        with self.qa_settings(ADMIN_QA_PHONE='+7 911 111-11-12'):
             with self.assertRaisesMessage(ValueError, 'must differ'):
                 prepare_excavator_qa_scenario()

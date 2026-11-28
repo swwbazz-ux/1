@@ -1,25 +1,20 @@
 "use strict";
 
+const {excavatorScreenSource} = require("./excavator-screen-source");
 const assert = require("node:assert/strict");
+const {driverScreenSource} = require("./driver-screen-source");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-
 
 const TEMPLATE_ROOT = path.resolve(__dirname, "..", "..", "..", "templates");
 const ACHIEVEMENT_SOURCE = fs.readFileSync(
     path.join(TEMPLATE_ROOT, "includes", "achievement_prize.html"),
     "utf8"
 );
-const DRIVER_SOURCE = fs.readFileSync(
-    path.join(TEMPLATE_ROOT, "users", "driver_shift.html"),
-    "utf8"
-);
-const EXCAVATOR_SOURCE = fs.readFileSync(
-    path.join(TEMPLATE_ROOT, "trips", "excavator_work.html"),
-    "utf8"
-);
+const DRIVER_SOURCE = driverScreenSource();
+const EXCAVATOR_SOURCE = excavatorScreenSource();
 
 
 function extractInlineScript(source, label) {
@@ -518,8 +513,8 @@ function installDriverFragmentHandler(runtime, nextTruckId = 17) {
     );
     runtime.window.bindDriverMobileShell = function () {};
     runtime.window.AppOperationalFragment = {
-        request() {
-            return Promise.resolve({html: "<main></main>"});
+        request(_screen, version) {
+            return Promise.resolve({html: "<main></main>", version});
         },
         parseRoot() {
             return createShell(runtime.document, "driver", nextTruckId);
@@ -550,8 +545,8 @@ function installExcavatorFragmentHandler(runtime, nextExcavatorId = 31) {
     );
     runtime.window.initExcavatorWorkShell = function () {};
     runtime.window.AppOperationalFragment = {
-        request() {
-            return Promise.resolve({html: "<main></main>"});
+        request(_screen, version) {
+            return Promise.resolve({html: "<main></main>", version});
         },
         parseRoot() {
             return createShell(runtime.document, "excavator", nextExcavatorId);
@@ -564,6 +559,8 @@ function installExcavatorFragmentHandler(runtime, nextExcavatorId = 31) {
             "function readExcavatorAssignmentSnapshot() { return {}; }",
             "function syncExcavatorAssignmentSnapshot() {}",
             "var excavatorWorkMutationGeneration = 0;",
+            "var excavatorWorkRefreshRequestGeneration = 0;",
+            "var excavatorWorkAppliedRequestGeneration = 0;",
             "function storeExcavatorRealtimeVersion(version) {",
             "  if (version) document.body.dataset.operationalStateVersion = String(version);",
             "}",

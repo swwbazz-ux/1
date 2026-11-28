@@ -1,16 +1,14 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const {driverScreenSource} = require("./driver-screen-source");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
 const BACKEND_ROOT = path.resolve(__dirname, "..", "..", "..");
-const TEMPLATE_SOURCE = fs.readFileSync(
-    path.join(BACKEND_ROOT, "templates", "users", "driver_shift.html"),
-    "utf8"
-);
+const TEMPLATE_SOURCE = driverScreenSource();
 
 function extractBraceBlock(source, signature) {
     const start = source.indexOf(signature);
@@ -80,7 +78,9 @@ test("per-reason downtime timer survives close and marks every used reason", () 
         "function formatDriverDowntimeDuration(seconds)",
         "function clearDriverDowntimeTimer()",
         "function renderDriverReasonDuration(button, totalSeconds, isActive)",
-        "function syncDriverReasonTotals(payload)",
+        "function syncDriverReasonTotals(payload, skipReasonId)",
+        "function driverDowntimeCanonicalEventId(eventId)",
+        "function driverDowntimeIdentityKey(reasonId, startedAt)",
         "function startDriverDowntimeTimer(payload)",
     ];
     const source = signatures.map((signature) => extractBraceBlock(TEMPLATE_SOURCE, signature)).join("\n");
@@ -102,6 +102,25 @@ test("per-reason downtime timer survives close and marks every used reason", () 
     class FakeDate extends Date {
         static now() { return now; }
     }
+    const shell = {
+        querySelector(selector) {
+            const match = selector.match(/driver-downtime-reason-id="([^"]+)"/);
+            return match ? downtimeReasonButtons.find((button) => button.dataset.driverDowntimeReasonId === match[1]) || null : null;
+        },
+    };
+    const runtimeDocumentShell = {
+        querySelector(selector) {
+            return selector === "[data-driver-active-duration]" ? downtimeDuration : null;
+        },
+        querySelectorAll(selector) {
+            return selector === "[data-driver-downtime-reason-button]" ? downtimeReasonButtons : [];
+        },
+    };
+    const runtimeDocument = {
+        querySelector(selector) {
+            return selector === "[data-driver-shell]" ? runtimeDocumentShell : null;
+        },
+    };
     const context = {start: null, sync: null};
     vm.runInNewContext(
         `${source}\ncontext.start = startDriverDowntimeTimer; context.sync = syncDriverReasonTotals;`,
@@ -112,8 +131,10 @@ test("per-reason downtime timer survives close and marks every used reason", () 
             Number,
             Object,
             String,
+            document: runtimeDocument,
             downtimeDuration,
             downtimeReasonButtons,
+            shell,
             window: runtimeWindow,
         },
         {filename: "templates/users/driver_shift.html#driver-downtime-history"}

@@ -16,13 +16,25 @@ class DispatcherActionType(models.TextChoices):
     CANCEL_TRIP = 'cancel_trip', 'Отмена рейса'
     COMPLETE_TRIP = 'complete_trip', 'Служебное завершение рейса'
     MANUAL_TRIP = 'manual_trip', 'Ручной рейс диспетчера'
+    CLOSE_DOWNTIME = 'close_downtime', 'Завершение простоя'
+    EQUIPMENT_SETTINGS = 'equipment_settings', 'Настройки экскаватора'
+    REPORT_SOURCE_CORRECTION = 'report_source_correction', 'Коррекция рейса'
 
 
 class FreeBucketAcceptanceStatus(models.TextChoices):
+    REQUESTED = 'requested', 'Запрошен водителем'
     ACCEPTED = 'accepted', 'Принят под свободный ковш'
     CANCELLED = 'cancelled', 'Отменён до погрузки'
     USED = 'used', 'Погружен'
     CLOSED = 'closed', 'Завершён'
+
+
+# Принятое/использованное/закрытое право обязано знать, кто его принял: машинист
+# (operator) либо отметка водителя без машиниста (accepted_by_driver_action).
+_FREE_BUCKET_ACCEPTED_BY_SOMEONE = (
+    models.Q(operator__isnull=False)
+    | models.Q(accepted_by_driver_action=True, requested_by__isnull=False, accepted_at__isnull=False)
+)
 
 
 class FreeBucketAcceptance(models.Model):
@@ -39,11 +51,19 @@ class FreeBucketAcceptance(models.Model):
     )
     operator = models.ForeignKey(
         'users.Employee', verbose_name='Машинист экскаватора', on_delete=models.PROTECT,
-        related_name='free_bucket_acceptances',
+        related_name='free_bucket_acceptances', null=True, blank=True,
     )
     loading_shift = models.ForeignKey(
         'shifts.EmployeeShift', verbose_name='Смена приёма', on_delete=models.PROTECT,
-        related_name='free_bucket_acceptances',
+        related_name='free_bucket_acceptances', null=True, blank=True,
+    )
+    requested_by = models.ForeignKey(
+        'users.Employee', verbose_name='Водитель, запросивший свободный ковш', on_delete=models.PROTECT,
+        related_name='requested_free_bucket_acceptances', null=True, blank=True,
+    )
+    requesting_shift = models.ForeignKey(
+        'shifts.EmployeeShift', verbose_name='Смена водителя при запросе', on_delete=models.PROTECT,
+        related_name='requested_free_bucket_acceptances', null=True, blank=True,
     )
     primary_assignment = models.ForeignKey(
         'assignments.HaulAssignment', verbose_name='Основное закрепление при приёме',
@@ -56,6 +76,13 @@ class FreeBucketAcceptance(models.Model):
     )
     occurred_at = models.DateTimeField('Принят на устройстве')
     received_at = models.DateTimeField('Принят сервером', default=timezone.now)
+    accepted_at = models.DateTimeField('Согласован с машинистом', null=True, blank=True)
+    # Ручной режим: у экскаватора никого с приложением, подтверждать запрос некому.
+    # Погрузку определяет водитель (правило владельца 3), и его отметка сама
+    # принимает запрос временем погрузки. Только с этим признаком принятие живёт
+    # без машиниста и его смены (см. ограничения ниже); если машинист на смене
+    # был, он записывается, признак всё равно стоит — кнопку нажимал не он.
+    accepted_by_driver_action = models.BooleanField('Принят отметкой водителя', default=False)
     cancelled_at = models.DateTimeField('Отменён', null=True, blank=True)
     used_at = models.DateTimeField('Погружен', null=True, blank=True)
     closed_at = models.DateTimeField('Закрыт', null=True, blank=True)
@@ -63,6 +90,7 @@ class FreeBucketAcceptance(models.Model):
         'trips.Trip', verbose_name='Рейс свободного ковша', on_delete=models.PROTECT,
         null=True, blank=True, related_name='free_bucket_acceptance',
     )
+    work_context_snapshot = models.JSONField('Контекст погрузки при выборе', default=dict, blank=True)
 
     class Meta:
         verbose_name = 'Приём под свободный ковш'
@@ -72,10 +100,94 @@ class FreeBucketAcceptance(models.Model):
             models.UniqueConstraint(
                 fields=['truck'],
                 condition=models.Q(status__in=[
+                    FreeBucketAcceptanceStatus.REQUESTED,
                     FreeBucketAcceptanceStatus.ACCEPTED,
                     FreeBucketAcceptanceStatus.USED,
                 ]),
                 name='unique_open_free_bucket_acceptance_per_truck',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(requested_by__isnull=True, requesting_shift__isnull=True)
+                    | models.Q(requested_by__isnull=False, requesting_shift__isnull=False)
+                ),
+                name='free_bucket_request_fields_consistent',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(operator__isnull=True, loading_shift__isnull=True, accepted_at__isnull=True)
+                    | models.Q(operator__isnull=False, loading_shift__isnull=False, accepted_at__isnull=False)
+                    # Принято отметкой водителя без машиниста на смене: время есть, машиниста нет.
+                    | models.Q(
+                        accepted_by_driver_action=True,
+                        requested_by__isnull=False,
+                        operator__isnull=True,
+                        loading_shift__isnull=True,
+                        accepted_at__isnull=False,
+                    )
+                ),
+                name='free_bucket_accept_fields_consistent',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        status=FreeBucketAcceptanceStatus.REQUESTED,
+                        requested_by__isnull=False,
+                        operator__isnull=True,
+                        accepted_by_driver_action=False,
+                        cancelled_at__isnull=True,
+                        used_at__isnull=True,
+                        used_trip__isnull=True,
+                        closed_at__isnull=True,
+                    )
+                    | (
+                        models.Q(
+                            status=FreeBucketAcceptanceStatus.ACCEPTED,
+                            cancelled_at__isnull=True,
+                            used_at__isnull=True,
+                            used_trip__isnull=True,
+                            closed_at__isnull=True,
+                        )
+                        & _FREE_BUCKET_ACCEPTED_BY_SOMEONE
+                    )
+                    | models.Q(
+                        status=FreeBucketAcceptanceStatus.CANCELLED,
+                        requested_by__isnull=False,
+                        cancelled_at__isnull=False,
+                        used_at__isnull=True,
+                        used_trip__isnull=True,
+                        closed_at__isnull=True,
+                    )
+                    | models.Q(
+                        status=FreeBucketAcceptanceStatus.CANCELLED,
+                        operator__isnull=False,
+                        cancelled_at__isnull=False,
+                        used_at__isnull=True,
+                        used_trip__isnull=True,
+                        closed_at__isnull=True,
+                    )
+                    | (
+                        models.Q(
+                            status=FreeBucketAcceptanceStatus.USED,
+                            cancelled_at__isnull=True,
+                            used_at__isnull=False,
+                            used_trip__isnull=False,
+                            closed_at__isnull=True,
+                        )
+                        & _FREE_BUCKET_ACCEPTED_BY_SOMEONE
+                    )
+                    | (
+                        models.Q(
+                            status=FreeBucketAcceptanceStatus.CLOSED,
+                            cancelled_at__isnull=True,
+                            used_at__isnull=False,
+                            used_trip__isnull=False,
+                            closed_at__isnull=False,
+                        )
+                        & _FREE_BUCKET_ACCEPTED_BY_SOMEONE
+                    )
+                ),
+                name='free_bucket_status_fields_consistent',
             ),
         ]
         indexes = [
@@ -124,6 +236,7 @@ class Trip(models.Model):
     load_time_source = models.CharField(
         'Источник времени погрузки', max_length=24, default='unknown',
         choices=[('unknown', 'Неизвестно'), ('excavator_device', 'Часы устройства машиниста'),
+                 ('driver_device', 'Часы устройства водителя'),
                  ('server_receipt', 'Время получения сервером')],
     )
     completed_at = models.DateTimeField('Выполнен', null=True, blank=True)
@@ -213,12 +326,48 @@ class DispatcherActionLog(models.Model):
     haul_assignment = models.ForeignKey('assignments.HaulAssignment', verbose_name='Назначение', on_delete=models.SET_NULL, null=True, blank=True, related_name='dispatcher_action_logs')
     target_summary = models.CharField('Краткое описание объекта', max_length=255)
     reason = models.CharField('Причина действия', max_length=255, blank=True)
+    actor_role_code = models.CharField('Роль исполнителя', max_length=64, blank=True)
+    duty_shift = models.ForeignKey(
+        'shifts.EmployeeShift', verbose_name='Собственная смена диспетчера',
+        on_delete=models.SET_NULL, null=True, blank=True, related_name='duty_operations',
+    )
+    duty_detail = models.TextField('Подробности для журнала руководства', blank=True)
     created_at = models.DateTimeField('Когда выполнено', auto_now_add=True)
 
     class Meta:
         verbose_name = 'Диспетчерское действие'
         verbose_name_plural = 'Диспетчерские действия'
         ordering = ['-created_at']
+        indexes = [models.Index(fields=['actor_role_code', 'created_at'], name='dispatch_log_role_time_idx')]
 
     def __str__(self):
         return f'{self.get_action_type_display()}: {self.target_summary}'
+
+
+class DispatcherDutyTracking(models.Model):
+    """Дата начала достоверного учёта поста, в том числе непринятых смен."""
+
+    started_at = models.DateTimeField('Начало учёта', default=timezone.now)
+    history_from = models.DateField('Показывать смены с', null=True, blank=True)
+
+
+class DispatcherDutyWindow(models.Model):
+    class State(models.TextChoices):
+        VISIBLE = 'visible', 'Пульт на экране'
+        HIDDEN = 'hidden', 'Пульт свёрнут'
+        CLOSED = 'closed', 'Окно закрыто'
+        SIGNED_OUT = 'signed_out', 'Выход из приложения'
+        ARCHIVE_VISIBLE = 'archive_visible', 'Архивная отметка открытого пульта'
+
+    shift = models.ForeignKey('shifts.EmployeeShift', on_delete=models.CASCADE, related_name='duty_windows')
+    session_digest = models.CharField('Отпечаток сессии', max_length=64)
+    window_id = models.UUIDField('Окно пульта')
+    state = models.CharField('Состояние', max_length=16, choices=State.choices)
+    started_at = models.DateTimeField('Начало интервала')
+    last_seen_at = models.DateTimeField('Последнее подтверждение')
+    last_sequence = models.PositiveBigIntegerField('Номер сигнала')
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['shift', 'session_digest', 'window_id', '-id'], name='dispatch_window_latest_idx'),
+        ]

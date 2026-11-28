@@ -33,6 +33,121 @@
     var loadingBuffers = Object.create(null);
     var activeSource = null;
     var lastConnectionState = "";
+    var connectionLossStableMs = positiveDatasetNumber("connectionLossStableMs");
+    var connectionRecoveryStableMs = positiveDatasetNumber("connectionRecoveryStableMs");
+    var connectionAlertCooldownMs = positiveDatasetNumber("connectionAlertCooldownMs");
+    var connectionStorageKey = "mobile-operational-sounds:" + profile + ":connection";
+    var connectionIncident = readConnectionIncident();
+    var connectionIncidentOpen = connectionIncident.active;
+    var connectionLossAnnounced = connectionIncident.announced;
+    var lastConnectionLossAnnouncedAt = connectionIncident.lossAt;
+    var connectionLossTimer = null;
+    var connectionRecoveryTimer = null;
+    /* Сколько ждём звук. Голосовой handoff подтверждает общий курсор
+       (realtime-client.js), поэтому зависший AudioContext.resume() или молчащий
+       мост останавливают применение экрана: в браузере без нативного моста
+       экран водителя замирал, а клиент опрашивал состояние без конца
+       (T-016, e2e §10.1). Срок ниже шага опроса состояния (2 с) и заметно ниже
+       5-секундной пробы, на которой зависание было замечено. */
+    var AUDIO_TIMEOUT_MS = 1500;
+    var BRIDGE_TIMEOUT_MS = 1500;
+    var TIMED_OUT = {timedOut: true};
+
+    function positiveDatasetNumber(name) {
+        var value = Number(script && script.dataset ? script.dataset[name] : 0);
+        return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+    }
+
+    function readConnectionIncident() {
+        var empty = {active: false, announced: false, lossAt: 0};
+        if (!connectionAlertCooldownMs) return empty;
+        try {
+            var stored = JSON.parse(window.localStorage.getItem(connectionStorageKey) || "null");
+            var lossAt = Number(stored && stored.lossAt);
+            if (!Number.isFinite(lossAt) || lossAt <= 0 || Date.now() - lossAt > 6 * 60 * 60 * 1000) {
+                return empty;
+            }
+            return {
+                active: stored.active === true,
+                announced: stored.active === true && stored.announced === true,
+                lossAt: lossAt
+            };
+        } catch (error) {
+            return empty;
+        }
+    }
+
+    function storeConnectionIncident() {
+        if (!connectionAlertCooldownMs) return;
+        try {
+            window.localStorage.setItem(connectionStorageKey, JSON.stringify({
+                active: connectionIncidentOpen,
+                announced: connectionLossAnnounced,
+                lossAt: lastConnectionLossAnnouncedAt
+            }));
+        } catch (error) {
+            // Storage can be unavailable in a locked-down WebView. In-memory gating still works.
+        }
+    }
+
+    function clearConnectionTimer(name) {
+        var timer = name === "loss" ? connectionLossTimer : connectionRecoveryTimer;
+        if (timer === null) return;
+        window.clearTimeout(timer);
+        if (name === "loss") connectionLossTimer = null;
+        else connectionRecoveryTimer = null;
+    }
+
+    function announceConnectionLoss() {
+        connectionLossTimer = null;
+        if (lastConnectionState !== "lost" || connectionIncidentOpen) return;
+        connectionIncidentOpen = true;
+        var now = Date.now();
+        var cooldownActive = connectionAlertCooldownMs > 0 && lastConnectionLossAnnouncedAt > 0
+            && now - lastConnectionLossAnnouncedAt < connectionAlertCooldownMs;
+        connectionLossAnnounced = !cooldownActive;
+        if (connectionLossAnnounced) {
+            lastConnectionLossAnnouncedAt = now;
+            announceOperational({
+                cue: "connection_lost",
+                voice: "voice_connection_lost"
+            });
+        }
+        storeConnectionIncident();
+    }
+
+    function confirmConnectionRecovery() {
+        connectionRecoveryTimer = null;
+        if (lastConnectionState === "recovering") {
+            // Отсчёт пришёлся ровно на мелькание обычной сверки. Связь при
+            // этом есть: ждём пару секунд и закрываем происшествие, а не
+            // роняем его молча.
+            connectionRecoveryTimer = window.setTimeout(confirmConnectionRecovery, 2000);
+            return;
+        }
+        if (lastConnectionState !== "ok") return;
+        var shouldAnnounce = connectionIncidentOpen && connectionLossAnnounced;
+        var nativePlugin = capacitorNativeSoundPlugin();
+        connectionIncidentOpen = false;
+        connectionLossAnnounced = false;
+        storeConnectionIncident();
+        if (shouldAnnounce) {
+            announceOperational({
+                cue: "connection_restored",
+                voice: "voice_connection_restored"
+            });
+        } else if (profile === "excavator" && nativePlugin && typeof nativePlugin.announceOperational === "function") {
+            // A background native heartbeat may have announced the loss while WebView was paused.
+            // Ask the shared native gate to close that incident; it stays silent when none is open.
+            Promise.resolve(nativePlugin.announceOperational({
+                cue: "connection_restored",
+                voice: "voice_connection_restored",
+                cueResolved: false,
+                eventVersion: 0,
+                eventKey: ""
+            })).catch(function () {});
+        }
+    }
 
     var directCueAliases = Object.freeze({
         truck_assigned: "assignment_notice",
@@ -201,16 +316,56 @@
         return true;
     }
 
+    /* Ограниченное ожидание. Сам промис не отменяется: его результат ещё
+       нужен, чтобы поздний ответ не превратился в повторную озвучку. Наружу
+       уходит результат, а по сроку — метка TIMED_OUT; отказ проходит дальше,
+       чтобы прежние ветки обработки ошибок не изменились. */
+    function boundedWait(pending, milliseconds) {
+        return new Promise(function (resolve, reject) {
+            var settled = false;
+            var timer = window.setTimeout(function () {
+                if (settled) return;
+                settled = true;
+                resolve(TIMED_OUT);
+            }, milliseconds);
+            function clearTimer() {
+                if (typeof window.clearTimeout === "function") window.clearTimeout(timer);
+            }
+            Promise.resolve(pending).then(function (value) {
+                if (settled) return;
+                settled = true;
+                clearTimer();
+                resolve(value);
+            }, function (error) {
+                if (settled) return;
+                settled = true;
+                clearTimer();
+                reject(error);
+            });
+        });
+    }
+
     function playWebSound(name) {
         var context = getAudioContext();
         if (!context) return Promise.resolve(false);
-        var resume = context.state === "suspended" ? context.resume() : Promise.resolve();
-        return Promise.resolve(resume).then(function () {
+        /* Поздний запуск после срока не нужен: он прозвучит, когда его уже
+           никто не ждёт, и столкнётся со следующей попыткой озвучки. */
+        var attempt = {cancelled: false};
+        var chain = Promise.resolve().then(function () {
+            return context.state === "suspended" ? context.resume() : null;
+        }).then(function () {
+            if (attempt.cancelled) return null;
             return loadWebSound(name);
         }).then(function (buffer) {
+            if (attempt.cancelled || !buffer) return false;
             if (context.state !== "running") return false;
             return startWebSound(context, buffer);
         }).catch(function () {
+            return false;
+        });
+        return boundedWait(chain, AUDIO_TIMEOUT_MS).then(function (result) {
+            if (result !== TIMED_OUT) return result === true;
+            attempt.cancelled = true;
             return false;
         });
     }
@@ -220,9 +375,19 @@
         var webName = directCueName(name);
         var plugin = nativeSoundPlugin();
         if (plugin) {
-            return Promise.resolve(plugin.play({name: name})).then(function () {
-                return true;
-            }).catch(function () {
+            var bridgePlay;
+            try {
+                bridgePlay = plugin.play({name: name});
+            } catch (error) {
+                return playWebSound(webName);
+            }
+            return boundedWait(Promise.resolve(bridgePlay).then(function () {
+                return "played";
+            }, function () {
+                return "failed";
+            }), BRIDGE_TIMEOUT_MS).then(function (outcome) {
+                if (outcome === TIMED_OUT) return false;
+                if (outcome === "played") return true;
                 return playWebSound(webName);
             });
         }
@@ -234,7 +399,13 @@
         if (!plugin || typeof plugin.announceDumpPoint !== "function") {
             return Promise.resolve({supported: false, announced: false});
         }
-        return Promise.resolve(plugin.announceDumpPoint(details || {})).then(function (result) {
+        return boundedWait(
+            Promise.resolve(plugin.announceDumpPoint(details || {})),
+            BRIDGE_TIMEOUT_MS
+        ).then(function (result) {
+            if (result === TIMED_OUT) {
+                return {supported: true, announced: false, reason: "bridge_timeout"};
+            }
             return {
                 supported: true,
                 announced: !!(result && result.announced === true),
@@ -268,17 +439,25 @@
         }
         var pending;
         try {
-            pending = plugin.announceOperational({
+            var nativeDetails = {
                 cue: requestedCue,
                 voice: voiceName,
                 cueResolved: details._cueIsResolved === true,
                 eventVersion: Number(details.eventVersion || 0),
                 eventKey: String(details.eventKey || "")
-            });
+            };
+            var operationKey = String(details.operationKey || "");
+            if (operationKey) nativeDetails.operationKey = operationKey;
+            pending = plugin.announceOperational(nativeDetails);
         } catch (error) {
             return fallback();
         }
-        return Promise.resolve(pending).then(function (result) {
+        return boundedWait(Promise.resolve(pending), BRIDGE_TIMEOUT_MS).then(function (result) {
+            if (result === TIMED_OUT) {
+                /* Мост молчит: веб-фолбэк сыграл бы поверх позднего нативного
+                   звука. Отвечаем сроком и оставляем событие следующей попытке. */
+                return {supported: true, announced: false, reason: "bridge_timeout"};
+            }
             return {
                 supported: true,
                 announced: !!(result && result.announced === true),
@@ -304,7 +483,8 @@
                 _cueIsResolved: true,
                 voice: String(details.fallbackVoice || "voice_truck_assigned"),
                 eventVersion: Number(details.eventVersion || 0),
-                eventKey: String(details.eventKey || "")
+                eventKey: String(details.eventKey || ""),
+                operationKey: String(details.operationKey || "")
             });
         }
         if (!plugin || typeof plugin.announceEquipment !== "function") {
@@ -312,7 +492,7 @@
         }
         var pending;
         try {
-            pending = plugin.announceEquipment({
+            var nativeDetails = {
                 cue: requestedCue,
                 cueResolved: details._cueIsResolved === true,
                 action: String(details.action || ""),
@@ -321,11 +501,17 @@
                 dumpPointName: String(details.dumpPointName || ""),
                 eventVersion: Number(details.eventVersion || 0),
                 eventKey: String(details.eventKey || "")
-            });
+            };
+            var operationKey = String(details.operationKey || "");
+            if (operationKey) nativeDetails.operationKey = operationKey;
+            pending = plugin.announceEquipment(nativeDetails);
         } catch (error) {
             return fallback();
         }
-        return Promise.resolve(pending).then(function (result) {
+        return boundedWait(Promise.resolve(pending), BRIDGE_TIMEOUT_MS).then(function (result) {
+            if (result === TIMED_OUT) {
+                return {supported: true, announced: false, reason: "bridge_timeout"};
+            }
             if (result && result.announced === true) {
                 return {supported: true, announced: true, reason: String(result.reason || "")};
             }
@@ -351,7 +537,8 @@
                 equipmentNumber: String(first.equipmentNumber || ""),
                 fallbackVoice: String(first.fallbackVoice || "voice_truck_assigned"),
                 eventVersion: Number(first.eventVersion || 0),
-                eventKey: String(details.eventKey || "excavator_operator_assignment")
+                eventKey: String(details.eventKey || "excavator_operator_assignment"),
+                operationKey: String(first.operationKey || "")
             });
         }
         if (!plugin || typeof plugin.announceEquipmentBatch !== "function") {
@@ -374,7 +561,10 @@
         } catch (error) {
             return fallback();
         }
-        return Promise.resolve(pending).then(function (result) {
+        return boundedWait(Promise.resolve(pending), BRIDGE_TIMEOUT_MS).then(function (result) {
+            if (result === TIMED_OUT) {
+                return {supported: true, announced: false, reason: "bridge_timeout"};
+            }
             if (result && result.announced === true) {
                 return {supported: true, announced: true, reason: String(result.reason || "")};
             }
@@ -422,23 +612,40 @@
             ? document.body.dataset.connectionState
             : "";
         if (!nextState) return;
-        if (!lastConnectionState) {
-            lastConnectionState = nextState;
-            return;
-        }
         if (nextState === lastConnectionState) return;
-        var previousState = lastConnectionState;
         lastConnectionState = nextState;
         if (nextState === "lost") {
-            announceOperational({
-                cue: "connection_lost",
-                voice: "voice_connection_lost"
-            });
-        } else if (previousState === "lost" && nextState === "ok") {
-            announceOperational({
-                cue: "connection_restored",
-                voice: "voice_connection_restored"
-            });
+            clearConnectionTimer("recovery");
+            if (connectionIncidentOpen || connectionLossTimer !== null) return;
+            if (connectionLossStableMs > 0) {
+                connectionLossTimer = window.setTimeout(announceConnectionLoss, connectionLossStableMs);
+            } else {
+                announceConnectionLoss();
+            }
+            return;
+        }
+        clearConnectionTimer("loss");
+        if (nextState === "recovering") {
+            // «recovering» — это не обрыв: сервер отвечает, приложение лишь
+            // догоняет версию. На живом телефоне это мелькает примерно раз в
+            // двадцать секунд, и если сбрасывать на нём отсчёт, окно возврата
+            // не закрывается никогда: возврат связи не озвучивается,
+            // происшествие остаётся открытым, а вместе с ним немеет и
+            // следующая потеря.
+            return;
+        }
+        if (nextState !== "ok") {
+            clearConnectionTimer("recovery");
+            return;
+        }
+        if (!connectionIncidentOpen && !(profile === "excavator" && capacitorNativeSoundPlugin())) return;
+        if (connectionRecoveryStableMs > 0) {
+            // Уже идущий отсчёт не перезапускаем, иначе мелькание снова
+            // отодвигало бы окно на каждой сверке.
+            if (connectionRecoveryTimer !== null) return;
+            connectionRecoveryTimer = window.setTimeout(confirmConnectionRecovery, connectionRecoveryStableMs);
+        } else {
+            confirmConnectionRecovery();
         }
     });
 

@@ -6,6 +6,7 @@
 """
 from datetime import datetime, timedelta
 from decimal import Decimal
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from django.contrib.messages import get_messages
@@ -14,10 +15,13 @@ from django.urls import reverse
 from django.utils import timezone
 
 from assignments.models import AssignmentStatus, ExcavatorPlacement, HaulAssignment
+from core.models import OperationalStateEvent
 from core.production_time import production_shift_bounds, production_shift_context
 from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentType, RockType, TruckCapacityRule
 from shifts.models import EmployeeShift
 from trips.models import DispatcherActionLog, DispatcherActionType, Trip, TripStatus
+from trips.trip_creation import TRIP_CAPACITY_UNRESOLVED_MESSAGE
+from trips import views as trips_views
 from trips.views import dispatcher_manual_trip_payload, dispatcher_shift_period_fields
 from users.models import Employee, EmployeeAccess, Role
 
@@ -34,6 +38,23 @@ def current_period_opened_at(hours_ago=2):
     context = production_shift_context()
     period_start, _ = production_shift_bounds(context.production_date, context.shift_type)
     return context.shift_type, max(period_start, timezone.now() - timedelta(hours=hours_ago))
+
+
+def business_minute_inside_shift(opened_at, minutes_ago=30):
+    """Целая минута не раньше открытия смены и не в будущем.
+
+    Форма ручного рейса принимает `%Y-%m-%dT%H:%M`, то есть секунды
+    отбрасываются, а проверка отклоняет время раньше открытия смены водителя.
+    Смена того же периода открывается не раньше 07:00 или 19:00, поэтому первые
+    полчаса периода «сейчас минус 30 минут» оказывается раньше её открытия, и
+    результат зависел бы от минуты суток, в которую запустили прогон. Нижняя
+    граница поднимается до целой минуты не раньше открытия смены.
+    """
+    earliest = opened_at.replace(second=0, microsecond=0)
+    if earliest < opened_at:
+        earliest += timedelta(minutes=1)
+    stamp = (timezone.now() - timedelta(minutes=minutes_ago)).replace(second=0, microsecond=0)
+    return max(stamp, earliest)
 
 
 class DispatcherManualTripTests(TestCase):
@@ -114,6 +135,12 @@ class DispatcherManualTripTests(TestCase):
     def messages_text(self, response):
         return ' | '.join(str(message) for message in get_messages(response.wsgi_request))
 
+    @staticmethod
+    def manual_events():
+        return OperationalStateEvent.objects.filter(
+            reason='Trip:dispatcher_manual_trip',
+        )
+
     def test_manual_trips_are_created_completed_for_driver_shift_and_logged(self):
         response = self.post_manual_trip()
 
@@ -139,10 +166,27 @@ class DispatcherManualTripTests(TestCase):
         logs = DispatcherActionLog.objects.filter(action_type=DispatcherActionType.MANUAL_TRIP)
         self.assertEqual(logs.count(), 2)
         self.assertEqual(logs.first().actor, self.dispatcher)
+        self.assertEqual({log.reason for log in logs}, {'водитель не отметил разгрузку'})
         self.assertIn('Отвал 60', logs.first().target_summary)
+        event = self.manual_events().get()
+        self.assertEqual(event.event_type, 'trip_changed')
+        self.assertEqual(event.object_type, 'Trip')
+        self.assertEqual(event.object_id, str(trips[-1].id))
+        self.assertEqual(
+            event.payload,
+            {
+                'action': 'dispatcher_manual_trip',
+                'trip_ids': [trip.id for trip in trips],
+                'truck_id': self.truck.id,
+                'excavator_id': self.excavator.id,
+                'assigned_dump_point_id': self.dump_point.id,
+                'actual_dump_point_id': self.dump_point.id,
+                'status': TripStatus.COMPLETED,
+            },
+        )
 
     def test_manual_trip_accepts_explicit_time_in_business_timezone(self):
-        stamp = timezone.now().astimezone(BUSINESS_TZ) - timedelta(minutes=30)
+        stamp = business_minute_inside_shift(self.truck_shift.opened_at).astimezone(BUSINESS_TZ)
         response = self.post_manual_trip(trips_count='1', completed_at=stamp.strftime('%Y-%m-%dT%H:%M'))
 
         self.assertIn('добавлено 1 рейс', self.messages_text(response))
@@ -151,6 +195,52 @@ class DispatcherManualTripTests(TestCase):
             trip.completed_at.astimezone(BUSINESS_TZ).strftime('%Y-%m-%d %H:%M'),
             stamp.strftime('%Y-%m-%d %H:%M'),
         )
+
+    def test_manual_trip_accepts_the_exact_minute_the_driver_shift_opened(self):
+        """Сторож границы: рейс ровно в минуту открытия смены принимается.
+
+        Ночной прогон стартует в произвольную минуту суток, и в первые полчаса
+        производственной смены удобное «сейчас минус 30 минут» попадает раньше
+        её открытия. Этот тест закрепляет саму границу и не зависит от часов
+        машины: смена открыта ровно в начале текущего периода, а рейс отмечен
+        той же минутой.
+        """
+        context = production_shift_context()
+        period_start, _ = production_shift_bounds(context.production_date, context.shift_type)
+        self.truck_shift.shift_type = context.shift_type
+        self.truck_shift.opened_at = period_start
+        self.truck_shift.save(update_fields=['shift_type', 'opened_at'])
+
+        stamp = period_start.astimezone(BUSINESS_TZ)
+        response = self.post_manual_trip(trips_count='1', completed_at=stamp.strftime('%Y-%m-%dT%H:%M'))
+
+        self.assertIn('добавлено 1 рейс', self.messages_text(response))
+        trip = Trip.objects.get(truck=self.truck)
+        self.assertEqual(
+            trip.completed_at.astimezone(BUSINESS_TZ).strftime('%Y-%m-%d %H:%M'),
+            stamp.strftime('%Y-%m-%d %H:%M'),
+        )
+
+    def test_manual_trip_survives_the_first_half_hour_of_the_production_shift(self):
+        """Сторож ночного прогона: первые полчаса смены больше не ломают тест.
+
+        Плановая ночная проверка стартует с опозданием GitHub и попадала в окно
+        сразу после 07:00 или 19:00, где удобное «сейчас минус 30 минут» ещё
+        принадлежит прошлому периоду. Часы заморожены на десятой минуте смены —
+        ровно то состояние, в котором упал запуск 35786052793.
+        """
+        context = production_shift_context()
+        period_start, _ = production_shift_bounds(context.production_date, context.shift_type)
+        self.truck_shift.shift_type = context.shift_type
+        self.truck_shift.opened_at = period_start
+        self.truck_shift.save(update_fields=['shift_type', 'opened_at'])
+
+        with mock.patch('django.utils.timezone.now', return_value=period_start + timedelta(minutes=10)):
+            stamp = business_minute_inside_shift(self.truck_shift.opened_at).astimezone(BUSINESS_TZ)
+            response = self.post_manual_trip(trips_count='1', completed_at=stamp.strftime('%Y-%m-%dT%H:%M'))
+
+        self.assertIn('добавлено 1 рейс', self.messages_text(response))
+        self.assertGreaterEqual(stamp, period_start.astimezone(BUSINESS_TZ))
 
     def test_manual_trip_requires_reason_and_open_driver_shift(self):
         response = self.post_manual_trip(reason='')
@@ -171,6 +261,121 @@ class DispatcherManualTripTests(TestCase):
         response = self.post_manual_trip(excavator_id=self.excavator.id + 100)
         self.assertIn('больше не назначен', self.messages_text(response))
         self.assertFalse(Trip.objects.exists())
+
+    def test_manual_trip_rejects_invalid_count_and_time_format(self):
+        for count in ('0', '11', 'не число'):
+            with self.subTest(count=count):
+                response = self.post_manual_trip(trips_count=count)
+                self.assertIn('Количество рейсов: от 1 до 10.', self.messages_text(response))
+                self.assertFalse(Trip.objects.exists())
+                self.assertFalse(DispatcherActionLog.objects.exists())
+                self.assertFalse(self.manual_events().exists())
+
+        response = self.post_manual_trip(
+            trips_count='1',
+            completed_at='не дата',
+        )
+        self.assertIn('укажите дату и время', self.messages_text(response))
+        self.assertFalse(Trip.objects.exists())
+        self.assertFalse(self.manual_events().exists())
+
+    def test_manual_trip_requires_active_rock_dump_and_capacity(self):
+        response = self.post_manual_trip(rock_type_id='0', dump_point_id='0')
+        self.assertIn(
+            'Выберите породу и точку разгрузки',
+            self.messages_text(response),
+        )
+        self.assertFalse(Trip.objects.exists())
+
+        TruckCapacityRule.objects.filter(
+            equipment_model=self.truck.model,
+            rock_type=self.rock,
+        ).delete()
+        response = self.post_manual_trip()
+        self.assertIn(TRIP_CAPACITY_UNRESOLVED_MESSAGE, self.messages_text(response))
+        self.assertFalse(Trip.objects.exists())
+        self.assertFalse(DispatcherActionLog.objects.exists())
+        self.assertFalse(self.manual_events().exists())
+
+    def test_manual_trip_rechecks_active_role_before_locking_truck(self):
+        with mock.patch.object(
+            trips_views,
+            'role_session_state',
+            return_value={'is_active': False},
+        ):
+            response = self.post_manual_trip()
+
+        self.assertIn(
+            'Роль неактивна — доступен только просмотр.',
+            self.messages_text(response),
+        )
+        self.assertFalse(Trip.objects.exists())
+        self.assertFalse(DispatcherActionLog.objects.exists())
+        self.assertFalse(self.manual_events().exists())
+
+    def test_manual_trip_requires_open_dispatcher_shift(self):
+        dispatcher_shift = EmployeeShift.objects.get(
+            employee=self.dispatcher,
+            closed_at__isnull=True,
+        )
+        dispatcher_shift.closed_at = timezone.now()
+        dispatcher_shift.closed_by = self.dispatcher
+        dispatcher_shift.save(update_fields=['closed_at', 'closed_by'])
+
+        response = self.post_manual_trip()
+
+        self.assertIn(
+            'Смена горного диспетчера закрыта. Изменения на пульте недоступны.',
+            self.messages_text(response),
+        )
+        self.assertFalse(Trip.objects.exists())
+        self.assertFalse(self.manual_events().exists())
+
+    def test_manual_trip_get_preserves_filters_without_mutation(self):
+        response = self.client.get(self.url, {'truck': self.truck.garage_number})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response['Location'],
+            f"{reverse('dispatcher_control')}?truck={self.truck.garage_number}",
+        )
+        self.assertFalse(Trip.objects.exists())
+        self.assertFalse(self.manual_events().exists())
+
+    def test_manager_role_cannot_create_manual_trip(self):
+        manager_role = Role.objects.create(code='manager', name='Руководитель')
+        self.access.role = manager_role
+        self.access.save(update_fields=['role'])
+
+        response = self.post_manual_trip()
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], reverse('role_home'))
+        self.assertFalse(Trip.objects.exists())
+        self.assertFalse(DispatcherActionLog.objects.exists())
+        self.assertFalse(self.manual_events().exists())
+
+    def test_completed_manual_trip_cannot_be_cancelled(self):
+        self.post_manual_trip(trips_count='1')
+        trip = Trip.objects.get()
+
+        response = self.client.post(
+            reverse('dispatcher_cancel_trip', args=[trip.id]),
+            {'reason': 'Попытка отменить ручной рейс'},
+        )
+
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.COMPLETED)
+        self.assertFalse(
+            DispatcherActionLog.objects.filter(
+                trip=trip,
+                action_type=DispatcherActionType.CANCEL_TRIP,
+            ).exists(),
+        )
+        self.assertIn(
+            'Активный рейс для отмены не найден.',
+            self.messages_text(response),
+        )
 
     def test_manual_trip_payload_offers_face_destinations_and_blocks_without_assignment(self):
         placement = ExcavatorPlacement.objects.get(excavator=self.excavator)
@@ -367,13 +572,64 @@ class DispatcherServiceCloseWithoutReadingsTests(TestCase):
         self.assertIn('не закрыл её сам', self.truck_shift.service_close_note)
         self.assertEqual(auto_close_expired_equipment_shifts(), [], 'повторный запуск ничего не трогает')
 
+    def test_new_equipment_shift_never_inherits_a_past_cutoff(self):
+        from trips.views import shift_auto_close_at
+
+        cases = [
+            ('night', (8, 0), (20, 0)),
+            ('night', (8, 2), (20, 0)),
+            ('night', (8, 52), (20, 0)),
+            ('night', (11, 59), (20, 0)),
+            ('day', (20, 0), (8, 1)),
+            ('day', (20, 5), (8, 1)),
+        ]
+        for shift_type, (hour, minute), (cutoff_hour, day_offset) in cases:
+            opened = datetime(2026, 11, 18, hour, minute, tzinfo=BUSINESS_TZ)
+            shift = EmployeeShift(
+                employee=self.driver, equipment=self.truck,
+                workplace_code='driver', shift_type=shift_type, opened_at=opened,
+            )
+            with self.subTest(shift_type=shift_type, opened=opened):
+                self.assertEqual(
+                    shift_auto_close_at(shift),
+                    datetime(2026, 11, 18 + day_offset, cutoff_hour, 0, tzinfo=BUSINESS_TZ),
+                )
+                self.assertEqual(shift.shift_type, shift_type)
+                self.assertEqual(shift.opened_at, opened)
+
+        # До отсечки поздняя пересменка по-прежнему относится к этой ночи.
+        shift.opened_at = datetime(2026, 11, 18, 7, 59, tzinfo=BUSINESS_TZ)
+        shift.shift_type = 'night'
+        self.assertEqual(shift_auto_close_at(shift), datetime(2026, 11, 18, 8, 0, tzinfo=BUSINESS_TZ))
+
+    def test_auto_pass_keeps_new_night_shift_until_its_future_cutoff(self):
+        from trips.views import auto_close_expired_equipment_shifts
+
+        self.truck_shift.shift_type = 'night'
+        self.truck_shift.opened_at = datetime(2026, 11, 18, 8, 52, 15, tzinfo=BUSINESS_TZ)
+        self.truck_shift.save(update_fields=['shift_type', 'opened_at'])
+        self.assertEqual(auto_close_expired_equipment_shifts(
+            now=datetime(2026, 11, 18, 10, 0, tzinfo=BUSINESS_TZ),
+        ), [])
+        self.truck_shift.refresh_from_db()
+        self.assertIsNone(self.truck_shift.closed_at)
+        self.assertFalse(self.truck_shift.is_service_closed)
+
+        closed = auto_close_expired_equipment_shifts(
+            now=datetime(2026, 11, 18, 20, 0, tzinfo=BUSINESS_TZ),
+        )
+        self.assertEqual([shift.pk for shift in closed], [self.truck_shift.pk])
+
     def test_dispatcher_and_mining_master_close_half_an_hour_after_their_own_shift(self):
         """У диспетчера и горного мастера смена с 8 до 20, отсечка 20:30 и 08:30."""
         from trips.views import shift_auto_close_at
 
         cases = [
+            ('dispatcher', datetime(2026, 9, 12, 7, 57, tzinfo=BUSINESS_TZ), datetime(2026, 9, 12, 20, 30, tzinfo=BUSINESS_TZ)),
             ('dispatcher', datetime(2026, 9, 12, 8, 5, tzinfo=BUSINESS_TZ), datetime(2026, 9, 12, 20, 30, tzinfo=BUSINESS_TZ)),
+            ('dispatcher', datetime(2026, 9, 12, 8, 57, tzinfo=BUSINESS_TZ), datetime(2026, 9, 12, 20, 30, tzinfo=BUSINESS_TZ)),
             ('dispatcher', datetime(2026, 9, 12, 10, 0, tzinfo=BUSINESS_TZ), datetime(2026, 9, 12, 20, 30, tzinfo=BUSINESS_TZ)),
+            ('dispatcher', datetime(2026, 9, 12, 19, 57, tzinfo=BUSINESS_TZ), datetime(2026, 9, 13, 8, 30, tzinfo=BUSINESS_TZ)),
             ('dispatcher', datetime(2026, 9, 12, 20, 5, tzinfo=BUSINESS_TZ), datetime(2026, 9, 13, 8, 30, tzinfo=BUSINESS_TZ)),
             ('dispatcher', datetime(2026, 9, 12, 2, 0, tzinfo=BUSINESS_TZ), datetime(2026, 9, 12, 8, 30, tzinfo=BUSINESS_TZ)),
             ('mining_master', datetime(2026, 9, 12, 8, 10, tzinfo=BUSINESS_TZ), datetime(2026, 9, 12, 20, 30, tzinfo=BUSINESS_TZ)),
@@ -401,6 +657,36 @@ class DispatcherServiceCloseWithoutReadingsTests(TestCase):
             shift_auto_close_at(equipment_shift),
             datetime(2026, 9, 12, 20, 0, tzinfo=BUSINESS_TZ),
         )
+
+    def test_early_dispatcher_shift_survives_previous_shift_autoclose(self):
+        from trips.views import auto_close_expired_equipment_shifts
+
+        def local(day, hour, minute):
+            return datetime(2026, 11, day, hour, minute, tzinfo=BUSINESS_TZ)
+
+        EmployeeShift.objects.filter(employee=self.dispatcher, closed_at__isnull=True).update(closed_at=timezone.now())
+        cases = (
+            (local(28, 7, 57), 'day', local(28, 8, 32), local(28, 20, 30)),
+            (local(29, 8, 57), 'day', local(29, 9, 32), local(29, 20, 30)),
+            (local(30, 19, 57), 'night', local(30, 20, 32), datetime(2026, 12, 1, 8, 30, tzinfo=BUSINESS_TZ)),
+        )
+        for opened, shift_type, after_handover, cutoff in cases:
+            with self.subTest(opened=opened):
+                with mock.patch('django.utils.timezone.now', return_value=opened):
+                    response = self.client.post(reverse('dispatcher_toggle_shift'), {'shift_action': 'start'})
+                self.assertRedirects(response, reverse('dispatcher_control'), fetch_redirect_response=False)
+                shift = EmployeeShift.objects.get(employee=self.dispatcher, closed_at__isnull=True)
+                self.assertEqual((shift.opened_at, shift.shift_type), (opened, shift_type))
+
+                auto_close_expired_equipment_shifts(now=after_handover)
+                auto_close_expired_equipment_shifts(now=cutoff - timedelta(seconds=1))
+                shift.refresh_from_db()
+                self.assertIsNone(shift.closed_at)
+
+                closed = auto_close_expired_equipment_shifts(now=cutoff)
+                self.assertIn(shift.pk, [item.pk for item in closed])
+                shift.refresh_from_db()
+                self.assertEqual((shift.closed_at, shift.service_close_kind), (cutoff, 'auto_expired'))
 
     def test_overdue_dispatcher_shift_is_closed_by_the_auto_pass(self):
         from trips.views import auto_close_expired_equipment_shifts
