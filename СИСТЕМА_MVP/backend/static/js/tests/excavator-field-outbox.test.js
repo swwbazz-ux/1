@@ -431,6 +431,45 @@ test('conflict and authorization outcomes remain for review and are not retried'
     assert.equal(pending[0].last_error, 'assignment changed');
 });
 
+test('an old reviewed load does not block a new independent action after a lost acknowledgement', async () => {
+    const attempts = [];
+    let acceptedNewAction = false;
+    const box = createOutbox({
+        localStorage: storage(),
+        queueKey: 'working-device',
+        send: async events => {
+            attempts.push(...events.map(event => JSON.parse(JSON.stringify(event))));
+            if (events[0].event_id === 'old-review') {
+                return {ok: true, results: [{event_id: 'old-review', status: 'conflict', code: 'new_load_confirmation_required'}]};
+            }
+            if (!acceptedNewAction) {
+                acceptedNewAction = true;
+                throw new Error('server accepted the action but its response was lost');
+            }
+            return {ok: true, results: events.map(event => ({
+                event_id: event.event_id, status: 'deduplicated', server_ids: {downtime_id: 700},
+            }))};
+        },
+    });
+    await box.queue(loadEvent('old-review'));
+    await box.flush();
+    const action = downtimeEvent('new-independent-action', 'excavator.downtime.started', 2);
+    await box.queue(action);
+    await box.flush();
+    await box.retryNow();
+    const remaining = await box.pending();
+    assert.deepEqual(remaining.map(event => [event.event_id, event.sync_state]), [['old-review', 'conflict']]);
+    assert.equal(attempts.filter(event => event.event_id === 'old-review').length, 1);
+    const sends = attempts.filter(event => event.event_id === action.event_id);
+    assert.equal(sends.length, 2);
+    for (const event of sends) {
+        assert.equal(event.occurred_at, action.occurred_at);
+        assert.equal(event.sequence, action.sequence);
+        assert.deepEqual(event.payload, action.payload);
+    }
+    assert.equal((await box.confirmed()).filter(row => row.event.event_id === action.event_id).length, 1);
+});
+
 test('a pending event depending on a terminal conflict becomes attention instead of hanging', async () => {
     let calls = 0;
     const attention = [];

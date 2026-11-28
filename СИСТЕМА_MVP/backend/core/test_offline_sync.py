@@ -2096,6 +2096,42 @@ class OfflineEventSyncTests(TestCase):
         self.assertEqual(result['code'], 'new_load_confirmation_required')
         self.assertEqual(Trip.objects.count(), 1)
 
+    def test_standard_load_ignores_uncontrolled_legacy_trip_without_closure_time(self):
+        initial = self.load_event('legacy-uncontrolled-load', 1)
+        initial['payload']['load_intent'] = 'standard'
+        old_id = self.sync([initial]).json()['results'][0]['server_ids']['trip_id']
+        Trip.objects.filter(pk=old_id).update(
+            status=TripStatus.UNCONTROLLED, completed_at=None,
+            operationally_closed_at=None,
+        )
+        event = self.load_event('new-load-on-another-device', 2)
+        event['payload'].update(load_intent='standard', expected_open_trip_id='')
+        first = self.sync([event], device_id='another-working-device').json()['results'][0]
+        self.assertEqual(first['status'], 'accepted', first)
+        repeated = self.sync([event], device_id='another-working-device').json()['results'][0]
+        self.assertEqual(repeated['status'], 'deduplicated', repeated)
+        self.assertEqual(first['server_ids']['trip_id'], repeated['server_ids']['trip_id'])
+        self.assertEqual(Trip.objects.count(), 2)
+        old = Trip.objects.get(pk=old_id)
+        self.assertEqual(old.status, TripStatus.UNCONTROLLED)
+        self.assertIsNone(old.operationally_closed_at)
+        self.assertIsNone(old.superseded_by_id)
+
+    def test_standard_load_preserves_conflict_before_known_operational_closure(self):
+        initial = self.load_event('historical-operational-close', 1)
+        initial['payload']['load_intent'] = 'standard'
+        old_id = self.sync([initial]).json()['results'][0]['server_ids']['trip_id']
+        Trip.objects.filter(pk=old_id).update(
+            status=TripStatus.COMPLETED, completed_at=None,
+            operationally_closed_at=timezone.now() + timedelta(minutes=1),
+        )
+        event = self.load_event('before-known-operational-close', 2)
+        event['payload'].update(load_intent='standard', expected_open_trip_id='')
+        result = self.sync([event]).json()['results'][0]
+        self.assertEqual(result['status'], 'conflict', result)
+        self.assertEqual(result['code'], 'new_load_confirmation_required')
+        self.assertEqual(Trip.objects.count(), 1)
+
     def test_confirmed_offline_cycle_links_to_pending_load_and_keeps_device_time(self):
         opened_at = timezone.now() - timedelta(minutes=12)
         type(self.shift).objects.filter(pk=self.shift.pk).update(opened_at=opened_at)

@@ -1363,7 +1363,7 @@ def _automatic_load_receipt(trip, *, acceptance=None):
 
 def _guard_excavator_load_intent(access, normalized, *, truck, shift, open_trip, expected_id):
     """Resolve a guarded ordinary load before it can replace an unconfirmed trip."""
-    from trips.models import Trip, TripStatus
+    from trips.models import OPEN_TRIP_STATUSES, Trip, TripStatus
 
     payload = normalized['payload']
     intent = payload.get('load_intent')
@@ -1381,10 +1381,14 @@ def _guard_excavator_load_intent(access, normalized, *, truck, shift, open_trip,
             Trip.objects.select_for_update(of=('self',))
             .filter(truck=truck, loaded_at__lte=occurred_at)
             .exclude(status=TripStatus.CANCELLED)
-            # Legacy completed rows can lack a completion timestamp. They are
-            # terminal, not an unseen open load requiring operator confirmation.
-            # Keep dated completions eligible when replay predates completion.
-            .exclude(status=TripStatus.COMPLETED, completed_at__isnull=True)
+            # An undated terminal row is not evidence of an open load. Keep
+            # actual open statuses and dated closures: a delayed event may
+            # predate either the unload or the operational closure.
+            .filter(
+                Q(status__in=OPEN_TRIP_STATUSES)
+                | Q(completed_at__isnull=False)
+                | Q(operationally_closed_at__isnull=False)
+            )
             .filter(Q(completed_at__isnull=True) | Q(completed_at__gt=occurred_at))
             .filter(Q(operationally_closed_at__isnull=True) | Q(operationally_closed_at__gt=occurred_at))
             .order_by('-loaded_at', '-pk').first()
