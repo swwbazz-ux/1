@@ -1,2 +1,4 @@
+СИСТЕМА_MVP/backend/reports/views.py
 СИСТЕМА_MVP/backend/static/js/management-shift-history.js
+СИСТЕМА_MVP/backend/templates/reports/includes/management_shift_history_card.html
 СИСТЕМА_MVP/backend/templates/reports/management_shift_history.html
