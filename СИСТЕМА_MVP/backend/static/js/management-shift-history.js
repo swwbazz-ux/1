@@ -81,10 +81,13 @@ function enableMachineSelection(slot) {
         }
     }
 
-    activateCard();
-    if (location.hash === "#history-card") {
-        slot.querySelector("#history-card-heading")?.focus({preventScroll: true});
-    }
+    window.addEventListener("pageshow", () => requestAnimationFrame(() => {
+        if (location.hash !== "#history-card") return;
+        const card = slot.querySelector("#history-card");
+        if (!card) return;
+        card.querySelector("#history-card-heading")?.focus({preventScroll: true});
+        card.scrollIntoView({block: "start"});
+    }));
     document.addEventListener("click", event => {
         if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         const link = event.target.closest("a.shift-history-machine, .history-machine-header a");
@@ -98,6 +101,7 @@ function enableMachineSelection(slot) {
         if (!machine && location.pathname !== listPath) return;
         if (machine !== current) showMachine(machine, location.href);
     });
+    activateCard();
 }
 
 function prepareTimeline(panel) {
