@@ -253,6 +253,32 @@ class MasterFieldV2Tests(TestCase):
         self.assertEqual(r["code"], "settings_changed")
         self.assertEqual(ExcavatorPlacement.objects.get(excavator=self.exc).loading_block, "17")
 
+    def test_rejected_offline_open_reports_the_occupied_master_shift(self):
+        other = Employee.objects.create(full_name="Другой мастер")
+        occupied = EmployeeShift.objects.create(
+            employee=other, opened_by=other, workplace_code="mining_master",
+            shift_type="day", opened_at=self.now - timedelta(minutes=10),
+        )
+        opening = self.event("shift.open", 1)
+        result = self.post(opening)
+        self.assertEqual(result["code"], "shift_occupied")
+        self.assertFalse(result["snapshot"]["shift"]["is_open"])
+        self.assertEqual(result["snapshot"]["blocking_shift"], {"server_id": occupied.pk})
+
+        gate = self.client.get(self.url, {"device_id": self.device, "protocol": PROTOCOL, "challenge": 1}).json()
+        request = self.event("snapshot.read", 2)
+        request.update(occurred_at=gate["server_time"], challenge=gate["challenge"])
+        snapshot = self.client.post(
+            self.url, {**self.envelope(request), "op": "snapshot"},
+            content_type="application/json",
+        ).json()["snapshot"]
+        self.assertEqual(snapshot["blocking_shift"], {"server_id": occupied.pk})
+        self.assertEqual(EmployeeShift.objects.filter(closed_at__isnull=True).count(), 1)
+        self.assertEqual(
+            OfflineFieldEvent.objects.get(event_id=opening["id"]).error_code,
+            "shift_occupied",
+        )
+
     def test_snapshot_and_ack_under_other_master_session(self):
         self.open()
         person = Employee.objects.create(

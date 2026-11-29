@@ -160,6 +160,13 @@ def _snapshot(access, device, *, live=None, v2=False):
     }
 
     if v2:
+        blocking_id = None
+        if not shift:
+            blocking_id = (
+                mining_master_shift_queryset().exclude(employee_id=access.employee_id)
+                .values_list("pk", flat=True).first()
+            )
+        snapshot["blocking_shift"] = {"server_id": blocking_id} if blocking_id else None
         snapshot["portrait_revision"] = field_portrait.revision(access.employee)
         snapshot["can_archive_duplicate_shift"] = True
         snapshot["queue_archive_version"] = 2
