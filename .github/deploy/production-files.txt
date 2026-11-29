@@ -1,3 +1,6 @@
-СИСТЕМА_MVP/backend/static/js/driver-shift-v1.js
-СИСТЕМА_MVP/backend/users/role_apps.py
-СИСТЕМА_MVP/backend/users/views.py
+СИСТЕМА_MVP/backend/reports/management_shift_history.py
+СИСТЕМА_MVP/backend/reports/views.py
+СИСТЕМА_MVP/backend/static/css/management-shift-history.css
+СИСТЕМА_MVP/backend/static/js/management-shift-history.js
+СИСТЕМА_MVP/backend/templates/reports/includes/management_history_fleet.html
+СИСТЕМА_MVP/backend/templates/reports/management_shift_history.html
