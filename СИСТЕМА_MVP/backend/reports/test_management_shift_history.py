@@ -166,6 +166,32 @@ class ManagementShiftHistoryTests(TestCase):
         self.assertNotContains(response, f'data-start="{int(_at(27, 10).timestamp())}"')
         self.assertEqual(response.context['sent_count'], 1)
 
+    def test_fleet_links_use_numeric_then_natural_series_order_for_both_types(self):
+        self.login(self.manager_access)
+        Equipment.objects.filter(pk__in=[self.excavator.pk, self.empty.pk, self.truck.pk]).update(is_active=False)
+        expected = {
+            'excavators': ['1', '3', '4', '5', '6', '7', '8', '99', '308', '528', '530',
+                           'Cat-9', 'ТВИ 4', 'ТВИ-9', 'ТВИ-16'],
+            'trucks': ['2', '11', '47', '101', '2А', 'HOWO-3', 'HOWO 12', 'HOWO-20'],
+        }
+        ids = {}
+        for fleet, machine in (('excavators', self.excavator), ('trucks', self.truck)):
+            for number in reversed(expected[fleet]):
+                ids[number] = Equipment.objects.create(equipment_type=machine.equipment_type, garage_number=number).pk
+        response = self.get_history()
+        html = response.content.decode()
+        for fleet, numbers in expected.items():
+            with self.subTest(fleet=fleet):
+                self.assertEqual(
+                    [(machine.garage_number, machine.pk) for machine in response.context[fleet]],
+                    [(number, ids[number]) for number in numbers],
+                )
+                positions = [
+                    html.index(reverse('management_shift_history_detail', args=[ids[number]]))
+                    for number in numbers
+                ]
+                self.assertEqual(positions, sorted(positions))
+
     def test_registered_downtime_only_counts_intersection_once(self):
         self.login(self.manager_access)
         for started, ended in [(_at(26, 18, 40), _at(26, 19, 20)), (_at(26, 19, 10), _at(26, 19, 35))]:

@@ -1,3 +1,8 @@
+/* A cross-document snapshot can swallow the first click on the newly drawn fleet. */
+@view-transition { navigation: none; }
+#history-selection:empty { display: none; }
+.shift-history-screen.is-screen-booting .app-screen-boot { display: none; }
+.history-selection-status { margin-block: 0; }
 .dispatcher-control-screen.shift-history-screen { overflow: auto; }
 .dispatcher-shell.shift-history-shell {
     width: 100%;

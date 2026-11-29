@@ -15,6 +15,8 @@ from references.models import Equipment, EquipmentType
 from shifts.models import EmployeeShift
 from trips.models import DispatcherActionLog, DispatcherActionType, Trip, TripClientAction, TripStatus
 
+from .dispatcher_shift_forms import natural_key
+
 DEVICE_LOAD_SOURCES = ('excavator_device', 'driver_device')
 LOAD_EVENT_TYPES = ('excavator.trip.loaded', 'excavator.free_bucket.loaded', 'driver.trip.loaded')
 
@@ -247,6 +249,12 @@ def _shift_hours(start, end):
         cursor = boundary
 
 
+def _fleet_order(equipment):
+    number = equipment.garage_number.strip()
+    series = ' '.join(number.replace('-', ' ').split())
+    return not number.isdecimal(), natural_key(series), number, equipment.pk
+
+
 def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, now=None):
     now = now or timezone.now()
     start, end = production_shift_bounds(date, shift_type)
@@ -289,15 +297,15 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
     # A directory entry alone does not establish a site in scoped installations.
     if employee_scope is None:
         shared_choices |= Q(is_active=True)
-    excavators = list(excavator_fleet.filter(
+    excavators = sorted(excavator_fleet.filter(
         shared_choices | Q(pk__in=excavator_shifts.order_by().values('equipment_id'))
         | Q(pk__in=excavator_trips.order_by().values('excavator_id'))
-    ).order_by('garage_number', 'id'))
-    trucks = list(truck_fleet.filter(
+    ).order_by(), key=_fleet_order)
+    trucks = sorted(truck_fleet.filter(
         shared_choices | Q(pk__in=driver_shifts.order_by().values('equipment_id'))
         | Q(pk__in=truck_dispatches.order_by().values('truck_id'))
         | Q(pk__in=truck_unloads.order_by().values('truck_id'))
-    ).order_by('garage_number', 'id'))
+    ).order_by(), key=_fleet_order)
     equipment, kind = next(
         ((item, kind) for kind, items in (('excavator', excavators), ('truck', trucks))
          for item in items if item.pk == equipment_id), (None, ''),

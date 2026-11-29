@@ -1,7 +1,104 @@
 "use strict";
 
-const overview = document.querySelector(".history-overview");
-if (overview) prepareTimeline(overview);
+const selection = document.getElementById("history-selection");
+if (selection) enableMachineSelection(selection);
+
+function enableMachineSelection(slot) {
+    const machines = [...document.querySelectorAll("a.shift-history-machine")];
+    const listPath = new URL(document.querySelector(".shift-history-filters").action).pathname;
+    let current = machines.find(link => link.hasAttribute("aria-current"));
+    let controller;
+    let disconnect;
+
+    function activateCard() {
+        const panel = slot.querySelector(".history-overview");
+        if (panel) disconnect = prepareTimeline(panel);
+    }
+
+    function showStatus(message) {
+        const status = document.createElement("p");
+        status.className = "shift-history-panel history-selection-status";
+        status.setAttribute("role", "status");
+        status.tabIndex = -1;
+        status.textContent = message;
+        slot.replaceChildren(status);
+        status.focus({preventScroll: true});
+        status.scrollIntoView({block: "start"});
+        return status;
+    }
+
+    async function showMachine(link, url) {
+        controller?.abort();
+        disconnect?.();
+        disconnect = null;
+        const previous = current;
+        previous?.removeAttribute("aria-current");
+        current = link;
+        if (!link) {
+            slot.replaceChildren();
+            document.title = "История смен";
+            previous?.focus();
+            return;
+        }
+        const request = new AbortController();
+        controller = request;
+        link.setAttribute("aria-current", "true");
+        const name = link.getAttribute("aria-label");
+        document.title = name + " · История смен";
+        showStatus("Открывается карточка: " + name + "…");
+        try {
+            const response = await fetch(url, {signal: request.signal, cache: "no-store"});
+            if (request.signal.aborted) return;
+            if (response.redirected || [401, 403].includes(response.status)) {
+                location.reload();
+                return;
+            }
+            if (!response.ok) throw new Error("Card unavailable");
+            const template = document.createElement("template");
+            template.innerHTML = await response.text();
+            if (request.signal.aborted) return;
+            const card = template.content.querySelector("#history-card");
+            const id = link.pathname.split("/").filter(Boolean).pop();
+            if (!card || card.dataset.equipmentId !== id) throw new Error("Unexpected card");
+            slot.replaceChildren(card);
+            activateCard();
+            const heading = card.querySelector("#history-card-heading");
+            document.title = heading.textContent + " · История смен";
+            heading.focus({preventScroll: true});
+            card.scrollIntoView({block: "start"});
+        } catch (error) {
+            if (request.signal.aborted) return;
+            const status = showStatus("Не удалось открыть карточку «" + name + "». ");
+            const retry = document.createElement("a");
+            retry.href = url;
+            retry.textContent = "Открыть отдельной страницей";
+            retry.addEventListener("click", event => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                location.reload();
+            });
+            status.append(retry);
+        }
+    }
+
+    activateCard();
+    if (location.hash === "#history-card") {
+        slot.querySelector("#history-card-heading")?.focus({preventScroll: true});
+    }
+    document.addEventListener("click", event => {
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const link = event.target.closest("a.shift-history-machine, .history-machine-header a");
+        if (!link || link.origin !== location.origin) return;
+        event.preventDefault();
+        if (link.href !== location.href) history.pushState(null, "", link.href);
+        showMachine(link.matches(".shift-history-machine") ? link : null, link.href);
+    });
+    window.addEventListener("popstate", () => {
+        const machine = machines.find(link => link.pathname === location.pathname);
+        if (!machine && location.pathname !== listPath) return;
+        if (machine !== current) showMachine(machine, location.href);
+    });
+}
 
 function prepareTimeline(panel) {
     const journal = document.getElementById("history-journal");
@@ -304,8 +401,13 @@ function prepareTimeline(panel) {
     panel.hidden = controls.hidden = false;
     select(null, panel.dataset.filter);
     fitCaptions();
-    new ResizeObserver(fitCaptions).observe(intervals);
+    const observer = new ResizeObserver(fitCaptions);
+    observer.observe(intervals);
     document.fonts.ready.then(fitCaptions);
     followHash();
     window.addEventListener("hashchange", followHash);
+    return () => {
+        observer.disconnect();
+        window.removeEventListener("hashchange", followHash);
+    };
 }

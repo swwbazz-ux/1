@@ -1,28 +1,26 @@
 {% extends "base.html" %}
 {% load static l10n %}
 
-{% block title %}История смен{% endblock %}
+{% block title %}{% if equipment %}{% if equipment_kind == 'truck' %}Самосвал{% else %}Экскаватор{% endif %} №{{ equipment.garage_number }} · {% endif %}История смен{% endblock %}
 {% block body_class %}dispatcher-control-screen shift-history-screen{% endblock %}
-{% block app_stylesheets %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-fleet3">
-{% endblock %}
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-selection1">
 {% endblock %}
 
 {% block body %}
 <main class="dispatcher-shell dispatcher-analytics-shell shift-history-shell" data-dispatcher-theme>
     <section class="dispatcher-analytics-board management-dashboard-board" aria-label="История смен">
         {% include "reports/includes/management_report_header.html" with active="shift_history" title="История смен" %}
-        {% if equipment %}
-        <section id="history-card" class="shift-history-panel" aria-labelledby="history-card-heading">
+        <div id="history-selection">{% if equipment %}
+        <section id="history-card" class="shift-history-panel" data-equipment-id="{{ equipment.pk|unlocalize }}" aria-labelledby="history-card-heading">
             <header class="history-machine-header">
                 <div class="history-machine-title">
                     <img src="{% if equipment_kind == 'truck' %}{% static 'img/equipment/truck-yellow.png' %}{% else %}{% static 'img/equipment/excavator-yellow.png' %}{% endif %}" alt="" width="82" height="60">
                     <div>
                         <p>{% if shift_type == 'night' %}Ночная смена{% else %}Дневная смена{% endif %} · {{ start|date:"d.m" }}{% if start.date != end.date %} — {{ end|date:"d.m" }}{% endif %}</p>
-                        <h2 id="history-card-heading">{% if equipment_kind == 'truck' %}Самосвал{% else %}Экскаватор{% endif %} №{{ equipment.garage_number }}</h2>
+                        <h2 id="history-card-heading" tabindex="-1">{% if equipment_kind == 'truck' %}Самосвал{% else %}Экскаватор{% endif %} №{{ equipment.garage_number }}</h2>
                     </div>
                 </div>
                 <a href="{% url 'management_shift_history' %}?{{ shift_query }}">К выбору техники</a>
@@ -113,7 +111,7 @@
             <p class="shift-history-empty">Нет данных за выбранную смену.</p>
             {% endif %}
         </section>
-        {% endif %}
+        {% endif %}</div>
         <form class="dispatcher-report-filters shift-history-filters" method="get" action="{% url 'management_shift_history' %}">
             <label>
                 <span>Дата смены</span>
@@ -136,5 +134,5 @@
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-fleet3" defer></script>
+<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-selection1" defer></script>
 {% endblock %}
