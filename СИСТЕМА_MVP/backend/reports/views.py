@@ -6395,11 +6395,13 @@ def management_shift_history_view(request, equipment_id=None):
         shift_type = current.shift_type
     context = build_shift_history(date, shift_type, equipment_id, employee_scope, now=now)
     if equipment_id is not None and context['equipment'] is None:
-        raise Http404('Экскаватор недоступен для выбранной смены.')
+        raise Http404('Техника недоступна для выбранной смены.')
 
     filter_labels = {
         'all': 'Все события', 'shift': 'Смена', 'trip': 'Рейсы', 'downtime': 'Простои',
     }
+    if context['equipment_kind'] == 'truck':
+        filter_labels.update(trip='Погрузки', unload='Разгрузки')
     event_filter = request.GET.get('event')
     if event_filter not in filter_labels:
         event_filter = 'all'

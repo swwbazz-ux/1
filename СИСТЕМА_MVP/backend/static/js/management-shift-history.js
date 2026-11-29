@@ -15,17 +15,18 @@ function prepareTimeline(panel) {
         button, start: Number(button.dataset.left), end: Number(button.dataset.right), events: []
     }));
     const table = panel.querySelector("table");
-    const routes = new Map();
+    const isTruck = panel.dataset.equipmentKind === "truck";
+    const routeGroups = new Map();
     const unknown = [], outside = [];
     const intervals = panel.querySelector(".history-intervals");
     let scope = null;
 
     function render() {
         const visible = scope ? new Set(scope.events) : null;
-        const route = filter.selectedOptions[0].dataset.route;
+        const group = routeGroups.get(filter.value);
         let count = 0;
         for (const row of events) {
-            const match = route !== undefined ? row.dataset.route === route : filter.value === "all" || row.dataset.kind === filter.value;
+            const match = group ? group.has(row) : filter.value === "all" || row.dataset.kind === filter.value;
             row.hidden = !match || (visible && !visible.has(row));
             if (row.hidden) row.open = false;
             else count++;
@@ -38,7 +39,7 @@ function prepareTimeline(panel) {
             cell.classList.toggle("selected-hour", hours[cell.dataset.column] === scope);
         }
         for (const line of table.querySelectorAll("tr[data-route]")) {
-            line.classList.toggle("selected-route", line.dataset.route === route);
+            line.classList.toggle("selected-route", line.dataset.filter === filter.value);
         }
         for (const btn of panel.querySelectorAll(".history-other-times button")) btn.setAttribute("aria-pressed", String(scope?.button === btn));
         heading.textContent = scope ? "События · " + scope.button.dataset.period : "События всей смены";
@@ -65,11 +66,7 @@ function prepareTimeline(panel) {
     // A bucket is half-open. A closure at the exact end belongs to the last hour.
     const last = hours[hours.length - 1];
     for (const row of events) {
-        const {kind, route} = row.dataset;
-        if (kind === "trip") {
-            if (!routes.has(route)) routes.set(route, []);
-            routes.get(route).push(row);
-        }
+        const {kind} = row.dataset;
         if (!row.dataset.start) {
             unknown.push(row);
             continue;
@@ -107,68 +104,93 @@ function prepareTimeline(panel) {
         }
     }
 
-    function sent(items) {
-        return items.filter(row => row.dataset.kind === "trip" && row.dataset.cancelled !== "1").length;
+    function countActions(items) {
+        return items.filter(row => row.dataset.cancelled !== "1").length;
     }
     const body = table.tBodies[0];
-    const routeOptions = document.createElement("optgroup");
-    routeOptions.label = "Назначенная разгрузка";
-    filter.append(routeOptions);
-
-    function addLine(label, items, routeValue) {
+    const kinds = isTruck ? ["trip", "unload"] : ["trip"];
+    // Use one scale for both truck rows, even when loading and unloading fall in different hours.
+    const peak = Math.max(1, ...hours.flatMap(hour => kinds.map(kind =>
+        countActions(hour.events.filter(row => row.dataset.kind === kind))
+    )));
+    function addLine(label, items, kind, filterValue = kind) {
         const line = body.insertRow();
-        const total = sent(items);
+        const group = routeGroups.get(filterValue);
+        line.dataset.kind = kind;
+        line.dataset.filter = filterValue;
         const name = document.createElement("th");
         name.scope = "row";
         const caption = document.createElement("span");
         caption.textContent = label;
         const number = document.createElement("strong");
-        number.textContent = total;
-        if (routeValue) {
+        number.textContent = countActions(items);
+        if (group) {
             line.dataset.route = label;
-            const button = makeButton("", "Показать рейсы: " + label, () => select(scope, routeValue));
+        } else {
+            line.className = "history-trip-total";
+        }
+        if (group || isTruck) {
+            const groupTitle = group ? (kind === "unload" ? "Разгрузка по записи" : "Назначенная разгрузка") : "Показать";
+            const button = makeButton("", groupTitle + ": " + label, () => select(scope, filterValue));
             button.append(caption, number);
             name.append(button);
         } else {
-            line.className = "history-trip-total";
             name.append(caption, number);
         }
         line.append(name);
-        const peak = routeValue ? 0 : Math.max(1, ...hours.map(hour => sent(hour.events)));
         for (const [index, hour] of hours.entries()) {
             const cell = line.insertCell();
             cell.dataset.column = index;
-            const records = routeValue ? hour.events.filter(row => row.dataset.route === label) : hour.events.filter(row => row.dataset.kind === "trip");
-            const count = sent(records);
-            if (records.length || !routeValue) {
+            const records = hour.events.filter(row => group ? group.has(row) : row.dataset.kind === kind);
+            const count = countActions(records);
+            if (records.length || !group) {
                 const future = !records.length && hour.start > Number(panel.dataset.asOf);
-                const button = makeButton(future ? "—" : String(count), label + ", " + hour.button.dataset.period + (future ? ", период впереди" : ", отправлено " + count), () => select(hour, routeValue || "trip"));
-                if (peak) button.style.setProperty("--bar-height", (count / peak * 22) + "px");
+                const button = makeButton(future ? "—" : String(count), label + ", " + hour.button.dataset.period + (future ? ", период впереди" : ", " + count), () => select(hour, filterValue));
+                if (!group) button.style.setProperty("--bar-height", (count / peak * 22) + "px");
                 cell.append(button);
             }
         }
     }
-    addLine("Отправлено рейсов", events, null);
-    const sorted = [...routes].sort((a, b) => sent(b[1]) - sent(a[1]) || a[0].localeCompare(b[0], "ru"));
-    if (sorted.length) {
+    const loads = events.filter(row => row.dataset.kind === "trip");
+    const unloads = events.filter(row => row.dataset.kind === "unload");
+    addLine(isTruck ? "Погрузки" : "Отправлено рейсов", loads, "trip");
+    if (isTruck) addLine("Разгрузки", unloads, "unload");
+
+    function addRouteGroups(items, kind, title) {
+        if (!items.length) return;
+        const routes = new Map();
+        for (const row of items) {
+            const route = kind === "unload"
+                ? row.dataset.actualRoute || "Место разгрузки не записано"
+                : row.dataset.route || "Назначение не записано";
+            if (!routes.has(route)) routes.set(route, []);
+            routes.get(route).push(row);
+        }
+        const sorted = [...routes].sort((a, b) => countActions(b[1]) - countActions(a[1]) || a[0].localeCompare(b[0], "ru"));
+        const routeOptions = document.createElement("optgroup");
+        routeOptions.label = title;
+        filter.append(routeOptions);
         const group = body.insertRow();
         group.className = "route-heading";
         const label = document.createElement("th");
         label.colSpan = hours.length + 1;
         const captions = document.createElement("div");
-        captions.append("Назначенная разгрузка");
+        captions.append(title);
         const totalCaption = document.createElement("span");
         totalCaption.textContent = "За смену";
         captions.append(totalCaption);
         label.append(captions);
         group.append(label);
+        sorted.forEach(([route, members], index) => {
+            const prefix = kind === "trip" ? "route-" : "unload-route-";
+            const option = new Option(route, prefix + index);
+            routeOptions.append(option);
+            routeGroups.set(option.value, new Set(members));
+            addLine(route, members, kind, option.value);
+        });
     }
-    sorted.forEach(([route, items], index) => {
-        const option = new Option(route, "route-" + index);
-        option.dataset.route = route;
-        routeOptions.append(option);
-        addLine(route, items, option.value);
-    });
+    addRouteGroups(loads, "trip", "Назначенная разгрузка");
+    if (isTruck) addRouteGroups(unloads, "unload", "Разгрузка по записи");
 
     for (const hour of hours) {
         hour.button.title = hour.button.dataset.period;

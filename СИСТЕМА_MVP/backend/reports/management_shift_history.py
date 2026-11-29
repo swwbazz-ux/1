@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from core.models import OfflineFieldEvent, OfflineFieldEventStatus
@@ -11,9 +11,9 @@ from core.production_time import (
     production_shift_bounds,
 )
 from downtimes.models import DowntimeEvent
-from references.models import Equipment
+from references.models import Equipment, EquipmentType
 from shifts.models import EmployeeShift
-from trips.models import Trip, TripStatus
+from trips.models import DispatcherActionLog, DispatcherActionType, Trip, TripClientAction, TripStatus
 
 DEVICE_LOAD_SOURCES = ('excavator_device', 'driver_device')
 
@@ -29,7 +29,9 @@ class HistoryEvent:
     ongoing: bool = False
     cancelled: bool = False
     truck_number: str = ''
+    excavator_number: str = ''
     destination: str = ''
+    actual_destination: str = ''
     reason: str = ''
     duration_in_shift: str = ''
     clock_note: str = ''
@@ -113,6 +115,100 @@ def _trip_event(trip):
     )
 
 
+def _truck_trip_queries(trucks, driver_shifts, loading_shifts, start, end, employee_scope):
+    base = Trip.objects.filter(truck_id__in=trucks.order_by().values('pk'))
+    dispatches = base.annotate(dispatch_from_receipt=_substituted_time(
+        'loaded_at', ('driver.trip.loaded', 'excavator.trip.loaded'), trip_id=OuterRef('pk'),
+    ))
+    device_load = Q(load_time_source__in=DEVICE_LOAD_SOURCES, loaded_at__isnull=False, dispatch_from_receipt=False)
+    legacy_period = (
+        Q(completed_at__gte=start, completed_at__lt=end)
+        | Q(completed_at__isnull=True, created_at__gte=start, created_at__lt=end)
+    )
+    # A load can be recorded by the excavator even when the truck has no staffed shift.
+    fallback_dispatch = Q(loading_shift__in=loading_shifts) | (
+        Q(loading_shift__isnull=True) & (
+            (device_load & Q(loaded_at__gte=start, loaded_at__lt=end)) | (~device_load & legacy_period)
+        )
+    )
+    fallback_unload = legacy_period
+    if employee_scope is not None:
+        fallback_dispatch &= (
+            Q(driver_id__in=employee_scope)
+            | Q(driver__isnull=True, excavator_operator_id__in=employee_scope)
+            | Q(driver__isnull=True, excavator_operator__isnull=True, loading_shift__employee_id__in=employee_scope)
+        )
+        fallback_unload &= Q(driver_id__in=employee_scope)
+    dispatches = dispatches.filter(
+        Q(status__in=(TripStatus.LOADED_WAITING_UNLOAD, TripStatus.COMPLETED, TripStatus.UNCONTROLLED))
+        | (Q(status=TripStatus.CANCELLED) & device_load)
+    ).filter(
+        Q(driver_control_shift__in=driver_shifts, driver_control_shift__equipment_id=F('truck_id'))
+        | (Q(driver_control_shift__isnull=True) & fallback_dispatch)
+    )
+    # Carryover: the driver who unloaded may differ from the driver who received the load.
+    # In a manual cycle the next load can also complete the previous trip. Its
+    # receipt links to the new trip, while the action links the same event ID
+    # to the completed trip. Reuse that ID to detect substituted clock times.
+    adjusted_cycle = TripClientAction.objects.filter(
+        trip_id=OuterRef('pk'), action_type='driver_manual_cycle_advanced',
+        client_action_id__in=OfflineFieldEvent.objects.filter(
+            event_type='driver.trip.loaded', status=OfflineFieldEventStatus.ACCEPTED,
+            result_payload__time_source='server_receipt', received_at=OuterRef(OuterRef('completed_at')),
+        ).order_by().values('event_id'),
+    )
+    unloads = base.filter(status=TripStatus.COMPLETED).filter(
+        Q(unloading_shift__in=driver_shifts, unloading_shift__equipment_id=F('truck_id'))
+        | (Q(unloading_shift__isnull=True) & fallback_unload)
+    ).annotate(
+        unload_from_receipt=_substituted_time(
+            'completed_at', ('driver.trip.unloaded', 'driver.trip.manual_completed'), trip_id=OuterRef('pk'),
+        ) | Exists(adjusted_cycle),
+        manual_entry=Exists(DispatcherActionLog.objects.filter(
+            trip_id=OuterRef('pk'), action_type=DispatcherActionType.MANUAL_TRIP,
+        )),
+    )
+    return dispatches, unloads
+
+
+def _truck_event(trip, kind):
+    assigned = trip.assigned_dump_point.name if trip.assigned_dump_point_id else ''
+    actual = trip.actual_dump_point.name if kind == 'unload' and trip.actual_dump_point_id else ''
+    note = ''
+    if kind == 'trip':
+        device = trip.load_time_source in DEVICE_LOAD_SOURCES and not trip.dispatch_from_receipt
+        at = trip.loaded_at if device else None
+        time_label = 'Время отправки'
+        source = 'Время получения сервером' if trip.dispatch_from_receipt else trip.get_load_time_source_display()
+        title = 'Отправка самосвала'
+    else:
+        device = trip.unload_time_source == 'driver_device' and not trip.unload_from_receipt
+        at = trip.completed_at if device else None
+        time_label = 'Время разгрузки'
+        source = 'Время получения сервером' if trip.unload_from_receipt else trip.get_unload_time_source_display()
+        if trip.manual_entry and trip.unload_time_source == 'unknown' and not trip.unload_from_receipt:
+            source = note = 'Ручная запись'
+            at = trip.completed_at
+        title = 'Завершение рейса'
+    if source == 'Время получения сервером':
+        note = 'Есть только время получения сервером'
+    excavator = trip.excavator.garage_number
+    details = [
+        ('Рейс', f'№{trip.pk}'),
+        (time_label, _time(at)), ('Источник времени', source),
+        ('Загрузка', f'Экскаватор №{excavator}'), ('Назначена разгрузка', assigned or 'Нет данных'),
+    ]
+    if kind == 'unload':
+        details.append(('Точка по записи о разгрузке', actual or 'Нет данных'))
+    details.append(('Статус рейса', trip.get_status_display()))
+    return HistoryEvent(
+        key=f'{kind}-{trip.pk}', kind=kind, title=title, at=at,
+        truck_number=trip.truck.garage_number, excavator_number=excavator,
+        destination=assigned if kind == 'trip' else actual, actual_destination=actual,
+        cancelled=trip.status == TripStatus.CANCELLED, clock_note=note, details=details,
+    )
+
+
 def _downtime_total(intervals):
     total = timedelta()
     previous_end = None
@@ -136,16 +232,32 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
     now = now or timezone.now()
     start, end = production_shift_bounds(date, shift_type)
     open_start, open_end = assigned_shift_open_bounds(date, shift_type)
-    fleet = Equipment.objects.filter(equipment_type__name__iexact='Экскаватор')
-    shifts = EmployeeShift.objects.filter(
-        equipment_id__in=fleet.order_by().values('pk'),
+    types = list(EquipmentType.objects.values_list('pk', 'name'))
+    excavator_fleet = Equipment.objects.filter(equipment_type_id__in=[
+        pk for pk, name in types if name.casefold() == 'экскаватор'
+    ])
+    truck_fleet = Equipment.objects.filter(equipment_type_id__in=[
+        pk for pk, name in types if 'самосвал' in name.casefold()
+    ])
+    period_shifts = EmployeeShift.objects.filter(
         shift_type=shift_type,
         opened_at__gte=open_start,
         opened_at__lt=open_end,
-    ).filter(Q(workplace_code='excavator_operator') | Q(workplace_code=''))
+    )
+    loading_shifts = period_shifts.filter(
+        equipment_id__in=excavator_fleet.order_by().values('pk'), workplace_code__in=('excavator_operator', ''),
+    )
+    excavator_shifts = loading_shifts
+    driver_shifts = period_shifts.filter(
+        equipment_id__in=truck_fleet.order_by().values('pk'), workplace_code__in=('driver', ''),
+    )
     if employee_scope is not None:
-        shifts = shifts.filter(employee_id__in=employee_scope)
-    trips = _shift_trips(fleet.order_by().values('pk'), shifts, start, end, employee_scope)
+        excavator_shifts = excavator_shifts.filter(employee_id__in=employee_scope)
+        driver_shifts = driver_shifts.filter(employee_id__in=employee_scope)
+    excavator_trips = _shift_trips(excavator_fleet.order_by().values('pk'), excavator_shifts, start, end, employee_scope)
+    truck_dispatches, truck_unloads = _truck_trip_queries(
+        truck_fleet, driver_shifts, loading_shifts, start, end, employee_scope,
+    )
     downtimes = DowntimeEvent.objects.filter(
         started_at__lt=min(end, now),
     ).filter(Q(ended_at__gt=start) | Q(ended_at__isnull=True) | Q(started_at__gte=start))
@@ -154,34 +266,63 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
             Q(subject_employee_id__in=employee_scope)
             | Q(subject_employee__isnull=True, employee_id__in=employee_scope)
         )
-    recorded_equipment = (
-        Q(pk__in=shifts.order_by().values('equipment_id'))
-        | Q(pk__in=trips.order_by().values('excavator_id'))
-        | Q(pk__in=downtimes.order_by().values('equipment_id'))
+    shared_choices = Q(pk__in=downtimes.order_by().values('equipment_id'))
+    # A directory entry alone does not establish a site in scoped installations.
+    if employee_scope is None:
+        shared_choices |= Q(is_active=True)
+    excavators = list(excavator_fleet.filter(
+        shared_choices | Q(pk__in=excavator_shifts.order_by().values('equipment_id'))
+        | Q(pk__in=excavator_trips.order_by().values('excavator_id'))
+    ).order_by('garage_number', 'id'))
+    trucks = list(truck_fleet.filter(
+        shared_choices | Q(pk__in=driver_shifts.order_by().values('equipment_id'))
+        | Q(pk__in=truck_dispatches.order_by().values('truck_id'))
+        | Q(pk__in=truck_unloads.order_by().values('truck_id'))
+    ).order_by('garage_number', 'id'))
+    equipment, kind = next(
+        ((item, kind) for kind, items in (('excavator', excavators), ('truck', trucks))
+         for item in items if item.pk == equipment_id), (None, ''),
     )
-    # In a scoped installation a directory entry alone doesn't establish which site owns it.
-    choices = recorded_equipment if employee_scope is not None else (Q(is_active=True) | recorded_equipment)
-    excavators = list(fleet.filter(choices).order_by('garage_number', 'id'))
-    equipment = next((item for item in excavators if item.pk == equipment_id), None)
-    context = {'excavators': excavators, 'equipment': equipment, 'start': start, 'end': end}
+    context = {
+        'excavators': excavators, 'trucks': trucks, 'equipment': equipment, 'equipment_kind': kind,
+        'start': start, 'end': end,
+    }
     if equipment is None:
         return context
 
-    shifts = list(shifts.filter(equipment=equipment).annotate(close_from_receipt=_substituted_time(
-        'closed_at', ('excavator.shift.closed',), shift_id=OuterRef('pk'),
-    )).order_by('opened_at', 'pk'))
-    trips = list(trips.filter(excavator=equipment).select_related('truck', 'assigned_dump_point'))
+    if kind == 'truck':
+        shifts = driver_shifts
+        role = 'driver'
+        related = ('truck', 'excavator', 'assigned_dump_point', 'actual_dump_point')
+        dispatches = list(truck_dispatches.filter(truck=equipment).select_related(*related))
+        unloads = list(truck_unloads.filter(truck=equipment).select_related(*related))
+        trip_events = [_truck_event(trip, 'trip') for trip in dispatches]
+        trip_events.extend(_truck_event(trip, 'unload') for trip in unloads)
+        completed_count = len(unloads)
+    else:
+        shifts = excavator_shifts
+        role = 'excavator'
+        dispatches = list(excavator_trips.filter(excavator=equipment).select_related('truck', 'assigned_dump_point'))
+        trip_events = [_trip_event(trip) for trip in dispatches]
+        completed_count = sum(trip.status == TripStatus.COMPLETED for trip in dispatches)
+    shifts = list(shifts.filter(equipment=equipment).annotate(
+        open_from_receipt=_substituted_time('opened_at', (f'{role}.shift.opened',), shift_id=OuterRef('pk')),
+        close_from_receipt=_substituted_time('closed_at', (f'{role}.shift.closed',), shift_id=OuterRef('pk')),
+    ).order_by('opened_at', 'pk'))
     downtimes = downtimes.filter(equipment=equipment).annotate(
         start_from_receipt=_substituted_time(
-            'started_at', ('excavator.downtime.started',), downtime_event_id=OuterRef('pk'),
+            'started_at', (f'{role}.downtime.started',), downtime_event_id=OuterRef('pk'),
         ),
         end_from_receipt=_substituted_time(
-            'ended_at', ('excavator.downtime.ended',), downtime_event_id=OuterRef('pk'),
+            'ended_at', (f'{role}.downtime.ended',), downtime_event_id=OuterRef('pk'),
         ),
     ).select_related('reason').order_by('started_at', 'pk')
     events = []
     for shift in shifts:
-        events.append(HistoryEvent(f'open-{shift.pk}', 'shift', 'Открытие смены', shift.opened_at))
+        events.append(HistoryEvent(
+            f'open-{shift.pk}', 'shift', 'Открытие смены', shift.opened_at,
+            clock_note='По времени сервера' if shift.open_from_receipt else '',
+        ))
         if shift.closed_at:
             title = 'Служебное закрытие смены' if shift.is_service_closed else 'Закрытие смены'
             events.append(HistoryEvent(
@@ -189,7 +330,7 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
                 [('Время закрытия', _time(shift.closed_at, server_time=shift.close_from_receipt))],
                 clock_note='По времени сервера' if shift.close_from_receipt else '',
             ))
-    events.extend(_trip_event(trip) for trip in trips)
+    events.extend(trip_events)
 
     intervals = []
     for downtime in downtimes:
@@ -235,10 +376,10 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
         'events': events,
         'hours': list(_shift_hours(start, end)),
         'as_of': now,
-        'opened': _time(shifts[0].opened_at if shifts else None),
+        'opened': _time(shifts[0].opened_at, server_time=shifts[0].open_from_receipt) if shifts else 'Нет данных',
         'closed': close_label,
-        'sent_count': sum(trip.status != TripStatus.CANCELLED for trip in trips),
-        'completed_count': sum(trip.status == TripStatus.COMPLETED for trip in trips),
+        'sent_count': sum(trip.status != TripStatus.CANCELLED for trip in dispatches),
+        'completed_count': completed_count,
         'downtime_total': _duration(_downtime_total(intervals)),
         'downtime_count': len(intervals),
     }

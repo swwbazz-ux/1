@@ -4,7 +4,7 @@
 {% block title %}История смен{% endblock %}
 {% block body_class %}dispatcher-control-screen shift-history-screen{% endblock %}
 {% block app_stylesheets %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-timeline3">
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-fleet1">
 {% endblock %}
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
@@ -19,10 +19,10 @@
         <section id="history-card" class="shift-history-panel" aria-labelledby="history-card-heading">
             <header class="history-machine-header">
                 <div class="history-machine-title">
-                    <img src="{% static 'img/equipment/excavator-yellow.png' %}" alt="" width="82" height="60">
+                    <img src="{% if equipment_kind == 'truck' %}{% static 'img/equipment/truck-yellow.png' %}{% else %}{% static 'img/equipment/excavator-yellow.png' %}{% endif %}" alt="" width="82" height="60">
                     <div>
                         <p>{% if shift_type == 'night' %}Ночная смена{% else %}Дневная смена{% endif %} · {{ start|date:"d.m" }}{% if start.date != end.date %} — {{ end|date:"d.m" }}{% endif %}</p>
-                        <h2 id="history-card-heading">Экскаватор №{{ equipment.garage_number }}</h2>
+                        <h2 id="history-card-heading">{% if equipment_kind == 'truck' %}Самосвал{% else %}Экскаватор{% endif %} №{{ equipment.garage_number }}</h2>
                     </div>
                 </div>
                 <a href="{% url 'management_shift_history' %}?{{ shift_query }}">К выбору техники</a>
@@ -31,17 +31,17 @@
             <dl class="shift-history-totals">
                 <div><dt>Открытие</dt><dd>{{ opened }}</dd></div>
                 <div><dt>Закрытие</dt><dd>{{ closed }}</dd></div>
-                <div><dt>Отправлено рейсов</dt><dd>{{ sent_count }}</dd></div>
-                <div><dt>Завершено из отправленных</dt><dd>{{ completed_count }}</dd></div>
+                <div><dt>{% if equipment_kind == 'truck' %}Погрузки за смену{% else %}Отправлено рейсов{% endif %}</dt><dd>{{ sent_count }}</dd></div>
+                <div><dt>{% if equipment_kind == 'truck' %}Разгрузки за смену{% else %}Завершено из отправленных{% endif %}</dt><dd>{{ completed_count }}</dd></div>
                 <div><dt>Простой за смену</dt><dd>{{ downtime_total }} <small>· записей {{ downtime_count }}</small></dd></div>
             </dl>
             <div id="history-events">
-                <section class="history-overview" aria-labelledby="overview-title" data-as-of="{{ as_of|date:'U' }}" data-filter="{{ event_filter }}" hidden>
+                <section class="history-overview" aria-labelledby="overview-title" data-equipment-kind="{{ equipment_kind }}" data-as-of="{{ as_of|date:'U' }}" data-filter="{{ event_filter }}" hidden>
                     <div class="history-overview-head">
                         <h3 id="overview-title">Ход смены</h3>
                         <span>{{ start|date:"d.m H:i" }} — {{ end|date:"d.m H:i" }}</span>
                     </div>
-                    <table class="history-matrix" style="--hours: {{ hours|length }}" aria-label="Отправки по часам и назначенным точкам разгрузки, зарегистрированные простои">
+                    <table class="history-matrix" style="--hours: {{ hours|length }}" aria-label="{% if equipment_kind == 'truck' %}Погрузки, разгрузки и простои самосвала по часам{% else %}Отправки по часам и назначенным точкам разгрузки, зарегистрированные простои{% endif %}">
                         <colgroup><col class="history-label-column"><col span="{{ hours|length }}"></colgroup>
                         <thead><tr>
                             <th scope="col">Часы участка</th>
@@ -66,7 +66,8 @@
                     <div class="history-controls" hidden>
                         <select aria-label="Какие события показать" aria-controls="history-journal">
                             <option value="all">Все события</option>
-                            <option value="trip">Рейсы</option>
+                            {% if equipment_kind == 'truck' %}<option value="trip">Погрузки</option>
+                            <option value="unload">Разгрузки</option>{% else %}<option value="trip">Рейсы</option>{% endif %}
                             <option value="downtime">Простои</option>
                             <option value="shift">Открытие и закрытие</option>
                         </select>
@@ -79,10 +80,10 @@
                     {% for event in events %}
                     <details id="{{ event.key }}" class="shift-history-event"{% if event_filter != "all" and event_filter != event.kind %} hidden{% endif %} data-kind="{{ event.kind }}" name="selected-history-event"
                         data-start="{{ event.at|date:'U' }}" data-end="{{ event.end|date:'U' }}" data-clock="{{ event.at|date:'H:i' }}"
-                        {% if event.kind == 'trip' %}data-route="{{ event.destination|default:'Назначение не записано' }}" data-cancelled="{{ event.cancelled|yesno:'1,0' }}"{% elif event.kind == 'downtime' %}data-duration="{{ event.duration_in_shift }}" data-reason="{{ event.reason }}"{% endif %}>
+                        {% if event.kind == 'trip' %}data-route="{{ event.destination|default:'Назначение не записано' }}" data-cancelled="{{ event.cancelled|yesno:'1,0' }}"{% elif event.kind == 'unload' %}data-actual-route="{{ event.actual_destination }}" data-cancelled="{{ event.cancelled|yesno:'1,0' }}"{% elif event.kind == 'downtime' %}data-duration="{{ event.duration_in_shift }}" data-reason="{{ event.reason }}"{% endif %}>
                         <summary>
-                            <strong>{% if event.kind == 'trip' %}Самосвал №{{ event.truck_number }}{% else %}{{ event.title }}{% endif %}</strong>
-                            {% if event.kind == 'trip' %}<span class="history-journal-note">{{ event.destination|default:"Назначение не записано" }}</span>{% elif event.kind == 'downtime' %}<span class="history-journal-note">{{ event.duration_in_shift }} · {{ event.reason }}</span>{% endif %}
+                            <strong>{% if event.kind == 'trip' and equipment_kind == 'truck' %}Погрузка · экскаватор №{{ event.excavator_number }}{% elif event.kind == 'trip' %}Самосвал №{{ event.truck_number }}{% elif event.kind == 'unload' %}Разгрузка{% else %}{{ event.title }}{% endif %}</strong>
+                            {% if event.kind == 'trip' %}<span class="history-journal-note">{% if equipment_kind == 'truck' and event.destination %}Назначено · {% endif %}{{ event.destination|default:"Назначение не записано" }}</span>{% elif event.kind == 'unload' %}<span class="history-journal-note">{% if event.actual_destination %}По записи · {{ event.actual_destination }}{% else %}Точка разгрузки не записана{% endif %}</span>{% elif event.kind == 'downtime' %}<span class="history-journal-note">{{ event.duration_in_shift }} · {{ event.reason }}</span>{% endif %}
                             <span class="shift-history-event-time">
                                 {% if event.at %}
                                     <time datetime="{{ event.at|date:'c' }}">{{ event.at|date:"d.m H:i:s" }}</time>
@@ -125,27 +126,11 @@
             <span class="shift-history-period">{{ start|date:"d.m H:i" }} — {{ end|date:"d.m H:i" }}</span>
         </form>
 
-        <section class="shift-history-panel" aria-labelledby="history-fleet-heading">
-            <h2 id="history-fleet-heading">Экскаваторы</h2>
-            {% if excavators %}
-            <div class="shift-history-fleet">
-                {% for item in excavators %}
-                <a class="shift-history-machine" href="{% url 'management_shift_history_detail' item.pk %}?{{ shift_query }}#history-card"
-                    aria-label="Экскаватор №{{ item.garage_number }}{% if not item.is_active %}, в архиве{% endif %}"
-                    {% if item.pk == equipment.pk %}aria-current="true"{% endif %}>
-                    <img src="{% static 'img/equipment/excavator-gray.png' %}" width="52" height="30" alt="">
-                    <strong>№{{ item.garage_number }}</strong>
-                    {% if not item.is_active %}<small>В архиве</small>{% endif %}
-                </a>
-                {% endfor %}
-            </div>
-            {% else %}
-            <p class="shift-history-empty">Нет доступных экскаваторов для выбранной смены.</p>
-            {% endif %}
-        </section>
+        {% include "reports/includes/management_history_fleet.html" with items=excavators heading="Экскаваторы" label="Экскаватор" empty="Нет доступных экскаваторов для выбранной смены." icon="img/equipment/excavator-gray.png" heading_id="history-excavators" %}
+        {% include "reports/includes/management_history_fleet.html" with items=trucks heading="Самосвалы" label="Самосвал" empty="Нет доступных самосвалов для выбранной смены." icon="img/equipment/truck-gray.png" heading_id="history-trucks" %}
 
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-timeline3" defer></script>
+<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-fleet1" defer></script>
 {% endblock %}

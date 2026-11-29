@@ -179,7 +179,10 @@ class ManagementShiftHistoryTests(TestCase):
             self.assertEqual(self.client.get(detail).status_code, 403)
         self.login(self.manager_access)
         self.assertEqual(self.client.post(detail).status_code, 405)
-        self.assertEqual(self.get_history(self.truck).status_code, 404)
+        bulldozer = Equipment.objects.create(
+            equipment_type=EquipmentType.objects.create(name='Бульдозер'), garage_number='Б-7',
+        )
+        self.assertEqual(self.get_history(bulldozer).status_code, 404)
         EmployeeAccess.objects.filter(pk=self.manager_access.pk).update(status=EmployeeAccess.Status.BLOCKED)
         self.assertEqual(self.client.get(detail).status_code, 403)
 
