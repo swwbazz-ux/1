@@ -146,7 +146,11 @@ class SettlementArrivalRosterRoutingQueueTests(TestCase):
         employee = self._production_employee('Водитель готов T2.6')
         row = self._routing_row(employee=employee)
         pending = self._production_employee('Водитель ожидает T2.6')
-        self._routing_row(employee=pending)
+        pending_row = self._routing_row(employee=pending)
+        self._insert(ArrivalRosterRoutingEvent(
+            routing_row=pending_row, event_type=ArrivalRosterRoutingEvent.EventType.SENT_TO_DEPUTY,
+            actor_access=self.timekeeper_access,
+        ))
         self._publish_event(row)
 
         html = self._html()
@@ -158,7 +162,10 @@ class SettlementArrivalRosterRoutingQueueTests(TestCase):
         self.assertIn(employee.full_name, html)
         self.assertIn(str(event.equipment_assignment.equipment), html)
         self.assertIn('День', html)
-        self.assertNotIn(pending.full_name, html)
+        self.assertIn(pending.full_name, html)
+        queue = self.client.get(self._url()).context['routing_queue']
+        self.assertEqual([item['name'] for item in queue['pending']], [pending.full_name])
+        self.assertNotIn(pending.full_name, [item['name'] for item in queue['ready']])
 
     def test_requires_review_and_later_review_override_ready_without_creating_events(self):
         direct = self._direct_row(employee=self._employee('Прямой review T2.6'))

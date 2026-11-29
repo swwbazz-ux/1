@@ -3,6 +3,7 @@ from urllib.parse import quote, urlencode
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Case, Count, Q, Value, When
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -1244,11 +1245,13 @@ def arrival_roster_approval_confirm_view(request, version_id):
         status=ArrivalRosterVersion.Status.CONFIRMED,
     ).exists()
     try:
-        confirm_arrival_roster_version(
-            version_id=version_id,
-            expected_sha256=form.cleaned_data['expected_sha256'],
-            actor_access_id=access.pk,
-        )
+        with transaction.atomic():
+            confirm_arrival_roster_version(
+                version_id=version_id,
+                expected_sha256=form.cleaned_data['expected_sha256'],
+                actor_access_id=access.pk,
+            )
+            route_confirmed_arrival_roster_version(version_id=version_id, actor_access_id=access.pk)
     except ValidationError as error:
         _arrival_roster_error(request, error)
     else:

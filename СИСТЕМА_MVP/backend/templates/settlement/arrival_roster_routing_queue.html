@@ -91,6 +91,24 @@
             </div>
         </section>
 
+        {% if routing_queue.removed %}
+        <section aria-labelledby="settlement-removed-title">
+            <h3 id="settlement-removed-title">Проверьте подготовленные койки</h3>
+            <ul>{% for item in routing_queue.removed %}
+                <li>{{ item.name }} {% include "settlement/_personnel_number.html" with number=item.personnel_number only %}
+                    · {{ item.watch_period }} · Исключён из заезда</li>
+            {% endfor %}</ul>
+        </section>
+        {% endif %}
+        {% if routing_queue.pending %}
+        <section aria-labelledby="settlement-pending-title">
+            <h3 id="settlement-pending-title">Ожидает расстановки</h3>
+            <ul>{% for item in routing_queue.pending %}
+                <li>{{ item.name }} {% if item.personnel_number %}· Таб. № {{ item.personnel_number }}{% endif %}
+                    · {{ item.watch_period }} · {{ item.arrival_on }} — {{ item.departure_on }}</li>
+            {% endfor %}</ul>
+        </section>
+        {% endif %}
         <section aria-labelledby="settlement-ready-title">
             <h3 id="settlement-ready-title">Готово к расселению</h3>
             <div class="admin-console-table-wrap">
@@ -109,7 +127,7 @@
                     <tbody>
                         {% for item in routing_queue.ready %}
                         <tr>
-                            <td>{{ item.name }}</td>
+                            <td>{{ item.name }} {% include "settlement/_personnel_number.html" with number=item.personnel_number only %}</td>
                             <td>{{ item.subject_type }}</td>
                             <td>{{ item.role }}</td>
                             <td>{{ item.watch_period }}</td>
@@ -142,7 +160,7 @@
                     <tbody>
                         {% for item in routing_queue.review %}
                         <tr>
-                            <td>{{ item.name }}</td>
+                            <td>{{ item.name }} {% include "settlement/_personnel_number.html" with number=item.personnel_number only %}</td>
                             <td>{{ item.subject_type }}</td>
                             <td>{{ item.role }}</td>
                             <td>{{ item.watch_period }}</td>
