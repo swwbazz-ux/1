@@ -84,6 +84,7 @@ from .driver_rating_scope_membership import (
     discover_driver_rating_current_scope,
 )
 from .forms import PilotFeedbackForm
+from .management_shift_history import build_shift_history
 from .hourly_grid import build_hourly_grid, hourly_grid_payload
 from .dispatcher_shift_forms import (
     build_dispatcher_shift_report,
@@ -6361,6 +6362,63 @@ def management_dashboard_view(request):
         )
     context['operational_state_version'] = version
     return render(request, 'reports/management_dashboard.html', context)
+
+
+@never_cache
+@require_GET
+def management_shift_history_view(request, equipment_id=None):
+    access = get_reports_access(request, {'manager'})
+    if not access and not request.session.get('employee_access_id'):
+        return redirect('login')
+    if (
+        not access or getattr(request, 'observer_mode', False)
+        or not role_session_state(request, access)['is_active']
+    ):
+        return HttpResponseForbidden('Раздел доступен руководству участка.')
+
+    # DriverForm has one site per installation. Where an employee scope is
+    # configured, require membership and include only records attributable to it.
+    employee_scope = None
+    if settings.PORTAL_EMPLOYEE_SCOPE_PROVIDER:
+        site_employees = active_employees()
+        if not site_employees.filter(pk=access.employee_id).exists():
+            return HttpResponseForbidden('Раздел доступен руководству участка.')
+        employee_scope = site_employees.order_by().values('pk')
+
+    now = timezone.now()
+    current = production_shift_context(now)
+    date = parse_filter_date(request.GET.get('date'))
+    if not date or date.year in (1, 9999):
+        date = current.production_date
+    shift_type = request.GET.get('shift_type')
+    if shift_type not in ShiftType.values:
+        shift_type = current.shift_type
+    context = build_shift_history(date, shift_type, equipment_id, employee_scope, now=now)
+    if equipment_id is not None and context['equipment'] is None:
+        raise Http404('Экскаватор недоступен для выбранной смены.')
+
+    filter_labels = {
+        'all': 'Все события', 'shift': 'Смена', 'trip': 'Рейсы', 'downtime': 'Простои',
+    }
+    event_filter = request.GET.get('event')
+    if event_filter not in filter_labels:
+        event_filter = 'all'
+    events = context.get('events', [])
+    visible_events = [event for event in events if event_filter in ('all', event.kind)]
+    query = {'date': date.isoformat(), 'shift_type': shift_type}
+    return render(request, 'reports/management_shift_history.html', {
+        **context,
+        'access': access,
+        'date_value': query['date'],
+        'shift_type': shift_type,
+        'shift_query': urlencode(query),
+        'visible_events': visible_events,
+        'event_filter': event_filter,
+        'event_filters': [
+            (label, urlencode({**query, 'event': kind}), kind == event_filter)
+            for kind, label in filter_labels.items()
+        ],
+    })
 
 
 @require_GET

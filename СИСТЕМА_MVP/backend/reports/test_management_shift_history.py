@@ -1,0 +1,197 @@
+from datetime import date, datetime
+from unittest.mock import patch
+
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from core.models import OfflineFieldEvent, OfflineFieldEventStatus
+from core.production_time import BUSINESS_TIME_ZONE
+from downtimes.models import DowntimeEvent, DowntimeReason
+from references.models import DumpPoint, Equipment, EquipmentType, RockType
+from shifts.models import EmployeeShift, ShiftType
+from trips.models import Trip, TripClientAction, TripStatus
+from users.models import Employee, EmployeeAccess, Role
+
+
+def _site_scope(*, queryset, site_code):
+    return queryset.exclude(full_name='За пределами участка')
+
+
+def _at(day, hour, minute=0):
+    return datetime(2026, 11, day, hour, minute, tzinfo=BUSINESS_TIME_ZONE)
+
+
+class ManagementShiftHistoryTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        manager = Role.objects.create(code='manager', name='Руководство')
+        dispatcher = Role.objects.create(code='dispatcher', name='Диспетчер')
+        cls.operator = Employee.objects.create(
+            full_name='Машинист с закрытыми данными', status=Employee.Status.ACTIVE,
+        )
+        cls.manager_access = cls._access(manager, 'Руководитель с закрытыми данными')
+        cls.outside_access = cls._access(manager, 'За пределами участка')
+        cls.dispatcher_access = cls._access(dispatcher, 'Диспетчер тестовый')
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        truck_type = EquipmentType.objects.create(name='Самосвал')
+        cls.excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='105')
+        cls.empty = Equipment.objects.create(equipment_type=excavator_type, garage_number='206')
+        cls.truck = Equipment.objects.create(equipment_type=truck_type, garage_number='44')
+        cls.assigned = DumpPoint.objects.create(name='Отвал №2')
+        cls.actual = DumpPoint.objects.create(name='Фактическая точка')
+        cls.rock = RockType.objects.create(name='Руда', density=2)
+        cls.reason = DowntimeReason.objects.create(name='Замена рукава')
+
+    @staticmethod
+    def _access(role, name):
+        return EmployeeAccess.objects.create(
+            employee=Employee.objects.create(full_name=name, status=Employee.Status.ACTIVE),
+            role=role, access_code='778899', status=EmployeeAccess.Status.ACTIVATED,
+        )
+
+    def login(self, access):
+        session = self.client.session
+        session['employee_access_id'] = access.pk
+        session.save()
+
+    def get_history(self, equipment=None, day=date(2026, 11, 26), shift=ShiftType.NIGHT, **extra):
+        url = (
+            reverse('management_shift_history_detail', args=[equipment.pk])
+            if equipment else reverse('management_shift_history')
+        )
+        return self.client.get(url, {'date': day.isoformat(), 'shift_type': shift, **extra})
+
+    def create_trip(self, **overrides):
+        return Trip.objects.create(**{
+            'excavator': self.excavator, 'truck': self.truck, 'rock_type': self.rock,
+            'dump_point': self.actual, 'actual_dump_point': self.actual,
+            'excavator_operator': self.operator, 'status': TripStatus.COMPLETED,
+            **overrides,
+        })
+
+    def test_night_crosses_midnight_and_late_trip_and_receipt_replay_count_once(self):
+        self.login(self.manager_access)
+        night = EmployeeShift.objects.create(
+            employee=self.operator, equipment=self.excavator, shift_type=ShiftType.NIGHT,
+            workplace_code='excavator_operator', opened_at=_at(26, 18, 50), closed_at=_at(27, 7, 8),
+        )
+        trip = self.create_trip(
+            loading_shift=night, loaded_at=_at(27, 1, 12), load_time_source='excavator_device',
+            load_received_at=_at(27, 11), completed_at=_at(27, 11, 10), assigned_dump_point=self.assigned,
+        )
+        Trip.objects.filter(pk=trip.pk).update(created_at=_at(27, 11))
+        for action in ('load', 'receipt'):
+            TripClientAction.objects.create(
+                actor=self.operator, trip=trip, action_type='truck_loaded', client_action_id=action,
+            )
+        DowntimeEvent.objects.create(
+            equipment=self.excavator, reason=self.reason, started_at=_at(26, 23, 50), ended_at=_at(27, 0, 20),
+        )
+        response = self.get_history(self.excavator)
+        self.assertContains(response, '26.11 18:50:00')
+        self.assertContains(response, '27.11 07:08:00')
+        self.assertContains(response, '27.11 01:12:00')
+        self.assertContains(response, '30 мин')
+        self.assertContains(response, 'Отвал №2')
+        self.assertNotContains(response, 'Фактическая точка')
+        self.assertNotContains(response, '27.11 11:')
+        self.assertNotContains(response, self.operator.full_name)
+        self.assertNotContains(response, self.manager_access.employee.full_name)
+        self.assertEqual((response.context['sent_count'], response.context['completed_count']), (1, 1))
+        self.assertEqual([event.kind for event in response.context['events']], ['shift', 'downtime', 'trip', 'shift'])
+        filtered = self.get_history(self.excavator, event='downtime')
+        self.assertEqual([event.kind for event in filtered.context['visible_events']], ['downtime'])
+        self.assertContains(filtered, '?date=2026-11-26&amp;shift_type=night">К выбору техники')
+        self.assertNotContains(self.get_history(self.excavator, date(2026, 11, 27), ShiftType.DAY), 'Отправка самосвала')
+        self.assertContains(self.get_history(self.empty), 'Нет данных за выбранную смену.')
+
+    def test_receipt_only_legacy_trip_has_no_time_marker(self):
+        self.login(self.manager_access)
+        trip = self.create_trip(
+            status=TripStatus.UNCONTROLLED, loaded_at=_at(27, 1, 27),
+            load_received_at=_at(27, 1, 27), load_time_source='server_receipt',
+        )
+        Trip.objects.filter(pk=trip.pk).update(created_at=_at(27, 1, 27))
+        response = self.get_history(self.excavator)
+        self.assertContains(response, 'Время не записано')
+        self.assertNotContains(response, '01:27')
+        self.assertEqual(response.context['sent_count'], 1)
+        self.assertEqual(response.context['completed_count'], 0)
+        self.assertEqual(response.context['opened'], 'Нет данных')
+        self.assertIsNone(response.context['visible_events'][0].at)
+        self.assertContains(response, 'data-start=""')
+
+    def test_default_uses_production_date_and_distinguishes_open_shift_from_zero(self):
+        self.login(self.manager_access)
+        EmployeeShift.objects.create(
+            employee=self.operator, equipment=self.excavator, shift_type=ShiftType.NIGHT, opened_at=_at(26, 19),
+        )
+        with patch('reports.views.timezone.now', return_value=_at(27, 2)):
+            response = self.client.get(reverse('management_shift_history_detail', args=[self.excavator.pk]))
+        self.assertEqual(response.context['date_value'], '2026-11-26')
+        self.assertEqual(response.context['shift_type'], ShiftType.NIGHT)
+        self.assertContains(response, 'Смена ещё идёт')
+        self.assertEqual(response.context['sent_count'], 0)
+        self.assertEqual(response.context['downtime_total'], '0 мин')
+        with patch('reports.views.timezone.now', return_value=_at(27, 8)):
+            self.assertContains(self.get_history(self.excavator), 'Не закрыта')
+
+    def test_receipt_clock_substitution_is_honored_even_with_device_source_on_trip(self):
+        self.login(self.manager_access)
+        night = EmployeeShift.objects.create(
+            employee=self.operator, equipment=self.excavator, shift_type=ShiftType.NIGHT,
+            opened_at=_at(26, 19), closed_at=_at(27, 7),
+        )
+        trip = self.create_trip(
+            loading_shift=night, status=TripStatus.UNCONTROLLED, loaded_at=_at(27, 2, 5),
+            load_time_source='excavator_device',
+        )
+        operator_role = Role.objects.create(code='excavator_operator', name='Машинист')
+        operator_access = EmployeeAccess.objects.create(employee=self.operator, role=operator_role)
+        OfflineFieldEvent.objects.create(
+            event_id='clock-adjusted-trip', event_type='excavator.trip.loaded', actor=self.operator,
+            access=operator_access, role_code=operator_role.code, device_id='test-device', sequence=1,
+            occurred_at=_at(27, 10), received_at=trip.loaded_at, trip=trip, shift=night,
+            status=OfflineFieldEventStatus.ACCEPTED, result_payload={'time_source': 'server_receipt'},
+        )
+        response = self.get_history(self.excavator)
+        self.assertContains(response, 'Время не записано')
+        self.assertNotContains(response, '02:05')
+        self.assertEqual(response.context['sent_count'], 1)
+
+    def test_registered_downtime_only_counts_intersection_once(self):
+        self.login(self.manager_access)
+        for started, ended in [(_at(26, 18, 40), _at(26, 19, 20)), (_at(26, 19, 10), _at(26, 19, 35))]:
+            DowntimeEvent.objects.create(equipment=self.excavator, reason=self.reason, started_at=started, ended_at=ended)
+        response = self.get_history(self.excavator)
+        self.assertEqual(response.context['downtime_total'], '35 мин')
+        self.assertEqual(response.context['downtime_count'], 2)
+        self.assertContains(response, '26.11 18:40:00')
+        self.assertContains(response, '40 мин')
+
+    def test_role_and_method_barriers_on_direct_link(self):
+        detail = reverse('management_shift_history_detail', args=[self.excavator.pk])
+        self.assertRedirects(self.client.get(detail), reverse('login'), fetch_redirect_response=False)
+        admin = self._access(Role.objects.create(code='admin', name='Администратор'), 'Администратор участка')
+        for access in (self.dispatcher_access, admin):
+            self.login(access)
+            self.assertEqual(self.get_history().status_code, 403)
+            self.assertEqual(self.client.get(detail).status_code, 403)
+        self.login(self.manager_access)
+        self.assertEqual(self.client.post(detail).status_code, 405)
+        self.assertEqual(self.get_history(self.truck).status_code, 404)
+        EmployeeAccess.objects.filter(pk=self.manager_access.pk).update(status=EmployeeAccess.Status.BLOCKED)
+        self.assertEqual(self.client.get(detail).status_code, 403)
+
+    @override_settings(PORTAL_EMPLOYEE_SCOPE_PROVIDER='reports.test_management_shift_history._site_scope')
+    def test_configured_site_scope_protects_view_and_equipment(self):
+        night = EmployeeShift.objects.create(
+            employee=self.outside_access.employee, equipment=self.excavator,
+            shift_type=ShiftType.NIGHT, opened_at=_at(26, 19), closed_at=_at(27, 7),
+        )
+        self.create_trip(loading_shift=night, assigned_dump_point=self.assigned)
+        self.login(self.outside_access)
+        self.assertEqual(self.get_history(self.excavator).status_code, 403)
+        self.login(self.manager_access)
+        self.assertNotContains(self.get_history(), 'Экскаватор №105')
+        self.assertEqual(self.get_history(self.excavator).status_code, 404)

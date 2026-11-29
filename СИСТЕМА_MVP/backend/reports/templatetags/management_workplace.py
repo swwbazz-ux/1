@@ -40,6 +40,7 @@ def management_workplace_header(context, active, export_url=''):
 
     links = [item('summary', 'Сводка', summary_route, {'date': date_value})]
     if access.role.code == 'manager' and not getattr(request, 'observer_mode', False):
+        links.append(item('shift_history', 'История смен', 'management_shift_history', {}))
         links.append(item('dispatcher_duty', 'Смены диспетчеров', 'management_dispatcher_duty', {}))
     if can_review_watch_extensions(request, access):
         queue_route = 'rotation_site_manager_queue' if site_manager else 'management_extensions'
