@@ -16,7 +16,9 @@
         <div id="history-selection">{% if equipment %}
             {% include "reports/includes/management_shift_history_card.html" %}
         {% endif %}</div>
-        <form class="dispatcher-report-filters shift-history-filters" method="get" action="{% url 'management_shift_history' %}">
+        <form class="dispatcher-report-filters shift-history-filters" method="get"
+            data-list-url="{% url 'management_shift_history' %}"
+            action="{% if equipment %}{% url 'management_shift_history_detail' equipment.pk %}#history-card{% else %}{% url 'management_shift_history' %}{% endif %}">
             <label>
                 <span>Дата смены</span>
                 <input type="date" name="date" value="{{ date_value }}" required>
@@ -38,5 +40,5 @@
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-card1" defer></script>
+<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-card2" defer></script>
 {% endblock %}

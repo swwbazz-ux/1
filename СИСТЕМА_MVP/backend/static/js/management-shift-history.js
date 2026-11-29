@@ -5,7 +5,9 @@ if (selection) enableMachineSelection(selection);
 
 function enableMachineSelection(slot) {
     const machines = [...document.querySelectorAll("a.shift-history-machine")];
-    const listPath = new URL(document.querySelector(".shift-history-filters").action).pathname;
+    const filters = document.querySelector(".shift-history-filters");
+    const listUrl = new URL(filters.dataset.listUrl, location.origin);
+    const listPath = listUrl.pathname;
     let current = machines.find(link => link.hasAttribute("aria-current"));
     let controller;
     let disconnect;
@@ -54,6 +56,7 @@ function enableMachineSelection(slot) {
         current = null;
         if (!link) {
             slot.replaceChildren();
+            filters.action = listUrl.href;
             selectUrl(url, push);
             document.title = "История смен";
             previous?.focus();
@@ -116,6 +119,9 @@ function enableMachineSelection(slot) {
         }
         slot.replaceChildren(card);
         current = link;
+        const filterUrl = new URL(link.href);
+        filterUrl.search = "";
+        filters.action = filterUrl.href;
         link.setAttribute("aria-current", "true");
         selectUrl(url, push);
         document.title = heading.textContent + " · История смен";
