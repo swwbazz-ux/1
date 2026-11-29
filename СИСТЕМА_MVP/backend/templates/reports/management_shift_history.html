@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-selection1">
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-selection2">
 {% endblock %}
 
 {% block body %}
@@ -57,7 +57,7 @@
                             <td colspan="{{ hours|length }}"><div class="history-intervals"></div></td>
                         </tr></tfoot>
                     </table>
-                    <p class="history-unknown-note" data-unknown-note hidden>В итог за смену входят и рейсы без времени. «?» — число за час неизвестно, «≥» — известный минимум, «—» — час впереди.</p>
+                    <p class="history-unknown-note" data-unknown-note hidden>По часам показаны только рейсы с известным временем действия.</p>
                     <div class="history-other-times">
                         <button type="button" data-unknown-events data-period="Без времени за смену" aria-controls="history-journal" aria-pressed="false" hidden></button>
                     </div>
@@ -134,5 +134,5 @@
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-selection1" defer></script>
+<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-selection2" defer></script>
 {% endblock %}

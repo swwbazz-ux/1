@@ -216,7 +216,14 @@
 .history-unknown-note {
     margin: 8px 0 4px; color: var(--phase-ink); font-size: 13px; line-height: 1.45;
 }
-.history-matrix .history-count-unknown { color: var(--phase-ink); font-size: 14px; }
+.history-matrix td.history-untimed-cell { grid-column: 1 / -1; padding: 7px 0; text-align: left; }
+.history-matrix .history-trip-total .history-untimed {
+    display: inline-block; width: auto; max-width: 100%; height: auto; min-height: 36px;
+    margin-block: 3px; padding: 5px 10px; border: 1px solid var(--pick-border);
+    color: var(--accent); font-size: 13px; font-weight: 600; line-height: 1.35; text-align: left;
+}
+.history-untimed[aria-pressed="true"] { background: var(--pick); }
+.history-trip-total td .history-untimed::after { content: none; }
 .history-other-times [data-unknown-events] {
     padding: 4px 10px; min-height: 40px; border: 1px solid var(--pick-border);
     color: var(--accent); text-decoration: none; font-weight: 600;
