@@ -139,7 +139,7 @@ class ManagementShiftHistoryTests(TestCase):
         with patch('reports.views.timezone.now', return_value=_at(27, 8)):
             self.assertContains(self.get_history(self.excavator), 'Не закрыта')
 
-    def test_receipt_clock_substitution_is_honored_even_with_device_source_on_trip(self):
+    def test_report_uses_original_device_time_when_the_accounting_time_was_substituted(self):
         self.login(self.manager_access)
         night = EmployeeShift.objects.create(
             employee=self.operator, equipment=self.excavator, shift_type=ShiftType.NIGHT,
@@ -160,9 +160,9 @@ class ManagementShiftHistoryTests(TestCase):
         response = self.get_history(self.excavator)
         self.assertContains(response, 'Получено сервером')
         received = int(trip.loaded_at.timestamp())
-        self.assertContains(response, f'data-received-at="{received}"')
+        self.assertContains(response, '27.11 02:05:00')
         self.assertNotContains(response, f'data-start="{received}"')
-        self.assertNotContains(response, f'data-start="{int(_at(27, 10).timestamp())}"')
+        self.assertContains(response, f'data-start="{int(_at(27, 10).timestamp())}"')
         self.assertEqual(response.context['sent_count'], 1)
 
     def test_fleet_links_use_numeric_then_natural_series_order_for_both_types(self):

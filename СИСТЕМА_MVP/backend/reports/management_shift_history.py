@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from django.db.models import Exists, F, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from core.models import OfflineFieldEvent, OfflineFieldEventStatus
@@ -19,6 +20,7 @@ from .dispatcher_shift_forms import natural_key
 
 DEVICE_LOAD_SOURCES = ('excavator_device', 'driver_device')
 LOAD_EVENT_TYPES = ('excavator.trip.loaded', 'excavator.free_bucket.loaded', 'driver.trip.loaded')
+DEVICE_CLOCK_SUBSTITUTED = 'По часам устройства. В учёте применено время сервера'
 
 
 @dataclass
@@ -60,21 +62,36 @@ def _duration(delta):
     return f'{seconds} с' if seconds else '0 мин'
 
 
-def _substituted_time(timestamp_field, event_types, **link):
-    return Exists(OfflineFieldEvent.objects.filter(
-        **link,
-        event_type__in=event_types,
-        received_at=OuterRef(timestamp_field),
-        status=OfflineFieldEventStatus.ACCEPTED,
+def _substituted_receipts(event_types, **link):
+    return OfflineFieldEvent.objects.filter(
+        **link, event_type__in=event_types, status=OfflineFieldEventStatus.ACCEPTED,
         result_payload__time_source='server_receipt',
-    ))
+    )
+
+
+def _substituted_time(timestamp_field, event_types, **link):
+    return Exists(_substituted_receipts(event_types, **link).filter(received_at=OuterRef(timestamp_field)))
+
+
+def _trip_receipts(event_types, time_field, received_field):
+    return _substituted_receipts(event_types, trip_id=OuterRef('pk')).filter(
+        Q(received_at=OuterRef(time_field)) | Q(received_at=OuterRef(received_field)),
+    ).order_by('received_at', 'pk')
+
+
+def _with_load_clock(trips):
+    receipts = _trip_receipts(LOAD_EVENT_TYPES, 'loaded_at', 'load_received_at')
+    return trips.annotate(
+        load_device_action_at=Subquery(receipts.values('occurred_at')[:1]),
+        load_action_received_at=Subquery(receipts.values('received_at')[:1]),
+    )
 
 
 def _shift_trips(equipment_ids, shifts, start, end, employee_scope):
     # A linked loading shift owns the trip. Legacy rows use the same fallback
     # as shift analytics, unless a dispatch time from the device is available.
     device_time = Q(
-        load_time_source__in=DEVICE_LOAD_SOURCES, loaded_at__isnull=False, dispatch_from_receipt=False,
+        load_time_source__in=DEVICE_LOAD_SOURCES, loaded_at__isnull=False, load_device_action_at__isnull=True,
     )
     legacy = ~device_time & (
         Q(status=TripStatus.COMPLETED, completed_at__gte=start, completed_at__lt=end)
@@ -87,10 +104,7 @@ def _shift_trips(equipment_ids, shifts, start, end, employee_scope):
     if employee_scope is not None:
         unlinked &= Q(excavator_operator_id__in=employee_scope)
     return (
-        Trip.objects.filter(excavator_id__in=equipment_ids)
-        .annotate(dispatch_from_receipt=_substituted_time(
-            'loaded_at', LOAD_EVENT_TYPES, trip_id=OuterRef('pk'),
-        ))
+        _with_load_clock(Trip.objects.filter(excavator_id__in=equipment_ids))
         .filter(
             Q(status__in=(TripStatus.LOADED_WAITING_UNLOAD, TripStatus.COMPLETED, TripStatus.UNCONTROLLED))
             | (Q(status=TripStatus.CANCELLED) & device_time)
@@ -100,10 +114,12 @@ def _shift_trips(equipment_ids, shifts, start, end, employee_scope):
 
 
 def _load_times(trip):
-    if trip.dispatch_from_receipt or trip.load_time_source == 'server_receipt':
+    if trip.load_device_action_at or trip.load_time_source == 'server_receipt':
         # A corrected field clock can leave the device source on the Trip.
         # The matching accepted receipt then identifies the stored server instant.
-        registered = trip.loaded_at if trip.dispatch_from_receipt else trip.load_received_at or trip.loaded_at
+        registered = trip.load_received_at or trip.loaded_at
+        if trip.load_device_action_at:
+            return trip.load_device_action_at, DEVICE_CLOCK_SUBSTITUTED, trip.load_action_received_at, 'Получено сервером'
         if registered:
             return None, 'Время получения сервером', registered, 'Получено сервером'
     sent_at = trip.loaded_at if trip.load_time_source in DEVICE_LOAD_SOURCES else None
@@ -126,6 +142,7 @@ def _trip_event(trip):
         destination=destination,
         details=[
             ('Время отправки', _time(sent_at)),
+            (label, _time(registered_at)),
             ('Источник времени', source),
             ('Назначена разгрузка', destination or 'Нет данных'),
             ('Статус рейса', trip.get_status_display()),
@@ -135,10 +152,8 @@ def _trip_event(trip):
 
 def _truck_trip_queries(trucks, driver_shifts, loading_shifts, start, end, employee_scope):
     base = Trip.objects.filter(truck_id__in=trucks.order_by().values('pk'))
-    dispatches = base.annotate(dispatch_from_receipt=_substituted_time(
-        'loaded_at', LOAD_EVENT_TYPES, trip_id=OuterRef('pk'),
-    ))
-    device_load = Q(load_time_source__in=DEVICE_LOAD_SOURCES, loaded_at__isnull=False, dispatch_from_receipt=False)
+    dispatches = _with_load_clock(base)
+    device_load = Q(load_time_source__in=DEVICE_LOAD_SOURCES, loaded_at__isnull=False, load_device_action_at__isnull=True)
     legacy_period = (
         Q(completed_at__gte=start, completed_at__lt=end)
         | Q(completed_at__isnull=True, created_at__gte=start, created_at__lt=end)
@@ -168,20 +183,22 @@ def _truck_trip_queries(trucks, driver_shifts, loading_shifts, start, end, emplo
     # In a manual cycle the next load can also complete the previous trip. Its
     # receipt links to the new trip, while the action links the same event ID
     # to the completed trip. Reuse that ID to detect substituted clock times.
+    cycle_receipt = _substituted_receipts(('driver.trip.loaded',)).filter(
+        event_id=OuterRef('client_action_id'), received_at=OuterRef(OuterRef('completed_at')),
+    ).order_by().values('occurred_at')[:1]
     adjusted_cycle = TripClientAction.objects.filter(
         trip_id=OuterRef('pk'), action_type='driver_manual_cycle_advanced',
-        client_action_id__in=OfflineFieldEvent.objects.filter(
-            event_type='driver.trip.loaded', status=OfflineFieldEventStatus.ACCEPTED,
-            result_payload__time_source='server_receipt', received_at=OuterRef(OuterRef('completed_at')),
-        ).order_by().values('event_id'),
-    )
+    ).annotate(device_at=Subquery(cycle_receipt)).filter(device_at__isnull=False)
     unloads = base.filter(status=TripStatus.COMPLETED).filter(
         Q(unloading_shift__in=driver_shifts, unloading_shift__equipment_id=F('truck_id'))
         | (Q(unloading_shift__isnull=True) & fallback_unload)
     ).annotate(
-        unload_from_receipt=_substituted_time(
-            'completed_at', ('driver.trip.unloaded', 'driver.trip.manual_completed'), trip_id=OuterRef('pk'),
-        ) | Exists(adjusted_cycle),
+        unload_device_action_at=Coalesce(
+            Subquery(_trip_receipts(
+                ('driver.trip.unloaded', 'driver.trip.manual_completed'), 'completed_at', 'unload_received_at',
+            ).values('occurred_at')[:1]),
+            Subquery(adjusted_cycle.order_by('pk').values('device_at')[:1]),
+        ),
         manual_entry=Exists(DispatcherActionLog.objects.filter(
             trip_id=OuterRef('pk'), action_type=DispatcherActionType.MANUAL_TRIP,
         )),
@@ -198,15 +215,15 @@ def _truck_event(trip, kind):
         time_label = 'Время отправки'
         title = 'Отправка самосвала'
     else:
-        device = trip.unload_time_source == 'driver_device' and not trip.unload_from_receipt
-        at = trip.completed_at if device else None
+        device = trip.unload_time_source == 'driver_device' and not trip.unload_device_action_at
+        at = trip.unload_device_action_at or (trip.completed_at if device else None)
         time_label = 'Время разгрузки'
-        source = 'Время получения сервером' if trip.unload_from_receipt else trip.get_unload_time_source_display()
+        source = DEVICE_CLOCK_SUBSTITUTED if trip.unload_device_action_at else trip.get_unload_time_source_display()
         registered_at = trip.unload_received_at
-        if trip.unload_from_receipt or (not registered_at and trip.unload_time_source == 'server_receipt'):
+        if not registered_at and (trip.unload_device_action_at or trip.unload_time_source == 'server_receipt'):
             registered_at = trip.completed_at or registered_at
         label = 'Получено сервером' if registered_at else ''
-        if trip.manual_entry and trip.unload_time_source == 'unknown' and not trip.unload_from_receipt:
+        if trip.manual_entry and trip.unload_time_source == 'unknown' and not trip.unload_device_action_at:
             source = note = 'Ручная запись'
             at = trip.completed_at
         title = 'Завершение рейса'
@@ -218,6 +235,8 @@ def _truck_event(trip, kind):
         (time_label, _time(at)), ('Источник времени', source),
         ('Загрузка', f'Экскаватор №{excavator}'), ('Назначена разгрузка', assigned or 'Нет данных'),
     ]
+    if label and registered_at:
+        details.insert(2, (label, _time(registered_at)))
     if kind == 'unload':
         details.append(('Точка по записи о разгрузке', actual or 'Нет данных'))
     details.append(('Статус рейса', trip.get_status_display()))

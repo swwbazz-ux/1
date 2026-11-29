@@ -111,7 +111,7 @@ class ManagementTruckShiftHistoryTests(TestCase):
         unload, = (event for event in day_report['events'] if event.kind != 'shift')
         self.assertEqual((unload.kind, unload.at, unload.destination), ('unload', _at(27, 7, 12), ''))
 
-    def test_receipt_and_substituted_device_time_do_not_create_time_markers(self):
+    def test_unload_uses_original_device_time_and_receipt_only_load_stays_unplaced(self):
         self.login(self.manager)
         night = self.shift(self.truck, self.driver, _at(26, 19), _at(27, 7))
         trip = self.trip(
@@ -127,12 +127,14 @@ class ManagementTruckShiftHistoryTests(TestCase):
         )
         response = self.detail(self.truck)
         phases = [event for event in response.context['events'] if event.kind in ('trip', 'unload')]
-        self.assertCountEqual([(event.kind, event.at) for event in phases], [('trip', None), ('unload', None)])
+        self.assertCountEqual([(event.kind, event.at) for event in phases], [
+            ('trip', None), ('unload', _at(26, 9)),
+        ])
+        self.assertContains(response, f'data-received-at="{int(trip.loaded_at.timestamp())}"')
         for received_at in (trip.loaded_at, trip.completed_at):
-            stamp = int(received_at.timestamp())
-            self.assertContains(response, f'data-received-at="{stamp}"')
-            self.assertNotContains(response, f'data-start="{stamp}"')
-        self.assertNotContains(response, '09:00')
+            self.assertNotContains(response, f'data-start="{int(received_at.timestamp())}"')
+        self.assertContains(response, '27.11 02:45:00')
+        self.assertContains(response, '26.11 09:00:00')
 
     def test_only_registered_downtime_on_selected_truck_counts(self):
         self.login(self.manager)
