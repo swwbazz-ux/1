@@ -1,1 +1,1 @@
-СИСТЕМА_MVP/backend/core/offline_sync.py
+СИСТЕМА_MVP/backend/shifts/services.py

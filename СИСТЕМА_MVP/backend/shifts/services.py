@@ -19,7 +19,6 @@ from core.production_time import (
 )
 from trips.models import Trip, TripStatus
 
-from .equipment_plan_groups import equipment_garage_number_int
 from .models import (
     DriverShiftReadingConfirmation,
     EmployeeShift,
@@ -1772,27 +1771,17 @@ def parse_required_shift_integer(value, label, field_name):
         )
 
 
-def excavator_fuel_limit(equipment):
+def excavator_fuel_capacity_l(equipment, *, required=False):
     model = getattr(equipment, 'model', None)
-    limit = getattr(model, 'fuel_capacity_limit_l', None)
-    if limit is None:
+    capacity = getattr(model, 'fuel_capacity_limit_l', None)
+    if capacity is None and required:
         raise ExcavatorShiftError(
             'Для модели этого экскаватора не настроен допустимый объем топлива. Обратитесь к администратору.',
             field_errors={'fuel': 'Лимит топлива для модели не настроен.'},
             status=409,
             code='fuel_limit_not_configured',
         )
-    return Decimal(limit)
-
-
-def excavator_fuel_capacity_l(equipment):
-    garage_number = equipment_garage_number_int(equipment)
-    if garage_number in {1, 8}:
-        return Decimal('7450')
-    if garage_number in {2, 3, 4, 5, 6, 7}:
-        return Decimal('5700')
-    configured_limit = getattr(getattr(equipment, 'model', None), 'fuel_capacity_limit_l', None)
-    return Decimal(configured_limit) if configured_limit is not None else Decimal('0')
+    return Decimal(capacity or 0)
 
 
 def excavator_fuel_liters_from_percent(equipment, percent_value, *, allow_above_100=False):
@@ -1829,7 +1818,10 @@ def validate_excavator_shift_readings(
 ):
     fuel = parse_required_shift_integer(fuel_value, 'Топливо', 'fuel')
     engine_hours = parse_required_shift_integer(engine_hours_value, 'Моточасы', 'engine_hours')
-    fuel_limit = Decimal(fuel_limit_override) if fuel_limit_override is not None else excavator_fuel_limit(equipment)
+    fuel_limit = (
+        Decimal(fuel_limit_override) if fuel_limit_override is not None
+        else excavator_fuel_capacity_l(equipment, required=True)
+    )
     if fuel > fuel_limit:
         raise ExcavatorShiftError(
             f'Топливо не может превышать {int(fuel_limit)} л для модели этого экскаватора.',
@@ -1866,7 +1858,10 @@ def validate_excavator_close_readings(
     """Validate input shape only; plausible business anomalies require confirmation."""
     fuel = parse_required_shift_integer(fuel_value, 'Топливо', 'fuel')
     engine_hours = parse_required_shift_integer(engine_hours_value, 'Моточасы', 'engine_hours')
-    fuel_limit = Decimal(fuel_limit_override) if fuel_limit_override is not None else excavator_fuel_limit(equipment)
+    fuel_limit = (
+        Decimal(fuel_limit_override) if fuel_limit_override is not None
+        else excavator_fuel_capacity_l(equipment, required=True)
+    )
     if fuel_limit <= 0:
         raise ExcavatorShiftError(
             'Для этого экскаватора не настроена вместимость топливного бака. Обратитесь к администратору.',

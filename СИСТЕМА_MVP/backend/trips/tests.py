@@ -3540,6 +3540,61 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(shift.end_engine_hours, Decimal('1212'))
         self.assertFalse(ExcavatorShiftReadingConfirmation.objects.exists())
 
+    def test_excavator_uses_reference_tank_capacity_for_garage_number_five(self):
+        self.excavator.garage_number = '5'
+        self.excavator.save(update_fields=['garage_number'])
+        self.excavator_model.fuel_capacity_limit_l = 5300
+        self.excavator_model.save(update_fields=['fuel_capacity_limit_l'])
+        EmployeeShift.objects.filter(
+            employee=self.operator,
+            closed_at__isnull=True,
+        ).update(closed_at=timezone.now())
+
+        screen = self.client.get(reverse('excavator_work'))
+        self.assertEqual(screen.status_code, 200)
+        self.assertEqual(screen.context['shift_fuel_limit'], Decimal('5300'))
+        self.assertContains(screen, 'Бак 5300 л')
+        self.assertContains(screen, 'data-eo-fuel-capacity="5300"')
+
+        opened = self.client.post(
+            reverse('excavator_shift_action'),
+            data=json.dumps({
+                'action': 'open',
+                'client_action_id': 'reference-tank-open',
+                'fuel_percent': '50',
+                'engine_hours': '1200',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(opened.status_code, 200)
+        shift = EmployeeShift.objects.get(pk=opened.json()['shift_id'])
+        self.assertEqual(shift.start_fuel, Decimal('2650'))
+
+        closed = self.client.post(
+            reverse('offline_events_sync'),
+            data=json.dumps({
+                'format_version': 1,
+                'role_code': 'excavator_operator',
+                'device_id': 'reference-tank-device',
+                'events': [{
+                    'event_id': 'reference-tank-close',
+                    'event_type': 'excavator.shift.closed',
+                    'format_version': 1,
+                    'sequence': 1,
+                    'occurred_at': timezone.now().isoformat(),
+                    'shift_id': shift.pk,
+                    'equipment_id': self.excavator.pk,
+                    'payload': {'fuel_percent': '40', 'fuel': '2120', 'engine_hours': '1208'},
+                }],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(closed.status_code, 200)
+        result = closed.json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        shift.refresh_from_db()
+        self.assertEqual(shift.end_fuel, Decimal('2120'))
+
     def test_excavator_open_still_rejects_fuel_above_100_percent(self):
         EmployeeShift.objects.filter(
             employee=self.operator,
