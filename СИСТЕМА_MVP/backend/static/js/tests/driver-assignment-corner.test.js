@@ -168,6 +168,29 @@ test("after a restart the queued tap keeps the phone on the new excavator", () =
     assert.equal(r.win.driverAssignmentContextOverride(BASE).excavator_id, 57);
 });
 
+test("an older queued acceptance cannot hide a second pending transfer or its countdown", async () => {
+    const first = runtime();
+    await first.win.driverAcceptAssignmentLocally(first.form);
+
+    const driver = runtime({ dialEmpty: false, queued: [first.enqueued[0]] });
+    driver.form.dataset.driverAssignmentId = "6";
+    driver.form.dataset.driverAssignmentTarget = "ЭКС-7";
+    driver.form.dataset.driverAssignmentExcavatorId = "59";
+    driver.win.syncDriverAssignmentCorner(driver.win.driverOfflineEvents);
+    driver.listeners["operational-state-refresh-applied"]();
+
+    assert.equal(driver.corner.classList.contains("is-assignment"), true);
+    assert.equal(driver.corner.disabled, false);
+    assert.equal(driver.note.hidden, false);
+    assert.equal(driver.label.textContent, "ЭКС-1", "the loaded trip retains its dial label");
+
+    assert.equal(await driver.win.driverAcceptAssignmentLocally(driver.form), true);
+    assert.equal(driver.enqueued[0].payload.assignment_id, 6);
+    assert.equal(driver.corner.disabled, true);
+    assert.equal(driver.note.hidden, true);
+    assert.equal(driver.label.textContent, "ЭКС-1", "accepting the next transfer does not redraw the loaded trip");
+});
+
 test("a fresh server screen after the answer drops the phone override; a queued tap keeps it", async () => {
     const r = runtime();
     await r.win.driverAcceptAssignmentLocally(r.form);

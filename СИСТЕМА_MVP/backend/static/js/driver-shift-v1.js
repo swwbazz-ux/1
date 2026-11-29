@@ -550,9 +550,11 @@ window.bindDriverMobileShell = function () {
     window.applyDriverAssignmentOverride = function () {
         var override = window.__driverAssignmentOverride;
         if (!override) return;
-        hideDriverAssignmentCorner();
-        var note = document.querySelector("[data-driver-assignment-note]");
-        if (note) note.hidden = true;
+        var form = document.querySelector("#driver-assignment-action");
+        // The previous confirmation can still be queued when the master makes a new transfer.
+        if (!form || Number(form.dataset.driverAssignmentId) === override.assignment_id) {
+            hideDriverAssignmentNotice();
+        }
         var workspace = document.querySelector("[data-driver-manual-workspace]");
         if (workspace) {
             if (workspace.dataset.driverManualPrimaryExcavatorLabel !== override.excavator_label) {
