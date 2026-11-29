@@ -14,12 +14,14 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 from urllib.parse import urlparse
 
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.conf import settings
+from django.db import connections
 from django.utils import timezone
 
 
@@ -35,6 +37,11 @@ PUSH_REQUEST_TIMEOUT_SECONDS = 10
 ROLE_PUSH_REQUEST_TIMEOUT_SECONDS = 3
 # Столько неудач подряд — и подписка считается мёртвой.
 MAX_SUBSCRIPTION_FAILURES = 5
+
+# A wake prompts the dispatcher to fetch its pending notifications. Keep at
+# most one running batch and one waiting batch per process for shift openings.
+_role_wake_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='role-push')
+_role_wake_slots = BoundedSemaphore(2)
 
 
 def _b64(raw: bytes) -> str:
@@ -212,12 +219,14 @@ def notify_role_web_subscribers(
     url: str = '',
     tag: str = '',
     kind: str = '',
+    background_wake: bool = False,
 ) -> int:
     """Будит только Web Push-подписки указанной роли.
 
     Этот путь намеренно не трогает native-устройства полевых ролей.
     Текст кладётся в защищённую очередь каждого подписанного сотрудника,
     а внешний push-сервис получает только пустой wake-up.
+    При background_wake результат не ждёт доставки и возвращает 0.
     """
     from .models import PushNotification, WebPushSubscription
 
@@ -247,6 +256,43 @@ def notify_role_web_subscribers(
         for employee_id in employee_ids
     ])
     if not push_is_configured():
+        return 0
+    if background_wake:
+        _schedule_role_wake(role_code, kind)
+        return 0
+    return _deliver_role_wake(subscriptions, role_code=role_code, kind=kind)
+
+
+def _schedule_role_wake(role_code, kind):
+    if not _role_wake_slots.acquire(blocking=False):
+        # The waiting batch will wake the dispatcher for its pending notifications.
+        return
+    try:
+        _role_wake_executor.submit(_run_role_wake, role_code, kind)
+    except RuntimeError:
+        _role_wake_slots.release()
+        logger.warning('Web Push для роли %s не запущен при остановке процесса.', role_code)
+
+
+def _run_role_wake(role_code, kind):
+    from .models import WebPushSubscription
+
+    try:
+        subscriptions = list(
+            WebPushSubscription.objects.filter(role_code=role_code, is_active=True).order_by('id')
+        )
+        _deliver_role_wake(subscriptions, role_code=role_code, kind=kind)
+    except Exception:
+        logger.exception('Не удалось отправить фоновый Web Push для роли %s.', role_code)
+    finally:
+        try:
+            connections.close_all()
+        finally:
+            _role_wake_slots.release()
+
+
+def _deliver_role_wake(subscriptions, *, role_code, kind):
+    if not subscriptions:
         return 0
 
     def deliver(subscription):

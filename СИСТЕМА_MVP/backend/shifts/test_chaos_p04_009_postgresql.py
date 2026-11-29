@@ -1,7 +1,9 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event
+from time import monotonic, sleep
 from unittest import skipUnless
+from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.sessions.backends.db import SessionStore
@@ -13,7 +15,7 @@ from django.utils import timezone
 from assignments.models import AssignmentStatus, EquipmentAssignment, WorkShiftType
 from core.models import OperationalStateEvent
 from references.models import Equipment, EquipmentModel, EquipmentType
-from users.models import Employee, EmployeeAccess, Role
+from users.models import Employee, EmployeeAccess, PushNotification, Role, WebPushSubscription
 
 from .models import EmployeeShift, ShiftClientAction
 
@@ -166,3 +168,45 @@ class ExcavatorConcurrentShiftStartPostgreSQLTests(TransactionTestCase):
             ).count(),
             1,
         )
+
+    def test_open_shift_answers_while_dispatcher_push_is_waiting(self):
+        dispatcher = Employee.objects.create(full_name='Тестовый диспетчер')
+        subscription = WebPushSubscription.objects.create(
+            employee=dispatcher,
+            endpoint='https://push.example.test/dispatcher',
+            role_code='dispatcher',
+        )
+        sending = Event()
+        release = Event()
+
+        def slow_delivery(*args, **kwargs):
+            sending.set()
+            if not release.wait(timeout=10):
+                raise TimeoutError('Test did not unblock Web Push')
+            return True, 201
+
+        with patch('users.webpush.push_is_configured', return_value=True), patch(
+            'users.webpush._deliver', side_effect=slow_delivery,
+        ) as deliver, ThreadPoolExecutor(max_workers=1) as executor:
+            action_id = 'p04-009-waiting-dispatcher-push'
+            response = executor.submit(self.post_start, self.session_keys[0], action_id, Barrier(1))
+            try:
+                self.assertTrue(sending.wait(timeout=5))
+                result = response.result(timeout=2)
+                self.assertEqual(result['status'], 200, result)
+                self.assertTrue(result['payload']['shift_open'])
+                self.assertTrue(EmployeeShift.objects.filter(pk=result['payload']['shift_id']).exists())
+                self.assertEqual(PushNotification.objects.filter(employee=dispatcher, kind='dispatcher_shift').count(), 1)
+
+                retry = self.post_start(self.session_keys[0], action_id, Barrier(1))
+                self.assertTrue(retry['payload']['deduplicated'], retry)
+                self.assertEqual(retry['payload']['shift_id'], result['payload']['shift_id'])
+            finally:
+                release.set()
+            deadline = monotonic() + 5
+            while subscription.last_success_at is None and monotonic() < deadline:
+                subscription.refresh_from_db(fields=['last_success_at'])
+                if subscription.last_success_at is None:
+                    sleep(.05)
+            self.assertIsNotNone(subscription.last_success_at)
+            deliver.assert_called_once_with(subscription.endpoint, timeout_seconds=3)

@@ -97,7 +97,11 @@ def send_dispatcher_push_for_event(event_id: int) -> int:
         notification = notification_for_event(event)
         if not notification:
             return 0
-        return notify_role_web_subscribers(DISPATCHER_ROLE_CODE, **notification)
+        return notify_role_web_subscribers(
+            DISPATCHER_ROLE_CODE,
+            background_wake=event.event_type == 'excavator_shift_opened',
+            **notification,
+        )
     except Exception:
         logger.exception('Не удалось отправить системное уведомление Диспетчера для event=%s.', event_id)
         return 0
