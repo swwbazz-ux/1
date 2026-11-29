@@ -114,7 +114,6 @@ class ManagementShiftHistoryTests(TestCase):
         )
         Trip.objects.filter(pk=trip.pk).update(created_at=_at(27, 1, 27))
         response = self.get_history(self.excavator)
-        self.assertContains(response, 'Время действия неизвестно')
         self.assertContains(response, 'Получено сервером')
         received = int(trip.load_received_at.timestamp())
         self.assertContains(response, f'data-received-at="{received}"')
@@ -159,7 +158,7 @@ class ManagementShiftHistoryTests(TestCase):
             status=OfflineFieldEventStatus.ACCEPTED, result_payload={'time_source': 'server_receipt'},
         )
         response = self.get_history(self.excavator)
-        self.assertContains(response, 'Время действия неизвестно')
+        self.assertContains(response, 'Получено сервером')
         received = int(trip.loaded_at.timestamp())
         self.assertContains(response, f'data-received-at="{received}"')
         self.assertNotContains(response, f'data-start="{received}"')

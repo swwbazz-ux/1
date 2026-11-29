@@ -24,6 +24,8 @@
                 <h3 id="overview-title">Ход смены</h3>
                 <span>{{ start|date:"d.m H:i" }} — {{ end|date:"d.m H:i" }}</span>
             </div>
+            <p class="history-unknown-note" data-unknown-note hidden>Записи без подтверждённого времени входят в итоги смены. Время получения сервером показано отдельно, где оно записано.</p>
+            <div class="history-route-summary" data-route-summary hidden></div>
             <table class="history-matrix" style="--hours: {{ hours|length }}" aria-label="{% if equipment_kind == 'truck' %}Погрузки, разгрузки и простои самосвала по часам{% else %}Отправки по часам и назначенным точкам разгрузки, зарегистрированные простои{% endif %}">
                 <colgroup><col class="history-label-column"><col span="{{ hours|length }}"></colgroup>
                 <thead><tr>
@@ -42,9 +44,8 @@
                     <td colspan="{{ hours|length }}"><div class="history-intervals"></div></td>
                 </tr></tfoot>
             </table>
-            <p class="history-unknown-note" data-unknown-note hidden>В итог за смену входят и рейсы без времени. «?» — число за час неизвестно, «≥» — известный минимум, «—» — час впереди.</p>
             <div class="history-other-times">
-                <button type="button" data-unknown-events data-period="Без времени за смену" aria-controls="history-journal" aria-pressed="false" hidden></button>
+                <button type="button" data-unknown-events data-period="Без подтверждённого времени за смену" aria-controls="history-journal" aria-pressed="false" hidden></button>
             </div>
         </section>
         <div class="history-journal-head">
@@ -76,7 +77,7 @@
                             <time datetime="{{ event.at|date:'c' }}">{{ event.at|date:"d.m H:i:s" }}</time>
                             {% if event.ongoing %}— не закрыт
                             {% elif event.end %}— <time datetime="{{ event.end|date:'c' }}">{{ event.end|date:"d.m H:i:s" }}</time>{% endif %}
-                        {% else %}Время действия неизвестно{% if event.registered_at and event.registration_label %} · {{ event.registration_label }} <time datetime="{{ event.registered_at|date:'c' }}">{{ event.registered_at|date:"d.m H:i:s" }}</time>{% endif %}{% endif %}{% if event.clock_note %} · {{ event.clock_note }}{% endif %}
+                        {% elif event.registered_at and event.registration_label %}{{ event.registration_label }} <time datetime="{{ event.registered_at|date:'c' }}">{{ event.registered_at|date:"d.m H:i:s" }}</time>{% else %}Время действия не подтверждено{% endif %}{% if event.clock_note %} · {{ event.clock_note }}{% endif %}
                     </span>
                 </summary>
                 {% if event.details %}

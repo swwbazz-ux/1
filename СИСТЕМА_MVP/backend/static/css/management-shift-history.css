@@ -300,12 +300,24 @@
 .history-intervals button { position: absolute; top: 0; width: var(--length); min-width: 2px; height: 100%; color: var(--pause-ink); }
 .history-intervals button::before { content: ""; position: absolute; inset: 10px 0 auto; height: 6px; background: currentColor; border-radius: 3px; }
 .history-intervals button span { position: absolute; top: 19px; font-size: 12px; white-space: nowrap; }
+.history-route-summary { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 8px 12px; }
+.history-route-summary button {
+    width: auto;
+    min-height: 36px;
+    padding: 5px 10px;
+    border: 1px solid var(--grid-ink);
+    border-radius: 6px;
+    background: var(--plot-card);
+    color: var(--plot-text);
+    font: inherit;
+    cursor: pointer;
+}
+.history-route-summary button:focus-visible, .history-route-summary button:hover { border-color: var(--accent); }
 .history-other-times { display: flex; flex-wrap: wrap; gap: 5px; }
 .history-other-times button { width: auto; text-decoration: underline; }
 .history-unknown-note {
     margin: 8px 0 4px; color: var(--phase-ink); font-size: 13px; line-height: 1.45;
 }
-.history-matrix .history-count-unknown { color: var(--phase-ink); font-size: 14px; }
 .history-other-times [data-unknown-events] {
     padding: 4px 10px; min-height: 40px; border: 1px solid var(--pick-border);
     color: var(--accent); text-decoration: none; font-weight: 600;
