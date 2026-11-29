@@ -4,12 +4,12 @@
     {% if items %}
     <div class="shift-history-fleet">
         {% for item in items %}
-        <a class="shift-history-machine" href="{% url 'management_shift_history_detail' item.pk %}?{{ shift_query }}#history-card"
+        <a class="shift-history-machine{% if item.garage_number|length > 4 %} shift-history-machine-wide{% endif %}" href="{% url 'management_shift_history_detail' item.pk %}?{{ shift_query }}#history-card"
             aria-label="{{ label }} №{{ item.garage_number }}{% if not item.is_active %}, в архиве{% endif %}"
             {% if item.pk == equipment.pk %}aria-current="true"{% endif %}>
             <img src="{% static icon %}" width="52" height="30" alt="">
             <strong>№{{ item.garage_number }}</strong>
-            {% if not item.is_active %}<small>В архиве</small>{% endif %}
+            {% if not item.is_active %}<small class="shift-history-archive" title="В архиве" aria-hidden="true">А</small>{% endif %}
         </a>
         {% endfor %}
     </div>

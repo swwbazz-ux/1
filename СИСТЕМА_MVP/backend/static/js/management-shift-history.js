@@ -11,6 +11,43 @@ function enableMachineSelection(slot) {
     let current = machines.find(link => link.hasAttribute("aria-current"));
     let controller;
     let disconnect;
+    let opener = current;
+    const dialog = document.createElement("dialog");
+    dialog.className = "shift-history-dialog";
+    dialog.setAttribute("aria-label", "Отчёт по выбранной технике");
+    const toolbar = document.createElement("div");
+    toolbar.className = "shift-history-dialog-toolbar";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "shift-history-dialog-close";
+    close.textContent = "Закрыть отчёт";
+    const filterHome = document.createComment("Форма периода");
+    filters.before(filterHome);
+    toolbar.append(close);
+    slot.before(dialog);
+    dialog.append(toolbar, slot);
+
+    function openReport(link) {
+        opener = link || opener;
+        if (!dialog.open) {
+            toolbar.prepend(filters);
+            dialog.showModal();
+        }
+        dialog.scrollTop = 0;
+    }
+
+    function closeReport() {
+        const url = new URL(location.href);
+        url.pathname = listPath;
+        url.hash = "";
+        url.searchParams.delete("event");
+        showMachine(null, url.href, true);
+    }
+    close.addEventListener("click", closeReport);
+    dialog.addEventListener("cancel", event => {
+        event.preventDefault();
+        closeReport();
+    });
 
     function activateCard() {
         const panel = slot.querySelector(".history-overview");
@@ -42,7 +79,7 @@ function enableMachineSelection(slot) {
         status.textContent = message;
         slot.replaceChildren(status);
         status.focus({preventScroll: true});
-        status.scrollIntoView({block: "start"});
+        dialog.scrollTop = 0;
         return status;
     }
 
@@ -51,20 +88,22 @@ function enableMachineSelection(slot) {
         controller = null;
         disconnect?.();
         disconnect = null;
-        const previous = current;
-        previous?.removeAttribute("aria-current");
+        current?.removeAttribute("aria-current");
         current = null;
         if (!link) {
             slot.replaceChildren();
             filters.action = listUrl.href;
             selectUrl(url, push);
             document.title = "История смен";
-            previous?.focus();
+            if (dialog.open) dialog.close();
+            filterHome.after(filters);
+            opener?.focus({preventScroll: true});
             return;
         }
         const request = new AbortController();
         controller = request;
         const name = link.getAttribute("aria-label");
+        openReport(link);
         showStatus("Открывается карточка: " + name + "…");
         const timeout = window.setTimeout(() => request.abort(), 15000);
         let card, heading;
@@ -127,16 +166,9 @@ function enableMachineSelection(slot) {
         document.title = heading.textContent + " · История смен";
         activateCard();
         heading.focus({preventScroll: true});
-        card.scrollIntoView({block: "start"});
+        dialog.scrollTop = 0;
     }
 
-    window.addEventListener("pageshow", () => requestAnimationFrame(() => {
-        if (location.hash !== "#history-card") return;
-        const card = slot.querySelector("#history-card");
-        if (!card) return;
-        card.querySelector("#history-card-heading")?.focus({preventScroll: true});
-        card.scrollIntoView({block: "start"});
-    }));
     document.addEventListener("click", event => {
         if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         const link = event.target.closest("a.shift-history-machine, .history-machine-header a");
@@ -147,8 +179,12 @@ function enableMachineSelection(slot) {
     window.addEventListener("popstate", () => {
         const machine = machines.find(link => link.pathname === location.pathname);
         if (!machine && location.pathname !== listPath) return;
-        if (controller || machine !== current || (!machine && slot.firstElementChild)) showMachine(machine, location.href);
+        if (controller || machine !== current || (!machine && dialog.open)) showMachine(machine, location.href);
     });
+    if (slot.querySelector("#history-card")) {
+        openReport(current);
+        slot.querySelector("#history-card-heading")?.focus({preventScroll: true});
+    }
     activateCard();
 }
 
