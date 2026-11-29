@@ -6,8 +6,9 @@ from datetime import date
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
+from django.utils import timezone
 
-from settlement.models import SettlementResident
+from settlement.models import SettlementBedPreparation, SettlementResident
 from shifts.models import WatchPeriod
 from users.models import Employee, TemporaryWorkTransfer
 
@@ -464,6 +465,8 @@ def _route_confirmed_arrival_roster_once(*, version_id, actor_access_id):
     batch = _trusted_insert_batch(version=version, actor_access=actor_access)
     rows = _trusted_insert_rows(batch=batch, plans=plans)
     _trusted_insert_initial_events(rows=rows, actor_access=actor_access)
+    if version.based_on_version_id:
+        _carry_published_assignments(rows, version.based_on_version_id, transfers)
     return batch
 
 
@@ -637,7 +640,55 @@ def deputy_arrival_roster_routing_queue():
         ordered_groups.append(group)
     return {
         'groups': ordered_groups,
+        'removed': _removed_arrival_items(for_deputy=True),
     }
+
+
+def _removed_arrival_items(*, for_deputy):
+    """Report existing work affected by a confirmed revision of the roster."""
+    current = ArrivalRosterRoutingRow._base_manager.filter(
+        batch__arrival_roster_version__status=ArrivalRosterVersion.Status.CONFIRMED,
+        batch__watch_period_id=models.OuterRef('batch__watch_period_id'),
+        resident_id=models.OuterRef('resident_id'),
+        participation_snapshot__participation_status__in=(
+            ArrivalRosterRowReview.ParticipationStatus.ARRIVING,
+            ArrivalRosterRowReview.ParticipationStatus.ADDITIONAL,
+            ArrivalRosterRowReview.ParticipationStatus.EXTENDED,
+        ),
+    )
+    rows = ArrivalRosterRoutingRow._base_manager.filter(
+        batch__arrival_roster_version__status=ArrivalRosterVersion.Status.SUPERSEDED,
+    ).exclude(
+        participation_snapshot__participation_status=ArrivalRosterRowReview.ParticipationStatus.NOT_ARRIVING,
+    ).annotate(still_arriving=models.Exists(current)).filter(still_arriving=False)
+    if for_deputy:
+        from assignments.models import AssignmentStatus
+
+        rows = rows.filter(
+            events__event_type=ArrivalRosterRoutingEvent.EventType.OFFICIAL_ASSIGNMENT_PUBLISHED,
+            events__equipment_assignment__status=AssignmentStatus.ACCEPTED,
+            events__equipment_assignment__ended_at__isnull=True,
+        ).distinct()
+    else:
+        prepared = SettlementBedPreparation.objects.filter(
+            resident_id=models.OuterRef('resident_id'),
+            arrival_date__gte=models.OuterRef('batch__watch_period__starts_on'),
+            arrival_date__lte=models.OuterRef('batch__watch_period__ends_on'),
+            status=SettlementBedPreparation.Status.PREPARED, hold_until__gt=timezone.now(),
+        )
+        rows = rows.annotate(has_preparation=models.Exists(prepared)).filter(has_preparation=True)
+
+    results = {}
+    for row in rows.select_related('employee', 'resident__employee', 'batch__watch_period').order_by(
+        'batch__watch_period__starts_on', 'employee__full_name', 'resident__full_name', '-batch_id',
+    ):
+        key = (row.batch.watch_period_id, row.resident_id)
+        results.setdefault(key, {
+            'name': row.resident.display_name,
+            'personnel_number': row.resident.personnel_number,
+            'watch_period': row.batch.watch_period.name,
+        })
+    return list(results.values())
 
 
 def _clerk_role_label(role_snapshot):
@@ -658,6 +709,7 @@ def _clerk_queue_item(*, row, readiness_source, equipment=None, shift_label=None
     return {
         'name': name,
         'subject_type': 'Сотрудник' if employee is not None else 'Внешний жилец',
+        'personnel_number': employee.personnel_number if employee is not None else resident.personnel_number,
         'role': _clerk_role_label(row.role_snapshot),
         'watch_period': row.batch.arrival_roster_version.watch_period.name,
         'arrival_on': _queue_date_label((row.dates_snapshot or {}).get('arrival_on')),
@@ -751,6 +803,38 @@ def _clerk_queue_production_evidence(*, row, event, transfers):
         equipment=assignment.equipment,
         shift_type=slot.shift_type,
     )
+
+
+def _carry_published_assignments(rows, previous_version_id, transfers):
+    """Retain the deputy's publication for employees with an unchanged route."""
+    candidates = {
+        row.employee_id: row for row in rows
+        if row.route_state == ArrivalRosterRoutingRow.RouteState.TO_DEPUTY
+        and row.participation_snapshot.get('participation_status') != ArrivalRosterRowReview.ParticipationStatus.NOT_ARRIVING
+    }
+    if not candidates:
+        return
+    latest_events = {}
+    for event in ArrivalRosterRoutingEvent._base_manager.filter(
+        routing_row__batch__arrival_roster_version_id=previous_version_id,
+        routing_row__employee_id__in=candidates,
+    ).select_related(
+        'routing_row', 'actor_access__role', 'crew_plan_slot__plan__role', 'equipment_assignment',
+    ).order_by('created_at', 'pk'):
+        latest_events[event.routing_row.employee_id] = event
+    retained = []
+    for employee_id, event in latest_events.items():
+        row = candidates[employee_id]
+        if (
+            event.event_type == ArrivalRosterRoutingEvent.EventType.OFFICIAL_ASSIGNMENT_PUBLISHED
+            and event.routing_row.dates_snapshot == row.dates_snapshot
+            and not _clerk_queue_production_evidence(row=row, event=event, transfers=transfers).blocker_code
+        ):
+            retained.append(ArrivalRosterRoutingEvent(
+                routing_row=row, event_type=event.event_type, actor_access=event.actor_access,
+                crew_plan_slot=event.crew_plan_slot, equipment_assignment=event.equipment_assignment,
+            ))
+    _trusted_insert_routing_events(retained)
 
 
 def _clerk_queue_production_reason(*, row, event, transfers):
@@ -1125,6 +1209,7 @@ def settlement_clerk_arrival_roster_routing_queue():
     employee_ids = sorted({row.employee_id for row in rows if row.employee_id})
     transfers_by_period = {}
     ready = []
+    pending = []
     review = []
 
     for row in rows:
@@ -1184,7 +1269,8 @@ def settlement_clerk_arrival_roster_routing_queue():
         if row.route_state != ArrivalRosterRoutingRow.RouteState.TO_DEPUTY or row.employee_id is None:
             continue
         if latest_event.event_type != ArrivalRosterRoutingEvent.EventType.OFFICIAL_ASSIGNMENT_PUBLISHED:
-            # The deputy owns rows that have not yet received an official event.
+            if latest_event.event_type == ArrivalRosterRoutingEvent.EventType.SENT_TO_DEPUTY:
+                pending.append(_clerk_queue_item(row=row, readiness_source='Ожидает расстановки'))
             continue
 
         period = row.batch.arrival_roster_version.watch_period
@@ -1213,10 +1299,11 @@ def settlement_clerk_arrival_roster_routing_queue():
             ))
 
     ready.sort(key=lambda item: item['_sort_key'])
+    pending.sort(key=lambda item: item['_sort_key'])
     review.sort(key=lambda item: item['_sort_key'])
-    for item in [*ready, *review]:
+    for item in [*ready, *pending, *review]:
         item.pop('_sort_key')
-    return {'ready': ready, 'review': review}
+    return {'ready': ready, 'pending': pending, 'review': review, 'removed': _removed_arrival_items(for_deputy=False)}
 
 
 def _routing_snapshot_date(snapshot, field_name):

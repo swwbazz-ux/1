@@ -2664,6 +2664,7 @@ class ArrivalRosterT14aApprovalTests(TestCase):
         successful = client.post(url, {'expected_sha256': token}, follow=True)
         self.assertContains(successful, 'Список заезда утверждён.')
         version.refresh_from_db()
+        self.assertEqual(version.routing_batch.confirmation_sha256, version.confirmation_sha256)
         confirmed_at = version.confirmed_at
         event_count = version.events.filter(action=ArrivalRosterEvent.Action.CONFIRMED).count()
 
@@ -2685,6 +2686,26 @@ class ArrivalRosterT14aApprovalTests(TestCase):
         self.assertNotIn('employee_access_id', html)
         self.assertNotIn('name="access_code"', html)
         self.assertNotIn('data-pin-input', html)
+
+    def test_approval_preserves_current_version_if_handoff_fails(self):
+        parent = self._confirm(self._ready_version())
+        child = create_arrival_roster_correction_revision(
+            version_id=parent.pk, actor_access_id=self.access.pk,
+        )
+        client = self._login()
+        _, token = self._approval_token(client, child)
+        with patch('rotations.views.route_confirmed_arrival_roster_version',
+                   side_effect=ValidationError('Не удалось передать список.')):
+            response = client.post(
+                reverse('arrival_roster_approval_confirm', args=[child.pk]),
+                {'expected_sha256': token}, follow=True,
+            )
+        self.assertContains(response, 'Не удалось передать список.')
+        parent.refresh_from_db()
+        child.refresh_from_db()
+        self.assertEqual(parent.status, ArrivalRosterVersion.Status.CONFIRMED)
+        self.assertEqual(child.status, ArrivalRosterVersion.Status.REVIEW_REQUIRED)
+        self.assertFalse(hasattr(child, 'routing_batch'))
 
     def test_t14b_index_uses_russian_states_and_current_confirmed_marker(self):
         first = self._confirm(self._ready_version())

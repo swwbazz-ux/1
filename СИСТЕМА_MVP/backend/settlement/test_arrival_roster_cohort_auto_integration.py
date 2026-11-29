@@ -5,7 +5,7 @@ import json
 from unittest import mock
 
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.utils import timezone
 
 from assignments.models import CrewPlan, EquipmentAssignment
@@ -28,6 +28,7 @@ from .models import (
     AccommodationAnchor,
     AccommodationAnchorBedAssignment,
     EmployeeBedOccupancy,
+    SettlementBedPreparation,
     PhysicalBed,
     PhysicalRoom,
     SettlementCohort,
@@ -35,6 +36,7 @@ from .models import (
     SettlementPreviewApplication,
     SettlementPreviewRun,
     SettlementRevision,
+    SettlementResident,
     SettlementSource,
 )
 from .resolver import (
@@ -237,6 +239,110 @@ class ArrivalRosterCohortAutoIntegrationTests(TestCase):
             self._anchor(bed=self.beds[0], position=position, suffix='position')
         return cohort, member, row
 
+    def test_confirmed_revision_hands_an_added_employee_to_both_roles(self):
+        from assignments.models import WorkShiftType
+        from assignments.test_arrival_roster_routing_publication import ArrivalRosterRoutingPublicationTests
+        from django.urls import reverse
+        from rotations.arrival_roster_approvals import create_arrival_roster_correction_revision
+        from rotations.arrival_roster_pool import create_arrival_roster_from_employee_pool
+        from rotations.arrival_rosters import set_arrival_roster_dates, set_arrival_roster_participation
+        from rotations.test_arrival_rosters import ArrivalRosterT14aApprovalTests
+
+        self._confirm_calendar()
+        ArrivalRosterVersion._base_manager.filter(pk=self.version.pk).update(
+            status=ArrivalRosterVersion.Status.SUPERSEDED, superseded_at=timezone.now(),
+        )
+        worker = self._internal_employee('Иванов Иван Иванович')
+        Employee.objects.filter(pk=worker.pk).update(personnel_number='4201', hired_at=self.period.starts_on)
+        Employee.objects.filter(pk=self.clerk.pk).update(hired_at=self.period.starts_on)
+        worker_resident = SettlementResident.objects.create(employee=worker, resident_type='EMPLOYEE')
+        clerk_resident = SettlementResident.objects.create(employee=self.clerk, resident_type='EMPLOYEE')
+        timekeeper = ArrivalRosterT14aApprovalTests._login(self, Client(), self.timekeeper_access)
+
+        def prepare_to_arrive(version, resident):
+            review = version.row_reviews.get(selected_resident=resident)
+            set_arrival_roster_participation(
+                match_id=review.match_id, participation_status='arriving', arrival_mode='transfer',
+                expected_revision=review.revision, actor_access_id=self.timekeeper_access.pk,
+            )
+            review.refresh_from_db()
+            set_arrival_roster_dates(
+                match_id=review.match_id, arrival_on=self.period.starts_on, departure_on=self.period.ends_on,
+                expected_revision=review.revision, actor_access_id=self.timekeeper_access.pk,
+            )
+
+        def approve(version):
+            review = timekeeper.get(reverse('arrival_roster_review', args=[version.pk]))
+            self.assertIsNotNone(review.context['approval_form'], review.context['approval_error'])
+            token = review.context['approval_form']['expected_sha256'].value()
+            response = timekeeper.post(reverse('arrival_roster_approval_confirm', args=[version.pk]),
+                                       {'expected_sha256': token}, follow=True)
+            self.assertContains(response, 'Список заезда утверждён.')
+            return version.routing_batch
+
+        first = create_arrival_roster_from_employee_pool(
+            watch_period_id=self.period.pk, actor_access_id=self.timekeeper_access.pk,
+        )
+        prepare_to_arrive(first, worker_resident)
+        other = first.row_reviews.get(selected_resident=clerk_resident)
+        set_arrival_roster_participation(
+            match_id=other.match_id, participation_status='not_arriving', arrival_mode='',
+            expected_revision=other.revision, actor_access_id=self.timekeeper_access.pk,
+        )
+        approve(first)
+
+        second = create_arrival_roster_correction_revision(version_id=first.pk, actor_access_id=self.timekeeper_access.pk)
+        driver = self._internal_employee(worker.full_name, production=True)
+        Employee.objects.filter(pk=driver.pk).update(personnel_number='4202', hired_at=self.period.starts_on)
+        driver_resident = SettlementResident.objects.create(employee=driver, resident_type='EMPLOYEE')
+        self.assertContains(timekeeper.post(reverse('arrival_roster_employee_add', args=[second.pk]),
+                                          {'employee_id': driver.pk}, follow=True), 'Сотрудник добавлен')
+        prepare_to_arrive(second, driver_resident)
+        batch = approve(second)
+        row = batch.rows.get(resident=driver_resident)
+        self.assertEqual(row.employee_id, driver.pk)
+
+        deputy = Client()
+        session = deputy.session
+        session['employee_access_id'] = self.deputy_access.pk
+        session.save()
+        clerk = Client()
+        session = clerk.session
+        session['employee_access_id'] = self.clerk_access.pk
+        session.save()
+        deputy_url = reverse('deputy_mining_manager_arrival_roster_routing')
+        clerk_url = reverse('settlement_arrival_roster_routing')
+        preview_url = reverse('settlement_provisional_plan', args=[self.period.pk])
+        self.assertContains(deputy.get(deputy_url), '4202')
+        self.assertNotContains(deputy.get(deputy_url), '4201')
+        self.assertContains(clerk.get(clerk_url), 'Ожидает расстановки')
+        self.assertContains(clerk.get(clerk_url), '4202')
+        self.assertEqual(clerk.get(preview_url).context['waiting'][0][0].employee_id, driver.pk)
+        self.assertEqual(deputy.get(clerk_url).status_code, 302)
+        self.assertEqual(clerk.get(deputy_url).status_code, 302)
+
+        self.work_date = self.period.starts_on + timedelta(days=1)
+        ArrivalRosterRoutingPublicationTests._driver_access(self, driver)
+        plan, slot = ArrivalRosterRoutingPublicationTests._plan_with_slot(self, driver)
+        self.assertEqual(slot.shift_type, WorkShiftType.SHIFT_1)
+        self._anchor(bed=self.beds[0], position=worker.personnel_position)
+        self._anchor(bed=self.beds[1], equipment=slot.equipment, suffix='truck')
+        with mock.patch('assignments.services.production_work_date', return_value=self.work_date):
+            response = deputy.post(reverse('deputy_mining_manager_publish'), {
+                'plan_id': plan.pk, 'expected_version': plan.version,
+            }, content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(clerk.get(clerk_url).context['routing_queue']['pending'], [])
+        preview = clerk.get(preview_url)
+        self.assertCountEqual([resident.employee_id for resident, _ in preview.context['proposed']], [worker.pk, driver.pk])
+        self.assertContains(preview, '4201')
+        self.assertContains(preview, '4202')
+
+        third = create_arrival_roster_correction_revision(version_id=second.pk, actor_access_id=self.timekeeper_access.pk)
+        retained = approve(third).rows.get(employee=driver)
+        self.assertEqual(retained.events.latest('pk').equipment_assignment.source_crew_plan_slot_id, slot.pk)
+        self.assertFalse(clerk.get(preview_url).context['waiting'])
+
     def test_provisional_plan_recalculates_after_assignment_and_roster_replacement(self):
         from django.urls import reverse
 
@@ -244,24 +350,41 @@ class ArrivalRosterCohortAutoIntegrationTests(TestCase):
         worker = self._internal_employee('Готовый жилец')
         self._direct_row(employee=worker)
         self._anchor(bed=self.beds[0], position=worker.personnel_position)
-        pending = self._internal_employee('Ожидающий водитель', production=True)
+        pending = self._internal_employee(worker.full_name, production=True)
+        Employee.objects.filter(pk=worker.pk).update(personnel_number='4201')
+        Employee.objects.filter(pk=pending.pk).update(personnel_number='4202')
         row = self._routing_row(employee=pending)
+        self._event(row, ArrivalRosterRoutingEvent.EventType.SENT_TO_DEPUTY)
         url = reverse('settlement_provisional_plan', args=[self.period.pk])
         self.assertEqual(self.client.get(url).status_code, 302)
         session = self.client.session
         session['employee_access_id'] = self.clerk_access.pk
         session.save()
         response = self.client.get(url)
-        self.assertEqual(response.context['proposed'], [(worker.full_name, str(self.beds[0]))])
-        self.assertEqual([name for name, reason in response.context['waiting']], [pending.full_name])
+        self.assertEqual(response.context['proposed'], [(worker.settlement_resident, str(self.beds[0]))])
+        self.assertContains(response, '4201')
+        self.assertContains(response, '4202')
+        self.assertFalse(worker.personnel_position.requires_equipment)
+        self.assertEqual([resident.employee_id for resident, reason in response.context['waiting']], [pending.pk])
         self.assertTrue(response.context['waiting'][0][1])
         event = self._publish_event(row)
         self._anchor(bed=self.beds[1], equipment=event.equipment_assignment.equipment, suffix='truck')
         refreshed = self.client.get(url)
         self.assertCountEqual(refreshed.context['proposed'], [
-            (worker.full_name, str(self.beds[0])), (pending.full_name, str(self.beds[1])),
+            (worker.settlement_resident, str(self.beds[0])), (pending.settlement_resident, str(self.beds[1])),
         ])
         self.assertFalse(refreshed.context['waiting'])
+        preparation = SettlementBedPreparation.objects.create(
+            resident=row.resident, physical_bed=self.beds[1],
+            arrival_date=self.period.starts_on, hold_until=timezone.now() + timedelta(days=1),
+            created_by_access=self.clerk_access,
+        )
+        occupancy = EmployeeBedOccupancy.objects.create(
+            resident=worker.settlement_resident, physical_bed=self.beds[0],
+            starts_at=timezone.now() - timedelta(days=1), settled_by=self.clerk,
+            assignment_type=EmployeeBedOccupancy.AssignmentType.TEMPORARY,
+        )
+        residence_before = EmployeeBedOccupancy.objects.filter(pk=occupancy.pk).values().get()
         self.version, self.batch = cohort_fixtures.ArrivalRosterCohortCreationTests._supersede_source_and_create_batch(self)
         replacement = self._internal_employee('Новый участник')
         self._direct_row(employee=replacement)
@@ -269,7 +392,20 @@ class ArrivalRosterCohortAutoIntegrationTests(TestCase):
         self.assertNotContains(latest, worker.full_name)
         self.assertNotContains(latest, pending.full_name)
         self.assertContains(latest, replacement.full_name)
-        for model in (SettlementCohort, SettlementPreviewRun, SettlementPreviewApplication, EmployeeBedOccupancy):
+        clerk_queue = self.client.get(reverse('settlement_arrival_roster_routing'))
+        self.assertContains(clerk_queue, 'Проверьте подготовленные койки')
+        self.assertEqual([item['personnel_number'] for item in clerk_queue.context['routing_queue']['removed']], ['4202'])
+        deputy = Client()
+        session = deputy.session
+        session['employee_access_id'] = self.deputy_access.pk
+        session.save()
+        deputy_queue = deputy.get(reverse('deputy_mining_manager_arrival_roster_routing'))
+        self.assertContains(deputy_queue, 'Проверьте опубликованные назначения')
+        self.assertEqual([item['personnel_number'] for item in deputy_queue.context['routing_queue']['removed']], ['4202'])
+        preparation.refresh_from_db()
+        self.assertEqual(preparation.status, SettlementBedPreparation.Status.PREPARED)
+        self.assertEqual(EmployeeBedOccupancy.objects.filter(pk=occupancy.pk).values().get(), residence_before)
+        for model in (SettlementCohort, SettlementPreviewRun, SettlementPreviewApplication):
             self.assertFalse(model.objects.exists())
 
     def test_production_uses_exact_assignment_through_preview_confirm_and_apply(self):

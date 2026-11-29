@@ -21,6 +21,13 @@
                 </div>
             </header>
 
+            {% if routing_queue.removed %}
+                <h3>Проверьте опубликованные назначения</h3>
+                <ul>{% for item in routing_queue.removed %}
+                    <li>{{ item.name }} {% if item.personnel_number %}· Таб. № {{ item.personnel_number }}{% endif %}
+                        · {{ item.watch_period }} · Исключён из заезда</li>
+                {% endfor %}</ul>
+            {% endif %}
             {% if routing_queue.groups %}
                 <div class="deputy-publications-list" role="list">
                     {% for group in routing_queue.groups %}
