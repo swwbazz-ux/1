@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-selection1">
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-scroll1">
 {% endblock %}
 
 {% block body %}
@@ -134,5 +134,5 @@
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-selection1" defer></script>
+<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-scroll1" defer></script>
 {% endblock %}
