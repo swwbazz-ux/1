@@ -192,6 +192,43 @@ class ManagementShiftHistoryTests(TestCase):
                 ]
                 self.assertEqual(positions, sorted(positions))
 
+    def test_card_fragment_returns_only_the_requested_machine_including_empty_id_58(self):
+        self.login(self.manager_access)
+        empty = Equipment.objects.create(pk=58, equipment_type=self.excavator.equipment_type, garage_number='6')
+        full = self.get_history(empty)
+        fragment = self.get_history(empty, _fragment='card')
+        self.assertContains(fragment, 'id="history-card"', count=1)
+        self.assertContains(fragment, 'data-equipment-id="58"')
+        self.assertContains(fragment, 'Экскаватор №6')
+        self.assertContains(fragment, 'Нет данных за выбранную смену.')
+        self.assertNotContains(fragment, '<html')
+        self.assertNotContains(fragment, 'id="history-selection"')
+        self.assertNotContains(fragment, 'class="shift-history-fleet"')
+        self.assertContains(full, fragment.content.strip())
+        self.assertContains(full, 'class="shift-history-fleet"')
+        self.assertIn('no-store', fragment.headers['Cache-Control'])
+
+        shift = EmployeeShift.objects.create(
+            employee=self.operator, equipment=self.excavator, shift_type=ShiftType.NIGHT,
+            opened_at=_at(26, 19), closed_at=_at(27, 7),
+        )
+        self.create_trip(loading_shift=shift, loaded_at=_at(27, 1, 12), load_time_source='excavator_device')
+        other = self.get_history(self.excavator, _fragment='card')
+        self.assertContains(other, f'data-equipment-id="{self.excavator.pk}"')
+        self.assertContains(other, '27.11 01:12:00')
+        self.assertNotContains(other, 'data-equipment-id="58"')
+
+    @override_settings(PORTAL_EMPLOYEE_SCOPE_PROVIDER='reports.test_management_shift_history._site_scope')
+    def test_card_fragment_checks_session_role_and_site(self):
+        self.assertRedirects(self.get_history(self.excavator, _fragment='card'), reverse('login'),
+                             fetch_redirect_response=False)
+        self.login(self.dispatcher_access)
+        self.assertEqual(self.get_history(self.excavator, _fragment='card').status_code, 403)
+        self.login(self.outside_access)
+        self.assertEqual(self.get_history(self.excavator, _fragment='card').status_code, 403)
+        self.login(self.manager_access)
+        self.assertEqual(self.get_history(self.excavator, _fragment='card').status_code, 404)
+
     def test_registered_downtime_only_counts_intersection_once(self):
         self.login(self.manager_access)
         for started, ended in [(_at(26, 18, 40), _at(26, 19, 20)), (_at(26, 19, 10), _at(26, 19, 35))]:

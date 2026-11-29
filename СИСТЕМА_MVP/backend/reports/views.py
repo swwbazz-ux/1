@@ -6408,7 +6408,10 @@ def management_shift_history_view(request, equipment_id=None):
     events = context.get('events', [])
     visible_events = [event for event in events if event_filter in ('all', event.kind)]
     query = {'date': date.isoformat(), 'shift_type': shift_type}
-    return render(request, 'reports/management_shift_history.html', {
+    template = 'reports/management_shift_history.html'
+    if equipment_id is not None and request.GET.get('_fragment') == 'card':
+        template = 'reports/includes/management_shift_history_card.html'
+    return render(request, template, {
         **context,
         'access': access,
         'date_value': query['date'],
