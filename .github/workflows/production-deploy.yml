@@ -86,6 +86,7 @@ on:
           - none
           - trip_accounting_incident_v1
           - infra_capacity_v1
+          - excavator_fuel_reference_v1
           - settlement_current_reconciliation_v1
           - sse_production_preflight_v1
           - sse_qa_http_503_v1
@@ -690,6 +691,7 @@ jobs:
           summary = report.get("summary") or {}
           if operation not in {
               "trip_accounting_incident_v1", "infra_capacity_v1", "sse_production_preflight_v1",
+              "excavator_fuel_reference_v1",
               "settlement_current_reconciliation_v1",
               "sse_qa_http_503_v1", "sse_qa_http_403_v1",
           }:
@@ -712,6 +714,8 @@ jobs:
               raise SystemExit("invalid diagnostic summary")
           if operation == "settlement_current_reconciliation_v1" and truncated:
               raise SystemExit("settlement diagnostic must contain a complete snapshot")
+          if operation == "excavator_fuel_reference_v1" and truncated:
+              raise SystemExit("excavator fuel diagnostic must contain a complete snapshot")
           try:
               ciphertext = base64.b64decode(report.get("ciphertext_base64", ""), validate=True)
           except (ValueError, TypeError):
