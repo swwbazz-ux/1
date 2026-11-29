@@ -4,7 +4,7 @@
 {% block title %}История смен{% endblock %}
 {% block body_class %}dispatcher-control-screen shift-history-screen{% endblock %}
 {% block app_stylesheets %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-fleet1">
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-fleet3">
 {% endblock %}
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
@@ -59,10 +59,13 @@
                             <td colspan="{{ hours|length }}"><div class="history-intervals"></div></td>
                         </tr></tfoot>
                     </table>
-                    <div class="history-other-times"></div>
+                    <p class="history-unknown-note" data-unknown-note hidden>В итог за смену входят и рейсы без времени. «?» — число за час неизвестно, «≥» — известный минимум, «—» — час впереди.</p>
+                    <div class="history-other-times">
+                        <button type="button" data-unknown-events data-period="Без времени за смену" aria-controls="history-journal" aria-pressed="false" hidden></button>
+                    </div>
                 </section>
                 <div class="history-journal-head">
-                    <h3 id="history-journal-heading" aria-live="polite">События смены</h3>
+                    <h3 id="history-journal-heading" aria-live="polite" tabindex="-1">События смены</h3>
                     <div class="history-controls" hidden>
                         <select aria-label="Какие события показать" aria-controls="history-journal">
                             <option value="all">Все события</option>
@@ -80,6 +83,7 @@
                     {% for event in events %}
                     <details id="{{ event.key }}" class="shift-history-event"{% if event_filter != "all" and event_filter != event.kind %} hidden{% endif %} data-kind="{{ event.kind }}" name="selected-history-event"
                         data-start="{{ event.at|date:'U' }}" data-end="{{ event.end|date:'U' }}" data-clock="{{ event.at|date:'H:i' }}"
+                        {% if not event.at and event.registered_at and event.registration_label == 'Получено сервером' %}data-received-at="{{ event.registered_at|date:'U' }}"{% endif %}
                         {% if event.kind == 'trip' %}data-route="{{ event.destination|default:'Назначение не записано' }}" data-cancelled="{{ event.cancelled|yesno:'1,0' }}"{% elif event.kind == 'unload' %}data-actual-route="{{ event.actual_destination }}" data-cancelled="{{ event.cancelled|yesno:'1,0' }}"{% elif event.kind == 'downtime' %}data-duration="{{ event.duration_in_shift }}" data-reason="{{ event.reason }}"{% endif %}>
                         <summary>
                             <strong>{% if event.kind == 'trip' and equipment_kind == 'truck' %}Погрузка · экскаватор №{{ event.excavator_number }}{% elif event.kind == 'trip' %}Самосвал №{{ event.truck_number }}{% elif event.kind == 'unload' %}Разгрузка{% else %}{{ event.title }}{% endif %}</strong>
@@ -89,7 +93,7 @@
                                     <time datetime="{{ event.at|date:'c' }}">{{ event.at|date:"d.m H:i:s" }}</time>
                                     {% if event.ongoing %}— не закрыт
                                     {% elif event.end %}— <time datetime="{{ event.end|date:'c' }}">{{ event.end|date:"d.m H:i:s" }}</time>{% endif %}
-                                {% else %}Время не записано{% endif %}{% if event.clock_note %} · {{ event.clock_note }}{% endif %}
+                                {% else %}Время действия неизвестно{% if event.registered_at and event.registration_label %} · {{ event.registration_label }} <time datetime="{{ event.registered_at|date:'c' }}">{{ event.registered_at|date:"d.m H:i:s" }}</time>{% endif %}{% endif %}{% if event.clock_note %} · {{ event.clock_note }}{% endif %}
                             </span>
                         </summary>
                         {% if event.details %}
@@ -132,5 +136,5 @@
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-fleet1" defer></script>
+<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-fleet3" defer></script>
 {% endblock %}

@@ -86,7 +86,11 @@ class ManagementTruckShiftHistoryTests(TestCase):
         self.assertEqual(loaded.excavator_number, '6')
         self.assertEqual(history.context['downtime_count'], 0)
         self.assertEqual(history.context['downtime_total'], '0 мин')
-        for hidden in ('27.11 11:01', '27.11 11:02', self.driver.employee.full_name, self.operator.employee.full_name):
+        for action_at in (trip.loaded_at, trip.completed_at):
+            self.assertContains(history, f'data-start="{int(action_at.timestamp())}"')
+        for received_at in (trip.load_received_at, trip.unload_received_at):
+            self.assertNotContains(history, f'data-start="{int(received_at.timestamp())}"')
+        for hidden in (self.driver.employee.full_name, self.operator.employee.full_name):
             self.assertNotContains(history, hidden)
         self.assertContains(self.detail(self.other_truck), 'Нет данных за выбранную смену.')
 
@@ -124,8 +128,10 @@ class ManagementTruckShiftHistoryTests(TestCase):
         response = self.detail(self.truck)
         phases = [event for event in response.context['events'] if event.kind in ('trip', 'unload')]
         self.assertCountEqual([(event.kind, event.at) for event in phases], [('trip', None), ('unload', None)])
-        self.assertNotContains(response, '00:11')
-        self.assertNotContains(response, '02:45')
+        for received_at in (trip.loaded_at, trip.completed_at):
+            stamp = int(received_at.timestamp())
+            self.assertContains(response, f'data-received-at="{stamp}"')
+            self.assertNotContains(response, f'data-start="{stamp}"')
         self.assertNotContains(response, '09:00')
 
     def test_only_registered_downtime_on_selected_truck_counts(self):

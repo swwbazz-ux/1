@@ -208,6 +208,18 @@
 .history-intervals button span { position: absolute; top: 19px; font-size: 12px; white-space: nowrap; }
 .history-other-times { display: flex; flex-wrap: wrap; gap: 5px; }
 .history-other-times button { width: auto; text-decoration: underline; }
+.history-unknown-note {
+    margin: 8px 0 4px; color: var(--phase-ink); font-size: 13px; line-height: 1.45;
+}
+.history-matrix .history-count-unknown { color: var(--phase-ink); font-size: 14px; }
+.history-other-times [data-unknown-events] {
+    padding: 4px 10px; min-height: 40px; border: 1px solid var(--pick-border);
+    color: var(--accent); text-decoration: none; font-weight: 600;
+}
+.history-other-times [data-unknown-events][aria-pressed="true"] { background: var(--pick); }
+.history-registration-line { border-top: 1px solid var(--gd-line); }
+.history-registration-line th button { text-align: left; }
+.history-registration-line th small { display: block; margin-bottom: 5px; }
 .history-journal-head { margin: 14px 0 0; }
 .history-controls select, #history-card .history-reset {
     width: auto; max-width: 100%; min-height: 40px; border: 1px solid var(--gd-line);

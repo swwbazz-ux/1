@@ -12,38 +12,55 @@ function prepareTimeline(panel) {
     const heading = document.getElementById("history-journal-heading");
     const empty = document.querySelector("[data-period-empty]");
     const hours = [...panel.querySelectorAll(".history-hour")].map(button => ({
-        button, start: Number(button.dataset.left), end: Number(button.dataset.right), events: []
+        button, start: Number(button.dataset.left), end: Number(button.dataset.right), events: [], receipts: []
     }));
     const table = panel.querySelector("table");
     const isTruck = panel.dataset.equipmentKind === "truck";
     const routeGroups = new Map();
-    const unknown = [], outside = [];
+    const unknown = [], outside = [], outsideReceipts = [];
+    const unknownScope = {events: unknown, button: panel.querySelector("[data-unknown-events]")};
+    const note = panel.querySelector("[data-unknown-note]");
     const intervals = panel.querySelector(".history-intervals");
     let scope = null;
 
     function render() {
         const visible = scope ? new Set(scope.events) : null;
         const group = routeGroups.get(filter.value);
+        const matchesFilter = row => group ? group.has(row) : filter.value === "all" || row.dataset.kind === filter.value;
+        const missing = unknown.filter(matchesFilter).length;
         let count = 0;
         for (const row of events) {
-            const match = group ? group.has(row) : filter.value === "all" || row.dataset.kind === filter.value;
-            row.hidden = !match || (visible && !visible.has(row));
+            row.hidden = !matchesFilter(row) || (visible && !visible.has(row));
             if (row.hidden) row.open = false;
             else count++;
         }
+        const selectedHour = scope?.receiptHour || scope;
         for (const hour of hours) {
-            const active = scope === hour;
+            const active = selectedHour === hour;
             hour.button.setAttribute("aria-pressed", String(active));
         }
         for (const cell of table.querySelectorAll("[data-column]")) {
-            cell.classList.toggle("selected-hour", hours[cell.dataset.column] === scope);
+            cell.classList.toggle("selected-hour", hours[cell.dataset.column] === selectedHour);
         }
         for (const line of table.querySelectorAll("tr[data-route]")) {
             line.classList.toggle("selected-route", line.dataset.filter === filter.value);
         }
         for (const btn of panel.querySelectorAll(".history-other-times button")) btn.setAttribute("aria-pressed", String(scope?.button === btn));
-        heading.textContent = scope ? "События · " + scope.button.dataset.period : "События всей смены";
+        unknownScope.button.hidden = missing === 0;
+        unknownScope.button.textContent = "Показать записи без времени · " + missing;
+        const prefix = scope?.registration ? "Регистрация сервером · " : "События · ";
+        heading.textContent = scope ? prefix + scope.button.dataset.period : "События всей смены";
         reset.disabled = !scope && filter.value === "all";
+        const isHour = hours.includes(scope);
+        if (scope?.registration) {
+            empty.textContent = "Для этой выборки получение сервером не зарегистрировано.";
+        } else if (isHour && scope.start > Number(panel.dataset.asOf)) {
+            empty.textContent = "Этот час ещё не наступил.";
+        } else if (isHour && missing) {
+            empty.textContent = "За этот час нет записей с известным временем. Записи без времени доступны за всю смену.";
+        } else {
+            empty.textContent = "Таких событий за выбранный период нет.";
+        }
         empty.hidden = count > 0;
     }
 
@@ -52,6 +69,14 @@ function prepareTimeline(panel) {
         filter.value = value;
         render();
     }
+
+    function showUnknown(value = filter.value) {
+        select(unknownScope, value);
+        heading.focus({preventScroll: true});
+        heading.scrollIntoView({block: "start"});
+    }
+
+    unknownScope.button.addEventListener("click", () => showUnknown());
 
     function makeButton(text, label, action) {
         const button = document.createElement("button");
@@ -69,6 +94,12 @@ function prepareTimeline(panel) {
         const {kind} = row.dataset;
         if (!row.dataset.start) {
             unknown.push(row);
+            if (row.dataset.receivedAt) {
+                const received = Number(row.dataset.receivedAt);
+                const hour = hours.find(item => item.start <= received && received < item.end);
+                if (hour) hour.receipts.push(row);
+                else outsideReceipts.push(row);
+            }
             continue;
         }
         const start = Number(row.dataset.start), end = Number(row.dataset.end);
@@ -116,6 +147,8 @@ function prepareTimeline(panel) {
     function addLine(label, items, kind, filterValue = kind) {
         const line = body.insertRow();
         const group = routeGroups.get(filterValue);
+        const withoutTime = items.filter(row => !row.dataset.start);
+        const missing = countActions(withoutTime);
         line.dataset.kind = kind;
         line.dataset.filter = filterValue;
         const name = document.createElement("th");
@@ -143,9 +176,25 @@ function prepareTimeline(panel) {
             cell.dataset.column = index;
             const records = hour.events.filter(row => group ? group.has(row) : row.dataset.kind === kind);
             const count = countActions(records);
-            if (records.length || !group) {
-                const future = !records.length && hour.start > Number(panel.dataset.asOf);
-                const button = makeButton(future ? "—" : String(count), label + ", " + hour.button.dataset.period + (future ? ", период впереди" : ", " + count), () => select(hour, filterValue));
+            const future = !records.length && hour.start > Number(panel.dataset.asOf);
+            if (records.length || !group || (missing && !future)) {
+                let value = String(count);
+                let description = value;
+                let action = () => select(hour, filterValue);
+                if (future) {
+                    value = "—";
+                    description = "час ещё не наступил";
+                } else if (missing && count) {
+                    value = "≥" + count;
+                    description = "не менее " + count + ". Есть записи без времени";
+                } else if (missing) {
+                    value = "?";
+                    description = "число за час неизвестно. Показать записи без времени за смену: " + withoutTime.length;
+                    action = () => showUnknown(filterValue);
+                }
+                const button = makeButton(value, label + ", " + hour.button.dataset.period + ", " + description, action);
+                button.title = button.getAttribute("aria-label");
+                if (value === "?") button.classList.add("history-count-unknown");
                 if (!group) button.style.setProperty("--bar-height", (count / peak * 22) + "px");
                 cell.append(button);
             }
@@ -192,15 +241,39 @@ function prepareTimeline(panel) {
     addRouteGroups(loads, "trip", "Назначенная разгрузка");
     if (isTruck) addRouteGroups(unloads, "unload", "Разгрузка по записи");
 
+    const receipts = hours.flatMap(hour => hour.receipts);
+    if (receipts.length) {
+        const line = body.insertRow();
+        line.className = "history-registration-line";
+        const name = document.createElement("th");
+        name.scope = "row";
+        const group = {events: receipts, registration: true};
+        group.button = makeButton("Зарегистрировано сервером · " + receipts.length, "Показать записи по времени получения сервером за смену", () => select(group, "all"));
+        group.button.dataset.period = "Вся смена";
+        const subtitle = document.createElement("small");
+        subtitle.textContent = "Без времени действия";
+        name.append(group.button, subtitle);
+        line.append(name);
+        for (const [index, hour] of hours.entries()) {
+            const cell = line.insertCell();
+            cell.dataset.column = index;
+            if (!hour.receipts.length) continue;
+            const period = {events: hour.receipts, registration: true, receiptHour: hour, button: hour.button};
+            const label = "Получено сервером: " + hour.receipts.length + ", " + hour.button.dataset.period;
+            cell.append(makeButton(String(hour.receipts.length), label, () => select(period, "all")));
+        }
+    }
+
     for (const hour of hours) {
         hour.button.title = hour.button.dataset.period;
         hour.button.setAttribute("aria-label", "События за " + hour.button.dataset.period);
         hour.button.addEventListener("click", () => select(hour));
     }
-    for (const [label, items] of [["Время не записано", unknown], ["За границами смены", outside]]) {
+    note.hidden = !unknown.some(row => kinds.includes(row.dataset.kind) && row.dataset.cancelled !== "1");
+    for (const [label, items] of [["За границами смены", outside], ["Получено сервером вне смены", outsideReceipts]]) {
         if (!items.length) continue;
         const group = {events: items};
-        group.button = makeButton(label + " · " + items.length, label, () => select(group, "all"));
+        group.button = makeButton(label + " · " + items.length, label + ": " + items.length, () => select(group, "all"));
         group.button.dataset.period = label;
         panel.querySelector(".history-other-times").append(group.button);
     }
