@@ -2687,6 +2687,26 @@ class ArrivalRosterT14aApprovalTests(TestCase):
         self.assertNotIn('name="access_code"', html)
         self.assertNotIn('data-pin-input', html)
 
+    def test_dashboard_links_to_current_task_and_keeps_approval_visible_during_revision(self):
+        client = self._login()
+        url = reverse('rotation_timekeeper_dashboard')
+        self.assertContains(client.get(url), 'Сформировать список')
+        version = self._ready_version()
+        response = client.get(url)
+        self.assertContains(response, 'Продолжить проверку')
+        self.assertContains(response, reverse('arrival_roster_review', args=[version.pk]))
+        _, token = self._approval_token(client, version)
+        client.post(reverse('arrival_roster_approval_confirm', args=[version.pk]), {'expected_sha256': token})
+        response = client.get(url)
+        self.assertContains(response, 'Открыть утверждённый список')
+        self.assertContains(response, 'Передано делопроизводителю напрямую')
+        correction = create_arrival_roster_correction_revision(version_id=version.pk, actor_access_id=self.access.pk)
+        response = client.get(url)
+        self.assertContains(response, 'Продолжить проверку')
+        self.assertContains(response, reverse('arrival_roster_review', args=[correction.pk]))
+        self.assertContains(response, 'Открыть действующую версию')
+        self.assertIn('no-store', response.headers['Cache-Control'])
+
     def test_approval_preserves_current_version_if_handoff_fails(self):
         parent = self._confirm(self._ready_version())
         child = create_arrival_roster_correction_revision(
