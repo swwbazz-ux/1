@@ -1574,23 +1574,47 @@ def _cycle_metrics(cycle):
     return counts
 
 
+def _timekeeper_arrival_focus():
+    today = timezone.localdate()
+    active = WatchPeriod.objects.filter(is_active=True, ends_on__gte=today)
+    next_date = active.filter(starts_on__gt=today).order_by('starts_on').values_list('starts_on', flat=True).first()
+    periods = active.filter(starts_on=next_date) if next_date else active.filter(starts_on__lte=today)
+    periods = periods.select_related('watch_composition').prefetch_related('arrival_roster_versions').order_by('pk')
+    cards = []
+    for period in periods:
+        versions = sorted(period.arrival_roster_versions.all(), key=lambda item: item.version_number, reverse=True)
+        approved = next((item for item in versions if item.status == ArrivalRosterVersion.Status.CONFIRMED), None)
+        draft = next((
+            item for item in versions
+            if item.status in (ArrivalRosterVersion.Status.DRAFT, ArrivalRosterVersion.Status.REVIEW_REQUIRED)
+            and item.based_on_version_id == (approved.pk if approved else None)
+        ), None)
+        version = draft or approved
+        counts = {}
+        if draft:
+            counts = draft.matches.aggregate(
+                total=Count('pk'),
+                needs_decision=Count('pk', filter=Q(row_review__participation_status__isnull=True)
+                                     | Q(row_review__participation_status='')),
+            )
+        elif approved:
+            counts = {'total': approved.matches.count()}
+        cards.append({
+            'period': period, 'version': version, 'draft': draft, 'approved': approved,
+            'counts': counts, 'handoff': arrival_roster_routing_presentation(version=approved) if approved else None,
+        })
+    return {'arrival_cards': cards, 'upcoming': next_date is not None}
+
+
 def timekeeper_dashboard_view(request):
     access, response = _timekeeper_app_access(request)
     if response:
         return response
-    cycles = (
-        RotationCollectionCycle.objects
-        .select_related('target_watch_period')
-        .order_by('-created_at')
-    )
-    cycle_rows = []
-    for cycle in cycles:
-        cycle_rows.append({'cycle': cycle, **_cycle_metrics(cycle)})
-    return render(
+    return _private_no_store(render(
         request,
         'rotations/timekeeper_dashboard.html',
-        {'access': access, 'cycles': cycle_rows},
-    )
+        {'access': access, **_timekeeper_arrival_focus()},
+    ))
 
 
 def cycle_create_view(request):

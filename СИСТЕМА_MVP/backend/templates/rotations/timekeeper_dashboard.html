@@ -23,10 +23,9 @@
             <div class="admin-console-title">
                 <span>Рабочее приложение</span>
                 <h1>Табельщик</h1>
-                <p>Официальный календарь фаз и будущие графики сотрудников.</p>
             </div>
             <nav class="admin-console-nav" aria-label="Разделы перевахты">
-                <a class="is-active" href="{% url 'rotation_timekeeper_dashboard' %}" aria-current="page">Сбор данных</a>
+                <a class="is-active" href="{% url 'rotation_timekeeper_dashboard' %}" aria-current="page">Рабочий стол</a>
                 <a href="{% url 'arrival_roster_index' %}">Перевахта и состав заезда</a>
                 <a href="{% url 'timekeeper_brigade_phase_calendar' %}">Календарь фаз бригад</a>
                 <a href="{% url 'timekeeper_employee_watch_profiles' %}">Графики сотрудников</a>
@@ -54,10 +53,56 @@
 
         <section class="rotation-page-heading" aria-labelledby="rotation-dashboard-title">
             <div>
-                <span class="rotation-eyebrow">Рабочее место</span>
-                <h2 id="rotation-dashboard-title">Выберите раздел</h2>
-                <p>Календарь задаёт официальные фазы бригад, а профили сотрудников — будущий график, бригаду и состав вахты.</p>
+                <h2 id="rotation-dashboard-title">{% if upcoming %}Ближайший заезд{% else %}Текущий заезд{% endif %}</h2>
             </div>
+        </section>
+
+        <section class="rotation-cycle-list" aria-labelledby="rotation-dashboard-title">
+            {% for card in arrival_cards %}
+            <article class="rotation-cycle-card {% if card.approved %}status-open{% endif %}">
+                <div class="rotation-cycle-card__header">
+                    <div>
+                        <h3>{{ card.period.name }}</h3>
+                        <p>{{ card.period.watch_composition.name }} · {{ card.period.starts_on|date:"d.m.Y" }} — {{ card.period.ends_on|date:"d.m.Y" }}</p>
+                    </div>
+                    {% if card.draft %}
+                        <a class="admin-button admin-button-primary" href="{% url 'arrival_roster_review' card.draft.pk %}">Продолжить проверку</a>
+                    {% elif card.approved %}
+                        <a class="admin-button admin-button-primary" href="{% url 'arrival_roster_review' card.approved.pk %}">Открыть утверждённый список</a>
+                    {% else %}
+                        <form method="post" action="{% url 'arrival_roster_pool_create' %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="watch_period" value="{{ card.period.pk }}">
+                            <button class="admin-button admin-button-primary" type="submit">Сформировать список</button>
+                        </form>
+                    {% endif %}
+                </div>
+                <div class="rotation-cycle-metrics">
+                    {% if card.draft %}
+                        <span>Версия {{ card.draft.version_number }} · На проверке</span>
+                        <span>Строк в списке <b>{{ card.counts.total }}</b></span>
+                        {% if card.counts.needs_decision %}<span class="is-warning">Уточнить, кто заезжает <b>{{ card.counts.needs_decision }}</b></span>{% endif %}
+                    {% endif %}
+                    {% if card.approved %}
+                        <span class="is-success">Версия {{ card.approved.version_number }} · Утверждена</span>
+                        {% if card.draft %}
+                            <a class="admin-button" href="{% url 'arrival_roster_review' card.approved.pk %}">Открыть действующую версию</a>
+                        {% else %}
+                            <span>Строк в списке <b>{{ card.counts.total }}</b></span>
+                        {% endif %}
+                        {% if card.handoff %}
+                            <span>Передано на расстановку <b>{{ card.handoff.counts.to_deputy }}</b></span>
+                            <span>Передано делопроизводителю напрямую <b>{{ card.handoff.counts.to_clerk }}</b></span>
+                            {% if card.handoff.counts.review_required %}<span class="is-warning">Передача требует сверки <b>{{ card.handoff.counts.review_required }}</b></span>{% endif %}
+                        {% else %}<span class="is-warning">Ожидает передачи</span>{% endif %}
+                    {% endif %}
+                    {% if not card.version %}<span>Список ещё не сформирован</span>{% endif %}
+                </div>
+            </article>
+            {% empty %}
+                <p>В календаре пока нет текущих или ближайших периодов вахты.</p>
+            {% endfor %}
+            <div><a class="admin-button" href="{% url 'arrival_roster_index' %}">Все списки заезда</a></div>
         </section>
 
         <section class="rotation-cycle-list" aria-label="Разделы рабочего места Табельщика">
