@@ -974,6 +974,62 @@ class ReleaseProtocolTests(unittest.TestCase):
             with self.assertRaises(receiver.ReleaseError):
                 receiver.validate_diagnostic_metadata({"operation": "infra_capacity_v1", "command": "id"})
 
+    def test_excavator_fuel_reference_is_a_fixed_read_only_diagnostic(self):
+        operation = "excavator_fuel_reference_v1"
+        metadata = {"operation": operation}
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory) / "event.json"
+            inputs = {"diagnostic_operation": operation}
+            event_path.write_text(json.dumps({"inputs": inputs}), encoding="utf-8")
+            self.assertEqual(builder.load_diagnostic_metadata(event_path), metadata)
+            receiver.validate_mode_contract({
+                "schema": 2, "mode": "diagnose", "commit": "a" * 40,
+                "files": [], "metadata": metadata,
+            }, {})
+            inputs["diagnostic_equipment"] = "5"
+            event_path.write_text(json.dumps({"inputs": inputs}), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                builder.load_diagnostic_metadata(event_path)
+        with self.assertRaises(receiver.ReleaseError):
+            receiver.validate_diagnostic_metadata({**metadata, "command": "id"})
+
+        source = receiver.EXCAVATOR_FUEL_DIAGNOSTIC_SOURCE
+        compile(source, "<excavator-fuel-diagnostic>", "exec")
+        self.assertIn("REPEATABLE READ, READ ONLY", source)
+        self.assertIn("SHOW transaction_read_only", source)
+        self.assertIn("SHOW transaction_isolation", source)
+        report = {
+            "schema": 1, "operation": operation, "read_only": True,
+            "equipment": [
+                {"garage_number": "5", "model_id": 25, "capacity_l": 5300},
+                {"garage_number": "8", "model_id": None, "capacity_l": None},
+            ],
+            "summary": {"row_count": 2, "truncated": False},
+        }
+        raw = json.dumps(report).encode()
+        with mock.patch.object(receiver.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=raw)) as run:
+            self.assertEqual(receiver.run_diagnostic({"metadata": metadata}), report)
+        self.assertEqual(run.call_args.args[0][1:], ["-c", source])
+        self.assertIn("default_transaction_read_only=on", run.call_args.kwargs["env"]["PGOPTIONS"])
+        self.assertEqual(run.call_args.kwargs["user"], receiver.DIAGNOSTIC_OS_USER)
+
+        for section, field, value in (
+            (None, "read_only", False),
+            ("equipment", "extra", "blocked"),
+            ("equipment", "capacity_l", True),
+            ("equipment", "garage_number", "8"),
+            ("summary", "row_count", 1),
+            ("summary", "truncated", True),
+        ):
+            with self.subTest(section=section, field=field, value=value):
+                invalid = json.loads(raw)
+                row = invalid if section is None else invalid[section]
+                if isinstance(row, list):
+                    row = row[0]
+                row[field] = value
+                with self.assertRaises(receiver.ReleaseError):
+                    receiver.validate_diagnostic_report(json.dumps(invalid).encode(), metadata)
+
     def test_settlement_reconciliation_is_a_fixed_read_only_diagnostic(self):
         operation = "settlement_current_reconciliation_v1"
         metadata = {"operation": operation}

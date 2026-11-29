@@ -281,6 +281,7 @@ SSE_QA_ALLOW_CIDR_SUMMARY = re.compile(
     r"renewal_hook=preserved$"
 )
 APP_ENV_PATH = APP / ".env"
+EXCAVATOR_FUEL_DIAGNOSTIC_OPERATION = "excavator_fuel_reference_v1"
 SETTLEMENT_DIAGNOSTIC_OPERATION = "settlement_current_reconciliation_v1"
 SETTLEMENT_EMPLOYEE_LIMIT = 1200
 SETTLEMENT_BED_LIMIT = 700
@@ -288,6 +289,7 @@ SETTLEMENT_OCCUPANCY_LIMIT = 1200
 DIAGNOSTIC_OPERATIONS = {
     "trip_accounting_incident_v1",
     "infra_capacity_v1",
+    EXCAVATOR_FUEL_DIAGNOSTIC_OPERATION,
     SETTLEMENT_DIAGNOSTIC_OPERATION,
     "sse_production_preflight_v1",
     "sse_qa_http_503_v1",
@@ -1336,11 +1338,13 @@ def validate_diagnostic_metadata(metadata: object) -> dict[str, object]:
     if operation not in DIAGNOSTIC_OPERATIONS:
         raise ReleaseError("diagnostic operation is not allowlisted")
     if operation in {
-        "infra_capacity_v1", SETTLEMENT_DIAGNOSTIC_OPERATION, "sse_production_preflight_v1",
+        "infra_capacity_v1", EXCAVATOR_FUEL_DIAGNOSTIC_OPERATION,
+        SETTLEMENT_DIAGNOSTIC_OPERATION, "sse_production_preflight_v1",
         "sse_qa_http_503_v1", "sse_qa_http_403_v1",
     }:
         expected_keys = {
             "infra_capacity_v1": INFRA_DIAGNOSTIC_METADATA_KEYS,
+            EXCAVATOR_FUEL_DIAGNOSTIC_OPERATION: {"operation"},
             SETTLEMENT_DIAGNOSTIC_OPERATION: {"operation"},
             "sse_production_preflight_v1": {"operation"},
             "sse_qa_http_503_v1": SSE_QA_HTTP_503_METADATA_KEYS,
@@ -3261,6 +3265,102 @@ def validate_sse_qa_http_403_report(raw: bytes, metadata: dict[str, object]) -> 
     return report
 
 
+EXCAVATOR_FUEL_DIAGNOSTIC_SOURCE = r'''
+import json
+import os
+
+import django
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+django.setup()
+
+from django.db import connection, transaction
+from references.models import Equipment
+
+if connection.vendor != "postgresql":
+    raise RuntimeError("excavator fuel diagnostic requires PostgreSQL")
+
+with transaction.atomic():
+    with connection.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        cursor.execute("SET LOCAL statement_timeout = '5000ms'")
+        cursor.execute("SET LOCAL lock_timeout = '1000ms'")
+        cursor.execute("SHOW transaction_read_only")
+        if cursor.fetchone() != ("on",):
+            raise RuntimeError("excavator fuel diagnostic transaction is not read only")
+        cursor.execute("SHOW transaction_isolation")
+        if cursor.fetchone() != ("repeatable read",):
+            raise RuntimeError("excavator fuel diagnostic snapshot is not repeatable read")
+
+    equipment = Equipment.objects.filter(
+        is_active=True,
+        equipment_type__name="Экскаватор",
+    ).order_by("garage_number").values_list(
+        "garage_number", "model_id", "model__fuel_capacity_limit_l",
+    )[:501]
+    rows = [
+        {"garage_number": number, "model_id": model_id, "capacity_l": capacity}
+        for number, model_id, capacity in equipment
+    ]
+    if len(rows) > 500:
+        raise RuntimeError("excavator fuel diagnostic exceeds its row limit")
+
+print(json.dumps({
+    "schema": 1,
+    "operation": "excavator_fuel_reference_v1",
+    "read_only": True,
+    "equipment": rows,
+    "summary": {"row_count": len(rows), "truncated": False},
+}))
+'''
+
+
+def validate_excavator_fuel_diagnostic_report(raw: bytes) -> dict[str, Any]:
+    invalid = "invalid excavator fuel diagnostic"
+    if not raw or len(raw) > DIAGNOSTIC_MAX_OUTPUT_BYTES:
+        raise ReleaseError(invalid)
+    try:
+        report = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReleaseError(invalid) from exc
+    if (
+        not isinstance(report, dict)
+        or set(report) != {"schema", "operation", "read_only", "equipment", "summary"}
+        or type(report["schema"]) is not int
+        or report["schema"] != 1
+        or report["operation"] != EXCAVATOR_FUEL_DIAGNOSTIC_OPERATION
+        or report["read_only"] is not True
+    ):
+        raise ReleaseError(invalid)
+    rows = report["equipment"]
+    summary = report["summary"]
+    if (
+        not isinstance(rows, list)
+        or len(rows) > DIAGNOSTIC_MAX_ROWS
+        or not isinstance(summary, dict)
+        or set(summary) != {"row_count", "truncated"}
+        or type(summary["row_count"]) is not int
+        or summary["row_count"] != len(rows)
+        or summary["truncated"] is not False
+    ):
+        raise ReleaseError(invalid)
+    numbers = set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"garage_number", "model_id", "capacity_l"}:
+            raise ReleaseError(invalid)
+        number, model_id, capacity = row["garage_number"], row["model_id"], row["capacity_l"]
+        if (
+            not isinstance(number, str) or not 1 <= len(number) <= 64
+            or not number.isprintable() or number in numbers
+            or (model_id is not None and (type(model_id) is not int or not 0 < model_id < 2**63))
+            or (capacity is not None and (type(capacity) is not int or not 0 <= capacity < 2**31))
+            or (model_id is None and capacity is not None)
+        ):
+            raise ReleaseError(invalid)
+        numbers.add(number)
+    return report
+
+
 SETTLEMENT_DIAGNOSTIC_SOURCE = r'''
 from datetime import date, timezone as utc
 from hashlib import sha256
@@ -3492,6 +3592,8 @@ def validate_settlement_diagnostic_report(raw: bytes) -> dict[str, Any]:
 def validate_diagnostic_report(raw: bytes, metadata: dict[str, object]) -> dict[str, Any]:
     if metadata.get("operation") == "infra_capacity_v1":
         return validate_infra_capacity_report(raw, metadata)
+    if metadata.get("operation") == EXCAVATOR_FUEL_DIAGNOSTIC_OPERATION:
+        return validate_excavator_fuel_diagnostic_report(raw)
     if metadata.get("operation") == SETTLEMENT_DIAGNOSTIC_OPERATION:
         return validate_settlement_diagnostic_report(raw)
     if metadata.get("operation") == "sse_qa_http_503_v1":
@@ -4493,6 +4595,7 @@ def run_diagnostic(manifest: dict[str, Any]) -> dict[str, Any]:
         return collect_sse_qa_http_403_report()
     source = {
         "infra_capacity_v1": INFRA_CAPACITY_SOURCE,
+        EXCAVATOR_FUEL_DIAGNOSTIC_OPERATION: EXCAVATOR_FUEL_DIAGNOSTIC_SOURCE,
         SETTLEMENT_DIAGNOSTIC_OPERATION: SETTLEMENT_DIAGNOSTIC_SOURCE,
         "trip_accounting_incident_v1": DIAGNOSTIC_QUERY_SOURCE,
     }[metadata["operation"]]
