@@ -66,10 +66,18 @@ function enableMachineSelection(slot) {
         const timeout = window.setTimeout(() => request.abort(), 15000);
         let card, heading;
         try {
-            const response = await fetch(url, {signal: request.signal, cache: "no-store"});
+            const fragmentUrl = new URL(url);
+            fragmentUrl.hash = "";
+            fragmentUrl.searchParams.set("_fragment", "card");
+            const response = await fetch(fragmentUrl, {
+                signal: request.signal,
+                credentials: "same-origin",
+                cache: "no-store",
+                redirect: "manual"
+            });
             if (controller !== request) return;
-            if (response.redirected) {
-                location.assign(response.url);
+            if (response.type === "opaqueredirect" || response.redirected) {
+                showStatus("Карточка недоступна. Откройте раздел заново и проверьте вход.");
                 return;
             }
             if ([401, 403].includes(response.status)) {
@@ -80,10 +88,12 @@ function enableMachineSelection(slot) {
             const template = document.createElement("template");
             template.innerHTML = await response.text();
             if (controller !== request) return;
-            card = template.content.querySelector("#history-card");
+            card = template.content.firstElementChild;
             const id = link.pathname.split("/").filter(Boolean).pop();
             heading = card?.querySelector("#history-card-heading");
-            if (!heading || card.dataset.equipmentId !== id) throw new Error("Unexpected card");
+            if (!heading || card.id !== "history-card" || card.nextElementSibling || card.dataset.equipmentId !== id) {
+                throw new Error("Unexpected card");
+            }
         } catch (error) {
             if (controller !== request) return;
             const status = showStatus(request.signal.aborted
