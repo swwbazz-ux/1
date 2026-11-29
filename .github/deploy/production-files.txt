@@ -1,4 +1,7 @@
-СИСТЕМА_MVP/backend/reports/management_shift_history.py
-СИСТЕМА_MVP/backend/static/css/management-shift-history.css
-СИСТЕМА_MVP/backend/static/js/management-shift-history.js
-СИСТЕМА_MVP/backend/templates/reports/management_shift_history.html
+СИСТЕМА_MVP/backend/rotations/arrival_roster_routing.py
+СИСТЕМА_MVP/backend/rotations/views.py
+СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_arrival_roster_routing.html
+СИСТЕМА_MVP/backend/templates/rotations/arrival_roster_index.html
+СИСТЕМА_MVP/backend/templates/rotations/timekeeper_dashboard.html
+СИСТЕМА_MVP/backend/templates/settlement/arrival_roster_routing_queue.html
+СИСТЕМА_MVP/backend/users/role_apps.py

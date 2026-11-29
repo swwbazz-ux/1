@@ -361,7 +361,7 @@ ROLE_APPS = (
         icon_slug='timekeeper',
         manifest_url='/timekeeper.webmanifest',
         service_worker_url='/timekeeper-sw.js',
-        shell_version='timekeeper-shell-v8',
+        shell_version='timekeeper-shell-v9',
     ),
     RoleApp(
         role_code='site_manager',

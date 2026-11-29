@@ -536,7 +536,7 @@ class RotationWorkflowTests(TestCase):
 
     def test_rotation_role_service_workers_use_updated_header_shells(self):
         expected_versions = {
-            'timekeeper': 'timekeeper-shell-v8',
+            'timekeeper': 'timekeeper-shell-v9',
             'site-manager': 'site-manager-shell-v10',
         }
 
