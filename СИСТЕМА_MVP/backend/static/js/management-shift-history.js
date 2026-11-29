@@ -12,7 +12,24 @@ function enableMachineSelection(slot) {
 
     function activateCard() {
         const panel = slot.querySelector(".history-overview");
-        if (panel) disconnect = prepareTimeline(panel);
+        if (!panel) return;
+        try {
+            disconnect = prepareTimeline(panel);
+        } catch (error) {
+            panel.hidden = true;
+            slot.querySelector(".history-controls").hidden = true;
+            const journal = slot.querySelector("#history-journal");
+            for (const row of journal.querySelectorAll("details")) row.hidden = false;
+            slot.querySelector("[data-period-empty]").hidden = journal.querySelector("details") !== null;
+            const message = document.createElement("p");
+            message.setAttribute("role", "status");
+            message.textContent = "Шкала недоступна. События смены можно посмотреть в журнале ниже.";
+            panel.before(message);
+        }
+    }
+
+    function selectUrl(url, push) {
+        if (push && url !== location.href) history.pushState(null, "", url);
     }
 
     function showStatus(message) {
@@ -27,58 +44,74 @@ function enableMachineSelection(slot) {
         return status;
     }
 
-    async function showMachine(link, url) {
+    async function showMachine(link, url, push = false) {
         controller?.abort();
+        controller = null;
         disconnect?.();
         disconnect = null;
         const previous = current;
         previous?.removeAttribute("aria-current");
-        current = link;
+        current = null;
         if (!link) {
             slot.replaceChildren();
+            selectUrl(url, push);
             document.title = "История смен";
             previous?.focus();
             return;
         }
         const request = new AbortController();
         controller = request;
-        link.setAttribute("aria-current", "true");
         const name = link.getAttribute("aria-label");
-        document.title = name + " · История смен";
         showStatus("Открывается карточка: " + name + "…");
+        const timeout = window.setTimeout(() => request.abort(), 15000);
+        let card, heading;
         try {
             const response = await fetch(url, {signal: request.signal, cache: "no-store"});
-            if (request.signal.aborted) return;
-            if (response.redirected || [401, 403].includes(response.status)) {
-                location.reload();
+            if (controller !== request) return;
+            if (response.redirected) {
+                location.assign(response.url);
+                return;
+            }
+            if ([401, 403].includes(response.status)) {
+                showStatus("Нет доступа к истории этой машины.");
                 return;
             }
             if (!response.ok) throw new Error("Card unavailable");
             const template = document.createElement("template");
             template.innerHTML = await response.text();
-            if (request.signal.aborted) return;
-            const card = template.content.querySelector("#history-card");
+            if (controller !== request) return;
+            card = template.content.querySelector("#history-card");
             const id = link.pathname.split("/").filter(Boolean).pop();
-            if (!card || card.dataset.equipmentId !== id) throw new Error("Unexpected card");
-            slot.replaceChildren(card);
-            activateCard();
-            const heading = card.querySelector("#history-card-heading");
-            document.title = heading.textContent + " · История смен";
-            heading.focus({preventScroll: true});
-            card.scrollIntoView({block: "start"});
+            heading = card?.querySelector("#history-card-heading");
+            if (!heading || card.dataset.equipmentId !== id) throw new Error("Unexpected card");
         } catch (error) {
-            if (request.signal.aborted) return;
-            const status = showStatus("Не удалось открыть карточку «" + name + "». ");
+            if (controller !== request) return;
+            const status = showStatus(request.signal.aborted
+                ? "Сервер долго отвечает. "
+                : "Не удалось открыть карточку «" + name + "». ");
             const retry = document.createElement("a");
             retry.href = url;
             retry.textContent = "Открыть отдельной страницей";
             retry.addEventListener("click", event => {
                 if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                if (retry.pathname !== location.pathname || retry.search !== location.search) return;
                 event.preventDefault();
                 location.reload();
             });
             status.append(retry);
+            return;
+        } finally {
+            window.clearTimeout(timeout);
+            if (controller === request) controller = null;
         }
+        slot.replaceChildren(card);
+        current = link;
+        link.setAttribute("aria-current", "true");
+        selectUrl(url, push);
+        document.title = heading.textContent + " · История смен";
+        activateCard();
+        heading.focus({preventScroll: true});
+        card.scrollIntoView({block: "start"});
     }
 
     window.addEventListener("pageshow", () => requestAnimationFrame(() => {
@@ -93,13 +126,12 @@ function enableMachineSelection(slot) {
         const link = event.target.closest("a.shift-history-machine, .history-machine-header a");
         if (!link || link.origin !== location.origin) return;
         event.preventDefault();
-        if (link.href !== location.href) history.pushState(null, "", link.href);
-        showMachine(link.matches(".shift-history-machine") ? link : null, link.href);
+        showMachine(link.matches(".shift-history-machine") ? link : null, link.href, true);
     });
     window.addEventListener("popstate", () => {
         const machine = machines.find(link => link.pathname === location.pathname);
         if (!machine && location.pathname !== listPath) return;
-        if (machine !== current) showMachine(machine, location.href);
+        if (controller || machine !== current || (!machine && slot.firstElementChild)) showMachine(machine, location.href);
     });
     activateCard();
 }
