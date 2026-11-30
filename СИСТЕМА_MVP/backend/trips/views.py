@@ -59,14 +59,14 @@ from downtimes.models import DowntimeEvent, DowntimeReason
 from references.equipment_states import DEFAULT_EQUIPMENT_STATES
 from references.models import DumpPoint, Equipment, EquipmentState, RockType, TruckCapacityRule
 from references.rock_catalog import CANONICAL_ROCK_NAMES
-from shifts.models import EmployeeShift, EquipmentPlanGroup, ShiftClientAction
+from shifts.models import EmployeeShift, ShiftClientAction
 from shifts.models import PlanAssignmentStatus, PlanCalculationMode, ShiftType
 from shifts.services import (
     ExcavatorShiftCloseConfirmationRequired,
     ExcavatorShiftError,
     aggregate_completed_trip_facts_by_shift,
     calculate_open_shift_progress,
-    calculate_plan_group_progress_from_facts,
+    calculate_unstaffed_truck_plans,
     calculate_progress_from_snapshot_facts,
     calculate_truck_shift_progress_batch,
     close_excavator_shift,
@@ -325,19 +325,6 @@ def calculate_dispatcher_snapshot_progress(shift, equipment=None):
     if not shift.plan_status:
         return dispatcher_empty_snapshot_progress(shift=shift, equipment=equipment)
     return calculate_open_shift_progress(shift)
-
-
-def dispatcher_trip_facts_by_truck(trips):
-    rows = (
-        trips.order_by()
-        .values('truck_id')
-        .annotate(
-            trip_count=Count('id'),
-            volume_m3=Sum('volume_m3'),
-            tonnage=Sum('tonnage'),
-        )
-    )
-    return {row['truck_id']: row for row in rows}
 
 
 def format_dispatcher_plan_number(value):
@@ -1995,32 +1982,16 @@ def build_dispatcher_dashboard_context(
     truck_equipment_ids = {truck.id for truck in trucks_list}
     excavator_equipment_ids = {excavator.id for excavator in excavators_list}
     inactive_truck_ids = truck_equipment_ids.difference(open_shift_by_equipment_id)
-    plan_group_by_equipment_id = {}
-    plan_groups = (
-        EquipmentPlanGroup.objects
-        .filter(equipment__id__in=inactive_truck_ids)
-        .prefetch_related('equipment')
-        .order_by('-is_active', '-active_from', 'name')
-        .distinct()
-    )
-    for plan_group in plan_groups:
-        for planned_equipment in plan_group.equipment.all():
-            if planned_equipment.id in inactive_truck_ids:
-                plan_group_by_equipment_id.setdefault(planned_equipment.id, plan_group)
-
     # Без смены водителя учитываем погрузки по самосвалу за весь производственный
     # период. Переназначение и смена экскаватора не влияют на этот факт.
     loaded_in_production_shift = (
         Q(loaded_at__gte=production_shift_start, loaded_at__lt=production_shift_end)
         | Q(loaded_at__isnull=True, created_at__gte=production_shift_start, created_at__lt=production_shift_end)
     )
-    inactive_truck_facts = (
-        dispatcher_trip_facts_by_truck(
-            Trip.objects.filter(truck_id__in=plan_group_by_equipment_id.keys())
-            .exclude(status=TripStatus.CANCELLED)
-            .filter(loaded_in_production_shift)
-        )
-        if plan_group_by_equipment_id else {}
+    inactive_truck_plans = calculate_unstaffed_truck_plans(
+        (truck for truck in trucks_list if truck.pk in inactive_truck_ids),
+        dispatcher_plan_date, dispatcher_plan_shift_type,
+        Trip.objects.filter(loaded_in_production_shift),
     )
     selected_equipment_shifts = list(open_shift_by_equipment_id.values())
     snapshot_trip_facts = aggregate_completed_trip_facts_by_shift(
@@ -2057,14 +2028,8 @@ def build_dispatcher_dashboard_context(
                     shift,
                     snapshot_trip_facts['loading'].get(shift.id),
                 )
-            elif equipment_id in plan_group_by_equipment_id:
-                progress = calculate_plan_group_progress_from_facts(
-                    equipment,
-                    plan_group_by_equipment_id[equipment_id],
-                    dispatcher_plan_date,
-                    dispatcher_plan_shift_type,
-                    inactive_truck_facts.get(equipment_id),
-                )
+            elif equipment_id in inactive_truck_plans:
+                progress = inactive_truck_plans[equipment_id]
             else:
                 progress = calculate_dispatcher_snapshot_progress(shift, equipment=equipment)
             plan_by_equipment_id[equipment_id] = plan_progress_display_context(progress)

@@ -8,7 +8,7 @@ from core.models import OfflineFieldEvent, OfflineFieldEventStatus
 from core.production_time import BUSINESS_TIME_ZONE
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import DumpPoint, Equipment, EquipmentType, RockType
-from shifts.models import EmployeeShift, PlanAssignmentStatus, PlanCalculationMode, ShiftType
+from shifts.models import EmployeeShift, EquipmentPlanGroup, PlanAssignmentStatus, PlanCalculationMode, ShiftType
 from trips.models import Trip, TripClientAction, TripStatus
 from users.models import Employee, EmployeeAccess, Role
 
@@ -197,6 +197,34 @@ class ManagementShiftHistoryTests(TestCase):
         self.assertIsNone(excavators[self.empty.pk].history_plan)
         fragment = self.get_history(self.excavator, _fragment='card')
         self.assertNotContains(fragment, 'shift-history-plan-percent')
+
+    def test_truck_without_driver_shift_uses_dispatcher_group_plan_and_loads(self):
+        self.login(self.manager_access)
+        group = EquipmentPlanGroup.objects.create(
+            code='history-truck-plan', name='План группы', calculation_mode=PlanCalculationMode.TRIPS,
+            plan_value=2, active_from=date(2026, 11, 26),
+        )
+        group.equipment.add(self.truck)
+        EquipmentPlanGroup.objects.filter(pk=group.pk).update(updated_at=_at(26, 18))
+        self.create_trip(
+            loaded_at=_at(26, 22), load_time_source='excavator_device', status=TripStatus.LOADED_WAITING_UNLOAD,
+        )
+        self.create_trip(
+            loaded_at=_at(26, 23), load_time_source='excavator_device', status=TripStatus.CANCELLED,
+        )
+
+        with patch('reports.views.timezone.now', return_value=_at(27, 8)):
+            response = self.get_history()
+            truck, = response.context['trucks']
+            self.assertFalse(truck.history_has_shift)
+            self.assertEqual(truck.history_trip_count, 0)
+            self.assertEqual(truck.history_plan['percent'], 50)
+            self.assertContains(response, '50% по погрузкам')
+
+            EquipmentPlanGroup.objects.filter(pk=group.pk).update(plan_value=5, updated_at=_at(27, 8))
+            historical_truck, = self.get_history().context['trucks']
+            self.assertIsNone(historical_truck.history_plan)
+            self.assertIn('Есть погрузки', historical_truck.history_state_label)
 
     def test_fleet_links_use_numeric_then_natural_series_order_for_both_types(self):
         self.login(self.manager_access)

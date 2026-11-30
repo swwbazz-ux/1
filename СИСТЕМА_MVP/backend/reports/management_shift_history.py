@@ -16,6 +16,7 @@ from references.models import Equipment, EquipmentType
 from shifts.services import (
     aggregate_completed_trip_facts_by_shift,
     calculate_progress_from_snapshot_facts,
+    calculate_unstaffed_truck_plans,
     progress_cycle_visual_context,
 )
 from shifts.models import EmployeeShift
@@ -309,6 +310,7 @@ def _fleet_shift_status(items, shifts, activity_ids, trip_counts, *, fact_kind, 
             item.history_state = 'empty'
             item.history_state_label = 'Нет записей за смену'
         item.history_trip_count = trip_counts.get(item.pk, 0) if item.history_state != 'empty' else None
+        item.history_has_shift = shift is not None
         item.history_plan = None
         if shift and shift.plan_status:
             progress = calculate_progress_from_snapshot_facts(shift, facts.get(shift.pk))
@@ -372,9 +374,10 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
         excavator_counts = _fleet_trip_counts(excavator_trips.exclude(status=TripStatus.CANCELLED), 'excavator_id')
         truck_counts = _fleet_trip_counts(truck_unloads, 'truck_id')
         excavator_activity = downtime_ids | excavator_counts.keys()
-        truck_activity = downtime_ids | truck_counts.keys() | set(
+        truck_load_ids = set(
             truck_dispatches.exclude(status=TripStatus.CANCELLED).order_by().values_list('truck_id', flat=True).distinct(),
         )
+        truck_activity = downtime_ids | truck_counts.keys() | truck_load_ids
         _fleet_shift_status(
             excavators, excavator_shifts, excavator_activity, excavator_counts,
             fact_kind='loading', period_finished=now >= end,
@@ -382,6 +385,16 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
         _fleet_shift_status(
             trucks, driver_shifts, truck_activity, truck_counts, fact_kind='unloading', period_finished=now >= end,
         )
+        unstaffed = [item for item in trucks if not item.history_has_shift and item.pk in truck_load_ids]
+        fallback_plans = calculate_unstaffed_truck_plans(
+            unstaffed, date, shift_type, truck_dispatches, group_cutoff=end if now >= end else None,
+        )
+        for item in unstaffed:
+            item.history_state_label = 'Есть погрузки, смена водителя не открыта'
+            plan = fallback_plans.get(item.pk)
+            if plan and plan['progress_percent'] is not None:
+                item.history_plan = progress_cycle_visual_context(plan['progress_percent'])
+                item.history_plan_from_loads = True
     equipment, kind = next(
         ((item, kind) for kind, items in (('excavator', excavators), ('truck', trucks))
          for item in items if item.pk == equipment_id), (None, ''),

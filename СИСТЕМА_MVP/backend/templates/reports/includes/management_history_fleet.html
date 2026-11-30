@@ -6,8 +6,8 @@
         {% for item in items %}
         <a class="shift-history-machine" href="{% url 'management_shift_history_detail' item.pk %}?{{ shift_query }}#history-card"
             aria-label="{{ label }} №{{ item.garage_number }}{% if not item.is_active %}, в архиве{% endif %}"
-            aria-description="{{ item.history_state_label }}{% if item.history_trip_count != None %} · {{ trip_label }}: {{ item.history_trip_count }}{% endif %}{% if item.history_plan %}, выполнение плана {{ item.history_plan.percent }}%{% endif %}"
-            title="{{ item.history_state_label }}{% if item.history_trip_count != None %} · {{ trip_label }}: {{ item.history_trip_count }}{% endif %}{% if item.history_plan %} · План {{ item.history_plan.percent }}%{% endif %}"
+            aria-description="{{ item.history_state_label }}{% if item.history_trip_count != None %} · {{ trip_label }}: {{ item.history_trip_count }}{% endif %}{% if item.history_plan %}, выполнение плана {{ item.history_plan.percent }}%{% if item.history_plan_from_loads %} по погрузкам{% endif %}{% endif %}"
+            title="{{ item.history_state_label }}{% if item.history_trip_count != None %} · {{ trip_label }}: {{ item.history_trip_count }}{% endif %}{% if item.history_plan %} · Выполнение плана {{ item.history_plan.percent }}%{% if item.history_plan_from_loads %} по погрузкам{% endif %}{% endif %}"
             data-shift-state="{{ item.history_state }}"{% if item.history_plan %}
             data-plan-phase="{{ item.history_plan.phase }}"{% if item.history_plan.is_overrun %} data-plan-overrun{% endif %}
             style="--history-plan-progress: {{ item.history_plan.loop_progress|unlocalize }}%;"{% endif %}
