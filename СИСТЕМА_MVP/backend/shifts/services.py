@@ -1538,36 +1538,42 @@ def calculate_plan_group_progress_from_facts(equipment, group, date, shift_type,
     return result
 
 
-def calculate_unstaffed_truck_plans(trucks, date, shift_type, loads, *, group_cutoff=None):
-    """Use the group plan and load facts when no driver shift snapshot exists."""
-    trucks_by_id = {truck.pk: truck for truck in trucks}
-    if not trucks_by_id:
+def calculate_group_load_plans(equipment, date, shift_type, loads, *, equipment_field, group_cutoff=None):
+    """Use the group plan and load facts when no equipment shift snapshot exists."""
+    equipment_by_id = {item.pk: item for item in equipment}
+    if not equipment_by_id:
         return {}
     groups = (
-        EquipmentPlanGroup.objects.filter(equipment__id__in=trucks_by_id)
+        EquipmentPlanGroup.objects.filter(equipment__id__in=equipment_by_id)
         .prefetch_related('equipment').order_by('-is_active', '-active_from', 'name').distinct()
     )
-    by_truck = {}
+    by_equipment = {}
     for group in groups:
-        for truck in group.equipment.all():
-            if truck.pk in trucks_by_id:
-                by_truck.setdefault(truck.pk, group)
+        for item in group.equipment.all():
+            if item.pk in equipment_by_id:
+                by_equipment.setdefault(item.pk, group)
     if group_cutoff is not None:
         # Group settings are mutable. A later edit is insufficient evidence
         # of the plan that applied to an already finished production shift.
-        by_truck = {pk: group for pk, group in by_truck.items() if group.updated_at <= group_cutoff}
-    if not by_truck:
+        by_equipment = {pk: group for pk, group in by_equipment.items() if group.updated_at <= group_cutoff}
+    if not by_equipment:
         return {}
     facts = {
-        row['truck_id']: row for row in loads.filter(truck_id__in=by_truck)
-        .exclude(status=TripStatus.CANCELLED).order_by().values('truck_id').annotate(
+        row[equipment_field]: row for row in loads.filter(**{f'{equipment_field}__in': by_equipment})
+        .exclude(status=TripStatus.CANCELLED).order_by().values(equipment_field).annotate(
             trip_count=Count('pk'), volume_m3=Sum('volume_m3'), tonnage=Sum('tonnage'),
         )
     }
     return {
-        pk: calculate_plan_group_progress_from_facts(trucks_by_id[pk], group, date, shift_type, facts.get(pk))
-        for pk, group in by_truck.items()
+        pk: calculate_plan_group_progress_from_facts(equipment_by_id[pk], group, date, shift_type, facts.get(pk))
+        for pk, group in by_equipment.items()
     }
+
+
+def calculate_unstaffed_truck_plans(trucks, date, shift_type, loads, *, group_cutoff=None):
+    return calculate_group_load_plans(
+        trucks, date, shift_type, loads, equipment_field='truck_id', group_cutoff=group_cutoff,
+    )
 
 
 def calculate_progress_from_snapshot(shift, trips):

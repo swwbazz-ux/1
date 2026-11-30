@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-truck-colors1">
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-excavator-colors1">
 {% endblock %}
 
 {% block body %}
@@ -42,7 +42,7 @@
             <span class="shift-history-status-legend">
                 <span><i data-shift-state="closed" aria-hidden="true"></i> Смена закрыта</span>
                 <span><i data-shift-state="activity" aria-hidden="true"></i> Есть записи</span>
-                <span title="У самосвалов: серый сектор — погрузки без смены водителя, зелёный — рейсы в смене водителя">Рейсы слева, % плана справа</span>
+                <span title="Серый — погрузки или рейсы без смены техники, зелёный — план по смене">Рейсы слева, % плана справа</span>
             </span>
         </form>
 

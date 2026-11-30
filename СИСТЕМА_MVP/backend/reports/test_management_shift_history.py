@@ -226,6 +226,40 @@ class ManagementShiftHistoryTests(TestCase):
             self.assertIsNone(historical_truck.history_plan)
             self.assertIn('Есть погрузки', historical_truck.history_state_label)
 
+    @override_settings(PORTAL_EMPLOYEE_SCOPE_PROVIDER='reports.test_management_shift_history._site_scope')
+    def test_driver_load_marks_an_unstaffed_excavator_and_uses_its_group_plan(self):
+        self.login(self.manager_access)
+        group = EquipmentPlanGroup.objects.create(
+            code='history-excavator-plan', name='План экскаватора', calculation_mode=PlanCalculationMode.TRIPS,
+            plan_value=4, active_from=date(2026, 11, 26),
+        )
+        group.equipment.add(self.excavator)
+        EquipmentPlanGroup.objects.filter(pk=group.pk).update(updated_at=_at(26, 18))
+        self.create_trip(
+            excavator_operator=None, driver=self.operator, loaded_at=_at(26, 22),
+            load_time_source='driver_device', status=TripStatus.UNCONTROLLED,
+        )
+        self.create_trip(
+            excavator_operator=None, driver=self.outside_access.employee, loaded_at=_at(26, 23),
+            load_time_source='driver_device', status=TripStatus.UNCONTROLLED,
+        )
+        self.create_trip(
+            excavator_operator=None, driver=self.operator, loaded_at=_at(27, 1),
+            load_time_source='driver_device', status=TripStatus.CANCELLED,
+        )
+        with patch('reports.views.timezone.now', return_value=_at(27, 8)):
+            response = self.get_history()
+            excavator, = response.context['excavators']
+            self.assertTrue(excavator.history_driver_load_outside_shift)
+            self.assertEqual(excavator.history_trip_count, 1)
+            self.assertEqual(excavator.history_plan['percent'], 25)
+            self.assertContains(response, 'data-excavator-driver-load')
+
+            EquipmentPlanGroup.objects.filter(pk=group.pk).update(updated_at=_at(27, 8))
+            tile, = self.get_history().context['excavators']
+            self.assertTrue(tile.history_driver_load_outside_shift)
+            self.assertIsNone(tile.history_plan)
+
     def test_fleet_links_use_numeric_then_natural_series_order_for_both_types(self):
         self.login(self.manager_access)
         Equipment.objects.filter(pk__in=[self.excavator.pk, self.empty.pk, self.truck.pk]).update(is_active=False)

@@ -104,9 +104,12 @@
     --history-plan-color: var(--gd-orange);
     --history-plan-under-fill: var(--gd-cyan);
 }
-.shift-history-machine[data-truck-plan="loads"] { --history-plan-color: var(--gd-muted); }
-.shift-history-machine[data-truck-plan="shift"] { --history-plan-color: var(--gd-green); }
-.shift-history-machine[data-truck-plan][data-plan-overrun] { --history-plan-under-fill: var(--history-plan-color); }
+.shift-history-machine:is([data-truck-plan="loads"], [data-excavator-driver-load]) { --history-plan-color: var(--gd-muted); }
+.shift-history-machine:is([data-truck-plan="shift"], [data-excavator-plan-shift]) { --history-plan-color: var(--gd-green); }
+.shift-history-machine:is([data-truck-plan], [data-excavator-driver-load], [data-excavator-plan-shift])[data-plan-overrun] { --history-plan-under-fill: var(--history-plan-color); }
+.shift-history-machine[data-excavator-driver-load]:not([data-plan-phase]) {
+    background: color-mix(in srgb, var(--gd-muted) 24%, var(--gd-panel-soft));
+}
 .shift-history-machine[data-plan-phase]:not([data-plan-phase=""])::before {
     content: "";
     position: absolute;

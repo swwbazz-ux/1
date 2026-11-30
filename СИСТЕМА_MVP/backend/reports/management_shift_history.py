@@ -15,6 +15,7 @@ from downtimes.models import DowntimeEvent
 from references.models import Equipment, EquipmentType
 from shifts.services import (
     aggregate_completed_trip_facts_by_shift,
+    calculate_group_load_plans,
     calculate_progress_from_snapshot_facts,
     calculate_unstaffed_truck_plans,
     progress_cycle_visual_context,
@@ -93,6 +94,12 @@ def _with_load_clock(trips):
     )
 
 
+def _driver_created_load():
+    return Q(load_time_source='driver_device') | Exists(TripClientAction.objects.filter(
+        trip_id=OuterRef('pk'), action_type='driver_manual_loaded',
+    ))
+
+
 def _shift_trips(equipment_ids, shifts, start, end, employee_scope):
     # A linked loading shift owns the trip. Legacy rows use the same fallback
     # as shift analytics, unless a dispatch time from the device is available.
@@ -108,7 +115,10 @@ def _shift_trips(equipment_ids, shifts, start, end, employee_scope):
         | legacy
     )
     if employee_scope is not None:
-        unlinked &= Q(excavator_operator_id__in=employee_scope)
+        unlinked &= (
+            Q(excavator_operator_id__in=employee_scope)
+            | (Q(excavator_operator__isnull=True, driver_id__in=employee_scope) & _driver_created_load())
+        )
     return (
         _with_load_clock(Trip.objects.filter(excavator_id__in=equipment_ids))
         .filter(
@@ -385,6 +395,27 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
         _fleet_shift_status(
             trucks, driver_shifts, truck_activity, truck_counts, fact_kind='unloading', period_finished=now >= end,
         )
+        unstaffed_excavators = [item for item in excavators if not item.history_has_shift]
+        if unstaffed_excavators:
+            driver_loads = excavator_trips.filter(
+                _driver_created_load(), loading_shift__isnull=True,
+                excavator_id__in=[item.pk for item in unstaffed_excavators],
+            ).exclude(status=TripStatus.CANCELLED)
+            driver_load_ids = set(driver_loads.order_by().values_list('excavator_id', flat=True).distinct())
+            driver_plans = calculate_group_load_plans(
+                (item for item in unstaffed_excavators if item.pk in driver_load_ids),
+                date, shift_type, driver_loads, equipment_field='excavator_id',
+                group_cutoff=end if now >= end else None,
+            )
+            for item in unstaffed_excavators:
+                if item.pk not in driver_load_ids:
+                    continue
+                item.history_driver_load_outside_shift = True
+                item.history_state_label = 'Рейсы оформлены водителем, смена экскаватора не открыта'
+                plan = driver_plans.get(item.pk)
+                if plan and plan['progress_percent'] is not None:
+                    item.history_plan = progress_cycle_visual_context(plan['progress_percent'])
+                    item.history_plan_from_loads = True
         unstaffed = [item for item in trucks if not item.history_has_shift and item.pk in truck_load_ids]
         fallback_plans = calculate_unstaffed_truck_plans(
             unstaffed, date, shift_type, truck_dispatches, group_cutoff=end if now >= end else None,
