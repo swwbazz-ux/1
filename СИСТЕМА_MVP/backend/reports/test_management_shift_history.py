@@ -333,6 +333,45 @@ class ManagementShiftHistoryTests(TestCase):
         self.assertContains(response, '26.11 18:40:00')
         self.assertContains(response, '40 мин')
 
+    @override_settings(PORTAL_EMPLOYEE_SCOPE_PROVIDER='reports.test_management_shift_history._site_scope')
+    def test_deputy_shift_history_uses_own_routes_and_inherits_access_barriers(self):
+        deputy_role = Role.objects.get(code='deputy_mining_manager')
+        deputy = self._access(deputy_role, 'Заместитель для проверки')
+        outsider = self._access(deputy_role, 'За пределами участка')
+        listing = reverse('deputy_shift_history')
+        detail = reverse('deputy_shift_history_detail', args=[self.excavator.pk])
+        excluded = reverse('deputy_shift_history_detail', args=[self.empty.pk])
+        query = {'date': '2026-11-26', 'shift_type': 'night'}
+        fragment = {**query, '_fragment': 'card'}
+        self.create_trip(status=TripStatus.UNCONTROLLED, loaded_at=_at(26, 22), load_time_source='excavator_device')
+        EmployeeShift.objects.create(
+            employee=outsider.employee, equipment=self.empty, shift_type=ShiftType.NIGHT, opened_at=_at(26, 19),
+        )
+        self.assertRedirects(self.client.get(detail, fragment), reverse('login'), fetch_redirect_response=False)
+        for access in (self.dispatcher_access, self.manager_access, outsider):
+            self.login(access)
+            self.assertEqual(self.client.get(listing, query).status_code, 403)
+            self.assertEqual(self.client.get(detail, fragment).status_code, 403)
+
+        self.login(deputy)
+        placement_reports = self.client.get(reverse('deputy_mining_manager_reports'))
+        self.assertContains(placement_reports, f'href="{listing}"')
+        fleet = self.client.get(listing, query)
+        self.assertContains(fleet, detail)
+        self.assertContains(fleet, 'deputy-console-header')
+        self.assertNotContains(fleet, excluded)
+        card = self.client.get(detail, fragment)
+        self.assertContains(card, 'Экскаватор №105')
+        self.assertContains(card, '26.11 22:00:00')
+        self.assertContains(card, listing)
+        self.assertNotContains(card, 'deputy-console-header')
+        self.assertIn('no-store', card.headers['Cache-Control'])
+        self.assertEqual(self.client.get(excluded, fragment).status_code, 404)
+        self.assertEqual(self.client.post(detail, query).status_code, 405)
+        self.assertEqual(self.get_history().status_code, 403)
+        EmployeeAccess.objects.filter(pk=deputy.pk).update(status=EmployeeAccess.Status.BLOCKED)
+        self.assertEqual(self.client.get(detail, fragment).status_code, 403)
+
     def test_role_and_method_barriers_on_direct_link(self):
         detail = reverse('management_shift_history_detail', args=[self.excavator.pk])
         self.assertRedirects(self.client.get(detail), reverse('login'), fetch_redirect_response=False)

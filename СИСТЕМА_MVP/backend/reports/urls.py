@@ -190,6 +190,14 @@ urlpatterns = [
         name='management_registration_dashboard',
     ),
     path('reports/management/dynamics/', management_dynamics_view, name='management_dynamics'),
+    path(
+        'deputy-mining-manager/shift-history/', management_shift_history_view,
+        {'deputy': True}, name='deputy_shift_history',
+    ),
+    path(
+        'deputy-mining-manager/shift-history/<int:equipment_id>/', management_shift_history_view,
+        {'deputy': True}, name='deputy_shift_history_detail',
+    ),
     path('reports/management/shift-history/', management_shift_history_view, name='management_shift_history'),
     path(
         'reports/management/shift-history/<int:equipment_id>/',

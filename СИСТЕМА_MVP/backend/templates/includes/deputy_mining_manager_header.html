@@ -25,6 +25,11 @@
             <a class="{% if active_section == 'reports' %}is-active{% endif %}"
                href="{% url 'deputy_mining_manager_reports' %}"
                {% if active_section == 'reports' %}aria-current="page"{% endif %}>Отчёты</a>
+            {% if access.role.code == 'deputy_mining_manager' and not request.observer_mode %}
+            <a class="{% if active_section == 'shift_history' %}is-active{% endif %}"
+               href="{% url 'deputy_shift_history' %}"
+               {% if active_section == 'shift_history' %}aria-current="page"{% endif %}>История смен</a>
+            {% endif %}
             <a href="{% url 'deputy_dispatcher_control' %}">Диспетчерский пульт</a>
         </nav>
     </section>
@@ -32,7 +37,7 @@
     <section class="admin-console-actions" aria-label="Настройки и выход">
         <button type="button"
                 class="admin-theme-button"
-                data-admin-theme-toggle
+                {% if history_is_deputy %}data-dispatcher-theme-toggle{% else %}data-admin-theme-toggle{% endif %}
                 data-theme-icon="sun"
                 aria-label="Переключить дневной и ночной режим"
                 title="Переключить дневной и ночной режим"></button>

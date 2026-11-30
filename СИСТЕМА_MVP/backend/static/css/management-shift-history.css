@@ -11,6 +11,7 @@
     transform: none;
     overflow: visible;
 }
+.shift-history-shell.deputy-shell { --admin-interface-scale: 1; }
 .shift-history-shell.dispatcher-day { color-scheme: light; }
 .shift-history-shell .management-dashboard-board {
     grid-template-columns: minmax(0, 1fr);
@@ -251,10 +252,11 @@
         min-height: calc(100dvh - 16px);
         gap: 8px;
     }
-    .shift-history-shell :is(.management-workplace-header, .shift-history-groups, #history-selection) {
+    .shift-history-shell :is(.management-workplace-header, .deputy-console-header, .shift-history-groups, #history-selection) {
         grid-column: 1 / -1;
     }
     .shift-history-shell .management-section-heading { align-self: center; }
+    .shift-history-shell.deputy-shell .shift-history-filters { grid-column: 1 / -1; }
     .shift-history-shell .shift-history-filters {
         margin-top: 0;
         padding: 5px 8px;

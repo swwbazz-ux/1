@@ -4,17 +4,28 @@
 {% block title %}{% if equipment %}{% if equipment_kind == 'truck' %}Самосвал{% else %}Экскаватор{% endif %} №{{ equipment.garage_number }} · {% endif %}История смен{% endblock %}
 {% block body_class %}dispatcher-control-screen shift-history-screen{% endblock %}
 {% block extra_head %}
+{% if history_is_deputy %}
+{% include "includes/deputy_mining_manager_pwa_head.html" %}
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261125-dispatcher-nav">
+{% else %}
 {% include "reports/includes/management_pwa_head.html" %}
+{% endif %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-excavator-colors1">
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-deputy1">
 {% endblock %}
 
 {% block body %}
-<main class="dispatcher-shell dispatcher-analytics-shell shift-history-shell dispatcher-night" data-dispatcher-theme>
+<main class="dispatcher-shell dispatcher-analytics-shell shift-history-shell {% if history_is_deputy %}admin-shell admin-exports-shell deputy-shell dispatcher-day admin-day{% else %}dispatcher-night{% endif %}" data-dispatcher-theme{% if history_is_deputy %} data-deputy-history-theme{% endif %}>
     <script>
         (function (shell) {
             try {
-                var theme = localStorage.getItem("dispatcher-theme") || localStorage.getItem("dispatcherTheme");
+                var deputy = shell.hasAttribute("data-deputy-history-theme");
+                var theme = deputy ? localStorage.getItem("admin-theme") || "day"
+                    : localStorage.getItem("dispatcher-theme") || localStorage.getItem("dispatcherTheme");
+                if (deputy && theme === "night") {
+                    shell.classList.replace("admin-day", "admin-night");
+                    shell.classList.replace("dispatcher-day", "dispatcher-night");
+                }
                 if (theme === "day") shell.classList.replace("dispatcher-night", "dispatcher-day");
             } catch (error) {
                 // The default theme is already present if storage is unavailable.
@@ -22,10 +33,14 @@
         })(document.currentScript.parentElement);
     </script>
     <section class="dispatcher-analytics-board management-dashboard-board" aria-label="История смен">
-        {% include "reports/includes/management_report_header.html" with active="shift_history" title="История смен" %}
+        {% if history_is_deputy %}
+            {% include "includes/deputy_mining_manager_header.html" with active_section="shift_history" screen_title="История смен" screen_subtitle="Экскаваторы и самосвалы за выбранную смену." %}
+        {% else %}
+            {% include "reports/includes/management_report_header.html" with active="shift_history" title="История смен" %}
+        {% endif %}
         <form class="dispatcher-report-filters shift-history-filters" method="get"
-            data-list-url="{% url 'management_shift_history' %}"
-            action="{% if equipment %}{% url 'management_shift_history_detail' equipment.pk %}#history-card{% else %}{% url 'management_shift_history' %}{% endif %}">
+            data-list-url="{% url history_list_route %}"
+            action="{% if equipment %}{% url history_detail_route equipment.pk %}#history-card{% else %}{% url history_list_route %}{% endif %}">
             <label>
                 <span>Дата смены</span>
                 <input type="date" name="date" value="{{ date_value }}" required>
@@ -57,5 +72,6 @@
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
+{% if history_is_deputy %}<script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>{% endif %}
 <script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-fleet-sector1" defer></script>
 {% endblock %}

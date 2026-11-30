@@ -6366,8 +6366,8 @@ def management_dashboard_view(request):
 
 @never_cache
 @require_GET
-def management_shift_history_view(request, equipment_id=None):
-    access = get_reports_access(request, {'manager'})
+def management_shift_history_view(request, equipment_id=None, *, deputy=False):
+    access = get_reports_access(request, {'deputy_mining_manager' if deputy else 'manager'})
     if not access and not request.session.get('employee_access_id'):
         return redirect('login')
     if (
@@ -6417,6 +6417,9 @@ def management_shift_history_view(request, equipment_id=None):
     return render(request, template, {
         **context,
         'access': access,
+        'history_is_deputy': deputy,
+        'history_list_route': 'deputy_shift_history' if deputy else 'management_shift_history',
+        'history_detail_route': 'deputy_shift_history_detail' if deputy else 'management_shift_history_detail',
         'date_value': query['date'],
         'shift_type': shift_type,
         'shift_query': urlencode(query),

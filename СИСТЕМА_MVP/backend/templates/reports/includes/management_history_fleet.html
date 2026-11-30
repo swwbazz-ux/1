@@ -4,7 +4,7 @@
     {% if items %}
     <div class="shift-history-fleet">
         {% for item in items %}
-        <a class="shift-history-machine" href="{% url 'management_shift_history_detail' item.pk %}?{{ shift_query }}#history-card"
+        <a class="shift-history-machine" href="{% url history_detail_route item.pk %}?{{ shift_query }}#history-card"
             aria-label="{{ label }} №{{ item.garage_number }}{% if not item.is_active %}, в архиве{% endif %}"
             aria-description="{{ item.history_state_label }}{% if item.history_trip_count != None %} · {{ trip_label }}: {{ item.history_trip_count }}{% endif %}{% if item.history_plan %}, выполнение плана {{ item.history_plan.percent }}%{% if item.history_plan_from_loads %} по погрузкам{% elif is_truck %} по смене водителя{% endif %}{% endif %}"
             title="{{ item.history_state_label }}{% if item.history_trip_count != None %} · {{ trip_label }}: {{ item.history_trip_count }}{% endif %}{% if item.history_plan %} · Выполнение плана {{ item.history_plan.percent }}%{% if item.history_plan_from_loads %} по погрузкам{% elif is_truck %} по смене водителя{% endif %}{% endif %}"

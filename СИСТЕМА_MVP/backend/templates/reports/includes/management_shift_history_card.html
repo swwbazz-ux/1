@@ -8,7 +8,7 @@
                 <h2 id="history-card-heading" tabindex="-1">{% if equipment_kind == 'truck' %}Самосвал{% else %}Экскаватор{% endif %} №{{ equipment.garage_number }}</h2>
             </div>
         </div>
-        <a href="{% url 'management_shift_history' %}?{{ shift_query }}">К выбору техники</a>
+        <a href="{% url history_list_route %}?{{ shift_query }}">К выбору техники</a>
     </header>
     {% if events %}
     <dl class="shift-history-totals">
