@@ -104,6 +104,9 @@
     --history-plan-color: var(--gd-orange);
     --history-plan-under-fill: var(--gd-cyan);
 }
+.shift-history-machine[data-truck-plan="loads"] { --history-plan-color: var(--gd-muted); }
+.shift-history-machine[data-truck-plan="shift"] { --history-plan-color: var(--gd-green); }
+.shift-history-machine[data-truck-plan][data-plan-overrun] { --history-plan-under-fill: var(--history-plan-color); }
 .shift-history-machine[data-plan-phase]:not([data-plan-phase=""])::before {
     content: "";
     position: absolute;

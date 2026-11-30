@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-fleet-sector1">
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-truck-colors1">
 {% endblock %}
 
 {% block body %}
@@ -42,13 +42,13 @@
             <span class="shift-history-status-legend">
                 <span><i data-shift-state="closed" aria-hidden="true"></i> Смена закрыта</span>
                 <span><i data-shift-state="activity" aria-hidden="true"></i> Есть записи</span>
-                <span>Рейсы слева, % плана справа</span>
+                <span title="У самосвалов: серый сектор — погрузки без смены водителя, зелёный — рейсы в смене водителя">Рейсы слева, % плана справа</span>
             </span>
         </form>
 
         <div class="shift-history-groups">
             {% include "reports/includes/management_history_fleet.html" with items=excavators heading="Экскаваторы" label="Экскаватор" trip_label="Отправлено рейсов" empty="Нет доступных экскаваторов для выбранной смены." icon="img/equipment/excavator-gray.png" heading_id="history-excavators" %}
-            {% include "reports/includes/management_history_fleet.html" with items=trucks heading="Самосвалы" label="Самосвал" trip_label="Завершено рейсов" empty="Нет доступных самосвалов для выбранной смены." icon="img/equipment/truck-gray.png" heading_id="history-trucks" %}
+            {% include "reports/includes/management_history_fleet.html" with items=trucks is_truck=True heading="Самосвалы" label="Самосвал" trip_label="Завершено рейсов" empty="Нет доступных самосвалов для выбранной смены." icon="img/equipment/truck-gray.png" heading_id="history-trucks" %}
         </div>
         <div id="history-selection">{% if equipment %}
             {% include "reports/includes/management_shift_history_card.html" %}
