@@ -6,11 +6,21 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-timing1">
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-fleet-sector1">
 {% endblock %}
 
 {% block body %}
-<main class="dispatcher-shell dispatcher-analytics-shell shift-history-shell" data-dispatcher-theme>
+<main class="dispatcher-shell dispatcher-analytics-shell shift-history-shell dispatcher-night" data-dispatcher-theme>
+    <script>
+        (function (shell) {
+            try {
+                var theme = localStorage.getItem("dispatcher-theme") || localStorage.getItem("dispatcherTheme");
+                if (theme === "day") shell.classList.replace("dispatcher-night", "dispatcher-day");
+            } catch (error) {
+                // The default theme is already present if storage is unavailable.
+            }
+        })(document.currentScript.parentElement);
+    </script>
     <section class="dispatcher-analytics-board management-dashboard-board" aria-label="История смен">
         {% include "reports/includes/management_report_header.html" with active="shift_history" title="История смен" %}
         <form class="dispatcher-report-filters shift-history-filters" method="get"
@@ -29,11 +39,16 @@
             </label>
             <button type="submit">Показать</button>
             <span class="shift-history-period">{{ start|date:"d.m H:i" }} — {{ end|date:"d.m H:i" }}</span>
+            <span class="shift-history-status-legend">
+                <span><i data-shift-state="closed" aria-hidden="true"></i> Смена закрыта</span>
+                <span><i data-shift-state="activity" aria-hidden="true"></i> Есть записи</span>
+                <span>Рейсы слева, % плана справа</span>
+            </span>
         </form>
 
         <div class="shift-history-groups">
-            {% include "reports/includes/management_history_fleet.html" with items=excavators heading="Экскаваторы" label="Экскаватор" empty="Нет доступных экскаваторов для выбранной смены." icon="img/equipment/excavator-gray.png" heading_id="history-excavators" %}
-            {% include "reports/includes/management_history_fleet.html" with items=trucks heading="Самосвалы" label="Самосвал" empty="Нет доступных самосвалов для выбранной смены." icon="img/equipment/truck-gray.png" heading_id="history-trucks" %}
+            {% include "reports/includes/management_history_fleet.html" with items=excavators heading="Экскаваторы" label="Экскаватор" trip_label="Отправлено рейсов" empty="Нет доступных экскаваторов для выбранной смены." icon="img/equipment/excavator-gray.png" heading_id="history-excavators" %}
+            {% include "reports/includes/management_history_fleet.html" with items=trucks heading="Самосвалы" label="Самосвал" trip_label="Завершено рейсов" empty="Нет доступных самосвалов для выбранной смены." icon="img/equipment/truck-gray.png" heading_id="history-trucks" %}
         </div>
         <div id="history-selection">{% if equipment %}
             {% include "reports/includes/management_shift_history_card.html" %}
@@ -42,5 +57,5 @@
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-timing1" defer></script>
+<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-fleet-sector1" defer></script>
 {% endblock %}

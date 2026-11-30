@@ -8,7 +8,7 @@ from core.models import OfflineFieldEvent, OfflineFieldEventStatus
 from core.production_time import BUSINESS_TIME_ZONE
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import DumpPoint, Equipment, EquipmentType, RockType
-from shifts.models import EmployeeShift, ShiftType
+from shifts.models import EmployeeShift, PlanAssignmentStatus, PlanCalculationMode, ShiftType
 from trips.models import Trip, TripClientAction, TripStatus
 from users.models import Employee, EmployeeAccess, Role
 
@@ -164,6 +164,39 @@ class ManagementShiftHistoryTests(TestCase):
         self.assertNotContains(response, f'data-start="{received}"')
         self.assertContains(response, f'data-start="{int(_at(27, 10).timestamp())}"')
         self.assertEqual(response.context['sent_count'], 1)
+
+    def test_fleet_shows_shift_status_and_snapshot_plan_for_both_equipment_types(self):
+        self.login(self.manager_access)
+        plan = dict(
+            plan_status=PlanAssignmentStatus.ASSIGNED, plan_calculation_mode=PlanCalculationMode.TRIPS, plan_value=2,
+        )
+        excavator_shift = EmployeeShift.objects.create(
+            employee=self.operator, equipment=self.excavator, shift_type=ShiftType.NIGHT,
+            workplace_code='excavator_operator', opened_at=_at(26, 19), closed_at=_at(27, 7), **plan,
+        )
+        truck_shift = EmployeeShift.objects.create(
+            employee=self.operator, equipment=self.truck, shift_type=ShiftType.NIGHT,
+            workplace_code='driver', opened_at=_at(26, 19), **plan,
+        )
+        self.create_trip(loading_shift=excavator_shift, unloading_shift=truck_shift, completed_at=_at(27, 1))
+        self.create_trip(loading_shift=excavator_shift, status=TripStatus.UNCONTROLLED)
+        self.create_trip(loading_shift=excavator_shift, status=TripStatus.CANCELLED)
+
+        with patch('reports.views.timezone.now', return_value=_at(27, 8)):
+            result = self.get_history()
+        excavators = {item.pk: item for item in result.context['excavators']}
+        truck, = result.context['trucks']
+        self.assertEqual(excavators[self.excavator.pk].history_state, 'closed')
+        self.assertEqual(excavators[self.excavator.pk].history_plan['percent'], 100)
+        self.assertEqual(truck.history_state_label, 'Смена не закрыта')
+        self.assertEqual(truck.history_plan['percent'], 50)
+        self.assertEqual(excavators[self.excavator.pk].history_trip_count, 2)
+        self.assertEqual(truck.history_trip_count, 1)
+        self.assertIsNone(excavators[self.empty.pk].history_trip_count)
+        self.assertEqual(excavators[self.empty.pk].history_state, 'empty')
+        self.assertIsNone(excavators[self.empty.pk].history_plan)
+        fragment = self.get_history(self.excavator, _fragment='card')
+        self.assertNotContains(fragment, 'shift-history-plan-percent')
 
     def test_fleet_links_use_numeric_then_natural_series_order_for_both_types(self):
         self.login(self.manager_access)

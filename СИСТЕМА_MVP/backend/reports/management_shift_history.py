@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -13,6 +13,11 @@ from core.production_time import (
 )
 from downtimes.models import DowntimeEvent
 from references.models import Equipment, EquipmentType
+from shifts.services import (
+    aggregate_completed_trip_facts_by_shift,
+    calculate_progress_from_snapshot_facts,
+    progress_cycle_visual_context,
+)
 from shifts.models import EmployeeShift
 from trips.models import DispatcherActionLog, DispatcherActionType, Trip, TripClientAction, TripStatus
 
@@ -274,7 +279,44 @@ def _fleet_order(equipment):
     return not number.isdecimal(), natural_key(series), number, equipment.pk
 
 
-def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, now=None):
+def _fleet_trip_counts(trips, equipment_field):
+    return dict(
+        trips.order_by().values(equipment_field).annotate(count=Count('pk')).values_list(equipment_field, 'count')
+    )
+
+
+def _fleet_shift_status(items, shifts, activity_ids, trip_counts, *, fact_kind, period_finished):
+    latest = {}
+    equipment_by_id = {item.pk: item for item in items}
+    for shift in shifts.filter(equipment_id__in=equipment_by_id).select_related(
+        'equipment', 'plan_group',
+    ).order_by('-opened_at', '-pk'):
+        latest.setdefault(shift.equipment_id, shift)
+    planned = [shift.pk for shift in latest.values() if shift.plan_status]
+    facts = aggregate_completed_trip_facts_by_shift(**{f'{fact_kind}_shift_ids': planned})[fact_kind]
+    for item in items:
+        shift = latest.get(item.pk)
+        if shift and shift.closed_at:
+            item.history_state = 'closed'
+            item.history_state_label = 'Смена закрыта'
+        elif shift:
+            item.history_state = 'activity'
+            item.history_state_label = 'Смена не закрыта' if period_finished else 'Смена открыта'
+        elif item.pk in activity_ids:
+            item.history_state = 'activity'
+            item.history_state_label = 'Есть записи за смену'
+        else:
+            item.history_state = 'empty'
+            item.history_state_label = 'Нет записей за смену'
+        item.history_trip_count = trip_counts.get(item.pk, 0) if item.history_state != 'empty' else None
+        item.history_plan = None
+        if shift and shift.plan_status:
+            progress = calculate_progress_from_snapshot_facts(shift, facts.get(shift.pk))
+            if progress['progress_percent'] is not None:
+                item.history_plan = progress_cycle_visual_context(progress['progress_percent'])
+
+
+def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, now=None, include_fleet_status=True):
     now = now or timezone.now()
     start, end = production_shift_bounds(date, shift_type)
     open_start, open_end = assigned_shift_open_bounds(date, shift_type)
@@ -325,6 +367,21 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
         | Q(pk__in=truck_dispatches.order_by().values('truck_id'))
         | Q(pk__in=truck_unloads.order_by().values('truck_id'))
     ).order_by(), key=_fleet_order)
+    if include_fleet_status:
+        downtime_ids = set(downtimes.order_by().values_list('equipment_id', flat=True).distinct())
+        excavator_counts = _fleet_trip_counts(excavator_trips.exclude(status=TripStatus.CANCELLED), 'excavator_id')
+        truck_counts = _fleet_trip_counts(truck_unloads, 'truck_id')
+        excavator_activity = downtime_ids | excavator_counts.keys()
+        truck_activity = downtime_ids | truck_counts.keys() | set(
+            truck_dispatches.exclude(status=TripStatus.CANCELLED).order_by().values_list('truck_id', flat=True).distinct(),
+        )
+        _fleet_shift_status(
+            excavators, excavator_shifts, excavator_activity, excavator_counts,
+            fact_kind='loading', period_finished=now >= end,
+        )
+        _fleet_shift_status(
+            trucks, driver_shifts, truck_activity, truck_counts, fact_kind='unloading', period_finished=now >= end,
+        )
     equipment, kind = next(
         ((item, kind) for kind, items in (('excavator', excavators), ('truck', trucks))
          for item in items if item.pk == equipment_id), (None, ''),

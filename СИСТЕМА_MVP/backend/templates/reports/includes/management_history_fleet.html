@@ -1,4 +1,4 @@
-{% load static %}
+{% load static l10n %}
 <section class="shift-history-panel" aria-labelledby="{{ heading_id }}">
     <h2 id="{{ heading_id }}">{{ heading }}</h2>
     {% if items %}
@@ -6,9 +6,18 @@
         {% for item in items %}
         <a class="shift-history-machine" href="{% url 'management_shift_history_detail' item.pk %}?{{ shift_query }}#history-card"
             aria-label="{{ label }} №{{ item.garage_number }}{% if not item.is_active %}, в архиве{% endif %}"
+            aria-description="{{ item.history_state_label }}{% if item.history_trip_count != None %} · {{ trip_label }}: {{ item.history_trip_count }}{% endif %}{% if item.history_plan %}, выполнение плана {{ item.history_plan.percent }}%{% endif %}"
+            title="{{ item.history_state_label }}{% if item.history_trip_count != None %} · {{ trip_label }}: {{ item.history_trip_count }}{% endif %}{% if item.history_plan %} · План {{ item.history_plan.percent }}%{% endif %}"
+            data-shift-state="{{ item.history_state }}"{% if item.history_plan %}
+            data-plan-phase="{{ item.history_plan.phase }}"{% if item.history_plan.is_overrun %} data-plan-overrun{% endif %}
+            style="--history-plan-progress: {{ item.history_plan.loop_progress|unlocalize }}%;"{% endif %}
             {% if item.pk == equipment.pk %}aria-current="true"{% endif %}>
-            <img src="{% static icon %}" width="52" height="30" alt="">
-            <strong>№{{ item.garage_number }}</strong>
+            <strong>{{ item.garage_number }}</strong>
+            <span class="shift-history-machine-icon">
+                <img src="{% static icon %}" width="52" height="30" alt="">
+            </span>
+            {% if item.history_trip_count != None %}<span class="shift-history-trip-count" aria-hidden="true">{{ item.history_trip_count }}</span>{% endif %}
+            {% if item.history_plan %}<span class="shift-history-plan-percent" aria-hidden="true">{{ item.history_plan.percent }}%</span>{% endif %}
             {% if not item.is_active %}<small class="shift-history-archive" title="В архиве" aria-hidden="true">А</small>{% endif %}
         </a>
         {% endfor %}

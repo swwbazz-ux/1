@@ -6393,7 +6393,10 @@ def management_shift_history_view(request, equipment_id=None):
     shift_type = request.GET.get('shift_type')
     if shift_type not in ShiftType.values:
         shift_type = current.shift_type
-    context = build_shift_history(date, shift_type, equipment_id, employee_scope, now=now)
+    card_fragment = equipment_id is not None and request.GET.get('_fragment') == 'card'
+    context = build_shift_history(
+        date, shift_type, equipment_id, employee_scope, now=now, include_fleet_status=not card_fragment,
+    )
     if equipment_id is not None and context['equipment'] is None:
         raise Http404('Техника недоступна для выбранной смены.')
 
@@ -6409,7 +6412,7 @@ def management_shift_history_view(request, equipment_id=None):
     visible_events = [event for event in events if event_filter in ('all', event.kind)]
     query = {'date': date.isoformat(), 'shift_type': shift_type}
     template = 'reports/management_shift_history.html'
-    if equipment_id is not None and request.GET.get('_fragment') == 'card':
+    if card_fragment:
         template = 'reports/includes/management_shift_history_card.html'
     return render(request, template, {
         **context,
