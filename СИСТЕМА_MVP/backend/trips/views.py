@@ -2735,7 +2735,6 @@ def build_dispatcher_dashboard_context(
             'current_face': dispatcher_complex_face_label(card),
             'current_horizon': current_horizon,
             'current_block': current_block,
-            'current_rock': current_rock,
             'unload_points': unload_points,
             'attention_label': attention_label,
         })

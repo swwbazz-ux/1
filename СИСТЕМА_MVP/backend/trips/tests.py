@@ -726,6 +726,8 @@ class DispatcherGarageCurrentStateTests(TestCase):
             excavator=self.excavator,
             zone=ExcavatorPlacement.Zone.ACTIVE,
             work_rock_type=self.rock,
+            loading_horizon='135',
+            loading_block='253',
         )
         HaulAssignment.objects.create(
             truck=self.assigned_truck,
@@ -734,6 +736,16 @@ class DispatcherGarageCurrentStateTests(TestCase):
             assigned_by=self.dispatcher,
         )
         loose_rock = RockType.objects.create(name='Рыхлая порода')
+        self.idle_excavator.garage_number = '8'
+        self.idle_excavator.save(update_fields=['garage_number'])
+        other_rock = RockType.objects.create(name='Первичная сульфидная руда')
+        ExcavatorPlacement.objects.create(
+            excavator=self.idle_excavator,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+            work_rock_type=other_rock,
+            loading_horizon='60',
+            loading_block='215',
+        )
         trip = Trip.objects.create(
             truck=self.assigned_truck,
             excavator=self.excavator,
@@ -748,6 +760,10 @@ class DispatcherGarageCurrentStateTests(TestCase):
         k5 = next(card for card in board['complex_zones'] if card['id'] == 'K-5')
         self.assertIn(str(loose_rock), [row['rock'] for row in k5['truck_rows']])
         self.assertEqual(k5['current_rock'], str(self.rock))
+        k8 = next(card for card in board['complex_zones'] if card['id'] == 'K-8')
+        self.assertEqual(k8['current_rock'], str(other_rock))
+        self.assertEqual((k5['current_horizon'], k5['current_block']), ('Гор. 135', 'Блок 253'))
+        self.assertEqual((k8['current_horizon'], k8['current_block']), ('Гор. 60', 'Блок 215'))
         trip.refresh_from_db()
         self.assertEqual(trip.rock_type, loose_rock)
 

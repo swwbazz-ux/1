@@ -1,1 +1,1 @@
-СИСТЕМА_MVP/backend/deploy/data_updates/repair_k5_night_20261201.py
+СИСТЕМА_MVP/backend/trips/views.py
