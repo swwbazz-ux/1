@@ -2106,7 +2106,7 @@
         var schedule = resident.watch_shift_edit;
         if (editing && schedule?.unavailable_reason) {
             fields.push(["Рабочая смена", schedule.unavailable_reason]);
-        } else if (editing && schedule?.periods?.length) {
+        } else if (editing && (schedule?.periods?.length || schedule?.until_checkout)) {
             var shiftSelect = document.createElement("select");
             shiftSelect.name = "watch_shift_type";
             shiftSelect.add(new Option("Оставить смену", ""));
@@ -2122,7 +2122,8 @@
             var shiftDate = residentInput("watch_shift_start", schedule.min_date, {type: "date"});
             shiftDate.min = schedule.min_date;
             function syncWatchShiftFields() {
-                var period = schedule.periods.find(function (item) { return String(item.id) === periodSelect.value; });
+                var period = schedule.until_checkout ||
+                    schedule.periods.find(function (item) { return String(item.id) === periodSelect.value; });
                 periodSelect.required = Boolean(shiftSelect.value);
                 shiftDate.disabled = !shiftSelect.value || !period;
                 shiftDate.required = !shiftDate.disabled;
@@ -2132,7 +2133,8 @@
             periodSelect.addEventListener("change", syncWatchShiftFields);
             syncWatchShiftFields();
             fields.push(["Рабочая смена", "", shiftSelect]);
-            if (schedule.periods.length > 1) fields.push(["До конца вахты", "", periodSelect]);
+            if (schedule.until_checkout) fields.push(["До планового выезда", schedule.until_checkout.end_label]);
+            else if (schedule.periods.length > 1) fields.push(["До конца вахты", "", periodSelect]);
             else fields.push(["До конца вахты", schedule.periods[0].end_label]);
             fields.push(["Дата начала смены", "", shiftDate]);
         } else if (schedule && schedule.pending_label) {
@@ -2289,7 +2291,8 @@
             var watch = openedResident.watch_shift_edit;
             if (watch && changes.watch_shift_type) {
                 changes.watch_shift = {
-                    watch_id: Number(changes.watch_shift_period || watch.watch_id), expected_revision: watch.revision,
+                    watch_id: watch.until_checkout ? null : Number(changes.watch_shift_period || watch.watch_id),
+                    expected_revision: watch.revision,
                     effective_on: changes.watch_shift_start, shift_type: changes.watch_shift_type
                 };
             }

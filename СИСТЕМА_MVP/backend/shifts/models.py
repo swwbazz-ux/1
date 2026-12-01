@@ -146,10 +146,13 @@ class WatchPeriod(models.Model):
 
 
 class EmployeeWatchShiftChange(models.Model):
-    """Dated planned shift for one employee within one watch."""
+    """Dated planned shift bounded by a watch or the planned checkout."""
 
     employee = models.ForeignKey('users.Employee', on_delete=models.PROTECT, related_name='watch_shift_changes')
-    watch_period = models.ForeignKey(WatchPeriod, on_delete=models.PROTECT, related_name='employee_shift_changes')
+    watch_period = models.ForeignKey(
+        WatchPeriod, on_delete=models.PROTECT, related_name='employee_shift_changes', null=True, blank=True,
+    )
+    checkout_at = models.DateTimeField('Плановый выезд', null=True, blank=True)
     effective_on = models.DateField()
     shift_type = models.CharField(max_length=8, choices=ShiftType.choices)
     changed_by_access = models.ForeignKey('users.EmployeeAccess', on_delete=models.PROTECT)
@@ -160,7 +163,14 @@ class EmployeeWatchShiftChange(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(shift_type__in=ShiftType.values), name='employee_watch_shift_type_valid',
-            )
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(watch_period__isnull=False, checkout_at__isnull=True)
+                    | models.Q(watch_period__isnull=True, checkout_at__isnull=False)
+                ),
+                name='employee_watch_shift_one_end',
+            ),
         ]
 
 

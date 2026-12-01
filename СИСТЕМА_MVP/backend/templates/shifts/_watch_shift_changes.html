@@ -7,14 +7,14 @@
         <ul data-watch-conflict-rows></ul>
     </details>
     <details data-watch-shift-list {% if not watch_shift_changes %}hidden{% endif %}>
-        <summary>Изменения смен на вахте</summary>
+        <summary>Изменения рабочих смен</summary>
 {% else %}
-<section class="rotation-cycle-card" data-watch-shift-list aria-label="Изменения смен на вахте" {% if not watch_shift_changes %}hidden{% endif %}>
-    <h3>Изменения смен на вахте</h3>
+<section class="rotation-cycle-card" data-watch-shift-list aria-label="Изменения рабочих смен" {% if not watch_shift_changes %}hidden{% endif %}>
+    <h3>Изменения рабочих смен</h3>
 {% endif %}
     <ul data-watch-shift-rows>
         {% for change in watch_shift_changes %}
-            <li>{{ change.employee }} · {{ change.shift_label }} · {{ change.effective_on }} — {{ change.ends_on }}{% if change.pending %} · запланировано{% endif %}</li>
+            <li>{{ change.employee }} · {{ change.shift_label }} · {{ change.effective_on }}{% if change.checkout_label %} до выезда {{ change.checkout_label }}{% else %} — {{ change.ends_on }}{% endif %}{% if change.pending %} · запланировано{% endif %}</li>
         {% endfor %}
     </ul>
 {% if watch_shift_viewer == 'deputy' %}
@@ -23,4 +23,4 @@
 {% else %}
 </section>
 {% endif %}
-<script src="{% static 'js/watch-shift-changes.js' %}?v=3" defer></script>
+<script src="{% static 'js/watch-shift-changes.js' %}?v=4" defer></script>

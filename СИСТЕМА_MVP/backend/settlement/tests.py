@@ -6700,15 +6700,55 @@ class SettlementOccupancyWorkflowTests(TestCase):
         stale = self.client.post(url, data=data, content_type='application/json')
         self.assertEqual(stale.status_code, 409, stale.json())
 
-    def test_shift_editor_explains_missing_calendar_period(self):
+    def test_clerk_changes_shift_until_checkout_without_calendar_period(self):
+        from shifts.models import EmployeeWatchShiftChange
+        from shifts.watch_shift_changes import watch_shift_changes_for_display, watch_shifts_on
+
+        self.authenticate(self.client, self.clerk_access)
+        self.assertEqual(self.post_settle().status_code, 201)
+        occupancy = EmployeeBedOccupancy.objects.get(resident=self.candidate_resident)
+        today = production_work_date()
+        checkout, _ = production_day_bounds(today + timedelta(days=2))
+        models.QuerySet.update(
+            EmployeeBedOccupancy.objects.filter(pk=occupancy.pk),
+            watch_period=None, cohort_member=None, ends_at=checkout,
+        )
+        WatchPeriod.objects.filter(is_active=True).update(is_active=False)
+        url = reverse('settlement_resident_detail', args=[self.candidate_resident.pk])
+        card = self.client.get(url).json()['resident']
+        editor = card['watch_shift_edit']
+        self.assertEqual(editor['until_checkout']['end_date'], (today + timedelta(days=1)).isoformat())
+        self.assertIn('07:00', editor['until_checkout']['end_label'])
+        data = {'revision': card['revision'], 'watch_shift': {
+            'watch_id': None, 'expected_revision': editor['revision'],
+            'effective_on': (today + timedelta(days=2)).isoformat(), 'shift_type': 'night',
+        }}
+        too_late = self.client.post(url, data=data, content_type='application/json')
+        self.assertEqual(too_late.status_code, 400, too_late.json())
+        data['watch_shift']['effective_on'] = today.isoformat()
+        result = self.client.post(url, data=data, content_type='application/json')
+        self.assertEqual(result.status_code, 200, result.json())
+        record = EmployeeWatchShiftChange.objects.get(employee=self.candidate)
+        self.assertIsNone(record.watch_period_id)
+        self.assertEqual(result.json()['resident']['work_assignment']['shift_label'], 'Ночь')
+        self.assertTrue(any(row['employee_id'] == self.candidate.pk for row in watch_shift_changes_for_display(today)))
+        for moment, expected in ((checkout - timedelta(minutes=1), True), (checkout, False)):
+            with mock.patch('shifts.watch_shift_changes.timezone.now', return_value=moment):
+                shifts = watch_shifts_on(production_work_date(moment), employee_ids=[self.candidate.pk])
+                self.assertEqual(bool(shifts), expected)
+        self.assertFalse(WatchPeriod.objects.filter(is_active=True).exists())
+
+    def test_shift_editor_explains_missing_checkout_when_calendar_is_empty(self):
         from shifts.watch_shift_changes import watch_shift_editor
 
         self.authenticate(self.client, self.clerk_access)
         self.assertEqual(self.post_settle().status_code, 201)
         occupancy = EmployeeBedOccupancy.objects.get(resident=self.candidate_resident)
+        models.QuerySet.update(EmployeeBedOccupancy.objects.filter(pk=occupancy.pk), ends_at=None)
+        occupancy.refresh_from_db()
         WatchPeriod.objects.filter(is_active=True).update(is_active=False)
         editor = watch_shift_editor(self.candidate, production_work_date(), occupancy=occupancy)
-        self.assertIn('В календаре нет действующей вахты', editor['unavailable_reason'])
+        self.assertIn('плановый выезд', editor['unavailable_reason'])
 
     def test_future_watch_shift_is_pending_until_selected_date(self):
         from shifts.watch_shift_changes import watch_shifts_on

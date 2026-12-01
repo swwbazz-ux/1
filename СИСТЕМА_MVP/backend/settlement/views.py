@@ -1125,7 +1125,7 @@ def _housing_work_by_resident(residents, occupancies, moment):
     )
     by_resident = {occupancy.resident_id: occupancy for occupancy in occupancies}
     imported_ids = current_housing_excel_occupancy_ids(occupancies)
-    changes = watch_shifts_on(production_work_date(moment), employee_ids=profiles.keys())
+    changes = watch_shifts_on(production_work_date(moment), employee_ids=profiles.keys(), moment=moment)
     result = {}
     for resident in residents:
         occupancy = by_resident.get(resident.pk)
@@ -1146,7 +1146,11 @@ def _housing_work_by_resident(residents, occupancies, moment):
                 work['assignment_warning'] = 'Не назначена техника'
             elif work['assignment_warning'] in {'Смена требует уточнения', 'Не указана смена'}:
                 work['assignment_warning'] = ''
-            work.update(shift_label=shift, tooltip_shift_label=f'{shift} · назначение на вахту')
+            shift_source = (
+                f'до выезда {business_localtime(change.checkout_at):%d.%m.%Y %H:%M}'
+                if change.checkout_at else 'назначение на вахту'
+            )
+            work.update(shift_label=shift, tooltip_shift_label=f'{shift} · {shift_source}')
         result[resident.pk] = work
     return result
 
@@ -1921,7 +1925,7 @@ def _resident_card_payload(resident):
         **_resident_stay_fields(occupancy, editable=editable),
         'work_assignment': work,
         'watch_shift_edit': (
-            watch_shift_editor(resident.employee, production_work_date(moment), occupancy=occupancy)
+            watch_shift_editor(resident.employee, production_work_date(moment), occupancy=occupancy, moment=moment)
             if editable and resident.employee_id else None
         ),
         'id': resident.pk,
@@ -1953,7 +1957,8 @@ def settlement_resident_detail_view(request, resident_id):
                 if (
                     not isinstance(watch_shift, dict)
                     or set(watch_shift) != {'watch_id', 'expected_revision', 'effective_on', 'shift_type'}
-                    or any(type(watch_shift[key]) is not int for key in ('watch_id', 'expected_revision'))
+                    or (watch_shift['watch_id'] is not None and type(watch_shift['watch_id']) is not int)
+                    or type(watch_shift['expected_revision']) is not int
                     or not isinstance(watch_shift['effective_on'], str)
                     or not isinstance(watch_shift['shift_type'], str)
                 ):

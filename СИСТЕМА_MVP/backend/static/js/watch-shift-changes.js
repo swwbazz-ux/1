@@ -43,8 +43,8 @@
                 employee.appendChild(badge);
             }
             badge.classList.toggle("is-shift-conflict", conflict);
-            const label = conflict ? "⚠ На вахте " : "На вахте ";
-            const text = label + change.shift_label.toLowerCase();
+            const label = change.checkout_label ? "Временно " : "На вахте ";
+            const text = (conflict ? "⚠ " : "") + label + change.shift_label.toLowerCase();
             if (badge.textContent !== text) badge.textContent = text;
         });
     }
@@ -60,8 +60,11 @@
             label.textContent = conflict.employee;
             const detail = document.createElement("span");
             const shift = conflict.shift === "day" ? "день" : "ночь";
-            detail.textContent = conflict.category + " № " + conflict.number + " · На технике " + shift +
-                " · На вахте " + conflict.shift_label.toLowerCase() +
+            const plannedShift = conflict.shift_label.toLowerCase();
+            const timing = conflict.checkout_label
+                ? " · Временно " + plannedShift + " до " + conflict.checkout_label
+                : " · На вахте " + plannedShift;
+            detail.textContent = conflict.category + " № " + conflict.number + " · На технике " + shift + timing +
                 (conflict.needs_publish ? " · Черновик исправлен, нужна публикация" : "");
             const action = document.createElement("button");
             action.type = "button";
@@ -101,8 +104,9 @@
             previous = renderKey;
             const items = currentRows.map(change => {
                 const item = document.createElement("li");
+                const ending = change.checkout_label ? " до выезда " + change.checkout_label : " — " + change.ends_on;
                 item.textContent = change.employee + " · " + change.shift_label + " · " +
-                    change.effective_on + " — " + change.ends_on + (change.pending ? " · запланировано" : "");
+                    change.effective_on + ending + (change.pending ? " · запланировано" : "");
                 return item;
             });
             list.replaceChildren(...items);
