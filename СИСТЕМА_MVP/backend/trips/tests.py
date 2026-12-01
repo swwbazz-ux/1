@@ -751,6 +751,42 @@ class DispatcherGarageCurrentStateTests(TestCase):
         trip.refresh_from_db()
         self.assertEqual(trip.rock_type, loose_rock)
 
+    def test_k5_night_repair_recalculates_only_wrong_rock_in_scope(self):
+        from deploy.data_updates.repair_k5_night_20261201 import repair
+
+        self.excavator.garage_number = '5'
+        self.excavator.save(update_fields=['garage_number'])
+        loose = RockType.objects.create(name='Рыхлая порода')
+        model = EquipmentModel.objects.create(name='Тест', equipment_type=self.truck_type)
+        self.assigned_truck.model = model
+        self.assigned_truck.save(update_fields=['model'])
+        TruckCapacityRule.objects.create(equipment_model=model, rock_type=self.rock, volume_m3=40)
+        load = datetime(2026, 12, 1, 21, tzinfo=ZoneInfo('Asia/Vladivostok'))
+
+        def make_trip(excavator, loaded_at):
+            return Trip.objects.create(
+                truck=self.assigned_truck, excavator=excavator,
+                rock_type=loose, dump_point=self.dump_point,
+                status=TripStatus.COMPLETED, loaded_at=loaded_at,
+                volume_m3=50, tonnage=97,
+            )
+
+        affected = make_trip(self.excavator, load)
+        foreign = make_trip(self.idle_excavator, load)
+        after_shift = make_trip(self.excavator, load + timedelta(hours=10))
+        self.assertEqual(repair(apply=False)['matched'], 1)
+        affected.refresh_from_db()
+        self.assertEqual(affected.rock_type, loose)
+        self.assertEqual(repair(apply=True)['matched'], 1)
+        affected.refresh_from_db()
+        self.assertEqual(affected.rock_type, self.rock)
+        self.assertEqual(affected.volume_m3, Decimal('40'))
+        self.assertEqual(affected.tonnage, Decimal('104'))
+        for trip in (foreign, after_shift):
+            trip.refresh_from_db()
+            self.assertEqual(trip.rock_type, loose)
+        self.assertEqual(repair(apply=True)['matched'], 0)
+
     def create_plan_group(self, *, equipment, mode, value, name='Группа плана', is_active=True):
         group = EquipmentPlanGroup.objects.create(
             name=name,
