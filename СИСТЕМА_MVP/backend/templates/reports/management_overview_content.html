@@ -1,17 +1,19 @@
 <div class="management-overview" data-management-overview-live>
     <section class="overview-panel overview-ledger" aria-labelledby="overview-day-title">
         <div class="overview-measures">
-            {% include "reports/includes/management_overview_measure.html" with source=overview_sources.0 title="Погрузка экскаваторами" volume=shift_analytics_totals.volume_m3 count=shift_analytics_totals.loaded_trip_count count_label="Отгружено рейсов" source_label="По экскаваторам" only %}
-            {% include "reports/includes/management_overview_measure.html" with source=overview_sources.1 title="Завершённые рейсы" volume=daily_total_volume count=daily_trip_count count_label="Рейсов со статусом «Выполнен»" source_label="По самосвалам" only %}
+            {% include "reports/includes/management_overview_measure.html" with source=overview_sources.0 title="Погружено экскаваторами" qualifier="по отметкам о погрузке в приложении" volume=shift_analytics_totals.volume_m3 count=shift_analytics_totals.loaded_trip_count count_label="Отгружено рейсов" source_label="По экскаваторам" only %}
+            {% include "reports/includes/management_overview_measure.html" with source=overview_sources.1 title="Разгружено самосвалами" qualifier="по завершённым рейсам в приложении" volume=daily_total_volume count=daily_trip_count count_label="Завершено рейсов" source_label="По самосвалам" only %}
             <div class="overview-plan">
                 <h3>План по завершённым рейсам</h3>
-                {% if daily_plan_completion_percent is not None %}
-                    <p class="overview-plan-reading"><strong>{{ daily_plan_completion_percent|floatformat:"-1g" }}%</strong><span>от {{ daily_plan_total|floatformat:"-2g" }} м³</span></p>
-                    <progress max="100" value="{{ daily_plan_completion_css }}" aria-label="Выполнение плана" aria-valuetext="{{ daily_plan_completion_percent|floatformat:'-1g' }}%">{{ daily_plan_completion_percent|floatformat:"-1g" }}%</progress>
-                    <p class="overview-basis">{% if daily_deviation < 0 %}До плана <strong>{{ overview_plan_difference|floatformat:"-2g" }} м³</strong>{% elif daily_deviation > 0 %}Сверх плана <strong>{{ overview_plan_difference|floatformat:"-2g" }} м³</strong>{% else %}План выполнен{% endif %}</p>
-                {% else %}
-                    <p class="overview-no-plan">План не задан</p>
-                {% endif %}
+                <div>
+                    {% if daily_plan_completion_percent is not None %}
+                        <p class="overview-plan-reading"><strong>{{ daily_plan_completion_percent|floatformat:"-1g" }}%</strong><span>от {{ daily_plan_total|floatformat:"-2g" }} м³</span></p>
+                        <progress max="100" value="{{ daily_plan_completion_css }}" aria-label="Выполнение плана" aria-valuetext="{{ daily_plan_completion_percent|floatformat:'-1g' }}%">{{ daily_plan_completion_percent|floatformat:"-1g" }}%</progress>
+                        <p class="overview-basis">{% if daily_deviation < 0 %}До плана <strong>{{ overview_plan_difference|floatformat:"-2g" }} м³</strong>{% elif daily_deviation > 0 %}Сверх плана <strong>{{ overview_plan_difference|floatformat:"-2g" }} м³</strong>{% else %}План выполнен{% endif %}</p>
+                    {% else %}
+                        <p class="overview-no-plan">План не задан</p>
+                    {% endif %}
+                </div>
             </div>
         </div>
         <div class="overview-outcomes">

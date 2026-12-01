@@ -118,9 +118,23 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, .85fr);
 }
-.overview-measures > div { min-width: 0; padding: clamp(16px, 1.9vw, 26px); }
+.overview-measures > div {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    align-items: start;
+    min-width: 0;
+    padding: clamp(16px, 1.9vw, 26px);
+}
 .overview-measures > div + div { border-inline-start: 1px solid var(--gd-line); }
 .overview-measures h3 { font-weight: 650; font-size: 16px; line-height: 1.35; }
+.overview-measure-note {
+    padding-block-start: 3px;
+    color: var(--gd-muted);
+    font-size: 13px;
+    line-height: 1.4;
+}
+.overview-plan h3 { grid-row: span 2; }
 .overview-source-button {
     display: flex;
     flex-direction: column;
@@ -382,7 +396,6 @@
     .overview-attention .overview-status > div:last-child { border: 0; }
 }
 @media (max-width: 500px) {
-    .overview-measure h3 { min-height: 2.7em; }
     .overview-measure .overview-basis { min-height: 2.8em; }
     .overview-chart { grid-template-columns: minmax(0, 1fr); gap: 6px; }
     .overview-chart li { grid-template: "date bar value" auto / 36px minmax(0, 1fr) 5.2em; align-items: center; gap: 8px; }

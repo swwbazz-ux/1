@@ -1,8 +1,10 @@
 <div class="overview-measure">
     <h3 id="measure-{{ source.key }}">{{ title }}</h3>
+    <p class="overview-measure-note" id="basis-{{ source.key }}">({{ qualifier }})</p>
     <button type="button" class="overview-source-button" data-overview-source-button="{{ source.key }}"
         aria-controls="overview-source-{{ source.key }}" aria-expanded="false"
-        aria-labelledby="measure-{{ source.key }} volume-{{ source.key }} trips-{{ source.key }} source-{{ source.key }}">
+        aria-labelledby="measure-{{ source.key }} volume-{{ source.key }} trips-{{ source.key }} source-{{ source.key }}"
+        aria-describedby="basis-{{ source.key }}">
         <span class="overview-number" id="volume-{{ source.key }}">{{ volume|floatformat:"-2g" }} <small>м³</small></span>
         <span class="overview-basis" id="trips-{{ source.key }}">{{ count_label }} <strong>{{ count }}</strong></span>
         <span class="overview-source-link" id="source-{{ source.key }}">{{ source_label }} ({{ source.rows|length }})</span>
