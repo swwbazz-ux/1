@@ -125,6 +125,8 @@ def _server_local_shift_id(device, shift_id):
 
 
 def _snapshot(access, device, *, live=None, v2=False):
+    # Bind the placement and cards to the same committed production version.
+    version = lock_production_state().version
     current = live or _live_state()
     shift = _own_shift(access)
     local_id = None
@@ -144,7 +146,6 @@ def _snapshot(access, device, *, live=None, v2=False):
         )
         local_id = binding.context_snapshot.get("local_shift_id") if binding else None
         local_id = local_id or _server_local_shift_id(device, shift.pk)
-    version = lock_production_state().version
     snapshot = {
         "actor": _actor(access),
         "server_version": version,

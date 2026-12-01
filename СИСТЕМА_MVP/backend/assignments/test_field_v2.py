@@ -1,21 +1,25 @@
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
+from unittest.mock import patch
 from uuid import uuid4
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
-from django.test import TestCase
+from django.db import connection, transaction
+from django.test import Client, TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.utils import timezone
 
-from core.models import OfflineFieldEvent
+from core.models import OfflineFieldEvent, bump_operational_state, lock_production_state
 from references.models import Equipment, EquipmentType, DumpPoint, RockType
 from shifts.models import EmployeeShift
 from users.models import Employee, EmployeeAccess, Role
 from users.protected_cards import allow_protected_card_write
 from .field_signing import PROTOCOL, ENROLLMENT
-from .models import HaulAssignment, ExcavatorPlacement
+from .models import AssignmentStatus, HaulAssignment, ExcavatorPlacement
 from . import test_field_sync as legacy_tests
 
 
@@ -23,7 +27,7 @@ def enc(v):
     return base64.urlsafe_b64encode(v).decode().rstrip("=")
 
 
-class MasterFieldV2Tests(TestCase):
+class MasterFieldV2Fixture:
     login = legacy_tests.MasterFieldSyncTests.login
 
     def setUp(self):
@@ -108,6 +112,7 @@ class MasterFieldV2Tests(TestCase):
         self.assertEqual(r["status"], "applied", r.get("message"))
         return e
 
+class MasterFieldV2Tests(MasterFieldV2Fixture, TestCase):
     def test_snapshot_batches_open_trip_references(self):
         from unittest.mock import patch
 
@@ -1250,3 +1255,86 @@ class MasterFieldV2Tests(TestCase):
                 else:
                     self.assertEqual(signed.status_code, 403, signed.content[:200])
                     self.assertEqual(signed.json()["code"], "report_not_allowed")
+
+
+class MasterFieldSnapshotTransactionTests(MasterFieldV2Fixture, TransactionTestCase):
+    def read_signed_snapshot(self):
+        client = Client(enforce_csrf_checks=True)
+        gate = client.get(
+            self.url, {"device_id": self.device, "protocol": PROTOCOL, "challenge": "1"}
+        ).json()
+        event = self.event("snapshot.read", 2)
+        event.update(challenge=gate["challenge"], occurred_at=gate["server_time"])
+        return client.post(
+            self.url,
+            {**self.envelope(event), "op": "snapshot"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=gate["csrf_token"],
+        )
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_signed_snapshot_assignments_and_cards_match_its_version_during_transfer(self):
+        from . import field_sync
+
+        self.open()
+        destination = Equipment.objects.create(
+            equipment_type=self.exc.equipment_type, garage_number="2"
+        )
+        for excavator in (self.exc, destination):
+            ExcavatorPlacement.objects.create(excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE)
+        assignment = HaulAssignment.objects.create(
+            truck=self.truck, excavator=self.exc, status=AssignmentStatus.ACCEPTED
+        )
+        reached_transfer_boundary = Event()
+        transfer_committed = Event()
+        read_live_state = field_sync._live_state
+
+        def read_assignments():
+            rows = read_live_state()
+            reached_transfer_boundary.set()
+            self.assertTrue(transfer_committed.wait(10), "Сервер не завершил перенос.")
+            return rows
+
+        def request_production_lock():
+            reached_transfer_boundary.set()
+            return lock_production_state()
+
+        def request_snapshot():
+            try:
+                return self.read_signed_snapshot()
+            finally:
+                connection.close()
+
+        with (
+            patch.object(field_sync, "_live_state", side_effect=read_assignments),
+            patch.object(field_sync, "lock_production_state", side_effect=request_production_lock),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            try:
+                with transaction.atomic():
+                    previous_version = lock_production_state().version
+                    assignment.ended_at = timezone.now()
+                    assignment.save(update_fields=["ended_at"])
+                    HaulAssignment.objects.create(
+                        truck=self.truck, excavator=destination, status=AssignmentStatus.ACCEPTED
+                    )
+                    new_version = bump_operational_state("Перенос тестового самосвала").version
+                    reading = pool.submit(request_snapshot)
+                    self.assertTrue(
+                        reached_transfer_boundary.wait(10), "Планшет не начал чтение снимка."
+                    )
+            finally:
+                transfer_committed.set()
+            response = reading.result(timeout=10)
+
+        self.assertEqual(response.status_code, 200, response.content[:200])
+        snapshot = response.json()["snapshot"]
+        version = snapshot["server_version"]
+        self.assertIn(version, {previous_version, new_version})
+        expected = destination if version == new_version else self.exc
+        actual = snapshot["live_tokens"]["trucks"][str(self.truck.pk)]["target"]
+        self.assertEqual(actual, expected.pk)
+        for excavator in (self.exc, destination):
+            card = snapshot["cards"][f"complex:{excavator.pk}"]["card"]
+            trucks = card["shift_report"]["current_trucks"]
+            self.assertEqual(self.truck.garage_number in trucks, excavator == expected)
