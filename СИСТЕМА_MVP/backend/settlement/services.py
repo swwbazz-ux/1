@@ -1160,6 +1160,7 @@ def _validate_resident_and_destination(
     exclude_occupancy_ids=(),
     exclude_resident_ids=(),
     category_exception='',
+    existing_room_id=None,
     using=None,
 ):
     if room.transfer_status != PhysicalRoom.TransferStatus.TRANSFERRED:
@@ -1185,6 +1186,9 @@ def _validate_resident_and_destination(
         exclude_occupancy_ids=exclude_occupancy_ids,
         using=using,
     )
+    if existing_room_id == room.pk and room.room_type == PhysicalRoom.RoomType.STANDARD:
+        # Changing a bed in the same room does not change its personnel mix.
+        return ''
     try:
         _validate_room_personnel_category(
             resident=resident,
@@ -1834,6 +1838,7 @@ def relocate_resident_to_bed(
             confirm_itr=confirm_itr,
             placement_reason=placement_reason,
             exclude_occupancy_ids=(current_occupancy.pk,),
+            existing_room_id=beds[current_bed_id].room_id,
             using=using,
         )
         if (

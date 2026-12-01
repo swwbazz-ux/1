@@ -8131,6 +8131,32 @@ class SettlementOccupancyWorkflowTests(TestCase):
                 self.assertEqual(again.status_code, 201, again.json())
                 transaction.set_rollback(True)
 
+    def test_missing_cadre_position_blocks_new_room_but_allows_move_between_blocks(self):
+        imported = self._excel_placement(timezone.now())
+        self.second_candidate.personnel_position = None
+        self.second_candidate.save(update_fields=['personnel_position'])
+        other_room_bed = PhysicalBed.objects.select_related('room').filter(
+            room__dormitory=self.transferred_beds[0].room.dormitory,
+            room__room_type=PhysicalRoom.RoomType.STANDARD,
+            room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+        ).exclude(room=imported.physical_bed.room).first()
+        other_room_bed.room.sex_restriction = PhysicalRoom.SexRestriction.MALE_ONLY
+        other_room_bed.room.save(update_fields=['sex_restriction'])
+        self.authenticate(self.client, self.clerk_access)
+        refused = self.post_settle(action='relocate', bed=other_room_bed, employee=self.second_candidate)
+        self.assertEqual(refused.status_code, 400, refused.json())
+        self.assertEqual(refused.json()['code'], 'missing_settlement_personnel_category')
+        imported.refresh_from_db()
+        self.assertIsNone(imported.terminated_at)
+
+        target = PhysicalBed.objects.get(room=imported.physical_bed.room, block=PhysicalBed.Block.B, position=3)
+        moved = self.post_settle(action='relocate', bed=target, employee=self.second_candidate)
+        self.assertEqual(moved.status_code, 201, moved.json())
+        imported.refresh_from_db()
+        self.assertIsNotNone(imported.terminated_at)
+        self.assertEqual(imported.replaced_by_occupancy.physical_bed_id, target.pk)
+        self.assertEqual(imported.replaced_by_occupancy.ends_at, imported.ends_at)
+
     def test_excel_relocation_keeps_excel_shift_without_published_assignment(self):
         imported = self._excel_placement(timezone.now())
         EquipmentAssignment._base_manager.filter(employee=self.second_candidate).update(
