@@ -8,7 +8,9 @@
         <div class="overview-measures">
             <article class="overview-panel overview-measure overview-loaded">
                 <h3>Погрузка экскаваторами</h3>
-                <p class="overview-number">{{ shift_analytics_totals.volume_m3|floatformat:"-2g" }} <small>м³</small></p>
+                <p class="overview-number"><button type="button" class="overview-source-button" data-overview-source-button="loaded"
+                    aria-controls="overview-source-loaded" aria-expanded="false"
+                    aria-label="{{ shift_analytics_totals.volume_m3|floatformat:'-2g' }} м³, погрузка по машинам">{{ shift_analytics_totals.volume_m3|floatformat:"-2g" }} <small>м³</small></button></p>
                 <p class="overview-measure-note"><strong>{{ shift_analytics_totals.loaded_trip_count }}</strong> отгружено рейсов</p>
                 <p class="overview-usage">Все учтённые погрузки, включая рейсы без подтверждённой разгрузки.</p>
             </article>
@@ -16,7 +18,9 @@
                 <h3>Объём завершённых рейсов</h3>
                 <div class="overview-completed-reading">
                     <div>
-                        <p class="overview-number">{{ daily_total_volume|floatformat:"-2g" }} <small>м³</small></p>
+                        <p class="overview-number"><button type="button" class="overview-source-button" data-overview-source-button="completed"
+                            aria-controls="overview-source-completed" aria-expanded="false"
+                            aria-label="{{ daily_total_volume|floatformat:'-2g' }} м³, завершённые рейсы по машинам">{{ daily_total_volume|floatformat:"-2g" }} <small>м³</small></button></p>
                         <p class="overview-measure-note"><strong>{{ daily_trip_count }}</strong> завершено рейсов</p>
                     </div>
                     <div class="overview-plan">
@@ -33,6 +37,34 @@
                 <p class="overview-usage">Рейсы со статусом «Выполнен» · <strong>{{ daily_total_tonnage|floatformat:"-2g" }} т</strong> по записанному тоннажу</p>
             </article>
         </div>
+        {% for source in overview_sources %}
+        <section class="overview-panel overview-source" id="overview-source-{{ source.key }}"
+            data-overview-source="{{ source.key }}" aria-labelledby="overview-source-{{ source.key }}-title" hidden>
+            <div class="overview-section-head">
+                <h3 id="overview-source-{{ source.key }}-title">{{ source.title }}</h3>
+                <span>За выбранные сутки</span>
+            </div>
+            {% if source.rows %}
+            <div class="overview-table-wrap">
+                <table class="overview-table">
+                    <thead><tr><th scope="col">Гаражный номер</th><th scope="col">Рейсы</th><th scope="col">Объём, м³</th></tr></thead>
+                    <tbody>{% for item in source.rows %}
+                        <tr>
+                            <th scope="row">
+                                {% if item.card_url %}<a href="{{ item.card_url }}" data-overview-machine
+                                    aria-label="{{ source.label }} №{{ item.number }}"><small>{{ source.label }}</small> №{{ item.number }}</a>
+                                {% else %}<small>{{ source.label }}</small> №{{ item.number }}{% endif %}
+                            </th>
+                            <td>{{ item.count }}</td><td>{{ item.volume|floatformat:"-2g" }}</td>
+                        </tr>
+                    {% endfor %}</tbody>
+                </table>
+            </div>
+            {% else %}
+                <p class="overview-usage">Записей за выбранные сутки пока нет.</p>
+            {% endif %}
+        </section>
+        {% endfor %}
     </section>
 
     <div class="overview-operations">

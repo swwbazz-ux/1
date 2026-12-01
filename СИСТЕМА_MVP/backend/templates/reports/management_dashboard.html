@@ -6,7 +6,10 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link rel="stylesheet" href="{% static 'css/management-overview.css' %}?v={{ static_asset_release }}-summary1">
+<link rel="stylesheet" href="{% static 'css/management-overview.css' %}?v={{ static_asset_release }}-sources1">
+{% if overview_can_open_history %}
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-sources1">
+{% endif %}
 {% endblock %}
 
 {% block body %}
@@ -31,9 +34,22 @@
         </form>
 
         {% include "reports/management_overview_content.html" %}
+        {% if overview_can_open_history %}
+        <div hidden>
+            <form class="dispatcher-report-filters shift-history-filters" method="get" data-list-url="{% url 'management_shift_history' %}">
+                <label><span>Дата смены</span><input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}" required></label>
+                <label><span>Смена</span><select name="shift_type"><option value="day">День</option><option value="night">Ночь</option></select></label>
+                <button type="submit">Показать</button>
+            </form>
+        </div>
+        <div id="history-selection" data-overview-history></div>
+        {% endif %}
     </section>
 </main>
 
 {% include "reports/includes/management_report_theme.html" %}
-<script src="{% static 'js/management-overview-refresh-v1.js' %}?v={{ static_asset_release }}-summary1" defer></script>
+{% if overview_can_open_history %}
+<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-sources1" defer></script>
+{% endif %}
+<script src="{% static 'js/management-overview-refresh-v1.js' %}?v={{ static_asset_release }}-sources1" defer></script>
 {% endblock %}

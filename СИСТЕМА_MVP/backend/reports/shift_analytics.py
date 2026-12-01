@@ -984,7 +984,7 @@ def group_trips(trips, key_getter, label_getter, *, role):
     for trip in trips:
         key = key_getter(trip) or 'not-set'
         if key not in grouped:
-            grouped[key] = new_trip_group(label_getter(trip))
+            grouped[key] = {**new_trip_group(label_getter(trip)), 'group_key': key}
         add_trip_to_group(grouped[key], trip, role=role)
     return finish_trip_group_rows(grouped)
 

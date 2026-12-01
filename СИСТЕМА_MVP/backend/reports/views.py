@@ -120,6 +120,7 @@ from .shift_analytics import (
     build_excavator_dynamics,
     build_shift_analytics,
     load_shift_analytics_data,
+    trip_loading_shift_type,
 )
 
 
@@ -6047,6 +6048,51 @@ def customer_daily_report_export_view(request):
     return response
 
 
+def management_overview_sources(daily_trips, loading_trips, excavator_rows, date, *, can_open_history):
+    def card_link(equipment_id, work_date, shift_type):
+        if not can_open_history:
+            return ''
+        query = urlencode({'date': work_date.isoformat(), 'shift_type': shift_type})
+        return f"{reverse('management_shift_history_detail', args=[equipment_id])}?{query}#history-card"
+
+    excavators = {}
+    for trip in loading_trips:
+        shift_type = trip_loading_shift_type(trip)
+        if trip.excavator_id not in excavators or shift_type == 'night':
+            excavators[trip.excavator_id] = (trip.excavator.garage_number, shift_type)
+    loaded = []
+    for item in excavator_rows:
+        key = item['group_key']
+        number, shift_type = excavators[key]
+        loaded.append({
+            'number': number, 'count': item['loaded_count'], 'volume': item['volume_m3'],
+            'card_url': card_link(key, date, shift_type),
+        })
+
+    trucks = {}
+    for trip in daily_trips:
+        key = trip['truck_id']
+        if key not in trucks:
+            opened = trip['unloading_shift__opened_at']
+            if opened:
+                shift_type = trip['unloading_shift__shift_type']
+                card_date = production_work_date_for_shift(opened, shift_type)
+            else:
+                shift = production_shift_context(trip['completed_at'] or trip['created_at'])
+                card_date, shift_type = shift.production_date, shift.shift_type
+            trucks[key] = {
+                'number': trip['truck__garage_number'], 'count': 0, 'volume': Decimal('0'),
+                'card_url': card_link(key, card_date, shift_type),
+            }
+        trucks[key]['count'] += 1
+        trucks[key]['volume'] += trip['volume_m3'] or 0
+    completed = sorted(trucks.values(), key=lambda row: (-row['volume'], -row['count'], row['number']))
+    return (
+        {'key': 'loaded', 'title': 'Погрузка по экскаваторам', 'label': 'Экскаватор', 'rows': loaded},
+        {'key': 'completed', 'title': 'Завершённые рейсы по самосвалам', 'label': 'Самосвал', 'rows': completed},
+    )
+
+
 def management_dashboard_context(request, access):
     completed_trips = Trip.objects.filter(status=TripStatus.COMPLETED).select_related(
         'truck',
@@ -6130,7 +6176,9 @@ def management_dashboard_context(request, access):
             'loading_shift__opened_at',
             'loading_shift__shift_type',
             'unloading_shift__shift_type',
+            'unloading_shift__opened_at',
             'excavator__garage_number',
+            'truck_id',
             'truck__garage_number',
             'rock_type__name',
             'actual_dump_point__name',
@@ -6143,9 +6191,18 @@ def management_dashboard_context(request, access):
     ]
     daily_total_volume = sum((trip['volume_m3'] or 0) for trip in daily_trip_rows)
     daily_total_tonnage = sum((trip['tonnage'] or 0) for trip in daily_trip_rows)
-    overview_completed_rows = sorted(
+    overview_completed_trips = sorted(
         daily_trip_rows, key=lambda trip: trip['completed_at'] or trip['created_at'], reverse=True,
-    )[:8]
+    )
+    overview_can_open_history = (
+        access.role.code == 'manager'
+        and not getattr(request, 'observer_mode', False)
+        and role_session_state(request, access)['is_active']
+    )
+    overview_sources = management_overview_sources(
+        overview_completed_trips, shift_analytics_source['loading_trips'], shift_analytics['excavator_rows'],
+        selected_date, can_open_history=overview_can_open_history,
+    )
     trend_dates = [
         trend_start + timedelta(days=day_offset)
         for day_offset in range(7)
@@ -6298,7 +6355,9 @@ def management_dashboard_context(request, access):
         'selected_date': selected_date,
         'overview_start': overview_start,
         'overview_end': overview_end,
-        'overview_completed_rows': overview_completed_rows,
+        'overview_completed_rows': overview_completed_trips[:8],
+        'overview_sources': overview_sources,
+        'overview_can_open_history': overview_can_open_history,
         'daily_plan_total': daily_plan_total,
         'daily_plan_source': daily_plan_source,
         'daily_total_volume': daily_total_volume,

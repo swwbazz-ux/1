@@ -4,6 +4,8 @@ const selection = document.getElementById("history-selection");
 if (selection) enableMachineSelection(selection);
 
 function enableMachineSelection(slot) {
+    const embedded = slot.hasAttribute("data-overview-history");
+    const machineSelector = embedded ? "a[data-overview-machine]" : "a.shift-history-machine";
     const machines = [...document.querySelectorAll("a.shift-history-machine")];
     const filters = document.querySelector(".shift-history-filters");
     const listUrl = new URL(filters.dataset.listUrl, location.origin);
@@ -37,6 +39,10 @@ function enableMachineSelection(slot) {
     }
 
     function closeReport() {
+        if (embedded) {
+            showMachine(null, location.href);
+            return;
+        }
         const url = new URL(location.href);
         url.pathname = listPath;
         url.hash = "";
@@ -68,7 +74,7 @@ function enableMachineSelection(slot) {
     }
 
     function selectUrl(url, push) {
-        if (push && url !== location.href) history.pushState(null, "", url);
+        if (!embedded && push && url !== location.href) history.pushState(null, "", url);
     }
 
     function showStatus(message) {
@@ -94,7 +100,7 @@ function enableMachineSelection(slot) {
             slot.replaceChildren();
             filters.action = listUrl.href;
             selectUrl(url, push);
-            document.title = "История смен";
+            if (!embedded) document.title = "История смен";
             if (dialog.open) dialog.close();
             filterHome.after(filters);
             opener?.focus({preventScroll: true});
@@ -103,6 +109,12 @@ function enableMachineSelection(slot) {
         const request = new AbortController();
         controller = request;
         const name = link.getAttribute("aria-label");
+        if (embedded) {
+            current = link;
+            const period = new URL(url);
+            filters.elements.date.value = period.searchParams.get("date");
+            filters.elements.shift_type.value = period.searchParams.get("shift_type");
+        }
         openReport(link);
         showStatus("Открывается карточка: " + name + "…");
         const timeout = window.setTimeout(() => request.abort(), 15000);
@@ -163,7 +175,7 @@ function enableMachineSelection(slot) {
         filters.action = filterUrl.href;
         link.setAttribute("aria-current", "true");
         selectUrl(url, push);
-        document.title = heading.textContent + " · История смен";
+        if (!embedded) document.title = heading.textContent + " · История смен";
         activateCard();
         heading.focus({preventScroll: true});
         dialog.scrollTop = 0;
@@ -171,11 +183,22 @@ function enableMachineSelection(slot) {
 
     document.addEventListener("click", event => {
         if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        const link = event.target.closest("a.shift-history-machine, .history-machine-header a");
+        const link = event.target.closest(machineSelector + ", .history-machine-header a");
         if (!link || link.origin !== location.origin) return;
         event.preventDefault();
-        showMachine(link.matches(".shift-history-machine") ? link : null, link.href, true);
+        showMachine(link.matches(machineSelector) ? link : null, link.href, true);
     });
+    if (embedded) {
+        filters.addEventListener("submit", event => {
+            event.preventDefault();
+            if (!current) return;
+            const url = new URL(current.href);
+            url.searchParams.set("date", filters.elements.date.value);
+            url.searchParams.set("shift_type", filters.elements.shift_type.value);
+            showMachine(current, url.href);
+        });
+        return;
+    }
     window.addEventListener("popstate", () => {
         const machine = machines.find(link => link.pathname === location.pathname);
         if (!machine && location.pathname !== listPath) return;
