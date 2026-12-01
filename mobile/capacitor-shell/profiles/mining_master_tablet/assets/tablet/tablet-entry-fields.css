@@ -1,3 +1,5 @@
+body.tablet-auth .tablet-auth-welcome { display: none; }
+
 /* Standalone and portalled credentials use the same unscaled dialog tokens
    as the board's warnings. The content sets the height of the panel. */
 .tablet-auth-panel:not(.tablet-auth-welcome),
@@ -22,11 +24,21 @@ body > .tablet-personal-login-portal form[data-tablet-shift-entry] {
     box-shadow: var(--cr-dialog-shadow);
 }
 body.tablet-auth:has(form[data-tablet-shift-entry]) {
+    display: grid;
     min-height: 100dvh;
+    margin: 0;
+    box-sizing: border-box;
     padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
         max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     place-items: center;
     background: #0c1012;
+}
+.tablet-auth-panel .tablet-auth-error {
+    margin: 0 0 var(--cr-dialog-gap);
+    padding: 8px 12px;
+    background: #55282e;
+    border-left: 3px solid var(--cr-dialog-red);
+    color: #fff0f0;
 }
 body.tablet-auth:has(form[data-tablet-shift-entry]):is([data-connection-state="ok"], [data-connection-state="unknown"]) > .app-connection-dot {
     opacity: 0;
@@ -323,7 +335,7 @@ form[data-tablet-shift-entry] .tablet-auth-actions { margin-top: var(--cr-dialog
     min-width: 0;
     min-height: var(--cr-dialog-action);
     margin: 0;
-    padding: 6px 12px;
+    padding: 5px clamp(6px, 2vw, 12px);
     border: 1px solid currentColor;
     border-radius: var(--cr-dialog-action-radius);
     font: 900 var(--cr-dialog-action-font)/1.2 var(--cr-dialog-font);
@@ -353,6 +365,33 @@ form[data-tablet-shift-entry] .tablet-auth-actions { margin-top: var(--cr-dialog
     animation: none;
     cursor: default;
 }
+form[data-tablet-shift-entry][data-cr-entry-pending] :is(.tablet-auth-actions, .app-confirm-actions) > button[type="submit"]:disabled:not([formnovalidate]) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding-inline: 8px;
+    white-space: nowrap;
+    border-color: var(--cr-dialog-green);
+    background: rgb(123 211 25 / 14%);
+    color: #94e949;
+}
+form[data-tablet-shift-entry][data-cr-entry-pending] :is(.tablet-auth-actions, .app-confirm-actions) > button[type="submit"]:disabled:not([formnovalidate])::before {
+    content: "";
+    flex: none;
+    box-sizing: border-box;
+    width: 15px;
+    height: 15px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+    form[data-tablet-shift-entry][data-cr-entry-pending] :is(.tablet-auth-actions, .app-confirm-actions) > button[type="submit"]:disabled:not([formnovalidate])::before {
+        animation: cr-entry-spin .8s linear infinite;
+    }
+}
+@keyframes cr-entry-spin { to { transform: rotate(1turn); } }
 body > .tablet-personal-login-portal form[data-tablet-shift-entry] .shared-shift-first-entry {
     justify-self: start;
     align-self: center;
@@ -386,6 +425,7 @@ body > .tablet-personal-login-portal form[data-tablet-shift-entry] button.cr-mm-
 @media (max-width: 560px) {
     .tablet-auth-panel:not(.tablet-auth-welcome),
     body > .tablet-personal-login-portal form[data-tablet-shift-entry] {
+        --cr-dialog-action-font: clamp(12px, 3.8vw, 17px);
         --cr-row-pad: 6px;
         --cr-digit-size: 22px;
         --cr-pin-cell: 20px;

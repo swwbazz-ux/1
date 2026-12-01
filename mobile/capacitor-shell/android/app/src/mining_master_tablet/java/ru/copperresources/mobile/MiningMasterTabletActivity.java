@@ -1,9 +1,18 @@
 package ru.copperresources.mobile;
 
 import android.content.pm.ActivityInfo;
+import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.provider.Settings;
+import android.telephony.SignalStrength;
+import android.telephony.SubscriptionManager;
+import android.telephony.TelephonyManager;
 import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.webkit.WebResourceRequest;
@@ -32,6 +41,7 @@ import org.json.JSONObject;
 
 /** This class and all device-management code exist only in the tablet flavor. */
 public final class MiningMasterTabletActivity extends MainActivity {
+    private static final long CARD_GRIP_DURATION_MS = 200;
     private TabletKioskController kiosk;
     private TabletEdgeGuard edgeGuard;
     private TabletReportDownloads reportDownloads;
@@ -42,11 +52,61 @@ public final class MiningMasterTabletActivity extends MainActivity {
         if (kiosk != null && !isFinishing()) kiosk.showAdminEntry();
     };
     private String tabletScript = "";
+    private String preparedPageUrl;
+    private boolean displayingPreparedPage;
     private boolean loadingOfflineCopy;
     private boolean openingAfterCacheRefresh;
     private boolean systemInsetsKnown;
     private int systemInsetTopPx;
     private int systemInsetBottomPx;
+    private long lastCardGripAt;
+
+    @Override
+    protected boolean keepWebContentVisibleOnNavigation() {
+        return displayingPreparedPage;
+    }
+
+    private void vibrateCardGrip() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastCardGripAt < 150) return;
+        Vibrator vibrator = getSystemService(Vibrator.class);
+        if (vibrator == null || !vibrator.hasVibrator()) return;
+        lastCardGripAt = now;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator.vibrate(VibrationEffect.createOneShot(CARD_GRIP_DURATION_MS, VibrationEffect.DEFAULT_AMPLITUDE));
+        } else {
+            vibrator.vibrate(CARD_GRIP_DURATION_MS);
+        }
+    }
+
+    private JSONObject readDeviceStatus() throws org.json.JSONException {
+        BatteryManager battery = getSystemService(BatteryManager.class);
+        int charge = battery == null ? -1 : battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        return new JSONObject()
+            .put("battery", charge >= 0 && charge <= 100 ? charge : -1)
+            .put("charging", battery != null && battery.isCharging())
+            .put("cellular", readCellularLevel());
+    }
+
+    private int readCellularLevel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return -1;
+        if (Settings.Global.getInt(getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) != 0) return 0;
+        TelephonyManager modem = getSystemService(TelephonyManager.class);
+        if (modem == null) return -1;
+        try {
+            int subscription = SubscriptionManager.getDefaultDataSubscriptionId();
+            if (SubscriptionManager.isValidSubscriptionId(subscription)) {
+                modem = modem.createForSubscriptionId(subscription);
+            }
+            int sim = modem.getSimState();
+            if (sim == TelephonyManager.SIM_STATE_ABSENT) return 0;
+            if (sim != TelephonyManager.SIM_STATE_READY) return -1;
+            SignalStrength signal = modem.getSignalStrength();
+            return signal == null ? -1 : signal.getLevel();
+        } catch (SecurityException | UnsupportedOperationException ignored) {
+            return -1;
+        }
+    }
 
     @Override
     protected boolean usesBackgroundConnectionService() { return false; }
@@ -54,7 +114,11 @@ public final class MiningMasterTabletActivity extends MainActivity {
     @Override
     protected void onCreate(Bundle state) {
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-        tabletScript = readTabletScript();
+        try {
+            tabletScript = TabletWebRuntime.build(this::asset);
+        } catch (java.io.IOException error) {
+            android.util.Log.e("MiningMasterTablet", "Tablet layout assets are unavailable", error);
+        }
         bridgeBuilder.addWebViewListener(new WebViewListener() {
             @Override public void onPageLoaded(WebView view) { injectTablet(view); }
         });
@@ -84,165 +148,14 @@ public final class MiningMasterTabletActivity extends MainActivity {
                 reportDownloads.download(url, userAgent, disposition, mimeType));
             webPrint = new TabletWebPrint(this, kiosk, view);
             autoUpdate = new TabletAutoUpdate(this, view);
-            getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
-                @Override public WebResourceResponse shouldInterceptRequest(WebView webView, WebResourceRequest request) {
-                    if (!request.isForMainFrame() && "GET".equals(request.getMethod())) {
-                        if (TabletUrlPolicy.trusted(request.getUrl().toString())
-                                && request.getUrl().getPath() != null
-                                && request.getUrl().getPath().startsWith("/media/employee_photos/")
-                                && !request.getRequestHeaders().entrySet().stream().anyMatch(header ->
-                                    "X-Copper-Field-Portrait".equalsIgnoreCase(header.getKey()) && "1".equals(header.getValue()))) {
-                            // The personal loader performs the authenticated, no-store fetch. A
-                            // server-rendered <img> must never create a second disk-cached copy.
-                            return new WebResourceResponse("image/png", null, 404, "Not Found",
-                                Collections.singletonMap("Cache-Control", "no-store"), null);
-                        }
-                        String file = TabletUrlPolicy.packagedIcon(request.getUrl().toString());
-                        if (file != null) {
-                            try {
-                                return new WebResourceResponse("image/png", null, getAssets().open(file));
-                            } catch (java.io.IOException missing) {
-                                return new WebResourceResponse("image/png", null, 404, "Not Found", Collections.emptyMap(), null);
-                            }
-                        }
-                    }
-                    return super.shouldInterceptRequest(webView, request);
-                }
-                @Override public void onPageStarted(WebView webView, String url, android.graphics.Bitmap favicon) {
-                    if (autoUpdate != null) autoUpdate.pageStarted();
-                    if (url == null || !url.contains("#cr-saved-board")) loadingOfflineCopy = false;
-                    android.util.Log.i("MiningMasterTablet", "main_frame event=started route="
-                        + TabletUrlPolicy.diagnosticRoute(url));
-                    webPrint.pageStarted();
-                    super.onPageStarted(webView, url, favicon);
-                }
-                @Override public void onPageFinished(WebView webView, String url) {
-                    if (openingAfterCacheRefresh && TabletUrlPolicy.entryPage(url)) {
-                        // A fresh navigation can lose the browser session even while
-                        // the verified device ticket and open shift are still valid.
-                        openingAfterCacheRefresh = false;
-                        webView.clearHistory();
-                        android.util.Log.i("MiningMasterTablet", "web_cache event=restore_saved_session");
-                        loadSavedBoard(webView, TabletUrlPolicy.CONTROL_PATH, true);
-                        return;
-                    }
-                    if (openingAfterCacheRefresh && TabletUrlPolicy.controlPage(url)) {
-                        // Completion of the synthetic cleanup document does not
-                        // count as a successful load of the actual workplace.
-                        webView.evaluateJavascript("!!document.querySelector('.dispatcher-board')", result -> {
-                            if (openingAfterCacheRefresh && "true".equals(result)
-                                    && TabletUrlPolicy.controlPage(webView.getUrl())) {
-                                openingAfterCacheRefresh = false;
-                                webView.clearHistory();
-                            }
-                        });
-                    }
-                    android.util.Log.i("MiningMasterTablet", "main_frame event=finished route="
-                        + TabletUrlPolicy.diagnosticRoute(url));
-                    super.onPageFinished(webView, url);
-                    webPrint.pageFinished(url);
-                    TabletTvController.get(MiningMasterTabletActivity.this).pageReady();
-                }
-                @Override public void onReceivedError(WebView webView, WebResourceRequest request,
-                        android.webkit.WebResourceError error) {
-                    int code = error.getErrorCode();
-                    if ((code == ERROR_HOST_LOOKUP || code == ERROR_CONNECT || code == ERROR_TIMEOUT)
-                            && showSavedBoard(webView, request)) return;
-                    if (request.isForMainFrame()) {
-                        android.util.Log.w("MiningMasterTablet", "main_frame event=network_error code="
-                            + error.getErrorCode() + " route="
-                            + TabletUrlPolicy.diagnosticRoute(request.getUrl().toString()));
-                        webPrint.pageFailed();
-                    }
-                    super.onReceivedError(webView, request, error);
-                }
-                @Override public void onReceivedHttpError(WebView webView, WebResourceRequest request,
-                        android.webkit.WebResourceResponse response) {
-                    int status = response.getStatusCode();
-                    if ((status == 502 || status == 503 || status == 504) && showSavedBoard(webView, request)) return;
-                    if (request.isForMainFrame()) {
-                        android.util.Log.w("MiningMasterTablet", "main_frame event=http_error status="
-                            + response.getStatusCode() + " route="
-                            + TabletUrlPolicy.diagnosticRoute(request.getUrl().toString()));
-                        webPrint.pageFailed();
-                    }
-                    super.onReceivedHttpError(webView, request, response);
-                }
-                @Override public boolean shouldOverrideUrlLoading(WebView webView, WebResourceRequest request) {
-                    if (!TabletUrlPolicy.workplaceNavigation(request.getUrl().toString())) {
-                        Toast.makeText(MiningMasterTabletActivity.this,
-                            "На рабочем планшете доступны только страницы Горного мастера", Toast.LENGTH_SHORT).show();
-                        return true;
-                    }
-                    return super.shouldOverrideUrlLoading(webView, request);
-                }
-                @Override public boolean shouldOverrideUrlLoading(WebView webView, String url) {
-                    return !TabletUrlPolicy.workplaceNavigation(url);
-                }
-            });
+            getBridge().setWebViewClient(createTabletWebViewClient());
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addDocumentStartJavaScript(view, webPrint.script(),
                     Collections.singleton(TabletUrlPolicy.ORIGIN));
                 if (!tabletScript.isEmpty()) WebViewCompat.addDocumentStartJavaScript(view, systemInsetsScript() + tabletScript,
                     Collections.singleton(TabletUrlPolicy.ORIGIN));
             }
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-                WebViewCompat.addWebMessageListener(view,"CopperFieldPage",Collections.singleton(TabletUrlPolicy.ORIGIN),
-                    (sender,message,origin,mainFrame,reply) -> {
-                        if (!mainFrame || !TabletUrlPolicy.trusted(sender.getUrl()) || !TabletUrlPolicy.ORIGIN.equals(origin.toString())
-                            || message.getType()!=androidx.webkit.WebMessageCompat.TYPE_STRING) return;
-                        try {
-                            String data=message.getData();
-                            if (data==null || data.length()>28*1024*1024) return;
-                            JSONObject obj=new JSONObject(data);
-                            if ("tablet_update_window".equals(obj.optString("op"))) {
-                                autoUpdate.answer(sender, obj.optString("token"), obj.optString("state"));
-                                return;
-                            }
-                            if ("share_placement_max".equals(obj.optString("op"))) {
-                                openMaxPlacement(obj.optString("text", ""));
-                                return;
-                            }
-                            if ("tv_action".equals(obj.optString("op"))) {
-                                String action = obj.optString("action");
-                                TabletTvController tv = TabletTvController.get(this);
-                                if ("state".equals(action)) tv.pageReady();
-                                else if ("toggle".equals(action) || "settings".equals(action)) tv.action(action);
-                                return;
-                            }
-                            if ("portrait_status".equals(obj.optString("op"))) {
-                                String status=obj.optString("state"), source=obj.optString("source");
-                                if ("purged".equals(status) && "storage".equals(source)) {
-                                    android.util.Log.i("MiningMasterTablet","field_portrait state=purged source=storage");
-                                    return;
-                                }
-                                if ("shown".equals(status) || "source_missing".equals(status) ||
-                                    "needs_session".equals(status) || "retry".equals(status)) {
-                                    if (!("header".equals(source) || "signed".equals(source))) source="local";
-                                    android.util.Log.i("MiningMasterTablet","field_portrait state="+status+" source="+source);
-                                }
-                                return;
-                            }
-                            if ("snapshot_received".equals(obj.optString("op"))) {
-                                String via = obj.optString("via");
-                                if ("master-field/2".equals(obj.optString("protocol")) && ("cookie".equals(via) || "device_ticket".equals(via))) {
-                                    android.util.Log.i("MiningMasterTablet","field_sync event=snapshot_received protocol=master-field/2 via=" + via);
-                                }
-                                return;
-                            }
-                            if ("prepared".equals(obj.optString("op"))) {
-                                getSharedPreferences("field_runtime",MODE_PRIVATE).edit().putBoolean("prepared",true).apply();
-                                return;
-                            }
-                            String path=obj.getString("route");
-                            if (!path.startsWith(TabletUrlPolicy.CONTROL_PATH) || path.startsWith("//") || path.contains("#")) return;
-                            String address=TabletUrlPolicy.ORIGIN+path, html=obj.getString("html");
-                            if (!(TabletUrlPolicy.tabletPage(address)||TabletUrlPolicy.entryPage(address)) ||
-                                !html.startsWith("<!doctype html>") || !html.contains("data-cr-field-local")) return;
-                            sender.post(() -> { if (!isFinishing() && !isDestroyed()) sender.loadDataWithBaseURL(address,TabletUrlPolicy.allowPackagedIcons(html),"text/html","UTF-8",address); });
-                        } catch (org.json.JSONException invalid) { android.util.Log.w("MiningMasterTablet","Invalid field page"); }
-                    });
-            }
+            installFieldBridge(view, runtime);
             // The initial load may have begun before the document-start hook was installed.
             injectTablet(view);
             if (view.getProgress() == 100) webPrint.pageFinished(view.getUrl());
@@ -251,14 +164,17 @@ public final class MiningMasterTabletActivity extends MainActivity {
             android.net.ConnectivityManager networks = getSystemService(android.net.ConnectivityManager.class);
             if (runtime.getInt("web_cache_build", 0) != BuildConfig.VERSION_CODE) {
                 refreshWebCache(view, runtime);
-            } else if (networks != null && networks.getActiveNetwork() == null) loadSavedBoard(view);
-            else if (runtime.getBoolean("prepared",false))
+            } else if (runtime.getBoolean("prepared",false) || (networks != null && networks.getActiveNetwork() == null)) {
                 loadSavedBoard(view,TabletUrlPolicy.CONTROL_PATH,true);
+            }
         }
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
                 if (getBridge() != null) {
                     WebView webView = getBridge().getWebView();
+                    String url = webView.getUrl();
+                    if (url != null && TabletUrlPolicy.entryPage(url)
+                            && (TabletUrlPolicy.CONTROL_PATH + "login/").equals(android.net.Uri.parse(url).getPath())) return;
                     android.webkit.WebBackForwardList history = webView.copyBackForwardList();
                     int previous = history.getCurrentIndex() - 1;
                     if (!TabletUrlPolicy.controlPage(webView.getUrl()) && previous >= 0
@@ -275,6 +191,247 @@ public final class MiningMasterTabletActivity extends MainActivity {
         });
         adminHandler.postDelayed(() -> { if (!isFinishing()) kiosk.offerInitialSetup(); }, 800L);
         immersive();
+    }
+
+    private BridgeWebViewClient createTabletWebViewClient() {
+        return new BridgeWebViewClient(getBridge()) {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView webView, WebResourceRequest request) {
+                if (!request.isForMainFrame() && "GET".equals(request.getMethod())) {
+                    if (TabletUrlPolicy.trusted(request.getUrl().toString())
+                            && request.getUrl().getPath() != null
+                            && request.getUrl().getPath().startsWith("/media/employee_photos/")
+                            && !request.getRequestHeaders().entrySet().stream().anyMatch(header ->
+                                "X-Copper-Field-Portrait".equalsIgnoreCase(header.getKey()) && "1".equals(header.getValue()))) {
+                        // The personal loader performs the authenticated, no-store fetch. A
+                        // server-rendered <img> must never create a second disk-cached copy.
+                        return new WebResourceResponse("image/png", null, 404, "Not Found",
+                            Collections.singletonMap("Cache-Control", "no-store"), null);
+                    }
+                    String file = TabletUrlPolicy.packagedIcon(request.getUrl().toString());
+                    if (file != null) {
+                        try {
+                            return new WebResourceResponse("image/png", null, getAssets().open(file));
+                        } catch (java.io.IOException missing) {
+                            return new WebResourceResponse("image/png", null, 404, "Not Found", Collections.emptyMap(), null);
+                        }
+                    }
+                }
+                return super.shouldInterceptRequest(webView, request);
+            }
+            @Override public void onPageStarted(WebView webView, String url, android.graphics.Bitmap favicon) {
+                if (autoUpdate != null) autoUpdate.pageStarted();
+                if (url == null || !url.contains("#cr-saved-board")) loadingOfflineCopy = false;
+                android.util.Log.i("MiningMasterTablet", "main_frame event=started route="
+                    + TabletUrlPolicy.diagnosticRoute(url));
+                webPrint.pageStarted();
+                displayingPreparedPage = url != null && url.equals(preparedPageUrl);
+                preparedPageUrl = null;
+                try {
+                    super.onPageStarted(webView, url, favicon);
+                } finally {
+                    displayingPreparedPage = false;
+                }
+            }
+            @Override public void onPageFinished(WebView webView, String url) {
+                if (openingAfterCacheRefresh && TabletUrlPolicy.entryPage(url)) {
+                    // A fresh navigation can lose the browser session even while
+                    // the verified device ticket and open shift are still valid.
+                    openingAfterCacheRefresh = false;
+                    webView.clearHistory();
+                    android.util.Log.i("MiningMasterTablet", "web_cache event=restore_saved_session");
+                    loadSavedBoard(webView, TabletUrlPolicy.CONTROL_PATH, true);
+                    return;
+                }
+                if (openingAfterCacheRefresh && TabletUrlPolicy.controlPage(url)) {
+                    // Completion of the synthetic cleanup document does not
+                    // count as a successful load of the actual workplace.
+                    webView.evaluateJavascript("!!document.querySelector('.dispatcher-board')", result -> {
+                        if (openingAfterCacheRefresh && "true".equals(result)
+                                && TabletUrlPolicy.controlPage(webView.getUrl())) {
+                            openingAfterCacheRefresh = false;
+                            webView.clearHistory();
+                        }
+                    });
+                }
+                android.util.Log.i("MiningMasterTablet", "main_frame event=finished route="
+                    + TabletUrlPolicy.diagnosticRoute(url));
+                super.onPageFinished(webView, url);
+                webPrint.pageFinished(url);
+                TabletTvController.get(MiningMasterTabletActivity.this).pageReady();
+            }
+            @Override public void onReceivedError(WebView webView, WebResourceRequest request,
+                    android.webkit.WebResourceError error) {
+                int code = error.getErrorCode();
+                if ((code == ERROR_HOST_LOOKUP || code == ERROR_CONNECT || code == ERROR_TIMEOUT)
+                        && showSavedBoard(webView, request)) return;
+                if (request.isForMainFrame()) {
+                    android.util.Log.w("MiningMasterTablet", "main_frame event=network_error code="
+                        + error.getErrorCode() + " route="
+                        + TabletUrlPolicy.diagnosticRoute(request.getUrl().toString()));
+                    webPrint.pageFailed();
+                }
+                super.onReceivedError(webView, request, error);
+            }
+            @Override public void onReceivedHttpError(WebView webView, WebResourceRequest request,
+                    android.webkit.WebResourceResponse response) {
+                int status = response.getStatusCode();
+                if ((status == 502 || status == 503 || status == 504) && showSavedBoard(webView, request)) return;
+                if (request.isForMainFrame()) {
+                    android.util.Log.w("MiningMasterTablet", "main_frame event=http_error status="
+                        + response.getStatusCode() + " route="
+                        + TabletUrlPolicy.diagnosticRoute(request.getUrl().toString()));
+                    webPrint.pageFailed();
+                }
+                super.onReceivedHttpError(webView, request, response);
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView webView, WebResourceRequest request) {
+                if (!TabletUrlPolicy.workplaceNavigation(request.getUrl().toString())) {
+                    Toast.makeText(MiningMasterTabletActivity.this,
+                        "На рабочем планшете доступны только страницы Горного мастера", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                return super.shouldOverrideUrlLoading(webView, request);
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView webView, String url) {
+                return !TabletUrlPolicy.workplaceNavigation(url);
+            }
+        };
+    }
+
+    private void installFieldBridge(WebView view, android.content.SharedPreferences runtime) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
+        WebViewCompat.addWebMessageListener(view,"CopperFieldPage",Collections.singleton(TabletUrlPolicy.ORIGIN),
+            (sender,message,origin,mainFrame,reply) -> {
+                if (!mainFrame || !TabletUrlPolicy.trusted(sender.getUrl()) || !TabletUrlPolicy.ORIGIN.equals(origin.toString())
+                    || message.getType()!=androidx.webkit.WebMessageCompat.TYPE_STRING) return;
+                try {
+                    String data=message.getData();
+                    if (data==null || data.length()>28*1024*1024) return;
+                    JSONObject obj=new JSONObject(data);
+                    if ("device_status".equals(obj.optString("op"))) {
+                        if (TabletUrlPolicy.tabletPage(sender.getUrl())) {
+                            reply.postMessage(readDeviceStatus().toString());
+                        }
+                        return;
+                    }
+                    if ("card_grip".equals(obj.optString("op"))) {
+                        if (TabletUrlPolicy.controlPage(sender.getUrl()) && sender.hasWindowFocus()) {
+                            vibrateCardGrip();
+                        }
+                        return;
+                    }
+                    if ("tablet_update_window".equals(obj.optString("op"))) {
+                        autoUpdate.answer(sender, obj.optString("token"), obj.optString("state"));
+                        return;
+                    }
+                    if ("share_placement_max".equals(obj.optString("op"))) {
+                        openMaxPlacement(obj.optString("text", ""));
+                        return;
+                    }
+                    if ("tv_action".equals(obj.optString("op"))) {
+                        String action = obj.optString("action");
+                        TabletTvController tv = TabletTvController.get(this);
+                        if ("state".equals(action)) tv.pageReady();
+                        else if ("toggle".equals(action) || "settings".equals(action)) tv.action(action);
+                        return;
+                    }
+                    if ("portrait_status".equals(obj.optString("op"))) {
+                        String status=obj.optString("state"), source=obj.optString("source");
+                        if ("purged".equals(status) && "storage".equals(source)) {
+                            android.util.Log.i("MiningMasterTablet","field_portrait state=purged source=storage");
+                            return;
+                        }
+                        if ("shown".equals(status) || "source_missing".equals(status) ||
+                            "needs_session".equals(status) || "retry".equals(status) || "shift_mismatch".equals(status)) {
+                            if (!("header".equals(source) || "signed".equals(source))) source="local";
+                            android.util.Log.i("MiningMasterTablet","field_portrait state="+status+" source="+source);
+                        }
+                        return;
+                    }
+                    if ("field_queue_status".equals(obj.optString("op"))) {
+                        String head = obj.optString("head"), status = obj.optString("status"), code = obj.optString("code");
+                        String tail = obj.optString("tail");
+                        if (head.matches("[a-z_]+\\.[a-z_]{1,32}") &&
+                                status.matches("pending|sending|retry|auth|conflict") && code.matches("[a-z0-9_]{0,48}")) {
+                            android.util.Log.i("MiningMasterTablet", "field_queue pending=" + obj.optInt("pending")
+                                + " blocked=" + obj.optInt("blocked") + " head=" + head
+                                + (tail.matches("[a-z_]+\\.[a-z_]{1,32}") ? " tail=" + tail : "")
+                                + " status=" + status + " code=" + code);
+                        }
+                        return;
+                    }
+                    if ("shift_restore".equals(obj.optString("op"))) {
+                        String source = obj.optString("source"), result = obj.optString("result");
+                        if (source.matches("bootstrap|welcome|snapshot") &&
+                                result.matches("archive|archive_missing|archive_error|login")) {
+                            android.util.Log.i("MiningMasterTablet", "shift_restore source=" + source + " result=" + result);
+                        }
+                        return;
+                    }
+                    if ("queue_archive".equals(obj.optString("op"))) {
+                        String code = obj.optString("code");
+                        if (code.matches("[a-z_]{1,48}")) {
+                            android.util.Log.i("MiningMasterTablet", "queue_archive code=" + code
+                                + " count=" + obj.optInt("count") + " first=" + obj.optInt("first")
+                                + " last=" + obj.optInt("last") + " known=" + obj.optInt("known")
+                                + " pending=" + obj.optInt("pending")
+                                + ("originals_checked".equals(code) ? " bound=" + obj.optInt("bound")
+                                + " before_bound=" + obj.optInt("beforeBound") + " previous_grant=" + obj.optInt("unproven")
+                                + " wrong_shift=" + obj.optInt("wrongShift") + " after_start=" + obj.optInt("afterStart") : ""));
+                        }
+                        return;
+                    }
+                    if ("placement_ack".equals(obj.optString("op"))) {
+                        String type = obj.optString("type");
+                        long sequence = obj.optLong("sequence");
+                        if (type.matches("live\\.(assign|move)") && sequence > 0) {
+                            android.util.Log.i("MiningMasterTablet", "placement_ack type=" + type + " sequence=" + sequence);
+                        }
+                        return;
+                    }
+                    if ("field_sse".equals(obj.optString("op"))) {
+                        String phase = obj.optString("phase");
+                        long version = obj.optLong("version", -1);
+                        if (phase.matches("heartbeat|change|applied") && version >= 0 && version <= 9007199254740991L) {
+                            android.util.Log.i("MiningMasterTablet", "field_sse phase=" + phase + " version=" + version);
+                        }
+                        return;
+                    }
+                    if ("snapshot_received".equals(obj.optString("op"))) {
+                        String via = obj.optString("via");
+                        if ("master-field/2".equals(obj.optString("protocol")) && ("cookie".equals(via) || "device_ticket".equals(via))) {
+                            android.util.Log.i("MiningMasterTablet","field_sync event=snapshot_received protocol=master-field/2 via=" + via
+                                + " remote_open=" + obj.optBoolean("remote_open")
+                                + " local_open=" + obj.optBoolean("local_open")
+                                + " pending=" + Math.max(0, obj.optInt("pending"))
+                                + " remote_shift=" + obj.optLong("remote_shift") + " local_shift=" + obj.optLong("local_shift")
+                                + " head_shift=" + obj.optLong("head_shift")
+                                + " pending_close=" + "shift.close".equals(obj.optString("tail"))
+                                + " same_shift_key=" + obj.optBoolean("same_shift_key")
+                                + " head_before=" + obj.optBoolean("head_before"));
+                        }
+                        return;
+                    }
+                    if ("prepared".equals(obj.optString("op"))) {
+                        getSharedPreferences("field_runtime",MODE_PRIVATE).edit().putBoolean("prepared",true).apply();
+                        return;
+                    }
+                    String path=obj.getString("route");
+                    if (!path.startsWith(TabletUrlPolicy.CONTROL_PATH) || path.startsWith("//") || path.contains("#")) return;
+                    String address=TabletUrlPolicy.ORIGIN+path, html=obj.getString("html");
+                    if (!(TabletUrlPolicy.tabletPage(address)||TabletUrlPolicy.entryPage(address)) ||
+                        !html.startsWith("<!doctype html>") || !html.contains("data-cr-field-local")) return;
+                    sender.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        // Only an allowed local document replacing an already open workplace
+                        // may skip the cover. Cold startup and the personal entry keep it.
+                        preparedPageUrl = TabletUrlPolicy.tabletPage(sender.getUrl()) && TabletUrlPolicy.tabletPage(address)
+                            ? address : null;
+                        sender.loadDataWithBaseURL(address, TabletUrlPolicy.allowPackagedIcons(html),
+                            "text/html", "UTF-8", address);
+                    });
+                } catch (org.json.JSONException invalid) { android.util.Log.w("MiningMasterTablet","Invalid field page"); }
+            });
     }
 
     private void refreshWebCache(WebView view, android.content.SharedPreferences runtime) {
@@ -323,54 +480,12 @@ public final class MiningMasterTabletActivity extends MainActivity {
         loadingOfflineCopy = true;
         try {
             String html = asset("tablet/tablet-planning-offline.html");
+            if (startup) html = html.replace("data-cr-saved-board>", "data-cr-saved-board data-cr-startup>");
             view.stopLoading();
             view.loadDataWithBaseURL(url, TabletUrlPolicy.allowPackagedIcons(html), "text/html", "UTF-8", url);
         } catch (java.io.IOException error) {
             loadingOfflineCopy = false;
             android.util.Log.e("MiningMasterTablet", "Saved board shell missing", error);
-        }
-    }
-
-    private String readTabletScript() {
-        try {
-            String css = asset("tablet/mining-master-tablet.css");
-            String js = asset("tablet/mining-master-tablet.js");
-            String shiftLogin = asset("shared-shift-login.js");
-            String dialogScale = asset("tablet/tablet-dialog-scale.css");
-            String entryCss = asset("tablet/tablet-entry-fields.css");
-            String entryJs = asset("tablet/tablet-entry-fields.js");
-            String planning = asset("tablet/tablet-planning-draft.js") + "\n"
-                + asset("tablet/tablet-placement-text.js") + "\n"
-                + asset("tablet/tablet-planning-copy.js") + "\n"
-                + asset("tablet/tablet-planning-entry.js");
-            String planningCss = asset("tablet/tablet-planning-copy.css");
-            String tv = asset("tablet/tablet-tv.js");
-            String field = asset("tablet/field-ledger.js") + "\n" + asset("tablet/field-transport.js") + "\n"
-                + asset("tablet/field-archive.js") + "\n" + asset("tablet/field-reports.js") + "\n" + asset("tablet/field-identity.js") + "\n"
-                + asset("tablet/field-portrait.js") + "\n" + asset("tablet/field-live-actions.js") + "\n"
-                + asset("tablet/tablet-planning-cache.js") + "\n";
-            return "(function(){if(window.top!==window||location.origin!==" + JSONObject.quote(TabletUrlPolicy.ORIGIN)
-                + ")return;var workplace=" + new JSONArray(TabletUrlPolicy.TABLET_PATHS)
-                + ".indexOf(location.pathname)!==-1;"
-                + "if(!workplace&&" + new JSONArray(TabletUrlPolicy.ENTRY_PATHS) + ".indexOf(location.pathname)===-1)return;"
-                + field
-                // Install focus handling before the server-rendered phone field requests autofocus.
-                + entryJs + "\n"
-                + "function addStyle(id,css){if(document.getElementById(id))return;"
-                + "var s=document.createElement('style');s.id=id;s.textContent=css;document.head.appendChild(s);}"
-                + "function boot(){if(!document.head||document.documentElement.hasAttribute('data-cr-cache-refresh'))return;"
-                + "addStyle('cr-tablet-dialog-scale-css'," + JSONObject.quote(dialogScale) + ");"
-                + "addStyle('cr-tablet-entry-fields-css'," + JSONObject.quote(entryCss) + ");"
-                + "if(!workplace){if(document.querySelector('#tablet-phone,[data-tablet-welcome],form[action*=login]')||document.body&&document.body.dataset.appRoleCode==='mining_master'){"
-                + "window.CopperTabletPlanningCache.clearOnLogin().catch(function(){});}return;}"
-                + "addStyle('cr-mining-master-tablet-css'," + JSONObject.quote(css) + ");"
-                + "addStyle('cr-tablet-planning-copy-css'," + JSONObject.quote(planningCss) + ");"
-                + "if(document.documentElement.hasAttribute('data-cr-saved-board')){" + js + "\n" + planning + "\n" + tv + "\nreturn;}"
-                + "if(typeof window.initSharedShiftLogin!=='function'){" + shiftLogin + "\n}"
-                + js + "\n" + planning + "\n" + tv + "\n}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot,{once:true});}else{boot();}})();";
-        } catch (Exception error) {
-            android.util.Log.e("MiningMasterTablet", "Tablet layout assets are unavailable");
-            return "";
         }
     }
 

@@ -57,6 +57,18 @@ const run=fn=>page.evaluate(fn);
         await page.evaluate(s=>FieldLedger.ingest(s),snap(actor));
         let s=await read();
         ok("current authorized cards, refs and assignment compare-and-swap tokens",s.snapshot_ready&&s.details["equipment:10"].number==="11"&&!!s.refs.worker_shifts&&s.live_tokens.trucks[10].id===101);
+        const independent = await run(async () => {
+            const first=await FieldLedger.read();
+            first.details["equipment:10"].number="changed outside a transaction";
+            const second=await FieldLedger.read();
+            const identities=await Promise.all([FieldLedger.deviceIdentity(),FieldLedger.deviceIdentity()]);
+            const original=identities[1].public_key.x;
+            identities[0].public_key.x="changed outside the vault";
+            const next=await FieldLedger.deviceIdentity();
+            return second.details["equipment:10"].number==="11" &&
+                next.device_id===identities[1].device_id && next.public_key.x===original;
+        });
+        ok("readonly snapshots and cached public keys are isolated from callers",independent);
         await run(()=>FieldLedger.openShift());
         await page.evaluate(a=>FieldLedger.cacheDetails("equipment:11",{number:"22"},1,a.key),actor);
         await page.evaluate(a=>FieldLedger.cacheDetails("equipment:11",{number:"wrong update"},1,a.key),actor);

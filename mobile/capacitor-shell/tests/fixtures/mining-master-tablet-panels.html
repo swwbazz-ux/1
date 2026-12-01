@@ -27,9 +27,30 @@ html,body{margin:0;width:100%;height:100%}.dispatcher-shell{padding:8px;box-sizi
 <div class="app-connection-dot" data-connection-indicator></div>
 <div class="dispatcher-canvas" data-dispatcher-canvas="on"><main class="dispatcher-shell dispatcher-night" data-dispatcher-move-url="/mining-master/tablet/dispatcher/control/excavator/move/" data-dispatcher-assign-url="/mining-master/tablet/dispatcher/control/truck/assign/">
 <section class="dispatcher-board" data-dispatcher-shift-open="true" data-dispatcher-own-shift-open="true">
-<header class="dispatcher-topbar"><div class="dispatcher-command-identity">Сотрудник</div><nav class="dispatcher-nav"><a href="/mining-master/tablet/">Пульт</a></nav><button type="button" id="fixture-dialog">Показать подтверждение</button></header>
+<header class="dispatcher-topbar">
+  <div class="dispatcher-header-row dispatcher-command-header">
+    <section class="dispatcher-command-identity">
+      <div class="dispatcher-active-badge"><span class="dispatcher-active-avatar">ИТ</span>
+        <span class="dispatcher-active-text"><strong>Иванов Иван Тестовый</strong><em>с 08:32</em></span>
+      </div>
+    </section>
+    <section class="dispatcher-command-main">
+      <div class="dispatcher-command-context"><strong>Горный мастер</strong><span class="dispatcher-command-shift-name">Первая смена</span><span class="dispatcher-command-date">30.11.2026</span><span class="dispatcher-command-time-range">07:00–19:00</span></div>
+      <nav class="dispatcher-nav">
+        <a class="is-active" href="/mining-master/tablet/"><span>Пульт</span></a>
+        <a href="#"><span>Аналитика</span></a><a href="#"><span>Журнал</span></a>
+        <a href="#" data-cr-planning-tab><span>Расстановка</span></a>
+      </nav>
+      <label class="dispatcher-equipment-search" data-dispatcher-equipment-search-box><input type="search" data-dispatcher-equipment-search></label>
+    </section>
+    <section class="dispatcher-command-actions">
+      <span class="dispatcher-shift-slot"><button type="button" class="dispatcher-shift-button" id="fixture-dialog">Показать подтверждение</button></span>
+    </section>
+    <section class="dispatcher-clock dispatcher-radial-clock"><svg class="dispatcher-radial-clock-ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" stroke="lime" fill="none"/></svg><span class="dispatcher-radial-clock-face"><strong>14:31</strong><span>30.11.2026</span></span></section>
+  </div>
+</header>
 <aside class="dispatcher-left"><section class="dispatcher-garage-panel" data-dispatcher-excavator-garage data-dispatcher-drop="excavator-garage"><div class="dispatcher-excavators"><article tabindex="0" role="button" data-garage-item="excavator" data-dispatcher-drag="excavator" data-equipment-id="8" data-equipment-name="ТВИ-9" data-placement-zone="inactive" draggable="true"><strong>ТВИ-9</strong></article></div></section></aside>
-<section class="dispatcher-complexes"><div class="dispatcher-zone-grid"><article class="dispatcher-complex-card" data-dispatcher-drop="complex" data-equipment-id="2"><h2>К-2</h2></article><article class="dispatcher-complex-card" data-dispatcher-drop="complex" data-equipment-id="3"><h2>К-3</h2><div class="complex-assigned-trucks" data-truck-need="1"><article class="dispatcher-truck-tile complex-truck-tile" data-dispatcher-drag="truck" data-equipment-id="9" data-equipment-name="9" data-complex-truck="true" data-haul-assignment-state-id="21" draggable="true"><strong>9</strong><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'%3E%3Cpath fill='%23788c95' d='M1 1h25v12H1zM28 6h9v7h-9z'/%3E%3C/svg%3E" alt=""><span>Назначена</span></article><em class="complex-truck-empty" hidden></em></div></article></div></section>
+<section class="dispatcher-complexes"><div class="dispatcher-zone-grid"><article class="dispatcher-complex-card" data-dispatcher-drop="complex" data-equipment-id="2"><h2>К-2</h2><div class="complex-assigned-trucks"><em class="complex-truck-empty">самосвалы не назначены</em></div></article><article class="dispatcher-complex-card" data-dispatcher-drop="complex" data-equipment-id="3"><h2>К-3</h2><div class="complex-assigned-trucks" data-truck-need="1"><article class="dispatcher-truck-tile complex-truck-tile" data-dispatcher-drag="truck" data-equipment-id="9" data-equipment-name="9" data-complex-truck="true" data-haul-assignment-state-id="21" draggable="true"><strong>9</strong><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'%3E%3Cpath fill='%23788c95' d='M1 1h25v12H1zM28 6h9v7h-9z'/%3E%3C/svg%3E" alt=""><span>Назначена</span></article><em class="complex-truck-empty" hidden></em></div></article></div></section>
 <aside class="dispatcher-right"><section class="dispatcher-garage-panel" data-dispatcher-drop="truck-garage"><div class="dispatcher-trucks"><article tabindex="0" role="button" data-garage-item="truck" data-dispatcher-drag="truck" data-equipment-id="1" data-equipment-name="58" data-haul-assignment-state-id="10" draggable="true"><strong>58</strong></article></div></section></aside>
 </section></main></div>
 <div class="app-confirm-modal" hidden><div class="app-confirm-dialog" role="dialog" aria-modal="true"><input aria-label="Комментарий"><button id="fixture-dialog-close">Закрыть</button></div></div>

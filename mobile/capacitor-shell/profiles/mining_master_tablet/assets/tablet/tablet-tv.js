@@ -4,6 +4,9 @@
     if (global.CopperTabletTv) return;
     let state = {phase:"idle", name:""}, queued = false;
     const bound = new WeakSet(), frames = new WeakSet();
+    const navSelector = ".dispatcher-nav";
+    const frameSelector = "iframe[data-cr-planning-frame], iframe[data-cr-report-frame]";
+    const mounts = navSelector + ", " + frameSelector;
     const css = `
 .dispatcher-nav[data-cr-tv-nav]{grid-template-columns:repeat(5,minmax(0,1fr))!important;width:100%!important;max-width:none!important;gap:calc(8px / var(--cr-mm-scale,1))!important;align-items:center}
 .dispatcher-nav .cr-mm-tv-button{box-sizing:border-box!important;display:inline-flex;align-items:center;justify-content:center;gap:calc(6px / var(--cr-mm-scale,1));height:calc(44px / var(--cr-mm-scale,1));min-height:calc(44px / var(--cr-mm-scale,1))!important;max-height:calc(44px / var(--cr-mm-scale,1));padding:0 calc(8px / var(--cr-mm-scale,1));border:1px solid #647b86;border-radius:6px;background:#11252f;color:#dce8ed;font:inherit;font-size:calc(12px / var(--cr-mm-scale,1))!important;font-weight:700;text-decoration:none;white-space:nowrap;cursor:pointer}
@@ -13,13 +16,18 @@
 @media print{.cr-mm-tv-button{display:none!important}}
 `;
     function send(op) { global.CopperFieldPage?.postMessage(JSON.stringify({op:"tv_action",action:op})); }
+    function controlChanged(record) {
+        return record.target.matches?.(navSelector) ||
+            Array.prototype.some.call(record.addedNodes, node =>
+                node.nodeType === 1 && (node.matches(mounts) || node.querySelector(mounts)));
+    }
     function install(doc) {
         if (!doc?.head || !doc.body) return;
         let style=doc.getElementById("cr-tablet-tv-style");
         if(!style){style=doc.createElement("style");style.id="cr-tablet-tv-style";doc.head.appendChild(style);}
         // The field archive can restore a previous APK's style/control. Upgrade our own component.
         if(style.textContent!==css)style.textContent=css;
-        for (const nav of doc.querySelectorAll(".dispatcher-nav")) {
+        for (const nav of doc.querySelectorAll(navSelector)) {
             if(nav.dataset.crTvNav!=="true")nav.dataset.crTvNav="true";
             let button=nav.querySelector("[data-cr-tv]");
             if(button && button.tagName!=="A"){button.remove();button=null;}
@@ -42,18 +50,20 @@
             bound.add(doc);
             doc.addEventListener("click",event=>{if(event.target.closest?.("[data-cr-tv]")){event.preventDefault();event.stopImmediatePropagation();send("toggle");}},true);
             doc.addEventListener("contextmenu",event=>{if(event.target.closest?.("[data-cr-tv]")){event.preventDefault();send("settings");}},true);
-            new MutationObserver(schedule).observe(doc.body,{childList:true,subtree:true});
+            new MutationObserver(records => {
+                if (records.some(controlChanged)) schedule();
+            }).observe(doc.body,{childList:true,subtree:true});
         }
     }
     function render() {
         queued=false;install(global.document);
-        for (const frame of global.document.querySelectorAll("iframe[data-cr-planning-frame]")) {
+        for (const frame of global.document.querySelectorAll(frameSelector)) {
             if (!frames.has(frame)) { frames.add(frame);frame.addEventListener("load",schedule); }
             try { install(frame.contentDocument); } catch (_) {}
         }
     }
     function schedule() { if(!queued){queued=true;global.requestAnimationFrame(render);} }
-    global.CopperTabletTv={setState(value){state=value;schedule();}};
+    global.CopperTabletTv={setState(value){state=value;schedule();},useSurface:install};
     if(global.document.readyState==="loading")global.document.addEventListener("DOMContentLoaded",schedule,{once:true});else schedule();
     send("state");
 })(window);

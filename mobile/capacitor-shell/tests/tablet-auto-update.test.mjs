@@ -7,22 +7,23 @@ const source = readFileSync(new URL('../profiles/mining_master_tablet/assets/tab
 const login = '/mining-master/tablet/login/';
 const token = '7cd577fa-f06c-47ac-a3f2-7a608c137034';
 
-function load({ state = {}, read, path = login, inputs = [], focused = false } = {}) {
+function load({ state = {}, read, path = login, inputs = [], focused = false, indicator = null, link = "unknown" } = {}) {
   const messages = [];
   const events = new Map();
   const document = {
     readyState: 'loading',
     activeElement: { matches: () => focused },
     addEventListener: (name, callback) => events.set(name, callback),
-    querySelector: () => null,
+    querySelector: (selector) => selector === '.app-connection-dot' ? indicator : null,
     querySelectorAll: () => inputs,
   };
   const window = {
     addEventListener() {}, fetch() {},
+    FieldTransport: { status: { link } },
     CopperFieldPage: { postMessage: (value) => messages.push(JSON.parse(value)) },
     FieldLedger: { read: read ?? (async () => ({
       storage_ok: true, snapshot_ready: true, locked: true, actor: null,
-      pending_count: 0, shift: { is_open: false }, shifts: {}, ...state,
+      pending_count: 0, blocked_count: 0, outbox: [], shift: { is_open: false }, shifts: {}, ...state,
     })) },
   };
   const location = { pathname: path };
@@ -37,6 +38,23 @@ test('does not reserve an update while any local shift is open', async () => {
     const { identity, messages } = load({ state });
     await identity.reserveUpdate(token);
     assert.equal(messages[0].state, 'shift');
+  }
+});
+
+test('verified tablet connection stays green with a conflict and red on network loss', async () => {
+  for (const [link, color, label] of [
+    ['ok', '#58df52', /Связь с сервером есть/],
+    ['weak', '#ffd45b', /Обмен с сервером ограничен/],
+    ['lost', '#ff5a50', /Связь с сервером потеряна/],
+  ]) {
+    const colors = new Map();
+    const indicator = { dataset: {}, style: { setProperty: (name, value) => colors.set(name, value) }, setAttribute() {} };
+    const { identity } = load({ link, indicator, state: { pending_count: 2, blocked_count: 1 } });
+    await identity.paint();
+    assert.equal(colors.get('--app-connection-color'), color);
+    assert.match(indicator.title, label);
+    assert.match(indicator.title, /Нужна сверка: 1/);
+    assert.equal(indicator.dataset.fieldPending, 'true');
   }
 });
 

@@ -369,7 +369,12 @@
     const legacyAPI={load,save,activate,resume,rebase,current:()=>change()};
     function sharedRow(s,old){
         const pending=old?.activation && !["applied","migrated"].includes(old.activation.status);
-        return {...s.draft,base:s.draft.sync_base||s.live,activation:pending?old.activation:s.last_activation||null};
+        const undo=s.draft_undo;
+        const undoLabel=undo && s.shift?.is_open && !s.locked && !s.server_shift_closed &&
+            undo.revision===s.draft.revision && undo.actor_key===s.actor?.key &&
+            undo.actor_generation===s.actor?.generation && undo.local_shift_id===s.shift.local_shift_id
+            ? undo.label : "";
+        return {...s.draft,undoLabel,base:s.draft.sync_base||s.live,activation:pending?old.activation:s.last_activation||null};
     }
     async function sharedState(){
         const old=await change(),s=await global.FieldLedger.importDraft(old);
@@ -380,7 +385,8 @@
         const {old,s}=await sharedState();return sharedRow(s,old);
     }
     async function signedSave(p,ctx){
-        const {old}=await sharedState();return sharedRow(await global.FieldLedger.saveDraft(p,ctx?.revision),old);
+        const {old}=await sharedState();
+        return sharedRow(await global.FieldLedger.saveDraft(p,ctx?.revision,ctx?.placementLabel),old);
     }
     async function signedActivate(ctx){
         const {old,s}=await sharedState(),a=old?.activation;
@@ -428,5 +434,10 @@
     const api=()=>global.FieldLedger?{load:signedLoad,save:signedSave,activate:signedActivate,
         resume:signedResume,rebase:signedRebase,current:()=>signedLoad(null,context)}:legacyAPI;
     global.CopperTabletDraft=Object.fromEntries(Object.keys(legacyAPI).map(key=>[key,(...args)=>api()[key](...args)]));
+    global.CopperTabletDraft.undo=async ctx=>{
+        const {old}=await sharedState();
+        return sharedRow(await global.FieldLedger.undoDraft(ctx?.revision),old);
+    };
+    global.CopperTabletDraft.viewFromLedger = state => sharedRow(state,null);
     global.addEventListener("online",()=>global.CopperTabletDraft.resume().catch(()=>{}));
 })(window);

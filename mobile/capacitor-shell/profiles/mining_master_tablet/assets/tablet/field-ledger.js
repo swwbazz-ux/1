@@ -7,7 +7,7 @@
     const uuid=()=>crypto.randomUUID(), clone=v=>v===undefined?undefined:structuredClone(v);
     const error=(code,message)=>Object.assign(new Error(message),{code});
     const empty=()=>({excavators:[]});
-    let openDB, keyPromise, draining, sender, timer, activeOwner=null,leaving=false,busy=()=>false;
+    let openDB, keyPromise, publicKeyPromise, draining, sender, timer, activeOwner=null,leaving=false,busy=()=>false;
     let channel;
     try{channel=new BroadcastChannel("copper-tablet-ledger-v2");channel.onmessage=()=>notify(false);}catch(_){}
     function notify(broadcast){win.dispatchEvent(new Event("fieldledgerchange"));if(broadcast)channel?.postMessage(true);}
@@ -48,7 +48,11 @@
                     if(changed){state.rev++;shelf.put(state,SLOT);}
                 }catch(e){failure=e;tx.abort();}
             };
-            tx.oncomplete=()=>{resolve(clone(result));if(changed)notify(true);};
+            tx.oncomplete=()=>{
+                // A readonly get already returns an isolated structured copy from IndexedDB.
+                resolve(write?clone(result):result);
+                if(changed)notify(true);
+            };
             tx.onerror=tx.onabort=()=>reject(failure||error("storage_write_failed","Не удалось сохранить действие. Изменение не применено."));
         });
     }
@@ -74,8 +78,11 @@
         return keyPromise;
     }
     async function deviceIdentity(){
-        const pair=await deviceKey(),jwk=await crypto.subtle.exportKey("jwk",pair.publicKey);
-        return {device_id:await stateTx(false,s=>s.device_id),public_key:{kty:jwk.kty,crv:jwk.crv,x:jwk.x,y:jwk.y}};
+        publicKeyPromise ||= deviceKey()
+            .then(pair=>crypto.subtle.exportKey("jwk",pair.publicKey))
+            .catch(error=>{publicKeyPromise=null;throw error;});
+        const [deviceId,{kty,crv,x,y}]=await Promise.all([stateTx(false,s=>s.device_id),publicKeyPromise]);
+        return {device_id:deviceId,public_key:{kty,crv,x,y}};
     }
     const b64u=bytes=>{
         let binary="";for(const byte of bytes)binary+=String.fromCharCode(byte);
@@ -129,17 +136,35 @@
         if(s.deferred?.actor && s.deferred.actor.key!==a.key)s.deferred=null;
         s.actor=s.actors[a.key]=a;s.locked=false;return a;
     }
+    function serverShiftProblem(s){
+        const a=s.actor, sh=shiftOf(s), remote=s.deferred, owner=remote?.actor;
+        if(s.locked || !sh.is_open || !sh.local_shift_id || !a?.verified || !owner?.verified ||
+            owner.key!==a.key || owner.id!==a.id || owner.access_id!==a.access_id || owner.generation!==a.generation ||
+            remote.shift?.is_open!==false || !Number.isSafeInteger(remote.server_version) ||
+            remote.server_version<s.sync.applied_version)return null;
+        const local=e=>e.actor_key===a.key && e.actor_generation===a.generation && e.local_shift_id===sh.local_shift_id;
+        const opening=s.outbox.find(e=>e.type==="shift.open" && local(e));
+        if(opening && !sh.server_id && positive(remote.blocking_shift?.server_id))return "occupied";
+        // A missing server shift alone does not invalidate a signed offline opening.
+        const closed=opening ? opening.status==="conflict" :
+            Boolean(sh.server_id) || s.outbox.some(e=>local(e) && e.status==="conflict");
+        return closed?"closed":null;
+    }
     function summary(s){
-        const statuses=s.outbox.map(e=>e.status), blocked=statuses.filter(k=>k==="auth"||k==="conflict").length;
+        let blocked=0;
+        for(const event of s.outbox)if(event.status==="auth" || event.status==="conflict")blocked++;
+        const shiftProblem=serverShiftProblem(s);
         return {...s,deferred:undefined,lease:undefined,shift:shiftOf(s),server_version:s.sync.applied_version,storage_ok:true,
-            pending_count:s.outbox.length,blocked_count:blocked,sync:{...s.sync,status:blocked?"blocked":s.outbox.length?"pending":"local"}};
+            historical_queue_only:priorShiftQueue(s,s.actor,shiftOf(s)),
+            server_shift_closed:!!shiftProblem,shift_blocked:shiftProblem==="occupied",pending_count:s.outbox.length,blocked_count:blocked,
+            sync:{...s.sync,status:blocked?"blocked":s.outbox.length?"pending":"local"}};
     }
     function read(){return stateTx(false,summary);}
     function requireWork(s){
         if(!s.actor||s.locked||!s.actor.verified||!s.actors[s.actor.key]?.verified)throw error("actor_not_verified","Войдите под своей учётной записью.");
         requireCurrentGrant(s.actor);
         if(!s.snapshot_ready)throw error("initial_snapshot_required","Для первой загрузки парка нужна связь.");
-        if(!shiftOf(s).is_open)throw error("own_shift_required","Действие доступно в собственной открытой смене.");
+        if(!shiftOf(s).is_open || serverShiftProblem(s))throw error("own_shift_required","Действие доступно в собственной открытой смене.");
     }
     function requireCurrentGrant(a){
         if(a.grant_cleared || (a.grant_until && !(Date.parse(a.grant_until)>Date.now())))throw error("grant_expired","Для продолжения обновите личный допуск при наличии связи.");
@@ -225,6 +250,7 @@
             if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(local)||s.outbox.some(e=>e.local_shift_id===local)||Object.values(s.receipts).some(e=>e.local_shift_id===local))
                 throw error("invalid_shift_id","Нельзя повторно использовать номер локальной смены.");
             s.shifts[s.actor.key]={is_open:true,local_shift_id:local,server_id:null,opened_at:time,closed_at:null,actor_key:s.actor.key};
+            if(s.deferred?.shift?.is_open===false)s.deferred=null;
             return {type:"shift.open",payload:{}};
         });
     }
@@ -239,15 +265,28 @@
     function expectedDraft(s,expected){
         if(expected!==undefined && s.draft.revision!==expected)throw error("draft_changed","Черновик изменился. Откройте обновлённую расстановку.");
     }
-    function savePlan(name,value,expected){
+    function savePlan(name,value,expected,{placementLabel="",undo=false}={}){
         return commit(s=>{
             requireWork(s);
-            const desired=checkedPlan(value,s.inventory),draft=name==="draft",old=draft?s.draft.payload:s.live;
+            const draft=name==="draft", old=draft?s.draft.payload:s.live;
             if(draft)expectedDraft(s,expected);
+            const entry=s.draft_undo;
+            if(undo && (entry?.revision!==s.draft.revision || entry.actor_key!==s.actor.key ||
+                entry.actor_generation!==s.actor.generation || entry.local_shift_id!==shiftOf(s).local_shift_id))
+                throw error("draft_changed","Черновик изменился. Последний перенос уже нельзя вернуть.");
+            const desired=checkedPlan(undo?entry.payload:value,s.inventory);
             if(canonical(old)===canonical(desired)&&!(draft&&s.draft.imported_dirty))return null;
-            return {type:draft?"draft.save":"live.save",payload:desired,base_payload:draft?(s.draft.sync_base||old):old,reduce:state=>{
-                if(draft){state.draft={payload:desired,revision:state.draft.revision+1,initialized:true,dirty:true};}
-                else state.live=desired;
+            return {type:draft?"draft.save":"live.save",payload:desired,base_payload:draft?(s.draft.sync_base||old):old,reduce:(state,event)=>{
+                if(draft){
+                    state.draft={payload:desired,revision:state.draft.revision+1,initialized:true,dirty:true};
+                    state.draft_undo=placementLabel ? {
+                        label:placementLabel,payload:clone(old),revision:state.draft.revision,
+                        actor_key:event.actor_key,actor_generation:event.actor_generation,local_shift_id:event.local_shift_id
+                    } : null;
+                }else{
+                    state.live=desired;
+                    state.placement_undo=null;
+                }
             }};
         });
     }
@@ -257,6 +296,7 @@
             const desired=checkedPlan(s.draft.payload,s.inventory);
             return {type:"draft.apply",payload:desired,base_payload:s.live,reduce:(state,event)=>{
                 state.live=desired;state.draft.dirty=false;state.draft.imported_dirty=false;
+                state.placement_undo=null;state.draft_undo=null;
                 delete state.draft.sync_base;
                 state.last_activation={id:event.id,actor_key:event.actor_key,local_shift_id:event.local_shift_id,
                     status:"queued",target:desired,base:event.base_payload};
@@ -279,6 +319,7 @@
         return commit(s=>{
             const problem=s.outbox.find(e=>e.id===id && e.status==="conflict");
             if(!problem)throw error("no_conflict","Конфликт уже разрешён или действие ещё не отправлено.");
+            if(problem.id===s.prior_queue_head)throw error("prior_shift_receipt_required","Действие предыдущей смены ожидает сверки по исходным квитанциям.");
             if(s.actor?.key!==problem.actor_key || !s.actor?.verified || s.locked)throw error("wrong_actor","Сверка доступна первоначальному мастеру после входа.");
             if(reuseOpenShift){
                 const remote=s.deferred,own=remote?.actor;
@@ -295,6 +336,48 @@
             return {type:"conflict.resolve",payload:{event_id:id,decision:"accept_server"},independent:true};
         });
     }
+    function archiveDuplicateShift(openId,closeId){
+        return commit(s=>{
+            const [opening,closing]=s.outbox, actor=s.actor, shift=shiftOf(s);
+            const own=e=>e?.actor_key===actor?.key && e.actor_id===actor.id && e.actor_access_id===actor.access_id;
+            if(s.outbox.length!==2 || !actor?.verified || s.locked || shift.is_open ||
+                opening?.id!==openId || closing?.id!==closeId || opening.status!=="conflict" ||
+                opening.type!=="shift.open" || closing.type!=="shift.close" || !own(opening) || !own(closing) ||
+                opening.actor_generation!==closing.actor_generation || !opening.local_shift_id ||
+                opening.local_shift_id!==closing.local_shift_id || shift.local_shift_id!==opening.local_shift_id ||
+                opening.server_shift_id || closing.server_shift_id || shift.server_id ||
+                closing.sequence!==opening.sequence+1 || s.sequence!==closing.sequence ||
+                closing.depends_on?.length!==1 || closing.depends_on[0]!==opening.id)
+                return null;
+            requireCurrentGrant(actor);
+            return {type:"conflict.resolve",payload:{event_id:opening.id,decision:"archive_duplicate_shift",
+                close_event_id:closing.id},independent:true};
+        });
+    }
+    function priorShiftQueue(s,actor,shift){
+        if(!s.outbox.length || s.locked || !s.actor?.verified || !actor?.verified ||
+            actor.role!=="mining_master" || actor.key!==s.actor.key || actor.generation!==s.actor.generation ||
+            !positive(actor.id) || actor.id!==s.actor.id || !positive(actor.access_id) || actor.access_id!==s.actor.access_id ||
+            !shift?.is_open || !positive(shift.server_id) || !shift.local_shift_id)return false;
+        const bindings=new Map();
+        for(const entry of [...Object.values(s.receipts),...Object.values(s.shifts)]){
+            const id=positive(entry.server_shift_id)||positive(entry.server_id);
+            if(entry.actor_key===actor.key && entry.local_shift_id && id)bindings.set(entry.local_shift_id,id);
+        }
+        const first=s.outbox[0],last=s.outbox.at(-1);
+        // Older clients kept only a local UUID. A conflicted assignment predating this server
+        // shift and its signed local close may be kept for reconciliation while the user enters.
+        const closedBatch=first.status==="conflict" && ["live.assign","live.move","draft.save"].includes(first.type) &&
+            last.type==="shift.close" && last.local_shift_id===first.local_shift_id &&
+            Date.parse(first.occurred_at)<Date.parse(shift.opened_at);
+        return s.outbox.every(event=>{
+            const id=positive(event.server_shift_id)||bindings.get(event.local_shift_id);
+            return event.actor_key===actor.key && event.actor_id===actor.id && event.actor_access_id===actor.access_id &&
+                event.local_shift_id && event.local_shift_id!==shift.local_shift_id &&
+                (id ? id!==shift.server_id : closedBatch && event.local_shift_id===first.local_shift_id &&
+                    (event===last || ["live.assign","live.move","draft.save"].includes(event.type)));
+        });
+    }
     function applySnapshot(s,snap,defer=false){
         if(snap.actor && (s.actor&&s.actor.key!==snap.actor.key || s.locked&&!s.actor))return;
         const version=Number(snap.server_version??snap.version??0);
@@ -304,13 +387,20 @@
         if(snap.actor&&s.actor?.key===snap.actor.key&&snap.actor.verified===false){
             s.actor.verified=false;s.actors[s.actor.key].verified=false;s.locked=true;return;
         }
-        if(snap.actor && !defer && !s.locked && !s.outbox.some(e=>e.actor_key===snap.actor.key) && (!s.actor || s.actor.key===snap.actor.key)){
+        const earlier=version>=s.sync.observed_version && !!snap.live && !!snap.inventory &&
+            !snap.blocking_shift && priorShiftQueue(s,snap.actor,snap.shift);
+        if(earlier && !defer && !s.outbox[0].server_shift_id && s.outbox[0].status==="conflict"){
+            // Preserve the unresolved original for receipt-based reconciliation. Do not let a
+            // generic conflict resolution replay this old batch (especially close) on the open shift.
+            s.prior_queue_head=s.outbox[0].id;
+        }
+        if(snap.actor && !defer && !s.locked && (earlier || !s.outbox.some(e=>e.actor_key===snap.actor.key)) && (!s.actor || s.actor.key===snap.actor.key)){
             const a=choose(s,snap.actor),old=shiftOf(s),sh=snap.shift;
             if(sh)s.shifts[a.key]={...sh,actor_key:a.key,is_open:sh.is_open===true,
                 local_shift_id:(old.server_id&&old.server_id===sh.server_id&&old.local_shift_id)||sh.local_shift_id ||
                     (old.is_open && sh.is_open && !old.server_id ? old.local_shift_id:null) || (sh.is_open?uuid():null)};
         }
-        if(s.outbox.length || defer){
+        if((s.outbox.length && !earlier) || defer){
             if(!s.deferred || version>=Number(s.deferred.server_version??s.deferred.version??0))s.deferred=clone(snap);
             s.sync.needs_reconcile=true;return;
         }
@@ -338,12 +428,62 @@
             s.sync.applied_version=version;s.sync.needs_reconcile=version<s.sync.observed_version;s.deferred=null;
         }
     }
+    function historicalPrefix(s){
+        const head=s.outbox[0], sh=shiftOf(s), a=s.actor;
+        if(!head || head.id!==s.prior_queue_head || head.status!=="conflict" || s.locked || !a?.verified ||
+            !sh.is_open || !positive(sh.server_id) || sh.local_shift_id===head.local_shift_id ||
+            !(Date.parse(head.occurred_at)<Date.parse(sh.opened_at)))return [];
+        const end=s.outbox.findIndex(e=>e.type==="shift.close");
+        if(end<1 || end>=64)return [];
+        const prefix=s.outbox.slice(0,end+1);
+        return prefix.every((e,i)=>e.local_shift_id===head.local_shift_id && e.actor_key===a.key &&
+            e.actor_id===a.id && e.actor_access_id===a.access_id && e.server_shift_id!==sh.server_id &&
+            e.sequence===head.sequence+i && (!i || e.depends_on.includes(prefix[i-1].id)) &&
+            (i===end || ["live.assign","live.move","draft.save"].includes(e.type))) &&
+            s.outbox.slice(end+1).every(e=>e.local_shift_id!==head.local_shift_id) ? prefix : [];
+    }
+    function acceptClosedQueueArchive(originals,receipts,snapshot,closedServerShift,prior=false){
+        return stateTx(true,(s,tx)=>{
+            const a=s.actor, sh=shiftOf(s), prefix=prior?historicalPrefix(s):s.outbox;
+            if(!a?.verified || s.locked || !sh.is_open || (s.lease && s.lease.until>Date.now()) ||
+                !prefix.length || !Array.isArray(originals) || originals.length!==prefix.length ||
+                !Array.isArray(receipts) || receipts.length!==originals.length ||
+                snapshot.actor?.key!==a.key || snapshot.actor?.generation!==a.generation ||
+                snapshot.actor?.id!==a.id || snapshot.actor?.access_id!==a.access_id ||
+                !snapshot.actor?.verified || !snapshot.live || !snapshot.inventory || !snapshot.shift ||
+                snapshot.server_version<s.sync.applied_version || snapshot.server_version<s.sync.observed_version ||
+                (snapshot.shift.is_open && snapshot.shift.server_id===closedServerShift) ||
+                (prior && (!snapshot.shift.is_open || snapshot.shift.server_id!==sh.server_id ||
+                    snapshot.shift.local_shift_id===prefix[0].local_shift_id || snapshot.blocking_shift)))
+                throw error("archive_scope_changed","Состояние смены изменилось. Очередь сохранена, повторите сверку.");
+            for(const [index,original] of originals.entries()){
+                const saved=s.outbox[index],receipt=receipts[index];
+                if(saved.id!==original.id || saved.signed_bytes!==original.signed_bytes || saved.signature!==original.signature ||
+                    saved.local_shift_id!==(prior?prefix[0].local_shift_id:sh.local_shift_id) || saved.actor_key!==a.key ||
+                    (!prior && saved.actor_generation!==a.generation) ||
+                    (prior && (Date.parse(receipt.occurred_at)!==Date.parse(saved.occurred_at) ||
+                        receipt.type!=="master.field."+saved.type || (receipt.shift_id!=null && receipt.shift_id!==closedServerShift))) ||
+                    receipt.id!==saved.id || receipt.sequence!==saved.sequence ||
+                    receipt.local_shift_id!==saved.local_shift_id || receipt.fingerprint!==original.fingerprint ||
+                    !(receipt.status==="accepted" || (receipt.status==="conflict" && receipt.resolved)))
+                    throw error("archive_receipt_mismatch","Квитанции не совпали с исходной очередью. Ничего не изменено.");
+                tx.objectStore("confirmations").put({...receipt,received_at:new Date().toISOString()});
+            }
+            // The journal store is append-only. Keep the original signed records and remove only their pending references.
+            s.outbox.splice(0,prefix.length);
+            delete s.prior_queue_head;
+            if(!prior)s.shifts[a.key]={...sh,is_open:false};
+            applySnapshot(s,snapshot,busy());
+            return summary(s);
+        });
+    }
     function ingest(snapshot,opts={}){
         return stateTx(true,s=>{applySnapshot(s,snapshot,opts.defer||busy());return summary(s);});
     }
     function reconcile(){
         return stateTx(true,s=>{
-            if(s.deferred && !s.outbox.length && !busy())applySnapshot(s,s.deferred);
+            if(s.deferred && !busy() && (!s.outbox.length || priorShiftQueue(s,s.deferred.actor,s.deferred.shift)))
+                applySnapshot(s,s.deferred);
             return summary(s);
         });
     }
@@ -369,6 +509,7 @@
             const item=await stateTx(true,s=>{
                 if(s.lease && s.lease.until>Date.now() && s.lease.owner!==owner && !(browserLock&&s.lease.browserLock))return null;
                 const first=s.outbox[0];
+                if(first && first.id===s.prior_queue_head)return null;
                 const candidate=first?.status==="conflict"?s.outbox.find(e=>e.type==="conflict.resolve"&&e.payload.event_id===first.id):first;
                 if(!candidate||["auth","conflict"].includes(candidate.status)||(candidate.next_retry_at||0)>Date.now())return null;
                 s.lease={owner,browserLock,until:Date.now()+LEASE};candidate.status="sending";candidate.attempts++;
@@ -380,6 +521,7 @@
             try{ack=await send(wireOf(item),{signed_bytes:item.signed_bytes,signature:item.signature});}
             catch(e){ack={status:"retry",message:e.message};}
             finally{clearInterval(heartbeat);}
+            let placementAccepted=false;
             const more=await stateTx(true,(s,tx)=>{
                 if(s.lease?.owner!==owner)return false;
                 s.lease=null;const current=s.outbox.find(e=>e.id===item.id);
@@ -389,7 +531,17 @@
                     if(current.type==="conflict.resolve"&&ack.resolved_event_id!==current.payload.event_id){
                         current.status="retry";current.next_retry_at=Date.now()+5000;return false;
                     }
+                    placementAccepted=current.type==="live.assign" || current.type==="live.move";
                     s.receipts[current.id]={sequence:current.sequence,local_shift_id:current.local_shift_id,actor_key:current.actor_key,server_shift_id:ack.server_shift_id||ack.shift_id||null};
+                    if(current.type==="live.assign" && current.payload.truck_id){
+                        const id=current.payload.truck_id;
+                        // A fresh snapshot is returned in the acceptance transaction. On
+                        // retry only the original result can prove the assignment's ID.
+                        const token=ack.deduplicated ? ack.topology_states?.[id] : ack.snapshot?.live_tokens?.trucks?.[id];
+                        const target=current.payload.action==="assign"?current.payload.excavator_id:null;
+                        if(token?.target===target && Number.isSafeInteger(token.id) && token.id>=0)
+                            s.receipts[current.id].placement_state={id:token.id,target};
+                    }
                     tx.objectStore("confirmations").put({id:current.id,...s.receipts[current.id],status:"applied",received_at:new Date().toISOString(),server_received_at:ack.server_received_at||null});
                     if(current.type==="conflict.resolve")s.receipts[ack.resolved_event_id]={resolved_by:current.id};
                     if(current.type==="conflict.resolve")tx.objectStore("confirmations").put({id:ack.resolved_event_id,status:"conflict",resolved_by:current.id});
@@ -413,6 +565,11 @@
                 if(valid && current.status==="conflict")tx.objectStore("confirmations").put({id:current.id,status:"conflict",code:ack.code,message:current.last_error});
                 return false;
             });
+            if(placementAccepted){
+                try{win.CopperFieldPage?.postMessage(JSON.stringify({
+                    op:"placement_ack",type:item.type,sequence:item.sequence,
+                }));}catch{/* A committed receipt does not depend on diagnostics. */}
+            }
             if(!more)break;
         }
         return read();
@@ -435,6 +592,7 @@
         if(!sender||leaving)return;
         const s=await read();
         let head=s.outbox[0];
+        if(head && head.id===s.prior_queue_head)return;
         if(head?.status==="conflict")head=s.outbox.find(e=>e.type==="conflict.resolve"&&e.payload.event_id===head.id);
         if(head&&!["auth","conflict"].includes(head.status))timer=setTimeout(()=>flush().catch(()=>{}),Math.max(1200,Math.min(60000,(head.next_retry_at||0)-Date.now())));
     }
@@ -463,10 +621,19 @@
         });
     }
     const journal=id=>lookup("journal",id);
-    win.FieldLedger={read,ingest,reconcile,cacheDetails,selectActor,revokeActor,lock,openShift,closeShift,command,resolveConflict,importDraft,
-        saveDraft:(p,rev)=>savePlan("draft",p,rev),saveLive:p=>savePlan("live",p),applyDraft,flush,retry,journal,
+    win.FieldLedger={read,ingest,reconcile,cacheDetails,selectActor,revokeActor,lock,openShift,closeShift,command,resolveConflict,archiveDuplicateShift,importDraft,
+        saveDraft:(p,rev,placementLabel)=>savePlan("draft",p,rev,{placementLabel}),
+        undoDraft:rev=>savePlan("draft",null,rev,{undo:true}),
+        saveLive:p=>savePlan("live",p),applyDraft,flush,retry,journal,
         confirmation:id=>lookup("confirmations",id),remoteSnapshot:()=>stateTx(false,s=>s.deferred),deviceIdentity,
         signSnapshotRead:(actor,nonce,time)=>signRead(actor,nonce,time,"snapshot.read"),
+        signQueueReceipts:(actor,nonce,time,local_shift_id,event_ids)=>
+            signRead(actor,nonce,time,"queue_receipts.read",{local_shift_id,event_ids}),
+        signClosedQueueArchive:(actor,nonce,time,local_shift_id,originals)=>
+            signRead(actor,nonce,time,"archive_closed_queue.read",{local_shift_id,originals}),
+        acceptClosedQueueArchive,historicalPrefix,
+        signStreamRead:(actor,nonce,time,shiftId)=>signRead(actor,nonce,time,"stream.read",{shift_id:shiftId}),
+        signBoardRead:(actor,nonce,time,shiftId)=>signRead(actor,nonce,time,"board.read",{shift_id:shiftId}),
         signPortraitRead:(actor,nonce,time)=>signRead(actor,nonce,time,"portrait.read"),
         signReportRead:(actor,nonce,time,path)=>signRead(actor,nonce,time,"report.read",{path}),
         setBusy:fn=>{busy=typeof fn==="function"?fn:()=>false;},

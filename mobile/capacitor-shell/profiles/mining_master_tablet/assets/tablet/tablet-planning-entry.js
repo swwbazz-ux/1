@@ -19,6 +19,7 @@
         }
     }
     let opening = false;
+    const context = () => ({document:doc, offline, liveDocument:offline ? null : doc, onClose:leave});
     function leave() {
         if (location.hash === hash) history.replaceState(history.state, "", path + (offline ? "#cr-saved-board" : ""));
         if (offline) void win.CopperTabletPlanningCache.showActivated().catch(()=>{});
@@ -27,8 +28,7 @@
         if (opening || win.CopperTabletPlanning?.isOpen()) return;
         opening = true;
         try {
-            await win.CopperTabletPlanning.open({ document: doc, offline, liveDocument: offline ? null : doc,
-                onClose: leave });
+            await win.CopperTabletPlanning.open(context());
         } catch (error) {
             leave();
             const msg = doc.createElement("div");
@@ -41,15 +41,32 @@
     }
     function syncHash() {
         if (location.hash === hash && isControl) void show();
-        else if (win.CopperTabletPlanning?.isOpen()) win.CopperTabletPlanning.close();
+        else if (win.CopperTabletPlanning?.isOpen()) win.CopperTabletPlanning.suspend();
+    }
+    function select(){
+        if(!isControl)return;
+        if(location.hash!==hash)history.pushState(history.state,"",target);
+        void show();
+    }
+    function prepare(){
+        if(isControl&&!offline)void win.CopperTabletPlanning?.open({...context(),preload:true}).catch(()=>{});
     }
     doc.addEventListener("click", event => {
         const link = event.target.closest?.("a[data-cr-planning-tab]");
-        if (!link || !isControl || event.defaultPrevented) return;
+        if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        if (!isControl && !win.FieldArchive) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (location.hash !== hash) history.pushState(history.state, "", target);
-        void show();
+        if (isControl) {
+            select();
+        } else {
+            win.FieldReports?.cancelNavigation?.();
+            const fallback = () => {
+                if (navigator.onLine) location.assign(target);
+                else win.FieldIdentity?.notice?.("Пульт откроется после восстановления связи.");
+            };
+            void win.FieldArchive.render(path,{openPlanning:true}).then(opened=>{if(!opened)fallback();},fallback);
+        }
     }, true);
     win.addEventListener("popstate", syncHash);
     win.addEventListener("hashchange", syncHash);
@@ -70,13 +87,17 @@
                     node.querySelector(".dispatcher-nav"))))) links();
             }).observe(doc.querySelector(".dispatcher-shell") || doc.body, {childList:true,subtree:true});
         }
+        if (isControl && doc.documentElement.hasAttribute("data-cr-open-planning")) {
+            doc.documentElement.removeAttribute("data-cr-open-planning");
+            history.replaceState(history.state, "", target);
+        }
         if (location.hash === hash) syncHash();
         if (!offline && isControl) {
             win.CopperTabletPlanningCache?.watch();
             void win.CopperTabletDraft?.resume({document:doc}).catch(()=>{});
         }
     }
-    win.CopperTabletPlanningEntry = {install};
+    win.CopperTabletPlanningEntry = {install,select,prepare};
     if (offline) {
         // The older read-only snapshot also remains usable on a tablet that has
         // yet to perform its first authenticated full sync after this upgrade.

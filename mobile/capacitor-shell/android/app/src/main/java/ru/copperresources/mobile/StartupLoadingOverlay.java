@@ -104,7 +104,9 @@ final class StartupLoadingOverlay {
                     "if(panel.dataset.eoScreen===excavatorActiveName){excavatorActivePanel=panel;return true;}return false;" +
                 "});" +
             "}" +
-            "var activePanel=driverShell?driverActivePanel:(excavatorShell?excavatorActivePanel:null);" +
+            "var tabletView=document.documentElement.classList.contains('cr-mm-tablet')?" +
+                "document.querySelector('.dispatcher-board'):null;" +
+            "var activePanel=driverShell?driverActivePanel:(excavatorShell?excavatorActivePanel:tabletView);" +
             "var metric=function(value){value=Number(value)||0;return Math.round(value*10)/10;};" +
             "var rect=function(node){var value=node&&node.getBoundingClientRect?node.getBoundingClientRect():null;" +
                 "return value?[metric(value.left),metric(value.top),metric(value.width),metric(value.height)].join(','):'0,0,0,0';};" +
@@ -121,7 +123,7 @@ final class StartupLoadingOverlay {
             "var shellStyle=roleShell?getComputedStyle(roleShell):null;" +
             "var driverHeight=rootStyle?rootStyle.getPropertyValue('--driver-viewport-h').trim():'';" +
             "var excavatorHeight=rootStyle?rootStyle.getPropertyValue('--eo-app-height').trim():'';" +
-            "var roleReady=applicationDocument&&visibleBox(roleShell);" +
+            "var roleReady=applicationDocument&&visibleBox(roleShell)&&(!tabletView||visibleBox(tabletView));" +
             "if(driverShell){roleReady=driverShell.dataset.driverShellBound==='true'&&!!driverHeight" +
                 "&&Math.abs((parseFloat(driverHeight)||0)-driverShell.getBoundingClientRect().height)<=2" +
                 "&&!window.driverViewportFitFrame&&!window.driverDialLabelFitFrame" +
@@ -151,7 +153,13 @@ final class StartupLoadingOverlay {
                     "[root,body,roleShell,activePanel].forEach(function(node){if(node){state.resizeObserver.observe(node);}});" +
                 "}" +
                 "if(window.MutationObserver&&root){" +
-                    "state.mutationObserver=new MutationObserver(state.markChanged);" +
+                    // The tablet pult has a live clock and status updates.
+                    // Its measured bounds still have to settle before the native reveal.
+                    "state.mutationObserver=new MutationObserver(function(){" +
+                        "if(!document.querySelector('html.cr-mm-tablet .dispatcher-board')){" +
+                            "state.markChanged();" +
+                        "}" +
+                    "});" +
                     "state.mutationObserver.observe(root,{subtree:true,childList:true,attributes:true," +
                         "attributeFilter:['class','style','hidden','data-driver-shell-bound','data-driver-density','data-eo-initialized','data-eo-active-tab']});" +
                 "}" +
@@ -368,6 +376,10 @@ final class StartupLoadingOverlay {
         return controller;
     }
 
+    boolean hasVisibleCover() {
+        return visible;
+    }
+
     void onPageStarted(WebView loadingWebView) {
         if (destroyed || loadingWebView == null) {
             return;
@@ -553,6 +565,16 @@ final class StartupLoadingOverlay {
                 if (pageLoaded && sampleNativeLayoutReadiness() && readiness.isReady()) {
                     awaitCommittedVisualState(generation);
                     armRecoveryWatchdog(generation, DiagnosticReason.WATCHDOG);
+                    return;
+                }
+                if ("mining_master_tablet".equals(BuildConfig.APP_PROFILE_ID)
+                        && pageLoaded && applicationDocumentReady && !pageErrorObserved
+                        && readiness.documentComplete() && readiness.roleReady()
+                        && !watchdogGraceUsed) {
+                    // A cached pult can receive its first server snapshot at the deadline.
+                    // Give its normal visual probe one bounded interval to settle.
+                    watchdogGraceUsed = true;
+                    ensureStartupWatchdogArmed(STARTUP_WATCHDOG_RETRY_MS);
                     return;
                 }
                 enterRecovery(

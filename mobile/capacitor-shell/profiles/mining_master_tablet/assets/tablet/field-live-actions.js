@@ -221,11 +221,80 @@
     function maySeedMissingCard(s){
         return s.outbox.every(e=>e.actor_key===actorScope(s) && ["shift.open","draft.save","draft.apply","live.move","live.assign"].includes(e.type));
     }
-    async function apply(cmd,raw,form){
+    function truckComplex(plan,id){
+        return plan.excavators.find(row=>row.truck_ids.includes(id))?.excavator_id ?? null;
+    }
+    function rememberPlacement(state,event,base){
+        const {id,actor_key,actor_generation,local_shift_id,payload:p}=event;
+        const scope={id,actor_key,actor_generation,local_shift_id};
+        state.placement_undo=null;
+        if(event.type==="live.assign" && p.truck_id && ["assign","release"].includes(p.action)){
+            const from=truckComplex(base,p.truck_id);
+            const to=truckComplex(state.live,p.truck_id);
+            if(from!==to)state.placement_undo={...scope,type:event.type,equipment:p.truck_id,from,to};
+        }else if(event.type==="live.move" && p.zone==="active"){
+            state.placement_undo={...scope,type:event.type,equipment:p.excavator_id};
+        }
+    }
+    function reversePlacement(s){
+        const entry=s?.placement_undo, actor=s?.actor, shift=s?.shift||s?.shifts?.[actor?.key];
+        if(!entry || s.locked || s.server_shift_closed || !actor?.verified || !shift?.is_open ||
+            (pageActor && pageActor!==actor.key) || entry.actor_key!==actor.key ||
+            entry.actor_generation!==actor.generation || entry.local_shift_id!==shift.local_shift_id)return null;
+        const pending=s.outbox.find(event=>event.id===entry.id);
+        if(pending && ["conflict","auth"].includes(pending.status))return null;
+        const receipt=s.receipts[entry.id];
+        if(!pending && !receipt)return null;
+        const id=entry.equipment;
+        const number=(kind,key)=>s.inventory[kind].find(row=>Number(row.id)===key)?.number || key;
+        const complex=key=>"К-"+String(number("excavators",key)).replace(/^[КK]-?/iu,"");
+        if(entry.type==="live.assign"){
+            if(truckComplex(s.live,id)!==entry.to ||
+                (entry.from && !s.live.excavators.some(row=>row.excavator_id===entry.from)))return null;
+            const token=receipt?.placement_state;
+            if(!pending && (!token || token.target!==entry.to ||
+                (!s.sync.needs_reconcile && s.live_tokens?.trucks?.[id]?.id!==token.id)))return null;
+            return {
+                id:entry.id, type:entry.type,
+                label:"Вернуть №"+number("trucks",id)+(entry.from?" в "+complex(entry.from):" в гараж"),
+                payload:{
+                    truck_id:id, action:entry.from?"assign":"release",
+                    ...(entry.from?{excavator_id:entry.from}:{}),
+                    // Before the move has a receipt, require the server to recover
+                    // the ID from the signed predecessor instead of using a stale ID.
+                    expected_assignment_state_id:pending?-1:token.id
+                }
+            };
+        }
+        const activated=s.live.excavators.find(row=>row.excavator_id===id);
+        if(!activated || activated.truck_ids.length)return null;
+        return {
+            id:entry.id,type:entry.type,label:"Вернуть "+complex(id)+" в гараж",
+            payload:{excavator_id:id,zone:"inactive",expected_zone:"active",expected_assignment_states:{}}
+        };
+    }
+    function placementUndoLabel(){return reversePlacement(last)?.label||"";}
+    function publishPlacementUndo(){
+        win.dispatchEvent(new Event("cr-mm-placement-undo-change"));
+    }
+    async function undoPlacement(){
+        const entry=reversePlacement(last);
+        if(!entry)return;
+        try{
+            await apply({type:entry.type},entry.payload,null,entry.id);
+        }catch(error){
+            notice(error.message||"Перенос вернуть не удалось.");
+            schedulePaint();
+        }
+    }
+    async function apply(cmd,raw,form,undoId=null){
         if(!L())fail("Локальный журнал не готов. Действие не отправлено.");
         writes++;
         try{
-            const s=await L().read(), key=actorScope(s), p=payload(cmd,raw);
+            const s=await L().read(), key=actorScope(s), reversal=undoId && reversePlacement(s);
+            if(undoId && reversal?.id!==undoId)fail("Расстановка изменилась. Перенос уже нельзя вернуть.");
+            const p=payload(cmd,reversal?reversal.payload:raw);
+            if(s.server_shift_closed)fail("Смена уже завершена.");
             if(doc.body?.dataset.observerMode==="true" || (pageActor&&pageActor!==key))fail("Сотрудник сменился. Откройте пульт под своим именем.");
             if(!pageActor && s.actor?.verified)pageActor=key;
             const base=baseFor(s,cmd.type,p,form);
@@ -235,11 +304,18 @@
                 ev.type.startsWith("live.") && (touched.has(ev.payload.truck_id)||ev.payload.excavator_id===p.excavator_id||
                 ev.base_payload?.excavators?.some(r=>r.excavator_id===ev.payload.excavator_id&&r.truck_ids.some(id=>touched.has(id)))));
             const written=await L().command(cmd.type,p,{actor_key:key,local_shift_id:s.shift?.local_shift_id,
-                depends_on:predecessors.map(ev=>ev.id),base_payload:base,reduce(state,e){
+                depends_on:[...predecessors.map(ev=>ev.id),undoId].filter(Boolean),base_payload:base,reduce(state,e){
                 if(actorScope(state)!==key||e.actor_generation!==s.actor?.generation||e.local_shift_id!==s.shift?.local_shift_id)fail("Смена изменилась. Откройте действие заново.");
                 if(cmd.type.startsWith("live.")){
                     if(!same(state.live,base))fail("Состав поля изменился. Повторите действие на актуальной карточке.");
+                    if(undoId){
+                        const current=reversePlacement(state);
+                        if(current?.id!==undoId || !same(current.payload,p))
+                            fail("Расстановка изменилась. Проверьте последнее назначение.");
+                    }
                     move(state,cmd.type,p);
+                    if(undoId)state.placement_undo=null;
+                    else rememberPlacement(state,e,base);
                 }else if(cmd.type==="card.settings" && !same(base,settingsBase(detail(state,p.category,p.equipment_id)?.settings)))fail("Настройки уже изменены. Откройте карточку снова.");
                 if(cmd.type==="downtime.close" && !Object.values(state.details||{}).some(card=>card?.downtime?.active&&Number(card.downtime.event_id??card.downtime.id)===p.downtime_id))
                     fail("Простой уже завершён.");
@@ -256,7 +332,8 @@
             last=written;
             const result={ok:true,queued:true,server_confirmed:false,local_event_id:written.last_event_id};
             if(cmd.type==="card.settings")result.settings=detail(written,p.category,p.equipment_id)?.settings;
-            notice(labels[cmd.type]+": сохранено на планшете, ожидает подтверждения.");
+            if(cmd.type.startsWith("live."))publishPlacementUndo();
+            else notice(labels[cmd.type]+": сохранено на планшете, ожидает подтверждения.");
             schedulePaint();return result;
         }finally{writes--;}
     }
@@ -268,23 +345,26 @@
             doc.body.appendChild(node);}
         if(node){node.hidden=false;node.textContent=message;clearTimeout(node.timer);node.timer=setTimeout(()=>node.hidden=true,4000);}
     }
-    async function planSnapshotDuringShiftConflict(state,version){
+    async function pendingSnapshot(state){
+        if(!state.outbox.length || !state.shift?.is_open || !state.actor?.verified || state.locked || writes)return null;
+        const remote=await L().remoteSnapshot(), actor=remote?.actor;
+        if(!actor?.verified || actor.key!==state.actor.key || actor.id!==state.actor.id ||
+            actor.generation!==state.actor.generation || actor.access_id!==state.actor.access_id ||
+            remote.server_version<state.server_version || !remote.cards)return null;
+        return remote;
+    }
+    function planOnlySnapshot(state,remote){
         const opening=state.outbox[0];
-        if(state.outbox.length!==1 || opening.type!=="shift.open" || opening.status!=="conflict" ||
-            opening.actor_key!==state.actor.key || !state.shift?.is_open || writes)return null;
-        // The shift conflict holds the journal and topology. The matching
-        // server snapshot can still supply read-only plan figures.
-        const remote=await L().remoteSnapshot();
-        if(remote?.actor?.verified && actorScope(remote)===actorScope(state) &&
-            remote.actor.generation===state.actor.generation && remote.actor.access_id===state.actor.access_id &&
-            remote.server_version>=version && remote.cards)return remote;
-        return null;
+        return state.outbox.length===1 && opening.type==="shift.open" && opening.status==="conflict" &&
+            opening.actor_key===state.actor.key ? remote : null;
     }
     async function localDetail(state,cmd,url){
-        if(!state.actor?.verified||state.locked||(pageActor&&pageActor!==actorScope(state)))return json({error:"authentication_required"},403);
-        const {category,equipment_id}=cmd.ids,card=clone(detail(state,category,equipment_id));
+        if(!state.actor?.verified||state.locked||state.server_shift_closed||(pageActor&&pageActor!==actorScope(state)))
+            return json({error:"authentication_required"},403);
+        const {category,equipment_id}=cmd.ids;
+        const card=clone(detail(state,category,equipment_id));
         if(!card)return json({error:"card_not_cached",message:"Нет подтверждённого снимка этой карточки."},503);
-        const remote=await planSnapshotDuringShiftConflict(state,state.server_version);
+        const remote=planOnlySnapshot(state,await pendingSnapshot(state));
         const fresh=remote?.cards[cardKey(category,equipment_id)]?.card;
         if(fresh?.plan && fresh.id===card.id){
             card.plan=fresh.plan;
@@ -308,7 +388,8 @@
     }
     async function readCard(cmd,url,input,opts){
         const state=await L().read(), actor=actorScope(state);
-        if(state.locked || !state.actor?.verified || (pageActor&&actor!==pageActor))return json({error:"authentication_required"},403);
+        if(state.locked || state.server_shift_closed || !state.actor?.verified || (pageActor&&actor!==pageActor))
+            return json({error:"authentication_required"},403);
         const hasCard=!!detail(state,cmd.ids.category,cmd.ids.equipment_id);
         if(navigator.onLine===false || !maySeedMissingCard(state) || ((activeLocal()||state.outbox.length)&&hasCard))return localDetail(state,cmd,url);
         try{
@@ -330,13 +411,37 @@
         if(request.headers.get("content-type")?.includes("json"))return request.json();
         return encoded(await request.formData());
     }
+    async function readBoardFragment(input,opts){
+        const state=await L().read();
+        if(!state.actor?.verified || state.locked || (pageActor&&actorScope(state)!==pageActor) ||
+            state.outbox.length || unsafe())return json({error:"board_busy"},409);
+        try{
+            const signed=await win.FieldTransport?.readBoardFragment(state);
+            if(signed)return signed;
+        }catch(error){
+            if(error.code==="board_scope_changed")return json({error:error.code},409);
+        }
+        // Older servers still support the normal fragment while this master's browser session is valid.
+        try{
+            if(await win.FieldIdentity?.confirmScope(state.actor)){
+                const current=await L().read();
+                if(actorScope(current)===actorScope(state) && !current.locked && !current.outbox.length &&
+                    current.shift?.is_open && current.shift.local_shift_id===state.shift?.local_shift_id && !unsafe())
+                    return nativeFetch(input,opts);
+            }
+        }catch{}
+        return json({error:"board_unavailable"},503);
+    }
     // Capture both the original JSON transport and direct settings/downtime fetch calls.
     win.fetch=function(input,opts){
         const url=new URL(typeof input==="string" || input instanceof URL?input:input.url,location.href);
         const method=String(opts?.method||input?.method||"GET").toUpperCase(), cmd=route(url);
-        if(activeLocal() && doc.body?.dataset.appRoleCode==="mining_master" && method==="GET" &&
+        if((activeLocal() || win.FieldTransport?.status.sse) && doc.body?.dataset.appRoleCode==="mining_master" && method==="GET" &&
             url.origin===location.origin && url.pathname==="/realtime/state/" && url.searchParams.get("include_events")==="1" &&
             url.searchParams.get("role_app_code")==="mining_master")return win.FieldTransport.personalRealtime(input,opts);
+        if(method==="GET" && url.origin===location.origin && url.pathname==="/mining-master/tablet/" &&
+            url.searchParams.get("_operational_fragment")==="dispatcher" && doc.body?.dataset.appRoleCode==="mining_master" && L())
+            return readBoardFragment(input,opts);
         if(method==="GET" && cmd?.type==="card.settings" && L())return readCard(cmd,url,input,opts);
         if((!cmd || method!=="POST") && !["GET","HEAD","OPTIONS"].includes(method) && unhandledWorkplaceWrite(url))
             return Promise.resolve(json({ok:false,error:"Это действие не поддерживается полевым журналом. Данные не отправлены."},405));
@@ -381,7 +486,7 @@
     }
     function paintForms(state){
         if(!state?.actor || state.locked)return;
-        const own=state.outbox.filter(e=>e.actor_key===actorScope(state));
+        const own=state.outbox.filter(e=>e.actor_key===actorScope(state) && e.local_shift_id===state.shift.local_shift_id);
         for(const form of doc.querySelectorAll("form[method=post]")){
             const cmd=formInfo(form);if(!cmd)continue;
             const key=fieldsForForm(cmd,form);
@@ -426,13 +531,21 @@
             tbody.appendChild(row);
         }
     }
-    function unsafe(){return pointer || dragging || [...doc.querySelectorAll('[aria-modal=true],[data-gd-equipment-detail]')]
+    function unsafe(){return pointer || dragging || !!doc.querySelector("[data-cr-mm-placement-pending]") || [...doc.querySelectorAll('[aria-modal=true],[data-gd-equipment-detail]')]
         .some(node=>!node.closest("[hidden]") && node.getClientRects().length>0 && getComputedStyle(node).visibility!=="hidden") ||
         ["INPUT","TEXTAREA","SELECT"].includes(doc.activeElement?.tagName);}
-    let verifiedRefresh=false;
-    function ioBusy(){return unsafe() || writes>0 || !!last?.outbox?.length || (activeLocal()&&!verifiedRefresh);}
+    function ioBusy(){return unsafe() || writes>0 || !!last?.outbox?.length;}
     const statusColors=["green","yellow","blue","orange","red","gray"];
     const shortPlanLabels={no_plan_group:"Нет группы",no_active_plan:"Нет плана",plan_not_assigned:"Не назначен"};
+    function paintData(node,values){
+        for(const [key,value] of Object.entries(values)){
+            const encoded=String(value??"");
+            if(node.dataset[key]!==encoded)node.dataset[key]=encoded;
+        }
+    }
+    function paintStyle(node,key,value){
+        if(node.style.getPropertyValue(key)!==value)node.style.setProperty(key,value);
+    }
     function paintLoopBadge(parent,loops){
         let badge=parent.querySelector(":scope > .dispatcher-plan-loop-badge");
         if(!loops){badge?.remove();return;}
@@ -441,22 +554,24 @@
             badge.className="dispatcher-plan-loop-badge";
             parent.appendChild(badge);
         }
-        badge.textContent="×"+loops;
-        badge.setAttribute("aria-label","Завершено циклов: "+loops);
+        const label="Завершено циклов: "+loops;
+        if(badge.textContent!=="×"+loops)badge.textContent="×"+loops;
+        if(badge.getAttribute("aria-label")!==label)badge.setAttribute("aria-label",label);
     }
     function paintComplexPlan(tile,plan,percent,loops){
         const hasPlan=percent!==null;
         const strip=tile.querySelector(".dispatcher-plan-strip");
         if(strip){
-            strip.dataset.planStatus=plan.plan_status;
+            paintData(strip,{planStatus:plan.plan_status});
             strip.classList.toggle("is-plan-missing",!hasPlan);
             const progress=strip.querySelector("strong"),fact=strip.querySelector("span");
-            if(progress)progress.textContent=hasPlan?percent+"%":shortPlanLabels[plan.plan_status]||plan.plan_status_label;
-            if(fact)fact.textContent=plan.fact_plan_label;
+            const summary=hasPlan?percent+"%":shortPlanLabels[plan.plan_status]||plan.plan_status_label;
+            if(progress && progress.textContent!==summary)progress.textContent=summary;
+            if(fact && fact.textContent!==plan.fact_plan_label)fact.textContent=plan.fact_plan_label;
             let group=strip.querySelector("em");
             if(plan.plan_group_name){
                 if(!group){group=doc.createElement("em");strip.appendChild(group);}
-                group.textContent=plan.plan_group_name;
+                if(group.textContent!==plan.plan_group_name)group.textContent=plan.plan_group_name;
             }else group?.remove();
             paintLoopBadge(strip,loops);
         }
@@ -465,7 +580,8 @@
         const volumeValue=volume?.querySelector("b");
         const hasVolume=plan.completed_value!==""&&!!plan.unit;
         if(volumeValue && (hasVolume || (kpi && !kpi.classList.contains("is-muted")))){
-            volume.title=hasPlan?plan.fact_plan_label:"Погружено за смену";
+            const title=hasPlan?plan.fact_plan_label:"Погружено за смену";
+            if(volume.title!==title)volume.title=title;
             const value=hasVolume?plan.completed_value:"—", unit=hasVolume?plan.unit:"";
             if(volumeValue.textContent!==value+unit){
                 const unitNode=doc.createElement("small");
@@ -474,10 +590,11 @@
             }
         }
         if(kpi){
-            kpi.title=plan.fact_plan_label;
+            if(kpi.title!==plan.fact_plan_label)kpi.title=plan.fact_plan_label;
             kpi.classList.toggle("is-muted",!hasPlan);
         }
-        if(kpiValue)kpiValue.textContent=hasPlan?percent+"%":"—";
+        const value=hasPlan?percent+"%":"—";
+        if(kpiValue && kpiValue.textContent!==value)kpiValue.textContent=value;
     }
     function paintSnapshotCards(state,remoteCards=null){
         // Use exact card keys. A complex and its excavator can have different presentation states.
@@ -489,16 +606,16 @@
             if(!remoteCards && statusColors.includes(card.status_key)){
                 for(const color of statusColors)tile.classList.toggle("status-"+color,color===card.status_key);
                 const label=tile.querySelector(kind==="complex"?".complex-state-chip":":scope > span");
-                if(label&&card.status_label)label.textContent=card.status_label;
+                if(label&&card.status_label&&label.textContent!==card.status_label)label.textContent=card.status_label;
             }
             const plan=card.plan;
             if(!plan?.plan_status || (plan.progress_percent!==null &&
                 (!Number.isFinite(plan.progress_percent)||!Number.isFinite(plan.progress_loop_percent))))continue;
             const percent=plan.progress_percent,loop=plan.progress_loop_percent,loops=plan.progress_completed_loops||0;
             const progress=kind==="complex"?"--complex-":"--tile-";
-            tile.style.setProperty(progress+"progress",(loop??0)+"%");
-            tile.style.setProperty(progress+"total-progress",(percent??0)+"%");
-            Object.assign(tile.dataset,{
+            paintStyle(tile,progress+"progress",(loop??0)+"%");
+            paintStyle(tile,progress+"total-progress",(percent??0)+"%");
+            paintData(tile,{
                 planStatus:plan.plan_status,planPercent:percent??0,planLoopPercent:loop??"",
                 planCompletedLoops:loops,planProgressPhase:plan.progress_phase,planMode:plan.plan_calculation_mode,
                 planValue:plan.plan_value,planFact:plan.completed_value,planUnit:plan.unit,planGroup:plan.plan_group_name
@@ -537,18 +654,19 @@
         // A cached original board may be older than the signed snapshot. Restore the
         // server's real assignment IDs for the next drag, without inventing IDs for
         // moves that have only been recorded on this tablet.
-        if(!state.outbox.length && !state.sync.needs_reconcile &&
+        if((!state.outbox.length || state.historical_queue_only) && !state.sync.needs_reconcile &&
             state.server_version>=Number(board().dataset.operationalStateVersion||0)){
             for(const tile of board().querySelectorAll('[data-dispatcher-drag="truck"][data-equipment-id]')){
                 const token=state.live_tokens?.trucks?.[tile.dataset.equipmentId];
                 const target=pos(tile.closest(".dispatcher-complex-card")?.dataset.equipmentId)||null;
                 if(token && token.target===target && Number.isSafeInteger(token.id) && token.id>=0)
-                    tile.dataset.haulAssignmentStateId=String(token.id);
+                    paintData(tile,{haulAssignmentStateId:token.id});
             }
         }
         // Restore locally edited heading/context and remove the closed downtime timer only for
         // this actor's pending commands. The server will supply its own authoritative rows.
         for(const ev of state.outbox){
+            if(ev.actor_key!==actorScope(state) || ev.local_shift_id!==state.shift?.local_shift_id)continue;
             if(ev.type==="card.settings"){
                 const id=ev.payload.equipment_id, card=areas().find(n=>pos(n.dataset.equipmentId)===id);
                 const cfg=detail(state,"complex",id)?.settings||detail(state,"equipment",id)?.settings;
@@ -605,15 +723,8 @@
         if(fragmentRequest?.key===key && Date.now()-fragmentRequest.at<30000)return;
         fragmentRequest={key,at:Date.now()};
         try{
-            // The device ticket can read the right snapshot even after the WebView
-            // cookie changes. A legacy HTML fragment still uses the browser cookie.
-            if(!await win.FieldIdentity.confirmScope(state.actor))return;
-            const current=await L().read();
-            if(actorScope(current)!==actorScope(state)||current.locked||current.outbox.length||unsafe())return;
-            verifiedRefresh=true;
             await win.applyOperationalStateRefresh({version,events:[],eventsTruncated:true});
-        }catch(_){/* The signed snapshot already supplied the board topology. */}
-        finally{verifiedRefresh=false;}
+        }catch(_){/* A failed fragment leaves the signed local snapshot visible. */}
     }
     function schedulePaint(){
         clearTimeout(paintTimer);paintTimer=setTimeout(async()=>{
@@ -623,17 +734,23 @@
                 const state=await L().read();if(seq!==readSequence)return;
                 last=state;
                 if(!pageActor && state.actor?.verified && !state.locked)pageActor=actorScope(state);
-                if(!state.actor?.verified || state.locked || (pageActor && actorScope(state)!==pageActor))return;
-                if(state.outbox.length)hadPending=true;
-                if(unsafe())return;
-                const boardVersion=Number(board()?.dataset.operationalStateVersion||0);
-                const canonical=!state.outbox.length && !state.sync.needs_reconcile && state.server_version>=boardVersion;
-                if(state.outbox.length || activeLocal() || (canonical && (hadPending || state.server_version>boardVersion)))updateProjection(state);
-                if(state.outbox.length){
-                    const remote=await planSnapshotDuringShiftConflict(state,boardVersion);
-                    if(seq!==readSequence||unsafe()||writes)return;
-                    if(board() && remote)paintSnapshotCards(state,remote.cards);
+                if(state.server_shift_closed || state.locked ||
+                    (state.actor?.verified && state.snapshot_ready && state.shift?.is_open===false)){
+                    if(board() && !unsafe())void win.FieldIdentity?.paint?.().catch(()=>{});
+                    return;
                 }
+                if(!state.actor?.verified || (pageActor && actorScope(state)!==pageActor))return;
+                if(state.outbox.length)hadPending=true;
+                publishPlacementUndo();
+                if(unsafe())return;
+                const remote=await pendingSnapshot(state);
+                if(seq!==readSequence||unsafe()||writes)return;
+                const element=board();
+                const boardVersion=Number(element?.dataset.operationalStateVersion||0);
+                const canonical=(!state.outbox.length || state.historical_queue_only) && !state.sync.needs_reconcile && state.server_version>=boardVersion;
+                if(state.outbox.length || activeLocal() || (canonical && (hadPending || state.server_version>boardVersion)))updateProjection(state);
+                const planOnly=planOnlySnapshot(state,remote);
+                if(element && planOnly)paintSnapshotCards(state,planOnly.cards);
                 if(canonical){
                     const source=win.FieldTransport?.status.snapshot_source;
                     const usesSnapshot=activeLocal() || source==="device_ticket" || source==="cookie";
@@ -650,6 +767,23 @@
         const original=win[name];if(typeof original!=="function"||original.fieldWrapped)return;
         const adapter=function(...args){return factory(original.apply(this,args),args[0]||{});};
         adapter.fieldWrapped=true;win[name]=adapter;
+    }
+    let placementReceipt;
+    function commitPlacement(dispatch, selection, target){
+        let receipt;
+        placementReceipt=command=>{receipt=command;};
+        try{
+            if(!dispatch())return false;
+        }finally{placementReceipt=null;}
+        if(!receipt)return false;
+        return receipt.then(()=>()=>{
+            // Replace the preview with the durable local result of the move.
+            const source=selection.source;
+            if(!mutations || !source.isConnected || !target.isConnected)return;
+            if(selection.kind==="excavator")mutations.activateComplexFromExcavatorTile(source,target);
+            else if(target.dataset.dispatcherDrop==="truck-garage")mutations.moveTruckToGarage(source);
+            else mutations.moveTruckToComplex(source,target);
+        });
     }
     function installFactories(){
         wrap("createDispatcherBoardMutations",api=>{mutations=api;return api;});
@@ -668,9 +802,11 @@
             api.post=(target,data)=>{
                 const cmd=route(new URL(target,location.href));
                 if(!cmd)return Promise.reject(new Error("Действие отсутствует в полевом журнале."));
-                return apply(cmd,data);
+                const command=apply(cmd,data);
+                if(cmd.type==="live.move" || cmd.type==="live.assign")placementReceipt?.(command);
+                return command;
             };
-            api.getQueueState=()=>{const q=stock();return {...q,length:0,pendingCount:(last?.outbox.length||0)+writes+(unsafe()||(activeLocal()&&!verifiedRefresh)?1:0)};};
+            api.getQueueState=()=>{const q=stock();return {...q,length:0,pendingCount:(last?.outbox.length||0)+writes+(unsafe()?1:0)};};
             return api;
         });
         wrap("createDispatcherRealtime",api=>{
@@ -700,9 +836,13 @@
         win.addEventListener(event,()=>{pointer=false;dragging=false;schedulePaint();if(!unsafe())win.FieldTransport?.idle()?.catch(()=>{});},true);
     }
     win.addEventListener("fieldledgerchange",schedulePaint);
+    doc.addEventListener("cr-mm-placement-settled",()=>{
+        schedulePaint();
+        if(!doc.hidden&&!unsafe())win.FieldTransport?.idle()?.catch(()=>{});
+    });
     win.addEventListener("fieldtransportchange",schedulePaint);
     win.addEventListener("pageshow",schedulePaint);
-    win.FieldLiveActions={route,unsafe,refresh:schedulePaint,apply,installFactories};
+    win.FieldLiveActions={route,unsafe,refresh:schedulePaint,apply,installFactories,commitPlacement,placementUndoLabel,undoPlacement};
     if(doc.readyState==="loading")win.addEventListener("DOMContentLoaded",install,{capture:true,once:true});
     else install();
 })(window,document);

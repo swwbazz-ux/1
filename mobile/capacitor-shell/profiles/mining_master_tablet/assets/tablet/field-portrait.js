@@ -147,9 +147,14 @@
         if(suspended || !snapshot?.shift?.is_open || !scope(actor) || scope(snapshot.actor)!==scope(actor) ||
             snapshot.actor.generation!==actor.generation)return;
         const state=await win.FieldLedger.read(),key=shiftKey(state);
-        if(suspended || !key || scope(state.actor)!==scope(actor) || state.actor.generation!==actor.generation ||
-            (snapshot.shift.server_id && state.shift.server_id && snapshot.shift.server_id!==state.shift.server_id) ||
-            (snapshot.shift.local_shift_id && state.shift.local_shift_id && snapshot.shift.local_shift_id!==state.shift.local_shift_id))return;
+        if(suspended || !key || scope(state.actor)!==scope(actor) || state.actor.generation!==actor.generation)return;
+        const local=state.shift, remote=snapshot.shift;
+        // A hydrated shift can retain its original device alias after the server
+        // confirms its permanent ID. Equal server IDs establish the same shift.
+        const sameShift=local.server_id && remote.server_id
+            ? local.server_id===remote.server_id
+            : !!local.local_shift_id && local.local_shift_id===remote.local_shift_id;
+        if(!sameShift){diagnostic("shift_mismatch","signed");return;}
         bind(key);
         const raw=snapshot.portrait_revision;
         const revision=raw==="" || typeof raw==="string"&&/^[0-9a-f]{64}$/.test(raw)?raw:undefined;

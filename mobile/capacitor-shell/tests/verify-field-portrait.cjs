@@ -98,7 +98,7 @@ async function verifyStorage(page) {
     let ctx,page,devtools;
     const errors=[],checks=[];
     async function context(offline) {
-        ctx=await chromium.launchPersistentContext(profile,{headless:true,serviceWorkers:'block'});
+        ctx=await chromium.launchPersistentContext(profile,{headless:true,serviceWorkers:'block',channel:process.env.COPPER_CHROMIUM_CHANNEL});
         await ctx.route('**/*',async route=>{
             const req=route.request(),url=new URL(req.url());assert.equal(url.origin,origin);
             if(req.isNavigationRequest())return route.fulfill({contentType:'text/html; charset=utf-8',body:html()});
@@ -171,6 +171,16 @@ async function verifyStorage(page) {
         for(let i=0;i<3;i++)await page.evaluate(()=>receiveSnapshot());
         assert.equal(await page.evaluate(()=>deviceReads),1);
         checks.push('connectivity event loads current portrait; repeated snapshots do not download it twice');
+        await page.evaluate(async()=>{
+            revision='5'.repeat(64);
+            await FieldPortrait.observe(fixture.actor,{actor:fixture.actor,portrait_revision:revision,
+                shift:{...fixture.shift,local_shift_id:'server-alias'}},'device_ticket');
+            revision='6'.repeat(64);
+            await FieldPortrait.observe(fixture.actor,{actor:fixture.actor,portrait_revision:revision,
+                shift:{...fixture.shift,server_id:999}},'device_ticket');
+        });
+        assert.equal(await page.evaluate(()=>deviceReads),2);
+        checks.push('same server shift accepts a different local alias; a different server shift never reads a photo');
         assert.deepEqual(await verifyStorage(page),old);
         await ctx.close();await boot(true);await noPhoto(page);await connection(false);await waitPhoto(page,data(1));
         checks.push('full offline restart has initials and automatically reloads the photo after reconnect');

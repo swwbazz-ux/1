@@ -57,10 +57,11 @@ async function scenario(browser,mode){
         });
         await ctx.addInitScript({content:source("field-ledger")});
         await page.goto(origin+"/seed");
-        const identity=await page.evaluate(async({actor,snapshot,pending})=>{
+        const {identity,original}=await page.evaluate(async({actor,snapshot,pending})=>{
             const id=await FieldLedger.deviceIdentity();await FieldLedger.selectActor(actor);await FieldLedger.ingest(snapshot);
-            if(pending)await FieldLedger.openShift(actor);
-            await FieldLedger.putTicket(actor.key,actor.generation,"test-grant");return id;
+            const opening=pending && (await FieldLedger.openShift(actor)).outbox[0];
+            await FieldLedger.putTicket(actor.key,actor.generation,"test-grant");
+            return {identity:id,original:opening?await FieldLedger.journal(opening.id):null};
         },{actor,pending,snapshot:pending?{...snapshot,shift:{is_open:false,server_id:null}}:snapshot});
         publicKey=identity.public_key;device=identity.device_id;
         assert.equal((await ctx.cookies()).length,0);
@@ -117,14 +118,28 @@ async function scenario(browser,mode){
             const s=await page.evaluate(()=>FieldLedger.read());
             if(mode==="revoked"){assert(signed>0);assert(s.locked);assert.equal(s.actors[actor.key].verified,false);}
             if(mode==="closed"){assert(signed>0);assert.equal(s.shift.is_open,false);}
-            if(mode==="pending-blocked"){assert(signed>0&&retried>0);assert.equal(s.outbox[0].type,"shift.open");}
+            if(mode==="pending-blocked"){
+                assert(signed>0&&retried>0);
+                assert(s.shift_blocked);
+                assert.equal(s.shift.server_id,null);
+                assert.deepEqual(s.outbox.map(e=>e.id),[original.id]);
+                const kept=await page.evaluate(async id=>{
+                    const entry=await FieldLedger.journal(id);
+                    let code;
+                    try{await FieldLedger.command("card.settings",{key:"fixture"});}catch(error){code=error.code;}
+                    return {entry,code};
+                },original.id);
+                assert.equal(kept.code,"own_shift_required");
+                assert.equal(kept.entry.signature,original.signature);
+                assert.equal(kept.entry.signed_bytes,original.signed_bytes);
+            }
             if(mode==="not-archive")assert.equal(signed,0);
         }
         return {mode,signed,realtimeHits,result:"pass"};
     }finally{await ctx.close();}
 }
 (async()=>{
-    const browser=await chromium.launch({headless:true});
+    const browser=await chromium.launch({headless:true,channel:process.env.COPPER_CHROMIUM_CHANNEL});
     try{for(const mode of ["active","foreign","closed","revoked","not-archive","pending-retry","pending-conflict","pending-blocked",
         "cached-expiry","cached-reconnect","cached-queue"])console.log(JSON.stringify(await scenario(browser,mode)));}
     finally{await browser.close();}

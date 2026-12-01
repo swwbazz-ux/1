@@ -145,6 +145,8 @@
             main.append(board.cloneNode(true));clone.append(main);
             for(const node of doc.body.querySelectorAll(":scope > #cr-mm-toolbar,:scope > .cr-mm-panel-handle,:scope > .cr-mm-panel-edge"))
                 main.append(node.cloneNode(true));
+            clone.querySelectorAll("[data-cr-mm-preview-card], [data-cr-mm-device-status]").forEach(node=>node.remove());
+            clone.querySelectorAll("[data-cr-mm-preview-origin]").forEach(node=>node.removeAttribute("data-cr-mm-preview-origin"));
             scrub(clone);
             const snapshotBoard=clone.querySelector(".dispatcher-board");
             copyInitials(board,snapshotBoard);

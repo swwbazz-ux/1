@@ -3,7 +3,7 @@
 (function (win,doc) {
     "use strict";
     if(win.FieldArchive)return;
-    const root="/mining-master/tablet/", login=root+"login/";
+    const root="/mining-master/tablet/", login=root+"login/", credentials=login+"?intent=start_shift";
     const paths=new Set([root,login,...["dispatcher/reports/","dispatcher/shift-log/","dispatcher/management/",
         "dispatcher/mining-volumes/","dispatcher/transport/","dispatcher/downtimes/","dispatcher/shift-reports/trucks/",
         "dispatcher/shift-reports/excavation/","dispatcher/shift-reports/hourly/","dispatcher/shift-reports/hourly-grid/",
@@ -80,6 +80,9 @@
     function routeOf(address){
         const u=new URL(address,location.origin);
         if(u.origin!==location.origin || !paths.has(u.pathname)||u.username||u.password||u.search.length>600)return "";
+        // Android adds the build number to the initial GET. On a failed GET the
+        // fallback receives that URL, while the personal board is saved at root.
+        if(u.pathname===root && /^\?app=\d+$/.test(u.search))return root;
         return u.pathname+u.search;
     }
     function safeStatic(address,base){
@@ -227,19 +230,51 @@
         if(!scope(actor))throw Error("Система не подтвердила мастера.");
         const core=await capture(root,actor,options);
         if(!background)background=(async()=>{
-            const pages=[login+"?intent=start_shift",login,...Array.from(paths).filter(p=>p!==root&&p!==login)];
+            const pages=[credentials,...Array.from(paths).filter(p=>p!==root&&p!==login)];
             let index=0;
             await Promise.all(Array.from({length:2},async()=>{while(index<pages.length){try{await capture(pages[index++],actor);}catch{/* Keep the last successful copy. */}}}));
         })().finally(()=>{background=null;});
         return core;
     }
-    async function render(route,{actor}={}){
+    // A new or offline tablet can show the same fields before it has a cached server form.
+    const localEntry={scope:"@login",html:`<!doctype html><html lang="ru" data-cr-field-local="true">
+        <head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'">
+        <title>Горный мастер</title></head>
+        <body class="tablet-auth" data-app-contract-ready="true">
+        <main class="tablet-auth-panel">
+        <h1>Начало смены</h1>
+        <form method="post" action="${login}" autocomplete="off" data-tablet-shift-entry>
+            <input type="hidden" name="intent" value="start_shift">
+            <div class="tablet-auth-fields">
+                <label for="tablet-phone">Телефон
+                    <span class="shared-shift-phone-shell">
+                        <span class="shared-shift-country-code">+7</span>
+                        <input id="tablet-phone" name="phone" type="text" inputmode="numeric" enterkeyhint="next"
+                            autocomplete="off" maxlength="10" pattern="[0-9]{10}" data-tablet-phone required>
+                    </span>
+                </label>
+                <label for="tablet-pin">PIN
+                    <input id="tablet-pin" name="access_code" type="password" inputmode="numeric" enterkeyhint="done"
+                        autocomplete="off" pattern="[0-9]{6}" maxlength="6" required>
+                </label>
+            </div>
+            <div class="tablet-auth-actions">
+                <button class="tablet-auth-secondary" type="reset">Отмена</button>
+                <button class="tablet-auth-primary" type="submit">Начать смену</button>
+            </div>
+        </form></main></body></html>`};
+    async function render(route,{actor,openPlanning=false}={}){
         route=routeOf(route);if(!route||rendering)return false;
         const state=await win.FieldLedger.read();
         actor=actor||state.actor;
-        if(!route.startsWith(login) && (!scope(actor)||state.locked || !state.shift?.is_open))route=login;
+        if(!route.startsWith(login) && (!scope(actor)||state.locked || !state.shift?.is_open || state.server_shift_closed))route=login;
         if(win.FieldReports?.handles(route))return win.FieldReports.open(route);
-        const page=await record("pages",pageKey(actor,route));
+        const entry=route.startsWith(login);
+        const cached=await record("pages",pageKey(actor,entry?credentials:route));
+        const page=entry && (cached?.scope!=="@login" || !cached.html.includes("data-tablet-shift-entry"))
+            ?localEntry:cached;
         if(!page || (page.scope!=="@login" && page.scope!==scope(actor)))return !!(await win.FieldReports?.missing(route,actor));
         if(!win.CopperFieldPage?.postMessage)throw Error("Нативный компонент полевого пульта недоступен.");
         // Old prepared pages predate the explicit personal owner tag. Their IDB key
@@ -249,6 +284,8 @@
             const owner=page.scope.replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
             html=html.replace(/<html\b/i,()=>'<html data-cr-field-portrait-owner="'+owner+'"');
         }
+        if(route===root&&openPlanning)
+            html=html.replace(/^<!doctype html><html(?=[\s>])/i,match=>match+' data-cr-open-planning="true"');
         rendering=true;
         try{win.CopperFieldPage.postMessage(JSON.stringify({route,html}));}
         finally{setTimeout(()=>{rendering=false;},400);}
@@ -262,6 +299,7 @@
         if(win.FieldReports?.handles(link.href))return;
         const route=routeOf(link.href);if(!route)return;
         e.preventDefault();e.stopImmediatePropagation();
+        win.FieldReports?.cancelNavigation?.();
         void render(route).then(ok=>{if(!ok)notice("Этот разрез ещё не был получен на планшет. Данные будут доступны после синхронизации.");}).catch(err=>notice(err.message));
     },true);
     win.FieldArchive={capture,prime,render,has,withoutPortraits,root,login,routeOf,scope};
