@@ -1877,6 +1877,7 @@
         markSearchBadge();
         updatePublishButton();
         updateTemporaryTransferButton();
+        root.dispatchEvent(new Event("deputy:placement-rendered"));
     }
 
     function csrfToken() {
@@ -1924,6 +1925,7 @@
         if (peopleSearch && !categoryRequest && currentQuery()) peopleSearch.clear(true);
         state = nextState;
         renderAll(reuseNodes && sameBoard);
+        root.dispatchEvent(new Event("deputy:placement-changed"));
     }
 
     async function saveSlot(row, slot, employeeId, source, position, allowFactual, specializationId) {
@@ -2189,6 +2191,7 @@
         renderEmployees(true, context);
         renderBoard(true, context);
         markSearchBadge();
+        root.dispatchEvent(new Event("deputy:placement-rendered"));
     }
 
     async function loadSearchPeople() {
@@ -2243,6 +2246,21 @@
     } else if (searchInput) {
         searchInput.addEventListener("input", renderSearch);
     }
+    root.addEventListener("deputy:open-shift-conflict", function (event) {
+        var conflict = event.detail;
+        if (saving || categoryRequest || dragPayload) {
+            showToast("Дождитесь сохранения или завершите текущее действие.", true);
+            return;
+        }
+        if (conflict.needs_publish) {
+            var category = state.categories.find(function (item) { return item.code === conflict.role; });
+            if (category && conflict.role !== state.role.code) switchCategory(new URL(category.url, location.origin), false);
+            else publishButton.focus();
+            return;
+        }
+        if (peopleSearch) peopleSearch.reveal({id: conflict.employee_id, full_name: conflict.employee}, conflict);
+    });
+
     if (factualCandidates) factualCandidates.addEventListener("change", renderCandidatePicker);
     if (candidateSearchInput) {
         candidateSearchInput.addEventListener("input", renderCandidatePicker);

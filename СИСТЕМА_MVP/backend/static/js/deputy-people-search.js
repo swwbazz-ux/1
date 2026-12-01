@@ -264,5 +264,10 @@ window.deputyPeopleSearch = function (ui) {
     }
     input.addEventListener("keydown", handleKeys);
     choices.addEventListener("keydown", handleKeys);
-    return {target: () => target, matches: nameMatch, highlight, clear};
+    function reveal(person, place) {
+        clear(true);
+        return select({person, place}, generation);
+    }
+
+    return {target: () => target, matches: nameMatch, highlight, clear, reveal};
 };

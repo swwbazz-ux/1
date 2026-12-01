@@ -1137,8 +1137,15 @@ def _housing_work_by_resident(residents, occupancies, moment):
         if change:
             shift = WORK_SHIFT_LABELS[change.shift_type]
             profile = profiles.get(resident.employee_id) or {}
-            if profile.get('requires_equipment') and work['shift_label'] != shift:
+            equipment_shifts = {slot.shift_type for slot in profile.get('published_slots', ())}
+            if not equipment_shifts and profile.get('equipment_label'):
+                equipment_shifts.add(SHIFT_FILTER_VALUES.get(profile['shift_label']))
+            if not profile.get('off_equipment') and equipment_shifts.intersection(DAY_NIGHT_LABELS.keys() - {change.shift_type}):
                 work['assignment_warning'] = 'Сверьте назначение техники с новой сменой'
+            elif work['assignment_warning'] == 'Не назначены техника и смена':
+                work['assignment_warning'] = 'Не назначена техника'
+            elif work['assignment_warning'] in {'Смена требует уточнения', 'Не указана смена'}:
+                work['assignment_warning'] = ''
             work.update(shift_label=shift, tooltip_shift_label=f'{shift} · назначение на вахту')
         result[resident.pk] = work
     return result

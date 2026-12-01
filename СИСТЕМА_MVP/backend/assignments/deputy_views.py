@@ -41,7 +41,7 @@ from rotations.services import approved_watch_extensions_on
 from rotations.arrival_roster_routing import deputy_arrival_roster_routing_queue
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, crew_equipment_number
-from .crew_search import placement_people_index
+from .crew_search import placement_people_index, placement_shift_conflicts
 from .crew_excel_import import (
     DraftConfirmationRequired,
     EmployeeChoiceRequired,
@@ -1403,11 +1403,14 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
         return redirect('role_home')
     brigades = _deputy_brigades(access.employee)
     watch_scope = None if brigades == ALL_BRIGADES else brigades
-    if request.GET.get('watch_shift_changes') == '1':
-        return JsonResponse({'rows': watch_shift_changes_for_display(production_work_date(), brigades=watch_scope)})
-    role = _role_from_request(request)
+    today = production_work_date()
     selected_date = _work_date_from_request(request)
     requested_plan_id = request.GET.get('plan', '').strip()
+    if request.GET.get('watch_shift_changes') == '1':
+        rows = watch_shift_changes_for_display(today, brigades=watch_scope)
+        conflicts = placement_shift_conflicts(today, rows) if selected_date == today and not requested_plan_id else []
+        return JsonResponse({'rows': rows, 'conflicts': conflicts})
+    role = _role_from_request(request)
     if requested_plan_id:
         plan = get_object_or_404(
             CrewPlan.objects.filter(

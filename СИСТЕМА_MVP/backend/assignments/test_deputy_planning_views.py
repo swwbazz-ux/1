@@ -11,6 +11,7 @@ from unittest.mock import patch
 from django.contrib.staticfiles import finders
 from django.core.management import call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import models
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -26,7 +27,7 @@ from references.models import (
     EquipmentType,
 )
 from rotations.models import RotationCollectionCycle, RotationResponse, WatchExtensionCase
-from shifts.models import EmployeeShift, WatchPeriod
+from shifts.models import EmployeeShift, EmployeeWatchShiftChange, WatchPeriod
 from users.active_role import ACTIVE_ROLE_GENERATION_SESSION_KEY
 from users.live_monitor import create_observer_token
 from users.models import (
@@ -37,6 +38,7 @@ from users.models import (
     ProductionSpecialization,
     Role,
     TemporaryWorkTransfer,
+    WatchComposition,
     WorkSchedule,
 )
 from users.work_profiles import employee_has_effective_access_role
@@ -407,6 +409,73 @@ class DeputyPlanningViewTests(TestCase):
             self.assertEqual(entries[person.pk]['places'], [
                 dict(role='driver', equipment=self.truck_2.pk, number='Т-02', shift='night', position=position),
             ])
+
+    def set_watch_shift(self, employee, *, effective_on, shift_type):
+        day = production_work_date()
+        composition, _ = WatchComposition.objects.get_or_create(
+            code='watch-shift-review', defaults={'name': 'Проверка смены на вахте'},
+        )
+        models.QuerySet.update(Employee.objects.filter(pk=employee.pk), watch_composition=composition)
+        watch, _ = WatchPeriod.objects.get_or_create(
+            watch_composition=composition, starts_on=day, ends_on=day + timedelta(days=3),
+            defaults={'name': 'Тестовая вахта'},
+        )
+        EmployeeWatchShiftChange.objects.create(
+            employee=employee, watch_period=watch, effective_on=effective_on,
+            changed_by_access=self.deputy_access, shift_type=shift_type,
+        )
+
+    def test_watch_shift_conflict_follows_assignment_until_publication(self):
+        day = production_work_date()
+        self.set_watch_shift(self.driver, effective_on=day, shift_type='night')
+        url = reverse('deputy_mining_manager_placement')
+        poll = {'watch_shift_changes': '1', 'role': self.excavator_role.code}
+
+        def conflicts():
+            response = self.client.get(url, poll)
+            self.assertEqual(response.status_code, 200)
+            return response.json()['conflicts']
+
+        def assert_day_conflict(*, needs_publish):
+            conflict, = conflicts()
+            self.assertEqual(
+                (conflict['employee_id'], conflict['role'], conflict['equipment'], conflict['shift'],
+                 conflict['shift_type'], conflict['needs_publish']),
+                (self.driver.pk, 'driver', self.truck_1.pk, 'day', 'night', needs_publish),
+            )
+
+        assert_day_conflict(needs_publish=False)
+        self.assertFalse(CrewPlan.objects.exists())
+        self.publish(self.create_draft())
+        draft = self.create_draft()
+        assert_day_conflict(needs_publish=False)
+        self.assertEqual(self.client.get(url, {**poll, 'date': (day - timedelta(days=1)).isoformat()}).json()['conflicts'], [])
+        draft.slots.filter(employee=self.driver).update(employee=None)
+        draft.slots.filter(equipment=self.truck_1, shift_type='night').update(employee=self.driver)
+        assert_day_conflict(needs_publish=True)
+        self.publish(draft)
+        self.assertEqual(conflicts(), [])
+
+    def test_watch_shift_for_unassigned_employee_needs_no_deputy_action(self):
+        day = production_work_date()
+        self.set_watch_shift(self.driver, effective_on=day + timedelta(days=1), shift_type='night')
+        worker, _ = self.create_employee_with_access(
+            'Резервов Тестовый Водитель', self.driver_role, phone='+79000000423', access_code='210423',
+            brigade_number=1, personnel_number='DUTY-423',
+        )
+        CrewOffEquipment.objects.create(
+            work_date=day, employee=worker, status=OffEquipmentStatus.RESERVE, shift_type='night',
+        )
+        self.set_watch_shift(worker, effective_on=day, shift_type='day')
+        response = self.client.get(reverse('deputy_mining_manager_placement'), {'watch_shift_changes': '1'})
+        self.assertEqual(response.json()['conflicts'], [])
+        changes = {row['employee_id']: row for row in response.json()['rows']}
+        self.assertTrue(changes[self.driver.pk]['pending'])
+        self.assertEqual(changes[worker.pk]['shift_label'], 'День')
+        overview = self.client.get(reverse('deputy_off_equipment'), {'q': worker.personnel_number})
+        row, = [item for item in overview.context['rows'] if item['employee'].pk == worker.pk]
+        self.assertEqual(row['shift'], 'day')
+        self.assertEqual(row['entry'].shift_type, 'night')
 
     def test_people_search_finds_off_equipment_without_changing_assignability(self):
         day = production_work_date()

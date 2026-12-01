@@ -11,13 +11,18 @@ from .off_equipment import BLOCKING_STATUSES, booked_on_equipment_ids, off_equip
 from .services import WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, eligible_crew_employee_ids, production_work_date
 
 
-def placement_people_index(work_date, *, visible_free, visible_off_equipment):
-    current = work_date == production_work_date()
-    roles = set(Role.objects.filter(code__in=CATEGORY_LABELS, is_active=True).values_list('code', flat=True))
+def _placement_roles():
+    return set(Role.objects.filter(code__in=CATEGORY_LABELS, is_active=True).values_list('code', flat=True))
+
+
+def _placement_locations(work_date, roles, *, current, include_drafts):
+    statuses = [CrewPlanStatus.PUBLISHED]
+    if current and include_drafts:
+        statuses.append(CrewPlanStatus.DRAFT)
     kinds = {**WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, **{r: c.equipment_type for r, c in AUXILIARY_CATEGORIES.items()}}
     slots = CrewPlanSlot.objects.filter(
         plan__work_date=work_date, plan__role__code__in=roles,
-        plan__status__in=[CrewPlanStatus.PUBLISHED, CrewPlanStatus.DRAFT] if current else [CrewPlanStatus.PUBLISHED],
+        plan__status__in=statuses,
     )
     seats = {}
     reserved_roles = defaultdict(set)
@@ -64,6 +69,35 @@ def placement_people_index(work_date, *, visible_free, visible_off_equipment):
                 locations[person].append(dict(role=role, equipment=equipment, number=number,
                                               shift=shift, position=position))
 
+    return locations, reserved_roles
+
+
+def placement_shift_conflicts(work_date, changes):
+    active = {row['employee_id']: row for row in changes if not row['pending']}
+    if not active:
+        return []
+    roles = _placement_roles()
+    draft, _ = _placement_locations(work_date, roles, current=True, include_drafts=True)
+    published, _ = _placement_locations(work_date, roles, current=True, include_drafts=False)
+    conflicts = []
+    for employee_id, row in active.items():
+        current_conflicts = [place for place in draft.get(employee_id, ()) if place['shift'] != row['shift_type']]
+        unpublished = [
+            place for place in published.get(employee_id, ())
+            if place['shift'] != row['shift_type'] and place not in current_conflicts
+        ]
+        for places, needs_publish in ((current_conflicts, False), (unpublished, True)):
+            for place in places:
+                conflicts.append({
+                    **row, **place, 'needs_publish': needs_publish, 'category': CATEGORY_LABELS[place['role']],
+                })
+    return conflicts
+
+
+def placement_people_index(work_date, *, visible_free, visible_off_equipment):
+    current = work_date == production_work_date()
+    roles = _placement_roles()
+    locations, reserved_roles = _placement_locations(work_date, roles, current=current, include_drafts=True)
     eligible = defaultdict(set)
     free = []
     off_equipment = {}
