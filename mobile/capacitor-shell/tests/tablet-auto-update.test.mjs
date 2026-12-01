@@ -7,7 +7,7 @@ const source = readFileSync(new URL('../profiles/mining_master_tablet/assets/tab
 const login = '/mining-master/tablet/login/';
 const token = '7cd577fa-f06c-47ac-a3f2-7a608c137034';
 
-function load({ state = {}, read, path = login, inputs = [], focused = false, indicator = null, link = "unknown" } = {}) {
+function load({ state = {}, read, path = login, inputs = [], dialogs = [], focused = false, indicator = null, link = "unknown" } = {}) {
   const messages = [];
   const events = new Map();
   const document = {
@@ -15,10 +15,11 @@ function load({ state = {}, read, path = login, inputs = [], focused = false, in
     activeElement: { matches: () => focused },
     addEventListener: (name, callback) => events.set(name, callback),
     querySelector: (selector) => selector === '.app-connection-dot' ? indicator : null,
-    querySelectorAll: () => inputs,
+    querySelectorAll: (selector) => selector === 'dialog[open], [aria-modal=true]' ? dialogs : inputs,
   };
   const window = {
     addEventListener() {}, fetch() {},
+    getComputedStyle: (dialog) => ({ visibility: dialog.visibility }),
     FieldTransport: { status: { link } },
     CopperFieldPage: { postMessage: (value) => messages.push(JSON.parse(value)) },
     FieldLedger: { read: read ?? (async () => ({
@@ -83,4 +84,26 @@ test('reserves only the empty handover screen and gates login until the reservat
   identity.releaseUpdate(token);
   await identity.reserveUpdate(token);
   assert.equal(messages.length, 2);
+});
+
+test('reserves at the empty entry screen with a hidden confirmation dialog', async () => {
+  const dialog = {
+    closest: () => ({}),
+    getClientRects: () => [],
+    visibility: 'visible',
+  };
+  const { identity, messages } = load({ dialogs: [dialog] });
+  await identity.reserveUpdate(token);
+  assert.equal(messages[0].state, 'ready');
+});
+
+test('waits for a displayed confirmation dialog to close', async () => {
+  const dialog = {
+    closest: () => null,
+    getClientRects: () => [{}],
+    visibility: 'visible',
+  };
+  const { identity, messages } = load({ dialogs: [dialog] });
+  await identity.reserveUpdate(token);
+  assert.equal(messages[0].state, 'waiting');
 });
