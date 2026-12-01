@@ -719,6 +719,38 @@ class DispatcherGarageCurrentStateTests(TestCase):
             reporting_period=reporting_period,
         )
 
+    def test_k5_board_uses_selected_rock_even_after_trips_with_old_rock(self):
+        self.excavator.garage_number = '5'
+        self.excavator.save(update_fields=['garage_number'])
+        ExcavatorPlacement.objects.create(
+            excavator=self.excavator,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+            work_rock_type=self.rock,
+        )
+        HaulAssignment.objects.create(
+            truck=self.assigned_truck,
+            excavator=self.excavator,
+            status=AssignmentStatus.ACCEPTED,
+            assigned_by=self.dispatcher,
+        )
+        loose_rock = RockType.objects.create(name='Рыхлая порода')
+        trip = Trip.objects.create(
+            truck=self.assigned_truck,
+            excavator=self.excavator,
+            rock_type=loose_rock,
+            dump_point=self.dump_point,
+            status=TripStatus.COMPLETED,
+            completed_at=timezone.now(),
+            volume_m3=50,
+        )
+
+        board = self.build_dashboard()
+        k5 = next(card for card in board['complex_zones'] if card['id'] == 'K-5')
+        self.assertIn(str(loose_rock), [row['rock'] for row in k5['truck_rows']])
+        self.assertEqual(k5['current_rock'], str(self.rock))
+        trip.refresh_from_db()
+        self.assertEqual(trip.rock_type, loose_rock)
+
     def create_plan_group(self, *, equipment, mode, value, name='Группа плана', is_active=True):
         group = EquipmentPlanGroup.objects.create(
             name=name,

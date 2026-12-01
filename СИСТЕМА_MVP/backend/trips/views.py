@@ -2704,8 +2704,6 @@ def build_dispatcher_dashboard_context(
                 'name': target,
                 'percent': int((tons * Decimal('100') / total_unload_tons).quantize(Decimal('1'))),
             })
-        rock_values = [row.get('rock') for row in current_truck_rows if row.get('rock')]
-        current_rock = rock_values[0] if rock_values else (card.get('material') or '')
         if card['status_key'] == 'red':
             attention_label = 'Комплекс остановлен, состав под контролем'
         elif card['status_key'] == 'orange':
