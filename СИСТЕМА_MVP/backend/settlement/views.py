@@ -134,6 +134,7 @@ from .saved_previews import (
     settlement_preview_is_stale,
 )
 from .services import (
+    active_manual_placement_warning,
     current_housing_excel_occupancy_ids,
     current_roster_resolution,
     build_auto_settlement_preview,
@@ -1181,7 +1182,10 @@ def _attach_occupancy_view(rooms, moment):
             bed.stay_period = _bed_stay_period(occupancy)
             bed.occupant_name = resident.display_name
             bed.personnel_number = resident.personnel_number
-            bed.category_exception = exceptions.get(str(occupancy.pk), '')
+            bed.category_exception = active_manual_placement_warning(
+                occupancy=occupancy, room=room, recorded_reason=exceptions.get(str(occupancy.pk)),
+                work=work_by_resident[resident.pk], moment=moment,
+            )
             bed.occupant_initials = _person_initials(bed.occupant_name)
             bed.occupant_photo_url = _resident_photo_url(resident)
             for field, value in work_by_resident[resident.pk].items():
@@ -1488,15 +1492,27 @@ def settlement_map_assignments(request):
     moment = timezone.now()
     rooms = list(_clerk_map_rooms(moment))
     _attach_occupancy_view(rooms, moment)
-    response = JsonResponse({'beds': {
-        str(bed.active_occupancy.pk): {
-            'shiftLabel': bed.shift_label, 'tooltipShiftLabel': bed.tooltip_shift_label,
-            'workCaption': bed.work_caption, 'workLabel': bed.work_label, 'tooltipWorkLabel': bed.tooltip_work_label,
-            'assignmentWarning': bed.assignment_warning,
-            'categoryException': bed.category_exception,
-        }
-        for room in rooms for bed in room.beds.all() if bed.active_occupancy
-    }})
+    occupied_beds = [bed for room in rooms for bed in room.beds.all() if bed.active_occupancy]
+    response = JsonResponse({
+        'beds': {
+            str(bed.active_occupancy.pk): {
+                'shiftLabel': bed.shift_label, 'tooltipShiftLabel': bed.tooltip_shift_label,
+                'workCaption': bed.work_caption, 'workLabel': bed.work_label, 'tooltipWorkLabel': bed.tooltip_work_label,
+                'assignmentWarning': bed.assignment_warning, 'categoryException': bed.category_exception,
+                'occupied': 'true', 'occupancyId': str(bed.active_occupancy.pk),
+                'residentId': str(bed.active_occupancy.resident_id),
+                'occupantId': str(bed.active_occupancy.resident.employee_id or ''),
+                'occupantName': bed.occupant_name, 'personnelNumber': bed.personnel_number or '',
+                'occupantPhotoUrl': bed.occupant_photo_url,
+                'stayStart': bed.stay_period['start'], 'stayEnd': bed.stay_period['end'],
+                'assignmentType': bed.active_occupancy.assignment_type,
+                'assignmentTypeLabel': bed.assignment_type_label,
+                'onExtension': 'true' if bed.on_extension else 'false',
+            }
+            for bed in occupied_beds
+        },
+        'bedOccupancies': {bed.stable_id: str(bed.active_occupancy.pk) for bed in occupied_beds},
+    })
     response['Cache-Control'] = 'private, no-store'
     return response
 
@@ -2830,7 +2846,11 @@ def _occupancy_response(occupancy):
             'assignment_type': occupancy.assignment_type,
             'assignment_type_label': occupancy.get_assignment_type_display(),
             'placement_reason': occupancy.placement_reason,
-            'category_exception': occupancy_category_exceptions([occupancy.pk]).get(str(occupancy.pk), ''),
+            'category_exception': active_manual_placement_warning(
+                occupancy=occupancy, room=room,
+                recorded_reason=occupancy_category_exceptions([occupancy.pk]).get(str(occupancy.pk)),
+                work=work, moment=moment,
+            ),
         },
         'room': {
             'id': room.pk,
@@ -2918,6 +2938,7 @@ def settlement_occupancy_create_view(request):
                 second_occupancy_id=payload.get('second_occupancy_id'),
                 second_bed_id=payload.get('second_bed_id'),
                 control_context=control_context,
+                category_exception=payload.get('category_exception', ''),
             )
         elif action == 'release':
             occupancy = release_resident_from_bed(
@@ -2978,7 +2999,7 @@ def settlement_occupancy_create_view(request):
         }:
             status = 404
         result = {'ok': False, 'error': message, 'code': code}
-        if action in ('settle', 'relocate') and getattr(error, 'confirmable_category_conflict', None):
+        if action in ('settle', 'relocate', 'swap') and getattr(error, 'confirmable_category_conflict', None):
             result['category_exception'] = error.confirmable_category_conflict
         return JsonResponse(result, status=status)
 

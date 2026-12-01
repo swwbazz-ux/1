@@ -1149,7 +1149,7 @@ def _validate_room_personnel_category(
         raise _settlement_error(message, ROOM_CATEGORY_CONFLICT)
 
 
-def _validate_resident_and_destination(
+def _resident_destination_warnings(
     *,
     resident,
     room,
@@ -1159,10 +1159,7 @@ def _validate_resident_and_destination(
     placement_reason='',
     exclude_occupancy_ids=(),
     exclude_resident_ids=(),
-    category_exception='',
-    category_exception_scope='settle',
     existing_room_id=None,
-    additional_warnings=(),
     using=None,
 ):
     if room.transfer_status != PhysicalRoom.TransferStatus.TRANSFERRED:
@@ -1209,20 +1206,33 @@ def _validate_resident_and_destination(
                 raise
             warnings.append(error)
 
-    warnings.extend(additional_warnings)
+    return warnings
+
+
+def _confirm_placement_warnings(warnings, *, confirmation, scope):
     if not warnings:
         return ''
-    message = ' '.join(warning.messages[0] for warning in warnings)
-    # The first attempt may roll back a newly created resident card.
     evidence = tuple((warning.code, warning.messages[0]) for warning in warnings)
-    confirmation = sha256(
-        f'{category_exception_scope}:{resident.employee_id}:{room.pk}:{evidence}'.encode()
-    ).hexdigest()
-    if category_exception == confirmation:
+    message = '\n'.join(reason for _, reason in evidence)
+    expected = sha256(f'{scope}:{evidence}'.encode()).hexdigest()
+    if confirmation == expected:
         return message
     error = _settlement_error(message, warnings[0].code)
-    error.confirmable_category_conflict = confirmation
+    error.confirmable_category_conflict = expected
     raise error
+
+
+def _validate_resident_and_destination(
+    *, resident, room, category_exception='', category_exception_scope='settle',
+    additional_warnings=(), **destination,
+):
+    warnings = _resident_destination_warnings(resident=resident, room=room, **destination)
+    warnings.extend(additional_warnings)
+    # A newly created resident card can be rolled back on the first attempt.
+    return _confirm_placement_warnings(
+        warnings, confirmation=category_exception,
+        scope=(category_exception_scope, resident.employee_id, room.pk),
+    )
 
 
 MANUAL_CATEGORY_EXCEPTION_ACTION = 'settlement.manual.category_exception'
@@ -1258,10 +1268,28 @@ def _manual_category_exception_logs(occupancy_ids):
 
 
 def occupancy_category_exceptions(occupancy_ids):
-    return {
-        occupancy_id: ' '.join(filter(None, (MANUAL_CATEGORY_EXCEPTION_LABEL, reason)))
-        for occupancy_id, reason in _manual_category_exception_logs(occupancy_ids).values_list('object_id', 'new_value')
-    }
+    return dict(_manual_category_exception_logs(occupancy_ids).values_list('object_id', 'new_value'))
+
+
+def active_manual_placement_warning(*, occupancy, room, recorded_reason, work, moment):
+    if recorded_reason is None:
+        return ''
+    reasons = []
+    if MANUAL_SHIFT_WARNING in recorded_reason and work['shift_label'] not in ('День', 'Ночь'):
+        reasons.append(MANUAL_SHIFT_WARNING)
+    # Older audit entries also lack structured reason codes. Recalculate the room
+    # rule for these entries and retain the original audit separately.
+    if MANUAL_SHIFT_WARNING not in recorded_reason or recorded_reason.replace(MANUAL_SHIFT_WARNING, '').strip():
+        try:
+            _validate_room_personnel_category(
+                resident=occupancy.resident, room=room, starts_at=max(moment, occupancy.starts_at),
+                ends_at=occupancy_interval(occupancy)[1], exclude_occupancy_ids=(occupancy.pk,),
+            )
+        except ValidationError as error:
+            if error.code not in (ROOM_CATEGORY_CONFLICT, MISSING_CATEGORY):
+                raise
+            reasons.append(error.messages[0])
+    return ' '.join((MANUAL_CATEGORY_EXCEPTION_LABEL, *reasons)) if reasons else ''
 
 
 def _ensure_bed_has_no_active_preparation(
@@ -1884,40 +1912,12 @@ def relocate_resident_to_bed(
             current_occupancy_id=current_occupancy.pk,
         )
 
-        shift_warnings = []
         if not resident.employee_id:
             _official_manual_source_for_occupancy(occupancy=current_occupancy, resident=resident)
-        if current_occupancy.watch_period_id:
-            current_period = current_occupancy.watch_period
-            try:
-                shift_source = resolve_internal_official_shift_source(resident=resident, period=current_period)
-            except ValidationError as error:
-                if error.code != 'settlement.cohort.shift_review_required':
-                    raise
-
-        if shift_source is not None:
-            shift_evidence = {
-                'work_shift': shift_source['work_shift'],
-                'shift_source_kind': EmployeeBedOccupancy.ShiftSourceKind.OFFICIAL_ASSIGNMENT,
-                'shift_source_fingerprint': shift_source['shift_source_fingerprint'],
-                'shift_official_assignment': shift_source['official_equipment_assignment'],
-            }
-        else:
-            shift_evidence = {}
-            if current_occupancy.shift_source_kind == EmployeeBedOccupancy.ShiftSourceKind.CLERK_SELECTED:
-                shift_evidence = {
-                    'work_shift': current_occupancy.work_shift,
-                    'shift_source_kind': current_occupancy.shift_source_kind,
-                    'shift_source_fingerprint': current_occupancy.shift_source_fingerprint,
-                    'shift_selected_by_access': current_occupancy.shift_selected_by_access,
-                    'shift_selected_at': current_occupancy.shift_selected_at,
-                    'shift_selection_basis': current_occupancy.shift_selection_basis,
-                }
-            if not import_source:
-                shift_warnings.append(_settlement_error(
-                    'Официальная смена сотрудника требует уточнения в расстановке.',
-                    'settlement.manual.shift_unconfirmed',
-                ))
+        current_period = current_occupancy.watch_period or current_period
+        shift_evidence, shift_warnings = _manual_move_shift_evidence(
+            current_occupancy, resident, shift_source=shift_source, imported=bool(import_source),
+        )
 
         existing_room_id = beds[current_bed_id].room_id
         accepted_conflict = _validate_resident_and_destination(
@@ -1975,16 +1975,39 @@ def relocate_resident_to_bed(
     return occupancy
 
 
-def _swap_shift_evidence(occupancy, resident):
+MANUAL_SHIFT_WARNING = 'Официальная смена сотрудника требует уточнения в расстановке.'
+
+
+def _manual_move_shift_evidence(occupancy, resident, *, shift_source=None, imported=False):
     kind = EmployeeBedOccupancy.ShiftSourceKind
-    if occupancy.shift_source_kind == kind.AUTO_PREVIEW:
-        if resident.is_external:
-            member = occupancy.cohort_member
-            if not member or not member.shift_selected_by_access_id:
-                raise _settlement_error(
-                    'Для обмена нужна подтверждённая смена внешнего жильца.',
-                    'settlement.cohort.shift_review_required',
-                )
+    if resident.employee_id and occupancy.watch_period_id:
+        try:
+            shift_source = resolve_internal_official_shift_source(resident=resident, period=occupancy.watch_period)
+        except ValidationError as error:
+            if error.code != 'settlement.cohort.shift_review_required':
+                raise
+
+    if shift_source is not None:
+        return {
+            'work_shift': shift_source['work_shift'],
+            'shift_source_kind': kind.OFFICIAL_ASSIGNMENT,
+            'shift_source_fingerprint': shift_source['shift_source_fingerprint'],
+            'shift_official_assignment': shift_source['official_equipment_assignment'],
+        }, []
+
+    if occupancy.shift_source_kind == kind.CLERK_SELECTED:
+        return {
+            'work_shift': occupancy.work_shift,
+            'shift_source_kind': kind.CLERK_SELECTED,
+            'shift_source_fingerprint': occupancy.shift_source_fingerprint,
+            'shift_selected_by_access': occupancy.shift_selected_by_access,
+            'shift_selected_at': occupancy.shift_selected_at,
+            'shift_selection_basis': occupancy.shift_selection_basis,
+        }, []
+
+    if resident.is_external and occupancy.shift_source_kind == kind.AUTO_PREVIEW:
+        member = occupancy.cohort_member
+        if member and member.shift_selected_by_access_id:
             return {
                 'work_shift': occupancy.work_shift,
                 'shift_source_kind': kind.CLERK_SELECTED,
@@ -1992,27 +2015,17 @@ def _swap_shift_evidence(occupancy, resident):
                 'shift_selected_by_access': member.shift_selected_by_access,
                 'shift_selected_at': member.shift_selected_at,
                 'shift_selection_basis': member.shift_selection_basis,
-            }
-        source = _official_manual_source_for_occupancy(occupancy=occupancy, resident=resident)
-        return {
-            'work_shift': source['work_shift'],
-            'shift_source_kind': kind.OFFICIAL_ASSIGNMENT,
-            'shift_source_fingerprint': source['shift_source_fingerprint'],
-            'shift_official_assignment': source['official_equipment_assignment'],
-        }
-    return {
-        'work_shift': occupancy.work_shift,
-        'shift_source_kind': occupancy.shift_source_kind,
-        'shift_source_fingerprint': occupancy.shift_source_fingerprint,
-        'shift_official_assignment': occupancy.shift_official_assignment,
-        'shift_selected_by_access': occupancy.shift_selected_by_access,
-        'shift_selected_at': occupancy.shift_selected_at,
-        'shift_selection_basis': occupancy.shift_selection_basis,
-    }
+            }, []
+
+    # Temporary check-ins can already have an explicit, unverified shift source.
+    if imported or occupancy.assignment_type == EmployeeBedOccupancy.AssignmentType.TEMPORARY_UNAPPROVED:
+        return {}, []
+    return {}, [_settlement_error(MANUAL_SHIFT_WARNING, 'settlement.manual.shift_unconfirmed')]
 
 
 def swap_resident_beds(
     *, first_occupancy_id, first_bed_id, second_occupancy_id, second_bed_id, control_context,
+    category_exception='',
 ):
     using = router.db_for_write(EmployeeBedOccupancy)
     with transaction.atomic(using=using):
@@ -2066,6 +2079,8 @@ def swap_resident_beds(
             original.save(update_fields=['terminated_at'])
 
         replacements = []
+        warnings = []
+        details = []
         for original, target_id, end in zip(originals, reversed(bed_ids), end_times):
             resident = residents.resident_by_id(original.resident_id)
             target = beds[target_id]
@@ -2074,18 +2089,22 @@ def swap_resident_beds(
                 _ensure_bed_has_no_active_preparation(
                     bed=target, resident_id=resident.pk, moment=moment, access=actor, using=using,
                 )
-                _validate_resident_and_destination(
+                resident_warnings = _resident_destination_warnings(
                     resident=resident, room=rooms[target.room_id], starts_at=start, ends_at=end,
                     confirm_itr=employee_settlement_category(resident.employee) == PersonnelPosition.SettlementCategory.ITR,
                     placement_reason=original.placement_reason or 'Обмен койками с карты.',
-                    exclude_occupancy_ids=ids, using=using,
+                    exclude_occupancy_ids=ids, existing_room_id=beds[original.physical_bed_id].room_id,
+                    using=using,
                 )
                 _validate_assignment_interval(assignment_type=original.assignment_type, starts_at=start, ends_at=end)
                 _validate_occupancy_conflicts(
                     resident_id=resident.pk, bed=target, starts_at=start, ends_at=end,
                     persisted_occupancies=other_placements,
                 )
-                shift_fields = _swap_shift_evidence(original, resident)
+                shift_fields, shift_warnings = _manual_move_shift_evidence(
+                    original, resident, imported=original.pk in imports,
+                )
+                resident_warnings.extend(shift_warnings)
             except ValidationError as error:
                 item = error.error_list[0]
                 raise _settlement_error(f'{resident.display_name}. {item.message}', item.code) from error
@@ -2105,6 +2124,22 @@ def swap_resident_beds(
                     payload={**imports[original.pk], 'occupancy_id': replacement.pk, 'previous_occupancy_id': original.pk},
                 )
             replacements.append(replacement)
+            warnings.extend(
+                _settlement_error(f'{resident.display_name}. {warning.messages[0]}', warning.code)
+                for warning in resident_warnings
+            )
+            previous = original if beds[original.physical_bed_id].room_id == target.room_id else None
+            details.append((replacement, resident_warnings, previous))
+
+        _confirm_placement_warnings(
+            warnings, confirmation=category_exception,
+            scope=('swap', actor.pk, ids, bed_ids),
+        )
+        for replacement, resident_warnings, previous in details:
+            record_manual_category_exception(
+                replacement, actor_access=actor, using=using, previous_occupancy=previous,
+                conflict=' '.join(warning.messages[0] for warning in resident_warnings),
+            )
         return replacements
 
 

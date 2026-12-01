@@ -1224,6 +1224,7 @@
 }
 
 .settlement-swap-dialog [data-swap-error]:not([hidden]) {
+    white-space: pre-line;
     margin: 0.75rem 0 0;
     color: var(--admin-red);
 }

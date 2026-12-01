@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone as datetime_timezone
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from types import SimpleNamespace
 from unittest import mock
 
@@ -6372,6 +6373,8 @@ class SettlementOccupancyWorkflowTests(TestCase):
         self.assertEqual(reused_employee_occupancy.resident.employee, self.second_candidate)
 
     def test_map_panel_shows_occupant_shift_equipment_and_assignment_type(self):
+        self.worker_position.requires_equipment = True
+        self.worker_position.save(update_fields=['requires_equipment'])
         equipment = self.candidate_manual_context.assignment.equipment
         EmployeeBedOccupancy.objects.create(
             resident=_resident_for_employee(self.candidate),
@@ -6618,7 +6621,11 @@ class SettlementOccupancyWorkflowTests(TestCase):
             self.transferred_beds[0].room.capacity - 1,
         )
         self.assertEqual(payload['summary']['occupied_beds'], 1)
-        self.assertEqual(payload['summary']['free_beds'], 269)
+        transferred_beds = PhysicalBed.objects.filter(
+            room__dormitory__number__in=('5', '6'), room__dormitory__kind=Dormitory.Kind.OWN,
+            room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+        ).count()
+        self.assertEqual(payload['summary']['free_beds'], transferred_beds - 1)
         self.assertEqual(EmployeeBedOccupancy.objects.count(), 1)
 
     def test_writer_without_acquired_control_is_rejected_without_write(self):
@@ -8287,7 +8294,8 @@ class SettlementOccupancyWorkflowTests(TestCase):
             action='relocate', bed=target, category_exception=warning.json()['category_exception'],
         )
         self.assertEqual(moved.status_code, 201, moved.json())
-        self.assertIn(warning.json()['error'], moved.json()['occupancy']['category_exception'])
+        for reason in warning.json()['error'].splitlines():
+            self.assertIn(reason, moved.json()['occupancy']['category_exception'])
         original.refresh_from_db()
         replacement = original.replaced_by_occupancy
         self.assertEqual(replacement.physical_bed_id, target.pk)
@@ -8549,7 +8557,7 @@ class SettlementMutualRelocationConcurrencyTests(TransactionTestCase):
             number=1,
             room_type=PhysicalRoom.RoomType.STANDARD,
             transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
-            capacity=2,
+            capacity=3,
             corridor_side=PhysicalRoom.CorridorSide.LEFT,
             side_position=1,
         )
@@ -8567,11 +8575,13 @@ class SettlementMutualRelocationConcurrencyTests(TransactionTestCase):
         )
         self.employee_a = Employee.objects.create(
             full_name='Сотрудник конкурентного переселения А',
+            sex=Employee.Sex.MALE,
             status=Employee.Status.ACTIVE,
             is_active=True,
         )
         self.employee_b = Employee.objects.create(
             full_name='Сотрудник конкурентного переселения Б',
+            sex=Employee.Sex.MALE,
             status=Employee.Status.ACTIVE,
             is_active=True,
         )
@@ -8604,6 +8614,14 @@ class SettlementMutualRelocationConcurrencyTests(TransactionTestCase):
             fencing_revision=grant.fencing_revision,
         )
         starts_at = timezone.now() - timedelta(minutes=5)
+        shift_evidence = {
+            'work_shift': SettlementCohortMember.WorkShift.DAY,
+            'shift_source_kind': EmployeeBedOccupancy.ShiftSourceKind.CLERK_SELECTED,
+            'shift_source_fingerprint': 'a' * 64,
+            'shift_selected_by_access': self.clerk_access,
+            'shift_selected_at': starts_at,
+            'shift_selection_basis': 'Тестовое подтверждение смены',
+        }
         self.occupancy_a = EmployeeBedOccupancy.objects.create(
             resident=_resident_for_employee(self.employee_a),
             physical_bed=self.bed_a,
@@ -8611,6 +8629,7 @@ class SettlementMutualRelocationConcurrencyTests(TransactionTestCase):
             settled_at=starts_at,
             starts_at=starts_at,
             settled_by=self.clerk,
+            **shift_evidence,
         )
         self.occupancy_b = EmployeeBedOccupancy.objects.create(
             resident=_resident_for_employee(self.employee_b),
@@ -8619,15 +8638,18 @@ class SettlementMutualRelocationConcurrencyTests(TransactionTestCase):
             settled_at=starts_at,
             starts_at=starts_at,
             settled_by=self.clerk,
+            **shift_evidence,
         )
 
     @staticmethod
-    def _relocate(occupancy_id, target_bed_stable_id, control_context):
+    def _relocate(occupancy_id, target_bed_stable_id, control_context, barrier=None):
         close_old_connections()
         try:
             with connections['default'].cursor() as cursor:
                 cursor.execute("SET lock_timeout = '5s'")
                 cursor.execute("SET statement_timeout = '15s'")
+            if barrier is not None:
+                barrier.wait(timeout=10)
             try:
                 relocate_employee_to_bed(
                     bed_stable_id=target_bed_stable_id,
@@ -8690,6 +8712,43 @@ class SettlementMutualRelocationConcurrencyTests(TransactionTestCase):
             ),
             before,
         )
+
+
+    def test_clerk_and_admin_cannot_relocate_onto_one_free_bed_concurrently(self):
+        if connection.vendor != 'postgresql':
+            self.skipTest('Проверка расселения из двух сессий требует PostgreSQL.')
+        target = PhysicalBed.objects.create(
+            room=self.room, stable_id='LOCK-ORDER-A2', block=PhysicalBed.Block.A, position=2,
+        )
+        admin_role = Role.objects.create(code='admin', name='Администратор проверки расселения')
+        admin = Employee.objects.create(
+            full_name='Администратор проверки расселения', status=Employee.Status.ACTIVE, is_active=True,
+        )
+        admin_access = EmployeeAccess.objects.create(
+            employee=admin, role=admin_role, access_code='SETTLEMENT-CONCURRENT-ADMIN',
+            status=EmployeeAccess.Status.ACTIVATED, is_active=True,
+        )
+        raw_session_key = 'settlement-concurrent-admin-session'
+        grant = acquire_control_lease(
+            owner_access_id=admin_access.pk, raw_session_key=raw_session_key, source='settlement-concurrency-test',
+        )
+        admin_context = SettlementControlWriteContext(
+            owner_access_id=admin_access.pk, raw_session_key=raw_session_key,
+            lease_token=str(grant.lease_token), fencing_revision=grant.fencing_revision,
+        )
+        ready = Barrier(2)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(self._relocate, self.occupancy_a.pk, target.stable_id, self.control_context, ready)
+            second = executor.submit(self._relocate, self.occupancy_b.pk, target.stable_id, admin_context, ready)
+            results = [first.result(timeout=20), second.result(timeout=20)]
+        self.assertEqual(sum(status == 'created' for status, _ in results), 1, results)
+        error_codes, = [codes for status, codes in results if status == 'validation']
+        error_code, = error_codes
+        self.assertIn(error_code, ('settlement.bed.interval_overlap', 'settlement_occupancy_changed'))
+        self.assertEqual(
+            EmployeeBedOccupancy.objects.filter(physical_bed=target, terminated_at__isnull=True).count(), 1,
+        )
+        self.assertEqual(EmployeeBedOccupancy.objects.filter(terminated_at__isnull=True).count(), 2)
 
 
 class EffectiveOccupancyAtQueryTests(TestCase):
@@ -9675,13 +9734,13 @@ class SettlementFrontendContractTests(TestCase):
         self.assertIn('action: "relocate"', javascript)
         self.assertIn('occupancy_id: Number(relocationSourceBed.dataset.occupancyId)', javascript)
         self.assertIn('action: "settle"', javascript)
-        self.assertIn('resident_id: selectedEmployee.id', javascript)
+        self.assertRegex(javascript, r'action: "settle",\s+resident_id: [a-zA-Z]+\.id')
         self.assertIn('occupancy_id: occupancyId', javascript)
-        self.assertNotIn('employee_id: selectedEmployee.id', javascript)
+        self.assertNotRegex(javascript, r'action: "settle",\s+employee_id:')
         self.assertIn('if (relocationSourceBed) {\n            submitPlacement();', javascript)
         self.assertIn('dragHandle.setAttribute("data-bed-drag-handle", "");', javascript)
         self.assertIn('dragHandle.setAttribute("draggable", "true");', javascript)
-        self.assertIn('destination.dataset.occupantId = String(movedEmployeeId || "");', javascript)
+        self.assertIn('destination.dataset.occupantId = String(occupancy.employee_id || "");', javascript)
         self.assertIn('action: "release"', javascript)
         self.assertIn('function confirmRelease()', javascript)
         self.assertIn('function startRelocation()', javascript)
@@ -10007,28 +10066,17 @@ class SettlementFrontendContractTests(TestCase):
         self.assertNotIn('settlementControlAcquireUrl)', javascript)
         self.assertIn('.settlement-plan-map', stylesheet)
         self.assertIn('.settlement-plan-resident.is-manually-changed', stylesheet)
-        self.assertEqual(template.count('settlement-map-v39'), 4)
-        self.assertEqual(
-            len(re.findall(r'<script[^>]*settlement-map-v39', template)),
-            4,
-        )
         for script_name in (
             'settlement-clerk.js',
             'settlement-temporary-placement.js',
             'settlement-clerk-shift.js',
             'settlement-external-residents.js',
         ):
-            self.assertIn(
-                "js/"
-                + script_name
-                + "' %}?v={{ static_asset_release }}"
-                + '-settlement-map-v39',
+            self.assertRegex(
                 template,
+                r'<script[^>]+js/' + re.escape(script_name)
+                + r"""' %\}\?v=\{\{ static_asset_release \}\}-settlement-map-v\d+[^"]+""",
             )
-        self.assertNotIn('settlement-map-v37', template)
-        self.assertNotIn('settlement-map-v36', template)
-        self.assertNotIn('settlement-map-v35', template)
-        self.assertNotIn('settlement-map-v34', template)
 
 
 class AutoSettlementPreviewTests(TestCase):

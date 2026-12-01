@@ -526,7 +526,7 @@ class BedCheckinTests(TemporaryPlacementBase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(SettlementResident.objects.filter(full_name=self.payload['full_name']).exists())
 
-    def test_swap_between_dormitories_moves_both_residents_and_rejects_stale_confirmation(self):
+    def test_swap_between_dormitories_requires_one_confirmation_and_rejects_stale_retry(self):
         target = PhysicalBed.objects.filter(
             room__dormitory__number='6', room__floor=2,
             room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
@@ -537,12 +537,25 @@ class BedCheckinTests(TemporaryPlacementBase):
             resident=self.second_candidate_resident, bed=target,
             ends_at=timezone.now() + timedelta(days=3),
         )
+        self.candidate.personnel_position = None
+        self.candidate.save(update_fields=['personnel_position'])
         self.acquire()
         payload = {
             'action': 'swap',
             'first_occupancy_id': first.pk, 'first_bed_id': self.beds[0].stable_id,
             'second_occupancy_id': second.pk, 'second_bed_id': target.stable_id,
         }
+        warning = self.post_json('settlement_occupancy_create', payload)
+        self.assertEqual(warning.status_code, 400, warning.json())
+        self.assertIn(self.candidate.full_name, warning.json()['error'])
+        self.assertIn(self.second_candidate.full_name, warning.json()['error'])
+        self.assertIn('Уточните категорию кадровой должности', warning.json()['error'])
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertIsNone(first.replaced_by_occupancy_id)
+        self.assertIsNone(second.replaced_by_occupancy_id)
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 2)
+        payload['category_exception'] = warning.json()['category_exception']
         result = self.post_json('settlement_occupancy_create', payload)
         self.assertEqual(result.status_code, 200, result.json())
         first.refresh_from_db()
@@ -552,6 +565,18 @@ class BedCheckinTests(TemporaryPlacementBase):
         self.assertEqual(first.replaced_by_occupancy.resident_id, first.resident_id)
         self.assertEqual(second.replaced_by_occupancy.ends_at, second.ends_at)
         self.assertEqual(first.terminated_at, second.terminated_at)
+        self.assertEqual(
+            AdminActionLog.objects.filter(action_code=MANUAL_CATEGORY_EXCEPTION_ACTION).count(), 2,
+        )
+        self.candidate.personnel_position = self.worker_position
+        self.candidate.save(update_fields=['personnel_position'])
+        snapshot = self.client.get(reverse('settlement_map_assignments')).json()
+        replacement = str(first.replaced_by_occupancy_id)
+        self.assertEqual(snapshot['bedOccupancies'][target.stable_id], replacement)
+        self.assertNotIn('кадровой должности', snapshot['beds'][replacement]['categoryException'])
+        self.assertEqual(
+            AdminActionLog.objects.filter(action_code=MANUAL_CATEGORY_EXCEPTION_ACTION).count(), 2,
+        )
         repeat = self.post_json('settlement_occupancy_create', payload)
         self.assertEqual(repeat.status_code, 409)
         self.assertEqual(repeat.json()['code'], 'settlement.swap.stale')

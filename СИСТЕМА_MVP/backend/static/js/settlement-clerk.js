@@ -133,6 +133,7 @@
     var swapCancel = swapDialog.querySelector("[data-swap-cancel]");
     var swapNotice = root.querySelector("[data-swap-notice]");
     var swapError = swapDialog.querySelector("[data-swap-error]");
+    var swapWarning = "";
     var swapConfirm = swapDialog.querySelector("[data-swap-confirm]");
     var swapSource = null;
     var swapTarget = null;
@@ -1068,8 +1069,14 @@
         );
     }
 
+    function setSwapWarning(confirmation) {
+        swapWarning = confirmation || "";
+        swapConfirm.textContent = swapWarning ? "Поменять с предупреждением" : "Да, поменять";
+    }
+
     function openSwapConfirmation(bed) {
         if (saving || !controlHeld || !canSwapWith(bed)) return;
+        setSwapWarning();
         swapTarget = swapParticipant(bed);
         var entries = [[swapSource, swapTarget], [swapTarget, swapSource]].map(function (pair) {
             var item = swapPersonTemplate.firstElementChild.cloneNode(true);
@@ -1114,11 +1121,15 @@
                 body: JSON.stringify({
                     action: "swap",
                     first_occupancy_id: swapSource.occupancyId, first_bed_id: swapSource.bedId,
-                    second_occupancy_id: swapTarget.occupancyId, second_bed_id: swapTarget.bedId
+                    second_occupancy_id: swapTarget.occupancyId, second_bed_id: swapTarget.bedId,
+                    category_exception: swapWarning
                 })
             });
             var body = await response.json();
-            if (!response.ok || !body.ok) throw new Error(body.error || "Не удалось выполнить обмен.");
+            if (!response.ok || !body.ok) {
+                setSwapWarning(body.category_exception);
+                throw new Error(body.error || "Не удалось выполнить обмен.");
+            }
             updateBedOccupancy(swapTarget.bed, body.placements[0].occupancy);
             updateBedOccupancy(swapSource.bed, body.placements[1].occupancy);
             residentFinder.value = "";
@@ -2709,7 +2720,9 @@
         heartbeatControl();
     }
 
+    var mapMutation = 0;
     function updateBedOccupancy(destination, occupancy) {
+        mapMutation += 1;
         destination.dataset.occupied = "true";
         destination.dataset.occupancyId = String(occupancy.id || "");
         destination.dataset.stayStart = occupancy.stay_period?.start || "";
@@ -2734,31 +2747,35 @@
         renderMapBed(destination);
     }
 
+    function clearBedOccupancy(bed) {
+        mapMutation += 1;
+        bed.dataset.occupied = "false";
+        bed.dataset.occupancyId = "";
+        delete bed.dataset.stayStart;
+        delete bed.dataset.stayEnd;
+        bed.dataset.residentId = "";
+        bed.dataset.occupantId = "";
+        bed.dataset.occupantName = "";
+        bed.dataset.personnelNumber = "";
+        bed.dataset.occupantPhotoUrl = "";
+        bed.dataset.shiftLabel = "";
+        bed.dataset.tooltipShiftLabel = "";
+        delete bed.dataset.onExtension;
+        bed.dataset.workLabel = "";
+        bed.dataset.tooltipWorkLabel = "";
+        bed.dataset.assignmentWarning = "";
+        bed.dataset.categoryException = "";
+        bed.dataset.assignmentTypeLabel = "";
+        bed.dataset.assignmentType = "";
+        bed.classList.remove("is-occupied");
+        bed.classList.add("is-free");
+        bed.dataset.workCaption = "";
+        renderMapBed(bed);
+    }
+
     function updateMapAfterSettlement(payload, destination, source) {
         clearDragState();
-        if (source) {
-            source.dataset.occupied = "false";
-            source.dataset.occupancyId = "";
-            delete source.dataset.stayStart;
-            delete source.dataset.stayEnd;
-            source.dataset.residentId = "";
-            source.dataset.occupantId = "";
-            source.dataset.occupantName = "";
-            source.dataset.personnelNumber = "";
-            source.dataset.occupantPhotoUrl = "";
-            source.dataset.shiftLabel = "";
-            source.dataset.tooltipShiftLabel = "";
-            delete source.dataset.onExtension;
-            source.dataset.workLabel = "";
-            source.dataset.tooltipWorkLabel = "";
-            source.dataset.assignmentWarning = "";
-            source.dataset.categoryException = "";
-            source.dataset.assignmentTypeLabel = "";
-            source.dataset.assignmentType = "";
-            source.classList.remove("is-occupied");
-            source.classList.add("is-free");
-            renderMapBed(source);
-        }
+        if (source) clearBedOccupancy(source);
         updateBedOccupancy(destination, payload.occupancy);
         updateShiftConflicts();
 
@@ -2819,7 +2836,11 @@
                         if (selectedBed === destination && selectedEmployee === employee && relocationSourceBed === source) {
                             setRosterCategoryException(payload.category_exception);
                         }
-                        throw new Error(payload.error || "Не удалось сохранить заселение.");
+                        var message = payload.error || "Не удалось сохранить заселение.";
+                        if (payload.code === "settlement.bed.interval_overlap" || payload.code === "settlement_bed_occupied") {
+                            message += " Выберите другую свободную койку на карте.";
+                        }
+                        throw new Error(message);
                     }
                     return payload;
                 });
@@ -2922,18 +2943,27 @@
 
     function confirmRelease() {
         if (!controlHeld || !selectedBed || selectedBed.dataset.occupied !== "true" || saving) return;
+        var bed = selectedBed;
+        var occupancyId = bed.dataset.occupancyId;
+        function releaseConfirmedBed() {
+            if (selectedBed !== bed || bed.dataset.occupancyId !== occupancyId) {
+                showFeedback("Размещение изменилось. Проверьте койку перед освобождением.", true);
+                return;
+            }
+            submitRelease();
+        }
         var message = "Освободить " + bedLabel(selectedBed) + " и завершить текущее размещение?";
         if (typeof window.openAppConfirmDialog === "function") {
             window.openAppConfirmDialog(
                 message,
-                submitRelease,
+                releaseConfirmedBed,
                 1,
                 "Освободить",
                 {title: "Подтвердите освобождение"}
             );
             return;
         }
-        if (window.confirm(message)) submitRelease();
+        if (window.confirm(message)) releaseConfirmedBed();
     }
 
     mapModeButtons.forEach(function (button) {
@@ -3096,23 +3126,46 @@
     }
 
     var assignmentsPending = false;
+    function canRefreshMap() {
+        var focused = document.activeElement;
+        return !document.hidden && !saving && !dragSourceBed && !moveSource
+            && (!relocationModal || relocationModal.hidden)
+            && !document.querySelector("dialog[open], .app-confirm-modal:not([hidden])")
+            && !(focused && root.contains(focused) && focused.matches("input:not([type=search]), textarea, select"));
+    }
+
     async function refreshPublishedAssignments() {
-        if (!root.dataset.assignmentsUrl || document.hidden || assignmentsPending || saving || dragSourceBed) return;
+        if (!root.dataset.assignmentsUrl || assignmentsPending || !canRefreshMap()) return;
         assignmentsPending = true;
+        var initialMutation = mapMutation;
         try {
             var response = await fetch(root.dataset.assignmentsUrl, {cache: "no-store"});
             if (!response.ok) return;
             var snapshot = await response.json();
-            if (!snapshot.beds || saving || dragSourceBed) return;
+            if (!snapshot.beds || !canRefreshMap() || initialMutation !== mapMutation) return;
             var previous = new Map();
             var changedRooms = new Set();
-            root.querySelectorAll("[data-bed][data-occupied='true']").forEach(function (bed) {
-                var id = bed.dataset.occupancyId;
+            var changedOccupancy = false;
+            var changedSelectedBed = false;
+            root.querySelectorAll("[data-room-card] [data-bed][data-bed-id]").forEach(function (bed) {
+                var oldId = bed.dataset.occupancyId || "";
+                var id = snapshot.bedOccupancies ? snapshot.bedOccupancies[bed.dataset.bedId] : oldId;
                 var fields = snapshot.beds[id];
-                if (!fields) return;
-                previous.set(id, bed.dataset.shiftLabel);
+                if (!fields && (id || !snapshot.bedOccupancies || !oldId)) return;
+                var room = bed.closest("[data-room-card]");
+                if (oldId !== (id || "")) {
+                    changedOccupancy = true;
+                    if (bed === selectedBed) changedSelectedBed = true;
+                } else {
+                    previous.set(id, bed.dataset.shiftLabel);
+                }
+                if (!fields) {
+                    changedRooms.add(room);
+                    clearBedOccupancy(bed);
+                    return;
+                }
                 if (Object.keys(fields).some(key => bed.dataset[key] !== fields[key])) {
-                    changedRooms.add(bed.closest("[data-room-card]"));
+                    changedRooms.add(room);
                     Object.assign(bed.dataset, fields);
                     renderMapBed(bed);
                 }
@@ -3127,7 +3180,18 @@
                 }
             });
             updateShiftConflicts(previous);
-            if (changedRooms.has(activeRoom)) renderBedCards();
+            if (changedOccupancy) {
+                refreshResidentSearch();
+                updateSelectionSummary();
+            }
+            if (changedRooms.has(activeRoom) && !panel.hidden) {
+                if (changedSelectedBed) {
+                    selectBed(selectedBed);
+                    showFeedback("Размещение на этой койке обновлено.", false);
+                } else {
+                    renderBedCards();
+                }
+            }
         } catch {
             // Retry on the next poll or on return to the tab.
         } finally {
