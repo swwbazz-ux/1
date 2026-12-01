@@ -147,6 +147,7 @@
         return {
             bindInteractions: bindDispatcherDesktopInteractions,
             resetDragSession: dispatcherDnD.resetSession,
+            placeTile: dispatcherDnD.placeTile,
             refreshIntegrity: refreshDesktopBoardIntegrity,
             refreshComplexTruckRacks: refreshAllComplexTruckRacks,
             sortEquipmentList: sortDesktopEquipmentList

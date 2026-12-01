@@ -133,6 +133,10 @@ document.addEventListener("DOMContentLoaded", function () {
             return dispatcherRealtime.refreshBoardFromServer(refreshOptions);
         }
     });
+
+    window.placeDispatcherEquipment = function (tile, target) {
+        return dispatcherBoard.placeTile(tile, target);
+    };
     function reloadDispatcherBoardAsFallback() {
         if (typeof window.showAppSyncOverlay === "function") {
             window.showAppSyncOverlay({

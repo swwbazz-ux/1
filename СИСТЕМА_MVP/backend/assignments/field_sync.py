@@ -552,7 +552,7 @@ def _process(access, proof, event, occurred):
         return None, {"reconciliation": "unbound_duplicate_close"}
     shift = _shift_for_event(access, proof, event, occurred)
     if event["type"] in field_commands.COMMANDS:
-        return shift, field_commands.execute(access, event, occurred)
+        return shift, field_commands.execute(access, event, occurred, shift=shift)
     if event["type"] == "shift.close":
         if OfflineFieldEvent.objects.filter(
             shift=shift, status=OfflineFieldEventStatus.ACCEPTED, occurred_at__gt=occurred

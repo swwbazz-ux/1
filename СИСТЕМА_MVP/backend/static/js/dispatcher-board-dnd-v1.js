@@ -85,160 +85,128 @@
                 resetSession();
             });
         }
-        function bindDispatcherComplexDrop(zone) {
-            if (!zone || zone.dataset.dispatcherDropBound === "true") return;
-            zone.dataset.dispatcherDropBound = "true";
-            zone.addEventListener("dragover", function (event) {
-                if (!draggedTile) return;
-                if (draggedTile.dataset.dispatcherDrag === "complex") return;
-                event.preventDefault();
-                zone.classList.add("dispatcher-drop-target");
-            });
-            zone.addEventListener("dragleave", function () {
-                zone.classList.remove("dispatcher-drop-target");
-            });
-            zone.addEventListener("drop", function (event) {
-                event.preventDefault();
-                zone.classList.remove("dispatcher-drop-target");
-                if (!draggedTile) return;
-                if (draggedTile.dataset.dispatcherDrag === "complex") return;
-                if (draggedTile.dataset.dispatcherDrag === "excavator") {
-                    var activatedExcavatorTile = draggedTile;
-                    var targetComplexCard = zone;
+        function canPlaceTile(tile, target) {
+            if (!dispatcherShiftIsOpen() || !tile || !target ||
+                tile.classList.contains("is-assigned") || tile.classList.contains("is-placeholder")) return false;
+            var kind = tile.dataset.dispatcherDrag;
+            var destination = target.dataset.dispatcherDrop;
+            if (destination === "complex") {
+                return kind === "excavator" || (kind === "truck" && Boolean(target.dataset.equipmentId));
+            }
+            if (destination === "excavator-garage") return kind === "complex";
+            return destination === "truck-garage" && (kind === "complex" || tile.dataset.complexTruck === "true");
+        }
+
+        function placeTile(tile, target) {
+            if (!canPlaceTile(tile, target)) return false;
+            var kind = tile.dataset.dispatcherDrag;
+            var destination = target.dataset.dispatcherDrop;
+            if (destination === "complex") {
+                if (kind === "excavator") {
                     dispatcherPost(dispatcherMoveExcavatorUrl, {
-                        excavator_id: activatedExcavatorTile.dataset.equipmentId,
+                        excavator_id: tile.dataset.equipmentId,
                         zone: "active",
                         expected_zone: "inactive"
                     }, { queueOnNetworkFailure: false }).then(function (response) {
                         return refreshDesktopBoardAfterStructuralAction(response, function () {
-                            activateDesktopComplexFromExcavatorTile(activatedExcavatorTile, targetComplexCard);
+                            activateDesktopComplexFromExcavatorTile(tile, target);
                         });
                     }).catch(handleDesktopOptimisticBoardError);
-                    return;
-                }
-                if (draggedTile.dataset.dispatcherDrag === "truck") {
-                    if (!zone.dataset.equipmentId) return;
-                    var assignedTruckTile = draggedTile;
-                    var targetComplexCard = zone;
+                } else {
                     dispatcherPost(dispatcherAssignTruckUrl, {
                         action: "assign",
-                        truck_id: assignedTruckTile.dataset.equipmentId,
-                        excavator_id: zone.dataset.equipmentId,
-                        expected_assignment_state_id: getAssignmentStateId(assignedTruckTile)
+                        truck_id: tile.dataset.equipmentId,
+                        excavator_id: target.dataset.equipmentId,
+                        expected_assignment_state_id: getAssignmentStateId(tile)
                     }).then(function (response) {
                         return applyDesktopTruckAction(response, {
-                            type: "assign",
-                            truckTile: assignedTruckTile,
-                            complexCard: targetComplexCard
+                            type: "assign", truckTile: tile, complexCard: target
                         });
                     }).catch(showDispatcherDnDError);
                 }
-            });
-        }
-        function bindDispatcherExcavatorGarageDrop(garage) {
-            if (!garage || garage.dataset.dispatcherDropBound === "true") return;
-            garage.dataset.dispatcherDropBound = "true";
-            garage.addEventListener("dragover", function (event) {
-                if (!draggedTile || draggedTile.dataset.dispatcherDrag !== "complex") return;
-                event.preventDefault();
-                garage.classList.add("dispatcher-drop-target");
-            });
-            garage.addEventListener("dragleave", function () {
-                garage.classList.remove("dispatcher-drop-target");
-            });
-            garage.addEventListener("drop", function (event) {
-                event.preventDefault();
-                garage.classList.remove("dispatcher-drop-target");
-                if (!draggedTile || draggedTile.dataset.dispatcherDrag !== "complex") return;
-                var inactiveComplexCard = draggedTile;
-                var inactiveExcavatorId = inactiveComplexCard.dataset.equipmentId;
-                var inactiveComplexName = (inactiveComplexCard.dataset.equipmentName || "комплекс").trim();
-                var inactiveTruckCount = inactiveComplexCard.querySelectorAll("[data-complex-truck='true']").length;
+                return true;
+            }
+            if (kind !== "complex") {
+                dispatcherPost(dispatcherAssignTruckUrl, {
+                    action: "release",
+                    truck_id: tile.dataset.equipmentId,
+                    expected_assignment_state_id: getAssignmentStateId(tile)
+                }).then(function (response) {
+                    return applyDesktopTruckAction(response, { type: "release", truckTile: tile });
+                }).catch(showDispatcherDnDError);
+                return true;
+            }
+            var name = (tile.dataset.equipmentName || "комплекс").trim();
+            var truckCount = tile.querySelectorAll("[data-complex-truck='true']").length;
+            if (destination === "excavator-garage") {
                 requestDispatcherDesktopDangerConfirmation({
                     title: "Расформировать комплекс?",
-                    message: "Экскаватор " + inactiveComplexName + " уйдет в гараж экскаваторов, а все самосвалы " +
-                        "комплекса (" + inactiveTruckCount + " шт.) — в гараж самосвалов через 5 минут.",
+                    message: "Экскаватор " + name + " уйдет в гараж экскаваторов, а все самосвалы " +
+                        "комплекса (" + truckCount + " шт.) — в гараж самосвалов через 5 минут.",
                     acceptLabel: "Расформировать",
                     action: function () {
                         dispatcherPost(dispatcherMoveExcavatorUrl, {
-                            excavator_id: inactiveExcavatorId,
+                            excavator_id: tile.dataset.equipmentId,
                             zone: "inactive",
                             expected_zone: "active",
-                            expected_assignment_states: collectComplexAssignmentStates(inactiveComplexCard)
+                            expected_assignment_states: collectComplexAssignmentStates(tile)
                         }, { queueOnNetworkFailure: false }).then(function (response) {
                             return refreshDesktopBoardAfterStructuralAction(response, function () {
-                                applyHaulAssignmentStates(response, inactiveComplexCard);
-                                moveDesktopComplexToExcavatorGarage(inactiveComplexCard);
+                                applyHaulAssignmentStates(response, tile);
+                                moveDesktopComplexToExcavatorGarage(tile);
                             });
                         }).catch(handleDesktopOptimisticBoardError);
                     }
                 });
-            });
+            } else {
+                requestDispatcherDesktopDangerConfirmation({
+                    title: "Снять все самосвалы?",
+                    message: "Снять все самосвалы комплекса " + name + " (" + truckCount +
+                        " шт.)? Экскаватор останется на месте, самосвалы уйдут в гараж через 5 минут.",
+                    acceptLabel: "Снять самосвалы",
+                    action: function () {
+                        dispatcherPost(dispatcherAssignTruckUrl, {
+                            action: "release_complex",
+                            excavator_id: tile.dataset.equipmentId,
+                            expected_assignment_states: collectComplexAssignmentStates(tile)
+                        }, { queueOnNetworkFailure: false }).then(function (response) {
+                            return applyDesktopTruckAction(response, { type: "release_complex", complexCard: tile });
+                        }).catch(showDispatcherDnDError);
+                    }
+                });
+            }
+            return true;
         }
-        function bindDispatcherTruckGarageDrop(garage) {
-            if (!garage || garage.dataset.dispatcherDropBound === "true") return;
-            garage.dataset.dispatcherDropBound = "true";
-            garage.addEventListener("dragover", function (event) {
-                if (!draggedTile || (draggedTile.dataset.complexTruck !== "true" && draggedTile.dataset.dispatcherDrag !== "complex")) return;
+
+        function bindDropTarget(target) {
+            if (!target || target.dataset.dispatcherDropBound === "true") return;
+            target.dataset.dispatcherDropBound = "true";
+            target.addEventListener("dragover", function (event) {
+                if (!canPlaceTile(draggedTile, target)) return;
                 event.preventDefault();
-                garage.classList.add("dispatcher-drop-target");
+                target.classList.add("dispatcher-drop-target");
             });
-            garage.addEventListener("dragleave", function () {
-                garage.classList.remove("dispatcher-drop-target");
+            target.addEventListener("dragleave", function () {
+                target.classList.remove("dispatcher-drop-target");
             });
-            garage.addEventListener("drop", function (event) {
+            target.addEventListener("drop", function (event) {
                 event.preventDefault();
-                garage.classList.remove("dispatcher-drop-target");
-                if (!draggedTile) return;
-                if (draggedTile.dataset.dispatcherDrag === "complex") {
-                    var complexCard = draggedTile;
-                    var complexName = (complexCard.dataset.equipmentName || "комплекса").trim();
-                    var truckCount = complexCard.querySelectorAll("[data-complex-truck='true']").length;
-                    requestDispatcherDesktopDangerConfirmation({
-                        title: "Снять все самосвалы?",
-                        message: "Снять все самосвалы комплекса " + complexName + " (" + truckCount +
-                            " шт.)? Экскаватор останется на месте, самосвалы уйдут в гараж через 5 минут.",
-                        acceptLabel: "Снять самосвалы",
-                        action: function () {
-                            dispatcherPost(dispatcherAssignTruckUrl, {
-                                action: "release_complex",
-                                excavator_id: complexCard.dataset.equipmentId,
-                                expected_assignment_states: collectComplexAssignmentStates(complexCard)
-                            }, { queueOnNetworkFailure: false }).then(function (response) {
-                                return applyDesktopTruckAction(response, {
-                                    type: "release_complex",
-                                    complexCard: complexCard
-                                });
-                            }).catch(showDispatcherDnDError);
-                        }
-                    });
-                    return;
-                }
-                if (draggedTile.dataset.complexTruck !== "true") return;
-                var releasedTruckTile = draggedTile;
-                dispatcherPost(dispatcherAssignTruckUrl, {
-                    action: "release",
-                    truck_id: releasedTruckTile.dataset.equipmentId,
-                    expected_assignment_state_id: getAssignmentStateId(releasedTruckTile)
-                }).then(function (response) {
-                    return applyDesktopTruckAction(response, {
-                        type: "release",
-                        truckTile: releasedTruckTile
-                    });
-                }).catch(showDispatcherDnDError);
+                target.classList.remove("dispatcher-drop-target");
+                placeTile(draggedTile, target);
             });
         }
         function bind() {
             rootDocument.querySelectorAll("[data-dispatcher-drag]").forEach(bindDragTile);
             if (!dispatcherShiftIsOpen()) return;
-            rootDocument.querySelectorAll("[data-dispatcher-drop='complex']").forEach(bindDispatcherComplexDrop);
-            rootDocument.querySelectorAll("[data-dispatcher-drop='excavator-garage']").forEach(bindDispatcherExcavatorGarageDrop);
-            rootDocument.querySelectorAll("[data-dispatcher-drop='truck-garage']").forEach(bindDispatcherTruckGarageDrop);
+            rootDocument.querySelectorAll("[data-dispatcher-drop='complex']").forEach(bindDropTarget);
+            rootDocument.querySelectorAll("[data-dispatcher-drop='excavator-garage']").forEach(bindDropTarget);
+            rootDocument.querySelectorAll("[data-dispatcher-drop='truck-garage']").forEach(bindDropTarget);
         }
 
         return {
             bind: bind,
             bindDragTile: bindDragTile,
+            placeTile: placeTile,
             resetSession: resetSession
         };
     }

@@ -41,7 +41,7 @@ COMMANDS = {
     "report.trip_correct",
     "report.template_save",
 }
-JSON_COMMANDS = {"live.move", "live.assign", "card.settings", "downtime.close"}
+JSON_COMMANDS = {"card.settings", "downtime.close"}
 CARD_FIELDS = ("loading_horizon", "loading_block", "rock_type_id", "destinations")
 REPORT_FIELDS = (
     "volume_m3",
@@ -358,15 +358,13 @@ def prepare(access, event, occurred):
         payload["client_action_id"] = event["id"]
         # Packet IDs are mandatory for legacy commands. Own pending predecessors
         # are resolved explicitly from earlier signed receipts, never guessed.
-        return (
-            (
-                views.dispatcher_move_excavator_view
-                if kind == "live.move"
-                else views.dispatcher_assign_truck_view
-            ),
-            (),
-            payload,
+        from trips.dispatcher_topology_commands import (
+            apply_dispatcher_assign_truck,
+            apply_dispatcher_move_excavator,
         )
+
+        command = apply_dispatcher_move_excavator if kind == "live.move" else apply_dispatcher_assign_truck
+        return command, (), payload
     if kind == "card.settings":
         equipment_id = require_target(payload, "equipment_id")
         category = payload.get("category", "complex")
@@ -494,21 +492,30 @@ def prepare(access, event, occurred):
     raise FieldProblem("unknown_command", "Эта операция планшета неизвестна.")
 
 
-def execute(access, event, occurred):
+def execute(access, event, occurred, *, shift):
     from .field_sync import FieldProblem
 
     fn, args, payload = prepare(access, event, occurred)
-    req = trusted_request(
-        access, payload=payload, as_json=event["type"] in JSON_COMMANDS, occurred=occurred
-    )
-    if event["type"] == "report.trip_correct":
-        req.GET = QueryDict(urlencode({k: payload.get(k, "") for k in ("date", "shift_type")}))
-    old = get_urlconf()
-    try:
-        set_urlconf(req.urlconf)
-        response = fn(req, *args)
-    finally:
-        set_urlconf(old)
+    req = None
+    if event["type"] in {"live.move", "live.assign"}:
+        from trips.views import equipment_short_name, log_dispatcher_action
+
+        response = fn(
+            access, payload, shift=shift, now=occurred, recorded_at=occurred,
+            action_logger=log_dispatcher_action, equipment_label=equipment_short_name,
+        )
+    else:
+        req = trusted_request(
+            access, payload=payload, as_json=event["type"] in JSON_COMMANDS, occurred=occurred
+        )
+        if event["type"] == "report.trip_correct":
+            req.GET = QueryDict(urlencode({k: payload.get(k, "") for k in ("date", "shift_type")}))
+        old = get_urlconf()
+        try:
+            set_urlconf(req.urlconf)
+            response = fn(req, *args)
+        finally:
+            set_urlconf(old)
     if response.get("Content-Type", "").startswith("application/json"):
         body = json.loads(response.content)
         if response.status_code != 200 or body.get("ok") is False:
@@ -516,7 +523,7 @@ def execute(access, event, occurred):
                 str(body.get("error") or "command_rejected"),
                 str(body.get("message") or body.get("error") or "Система отклонила действие."),
             )
-    elif 300 <= response.status_code < 400:
+    elif req is not None and 300 <= response.status_code < 400:
         notices = list(messages.get_messages(req))
         if not any(n.level == messages.SUCCESS for n in notices) or any(
             n.level >= messages.ERROR for n in notices

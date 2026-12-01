@@ -1,5 +1,7 @@
 """Команды расстановки техники на Диспетчерском пульте."""
 
+from functools import partial
+
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from .tablet_control import command_time
@@ -86,7 +88,18 @@ def execute_dispatcher_move_excavator(
     shift_error = dispatcher_shift_required_response(access, request)
     if shift_error:
         return shift_error
-    payload = dispatcher_json_payload(request)
+    return apply_dispatcher_move_excavator(
+        access,
+        dispatcher_json_payload(request),
+        shift=get_control_shift(access, request),
+        now=command_time(request),
+        recorded_at=getattr(request, 'field_verified_occurred_at', None),
+        action_logger=partial(action_logger, request=request),
+        equipment_label=equipment_label,
+    )
+
+
+def apply_dispatcher_move_excavator(access, payload, *, shift, now, recorded_at, action_logger, equipment_label):
     try:
         client_action_id, signature, repeated_response = begin_client_action(
             employee=access.employee,
@@ -141,13 +154,12 @@ def execute_dispatcher_move_excavator(
                 for_update=True,
             )
             validate_projected_excavator_state(current_assignments, expected_states)
-            now = command_time(request)
             for current_assignment in current_assignments:
                 assignment, _ = schedule_haul_release(
                     truck=current_assignment.truck,
                     assigned_by=access.employee,
                     now=now,
-                    **({'recorded_at':request.field_verified_occurred_at} if getattr(request,'field_verified_occurred_at',None) else {}),
+                    recorded_at=recorded_at,
                     expected_state_id=current_assignment.id,
                 )
                 if assignment:
@@ -158,8 +170,8 @@ def execute_dispatcher_move_excavator(
     placement.zone = zone
     placement.changed_by = access.employee
     placement.save(update_fields=['zone', 'changed_by', 'changed_at'])
-    if getattr(request,'field_verified_occurred_at',None):
-        ExcavatorPlacement.objects.filter(pk=placement.pk).update(changed_at=request.field_verified_occurred_at)
+    if recorded_at is not None:
+        ExcavatorPlacement.objects.filter(pk=placement.pk).update(changed_at=recorded_at)
 
     if zone == ExcavatorPlacement.Zone.INACTIVE:
         scheduled = len(scheduled_assignments)
@@ -169,7 +181,7 @@ def execute_dispatcher_move_excavator(
         summary = f'{equipment_label(excavator)} переведен в активную смену'
 
     action_logger(
-        actor=access.employee, access=access, request=request,
+        actor=access.employee, access=access,
         action_type=DispatcherActionType.CANCEL_ASSIGNMENT,
         target_summary=summary,
         duty_detail='Самосвалы: ' + ', '.join(equipment_label(a.truck) for a in scheduled_assignments) if scheduled_assignments else '',
@@ -184,7 +196,7 @@ def execute_dispatcher_move_excavator(
     }
     complete_client_action(
         employee=access.employee,
-        shift=get_control_shift(access, request),
+        shift=shift,
         action_type='dispatcher_move_excavator',
         client_action_id=client_action_id,
         signature=signature,
@@ -216,9 +228,19 @@ def execute_dispatcher_assign_truck(
     shift_error = dispatcher_shift_required_response(access, request)
     if shift_error:
         return shift_error
-    payload = dispatcher_json_payload(request)
+    return apply_dispatcher_assign_truck(
+        access,
+        dispatcher_json_payload(request),
+        shift=get_control_shift(access, request),
+        now=command_time(request),
+        recorded_at=getattr(request, 'field_verified_occurred_at', None),
+        action_logger=partial(action_logger, request=request),
+        equipment_label=equipment_label,
+    )
+
+
+def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, action_logger, equipment_label):
     action = payload.get('action')
-    now = command_time(request)
     try:
         client_action_id, signature, repeated_response = begin_client_action(
             employee=access.employee,
@@ -251,7 +273,7 @@ def execute_dispatcher_assign_truck(
                     truck=current_assignment.truck,
                     assigned_by=access.employee,
                     now=now,
-                    **({'recorded_at':request.field_verified_occurred_at} if getattr(request,'field_verified_occurred_at',None) else {}),
+                    recorded_at=recorded_at,
                     expected_state_id=current_assignment.id,
                 )
                 if assignment:
@@ -260,7 +282,7 @@ def execute_dispatcher_assign_truck(
             return dispatcher_client_action_error(payload, error, code='state_conflict')
         scheduled = len(scheduled_assignments)
         action_logger(
-            actor=access.employee, access=access, request=request,
+            actor=access.employee, access=access,
             action_type=DispatcherActionType.CANCEL_ASSIGNMENT,
             target_summary=f'{equipment_label(excavator)}: снятие назначений ожидает ({scheduled})',
             duty_detail=' · '.join(f'№ {equipment_label(a.truck)}: {dispatcher_complex_label(excavator)} → Гараж' for a in scheduled_assignments),
@@ -275,7 +297,7 @@ def execute_dispatcher_assign_truck(
         }
         complete_client_action(
             employee=access.employee,
-            shift=get_control_shift(access, request),
+            shift=shift,
             action_type='dispatcher_assign_truck',
             client_action_id=client_action_id,
             signature=signature,
@@ -299,13 +321,13 @@ def execute_dispatcher_assign_truck(
                 truck=truck,
                 assigned_by=access.employee,
                 now=now,
-                **({'recorded_at':request.field_verified_occurred_at} if getattr(request,'field_verified_occurred_at',None) else {}),
+                recorded_at=recorded_at,
                 expected_state_id=expected_state_id,
             )
         except HaulAssignmentStateConflict as error:
             return dispatcher_client_action_error(payload, error, code='state_conflict')
         action_logger(
-            actor=access.employee, access=access, request=request,
+            actor=access.employee, access=access,
             action_type=DispatcherActionType.CANCEL_ASSIGNMENT,
             target_summary=f'{equipment_label(truck)} снят с комплекса и возвращен в гараж',
             duty_detail=assignment_duty_detail(truck, expected_state_id, None, created),
@@ -319,7 +341,7 @@ def execute_dispatcher_assign_truck(
         }
         complete_client_action(
             employee=access.employee,
-            shift=get_control_shift(access, request),
+            shift=shift,
             action_type='dispatcher_assign_truck',
             client_action_id=client_action_id,
             signature=signature,
@@ -341,8 +363,8 @@ def execute_dispatcher_assign_truck(
         placement.zone = ExcavatorPlacement.Zone.ACTIVE
         placement.changed_by = access.employee
         placement.save(update_fields=['zone', 'changed_by', 'changed_at'])
-        if getattr(request,'field_verified_occurred_at',None):
-            ExcavatorPlacement.objects.filter(pk=placement.pk).update(changed_at=request.field_verified_occurred_at)
+        if recorded_at is not None:
+            ExcavatorPlacement.objects.filter(pk=placement.pk).update(changed_at=recorded_at)
 
     try:
         assignment, created = schedule_haul_assignment(
@@ -350,13 +372,13 @@ def execute_dispatcher_assign_truck(
             excavator=excavator,
             assigned_by=access.employee,
             now=now,
-            **({'recorded_at':request.field_verified_occurred_at} if getattr(request,'field_verified_occurred_at',None) else {}),
+            recorded_at=recorded_at,
             expected_state_id=expected_state_id,
         )
     except HaulAssignmentStateConflict as error:
         return dispatcher_client_action_error(payload, error, code='state_conflict')
     action_logger(
-        actor=access.employee, access=access, request=request,
+        actor=access.employee, access=access,
         action_type=DispatcherActionType.CANCEL_ASSIGNMENT,
         target_summary=f'{equipment_label(truck)} назначен под {equipment_label(excavator)}',
         duty_detail=assignment_duty_detail(truck, expected_state_id, excavator, created),
@@ -371,7 +393,7 @@ def execute_dispatcher_assign_truck(
     }
     complete_client_action(
         employee=access.employee,
-        shift=get_control_shift(access, request),
+        shift=shift,
         action_type='dispatcher_assign_truck',
         client_action_id=client_action_id,
         signature=signature,
