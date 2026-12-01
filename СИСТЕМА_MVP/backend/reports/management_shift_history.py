@@ -10,6 +10,7 @@ from core.production_time import (
     assigned_shift_open_bounds,
     business_localtime,
     production_shift_bounds,
+    production_shift_context,
 )
 from downtimes.models import DowntimeEvent
 from references.models import Equipment, EquipmentType
@@ -359,10 +360,7 @@ def _fleet_shift_status(items, shifts, activity_ids, trip_counts, *, fact_kind, 
                 item.history_plan = progress_cycle_visual_context(progress['progress_percent'])
 
 
-def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, now=None, include_fleet_status=True):
-    now = now or timezone.now()
-    start, end = production_shift_bounds(date, shift_type)
-    open_start, open_end = assigned_shift_open_bounds(date, shift_type)
+def _equipment_fleets():
     types = list(EquipmentType.objects.values_list('pk', 'name'))
     excavator_fleet = Equipment.objects.filter(equipment_type_id__in=[
         pk for pk, name in types if name.casefold() == 'экскаватор'
@@ -370,11 +368,87 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
     truck_fleet = Equipment.objects.filter(equipment_type_id__in=[
         pk for pk, name in types if 'самосвал' in name.casefold()
     ])
-    period_shifts = EmployeeShift.objects.filter(
+    return excavator_fleet, truck_fleet
+
+
+def _period_shifts(date, shift_type):
+    open_start, open_end = assigned_shift_open_bounds(date, shift_type)
+    return EmployeeShift.objects.filter(
         shift_type=shift_type,
         opened_at__gte=open_start,
         opened_at__lt=open_end,
     )
+
+
+def build_live_fleet(as_of, employee_scope=None):
+    """Active directory equipment and its own shifts in the current production period."""
+    period = production_shift_context(as_of)
+    if employee_scope is None:
+        fleets = [
+            sorted(query.filter(is_active=True).only('pk', 'garage_number').order_by(), key=_fleet_order)
+            for query in _equipment_fleets()
+        ]
+    else:
+        # A scoped site needs the same evidence of ownership as the linked history card.
+        visible = build_shift_history(
+            period.production_date, period.shift_type, None, employee_scope, now=as_of, include_fleet_status=False,
+        )
+        fleets = [[item for item in visible[key] if item.is_active] for key in ('excavators', 'trucks')]
+
+    excavators, trucks = fleets
+    own_shifts = _period_shifts(period.production_date, period.shift_type).filter(
+        Q(equipment_id__in=[item.pk for item in excavators], workplace_code__in=('excavator_operator', ''))
+        | Q(equipment_id__in=[item.pk for item in trucks], workplace_code__in=('driver', '')),
+        opened_at__lte=as_of,
+    )
+    if employee_scope is not None:
+        own_shifts = own_shifts.filter(employee_id__in=employee_scope)
+    # A closed session from another operator can overlap an open one in imported records.
+    own_shifts = own_shifts.only('equipment_id', 'opened_at', 'closed_at').annotate(
+        is_open=Q(closed_at__isnull=True) | Q(closed_at__gt=as_of),
+        open_from_receipt=_substituted_time(
+            'opened_at', ('excavator.shift.opened', 'driver.shift.opened'), shift_id=OuterRef('pk'),
+        ),
+        close_from_receipt=_substituted_time(
+            'closed_at', ('excavator.shift.closed', 'driver.shift.closed'), shift_id=OuterRef('pk'),
+        ),
+    )
+    latest = {}
+    for shift in own_shifts.order_by('-is_open', '-opened_at', '-pk'):
+        if shift.equipment_id in latest:
+            continue
+        if shift.is_open:
+            action, at = 'Открыта', None if shift.open_from_receipt else shift.opened_at
+        else:
+            action, at = 'Закрыта', None if shift.close_from_receipt else shift.closed_at
+        latest[shift.equipment_id] = (shift.is_open, f'{action} в {business_localtime(at):%H:%M}' if at else action)
+
+    groups = []
+    for key, title, label, equipment in (
+        ('excavator', 'Экскаваторы', 'Экскаватор', excavators),
+        ('truck', 'Самосвалы', 'Самосвал', trucks),
+    ):
+        opened_rows, other_rows = [], []
+        for item in equipment:
+            is_open, status_label = latest.get(item.pk, (False, ''))
+            rows = opened_rows if is_open else other_rows
+            rows.append({'id': item.pk, 'number': item.garage_number, 'status_label': status_label})
+        groups.append({
+            'key': key, 'title': title, 'label': label, 'total': len(equipment),
+            'icon': f'img/equipment/{key}-gray.png',
+            'buckets': (
+                {'key': 'open', 'label': 'В смене', 'rows': opened_rows},
+                {'key': 'outside', 'label': 'Без открытой смены', 'rows': other_rows},
+            ),
+        })
+    return {'period': period, 'groups': groups}
+
+
+def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, now=None, include_fleet_status=True):
+    now = now or timezone.now()
+    start, end = production_shift_bounds(date, shift_type)
+    excavator_fleet, truck_fleet = _equipment_fleets()
+    period_shifts = _period_shifts(date, shift_type)
     loading_shifts = period_shifts.filter(
         equipment_id__in=excavator_fleet.order_by().values('pk'), workplace_code__in=('excavator_operator', ''),
     )

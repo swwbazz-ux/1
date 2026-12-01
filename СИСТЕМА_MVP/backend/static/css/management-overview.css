@@ -358,6 +358,76 @@
 .overview-attention .overview-status dd { font-size: 18px; }
 .overview-attention-value { color: var(--gd-yellow); }
 
+.overview-live-fleet {
+    display: grid;
+    grid-template-columns: minmax(180px, .75fr) repeat(2, minmax(0, 1fr));
+    gap: clamp(16px, 2vw, 32px);
+    align-items: center;
+}
+.overview-live-intro p, .overview-live-group header > span, .overview-live-hint,
+.overview-live-tiles small { color: var(--gd-muted); font-size: 13px; }
+.overview-live-intro p { margin: 4px 0 0; }
+.overview-live-group { border-inline-start: 1px solid var(--gd-line); padding-inline-start: clamp(14px, 2vw, 30px); }
+.overview-live-group header { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
+.overview-live-group header img, .overview-live-tiles img { object-fit: contain; }
+.overview-live-group h3 { margin: 0; font-size: 18px; }
+.overview-live-group header > span { margin-inline-start: auto; white-space: nowrap; }
+.overview-live-counts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.overview-live-count, .overview-live-tiles a {
+    border: 1px solid var(--gd-line); border-radius: 8px;
+    background: var(--gd-panel-soft); color: var(--gd-ink); cursor: pointer;
+}
+.overview-live-count {
+    position: relative; display: grid; grid-template-columns: 1fr; justify-items: start; align-content: center; gap: 1px;
+    min-width: 0; padding: 8px 24px 8px 12px; text-align: start; font: inherit; line-height: 1.25;
+}
+.overview-live-count strong { font-size: 26px; font-variant-numeric: tabular-nums; line-height: 1; }
+.overview-live-count span { font-size: 13px; }
+.overview-live-count::after {
+    content: ''; position: absolute; inset-inline-end: 11px; top: calc(50% - 3px);
+    width: 6px; height: 6px; border: solid var(--gd-muted); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
+.overview-live-count[data-state="open"] {
+    background: var(--gd-green-soft); border-color: color-mix(in srgb, var(--gd-green) 38%, var(--gd-line));
+}
+.overview-live-count:is(:hover, :focus-visible), .overview-live-tiles a:is(:hover, :focus-visible) {
+    border-color: var(--overview-link); outline: 2px solid var(--overview-link); outline-offset: 1px;
+}
+.overview-live-dialog { width: min(74rem, calc(100% - 32px)); }
+.overview-live-dialog:has(.overview-live-tiles li:last-child:nth-child(-n+3)), .overview-live-dialog:has(.overview-dialog-empty) {
+    width: min(36rem, calc(100% - 32px));
+}
+.overview-live-dialog .overview-live-hint { margin: 10px 0 16px; }
+.overview-live-tiles {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 100px), 1fr));
+    gap: 8px; padding: 0; margin: 0; list-style: none;
+}
+.overview-live-tiles a {
+    display: grid; grid-template-rows: auto 32px minmax(14px, auto); justify-items: center; align-items: center; gap: 3px;
+    height: 100%; box-sizing: border-box; padding: 7px 5px; text-align: center; text-decoration: none;
+}
+.overview-live-tiles img { width: 58px; height: 32px; }
+.overview-live-dialog[data-state="open"] .overview-live-tiles a { border-top: 3px solid var(--gd-green); padding-top: 5px; }
+.overview-live-tile-number { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.overview-live-tiles small { font-size: 12px; }
+@media (min-width: 1000px) and (max-height: 800px) {
+    .overview-live-dialog { padding: 20px; }
+    .overview-live-dialog .overview-live-hint { margin: 6px 0 10px; }
+    .overview-live-tiles { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 6px; }
+    .overview-live-tiles a { grid-template-rows: auto 28px minmax(12px, auto); gap: 1px; padding: 5px 3px; }
+    .overview-live-dialog[data-state="open"] .overview-live-tiles a { padding-top: 3px; }
+    .overview-live-tiles img { height: 28px; }
+}
+@media (max-width: 1100px) {
+    .overview-live-fleet { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .overview-live-intro { grid-column: 1 / -1; }
+    .overview-live-group { padding: 0; border: 0; }
+}
+@media (max-width: 580px) {
+    .overview-live-fleet { grid-template-columns: 1fr; }
+    .overview-live-group { padding-top: 12px; border-top: 1px solid var(--gd-line); }
+}
+
 .overview-disclosures {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

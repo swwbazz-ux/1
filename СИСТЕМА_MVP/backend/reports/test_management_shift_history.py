@@ -8,6 +8,7 @@ from core.models import OfflineFieldEvent, OfflineFieldEventStatus
 from core.production_time import BUSINESS_TIME_ZONE
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import DumpPoint, Equipment, EquipmentType, RockType
+from reports.management_shift_history import build_live_fleet
 from shifts.models import EmployeeShift, EquipmentPlanGroup, PlanAssignmentStatus, PlanCalculationMode, ShiftType
 from trips.models import Trip, TripClientAction, TripStatus
 from users.models import Employee, EmployeeAccess, Role
@@ -68,6 +69,72 @@ class ManagementShiftHistoryTests(TestCase):
             'excavator_operator': self.operator, 'status': TripStatus.COMPLETED,
             **overrides,
         })
+
+    def test_live_fleet_counts_own_shifts_and_links_after_midnight(self):
+        night = EmployeeShift.objects.create(
+            employee=self.operator, equipment=self.excavator, shift_type=ShiftType.NIGHT,
+            workplace_code='excavator_operator', opened_at=_at(26, 18, 50),
+        )
+        self.create_trip(loading_shift=night, loaded_at=_at(27, 0, 30))
+        closed = Equipment.objects.create(equipment_type=self.truck.equipment_type, garage_number='17')
+        driver = Employee.objects.create(full_name='Водитель тестовой машины')
+        EmployeeShift.objects.create(employee=driver, equipment=self.excavator, shift_type=ShiftType.NIGHT,
+                                     workplace_code='excavator_operator', opened_at=_at(26, 19), closed_at=_at(26, 20))
+        EmployeeShift.objects.create(employee=driver, equipment=closed, shift_type=ShiftType.NIGHT,
+                                     workplace_code='driver', opened_at=_at(26, 19), closed_at=_at(27, 0, 40))
+        # A previous unclosed shift, a future opening, an archived vehicle, and a
+        # shift recorded for another workplace must not add current participants.
+        EmployeeShift.objects.create(employee=driver, equipment=self.empty, shift_type=ShiftType.DAY,
+                                     workplace_code='excavator_operator', opened_at=_at(26, 7))
+        future = Equipment.objects.create(equipment_type=self.truck.equipment_type, garage_number='91')
+        EmployeeShift.objects.create(employee=self.outside_access.employee, equipment=future, shift_type=ShiftType.NIGHT,
+                                     workplace_code='driver', opened_at=_at(27, 2))
+        wrong = Equipment.objects.create(equipment_type=self.truck.equipment_type, garage_number='29')
+        EmployeeShift.objects.create(employee=self.dispatcher_access.employee, equipment=wrong, shift_type=ShiftType.NIGHT,
+                                     workplace_code='dispatcher', opened_at=_at(26, 19))
+        Equipment.objects.create(equipment_type=self.truck.equipment_type, garage_number='Архив', is_active=False)
+
+        with self.assertNumQueries(4):
+            fleet = build_live_fleet(_at(27, 1))
+        self.assertEqual(fleet['period'].production_date, date(2026, 11, 26))
+        excavators, trucks = fleet['groups']
+        self.assertEqual((excavators['total'], trucks['total']), (2, 4))
+        self.assertEqual([[r['number'] for r in b['rows']] for b in excavators['buckets']], [['105'], ['206']])
+        self.assertEqual([[r['number'] for r in b['rows']] for b in trucks['buckets']], [[], ['17', '29', '44', '91']])
+        self.assertEqual(trucks['buckets'][1]['rows'][0]['status_label'], 'Закрыта в 00:40')
+
+        self.login(self.manager_access)
+        with patch('reports.views.timezone.now', return_value=_at(27, 1)):
+            response = self.client.get(reverse('management_dashboard'), {'date': '2026-10-12'})
+        self.assertEqual(response.context['selected_date'], date(2026, 10, 12))
+        self.assertContains(response, 'data-overview-source-button="live-truck-outside"')
+        self.assertContains(response, f'{reverse("management_shift_history_detail", args=[self.truck.pk])}'
+                                      '?date=2026-11-26&amp;shift_type=night#history-card')
+        self.assertContains(response, 'Закрыта в 00:40')
+        self.assertNotContains(response, driver.full_name)
+        card = self.get_history(self.truck, _fragment='card')
+        self.assertContains(card, f'data-equipment-id="{self.truck.pk}"')
+
+    @override_settings(PORTAL_EMPLOYEE_SCOPE_PROVIDER='reports.test_management_shift_history._site_scope')
+    def test_live_fleet_respects_same_site_as_history_and_includes_legacy_workplace(self):
+        for employee, equipment in ((self.operator, self.truck), (self.outside_access.employee, self.empty)):
+            EmployeeShift.objects.create(employee=employee, equipment=equipment, shift_type=ShiftType.DAY,
+                                         workplace_code='', opened_at=_at(26, 6, 55))
+
+        def fragment_for(access):
+            self.login(access)
+            with patch('reports.views.timezone.now', return_value=_at(26, 10)):
+                response = self.client.get(reverse('management_dashboard'), {'_operational_fragment': 'management-overview'})
+            return response.json()['html']
+
+        html = fragment_for(self.manager_access)
+        visible = reverse('management_shift_history_detail', args=[self.truck.pk])
+        self.assertIn(f'{visible}?date=2026-11-26&amp;shift_type=day#history-card', html)
+        self.assertIn('Открыта в 06:55', html)
+        self.assertIn('В доступном парке нет техники этого вида.', html)
+        for outside in (self.excavator, self.empty):
+            self.assertNotIn(reverse('management_shift_history_detail', args=[outside.pk]), html)
+        self.assertNotIn('data-overview-source-button="live-', fragment_for(self.outside_access))
 
     def test_night_crosses_midnight_and_late_trip_and_receipt_replay_count_once(self):
         self.login(self.manager_access)

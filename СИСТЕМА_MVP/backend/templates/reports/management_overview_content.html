@@ -96,6 +96,9 @@
         </section>
     </div>
 
+    {% if overview_live_fleet %}
+    {% include "reports/includes/management_overview_live_fleet.html" with fleet=overview_live_fleet only %}
+    {% else %}
     <section class="overview-panel overview-attention" aria-labelledby="overview-attention-title">
         <div class="overview-section-head"><h2 id="overview-attention-title">Сейчас на участке</h2><span>{{ current_date }} · {{ current_time }}</span></div>
         <dl class="overview-status">
@@ -104,6 +107,7 @@
             <div><dt>Открытые механические простои</dt><dd{% if open_mechanic_downtime_count %} class="overview-attention-value"{% endif %}>{{ open_mechanic_downtime_count }}</dd></div>
         </dl>
     </section>
+    {% endif %}
 
     <section class="overview-disclosures" aria-labelledby="overview-details-title">
         <h2 id="overview-details-title">Детализация</h2>
