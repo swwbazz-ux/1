@@ -72,5 +72,7 @@ jobs:
           settlement.tests.SettlementMutualRelocationConcurrencyTests
           settlement.tests.PersonnelCategoryRoomRuleTests
           settlement.tests.SettlementFrontendContractTests
+          settlement.tests.ClerkMapEffectiveOccupancyTests
+          settlement.tests.SettlementPwaContractTests
           settlement.test_temporary_placement.BedCheckinTests
           settlement.test_temporary_placement.TemporaryPlacementHttpTests

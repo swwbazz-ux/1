@@ -9743,7 +9743,7 @@ class SettlementFrontendContractTests(TestCase):
         self.assertIn('destination.dataset.occupantId = String(occupancy.employee_id || "");', javascript)
         self.assertIn('action: "release"', javascript)
         self.assertIn('function confirmRelease()', javascript)
-        self.assertIn('function startRelocation()', javascript)
+        self.assertIn('function () { startMovePicker(selectedBed); }', javascript)
         self.assertIn('function updateAssignmentEndVisibility()', javascript)
         self.assertIn('function toggleUnsettledPanel(event)', javascript)
         self.assertIn('function restoreMapSelection()', javascript)
