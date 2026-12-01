@@ -123,9 +123,9 @@ def actual_cards(access, version):
             "card_key": key,
             "version": version,
             "operational_state_version": version,
-            "card": readonly(card),
+            "card": card,
         }
-    return cards
+    return readonly(cards)
 
 
 def render_board_fragment(access, shift_id, csrf_secret):
@@ -153,30 +153,48 @@ def render_board_fragment(access, shift_id, csrf_secret):
         set_urlconf(previous_urlconf)
 
 
+def _open_trips(equipment_filter):
+    return Trip.objects.filter(equipment_filter, status__in=OPEN_TRIP_STATUSES).order_by("pk")
+
+
 def worker_open_trips(shift):
-    if not shift.equipment_id:
+    equipment_id = shift.equipment_id
+    if not equipment_id:
         return []
-    return sorted(
-        Trip.objects.filter(status__in=OPEN_TRIP_STATUSES)
-        .filter(Q(truck_id=shift.equipment_id) | Q(excavator_id=shift.equipment_id))
+    return list(
+        _open_trips(Q(truck_id=equipment_id) | Q(excavator_id=equipment_id))
         .values_list("pk", flat=True)
     )
 
 
+def _worker_shift_refs():
+    shifts = list(
+        EmployeeShift.objects.filter(closed_at__isnull=True, equipment__isnull=False)
+        .values("id", "employee_id", "equipment_id", "opened_at")
+    )
+    trip_ids = {shift["equipment_id"]: [] for shift in shifts}
+    if trip_ids:
+        equipment_ids = tuple(trip_ids)
+        trips = _open_trips(Q(truck_id__in=equipment_ids) | Q(excavator_id__in=equipment_ids))
+        for trip_id, truck_id, excavator_id in trips.values_list("pk", "truck_id", "excavator_id"):
+            if truck_id in trip_ids:
+                trip_ids[truck_id].append(trip_id)
+            if excavator_id != truck_id and excavator_id in trip_ids:
+                trip_ids[excavator_id].append(trip_id)
+    return [
+        {
+            **shift,
+            "opened_at": shift["opened_at"].isoformat(),
+            "open_trip_ids": list(trip_ids[shift["equipment_id"]]),
+        }
+        for shift in shifts
+    ]
+
+
 def enrich_snapshot(access, snapshot):
     snapshot["cards"] = actual_cards(access, snapshot["server_version"])
-    shifts = EmployeeShift.objects.filter(closed_at__isnull=True, equipment__isnull=False)
     snapshot["refs"] = {
-        "worker_shifts": [
-            {
-                "id": shift.pk,
-                "employee_id": shift.employee_id,
-                "equipment_id": shift.equipment_id,
-                "opened_at": shift.opened_at.isoformat(),
-                "open_trip_ids": worker_open_trips(shift),
-            }
-            for shift in shifts
-        ],
+        "worker_shifts": _worker_shift_refs(),
         "rock_types": list(RockType.objects.filter(is_active=True).values("id", "name")),
         "dump_points": list(DumpPoint.objects.filter(is_active=True).values("id", "name")),
     }

@@ -108,6 +108,60 @@ class MasterFieldV2Tests(TestCase):
         self.assertEqual(r["status"], "applied", r.get("message"))
         return e
 
+    def test_snapshot_batches_open_trip_references(self):
+        from unittest.mock import patch
+
+        from trips.models import Trip, TripStatus
+        from . import field_commands
+
+        with patch.object(field_commands, "actual_cards", return_value={}):
+            with self.assertNumQueries(3):
+                initial = field_commands.enrich_snapshot(self.access, {"server_version": 1})
+        self.assertEqual(initial["refs"]["worker_shifts"], [])
+
+        equipment = [self.exc, self.truck] + [
+            Equipment.objects.create(equipment_type=self.truck.equipment_type, garage_number=str(100 + index))
+            for index in range(10)
+        ]
+        for index, machine in enumerate(equipment):
+            worker = Employee.objects.create(full_name=f"Работник {index}", status=Employee.Status.ACTIVE)
+            EmployeeShift.objects.create(
+                employee=worker,
+                workplace_code="excavator" if machine == self.exc else "driver",
+                equipment=machine,
+                shift_type="day",
+                opened_at=self.now,
+            )
+        rock = RockType.objects.create(name="Руда для сверки")
+        point = DumpPoint.objects.create(name="Точка для сверки")
+
+        def trip(truck, status):
+            return Trip.objects.create(
+                truck=truck,
+                excavator=self.exc,
+                rock_type=rock,
+                dump_point=point,
+                loaded_at=self.now,
+                volume_m3="47",
+                tonnage="117.5",
+                status=status,
+            )
+
+        first = trip(self.truck, TripStatus.LOADED_WAITING_UNLOAD)
+        second = trip(equipment[2], TripStatus.ACTIVE)
+        trip(self.truck, TripStatus.COMPLETED)
+        with patch.object(field_commands, "actual_cards", return_value={}):
+            with self.assertNumQueries(4):
+                snapshot = field_commands.enrich_snapshot(self.access, {"server_version": 1})
+        expected = {machine.pk: [] for machine in equipment}
+        expected[self.exc.pk] = [first.pk, second.pk]
+        expected[self.truck.pk] = [first.pk]
+        expected[equipment[2].pk] = [second.pk]
+        self.assertEqual(
+            {ref["equipment_id"]: ref["open_trip_ids"] for ref in snapshot["refs"]["worker_shifts"]},
+            expected,
+        )
+
     def test_owner_signed_open_and_close_ignore_different_role_history(self):
         admin_role, _ = Role.objects.get_or_create(code="admin", defaults={"name": "Администратор"})
         EmployeeAccess.objects.create(

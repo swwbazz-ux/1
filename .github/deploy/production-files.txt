@@ -1,10 +1,1 @@
-СИСТЕМА_MVP/backend/reports/management_shift_history.py
-СИСТЕМА_MVP/backend/reports/urls.py
-СИСТЕМА_MVP/backend/reports/views.py
-СИСТЕМА_MVP/backend/shifts/services.py
-СИСТЕМА_MVP/backend/static/css/management-shift-history.css
-СИСТЕМА_MVP/backend/templates/includes/deputy_mining_manager_header.html
-СИСТЕМА_MVP/backend/templates/reports/includes/management_history_fleet.html
-СИСТЕМА_MVP/backend/templates/reports/includes/management_report_theme.html
-СИСТЕМА_MVP/backend/templates/reports/includes/management_shift_history_card.html
-СИСТЕМА_MVP/backend/templates/reports/management_shift_history.html
+СИСТЕМА_MVP/backend/assignments/field_commands.py
