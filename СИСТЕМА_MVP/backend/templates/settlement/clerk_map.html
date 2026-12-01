@@ -940,7 +940,12 @@
             <div>
                 <span>Жилец</span>
                 <h2 id="settlement-employee-panel-title" data-employee-panel-title>Карточка жильца</h2>
-                <p>Фактическое место проживания</p>
+                <div class="settlement-resident-card-header-actions" role="group" aria-label="Действия с жильцом">
+                    <button type="button" class="settlement-bed-prep-secondary" data-resident-card-edit hidden>Редактировать данные</button>
+                    <button type="button" class="settlement-bed-prep-secondary" data-resident-move hidden>Переселить</button>
+                    <button type="button" class="settlement-bed-prep-secondary" data-resident-swap hidden>Поменять местами</button>
+                    <button type="button" class="settlement-bed-prep-secondary" data-resident-bed-actions hidden>Действия с койкой</button>
+                </div>
             </div>
             <button type="button" class="settlement-room-panel-close" data-employee-panel-close aria-label="Закрыть карточку жильца">×</button>
         </header>
@@ -948,7 +953,6 @@
             <p class="settlement-resident-card-feedback" data-resident-card-feedback role="status" hidden></p>
             <form class="settlement-resident-card-form" data-resident-card-form>
                 <div data-employee-panel-body></div>
-                <button type="button" class="settlement-bed-prep-secondary" data-resident-card-edit hidden>Редактировать данные</button>
                 <div class="settlement-resident-card-actions" data-resident-card-actions hidden>
                     <button type="submit" class="settlement-place-button">Сохранить</button>
                     <button type="button" class="settlement-place-button" data-resident-card-start hidden>Начать работу</button>
@@ -1063,7 +1067,7 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v6-room-preview"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v43-checkout-shift"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v44-resident-card"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v39-resident-personnel-v1"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v39-parallel-admin-v1-header-v1"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v39-resident-personnel-v1"></script>

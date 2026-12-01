@@ -3319,6 +3319,47 @@ body.settlement-auto-preview-modal-open {
     column-gap: .5em;
     min-width: 0;
 }
+.settlement-resident-card-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.settlement-resident-card-header-actions:has(button:not([hidden])) { margin-top: 10px; }
+.settlement-resident-card-header-actions button { min-height: 36px; width: auto; }
+.settlement-resident-shift-choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+.settlement-resident-card-form .settlement-resident-shift-choice {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 42px;
+    padding: 4px;
+    border: 1px solid var(--admin-line);
+    border-radius: 7px;
+    background: var(--admin-panel);
+    cursor: pointer;
+}
+.settlement-resident-card-form .settlement-resident-shift-choice input {
+    width: 16px;
+    height: 16px;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    accent-color: var(--shift-accent);
+}
+.settlement-resident-shift-choice.is-day { --shift-accent: #1687a1; }
+.settlement-resident-shift-choice.is-night { --shift-accent: #8251ba; }
+.settlement-resident-card-form .settlement-resident-shift-choice:has(:checked) {
+    border-color: var(--shift-accent);
+    background: color-mix(in srgb, var(--shift-accent) 15%, var(--admin-panel));
+    font-weight: 800;
+}
+.settlement-resident-shift-choice:focus-within { outline: 2px solid var(--shift-accent); outline-offset: 2px; }
+
 .settlement-resident-card-feedback { margin: 0; }
 .settlement-resident-card-feedback.is-error { color: var(--admin-red); }
 

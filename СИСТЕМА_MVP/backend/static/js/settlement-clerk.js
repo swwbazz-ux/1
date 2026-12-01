@@ -32,13 +32,16 @@
     var panelRoomLink = panel.querySelector("[data-panel-room-link]");
     var panelEmployeeLink = panel.querySelector("[data-panel-employee-link]");
     var panelTrigger = null;
-    var avatarClickTimer = null;
     var employeePanel = root.querySelector("[data-employee-panel]");
     var employeePanelBackdrop = root.querySelector("[data-employee-panel-backdrop]");
     var employeePanelClose = root.querySelector("[data-employee-panel-close]");
     var employeePanelTitle = root.querySelector("[data-employee-panel-title]");
     var employeePanelBody = root.querySelector("[data-employee-panel-body]");
     var residentEditButton = root.querySelector("[data-resident-card-edit]");
+    var residentBedActions = root.querySelector("[data-resident-bed-actions]");
+    var residentMoveButton = root.querySelector("[data-resident-move]");
+    var residentSwapButton = root.querySelector("[data-resident-swap]");
+    var residentSourceBed = null;
     var residentEditForm = root.querySelector("[data-resident-card-form]");
     var residentCardActions = root.querySelector("[data-resident-card-actions]");
     var residentCardStart = root.querySelector("[data-resident-card-start]");
@@ -1312,7 +1315,6 @@
     }
 
     function openRoom(room, bed) {
-        clearTimeout(avatarClickTimer);
         closeUnsettledPanel(false);
         if (activeRoom !== room || panel.hidden) showRoomTransferMessage("");
         if (panel.hidden) panelTrigger = bed || room.querySelector("[data-room-open]");
@@ -1383,7 +1385,6 @@
     }
 
     function closePanel() {
-        clearTimeout(avatarClickTimer);
         if (!panel.hidden && panelTrigger && panelTrigger.isConnected) panelTrigger.focus({preventScroll: true});
         panelTrigger = null;
         selectBed(null);
@@ -2054,13 +2055,15 @@
         }
     }
 
-    function closeEmployeePanel() {
+    function closeEmployeePanel(restoreFocus = true) {
         if (!employeePanel || !employeePanelBackdrop) return;
         residentCardRequest += 1;
         openedResident = null;
         employeePanel.hidden = true;
         employeePanel.setAttribute("aria-hidden", "true");
         employeePanelBackdrop.hidden = true;
+        if (restoreFocus && residentSourceBed?.isConnected) residentSourceBed.focus({preventScroll: true});
+        residentSourceBed = null;
     }
 
     function residentInput(name, value, {type = "text", maxLength, required = false} = {}) {
@@ -2093,6 +2096,7 @@
         var details = element("dl", "settlement-employee-panel-details");
         var externalEdit = editing && resident.is_external;
         var fields = [];
+        var afterRender;
         if (externalEdit) {
             fields.push(["ФИО", "", residentInput("full_name", resident.full_name, {maxLength: 255, required: true})]);
         }
@@ -2107,11 +2111,19 @@
         if (editing && schedule?.unavailable_reason) {
             fields.push(["Рабочая смена", schedule.unavailable_reason]);
         } else if (editing && (schedule?.periods?.length || schedule?.until_checkout)) {
-            var shiftSelect = document.createElement("select");
-            shiftSelect.name = "watch_shift_type";
-            shiftSelect.add(new Option("Оставить смену", ""));
-            shiftSelect.add(new Option("День", "day"));
-            shiftSelect.add(new Option("Ночь", "night"));
+            var initialShift = {День: "day", Ночь: "night"}[resident.work_assignment?.shift_label] || "";
+            residentEditForm.dataset.initialWatchShift = initialShift;
+            var shiftChoices = element("div", "settlement-resident-shift-choices");
+            shiftChoices.dataset.watchShiftChoices = "";
+            shiftChoices.setAttribute("role", "radiogroup");
+            shiftChoices.setAttribute("aria-labelledby", "resident-card-shift-label");
+            Object.entries({day: "День", night: "Ночь"}).forEach(function ([value, label]) {
+                var radio = residentInput("watch_shift_type", value, {type: "radio"});
+                radio.checked = value === initialShift;
+                var choice = element("label", "settlement-resident-shift-choice is-" + value);
+                choice.append(radio, element("span", "", label));
+                shiftChoices.appendChild(choice);
+            });
             var periodSelect = document.createElement("select");
             periodSelect.name = "watch_shift_period";
             periodSelect.add(new Option("Выберите вахту", ""));
@@ -2122,22 +2134,30 @@
             var shiftDate = residentInput("watch_shift_start", schedule.min_date, {type: "date"});
             shiftDate.min = schedule.min_date;
             function syncWatchShiftFields() {
+                var shift = shiftChoices.querySelector(":checked")?.value;
+                var changed = Boolean(shift && shift !== initialShift);
                 var period = schedule.until_checkout ||
                     schedule.periods.find(function (item) { return String(item.id) === periodSelect.value; });
-                periodSelect.required = Boolean(shiftSelect.value);
-                shiftDate.disabled = !shiftSelect.value || !period;
+                periodSelect.required = changed;
+                periodSelect.disabled = !changed;
+                shiftDate.disabled = !changed || !period;
                 shiftDate.required = !shiftDate.disabled;
                 shiftDate.max = period?.end_date || "";
+                [periodSelect, shiftDate].forEach(function (field) {
+                    var definition = field.parentElement;
+                    if (definition) definition.hidden = definition.previousElementSibling.hidden = !changed;
+                });
             }
-            shiftSelect.addEventListener("change", syncWatchShiftFields);
+            shiftChoices.addEventListener("change", syncWatchShiftFields);
             periodSelect.addEventListener("change", syncWatchShiftFields);
-            syncWatchShiftFields();
-            fields.push(["Рабочая смена", "", shiftSelect]);
+            fields.push(["Рабочая смена", "", shiftChoices]);
             if (schedule.until_checkout) fields.push(["До планового выезда", schedule.until_checkout.end_label]);
             else if (schedule.periods.length > 1) fields.push(["До конца вахты", "", periodSelect]);
             else fields.push(["До конца вахты", schedule.periods[0].end_label]);
             fields.push(["Дата начала смены", "", shiftDate]);
-        } else if (schedule && schedule.pending_label) {
+            afterRender = syncWatchShiftFields;
+        }
+        if (schedule?.pending_label) {
             fields.push(["Запланированная смена", schedule.pending_label]);
         }
         if (resident.is_external) {
@@ -2196,7 +2216,11 @@
             var [label, value, input, cssClass, workField] = row;
             var term = element("dt", "");
             var definition = element("dd", cssClass || "");
-            if (input) {
+            if (input && input.hasAttribute("data-watch-shift-choices")) {
+                term.id = "resident-card-shift-label";
+                term.textContent = label;
+                definition.appendChild(input);
+            } else if (input) {
                 input.id = "resident-card-" + input.name;
                 var labelElement = element("label", "", label);
                 labelElement.htmlFor = input.id;
@@ -2213,9 +2237,12 @@
             details.append(term, definition);
         });
         employeePanelBody.appendChild(details);
+        afterRender?.();
+        residentBedActions.hidden = editing || !residentSourceBed;
         updateResidentWorkFields(resident.work_assignment);
         residentCardActions.hidden = !editing;
         residentEditButton.hidden = editing || !resident.editable;
+        syncResidentCardControls();
     }
 
     function residentCardUrl(id) {
@@ -2235,15 +2262,17 @@
         return payload.resident;
     }
 
-    async function openResidentPanel(id) {
+    async function openResidentPanel(id, bed = null) {
         if (!employeePanel || !id) return;
         var request = ++residentCardRequest;
         openedResident = null;
+        residentSourceBed = bed;
         closePanel();
         employeePanelBody.hidden = false;
         employeePanelBody.replaceChildren();
         employeePanelTitle.textContent = "Карточка жильца";
-        residentCardActions.hidden = residentEditButton.hidden = true;
+        residentCardActions.hidden = residentEditButton.hidden = residentBedActions.hidden = true;
+        residentMoveButton.hidden = residentSwapButton.hidden = true;
         employeePanel.hidden = employeePanelBackdrop.hidden = false;
         employeePanel.setAttribute("aria-hidden", "false");
         employeePanelClose.focus();
@@ -2260,6 +2289,11 @@
     }
 
     function syncResidentCardControls() {
+        var bed = residentSourceBed;
+        var canMove = controlHeld && !saving && residentCardActions.hidden && bed?.isConnected
+            && isTransferredBed(bed) && bed.dataset.occupied === "true"
+            && Number(bed.dataset.residentId) === openedResident?.id;
+        residentMoveButton.hidden = residentSwapButton.hidden = !canMove;
         if (!residentCardActions || residentCardActions.hidden) return;
         var submit = residentEditForm.querySelector("[type=submit]");
         submit.hidden = !controlHeld;
@@ -2269,11 +2303,28 @@
     }
 
     if (residentEditForm) {
+        residentBedActions.addEventListener("click", function () {
+            var bed = residentSourceBed;
+            if (!bed?.isConnected || Number(bed.dataset.residentId) !== openedResident?.id) return;
+            closeEmployeePanel(false);
+            openRoom(bed.closest("[data-room-card]"), bed);
+        });
+        [[residentMoveButton, startMovePicker], [residentSwapButton, startBedSwap]].forEach(function ([button, action]) {
+            button.addEventListener("click", function () {
+                var bed = residentSourceBed;
+                if (!controlHeld || saving || !bed?.isConnected || !isTransferredBed(bed)
+                    || Number(bed.dataset.residentId) !== openedResident?.id) return;
+                closeEmployeePanel(false);
+                action(bed);
+            });
+        });
         residentEditButton.addEventListener("click", function () {
             showResidentCardFeedback("");
             renderResidentPanel(openedResident, true);
             syncResidentCardControls();
-            residentEditForm.querySelector("input, textarea").focus();
+            employeePanelBody.closest(".settlement-employee-panel-body").scrollTop = 0;
+            (residentEditForm.querySelector('[data-watch-shift-choices] input:checked') ||
+                residentEditForm.querySelector('input:not(:disabled), textarea'))?.focus({preventScroll: true});
         });
         residentCardStart.addEventListener("click", acquireControl);
         residentEditForm.querySelector("[data-resident-card-cancel]").addEventListener("click", function () {
@@ -2289,7 +2340,7 @@
             var changes = Object.fromEntries(new FormData(residentEditForm));
             changes.revision = openedResident.revision;
             var watch = openedResident.watch_shift_edit;
-            if (watch && changes.watch_shift_type) {
+            if (watch && changes.watch_shift_type && changes.watch_shift_type !== residentEditForm.dataset.initialWatchShift) {
                 changes.watch_shift = {
                     watch_id: watch.until_checkout ? null : Number(changes.watch_shift_period || watch.watch_id),
                     expected_revision: watch.revision,
@@ -3096,7 +3147,6 @@
     }
 
     root.addEventListener("click", function (event) {
-        clearTimeout(avatarClickTimer);
         var bed = event.target.closest("[data-bed]");
         if (moveSource && (bed || event.target.closest("[data-room-open]"))) {
             if (!bed || bed.disabled || !isTransferredBed(bed) || bed.dataset.occupied === "true") {
@@ -3109,14 +3159,11 @@
             return;
         }
         if (bed) {
-            // Сохраняем двойной щелчок по фото для открытия личной карточки.
-            if (event.detail && Number(bed.dataset.residentId) && event.target.closest("[data-bed-photo-slot], [data-bed-hover-card]")) {
-                if (event.detail === 1) avatarClickTimer = setTimeout(function () {
-                    openRoom(bed.closest("[data-room-card]"), bed);
-                }, 320);
-                return;
+            if (bed.dataset.occupied === "true" && Number(bed.dataset.residentId) && activeMapMode === "current") {
+                openResidentPanel(Number(bed.dataset.residentId), bed);
+            } else {
+                openRoom(bed.closest("[data-room-card]"), bed);
             }
-            openRoom(bed.closest("[data-room-card]"), bed);
             return;
         }
         var roomButton = event.target.closest("[data-room-open]");
@@ -3225,6 +3272,7 @@
                 }
                 if (openedResident && String(openedResident.id) === bed.dataset.residentId) {
                     openedResident.work_assignment = {
+                        shift_label: fields.shiftLabel,
                         tooltip_shift_label: fields.tooltipShiftLabel,
                         work_caption: fields.workCaption,
                         work_label: fields.workLabel,
@@ -3291,7 +3339,6 @@
     }
 
     root.addEventListener("dragstart", function (event) {
-        clearTimeout(avatarClickTimer);
         if (event.target.closest("[data-plan-resident]")) return;
         var handle = event.target.closest("[data-bed-drag-handle]");
         var bed = handle && handle.closest("[data-bed]");
@@ -3442,19 +3489,10 @@
         );
     });
 
-    root.addEventListener("dblclick", function (event) {
-        var handle = event.target.closest("[data-bed-photo-slot], [data-bed-hover-card]");
-        var bed = handle && handle.closest("[data-bed]");
-        if (moveSource || !bed || !Number(bed.dataset.residentId) || bed.dataset.occupied !== "true") return;
-        clearTimeout(avatarClickTimer);
-        event.preventDefault();
-        event.stopPropagation();
-        openResidentPanel(Number(bed.dataset.residentId));
-    });
     panelClose.addEventListener("click", closePanel);
     panelRoomLink.addEventListener("click", function () { openRoom(activeRoom, null); });
     panelEmployeeLink.addEventListener("click", function () {
-        if (selectedBed) openResidentPanel(Number(selectedBed.dataset.residentId));
+        if (selectedBed) openResidentPanel(Number(selectedBed.dataset.residentId), selectedBed);
     });
     root.addEventListener("settlement:open-resident-card", function (event) {
         openResidentPanel(Number(event.detail.residentId));
@@ -3524,7 +3562,6 @@
     });
     document.addEventListener("keydown", function (event) {
         if (event.key !== "Escape") return;
-        clearTimeout(avatarClickTimer);
         if (unsettledPanel && !unsettledPanel.hidden) {
             closeUnsettledPanel(true);
         } else if (autoPreviewModal && !autoPreviewModal.hidden) {
