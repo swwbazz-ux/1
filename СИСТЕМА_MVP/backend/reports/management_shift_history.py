@@ -195,7 +195,14 @@ def _truck_trip_queries(trucks, driver_shifts, loading_shifts, start, end, emplo
         Q(driver_control_shift__in=driver_shifts, driver_control_shift__equipment_id=F('truck_id'))
         | (Q(driver_control_shift__isnull=True) & fallback_dispatch)
     )
-    # Carryover: the driver who unloaded may differ from the driver who received the load.
+    unloads = base.filter(status=TripStatus.COMPLETED).filter(
+        Q(unloading_shift__in=driver_shifts, unloading_shift__equipment_id=F('truck_id'))
+        | (Q(unloading_shift__isnull=True) & fallback_unload)
+    )
+    return dispatches, _with_unload_clock(unloads)
+
+
+def _with_unload_clock(trips):
     # In a manual cycle the next load can also complete the previous trip. Its
     # receipt links to the new trip, while the action links the same event ID
     # to the completed trip. Reuse that ID to detect substituted clock times.
@@ -205,10 +212,7 @@ def _truck_trip_queries(trucks, driver_shifts, loading_shifts, start, end, emplo
     adjusted_cycle = TripClientAction.objects.filter(
         trip_id=OuterRef('pk'), action_type='driver_manual_cycle_advanced',
     ).annotate(device_at=Subquery(cycle_receipt)).filter(device_at__isnull=False)
-    unloads = base.filter(status=TripStatus.COMPLETED).filter(
-        Q(unloading_shift__in=driver_shifts, unloading_shift__equipment_id=F('truck_id'))
-        | (Q(unloading_shift__isnull=True) & fallback_unload)
-    ).annotate(
+    return trips.annotate(
         unload_device_action_at=Coalesce(
             Subquery(_trip_receipts(
                 ('driver.trip.unloaded', 'driver.trip.manual_completed'), 'completed_at', 'unload_received_at',
@@ -219,7 +223,36 @@ def _truck_trip_queries(trucks, driver_shifts, loading_shifts, start, end, emplo
             trip_id=OuterRef('pk'), action_type=DispatcherActionType.MANUAL_TRIP,
         )),
     )
-    return dispatches, unloads
+
+
+def _recorded_unload_at(trip):
+    if trip.unload_device_action_at:
+        return trip.unload_device_action_at
+    if trip.unload_time_source == 'driver_device' or (trip.manual_entry and trip.unload_time_source == 'unknown'):
+        return trip.completed_at
+    return None
+
+
+def recorded_trip_action_times(trip_ids, *, loading, employee_scope=None):
+    """Resolve the action clocks for the exact trips selected by a management total."""
+    trips = Trip.objects.filter(pk__in=trip_ids).order_by()
+    if loading:
+        if employee_scope is not None:
+            trips = trips.filter(
+                Q(loading_shift__employee_id__in=employee_scope)
+                | Q(loading_shift__isnull=True, excavator_operator_id__in=employee_scope)
+                | (Q(loading_shift__isnull=True, excavator_operator__isnull=True, driver_id__in=employee_scope)
+                   & _driver_created_load())
+            )
+        clocks = _with_load_clock(trips).only('loaded_at', 'load_time_source', 'load_received_at', 'created_at')
+        return {trip.pk: _load_times(trip)[0] for trip in clocks}
+    if employee_scope is not None:
+        trips = trips.filter(
+            Q(unloading_shift__employee_id__in=employee_scope, unloading_shift__equipment_id=F('truck_id'))
+            | Q(unloading_shift__isnull=True, driver_id__in=employee_scope)
+        )
+    clocks = _with_unload_clock(trips).only('completed_at', 'unload_time_source')
+    return {trip.pk: _recorded_unload_at(trip) for trip in clocks}
 
 
 def _truck_event(trip, kind):
@@ -231,8 +264,7 @@ def _truck_event(trip, kind):
         time_label = 'Время отправки'
         title = 'Отправка самосвала'
     else:
-        device = trip.unload_time_source == 'driver_device' and not trip.unload_device_action_at
-        at = trip.unload_device_action_at or (trip.completed_at if device else None)
+        at = _recorded_unload_at(trip)
         time_label = 'Время разгрузки'
         source = DEVICE_CLOCK_SUBSTITUTED if trip.unload_device_action_at else trip.get_unload_time_source_display()
         registered_at = trip.unload_received_at
@@ -241,7 +273,6 @@ def _truck_event(trip, kind):
         label = 'Получено сервером' if registered_at else ''
         if trip.manual_entry and trip.unload_time_source == 'unknown' and not trip.unload_device_action_at:
             source = note = 'Ручная запись'
-            at = trip.completed_at
         title = 'Завершение рейса'
     if source == 'Время получения сервером':
         note = 'Есть только время получения сервером'

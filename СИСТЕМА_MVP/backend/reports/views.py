@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden, JsonResponse
@@ -86,6 +87,7 @@ from .driver_rating_scope_membership import (
 )
 from .forms import PilotFeedbackForm
 from .management_shift_history import build_shift_history
+from .management_overview_hours import equipment_hour_breakdown
 from .hourly_grid import build_hourly_grid, hourly_grid_payload
 from .dispatcher_shift_forms import (
     build_dispatcher_shift_report,
@@ -6066,7 +6068,7 @@ def management_overview_sources(daily_trips, loading_trips, excavator_rows, date
         key = item['group_key']
         number, shift_type = excavators[key]
         loaded.append({
-            'number': number, 'count': item['loaded_count'], 'volume': item['volume_m3'],
+            'equipment_id': key, 'number': number, 'count': item['loaded_count'], 'volume': item['volume_m3'],
             'card_url': card_link(key, date, shift_type),
         })
 
@@ -6082,7 +6084,7 @@ def management_overview_sources(daily_trips, loading_trips, excavator_rows, date
                 shift = production_shift_context(trip['completed_at'] or trip['created_at'])
                 card_date, shift_type = shift.production_date, shift.shift_type
             trucks[key] = {
-                'number': trip['truck__garage_number'], 'count': 0, 'volume': Decimal('0'),
+                'equipment_id': key, 'number': trip['truck__garage_number'], 'count': 0, 'volume': Decimal('0'),
                 'card_url': card_link(key, card_date, shift_type),
             }
         trucks[key]['count'] += 1
@@ -6094,7 +6096,7 @@ def management_overview_sources(daily_trips, loading_trips, excavator_rows, date
     )
 
 
-def management_dashboard_context(request, access):
+def management_dashboard_context(request, access, *, include_equipment_hours=False):
     completed_trips = Trip.objects.filter(status=TripStatus.COMPLETED).select_related(
         'truck',
         'truck__equipment_type',
@@ -6113,6 +6115,7 @@ def management_dashboard_context(request, access):
         .order_by('started_at')
     )
     selected_date = management_report_date(request)
+    as_of = timezone.now()
     overview_start, overview_end = production_day_bounds(selected_date)
     shift_analytics_source = load_shift_analytics_data(selected_date)
     shift_analytics = build_shift_analytics(
@@ -6168,6 +6171,7 @@ def management_dashboard_context(request, access):
         )
         .order_by('completed_at', 'created_at')
         .values(
+            'id',
             'volume_m3',
             'tonnage',
             'planned_volume_m3',
@@ -6200,10 +6204,21 @@ def management_dashboard_context(request, access):
         and not getattr(request, 'observer_mode', False)
         and role_session_state(request, access)['is_active']
     )
+    employee_scope = None
+    if overview_can_open_history and settings.PORTAL_EMPLOYEE_SCOPE_PROVIDER:
+        site_employees = active_employees()
+        overview_can_open_history = site_employees.filter(pk=access.employee_id).exists()
+        employee_scope = site_employees.order_by().values('pk')
     overview_sources = management_overview_sources(
         overview_completed_trips, shift_analytics_source['loading_trips'], shift_analytics['excavator_rows'],
         selected_date, can_open_history=overview_can_open_history,
     )
+    overview_hours = loading_profile = None
+    if include_equipment_hours and overview_can_open_history:
+        overview_hours, loading_profile = equipment_hour_breakdown(
+            selected_date, as_of, overview_sources, shift_analytics['loading_trips'], overview_completed_trips,
+            employee_scope=employee_scope,
+        )
     loading_statuses = Counter(trip.status for trip in shift_analytics['loading_trips'])
     trend_dates = [
         trend_start + timedelta(days=day_offset)
@@ -6267,7 +6282,7 @@ def management_dashboard_context(request, access):
     max_daily_shift_plan = max((item['plan'] for item in daily_shift_totals.values()), default=Decimal('0'))
     for key in ('day', 'night', 'unknown'):
         item = daily_shift_totals[key]
-        if key == 'unknown' and item['trip_count'] == 0:
+        if key == 'unknown' and not item['trip_count'] and not item['plan']:
             continue
         daily_shift_comparison.append({
             **item,
@@ -6360,6 +6375,12 @@ def management_dashboard_context(request, access):
         'overview_completed_rows': overview_completed_trips[:8],
         'overview_has_tonnage': any(trip['tonnage'] is not None for trip in daily_trip_rows),
         'overview_sources': overview_sources,
+        'overview_hours': overview_hours,
+        'overview_hours_json': (
+            json.dumps(overview_hours, cls=DjangoJSONEncoder, ensure_ascii=False, separators=(',', ':'))
+            if overview_hours else ''
+        ),
+        'overview_loading_profile': loading_profile,
         'overview_downtime_duration': format_dispatcher_downtime_duration(
             round(shift_analytics['totals']['downtime_hours'] * 60) * 60,
         ),
@@ -6430,7 +6451,7 @@ def management_dashboard_view(request):
         OperationalStateVersion.objects.filter(key='production').values_list('version', flat=True).first()
         or 0
     )
-    context = management_dashboard_context(request, access)
+    context = management_dashboard_context(request, access, include_equipment_hours=True)
     if request.GET.get('_operational_fragment') == 'management-overview':
         return operational_fragment_response(
             render(request, 'reports/management_overview_content.html', context),

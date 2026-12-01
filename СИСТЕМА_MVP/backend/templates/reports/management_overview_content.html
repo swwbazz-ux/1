@@ -3,58 +3,45 @@
         <div class="overview-measures">
             {% include "reports/includes/management_overview_measure.html" with source=overview_sources.0 title="Погружено экскаваторами" qualifier="по отметкам о погрузке в приложении" volume=shift_analytics_totals.volume_m3 count=shift_analytics_totals.loaded_trip_count count_label="Отгружено рейсов" source_label="По экскаваторам" only %}
             {% include "reports/includes/management_overview_measure.html" with source=overview_sources.1 title="Разгружено самосвалами" qualifier="по завершённым рейсам в приложении" volume=daily_total_volume count=daily_trip_count count_label="Завершено рейсов" source_label="По самосвалам" only %}
-            <div class="overview-plan">
-                <h3>План по завершённым рейсам</h3>
-                <div>
+            <button type="button" class="overview-kpi overview-plan" data-overview-source-button="plan"
+                aria-haspopup="dialog" aria-controls="overview-source-plan" aria-labelledby="measure-plan">
+                <span class="overview-measure-title" id="measure-plan">План по завершённым рейсам</span>
+                <span class="overview-kpi-body">
                     {% if daily_plan_completion_percent is not None %}
-                        <p class="overview-plan-reading"><strong>{{ daily_plan_completion_percent|floatformat:"-1g" }}%</strong><span>от {{ daily_plan_total|floatformat:"-2g" }} м³</span></p>
-                        <progress max="100" value="{{ daily_plan_completion_css }}" aria-label="Выполнение плана" aria-valuetext="{{ daily_plan_completion_percent|floatformat:'-1g' }}%">{{ daily_plan_completion_percent|floatformat:"-1g" }}%</progress>
-                        <p class="overview-basis">{% if daily_deviation < 0 %}До плана <strong>{{ overview_plan_difference|floatformat:"-2g" }} м³</strong>{% elif daily_deviation > 0 %}Сверх плана <strong>{{ overview_plan_difference|floatformat:"-2g" }} м³</strong>{% else %}План выполнен{% endif %}</p>
+                        <span class="overview-plan-reading"><strong>{{ daily_plan_completion_percent|floatformat:"-1g" }}%</strong><span>от {{ daily_plan_total|floatformat:"-2g" }} м³</span></span>
+                        <span class="overview-plan-track" aria-hidden="true"><i style="width: {{ daily_plan_completion_css }}%"></i></span>
+                        <span class="overview-basis">{% if daily_deviation < 0 %}До плана <strong>{{ overview_plan_difference|floatformat:"-2g" }} м³</strong>{% elif daily_deviation > 0 %}Сверх плана <strong>{{ overview_plan_difference|floatformat:"-2g" }} м³</strong>{% else %}План выполнен{% endif %}</span>
                     {% else %}
-                        <p class="overview-no-plan">План не задан</p>
+                        <span class="overview-no-plan">План не задан</span>
                     {% endif %}
-                </div>
-            </div>
+                    <span class="overview-source-link">План и факт по сменам</span>
+                </span>
+            </button>
         </div>
-        <div class="overview-outcomes">
-            <h3>Статусы отгруженных рейсов</h3>
+    </section>
+
+    <div class="overview-insights">
+        <section class="overview-panel overview-outcomes" aria-labelledby="overview-outcome-title">
+            <div class="overview-section-head">
+                <h2 id="overview-outcome-title">Что стало с отгруженными рейсами</h2>
+                <span>Всего отгружено <strong>{{ shift_analytics_totals.loaded_trip_count }}</strong></span>
+            </div>
             {% if shift_analytics_totals.loaded_trip_count %}
+                <div class="overview-flow-track" aria-hidden="true">{% for label, count in overview_loading_outcomes %}{% if count %}<i class="flow-{{ forloop.counter }}" style="flex-grow: {{ count }}"></i>{% endif %}{% endfor %}</div>
                 <dl>{% for label, count in overview_loading_outcomes %}
-                    <div><dt>{{ label }}</dt><dd>{{ count }}</dd></div>
+                    <div class="flow-{{ forloop.counter }}"><dt>{{ label }}</dt><dd><strong>{{ count }}</strong></dd></div>
                 {% endfor %}</dl>
             {% else %}
                 <p>Погрузок за эти сутки пока нет.</p>
             {% endif %}
-        </div>
-        {% for source in overview_sources %}
-        <section class="overview-source" id="overview-source-{{ source.key }}"
-            data-overview-source="{{ source.key }}" aria-labelledby="overview-source-{{ source.key }}-title" hidden>
-            <div class="overview-section-head">
-                <h3 id="overview-source-{{ source.key }}-title">{{ source.title }}</h3>
-                {% if source.key == 'loaded' %}<a href="{% url 'management_dynamics' %}?date_from={{ selected_date|date:'Y-m-d' }}&amp;date_to={{ selected_date|date:'Y-m-d' }}">Динамика техники</a>{% endif %}
-            </div>
-            {% if source.rows %}
-            <div class="overview-table-wrap">
-                <table class="overview-table">
-                    <thead><tr><th scope="col">Гаражный номер</th><th scope="col">{% if source.key == 'loaded' %}Отгружено рейсов{% else %}Завершено рейсов{% endif %}</th><th scope="col">Объём, м³</th></tr></thead>
-                    <tbody>{% for item in source.rows %}
-                        <tr>
-                            <th scope="row">
-                                {% if item.card_url %}<a href="{{ item.card_url }}" data-overview-machine
-                                    aria-label="{{ source.label }} №{{ item.number }}"><small>{{ source.label }}</small> №{{ item.number }}</a>
-                                {% else %}<small>{{ source.label }}</small> №{{ item.number }}{% endif %}
-                            </th>
-                            <td>{{ item.count }}</td><td>{{ item.volume|floatformat:"-2g" }}</td>
-                        </tr>
-                    {% endfor %}</tbody>
-                </table>
-            </div>
-            {% else %}
-                <p class="overview-usage">Записей за выбранные сутки пока нет.</p>
-            {% endif %}
         </section>
-        {% endfor %}
-    </section>
+        {% if overview_loading_profile %}{% include "reports/includes/management_overview_loading_profile.html" with profile=overview_loading_profile only %}{% endif %}
+    </div>
+
+    {% include "reports/includes/management_overview_fleet_dialog.html" with source=overview_sources.0 volume=shift_analytics_totals.volume_m3 trips=shift_analytics_totals.loaded_trip_count icon="img/equipment/excavator-gray.png" %}
+    {% include "reports/includes/management_overview_fleet_dialog.html" with source=overview_sources.1 volume=daily_total_volume trips=daily_trip_count icon="img/equipment/truck-gray.png" %}
+    {% include "reports/includes/management_overview_plan_dialog.html" %}
+    {% if overview_hours %}{% include "reports/includes/management_overview_hours_dialog.html" %}{% endif %}
 
     <div class="overview-operations">
         <section class="overview-panel overview-shifts" aria-labelledby="overview-shift-title">

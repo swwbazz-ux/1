@@ -3,26 +3,8 @@
 
     const selector = "[data-management-overview-live]";
 
-    function setSource(root, selected) {
-        for (const panel of root.querySelectorAll("[data-overview-source]")) {
-            panel.hidden = panel.dataset.overviewSource !== selected;
-        }
-        for (const button of root.querySelectorAll("[data-overview-source-button]")) {
-            button.setAttribute("aria-expanded", String(button.dataset.overviewSourceButton === selected));
-        }
-    }
-
-    document.addEventListener("click", event => {
-        const button = event.target.closest("[data-overview-source-button]");
-        if (!button) return;
-        const root = button.closest(selector);
-        const key = button.getAttribute("aria-expanded") === "true" ? null : button.dataset.overviewSourceButton;
-        setSource(root, key);
-        if (key) root.querySelector("#overview-source-" + key).scrollIntoView({block: "nearest"});
-    });
-
     function reportIsOpen() {
-        return document.querySelector("dialog.shift-history-dialog[open]") !== null;
+        return document.querySelector(".overview-dialog[open], .shift-history-dialog[open]") !== null;
     }
 
     window.applyOperationalStateRefresh = async function (context) {
@@ -62,15 +44,9 @@
                 element.open = previous.open;
                 if (previous.querySelector("summary") === focused) restoredFocus = element.querySelector("summary");
             }
-            const sourceButton = live.querySelector("[data-overview-source-button][aria-expanded=true]");
-            setSource(fragment, sourceButton?.dataset.overviewSourceButton);
             if (focused?.dataset.overviewSourceButton) {
                 restoredFocus = [...fragment.querySelectorAll("[data-overview-source-button]")]
                     .find(button => button.dataset.overviewSourceButton === focused.dataset.overviewSourceButton);
-            }
-            if (focused?.matches("a[data-overview-machine]")) {
-                restoredFocus = [...fragment.querySelectorAll("a[data-overview-machine]")]
-                    .find(link => new URL(link.getAttribute("href"), window.location.href).pathname === focused.pathname);
             }
             if (live.contains(focused) && !restoredFocus) {
                 return {deferred: true, reason: "overview_details_in_use"};

@@ -8,6 +8,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.test import RequestFactory, TestCase
 from django.utils import timezone
+from django.utils.html import escape
 from openpyxl import load_workbook
 
 from core.models import bump_operational_state
@@ -1239,6 +1240,7 @@ class ShiftAnalyticsReportTests(TestCase):
         self.assertEqual([(item['number'], item['count'], item['volume']) for item in completed['rows']],
                          [('25', 1, Decimal('40.00'))])
         self.assertNotContains(response, 'data-overview-machine')
+        self.assertNotContains(response, 'id="overview-hour-data"')
 
         manager = Role.objects.create(code='manager', name='Руководство')
         employee = Employee.objects.create(full_name='Руководитель', status=Employee.Status.ACTIVE)
@@ -1249,7 +1251,17 @@ class ShiftAnalyticsReportTests(TestCase):
         session['employee_access_id'] = access.id
         session.save()
         response = self.client.get(url, params)
+        hours = response.context['overview_hours']['equipment']
+        refreshed = self.client.get(url, {**params, '_operational_fragment': 'management-overview'})
+        refreshed_html = refreshed.json()['html']
+        self.assertIn('<div hidden id="overview-hour-data">', refreshed_html)
         for source, equipment in zip(response.context['overview_sources'], (self.excavator, self.truck)):
+            row = source['rows'][0]
+            self.assertIn(escape(f'"{row["hours_key"]}":'), refreshed_html)
+            self.assertContains(response, f'data-overview-hours="{row["hours_key"]}"')
+            self.assertEqual(hours[row['hours_key']]['unknown'], {
+                'count': row['count'], 'volume': row['volume'], 'missing': 0,
+            })
             card = reverse('management_shift_history_detail', args=[equipment.pk])
             self.assertEqual(source['rows'][0]['card_url'], f'{card}?date={self.date}&shift_type=day#history-card')
             fragment = self.client.get(card, {**params, 'shift_type': 'day', '_fragment': 'card'})

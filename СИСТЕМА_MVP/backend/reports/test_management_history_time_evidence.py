@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 from django.test import TestCase
 
@@ -9,6 +10,7 @@ from trips.models import Trip, TripClientAction, TripStatus
 from users.models import Employee, EmployeeAccess, Role
 
 from .management_shift_history import build_shift_history
+from .management_overview_hours import equipment_hour_breakdown
 from .test_management_shift_history import _at
 
 
@@ -40,6 +42,58 @@ class ManagementHistoryTimeEvidenceTests(TestCase):
     def events(self, equipment):
         history = build_shift_history(date(2026, 11, 26), ShiftType.NIGHT, equipment.pk)
         return {event.kind: event for event in history['events'] if event.kind in ('trip', 'unload')}
+
+    def test_overview_volumes_reconcile_at_midnight_and_at_the_current_cutoff(self):
+        sent, received = _at(26, 23, 50), _at(27, 0, 5)
+        trip = self.trip(loaded_at=received, load_time_source='server_receipt', completed_at=_at(27, 0, 10),
+                         unload_time_source='driver_device', volume_m3=Decimal('19.75'))
+        for index in (1, 2):
+            OfflineFieldEvent.objects.create(
+                trip=trip, event_id=f'late-{index}', actor=self.operator, access=self.access,
+                role_code='excavator_operator', device_id='stand', sequence=index,
+                event_type='excavator.trip.loaded', occurred_at=sent, received_at=received,
+                status=OfflineFieldEventStatus.ACCEPTED, result_payload={'time_source': 'server_receipt'},
+            )
+        loads = [
+            trip, self.trip(volume_m3=Decimal('2.25')),
+            self.trip(loaded_at=_at(26, 6), load_time_source='driver_device', volume_m3=Decimal('3')),
+            self.trip(loaded_at=_at(27, 2), load_time_source='driver_device', volume_m3=Decimal('4')),
+            self.trip(loaded_at=sent, load_time_source='driver_device'),
+        ]
+        sources = (
+            {'key': 'loaded', 'rows': [{'equipment_id': self.excavator.pk}]},
+            {'key': 'completed', 'rows': [{'equipment_id': self.truck.pk}]},
+        )
+        completions = [{'id': trip.pk, 'truck_id': self.truck.pk, 'volume_m3': trip.volume_m3}]
+        data, profile = equipment_hour_breakdown(date(2026, 11, 26), _at(27, 1, 15), sources, loads, completions)
+        buckets = data['equipment'][sources[0]['rows'][0]['hours_key']]
+        self.assertEqual(buckets[16], {'count': 2, 'missing': 1, 'volume': Decimal('19.75')})
+        self.assertEqual({key: buckets[key]['volume'] for key in ('unknown', 'outside', 'ahead')},
+                         {'unknown': Decimal('2.25'), 'outside': 3, 'ahead': 4})
+        self.assertEqual(sum(bucket['volume'] for bucket in buckets.values()), 29)
+        self.assertEqual(sum(bucket['count'] for bucket in buckets.values()), 5)
+        self.assertEqual(data['equipment'][sources[1]['rows'][0]['hours_key']][17]['volume'], Decimal('19.75'))
+        self.assertEqual((profile['peak']['label'], profile['unplaced'], profile['missing_volume']), ('23:00', 3, 1))
+        self.assertEqual(data['shifts'][1]['hours'][-1]['label'], '01:00')
+        self.assertTrue(data['shifts'][1]['hours'][-1]['current'])
+
+    def test_overview_hides_hourly_data_for_a_machine_with_an_out_of_scope_contributor(self):
+        outside = Employee.objects.create(full_name='За пределами участка')
+        shift = EmployeeShift.objects.create(employee=outside, equipment=self.excavator, shift_type=ShiftType.DAY,
+                                             opened_at=_at(26, 7), closed_at=_at(26, 19))
+        visible = self.trip(volume_m3=Decimal('30'))
+        other = self.trip(volume_m3=Decimal('10'))
+        other.loading_shift = shift
+        other.save(update_fields=['loading_shift'])
+        row = {'equipment_id': self.excavator.pk, 'card_url': '/detail/'}
+        sources = ({'key': 'loaded', 'rows': [row]}, {'key': 'completed', 'rows': []})
+        data, profile = equipment_hour_breakdown(
+            date(2026, 11, 26), _at(27, 7), sources, [visible, other], [], employee_scope=[self.operator.pk],
+        )
+        self.assertEqual(data['equipment'], {})
+        self.assertNotIn('hours_key', row)
+        self.assertFalse(row['card_url'])
+        self.assertIsNone(profile)
 
     def test_free_bucket_keeps_original_device_timestamp_for_both_machines(self):
         receipt_time = _at(27, 1, 15)

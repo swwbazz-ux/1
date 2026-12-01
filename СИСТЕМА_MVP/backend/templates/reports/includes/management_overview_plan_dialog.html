@@ -1,0 +1,14 @@
+<dialog class="overview-dialog" id="overview-source-plan" data-overview-source="plan" aria-labelledby="overview-plan-title">
+    <header class="overview-dialog-head">
+        <div><p>Производственные сутки · {{ selected_date|date:"d.m.Y" }}</p><h2 id="overview-plan-title">План и факт по сменам</h2></div>
+        <form method="dialog"><button class="overview-close" aria-label="Закрыть план">Закрыть</button></form>
+    </header>
+    <div class="overview-hour-totals">
+        <div><span>Суточный план</span><strong>{% if daily_plan_total %}{{ daily_plan_total|floatformat:"-2g" }} м³{% else %}Не задан{% endif %}</strong></div>
+        <div><span>Разгружено самосвалами</span><strong>{{ daily_total_volume|floatformat:"-2g" }} м³</strong></div>
+    </div>
+    <table class="overview-table overview-plan-table">
+        <thead><tr><th scope="col">Смена</th><th scope="col">План, м³</th><th scope="col">Разгружено, м³</th></tr></thead>
+        <tbody>{% for item in daily_shift_comparison %}<tr><th scope="row">{{ item.label }}</th><td>{% if item.plan %}{{ item.plan|floatformat:"-2g" }}{% else %}Не задан{% endif %}</td><td>{{ item.volume|floatformat:"-2g" }}</td></tr>{% endfor %}</tbody>
+    </table>
+</dialog>
