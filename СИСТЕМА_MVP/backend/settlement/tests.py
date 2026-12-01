@@ -8219,52 +8219,107 @@ class SettlementOccupancyWorkflowTests(TestCase):
         self.assertEqual(imported.replaced_by_occupancy.work_shift, 'day')
         self.assertIsNone(imported.replaced_by_occupancy.shift_official_assignment_id)
 
-    def test_legacy_relocation_is_forbidden_but_exact_release_is_allowed(self):
-        moment = timezone.now().replace(microsecond=0)
+    def test_manual_relocation_uses_the_republished_assignment(self):
+        self.authenticate(self.client, self.clerk_access)
+        with mock.patch('settlement.services.timezone.now', return_value=timezone.now() - timedelta(minutes=1)):
+            self.assertEqual(self.post_settle().status_code, 201)
+        original = EmployeeBedOccupancy.objects.get(resident=self.candidate_resident)
+        stale_assignment = original.shift_official_assignment
+        EquipmentAssignment._base_manager.filter(pk=stale_assignment.pk).update(status=AssignmentStatus.CANCELLED)
+        old_plan = stale_assignment.source_crew_plan_slot.plan
+        old_plan.status = CrewPlanStatus.SUPERSEDED
+        old_plan.save(update_fields=['status'])
+        plan = CrewPlan.objects.create(
+            work_date=old_plan.work_date, role=old_plan.role, revision=old_plan.revision + 1,
+            status=CrewPlanStatus.PUBLISHED, published_by=self.clerk, published_at=timezone.now(),
+        )
+        night_slot = CrewPlanSlot.objects.create(
+            plan=plan,
+            equipment=stale_assignment.equipment,
+            shift_type=SettlementCohortMember.WorkShift.NIGHT,
+            employee=self.candidate,
+            baseline_employee=self.candidate,
+        )
+        night = EquipmentAssignment(
+            employee=self.candidate, role=stale_assignment.role, equipment=stale_assignment.equipment,
+            shift_type=night_slot.shift_type, assigned_by=self.clerk, status=AssignmentStatus.ACCEPTED,
+            accepted_at=stale_assignment.accepted_at,
+            source_kind=EquipmentAssignment.SourceKind.DEPUTY_PUBLISHED_PLAN,
+            source_crew_plan_slot=night_slot,
+        )
+        night.full_clean()
+        EquipmentAssignment._base_manager.bulk_create([night])
+        EquipmentAssignment._base_manager.filter(pk=night.pk).update(assigned_at=stale_assignment.assigned_at)
+
+        moved = self.post_settle(action='relocate', bed=self.transferred_beds[1])
+        self.assertEqual(moved.status_code, 201, moved.json())
+        self.assertEqual(moved.json()['occupancy']['category_exception'], '')
+        original.refresh_from_db()
+        replacement = original.replaced_by_occupancy
+        self.assertEqual(replacement.work_shift, SettlementCohortMember.WorkShift.NIGHT)
+        self.assertEqual(replacement.shift_official_assignment_id, night.pk)
+        self.assertEqual(original.shift_official_assignment_id, stale_assignment.pk)
+
+    def test_manual_relocation_confirms_missing_shift_and_category_together(self):
+        self.authenticate(self.client, self.clerk_access)
+        with mock.patch('settlement.services.timezone.now', return_value=timezone.now() - timedelta(minutes=1)):
+            self.assertEqual(self.post_settle().status_code, 201)
+        original = EmployeeBedOccupancy.objects.get(resident=self.candidate_resident)
+        EquipmentAssignment._base_manager.filter(pk=original.shift_official_assignment_id).update(
+            status=AssignmentStatus.CANCELLED,
+        )
+        self.candidate.personnel_position = None
+        self.candidate.save(update_fields=['personnel_position'])
+        target = PhysicalBed.objects.filter(
+            room__dormitory_id=original.physical_bed.room.dormitory_id,
+            room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+            room__room_type=PhysicalRoom.RoomType.STANDARD,
+        ).exclude(room_id=original.physical_bed.room_id).first()
+
+        warning = self.post_settle(action='relocate', bed=target)
+        self.assertEqual(warning.status_code, 400, warning.json())
+        self.assertIn('Уточните категорию кадровой должности', warning.json()['error'])
+        self.assertIn('Официальная смена сотрудника требует уточнения', warning.json()['error'])
+        original.refresh_from_db()
+        self.assertIsNone(original.terminated_at)
+
+        moved = self.post_settle(
+            action='relocate', bed=target, category_exception=warning.json()['category_exception'],
+        )
+        self.assertEqual(moved.status_code, 201, moved.json())
+        self.assertIn(warning.json()['error'], moved.json()['occupancy']['category_exception'])
+        original.refresh_from_db()
+        replacement = original.replaced_by_occupancy
+        self.assertEqual(replacement.physical_bed_id, target.pk)
+        self.assertEqual(original.terminated_at, replacement.starts_at)
+        self.assertIsNone(replacement.work_shift)
+        self.assertIsNone(replacement.shift_official_assignment_id)
+        self.assertEqual(replacement.watch_period_id, original.watch_period_id)
+        self.assertEqual(replacement.cohort_member_id, original.cohort_member_id)
+
+    def test_legacy_relocation_is_available_with_a_shift_warning(self):
         legacy = EmployeeBedOccupancy.objects.create(
             resident=self.candidate_resident,
             physical_bed=self.transferred_beds[0],
             assignment_type=EmployeeBedOccupancy.AssignmentType.PERMANENT,
-            settled_at=moment - timedelta(hours=1),
-            starts_at=moment - timedelta(hours=1),
+            starts_at=timezone.now() - timedelta(hours=1),
             settled_by=self.clerk,
         )
-        untouched = EmployeeBedOccupancy.objects.create(
-            resident=self.second_candidate_resident,
-            physical_bed=self.transferred_beds[2],
-            assignment_type=EmployeeBedOccupancy.AssignmentType.PERMANENT,
-            settled_at=moment - timedelta(hours=1),
-            starts_at=moment - timedelta(hours=1),
-            settled_by=self.clerk,
+        EquipmentAssignment._base_manager.filter(employee=self.candidate).update(
+            status=AssignmentStatus.CANCELLED,
         )
         self.authenticate(self.client, self.clerk_access)
-        self.client.post(reverse('settlement_control_acquire'))
-
-        relocate = self.client.post(
-            reverse('settlement_occupancy_create'),
-            data={
-                'action': 'relocate',
-                'occupancy_id': legacy.pk,
-                'bed_stable_id': self.transferred_beds[1].stable_id,
-            },
-            content_type='application/json',
+        target = self.transferred_beds[1]
+        warning = self.post_settle(action='relocate', bed=target)
+        self.assertEqual(warning.status_code, 400, warning.json())
+        self.assertEqual(warning.json()['code'], 'settlement.manual.shift_unconfirmed')
+        moved = self.post_settle(
+            action='relocate', bed=target, category_exception=warning.json()['category_exception'],
         )
-        release = self.client.post(
-            reverse('settlement_occupancy_create'),
-            data={'action': 'release', 'occupancy_id': legacy.pk},
-            content_type='application/json',
-        )
-
-        self.assertEqual(relocate.status_code, 409)
-        self.assertEqual(
-            relocate.json()['code'],
-            'settlement.manual.legacy_relocation_forbidden',
-        )
-        self.assertEqual(release.status_code, 200)
+        self.assertEqual(moved.status_code, 201, moved.json())
         legacy.refresh_from_db()
-        untouched.refresh_from_db()
-        self.assertIsNotNone(legacy.terminated_at)
-        self.assertIsNone(untouched.terminated_at)
+        self.assertEqual(legacy.replaced_by_occupancy.physical_bed_id, target.pk)
+        self.assertIsNone(legacy.replaced_by_occupancy.work_shift)
 
     def test_relocation_uses_exact_occupancy_and_ignores_subject_context_hints(self):
         self.authenticate(self.client, self.clerk_access)
@@ -8618,8 +8673,8 @@ class SettlementMutualRelocationConcurrencyTests(TransactionTestCase):
         self.assertEqual(
             results,
             [
-                ('validation', ('settlement.manual.legacy_relocation_forbidden',)),
-                ('validation', ('settlement.manual.legacy_relocation_forbidden',)),
+                ('validation', ('settlement.bed.interval_overlap',)),
+                ('validation', ('settlement.bed.interval_overlap',)),
             ],
         )
         self.assertEqual(
