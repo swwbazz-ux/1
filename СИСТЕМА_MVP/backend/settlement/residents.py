@@ -526,7 +526,12 @@ def update_resident_card(
             setattr(resident, field_name, value)
             changed_fields.append(field_name)
     if watch_shift:
-        save_watch_shift(employee=resident.employee, actor_access=actor_access, **watch_shift)
+        from .services import effective_occupancy_at_q
+
+        occupancy = resident.bed_occupancies.using(using).filter(
+            effective_occupancy_at_q(timezone.now()),
+        ).order_by('pk').first()
+        save_watch_shift(employee=resident.employee, actor_access=actor_access, occupancy=occupancy, **watch_shift)
     if not changed_fields:
         return resident
 

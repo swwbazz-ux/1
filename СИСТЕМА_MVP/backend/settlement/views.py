@@ -1921,7 +1921,7 @@ def _resident_card_payload(resident):
         **_resident_stay_fields(occupancy, editable=editable),
         'work_assignment': work,
         'watch_shift_edit': (
-            watch_shift_editor(resident.employee, production_work_date(moment))
+            watch_shift_editor(resident.employee, production_work_date(moment), occupancy=occupancy)
             if editable and resident.employee_id else None
         ),
         'id': resident.pk,

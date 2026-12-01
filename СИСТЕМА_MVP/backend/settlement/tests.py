@@ -6651,6 +6651,65 @@ class SettlementOccupancyWorkflowTests(TestCase):
             self.assertEqual(row['employee'], self.candidate.full_name)
             self.assertEqual(viewer.post(url, data=payload, content_type='application/json').status_code, 403)
 
+    def test_clerk_changes_shift_for_housed_employee_without_watch_profile(self):
+        from shifts.watch_shift_changes import watch_shift_changes_for_display, watch_shifts_on
+
+        self.authenticate(self.client, self.clerk_access)
+        self.assertEqual(self.post_settle().status_code, 201)
+        occupied = EmployeeBedOccupancy.objects.get(resident=self.candidate_resident)
+        self.assertEqual(occupied.watch_period_id, self.watch_period.pk)
+        models.QuerySet.update(
+            Employee.objects.filter(pk=self.candidate.pk), watch_composition=None,
+            status=Employee.Status.NOT_ACTIVATED,
+        )
+        today = production_work_date()
+        other_watch = WatchPeriod.objects.create(
+            name='Другой действующий период', starts_on=today, ends_on=today + timedelta(days=4),
+        )
+        url = reverse('settlement_resident_detail', args=[self.candidate_resident.pk])
+        card = self.client.get(url).json()['resident']
+        self.assertEqual(card['watch_shift_edit']['watch_id'], self.watch_period.pk)
+        self.assertEqual({period['id'] for period in card['watch_shift_edit']['periods']}, {self.watch_period.pk, other_watch.pk})
+
+        checkout, _ = production_day_bounds(self.watch_period.ends_on + timedelta(days=1))
+        # Reproduce a legacy imported stay without a reference to the watch calendar.
+        queryset = EmployeeBedOccupancy.objects.filter(pk=occupied.pk)
+        models.QuerySet.update(queryset, watch_period=None, cohort_member=None, ends_at=checkout)
+        editor = self.client.get(url).json()['resident']['watch_shift_edit']
+        self.assertEqual(editor['watch_id'], self.watch_period.pk)
+        self.assertEqual(
+            next(period['end_date'] for period in editor['periods'] if period['id'] == editor['watch_id']),
+            self.watch_period.ends_on.isoformat(),
+        )
+
+        models.QuerySet.update(queryset, ends_at=None)
+        editor = self.client.get(url).json()['resident']['watch_shift_edit']
+        self.assertIsNone(editor['watch_id'])
+        data = {'revision': card['revision'], 'watch_shift': {
+            'watch_id': self.watch_period.pk, 'expected_revision': editor['revision'],
+            'effective_on': today.isoformat(), 'shift_type': 'night',
+        }}
+        saved = self.client.post(url, data=data, content_type='application/json')
+        self.assertEqual(saved.status_code, 200, saved.json())
+        self.assertEqual(saved.json()['resident']['work_assignment']['shift_label'], 'Ночь')
+        self.assertEqual(saved.json()['resident']['watch_shift_edit']['watch_id'], self.watch_period.pk)
+        rows = watch_shift_changes_for_display(today)
+        self.assertTrue(any(row['employee_id'] == self.candidate.pk and row['shift_type'] == 'night' for row in rows))
+        self.assertEqual(watch_shifts_on(self.watch_period.ends_on + timedelta(days=1), employee_ids=[self.candidate.pk]), {})
+        data['watch_shift']['watch_id'] = other_watch.pk
+        stale = self.client.post(url, data=data, content_type='application/json')
+        self.assertEqual(stale.status_code, 409, stale.json())
+
+    def test_shift_editor_explains_missing_calendar_period(self):
+        from shifts.watch_shift_changes import watch_shift_editor
+
+        self.authenticate(self.client, self.clerk_access)
+        self.assertEqual(self.post_settle().status_code, 201)
+        occupancy = EmployeeBedOccupancy.objects.get(resident=self.candidate_resident)
+        WatchPeriod.objects.filter(is_active=True).update(is_active=False)
+        editor = watch_shift_editor(self.candidate, production_work_date(), occupancy=occupancy)
+        self.assertIn('В календаре нет действующей вахты', editor['unavailable_reason'])
+
     def test_future_watch_shift_is_pending_until_selected_date(self):
         from shifts.watch_shift_changes import watch_shifts_on
 

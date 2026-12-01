@@ -2104,21 +2104,36 @@
             ["Уточнить расстановку", "", null, "", "warning"]
         );
         var schedule = resident.watch_shift_edit;
-        if (editing && schedule) {
+        if (editing && schedule?.unavailable_reason) {
+            fields.push(["Рабочая смена", schedule.unavailable_reason]);
+        } else if (editing && schedule?.periods?.length) {
             var shiftSelect = document.createElement("select");
             shiftSelect.name = "watch_shift_type";
             shiftSelect.add(new Option("Оставить смену", ""));
             shiftSelect.add(new Option("День", "day"));
             shiftSelect.add(new Option("Ночь", "night"));
+            var periodSelect = document.createElement("select");
+            periodSelect.name = "watch_shift_period";
+            periodSelect.add(new Option("Выберите вахту", ""));
+            schedule.periods.forEach(function (period) {
+                periodSelect.add(new Option(period.label, period.id));
+            });
+            periodSelect.value = schedule.watch_id || "";
             var shiftDate = residentInput("watch_shift_start", schedule.min_date, {type: "date"});
             shiftDate.min = schedule.min_date;
-            shiftDate.max = schedule.end_date;
-            shiftDate.disabled = true;
-            shiftSelect.addEventListener("change", function () {
-                shiftDate.disabled = !shiftSelect.value;
-                shiftDate.required = Boolean(shiftSelect.value);
-            });
-            fields.push(["Рабочая смена до " + schedule.end_label, "", shiftSelect]);
+            function syncWatchShiftFields() {
+                var period = schedule.periods.find(function (item) { return String(item.id) === periodSelect.value; });
+                periodSelect.required = Boolean(shiftSelect.value);
+                shiftDate.disabled = !shiftSelect.value || !period;
+                shiftDate.required = !shiftDate.disabled;
+                shiftDate.max = period?.end_date || "";
+            }
+            shiftSelect.addEventListener("change", syncWatchShiftFields);
+            periodSelect.addEventListener("change", syncWatchShiftFields);
+            syncWatchShiftFields();
+            fields.push(["Рабочая смена", "", shiftSelect]);
+            if (schedule.periods.length > 1) fields.push(["До конца вахты", "", periodSelect]);
+            else fields.push(["До конца вахты", schedule.periods[0].end_label]);
             fields.push(["Дата начала смены", "", shiftDate]);
         } else if (schedule && schedule.pending_label) {
             fields.push(["Запланированная смена", schedule.pending_label]);
@@ -2274,11 +2289,12 @@
             var watch = openedResident.watch_shift_edit;
             if (watch && changes.watch_shift_type) {
                 changes.watch_shift = {
-                    watch_id: watch.watch_id, expected_revision: watch.revision,
+                    watch_id: Number(changes.watch_shift_period || watch.watch_id), expected_revision: watch.revision,
                     effective_on: changes.watch_shift_start, shift_type: changes.watch_shift_type
                 };
             }
             delete changes.watch_shift_type;
+            delete changes.watch_shift_period;
             delete changes.watch_shift_start;
             var oldStay = openedResident.stay_edit;
             if (oldStay) {
