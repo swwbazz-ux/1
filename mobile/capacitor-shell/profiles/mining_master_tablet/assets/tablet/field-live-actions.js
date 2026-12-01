@@ -724,6 +724,7 @@
         fragmentRequest={key,at:Date.now()};
         try{
             await win.applyOperationalStateRefresh({version,events:[],eventsTruncated:true});
+            if(last===state)win.CopperTabletPlanning?.sync?.(state);
         }catch(_){/* A failed fragment leaves the signed local snapshot visible. */}
     }
     function schedulePaint(){
@@ -748,7 +749,10 @@
                 const element=board();
                 const boardVersion=Number(element?.dataset.operationalStateVersion||0);
                 const canonical=(!state.outbox.length || state.historical_queue_only) && !state.sync.needs_reconcile && state.server_version>=boardVersion;
-                if(state.outbox.length || activeLocal() || (canonical && (hadPending || state.server_version>boardVersion)))updateProjection(state);
+                if(state.outbox.length || activeLocal() || (canonical && (hadPending || state.server_version>boardVersion))){
+                    updateProjection(state);
+                    win.CopperTabletPlanning?.sync?.(state);
+                }
                 const planOnly=planOnlySnapshot(state,remote);
                 if(element && planOnly)paintSnapshotCards(state,planOnly.cards);
                 if(canonical){

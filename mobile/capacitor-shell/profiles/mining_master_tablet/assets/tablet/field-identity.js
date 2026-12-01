@@ -358,7 +358,8 @@
     };
     function resumable(state){
         const actor=state.actor;
-        return actor?.verified && actor.role===ROLE && !state.locked && state.shift?.is_open && !state.server_shift_closed &&
+        return actor?.verified && actor.role===ROLE && !state.locked && state.shift?.is_open &&
+            (!state.server_shift_closed || state.can_finish_local_shift) &&
             !actor.grant_cleared && (!actor.grant_until || Date.parse(actor.grant_until)>Date.now());
     }
     function reportRecovery(result,source){
@@ -370,7 +371,8 @@
         try{route=decodeURIComponent((location.hash.split("#cr-saved-board=")[1]||ROOT).split("&startup=1")[0]);}catch{route=ROOT;}
         const startup=doc.documentElement.hasAttribute("data-cr-startup") || location.hash.endsWith("&startup=1");
         const state=await ledger().reconcile();
-        if(!resumable(state) && route!==LOGIN+"?intent=start_shift")route=LOGIN;
+        if(state.can_finish_local_shift && resumable(state))route=ROOT;
+        else if(!resumable(state) && route!==LOGIN+"?intent=start_shift")route=LOGIN;
         let restored=false;
         try{restored=await win.FieldArchive.render(route,{actor:state.actor});}
         catch{reportRecovery("archive_error","bootstrap");}
@@ -433,11 +435,14 @@
             paintConnection();
             reportQueuedAction(state);
             if(!board){
-                if(location.pathname===LOGIN && state.shift_blocked && !authBusy)
-                    notice(OCCUPIED);
+                if(location.pathname===LOGIN && !authBusy){
+                    if(state.can_finish_local_shift && resumable(state))
+                        await win.FieldArchive.render(ROOT,{actor:state.actor});
+                    else if(state.shift_blocked)notice(OCCUPIED);
+                }
                 return;
             }
-            const closed=state.locked || state.server_shift_closed ||
+            const closed=state.locked || state.server_shift_closed && !state.can_finish_local_shift ||
                 (state.actor?.verified && state.snapshot_ready && state.shift?.is_open===false);
             if(closed && !authBusy && !finishing){
                 if(!win.FieldLiveActions?.unsafe())await showEntry(state.actor);
@@ -448,8 +453,8 @@
                 board.dataset.dispatcherShiftOpen=String(open);
                 board.dataset.dispatcherOwnShiftOpen=String(open);
                 board.classList.toggle("is-readonly",!open);
-                if(open){
-                    doc.body.dataset.roleAccessActive="true";
+                if(open || state.can_finish_local_shift){
+                    if(open)doc.body.dataset.roleAccessActive="true";
                     const name=board.querySelector(".dispatcher-active-text strong");
                     const badge=board.querySelector(".dispatcher-active-badge"), avatar=badge?.querySelector(".dispatcher-active-avatar");
                     const parts=String(state.actor.full_name||"").trim().split(/\s+/);

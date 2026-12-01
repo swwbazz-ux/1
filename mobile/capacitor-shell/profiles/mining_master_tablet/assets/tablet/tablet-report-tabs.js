@@ -83,6 +83,12 @@
         surfaces.clear();
     }
 
+    function returnToBoard() {
+        report().cancelNavigation();
+        win.CopperMiningMasterTablet?.showTop?.();
+        hide();
+    }
+
     function buildSurface(group) {
         const frame = doc.createElement("iframe");
         frame.title = label(group);
@@ -362,10 +368,7 @@
                 if (u.origin !== location.origin) return;
                 if (u.pathname === root) {
                     if (u.hash === "#rasstanovka") win.CopperTabletPlanningEntry?.select?.();
-                    else {
-                        win.CopperMiningMasterTablet?.showTop();
-                        hide();
-                    }
+                    else returnToBoard();
                 } else if (routes.has(u.pathname)) {
                     const reuse = !!link.closest(".dispatcher-nav");
                     void open(u.pathname + u.search, {reuse}).catch(error => notice(error.message));
@@ -407,7 +410,7 @@
         if (address.origin === location.origin && address.pathname === root && !address.hash) {
             event.preventDefault();
             event.stopImmediatePropagation();
-            hide();
+            returnToBoard();
         }
     }, true);
     const check = () => { void readLedger().catch(() => {}); };

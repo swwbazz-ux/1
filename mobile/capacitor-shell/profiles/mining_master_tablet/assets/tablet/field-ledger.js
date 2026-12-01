@@ -144,27 +144,34 @@
             remote.server_version<s.sync.applied_version)return null;
         const local=e=>e.actor_key===a.key && e.actor_generation===a.generation && e.local_shift_id===sh.local_shift_id;
         const opening=s.outbox.find(e=>e.type==="shift.open" && local(e));
-        if(opening && !sh.server_id && positive(remote.blocking_shift?.server_id))return "occupied";
+        if(opening && !sh.server_id){
+            if(positive(remote.blocking_shift?.server_id))return "occupied";
+            if(opening.status==="conflict")return "unbound";
+        }
         // A missing server shift alone does not invalidate a signed offline opening.
         const closed=opening ? opening.status==="conflict" :
             Boolean(sh.server_id) || s.outbox.some(e=>local(e) && e.status==="conflict");
         return closed?"closed":null;
     }
+    const canFinishLocal=problem=>problem==="occupied" || problem==="unbound";
     function summary(s){
         let blocked=0;
         for(const event of s.outbox)if(event.status==="auth" || event.status==="conflict")blocked++;
         const shiftProblem=serverShiftProblem(s);
         return {...s,deferred:undefined,lease:undefined,shift:shiftOf(s),server_version:s.sync.applied_version,storage_ok:true,
             historical_queue_only:priorShiftQueue(s,s.actor,shiftOf(s)),
-            server_shift_closed:!!shiftProblem,shift_blocked:shiftProblem==="occupied",pending_count:s.outbox.length,blocked_count:blocked,
+            server_shift_closed:!!shiftProblem,shift_blocked:shiftProblem==="occupied",can_finish_local_shift:canFinishLocal(shiftProblem),
+            pending_count:s.outbox.length,blocked_count:blocked,
             sync:{...s.sync,status:blocked?"blocked":s.outbox.length?"pending":"local"}};
     }
     function read(){return stateTx(false,summary);}
-    function requireWork(s){
+    function requireWork(s,{closing=false}={}){
         if(!s.actor||s.locked||!s.actor.verified||!s.actors[s.actor.key]?.verified)throw error("actor_not_verified","Войдите под своей учётной записью.");
         requireCurrentGrant(s.actor);
         if(!s.snapshot_ready)throw error("initial_snapshot_required","Для первой загрузки парка нужна связь.");
-        if(!shiftOf(s).is_open || serverShiftProblem(s))throw error("own_shift_required","Действие доступно в собственной открытой смене.");
+        const problem=serverShiftProblem(s);
+        if(!shiftOf(s).is_open || problem && !(closing && canFinishLocal(problem)))
+            throw error("own_shift_required","Действие доступно в собственной открытой смене.");
     }
     function requireCurrentGrant(a){
         if(a.grant_cleared || (a.grant_until && !(Date.parse(a.grant_until)>Date.now())))throw error("grant_expired","Для продолжения обновите личный допуск при наличии связи.");
@@ -257,7 +264,7 @@
     function closeShift(){
         return commit(s=>{
             if(!shiftOf(s).is_open)throw error("own_shift_required","Нет открытой смены.");
-            requireWork(s);return {type:"shift.close",payload:{},reduce:(st,e)=>{
+            requireWork(s,{closing:true});return {type:"shift.close",payload:{},reduce:(st,e)=>{
                 const sh=shiftOf(st);sh.is_open=false;sh.closed_at=e.occurred_at;st.locked=true;
             }};
         });

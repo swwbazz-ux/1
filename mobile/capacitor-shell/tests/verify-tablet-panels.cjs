@@ -373,6 +373,7 @@ const { chromium } = require(process.env.COPPER_PLAYWRIGHT_MODULE || 'playwright
       let previous;
       window.CopperTabletDraft = {
         load: () => current,
+        viewFromLedger: () => current,
         save: (payload, ctx) => {
           window.draftSaves.push(payload);
           previous = current.payload;
@@ -423,6 +424,26 @@ const { chromium } = require(process.env.COPPER_PLAYWRIGHT_MODULE || 'playwright
       [{excavator_id: 2, truck_ids: []}, {excavator_id: 3, truck_ids: [9]}]
     ]);
     assert.equal(await page.evaluate(() => fixturePosts.length), 0);
+    await page.evaluate(() => {
+      const liveBoard=document.querySelector('.dispatcher-board');
+      const tile=liveBoard.querySelector('.dispatcher-trucks [data-dispatcher-drag="truck"]');
+      const added=tile.cloneNode(true);
+      added.dataset.equipmentId='88';
+      added.querySelector('strong').textContent='88';
+      tile.parentElement.append(added);
+      CopperTabletPlanning.sync({
+        draft:{payload:{}},inventory:{trucks:[9,58,88].map(id=>({id}))}
+      });
+    });
+    await draft.locator('.dispatcher-trucks [data-equipment-id="88"]').waitFor({state:'attached'});
+    assert.equal(await page.evaluate(() => {
+      const saved=document.implementation.createHTMLDocument();
+      saved.documentElement.setAttribute('data-cr-saved-board','');
+      saved.body.append(saved.importNode(document.querySelector('.dispatcher-board'),true));
+      return CopperTabletPlanning.projectSavedBoard(saved,{excavators:[{excavator_id:3,truck_ids:[9,88]}]}) &&
+        !!saved.querySelector('.dispatcher-complex-card[data-equipment-id="3"] .complex-truck-tile[data-equipment-id="88"]');
+    }),true);
+    checks.push('planning refreshes the fleet in a retained frame and projects into a saved board without a draft undo button');
     await page.evaluate(() => CopperTabletPlanning.close());
     checks.push('a draft move and its one-step undo change only the draft');
     // Reproduce the CSS fallback of the real scriptless planning frame. The

@@ -338,8 +338,21 @@ async function entry(browser,mode){
                 await FieldLedger.putTicket(a.key,a.generation,"old-ticket");
                 await FieldLedger.openShift(a);
                 await FieldLedger.flush(async e=>({id:e.id,actor_key:e.actor_key,actor_id:e.actor_id,
-                    actor_access_id:e.actor_access_id,status:"conflict",code:"shift_occupied"}));
-                await FieldLedger.closeShift();await FieldLedger.lock();
+                    actor_access_id:e.actor_access_id,status:"conflict",code:"shift_occupied",snapshot:closed}));
+                const rejected=await FieldLedger.read();
+                if(!rejected.server_shift_closed || !rejected.can_finish_local_shift || rejected.shift.server_id)
+                    throw Error("Rejected opening must remain available for local completion only");
+                const denied=await FieldLedger.command("live.assign",{}).then(()=>false,e=>e.code==="own_shift_required");
+                if(!denied)throw Error("A rejected opening must not authorize work");
+                const board=document.createElement("section"), slot=document.createElement("div");
+                board.className="dispatcher-board";
+                slot.className="dispatcher-shift-slot";
+                board.append(slot);document.body.append(board);
+                await FieldIdentity.paint();
+                if(!board.classList.contains("is-readonly") || !slot.querySelector('button[value="end_shift"]'))
+                    throw Error("The usual shift finish action must stay visible on the readonly board");
+                await FieldIdentity.finish();
+                board.remove();
                 window.FieldTransport.refresh=()=>FieldLedger.flush(async e=>{
                     await window.recordArchiveDelivery(e.type);
                     const ack={id:e.id,actor_key:e.actor_key,actor_id:e.actor_id,actor_access_id:e.actor_access_id,status:"applied"};

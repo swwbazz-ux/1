@@ -269,7 +269,8 @@
         route=routeOf(route);if(!route||rendering)return false;
         const state=await win.FieldLedger.read();
         actor=actor||state.actor;
-        if(!route.startsWith(login) && (!scope(actor)||state.locked || !state.shift?.is_open || state.server_shift_closed))route=login;
+        if(!route.startsWith(login) && (!scope(actor)||state.locked || !state.shift?.is_open ||
+            state.server_shift_closed && !(state.can_finish_local_shift && route===root)))route=login;
         if(win.FieldReports?.handles(route))return win.FieldReports.open(route);
         const entry=route.startsWith(login);
         const cached=await record("pages",pageKey(actor,entry?credentials:route));

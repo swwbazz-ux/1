@@ -69,6 +69,16 @@
         const live={excavators:cards.filter(numeric).map(card=>({excavator_id:numeric(card),truck_ids:[...card.querySelectorAll(truckSelector)].map(numeric)}))};
         return {cards,zones,excavators,trucks,live};
     }
+    const fleetKinds=["trucks","excavators"];
+    function refreshCatalog(state) {
+        const board=state.source.querySelector(".dispatcher-board");
+        if(!board)return false;
+        const latest=catalog(board);
+        const changed=fleetKinds.some(kind=>latest[kind].size!==state.catalog[kind].size ||
+            [...latest[kind].keys()].some(id=>!state.catalog[kind].has(id)));
+        if(changed)state.catalog=latest;
+        return changed;
+    }
     function parentNavigation(state, frameDoc, close) {
         const {source}=state;
         const originals=[...source.querySelectorAll(".dispatcher-nav a")];
@@ -395,7 +405,7 @@
         const activateButton=state.doc.querySelector("[data-plan-activate]");
         if(activateButton)activateButton.disabled=!mayEdit(state);
         showSelection(state);
-        global.CopperMiningMasterTablet.labelPlacementUndo(state.undoButton,
+        if(state.undoButton)global.CopperMiningMasterTablet.labelPlacementUndo(state.undoButton,
             mayEdit(state)?state.value.undoLabel:"");
         fitDraftRacks(state);
     }
@@ -583,6 +593,7 @@
         return state.ready.then(ready=>{
             if(!ready || current!==state || requested!==activation)return false;
             global.CopperTabletReportTabs?.hide?.();
+            if(!state.busy && !state.dragging && state.modal.hidden && refreshCatalog(state))renderPlan(state);
             state.panels?.request("top", true);
             state.frame.hidden=false;
             fitDraftRacks(state);
@@ -721,7 +732,14 @@
         const draft=current;
         if(!draft?.value || !state.draft?.payload || draft.busy || draft.dragging || !draft.modal.hidden)return;
         const next=global.CopperTabletDraft.viewFromLedger?.(state);
-        if(!next || (next.revision===draft.value.revision && next.undoLabel===draft.value.undoLabel))return;
+        if(!next || next.revision<draft.value.revision)return;
+        const fleetChanged=fleetKinds.some(kind=>{
+            const entries=state.inventory?.[kind], cached=draft.catalog[kind];
+            return Array.isArray(entries) && (entries.length!==cached.size ||
+                entries.some(({id})=>!cached.has(Number(id))));
+        });
+        const refreshed=fleetChanged && refreshCatalog(draft);
+        if(!refreshed && next.revision===draft.value.revision && next.undoLabel===draft.value.undoLabel)return;
         draft.value=next;
         renderPlan(draft);
         if(!draft.frame.hidden)search(draft);

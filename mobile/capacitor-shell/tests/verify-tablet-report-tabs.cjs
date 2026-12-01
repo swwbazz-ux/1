@@ -8,6 +8,7 @@ const origin = "https://mining-master.driverform.ru";
 const root = "/mining-master/tablet/";
 const analytics = root + "dispatcher/management/";
 const journal = root + "dispatcher/shift-log/";
+const allReports = root + "dispatcher/reports/";
 const assets = path.join(__dirname, "../profiles/mining_master_tablet/assets/tablet");
 const nav = '<nav class="dispatcher-nav"><a href="' + root + '">Пульт</a><a href="' + analytics +
     '">Аналитика</a><a href="' + journal + '">Журнал</a><a href="' + root + 'dispatcher/reports/">Отчёты</a></nav>';
@@ -23,7 +24,8 @@ const makeReport = (title, value) => '<!doctype html><html data-cr-field-local="
     '<section class="dispatcher-command-main"><div class="dispatcher-command-context"><strong>' + title +
     "</strong></div>" + nav + "</section><section></section><section></section></div></header>" +
     '<div class="dispatcher-analytics-toolbar"><div class="dispatcher-report-actions">' +
-    '<button type="button" onclick="window.print()">Печать</button></div></div>' +
+    '<button type="button" onclick="window.print()">Печать</button><a href="' + allReports +
+    '">Все отчёты</a></div></div>' +
     '<form data-auto-filter-form><select name="shift"><option value="">Все смены</option><option value="night">Ночь</option></select></form>' +
     '<div class="dispatcher-analytics-grid"><article class="dispatcher-report-card" id="volume">' + value +
     '</article><article class="dispatcher-report-card" id="unchanged">Постоянные данные</article>' +
@@ -170,6 +172,24 @@ const makeReport = (title, value) => '<!doctype html><html data-cr-field-local="
                 await page.waitForFunction(() => document.body.dataset.reportTab === "");
             }
             assert.equal(await page.evaluate(() => archiveBoardClicks), 0, "warm return does not reload the saved board");
+            await page.evaluate(path => {
+                const capture = FieldArchive.capture, open = FieldReports.open;
+                FieldArchive.capture = (address, ...args) => address !== path ? capture(address, ...args) :
+                    new Promise(resolve => {
+                        window.releaseReport = async () => resolve(await capture(address, ...args));
+                    });
+                FieldReports.open = (address, ...args) => {
+                    const request = open(address, ...args);
+                    if (new URL(address, location.href).pathname === path) window.documentReport = request;
+                    return request;
+                };
+            }, allReports);
+            await hostNav.getByRole("link", {name:"Журнал", exact:true}).click();
+            await activity.getByRole("link", {name:"Все отчёты", exact:true}).click();
+            await page.waitForFunction(() => typeof window.releaseReport === "function");
+            await hostNav.getByRole("link", {name:"Пульт", exact:true}).click();
+            await page.evaluate(async () => { await releaseReport(); await documentReport; });
+            assert.equal(await page.evaluate(() => printRequests.length), 1, "late report must not replace the board");
             await context.setOffline(true);
             await page.evaluate(() => { state.server_shift_closed = true; dispatchEvent(new Event("fieldledgerchange")); });
             await page.locator("iframe[data-cr-report-frame]").first().waitFor({state:"detached"});
