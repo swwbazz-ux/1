@@ -64,7 +64,9 @@ jobs:
           python manage.py check
           python manage.py makemigrations --check --dry-run
       - name: Check map script
-        run: node --check static/js/settlement-clerk.js
+        run: |
+          node --check static/js/settlement-clerk.js
+          node --check static/js/watch-shift-changes.js
       - name: Test settlement workflows
         run: >-
           python manage.py test
@@ -76,3 +78,5 @@ jobs:
           settlement.tests.SettlementPwaContractTests
           settlement.test_temporary_placement.BedCheckinTests
           settlement.test_temporary_placement.TemporaryPlacementHttpTests
+          rotations.test_timekeeper_app_auth
+          assignments.test_deputy_planning_views
