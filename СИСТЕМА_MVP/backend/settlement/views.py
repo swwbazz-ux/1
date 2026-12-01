@@ -134,13 +134,12 @@ from .saved_previews import (
     settlement_preview_is_stale,
 )
 from .services import (
-    MANUAL_CATEGORY_EXCEPTION_LABEL,
     current_housing_excel_occupancy_ids,
     current_roster_resolution,
     build_auto_settlement_preview,
     can_edit_stay,
     effective_occupancy_at_q,
-    occupancies_with_manual_category_exception,
+    occupancy_category_exceptions,
     relocate_resident_to_bed,
     release_resident_from_bed,
     resident_stay_version,
@@ -1158,7 +1157,7 @@ def _attach_occupancy_view(rooms, moment):
         production_work_date(moment), employee_ids={resident.employee_id for resident in residents if resident.employee_id},
     )
 
-    exception_ids = occupancies_with_manual_category_exception(occupancy.pk for occupancy in occupancies)
+    exceptions = occupancy_category_exceptions(occupancy.pk for occupancy in occupancies)
 
     for room in rooms:
         room.occupied_bed_count = 0
@@ -1182,7 +1181,7 @@ def _attach_occupancy_view(rooms, moment):
             bed.stay_period = _bed_stay_period(occupancy)
             bed.occupant_name = resident.display_name
             bed.personnel_number = resident.personnel_number
-            bed.category_exception = MANUAL_CATEGORY_EXCEPTION_LABEL if str(occupancy.pk) in exception_ids else ''
+            bed.category_exception = exceptions.get(str(occupancy.pk), '')
             bed.occupant_initials = _person_initials(bed.occupant_name)
             bed.occupant_photo_url = _resident_photo_url(resident)
             for field, value in work_by_resident[resident.pk].items():
@@ -2831,10 +2830,7 @@ def _occupancy_response(occupancy):
             'assignment_type': occupancy.assignment_type,
             'assignment_type_label': occupancy.get_assignment_type_display(),
             'placement_reason': occupancy.placement_reason,
-            'category_exception': (
-                MANUAL_CATEGORY_EXCEPTION_LABEL
-                if str(occupancy.pk) in occupancies_with_manual_category_exception([occupancy.pk]) else ''
-            ),
+            'category_exception': occupancy_category_exceptions([occupancy.pk]).get(str(occupancy.pk), ''),
         },
         'room': {
             'id': room.pk,
@@ -2913,6 +2909,7 @@ def settlement_occupancy_create_view(request):
                 control_context=control_context,
                 confirm_itr=payload.get('confirm_itr') is True,
                 placement_reason=payload.get('placement_reason', '') or '',
+                category_exception=payload.get('category_exception', ''),
             )
         elif action == 'swap':
             replacements = swap_resident_beds(
@@ -2981,7 +2978,7 @@ def settlement_occupancy_create_view(request):
         }:
             status = 404
         result = {'ok': False, 'error': message, 'code': code}
-        if action == 'settle' and getattr(error, 'confirmable_category_conflict', None):
+        if action in ('settle', 'relocate') and getattr(error, 'confirmable_category_conflict', None):
             result['category_exception'] = error.confirmable_category_conflict
         return JsonResponse(result, status=status)
 
@@ -3675,12 +3672,13 @@ def settlement_temporary_relocate_view(request):
             occupancy_id=payload.get('occupancy_id'),
             bed_stable_id=payload.get('bed_stable_id', ''),
             reason=payload.get('reason', ''),
+            category_exception=payload.get('category_exception', ''),
             control_context=control_context,
         )
     except ValidationError as error:
         if _validation_error_details(error)[1].startswith('settlement.control.'):
             return _temporary_placement_control_error(request, error)
-        return _temporary_placement_error_response(error)
+        return _temporary_placement_error_response(error, offer_category_exception=True)
     return _temporary_placement_json_response({
         'ok': True,
         'occupancy': {

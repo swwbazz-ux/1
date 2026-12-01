@@ -8131,7 +8131,7 @@ class SettlementOccupancyWorkflowTests(TestCase):
                 self.assertEqual(again.status_code, 201, again.json())
                 transaction.set_rollback(True)
 
-    def test_missing_cadre_position_blocks_new_room_but_allows_move_between_blocks(self):
+    def test_missing_cadre_position_allows_move_between_blocks_and_warns_for_new_room(self):
         imported = self._excel_placement(timezone.now())
         self.second_candidate.personnel_position = None
         self.second_candidate.save(update_fields=['personnel_position'])
@@ -8146,6 +8146,7 @@ class SettlementOccupancyWorkflowTests(TestCase):
         refused = self.post_settle(action='relocate', bed=other_room_bed, employee=self.second_candidate)
         self.assertEqual(refused.status_code, 400, refused.json())
         self.assertEqual(refused.json()['code'], 'missing_settlement_personnel_category')
+        self.assertTrue(refused.json()['category_exception'])
         imported.refresh_from_db()
         self.assertIsNone(imported.terminated_at)
 
@@ -8156,6 +8157,51 @@ class SettlementOccupancyWorkflowTests(TestCase):
         self.assertIsNotNone(imported.terminated_at)
         self.assertEqual(imported.replaced_by_occupancy.physical_bed_id, target.pk)
         self.assertEqual(imported.replaced_by_occupancy.ends_at, imported.ends_at)
+
+    def test_confirmed_category_warning_cannot_overbook_a_bed_or_house_a_resident_twice(self):
+        imported = self._excel_placement(timezone.now())
+        self.second_candidate.personnel_position = None
+        self.second_candidate.save(update_fields=['personnel_position'])
+        target = PhysicalBed.objects.select_related('room').filter(
+            room__dormitory=imported.physical_bed.room.dormitory,
+            room__room_type=PhysicalRoom.RoomType.STANDARD,
+            room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+        ).exclude(room=imported.physical_bed.room).first()
+        target.room.sex_restriction = PhysicalRoom.SexRestriction.MALE_ONLY
+        target.room.save(update_fields=['sex_restriction'])
+        self.authenticate(self.client, self.clerk_access)
+        place = {'bed': target, 'employee': self.second_candidate}
+        warning = self.post_settle(action='relocate', **place)
+        self.assertEqual(warning.status_code, 400)
+        confirmed = warning.json()['category_exception']
+
+        settle_warning = self.post_settle(**place)
+        self.assertEqual(settle_warning.status_code, 400, settle_warning.json())
+        duplicate = self.post_settle(**place, category_exception=settle_warning.json()['category_exception'])
+        self.assertEqual(duplicate.status_code, 409, duplicate.json())
+        self.assertEqual(duplicate.json()['code'], 'settlement.employee.interval_overlap')
+        self.assertNotIn('category_exception', duplicate.json())
+
+        incumbent = EmployeeBedOccupancy.objects.create(
+            resident=self.candidate_resident, physical_bed=target,
+            starts_at=imported.starts_at, settled_by=self.clerk,
+            assignment_type=EmployeeBedOccupancy.AssignmentType.PERMANENT,
+        )
+        occupied = self.post_settle(action='relocate', **place, category_exception=confirmed)
+        self.assertEqual(occupied.status_code, 409, occupied.json())
+        self.assertEqual(occupied.json()['code'], 'settlement.bed.interval_overlap')
+        self.assertNotIn('category_exception', occupied.json())
+        imported.refresh_from_db()
+        self.assertIsNone(imported.terminated_at)
+        incumbent.terminated_at = timezone.now()
+        incumbent.save(update_fields=['terminated_at'])
+
+        moved = self.post_settle(action='relocate', **place, category_exception=confirmed)
+        self.assertEqual(moved.status_code, 201, moved.json())
+        result = moved.json()['occupancy']
+        self.assertIn('Уточните категорию кадровой должности', result['category_exception'])
+        self.assertEqual(result['bed_stable_id'], target.stable_id)
+        self.assertContains(self.client.get(reverse('settlement_map')), 'Заселено с исключением')
 
     def test_excel_relocation_keeps_excel_shift_without_published_assignment(self):
         imported = self._excel_placement(timezone.now())

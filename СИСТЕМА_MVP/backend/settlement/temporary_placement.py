@@ -866,6 +866,7 @@ def relocate_temporary_occupancy(
     occupancy_id,
     bed_stable_id,
     reason='',
+    category_exception='',
     control_context=None,
 ):
     """Переселить временного до утверждения на другую свободную койку."""
@@ -968,12 +969,16 @@ def relocate_temporary_occupancy(
                 'Переселение этим путём доступно только для временного до утверждения.',
                 'settlement.temporary.not_temporary',
             )
-        _validate_resident_and_destination(
+        existing_room_id = beds[current_bed_id].room_id
+        accepted_conflict = _validate_resident_and_destination(
             resident=resident,
             room=target_room,
             starts_at=moment,
             ends_at=None,
             exclude_occupancy_ids=(current_occupancy.pk,),
+            existing_room_id=existing_room_id,
+            category_exception=category_exception,
+            category_exception_scope=f'temporary-relocate:{current_occupancy.pk}:{target_bed.pk}',
             using=using,
         )
         reason_text = _normalized_text(
@@ -1021,6 +1026,10 @@ def relocate_temporary_occupancy(
         )
         current_occupancy.replaced_by_occupancy = occupancy
         current_occupancy.save(update_fields=['replaced_by_occupancy'])
+        record_manual_category_exception(
+            occupancy, actor_access=owner_access, conflict=accepted_conflict, using=using,
+            previous_occupancy=current_occupancy if existing_room_id == target_room.pk else None,
+        )
         _placement_event(
             event_type=PLACEMENT_EVENT_TYPE.TEMPORARY_RELOCATED,
             using=using,

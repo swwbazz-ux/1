@@ -1246,7 +1246,7 @@
         }
         placementHint.hidden = true;
         settlementForm.hidden = false;
-        if (settleButton && (relocationSourceBed || !approveRosterException.checked)) {
+        if (settleButton && !approveRosterException.checked) {
             settleButton.textContent = relocationSourceBed ? "Переселить" : "Заселить";
         }
         if (relocationSourceBed && selectedEmployeeCard) {
@@ -2375,6 +2375,7 @@
             || !selectedBed
             || !assignmentType
             || (!relocationSourceBed && !assignmentType.value)
+            || (rosterCategoryException && !approveRosterException.checked)
             || (moveReason && moveReason.required && !moveReason.value.trim())
             || temporaryNeedsEnd
         );
@@ -2777,6 +2778,7 @@
         var destination = selectedBed;
         var source = relocationSourceBed;
         var employee = selectedEmployee;
+        var confirmedException = approveRosterException.checked ? rosterCategoryException : "";
         saving = true;
         updateSettleButton();
         showFeedback("Сохраняем заселение…", false);
@@ -2793,17 +2795,19 @@
             body: JSON.stringify(temporaryMove ? {
                 occupancy_id: Number(source.dataset.occupancyId),
                 bed_stable_id: destination.dataset.bedId,
-                reason: moveReason.value.trim()
+                reason: moveReason.value.trim(),
+                category_exception: confirmedException
             } : relocationSourceBed ? {
                 action: "relocate",
                 occupancy_id: Number(relocationSourceBed.dataset.occupancyId),
-                bed_stable_id: selectedBed.dataset.bedId
+                bed_stable_id: selectedBed.dataset.bedId,
+                category_exception: confirmedException
             } : {
                 action: "settle",
                 resident_id: employee.id,
                 bed_stable_id: selectedBed.dataset.bedId,
                 assignment_type: assignmentType.value,
-                category_exception: approveRosterException.checked ? rosterCategoryException : "",
+                category_exception: confirmedException,
                 ends_at: assignmentEndInput && assignmentEndInput.value
                     ? new Date(assignmentEndInput.value).toISOString()
                     : null
@@ -2812,7 +2816,7 @@
             .then(function (response) {
                 return response.json().then(function (payload) {
                     if (!response.ok) {
-                        if (!source && selectedBed === destination && selectedEmployee === employee) {
+                        if (selectedBed === destination && selectedEmployee === employee && relocationSourceBed === source) {
                             setRosterCategoryException(payload.category_exception);
                         }
                         throw new Error(payload.error || "Не удалось сохранить заселение.");
@@ -3430,10 +3434,13 @@
     }
     settlementForm.addEventListener("input", function (event) {
         if (event.target === approveRosterException) {
-            settleButton.textContent = approveRosterException.checked ? "Заселить с нарушением" : "Заселить";
+            var action = relocationSourceBed ? "Переселить" : "Заселить";
+            settleButton.textContent = approveRosterException.checked ? action + " с предупреждением" : action;
+            updateSettleButton();
             return;
         }
         setRosterCategoryException();
+        updateSettleButton();
     });
     settlementForm.addEventListener("submit", function (event) {
         event.preventDefault();

@@ -2216,6 +2216,39 @@ class TemporaryPlacementHttpTests(TemporaryPlacementBase):
         self.assertEqual(released.status_code, 200)
         self.assertEqual(released.json()['action'], 'release')
 
+    def test_http_temporary_relocation_accepts_confirmed_category_warning(self):
+        self.authenticate()
+        self.acquire()
+        preparation = self.prepare()
+        confirmed = self.post_json('settlement_bed_preparation_confirm', {}, args=[preparation.pk])
+        self.assertEqual(confirmed.status_code, 200, confirmed.json())
+        occupancy_id = confirmed.json()['occupancy']['id']
+        self.candidate.personnel_position = None
+        self.candidate.save(update_fields=['personnel_position'])
+        target = PhysicalBed.objects.select_related('room').filter(
+            room__room_type=PhysicalRoom.RoomType.STANDARD,
+            room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+        ).exclude(room=self.beds[0].room).first()
+        target.room.sex_restriction = PhysicalRoom.SexRestriction.MALE_ONLY
+        target.room.save(update_fields=['sex_restriction'])
+        payload = {
+            'occupancy_id': occupancy_id,
+            'bed_stable_id': target.stable_id,
+            'reason': 'Переселение в другую комнату',
+        }
+        warning = self.post_json('settlement_temporary_relocate', payload)
+        self.assertEqual(warning.status_code, 400, warning.json())
+        self.assertEqual(warning.json()['code'], 'missing_settlement_personnel_category')
+        self.assertIsNone(EmployeeBedOccupancy.objects.get(pk=occupancy_id).terminated_at)
+
+        moved = self.post_json('settlement_temporary_relocate', {
+            **payload, 'category_exception': warning.json()['category_exception'],
+        })
+        self.assertEqual(moved.status_code, 200, moved.json())
+        occupancy = moved.json()['occupancy']
+        self.assertEqual(occupancy['bed_stable_id'], target.stable_id)
+        self.assertIn('Уточните категорию кадровой должности', occupancy['category_exception'])
+
     def test_http_conflicts_return_409_and_duplicates_400(self):
         self.authenticate()
         self.acquire()

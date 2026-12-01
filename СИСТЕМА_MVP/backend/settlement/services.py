@@ -1160,6 +1160,7 @@ def _validate_resident_and_destination(
     exclude_occupancy_ids=(),
     exclude_resident_ids=(),
     category_exception='',
+    category_exception_scope='settle',
     existing_room_id=None,
     using=None,
 ):
@@ -1200,11 +1201,13 @@ def _validate_resident_and_destination(
             using=using,
         )
     except ValidationError as error:
-        if error.code != ROOM_CATEGORY_CONFLICT or room.room_type != PhysicalRoom.RoomType.STANDARD:
+        if error.code not in (ROOM_CATEGORY_CONFLICT, MISSING_CATEGORY) or room.room_type != PhysicalRoom.RoomType.STANDARD:
             raise
         message = error.messages[0]
         # The first attempt may roll back a newly created resident card.
-        confirmation = sha256(f'{resident.employee_id}:{room.pk}:{message}'.encode()).hexdigest()
+        confirmation = sha256(
+            f'{category_exception_scope}:{resident.employee_id}:{room.pk}:{error.code}:{message}'.encode()
+        ).hexdigest()
         if category_exception == confirmation:
             return message
         error.confirmable_category_conflict = confirmation
@@ -1213,10 +1216,16 @@ def _validate_resident_and_destination(
 
 
 MANUAL_CATEGORY_EXCEPTION_ACTION = 'settlement.manual.category_exception'
-MANUAL_CATEGORY_EXCEPTION_LABEL = 'Заселено с исключением. Рабочие и ИТР в одной комнате на даты заселения.'
+MANUAL_CATEGORY_EXCEPTION_LABEL = 'Заселено с исключением.'
 
 
-def record_manual_category_exception(occupancy, *, actor_access, conflict, using):
+def record_manual_category_exception(occupancy, *, actor_access, conflict, using, previous_occupancy=None):
+    comment = f'Подтверждено вручную. Доступ расселения №{actor_access.pk}.'
+    if not conflict and previous_occupancy:
+        conflict = _manual_category_exception_logs([previous_occupancy.pk]).using(using).values_list(
+            'new_value', flat=True,
+        ).first()
+        comment = f'Отметка перенесена из размещения №{previous_occupancy.pk} при смене койки внутри комнаты.'
     if conflict:
         AdminActionLog.objects.using(using).create(
             actor_id=actor_access.employee_id,
@@ -1226,16 +1235,23 @@ def record_manual_category_exception(occupancy, *, actor_access, conflict, using
             object_id=str(occupancy.pk),
             object_repr=occupancy.physical_bed.stable_id,
             new_value=conflict,
-            comment=f'Подтверждено вручную. Доступ расселения №{actor_access.pk}.',
+            comment=comment,
         )
 
 
-def occupancies_with_manual_category_exception(occupancy_ids):
-    return set(AdminActionLog.objects.filter(
+def _manual_category_exception_logs(occupancy_ids):
+    return AdminActionLog.objects.filter(
         action_code=MANUAL_CATEGORY_EXCEPTION_ACTION,
         object_type='EmployeeBedOccupancy',
         object_id__in=[str(pk) for pk in occupancy_ids],
-    ).order_by().values_list('object_id', flat=True))
+    ).order_by('pk')
+
+
+def occupancy_category_exceptions(occupancy_ids):
+    return {
+        occupancy_id: ' '.join(filter(None, (MANUAL_CATEGORY_EXCEPTION_LABEL, reason)))
+        for occupancy_id, reason in _manual_category_exception_logs(occupancy_ids).values_list('object_id', 'new_value')
+    }
 
 
 def _ensure_bed_has_no_active_preparation(
@@ -1726,6 +1742,7 @@ def relocate_resident_to_bed(
     control_context=None,
     confirm_itr=False,
     placement_reason='',
+    category_exception='',
 ):
     using = router.db_for_write(EmployeeBedOccupancy)
     with transaction.atomic(using=using):
@@ -1830,7 +1847,8 @@ def relocate_resident_to_bed(
                 'Размещение изменилось или уже закрыто.',
                 'settlement.manual.occupancy_stale',
             )
-        _validate_resident_and_destination(
+        existing_room_id = beds[current_bed_id].room_id
+        accepted_conflict = _validate_resident_and_destination(
             resident=resident,
             room=target_room,
             starts_at=moment,
@@ -1838,7 +1856,9 @@ def relocate_resident_to_bed(
             confirm_itr=confirm_itr,
             placement_reason=placement_reason,
             exclude_occupancy_ids=(current_occupancy.pk,),
-            existing_room_id=beds[current_bed_id].room_id,
+            existing_room_id=existing_room_id,
+            category_exception=category_exception,
+            category_exception_scope=f'relocate:{current_occupancy.pk}:{target_bed.pk}',
             using=using,
         )
         if (
@@ -1910,6 +1930,10 @@ def relocate_resident_to_bed(
         )
         current_occupancy.replaced_by_occupancy = occupancy
         current_occupancy.save(update_fields=['replaced_by_occupancy'])
+        record_manual_category_exception(
+            occupancy, actor_access=owner_access, conflict=accepted_conflict, using=using,
+            previous_occupancy=current_occupancy if existing_room_id == target_room.pk else None,
+        )
         if import_source:
             SettlementPlacementEvent.objects.using(using).create(
                 event_type=SettlementPlacementEvent.EventType.TEMPORARY_RELOCATED,
