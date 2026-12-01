@@ -6,78 +6,54 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
+<link rel="stylesheet" href="{% static 'css/management-overview.css' %}?v={{ static_asset_release }}-daily3">
+{% if overview_can_open_history %}
+<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-sources1">
+{% endif %}
 {% endblock %}
 
 {% block body %}
-<main class="dispatcher-shell dispatcher-analytics-shell" data-dispatcher-theme>
+<main class="dispatcher-shell dispatcher-analytics-shell management-overview-page dispatcher-night" data-dispatcher-theme>
+    <script>
+        (function (shell) {
+            try {
+                if ((localStorage.getItem("dispatcher-theme") || localStorage.getItem("dispatcherTheme")) === "day") {
+                    shell.classList.replace("dispatcher-night", "dispatcher-day");
+                }
+            } catch (error) {}
+        })(document.currentScript.parentElement);
+    </script>
     <section class="dispatcher-analytics-board management-dashboard-board" aria-label="Витрина руководства">
         {% management_workplace_header "summary" %}
-        <div hidden>
-            Выгрузить витрину в Excel
-            Чеклист пилотной проверки
-            Журнал замечаний пилота
-            Факт за сутки
-            План за сутки
-            Выполнение плана
-            Отклонение за сутки
-            Первая и вторая смены
-            Динамика за 7 дней
-            Итог за 7 дней
-            План за 7 дней
-            Выполнение за неделю
-            Лучший день
-            Самая сильная просадка
-            Рейсы за сутки
-            Экскаваторы за сутки
-            Породы и грузы за сутки
-            Общая накопленная картина
-            Открытые механические простои
-            {{ trend_total_volume|floatformat:"0" }} м3
-            {{ trend_total_plan }} м3
-            {% for item in daily_trend %}
-                {{ item.date|date:"d.m" }}
-                {{ item.volume }}
-                {{ item.plan }}
-                {% if item.has_plan %}{{ item.completion_percent }}%{% endif %}
-            {% endfor %}
+        <div class="overview-period">
+            <h2 id="overview-day-title">Сводка за сутки</h2>
+            <form class="dispatcher-report-filters management-dashboard-filters" method="get" data-auto-filter-form>
+                <label>
+                    <span class="overview-visually-hidden">Производственные сутки</span>
+                    <input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}">
+                </label>
+                <button type="submit">Показать</button>
+            </form>
+            <span class="overview-period-bounds">{{ overview_start|date:"d.m H:i" }} — {{ overview_end|date:"d.m H:i" }}</span>
         </div>
 
-        <form class="dispatcher-report-filters management-dashboard-filters" method="get" data-auto-filter-form>
-            <label>
-                <span>Дата среза</span>
-                <input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}">
-            </label>
-            <button type="submit">Показать</button>
-        </form>
-
         {% include "reports/management_overview_content.html" %}
+        {% if overview_can_open_history %}
+        <div hidden>
+            <form class="dispatcher-report-filters shift-history-filters" method="get" data-list-url="{% url 'management_shift_history' %}">
+                <label><span>Дата смены</span><input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}" required></label>
+                <label><span>Смена</span><select name="shift_type"><option value="day">День</option><option value="night">Ночь</option></select></label>
+                <button type="submit">Показать</button>
+            </form>
+        </div>
+        <div id="history-selection" data-overview-history></div>
+        {% endif %}
     </section>
 </main>
 
-<script>
-document.addEventListener("DOMContentLoaded", function () {
-    var shell = document.querySelector("[data-dispatcher-theme]");
-    var saved = localStorage.getItem("dispatcher-theme") || "night";
-    function setTheme(theme) {
-        if (!shell) return;
-        shell.classList.toggle("dispatcher-night", theme === "night");
-        shell.classList.toggle("dispatcher-day", theme !== "night");
-        localStorage.setItem("dispatcher-theme", theme);
-        localStorage.setItem("dispatcherTheme", theme);
-        document.querySelectorAll("[data-dispatcher-theme-toggle]").forEach(function (toggle) {
-            toggle.textContent = "";
-            toggle.dataset.themeIcon = theme === "night" ? "moon" : "sun";
-            toggle.title = theme === "night" ? "Дневной режим" : "Ночной режим";
-            toggle.setAttribute("aria-label", theme === "night" ? "Включить дневную тему" : "Включить ночную тему");
-        });
-    }
-    setTheme(saved);
-    document.querySelectorAll("[data-dispatcher-theme-toggle]").forEach(function (toggle) {
-        toggle.addEventListener("click", function () {
-            setTheme(shell.classList.contains("dispatcher-night") ? "day" : "night");
-        });
-    });
-});
-</script>
-<script src="{% static 'js/management-overview-refresh-v1.js' %}?v=1" defer></script>
+{% include "reports/includes/management_report_theme.html" %}
+{% if overview_can_open_history %}
+<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-sources1" defer></script>
+{% endif %}
+<script src="{% static 'js/management-overview-refresh-v1.js' %}?v={{ static_asset_release }}-sources1" defer></script>
 {% endblock %}

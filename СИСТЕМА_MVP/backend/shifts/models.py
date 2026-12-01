@@ -145,6 +145,25 @@ class WatchPeriod(models.Model):
         return self.name
 
 
+class EmployeeWatchShiftChange(models.Model):
+    """Dated planned shift for one employee within one watch."""
+
+    employee = models.ForeignKey('users.Employee', on_delete=models.PROTECT, related_name='watch_shift_changes')
+    watch_period = models.ForeignKey(WatchPeriod, on_delete=models.PROTECT, related_name='employee_shift_changes')
+    effective_on = models.DateField()
+    shift_type = models.CharField(max_length=8, choices=ShiftType.choices)
+    changed_by_access = models.ForeignKey('users.EmployeeAccess', on_delete=models.PROTECT)
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['employee', 'watch_period', 'effective_on'])]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(shift_type__in=ShiftType.values), name='employee_watch_shift_type_valid',
+            )
+        ]
+
+
 class BrigadePhaseImmutableQuerySet(models.QuerySet):
     WRITE_FORBIDDEN_MESSAGE = (
         'Календарь фаз бригад изменяется только закрытыми доменными командами.'

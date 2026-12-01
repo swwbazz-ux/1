@@ -58,7 +58,106 @@
 }
 
 .deputy-planning-page {
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+
+.deputy-watch-shifts[hidden],
+.deputy-watch-shifts details[hidden] {
+    display: none;
+}
+
+.deputy-planning-page:has(.deputy-watch-shifts[hidden]) {
     grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.deputy-watch-shifts {
+    min-width: 0;
+    max-height: 34vh;
+    overflow: auto;
+    border: 1px solid var(--admin-line);
+    border-radius: 8px;
+    background: var(--admin-panel);
+    color: var(--admin-ink);
+}
+
+.deputy-watch-shifts summary {
+    padding: 8px 12px;
+    min-height: 36px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.deputy-watch-conflicts {
+    border-inline-start: 3px solid var(--deputy-shift-alert, #b83b27);
+}
+
+.deputy-watch-conflict-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-inline: 5px 8px;
+    border-radius: 50%;
+    background: var(--deputy-shift-alert, #b83b27);
+    animation: deputy-watch-pulse 1.8s ease-in-out infinite;
+}
+
+.deputy-watch-shifts ul,
+.deputy-watch-shifts p {
+    margin: 0;
+    padding: 6px 12px 10px;
+    font-size: 13px;
+}
+
+.deputy-watch-shifts ul {
+    list-style: none;
+}
+
+.deputy-watch-conflicts li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    align-items: center;
+    border-top: 1px solid var(--admin-line);
+    padding-block: 6px;
+    overflow-wrap: anywhere;
+}
+
+.deputy-watch-conflicts li span {
+    grid-column: 1;
+    color: var(--admin-muted);
+}
+
+.deputy-watch-conflicts li button {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    white-space: normal;
+}
+
+.deputy-crew-position .is-shift-conflict {
+    border-inline-start: 2px solid var(--deputy-shift-alert, #b83b27);
+    padding-inline-start: 5px;
+    font-weight: 800;
+}
+
+@keyframes deputy-watch-pulse {
+    50% { opacity: .48; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .deputy-watch-conflict-dot { animation: none; }
+}
+
+@media (max-width: 600px) {
+    .deputy-watch-conflicts li {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .deputy-watch-conflicts li button {
+        grid-column: 1;
+        grid-row: auto;
+        justify-self: start;
+        min-height: 40px;
+    }
 }
 
 .deputy-server-messages {

@@ -4,6 +4,8 @@ from django.core.exceptions import ValidationError
 from django.db import DEFAULT_DB_ALIAS, connections, transaction
 from django.db.models import Q
 from django.utils import timezone
+
+from shifts.watch_shift_changes import save_watch_shift
 from users.models import Employee
 
 from .control import (
@@ -283,7 +285,7 @@ def lock_settlement_residents_after_access(plan, *, locked_employees):
     return _lock_residents_with_employees(plan, employees=employees)
 
 
-def _locked_control_access(*, control_context, using):
+def _locked_control_access(*, control_context, using, employee_ids=()):
     if not isinstance(control_context, SettlementControlWriteContext):
         raise _validation_error('control_required', 'Требуется управление расселением.')
     lease = lock_settlement_write_lease(
@@ -293,7 +295,7 @@ def _locked_control_access(*, control_context, using):
     locked_rows = lock_settlement_write_access(
         lease=lease,
         control_context=control_context,
-        employee_ids=(),
+        employee_ids=employee_ids,
         using=using,
     )
     return locked_rows.access_by_id(control_context.owner_access_id)
@@ -472,10 +474,17 @@ def update_resident_card(
     photo=_UNSET,
     external_personnel_number=_UNSET,
     housing_note=_UNSET,
+    watch_shift=None,
     external_only=False,
     using=DEFAULT_DB_ALIAS,
 ):
-    actor_access = _locked_control_access(control_context=control_context, using=using)
+    employee_ids = ()
+    if watch_shift:
+        employee_id = SettlementResident.objects.using(using).values_list('employee_id', flat=True).get(pk=resident_id)
+        if employee_id is None:
+            raise ValidationError('Смена вахты доступна только для сотрудника.')
+        employee_ids = (employee_id,)
+    actor_access = _locked_control_access(control_context=control_context, using=using, employee_ids=employee_ids)
     resident = _locked_resident_card(
         resident_id=resident_id,
         expected_revision=expected_revision,
@@ -516,6 +525,8 @@ def update_resident_card(
         if getattr(resident, field_name) != value:
             setattr(resident, field_name, value)
             changed_fields.append(field_name)
+    if watch_shift:
+        save_watch_shift(employee=resident.employee, actor_access=actor_access, **watch_shift)
     if not changed_fields:
         return resident
 

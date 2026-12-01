@@ -15,6 +15,7 @@ from django.views.decorators.vary import vary_on_headers
 from rotations.services import approved_watch_extensions_on
 from settlement.models import EmployeeBedOccupancy
 from settlement.services import effective_occupancy_at_q, unsettled_current_roster_employees
+from shifts.watch_shift_changes import watch_shifts_on
 from users.models import Employee
 
 from .crew_off_equipment_transfer import transfer_off_equipment
@@ -159,7 +160,9 @@ def deputy_off_equipment_view(request):
     professions = set()
     outside_count = 0
     rows = []
-    for employee in workers.select_related('personnel_position').order_by('full_name', 'pk'):
+    workers = list(workers.select_related('personnel_position').order_by('full_name', 'pk'))
+    watch_shifts = watch_shifts_on(work_date, employee_ids=[worker.pk for worker in workers if worker.pk not in assigned_ids])
+    for employee in workers:
         if not _in_deputy_roster(employee, brigades, extensions):
             continue
         entry = entries.get(employee.pk)
@@ -176,7 +179,8 @@ def deputy_off_equipment_view(request):
             continue
         if active_filter != 'all' and status != active_filter:
             continue
-        shift = entry.shift_type if entry and entry.work_date == work_date else ''
+        change = watch_shifts.get(employee.pk)
+        shift = change.shift_type if change else entry.shift_type if entry and entry.work_date == work_date else ''
         version = entry.updated_at.isoformat() if entry else ''
         restore_input = (
             error and form.data.get('employee_id') == str(employee.pk)

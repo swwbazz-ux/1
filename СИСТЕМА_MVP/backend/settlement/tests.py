@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from asgiref.sync import async_to_sync
+from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.staticfiles import finders
@@ -6587,6 +6588,93 @@ class SettlementOccupancyWorkflowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         result_ids = {item['id'] for item in response.json()['results']}
         self.assertEqual(result_ids, {self.second_candidate_resident.pk})
+
+    def test_clerk_changes_shared_work_shift_until_watch_end_without_touching_hours(self):
+        from rotations.timekeeper_auth import start_timekeeper_app_session
+        from shifts.models import EmployeeWatchShiftChange
+        from shifts.watch_shift_changes import watch_shifts_on
+
+        self.authenticate(self.client, self.clerk_access)
+        self.client.post(reverse('settlement_control_acquire'))
+        today = production_work_date()
+        fact = EmployeeShift.objects.create(
+            employee=self.candidate, shift_type='day',
+            opened_at=timezone.now() - timedelta(hours=12),
+            closed_at=timezone.now() - timedelta(hours=1),
+        )
+        fact_times = (fact.opened_at, fact.closed_at)
+        url = reverse('settlement_resident_detail', args=[self.candidate_resident.pk])
+        card = self.client.get(url).json()['resident']
+        editor = card['watch_shift_edit']
+        payload = {'revision': card['revision'], 'watch_shift': {
+            'watch_id': editor['watch_id'], 'expected_revision': editor['revision'],
+            'effective_on': today.isoformat(), 'shift_type': 'night',
+        }}
+        saved = self.client.post(url, data=payload, content_type='application/json')
+        self.assertEqual(saved.status_code, 200, saved.json())
+        self.assertEqual(saved.json()['resident']['work_assignment']['shift_label'], 'Ночь')
+        record = EmployeeWatchShiftChange.objects.get()
+        self.assertEqual(record.changed_by_access, self.clerk_access)
+        self.assertEqual(record.watch_period_id, self.watch_period.pk)
+        fact.refresh_from_db()
+        self.assertEqual(fact.shift_type, 'day')
+        self.assertEqual((fact.opened_at, fact.closed_at), fact_times)
+        retry = self.client.post(url, data=payload, content_type='application/json')
+        self.assertEqual(retry.status_code, 409, retry.json())
+        for day in (today, self.watch_period.ends_on):
+            self.assertEqual(watch_shifts_on(day, employee_ids=[self.candidate.pk])[self.candidate.pk], record)
+        for day in (today - timedelta(days=1), self.watch_period.ends_on + timedelta(days=1)):
+            self.assertEqual(watch_shifts_on(day, employee_ids=[self.candidate.pk]), {})
+        for role_code, name, url_name in (
+            ('deputy_mining_manager', 'Замначальника тестовый', 'deputy_mining_manager_placement'),
+            ('timekeeper', 'Табельщик тестовый', 'rotation_timekeeper_dashboard'),
+        ):
+            role, _ = Role.objects.get_or_create(code=role_code, defaults={'name': name})
+            employee = Employee.objects.create(full_name=name, status=Employee.Status.ACTIVE, is_active=True)
+            access = EmployeeAccess.objects.create(
+                employee=employee, role=role, access_code='WATCH-' + role_code[:6],
+                status=EmployeeAccess.Status.ACTIVATED, is_active=True,
+            )
+            viewer = Client()
+            if role_code == 'timekeeper':
+                request = RequestFactory().get('/')
+                request.session = viewer.session
+                start_timekeeper_app_session(request, access, device_kind='desktop')
+                request.session.save()
+                viewer.cookies[settings.SESSION_COOKIE_NAME] = request.session.session_key
+            else:
+                self.authenticate(viewer, access)
+            response = viewer.get(reverse(url_name), {'watch_shift_changes': '1'})
+            self.assertEqual(response.status_code, 200)
+            row = response.json()['rows'][0]
+            self.assertEqual(row['shift_label'], 'Ночь')
+            self.assertEqual(row['employee'], self.candidate.full_name)
+            self.assertEqual(viewer.post(url, data=payload, content_type='application/json').status_code, 403)
+
+    def test_future_watch_shift_is_pending_until_selected_date(self):
+        from shifts.watch_shift_changes import watch_shifts_on
+
+        today = production_work_date()
+        tomorrow = today + timedelta(days=1)
+        self.authenticate(self.client, self.clerk_access)
+        self.client.post(reverse('settlement_control_acquire'))
+        url = reverse('settlement_resident_detail', args=[self.candidate_resident.pk])
+        card = self.client.get(url).json()['resident']
+        editor = card['watch_shift_edit']
+        payload = {'revision': card['revision'], 'watch_shift': {
+            'watch_id': editor['watch_id'], 'expected_revision': editor['revision'],
+            'effective_on': (self.watch_period.ends_on + timedelta(days=1)).isoformat(), 'shift_type': 'night',
+        }}
+        outside_watch = self.client.post(url, data=payload, content_type='application/json')
+        self.assertEqual(outside_watch.status_code, 400, outside_watch.json())
+        payload['watch_shift']['effective_on'] = tomorrow.isoformat()
+        planned = self.client.post(url, data=payload, content_type='application/json')
+        self.assertEqual(planned.status_code, 200, planned.json())
+        data = planned.json()['resident']
+        self.assertIn('Ночь с ', data['watch_shift_edit']['pending_label'])
+        self.assertEqual(data['work_assignment']['shift_label'], card['work_assignment']['shift_label'])
+        self.assertEqual(watch_shifts_on(today, employee_ids=[self.candidate.pk]), {})
+        self.assertEqual(watch_shifts_on(tomorrow, employee_ids=[self.candidate.pk])[self.candidate.pk].shift_type, 'night')
 
     def test_clerk_can_settle_employee_and_receives_updated_counters(self):
         self.authenticate(self.client, self.clerk_access)

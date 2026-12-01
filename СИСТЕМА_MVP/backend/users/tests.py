@@ -6820,41 +6820,16 @@ class AccessLoginTests(TestCase):
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         )
         self.assertContains(dashboard_response, 'Витрина руководства')
-        self.assertContains(dashboard_response, 'Выгрузить витрину в Excel')
-        self.assertContains(dashboard_response, 'Чеклист пилотной проверки')
-        self.assertContains(dashboard_response, '/reports/pilot-checklist/')
-        self.assertContains(dashboard_response, 'Журнал замечаний пилота')
-        self.assertContains(dashboard_response, '/reports/pilot-feedback/')
-        self.assertContains(dashboard_response, 'Факт за сутки')
-        self.assertContains(dashboard_response, 'План за сутки')
-        self.assertContains(dashboard_response, 'Выполнение плана')
-        self.assertContains(dashboard_response, 'Отклонение за сутки')
-        self.assertContains(dashboard_response, 'Первая и вторая смены')
-        self.assertContains(dashboard_response, 'Первая смена')
-        self.assertContains(dashboard_response, 'Вторая смена')
-        self.assertContains(dashboard_response, 'Динамика за 7 дней')
-        self.assertContains(dashboard_response, 'Итог за 7 дней')
-        self.assertContains(dashboard_response, 'План за 7 дней')
-        self.assertContains(dashboard_response, 'Выполнение за неделю')
-        self.assertContains(dashboard_response, 'Лучший день')
-        self.assertContains(dashboard_response, 'Самая сильная просадка')
-        self.assertContains(dashboard_response, '16.06')
-        self.assertContains(dashboard_response, '17.06')
-        self.assertContains(dashboard_response, '57,00')
-        self.assertContains(dashboard_response, '60,00')
-        self.assertContains(dashboard_response, '95,0%')
-        self.assertContains(dashboard_response, '-3,00')
-        self.assertContains(dashboard_response, '22,00')
-        self.assertContains(dashboard_response, '110,0%')
-        self.assertContains(dashboard_response, 'Рейсы за сутки')
-        self.assertContains(dashboard_response, 'Экскаваторы за сутки')
-        self.assertContains(dashboard_response, 'Породы и грузы за сутки')
-        self.assertContains(dashboard_response, 'Общая накопленная картина')
-        self.assertContains(dashboard_response, '79 м3')
-        self.assertContains(dashboard_response, '80,00 м3')
-        self.assertContains(dashboard_response, '98,8%')
-        self.assertContains(dashboard_response, '57,00')
-        self.assertContains(dashboard_response, '142,50')
+        for label in (
+            'Погружено экскаваторами', '(по отметкам о погрузке в приложении)',
+            'Разгружено самосвалами', '(по завершённым рейсам в приложении)', 'Завершённые рейсы за выбранные сутки',
+            'План по завершённым рейсам', 'До плана', 'Работа по сменам', 'Первая смена', 'Вторая смена',
+            'Завершённые рейсы за 7 дней', 'План за 7 дней', 'Выполнение плана за 7 дней',
+            'Погрузка по экскаваторам', 'Открытые механические простои',
+            '/reports/pilot-checklist/', '/reports/pilot-feedback/', '/reports/management/export/?date=2026-06-17',
+            '16.06', '17.06', '95%', '98,8%', '142,5',
+        ):
+            self.assertContains(dashboard_response, label)
         workbook = load_workbook(BytesIO(export_response.content))
         self.assertIn('Сводка', workbook.sheetnames)
         self.assertIn('Динамика 7 дней', workbook.sheetnames)
