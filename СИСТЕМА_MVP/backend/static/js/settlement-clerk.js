@@ -2110,7 +2110,7 @@
         var schedule = resident.watch_shift_edit;
         if (editing && schedule?.unavailable_reason) {
             fields.push(["Рабочая смена", schedule.unavailable_reason]);
-        } else if (editing && (schedule?.periods?.length || schedule?.until_checkout)) {
+        } else if (editing && (schedule?.periods?.length || schedule?.until_checkout || schedule?.until_move_out)) {
             var initialShift = {День: "day", Ночь: "night"}[resident.work_assignment?.shift_label] || "";
             residentEditForm.dataset.initialWatchShift = initialShift;
             var shiftChoices = element("div", "settlement-resident-shift-choices");
@@ -2138,9 +2138,9 @@
                 var changed = Boolean(shift && shift !== initialShift);
                 var period = schedule.until_checkout ||
                     schedule.periods.find(function (item) { return String(item.id) === periodSelect.value; });
-                periodSelect.required = changed;
-                periodSelect.disabled = !changed;
-                shiftDate.disabled = !changed || !period;
+                periodSelect.required = changed && schedule.periods.length > 1;
+                periodSelect.disabled = !periodSelect.required;
+                shiftDate.disabled = !changed || (!period && !schedule.until_move_out);
                 shiftDate.required = !shiftDate.disabled;
                 shiftDate.max = period?.end_date || "";
                 [periodSelect, shiftDate].forEach(function (field) {
@@ -2152,6 +2152,7 @@
             periodSelect.addEventListener("change", syncWatchShiftFields);
             fields.push(["Рабочая смена", "", shiftChoices]);
             if (schedule.until_checkout) fields.push(["До планового выезда", schedule.until_checkout.end_label]);
+            else if (schedule.until_move_out) fields.push(["Срок действия", "До фактического выселения"]);
             else if (schedule.periods.length > 1) fields.push(["До конца вахты", "", periodSelect]);
             else fields.push(["До конца вахты", schedule.periods[0].end_label]);
             fields.push(["Дата начала смены", "", shiftDate]);
@@ -2342,7 +2343,7 @@
             var watch = openedResident.watch_shift_edit;
             if (watch && changes.watch_shift_type && changes.watch_shift_type !== residentEditForm.dataset.initialWatchShift) {
                 changes.watch_shift = {
-                    watch_id: watch.until_checkout ? null : Number(changes.watch_shift_period || watch.watch_id),
+                    watch_id: watch.until_checkout || watch.until_move_out ? null : Number(changes.watch_shift_period || watch.watch_id),
                     expected_revision: watch.revision,
                     effective_on: changes.watch_shift_start, shift_type: changes.watch_shift_type
                 };

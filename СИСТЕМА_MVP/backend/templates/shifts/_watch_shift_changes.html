@@ -14,7 +14,7 @@
 {% endif %}
     <ul data-watch-shift-rows>
         {% for change in watch_shift_changes %}
-            <li>{{ change.employee }} · {{ change.shift_label }} · {{ change.effective_on }}{% if change.checkout_label %} до выезда {{ change.checkout_label }}{% else %} — {{ change.ends_on }}{% endif %}{% if change.pending %} · запланировано{% endif %}</li>
+            <li>{{ change.employee }} · {{ change.shift_label }} · {{ change.effective_on }}{% if change.checkout_label %} до выезда {{ change.checkout_label }}{% elif change.ends_on %} — {{ change.ends_on }}{% else %} до фактического выселения{% endif %}{% if change.pending %} · запланировано{% endif %}</li>
         {% endfor %}
     </ul>
 {% if watch_shift_viewer == 'deputy' %}
@@ -23,4 +23,4 @@
 {% else %}
 </section>
 {% endif %}
-<script src="{% static 'js/watch-shift-changes.js' %}?v=4" defer></script>
+<script src="{% static 'js/watch-shift-changes.js' %}?v=5" defer></script>

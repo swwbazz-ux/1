@@ -43,7 +43,7 @@
                 employee.appendChild(badge);
             }
             badge.classList.toggle("is-shift-conflict", conflict);
-            const label = change.checkout_label ? "Временно " : "На вахте ";
+            const label = change.checkout_label || change.until_move_out ? "Временно " : "На вахте ";
             const text = (conflict ? "⚠ " : "") + label + change.shift_label.toLowerCase();
             if (badge.textContent !== text) badge.textContent = text;
         });
@@ -63,7 +63,9 @@
             const plannedShift = conflict.shift_label.toLowerCase();
             const timing = conflict.checkout_label
                 ? " · Временно " + plannedShift + " до " + conflict.checkout_label
-                : " · На вахте " + plannedShift;
+                : conflict.until_move_out
+                    ? " · Временно " + plannedShift + " до фактического выселения"
+                    : " · На вахте " + plannedShift;
             detail.textContent = conflict.category + " № " + conflict.number + " · На технике " + shift + timing +
                 (conflict.needs_publish ? " · Черновик исправлен, нужна публикация" : "");
             const action = document.createElement("button");
@@ -104,7 +106,8 @@
             previous = renderKey;
             const items = currentRows.map(change => {
                 const item = document.createElement("li");
-                const ending = change.checkout_label ? " до выезда " + change.checkout_label : " — " + change.ends_on;
+                const ending = change.checkout_label ? " до выезда " + change.checkout_label
+                    : change.until_move_out ? " до фактического выселения" : " — " + change.ends_on;
                 item.textContent = change.employee + " · " + change.shift_label + " · " +
                     change.effective_on + ending + (change.pending ? " · запланировано" : "");
                 return item;

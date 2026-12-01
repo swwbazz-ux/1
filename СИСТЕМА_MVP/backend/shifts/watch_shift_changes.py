@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.db.models import Exists, F, OuterRef, Q
+from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 
 from core.production_time import business_localtime, production_day_bounds, production_work_date
@@ -71,6 +72,18 @@ def _active_changes(work_date, *, moment=None):
     housed = EmployeeBedOccupancy.objects.filter(
         effective_occupancy_at_q(as_of), resident__employee_id=OuterRef('employee_id'),
     )
+    stays = EmployeeBedOccupancy.objects.filter(replaced_by_application__isnull=True).alias(
+        stay_end=Coalesce(Least('ends_at', 'terminated_at'), 'ends_at', 'terminated_at'),
+    )
+    continuation = stays.filter(resident_id=OuterRef('resident_id'), starts_at=OuterRef('stay_end')).filter(
+        Q(stay_end__isnull=True) | Q(stay_end__gt=F('starts_at')),
+    )
+    # A transfer ends one occupancy and starts the next at the same instant.
+    # A genuine checkout ends this change permanently, even after a later check-in.
+    departed = stays.filter(
+        resident__employee_id=OuterRef('employee_id'),
+        stay_end__gt=OuterRef('changed_at'), stay_end__lte=as_of,
+    ).filter(~Exists(continuation), stay_end__gt=F('starts_at'))
     assigned_period = _current_periods(work_date).filter(
         watch_composition_id=OuterRef('employee__watch_composition_id'),
         watch_composition__is_active=True,
@@ -81,8 +94,10 @@ def _active_changes(work_date, *, moment=None):
         & (Q(watch_period__watch_composition_id=F('employee__watch_composition_id')) | ~Exists(assigned_period))
     )
     until_checkout = Q(watch_period__isnull=True, checkout_at__gt=as_of) & Exists(housed)
+    until_move_out = Q(watch_period__isnull=True, checkout_at__isnull=True) & Exists(housed) & ~Exists(departed)
     return EmployeeWatchShiftChange.objects.filter(
-        calendar | until_checkout, employee__is_active=True, employee__status__in=EMPLOYEE_SHIFT_STATUSES,
+        calendar | until_checkout | until_move_out,
+        employee__is_active=True, employee__status__in=EMPLOYEE_SHIFT_STATUSES,
     ).order_by('employee_id', '-pk')
 
 
@@ -104,10 +119,15 @@ def watch_shift_changes_for_display(work_date, *, brigades=None):
         if limit is not None and (limit <= work_date or change.effective_on >= limit):
             continue
         earliest_visible[change.employee_id] = change.effective_on
-        ends_on = _checkout_last_day(change.checkout_at) if change.checkout_at else change.watch_period.ends_on
+        ends_on = None
+        if change.checkout_at:
+            ends_on = _checkout_last_day(change.checkout_at)
+        elif change.watch_period_id:
+            ends_on = change.watch_period.ends_on
         checkout_at = change.checkout_at
         if limit is not None:
-            ends_on = min(ends_on, limit - timedelta(days=1))
+            limit_end = limit - timedelta(days=1)
+            ends_on = min(ends_on, limit_end) if ends_on else limit_end
             next_start, _ = production_day_bounds(limit)
             if checkout_at and checkout_at > next_start:
                 checkout_at = None
@@ -116,8 +136,9 @@ def watch_shift_changes_for_display(work_date, *, brigades=None):
             'employee_id': change.employee_id,
             'shift_type': change.shift_type,
             'effective_on': change.effective_on.strftime('%d.%m.%Y'),
-            'ends_on': ends_on.strftime('%d.%m.%Y'),
+            'ends_on': ends_on.strftime('%d.%m.%Y') if ends_on else '',
             'checkout_label': business_localtime(checkout_at).strftime('%d.%m.%Y %H:%M') if checkout_at else '',
+            'until_move_out': not ends_on and not checkout_at,
             'shift_label': WORK_SHIFT_LABELS[change.shift_type],
             'pending': change.effective_on > work_date,
         })
@@ -135,16 +156,20 @@ def watch_shift_editor(employee, work_date, *, occupancy=None, moment=None):
     checkout_at = None
     if not candidates:
         checkout_at = _checkout_end(occupancy, moment or timezone.now())
-        if not checkout_at:
-            return {'unavailable_reason': 'В календаре нет действующей вахты. Укажите плановый выезд в карточке жильца.'}
+    while_housed = not candidates and not checkout_at
     latest = _latest_watch_change(employee)
     valid_ids = {option.pk for option in candidates} or {None}
     if not period and latest and latest.watch_period_id in valid_ids:
         period = latest.watch_period
+    pending = (
+        latest and latest.effective_on > work_date and latest.watch_period_id in valid_ids
+        and _active_changes(work_date, moment=moment).filter(pk=latest.pk).exists()
+    )
     return {
         'watch_id': period.pk if period else None,
         'revision': latest.pk if latest else 0,
         'min_date': work_date.isoformat(),
+        'until_move_out': while_housed,
         'until_checkout': {
             'end_date': _checkout_last_day(checkout_at).isoformat(),
             'end_label': business_localtime(checkout_at).strftime('%d.%m.%Y %H:%M'),
@@ -160,7 +185,7 @@ def watch_shift_editor(employee, work_date, *, occupancy=None, moment=None):
         ],
         'pending_label': (
             f'{WORK_SHIFT_LABELS[latest.shift_type]} с {latest.effective_on:%d.%m.%Y}'
-            if latest and latest.watch_period_id in valid_ids and latest.effective_on > work_date else ''
+            if pending else ''
         ),
     }
 
@@ -174,10 +199,13 @@ def save_watch_shift(*, employee, actor_access, watch_id, expected_revision, eff
         raise ValidationError(reason, code='watch_shift_stale')
     period = next((candidate for candidate in candidates if candidate.pk == watch_id), None)
     checkout_at = _checkout_end(occupancy, now) if not candidates and watch_id is None else None
-    if not period and not checkout_at:
+    while_housed = not candidates and watch_id is None and occupancy is not None and checkout_at is None
+    if not period and not checkout_at and not while_housed:
         raise ValidationError('Вахта или плановый выезд изменились. Откройте карточку заново.', code='watch_shift_stale')
-    last_day = period.ends_on if period else _checkout_last_day(checkout_at)
-    if not today <= effective_on <= last_day:
+    if effective_on < today:
+        raise ValidationError('Выберите текущую или будущую дату начала смены.')
+    last_day = period.ends_on if period else (_checkout_last_day(checkout_at) if checkout_at else None)
+    if last_day and effective_on > last_day:
         bound = 'планового выезда' if checkout_at else 'конца вахты'
         raise ValidationError(f'Выберите дату с текущих производственных суток до {bound}.')
     if shift_type not in WORK_SHIFT_LABELS:
@@ -187,7 +215,7 @@ def save_watch_shift(*, employee, actor_access, watch_id, expected_revision, eff
         raise ValidationError('Смена уже изменена в другом окне. Откройте карточку заново.', code='watch_shift_stale')
     if latest and (latest.watch_period_id, latest.checkout_at, latest.effective_on, latest.shift_type) == (
         watch_id, checkout_at, effective_on, shift_type,
-    ):
+    ) and (not while_housed or _active_changes(today, moment=now).filter(pk=latest.pk).exists()):
         return latest
     return EmployeeWatchShiftChange.objects.create(
         employee=employee, watch_period=period, checkout_at=checkout_at, effective_on=effective_on,

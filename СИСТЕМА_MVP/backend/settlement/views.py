@@ -1146,10 +1146,11 @@ def _housing_work_by_resident(residents, occupancies, moment):
                 work['assignment_warning'] = 'Не назначена техника'
             elif work['assignment_warning'] in {'Смена требует уточнения', 'Не указана смена'}:
                 work['assignment_warning'] = ''
-            shift_source = (
-                f'до выезда {business_localtime(change.checkout_at):%d.%m.%Y %H:%M}'
-                if change.checkout_at else 'назначение на вахту'
-            )
+            shift_source = 'до фактического выселения'
+            if change.checkout_at:
+                shift_source = f'до выезда {business_localtime(change.checkout_at):%d.%m.%Y %H:%M}'
+            elif change.watch_period_id:
+                shift_source = 'назначение на вахту'
             work.update(shift_label=shift, tooltip_shift_label=f'{shift} · {shift_source}')
         result[resident.pk] = work
     return result

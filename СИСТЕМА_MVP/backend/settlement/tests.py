@@ -6738,17 +6738,62 @@ class SettlementOccupancyWorkflowTests(TestCase):
                 self.assertEqual(bool(shifts), expected)
         self.assertFalse(WatchPeriod.objects.filter(is_active=True).exists())
 
-    def test_shift_editor_explains_missing_checkout_when_calendar_is_empty(self):
-        from shifts.watch_shift_changes import watch_shift_editor
+    def test_clerk_changes_shift_during_continuous_stay_without_calendar_or_checkout(self):
+        from shifts.models import EmployeeWatchShiftChange
+        from shifts.watch_shift_changes import watch_shift_changes_for_display, watch_shifts_on
 
         self.authenticate(self.client, self.clerk_access)
         self.assertEqual(self.post_settle().status_code, 201)
         occupancy = EmployeeBedOccupancy.objects.get(resident=self.candidate_resident)
-        models.QuerySet.update(EmployeeBedOccupancy.objects.filter(pk=occupancy.pk), ends_at=None)
-        occupancy.refresh_from_db()
+        models.QuerySet.update(
+            EmployeeBedOccupancy.objects.filter(pk=occupancy.pk),
+            ends_at=None, watch_period=None, cohort_member=None,
+        )
         WatchPeriod.objects.filter(is_active=True).update(is_active=False)
-        editor = watch_shift_editor(self.candidate, production_work_date(), occupancy=occupancy)
-        self.assertIn('плановый выезд', editor['unavailable_reason'])
+        today = production_work_date()
+        url = reverse('settlement_resident_detail', args=[self.candidate_resident.pk])
+        card = self.client.get(url).json()['resident']
+        self.assertTrue(card['watch_shift_edit']['until_move_out'])
+        payload = {'revision': card['revision'], 'watch_shift': {
+            'watch_id': None, 'expected_revision': card['watch_shift_edit']['revision'],
+            'effective_on': today.isoformat(), 'shift_type': 'night',
+        }}
+        saved = self.client.post(url, data=payload, content_type='application/json')
+        self.assertEqual(saved.status_code, 200, saved.json())
+        self.assertEqual(saved.json()['resident']['work_assignment']['shift_label'], 'Ночь')
+        record = EmployeeWatchShiftChange.objects.get(employee=self.candidate)
+        self.assertIsNone(record.checkout_at)
+        self.assertIsNone(record.watch_period_id)
+        employee_ids = [self.candidate.pk]
+        self.assertEqual(watch_shifts_on(today, employee_ids=employee_ids)[self.candidate.pk], record)
+        row = next(row for row in watch_shift_changes_for_display(today) if row['employee_id'] == self.candidate.pk)
+        self.assertEqual((row['shift_label'], row['ends_on']), ('Ночь', ''))
+
+        target = self.transferred_beds[1]
+        warning = self.post_settle(action='relocate', bed=target)
+        self.assertEqual(warning.json()['code'], 'settlement.manual.shift_unconfirmed')
+        moved = self.post_settle(
+            action='relocate', bed=target, category_exception=warning.json()['category_exception'],
+        )
+        self.assertEqual(moved.status_code, 201, moved.json())
+        self.assertEqual(watch_shifts_on(today, employee_ids=employee_ids)[self.candidate.pk], record)
+
+        released = self.post_settle(action='release', bed=target)
+        self.assertLess(released.status_code, 300, released.json())
+        self.assertEqual(watch_shifts_on(today, employee_ids=employee_ids), {})
+        self.assertNotIn(self.candidate.pk, [row['employee_id'] for row in watch_shift_changes_for_display(today)])
+        EmployeeBedOccupancy.objects.create(
+            resident=self.candidate_resident, physical_bed=target,
+            assignment_type=EmployeeBedOccupancy.AssignmentType.PERMANENT,
+            starts_at=timezone.now(), settled_by=self.clerk,
+        )
+        self.assertEqual(watch_shifts_on(today, employee_ids=employee_ids), {})
+        card = self.client.get(url).json()['resident']
+        payload['revision'] = card['revision']
+        payload['watch_shift']['expected_revision'] = card['watch_shift_edit']['revision']
+        saved_again = self.client.post(url, data=payload, content_type='application/json')
+        self.assertEqual(saved_again.status_code, 200, saved_again.json())
+        self.assertNotEqual(watch_shifts_on(today, employee_ids=employee_ids)[self.candidate.pk].pk, record.pk)
 
     def test_future_watch_shift_is_pending_until_selected_date(self):
         from shifts.watch_shift_changes import watch_shifts_on
