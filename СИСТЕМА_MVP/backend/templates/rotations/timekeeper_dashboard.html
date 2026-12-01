@@ -57,6 +57,7 @@
             </div>
         </section>
 
+        {% include 'shifts/_watch_shift_changes.html' %}
         <section class="rotation-cycle-list" aria-labelledby="rotation-dashboard-title">
             {% for card in arrival_cards %}
             <article class="rotation-cycle-card {% if card.approved %}status-open{% endif %}">

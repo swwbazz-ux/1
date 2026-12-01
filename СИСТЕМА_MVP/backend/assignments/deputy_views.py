@@ -20,6 +20,7 @@ from openpyxl.worksheet.page import PageMargins
 
 from core.production_time import production_day_bounds
 from references.models import Equipment
+from shifts.watch_shift_changes import watch_shift_changes_for_display
 from shifts.models import WatchPeriod
 from users.models import AdminActionLog, Employee, EmployeeAccess, ProductionSpecialization, Role, TemporaryWorkTransfer
 from users.active_role import role_session_state
@@ -1400,6 +1401,10 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
         if data_only:
             return JsonResponse({'error': 'Требуется вход в приложение замначальника.'}, status=403)
         return redirect('role_home')
+    brigades = _deputy_brigades(access.employee)
+    watch_scope = None if brigades == ALL_BRIGADES else brigades
+    if request.GET.get('watch_shift_changes') == '1':
+        return JsonResponse({'rows': watch_shift_changes_for_display(production_work_date(), brigades=watch_scope)})
     role = _role_from_request(request)
     selected_date = _work_date_from_request(request)
     requested_plan_id = request.GET.get('plan', '').strip()
@@ -1437,6 +1442,8 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             'selected_role': role,
             'selected_date': selected_date,
             'current_production_date': production_work_date(),
+            'watch_shift_changes': watch_shift_changes_for_display(production_work_date(), brigades=watch_scope),
+            'watch_shift_viewer': 'deputy',
         },
     )
 

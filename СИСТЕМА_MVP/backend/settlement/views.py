@@ -26,6 +26,7 @@ from core.production_time import (
     BUSINESS_TIME_ZONE, DAY_SHIFT_START, business_localtime, production_day_bounds, production_work_date,
 )
 from references.models import Dormitory
+from shifts.watch_shift_changes import WORK_SHIFT_LABELS, watch_shift_editor, watch_shifts_on
 from shifts.models import EmployeeShift
 from users.active_role import active_access_for_employee_role, role_session_state
 from users.work_profiles import (
@@ -1124,13 +1125,23 @@ def _housing_work_by_resident(residents, occupancies, moment):
     )
     by_resident = {occupancy.resident_id: occupancy for occupancy in occupancies}
     imported_ids = current_housing_excel_occupancy_ids(occupancies)
-    return {
-        resident.pk: _resident_work_display(
-            resident, by_resident.get(resident.pk), profiles.get(resident.employee_id),
-            from_excel=resident.pk in by_resident and by_resident[resident.pk].pk in imported_ids,
+    changes = watch_shifts_on(production_work_date(moment), employee_ids=profiles.keys())
+    result = {}
+    for resident in residents:
+        occupancy = by_resident.get(resident.pk)
+        work = _resident_work_display(
+            resident, occupancy, profiles.get(resident.employee_id),
+            from_excel=bool(occupancy and occupancy.pk in imported_ids),
         )
-        for resident in residents
-    }
+        change = changes.get(resident.employee_id)
+        if change:
+            shift = WORK_SHIFT_LABELS[change.shift_type]
+            profile = profiles.get(resident.employee_id) or {}
+            if profile.get('requires_equipment') and work['shift_label'] != shift:
+                work['assignment_warning'] = 'Сверьте назначение техники с новой сменой'
+            work.update(shift_label=shift, tooltip_shift_label=f'{shift} · назначение на вахту')
+        result[resident.pk] = work
+    return result
 
 
 def _clerk_map_occupancies(rooms):
@@ -1902,6 +1913,10 @@ def _resident_card_payload(resident):
         **fields,
         **_resident_stay_fields(occupancy, editable=editable),
         'work_assignment': work,
+        'watch_shift_edit': (
+            watch_shift_editor(resident.employee, production_work_date(moment))
+            if editable and resident.employee_id else None
+        ),
         'id': resident.pk,
         'personnel_number': resident.personnel_number,
         'is_external': resident.is_external,
@@ -1926,6 +1941,17 @@ def settlement_resident_detail_view(request, resident_id):
             payload = _external_resident_request_payload(request)
             revision = payload.pop('revision', None)
             stay = payload.pop('stay', None)
+            watch_shift = payload.pop('watch_shift', None)
+            if watch_shift is not None:
+                if (
+                    not isinstance(watch_shift, dict)
+                    or set(watch_shift) != {'watch_id', 'expected_revision', 'effective_on', 'shift_type'}
+                    or any(type(watch_shift[key]) is not int for key in ('watch_id', 'expected_revision'))
+                    or not isinstance(watch_shift['effective_on'], str)
+                    or not isinstance(watch_shift['shift_type'], str)
+                ):
+                    raise ValidationError('Некорректные данные рабочей смены.')
+                watch_shift['effective_on'] = forms.DateField(label='Дата начала смены').clean(watch_shift['effective_on'])
             fields = {'housing_note': forms.CharField(label='Заметка', max_length=3000, required=False)}
             if resident.is_external:
                 fields.update({
@@ -1959,7 +1985,7 @@ def settlement_resident_detail_view(request, resident_id):
                         control_context=control,
                     )
                 resident = update_resident_card(
-                    resident_id=resident.pk, expected_revision=revision, control_context=control, **updates,
+                    resident_id=resident.pk, expected_revision=revision, control_context=control, watch_shift=watch_shift, **updates,
                 )
         except ValidationError as error:
             _, code = _validation_error_details(error)
@@ -1967,7 +1993,7 @@ def settlement_resident_detail_view(request, resident_id):
             if code.startswith('settlement.control.'):
                 return _control_error_response(request, error)
             status = 409 if code in (
-                'settlement.resident.stale_revision', 'settlement.resident.archived',
+                'settlement.resident.stale_revision', 'settlement.resident.archived', 'watch_shift_stale',
                 'settlement.manual.occupancy_stale', 'settlement.manual.occupancy_not_found',
                 'settlement.bed.interval_overlap', 'settlement.employee.interval_overlap',
             ) else 400

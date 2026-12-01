@@ -5,7 +5,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Case, Count, Q, Value, When
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -13,6 +13,7 @@ from django.utils.dateparse import parse_date, parse_datetime
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
+from core.production_time import production_work_date
 from settlement.models import SettlementResident
 from shifts.brigade_phase_calendar import (
     BrigadePhaseCalendarError,
@@ -24,6 +25,7 @@ from shifts.models import (
     WatchPeriodBrigadePhaseRow,
     WatchPeriodBrigadePhaseVersion,
 )
+from shifts.watch_shift_changes import watch_shift_changes_for_display
 from users.forms import is_valid_russian_mobile_phone, normalize_phone
 from users.models import Employee, WatchComposition, WorkSchedule
 
@@ -1610,10 +1612,13 @@ def timekeeper_dashboard_view(request):
     access, response = _timekeeper_app_access(request)
     if response:
         return response
+    shifts = watch_shift_changes_for_display(production_work_date())
+    if request.GET.get('watch_shift_changes') == '1':
+        return _private_no_store(JsonResponse({'rows': shifts}))
     return _private_no_store(render(
         request,
         'rotations/timekeeper_dashboard.html',
-        {'access': access, **_timekeeper_arrival_focus()},
+        {'access': access, 'watch_shift_changes': shifts, **_timekeeper_arrival_focus()},
     ))
 
 

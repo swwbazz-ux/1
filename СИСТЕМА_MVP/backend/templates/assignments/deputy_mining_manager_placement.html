@@ -78,6 +78,7 @@
             </section>
         </section>
 
+        {% include 'shifts/_watch_shift_changes.html' %}
         <section class="deputy-filter-counts" aria-label="Фильтры расстановки">
             <button type="button" class="is-active" data-row-filter="all" aria-pressed="true">
                 <span>Вся техника</span><strong data-summary-count="equipment_total">0</strong>
@@ -310,7 +311,7 @@
 {% else %}
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
-<script src="{% static 'js/deputy-people-search.js' %}?v=4" defer></script>
+<script src="{% static 'js/deputy-people-search.js' %}?v=5" defer></script>
 <script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261201-duty-search" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

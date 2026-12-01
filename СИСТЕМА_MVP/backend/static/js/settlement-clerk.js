@@ -2103,6 +2103,26 @@
             ["Техника", "", null, "", "equipment"],
             ["Уточнить расстановку", "", null, "", "warning"]
         );
+        var schedule = resident.watch_shift_edit;
+        if (editing && schedule) {
+            var shiftSelect = document.createElement("select");
+            shiftSelect.name = "watch_shift_type";
+            shiftSelect.add(new Option("Оставить смену", ""));
+            shiftSelect.add(new Option("День", "day"));
+            shiftSelect.add(new Option("Ночь", "night"));
+            var shiftDate = residentInput("watch_shift_start", schedule.min_date, {type: "date"});
+            shiftDate.min = schedule.min_date;
+            shiftDate.max = schedule.end_date;
+            shiftDate.disabled = true;
+            shiftSelect.addEventListener("change", function () {
+                shiftDate.disabled = !shiftSelect.value;
+                shiftDate.required = Boolean(shiftSelect.value);
+            });
+            fields.push(["Рабочая смена до " + schedule.end_label, "", shiftSelect]);
+            fields.push(["Дата начала смены", "", shiftDate]);
+        } else if (schedule && schedule.pending_label) {
+            fields.push(["Запланированная смена", schedule.pending_label]);
+        }
         if (resident.is_external) {
             var sex;
             if (externalEdit) {
@@ -2251,6 +2271,15 @@
             var request = residentCardRequest;
             var changes = Object.fromEntries(new FormData(residentEditForm));
             changes.revision = openedResident.revision;
+            var watch = openedResident.watch_shift_edit;
+            if (watch && changes.watch_shift_type) {
+                changes.watch_shift = {
+                    watch_id: watch.watch_id, expected_revision: watch.revision,
+                    effective_on: changes.watch_shift_start, shift_type: changes.watch_shift_type
+                };
+            }
+            delete changes.watch_shift_type;
+            delete changes.watch_shift_start;
             var oldStay = openedResident.stay_edit;
             if (oldStay) {
                 var end = changes.stay_end ?? oldStay.end;
@@ -2279,11 +2308,17 @@
                         bed.dataset.stayStart = resident.stay_period.start;
                         bed.dataset.stayEnd = resident.stay_period.end;
                     }
+                    if (changes.watch_shift) {
+                        bed.dataset.shiftLabel = resident.work_assignment.shift_label;
+                        bed.dataset.tooltipShiftLabel = resident.work_assignment.tooltip_shift_label;
+                        bed.dataset.assignmentWarning = resident.work_assignment.assignment_warning;
+                    }
                     if (resident.is_external) {
                         bed.dataset.workLabel = bed.dataset.tooltipWorkLabel = resident.organization;
                     }
                     renderMapBed(bed);
                 });
+                if (changes.watch_shift) updateShiftConflicts();
                 refreshResidentSearch();
                 if (request !== residentCardRequest) return;
                 openedResident = resident;

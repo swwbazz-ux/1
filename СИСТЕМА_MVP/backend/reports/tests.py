@@ -1210,8 +1210,37 @@ class ShiftAnalyticsReportTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Погрузка')
-        self.assertContains(response, 'Выгрузка')
+        self.assertContains(response, 'Объём завершённых рейсов')
         self.assertContains(response, 'Поток смены')
+        self.assertContains(response, 'Завершённые рейсы за выбранные сутки')
+        self.assertEqual(len(response.context['overview_completed_rows']), 1)
+        self.assertEqual(response.context['overview_completed_rows'][0]['volume_m3'], Decimal('40.00'))
+
+    def test_management_overview_sources_reconcile_to_totals_and_link_to_history_for_manager(self):
+        url = reverse('management_dashboard')
+        params = {'date': self.date.isoformat()}
+        response = self.client.get(url, params)
+        loaded, completed = response.context['overview_sources']
+        self.assertEqual([(item['number'], item['count'], item['volume']) for item in loaded['rows']],
+                         [('4', 2, Decimal('78.00'))])
+        self.assertEqual([(item['number'], item['count'], item['volume']) for item in completed['rows']],
+                         [('25', 1, Decimal('40.00'))])
+        self.assertNotContains(response, 'data-overview-machine')
+
+        manager = Role.objects.create(code='manager', name='Руководство')
+        employee = Employee.objects.create(full_name='Руководитель', status=Employee.Status.ACTIVE)
+        access = EmployeeAccess.objects.create(
+            employee=employee, role=manager, status=EmployeeAccess.Status.ACTIVATED, access_code='700001',
+        )
+        session = self.client.session
+        session['employee_access_id'] = access.id
+        session.save()
+        response = self.client.get(url, params)
+        for source, equipment in zip(response.context['overview_sources'], (self.excavator, self.truck)):
+            card = reverse('management_shift_history_detail', args=[equipment.pk])
+            self.assertEqual(source['rows'][0]['card_url'], f'{card}?date={self.date}&shift_type=day#history-card')
+            fragment = self.client.get(card, {**params, 'shift_type': 'day', '_fragment': 'card'})
+            self.assertContains(fragment, f'data-equipment-id="{equipment.pk}"')
 
     def test_management_date_defaults_to_workday_and_prefers_explicit_filter(self):
         workday = self.date + timedelta(days=14)
