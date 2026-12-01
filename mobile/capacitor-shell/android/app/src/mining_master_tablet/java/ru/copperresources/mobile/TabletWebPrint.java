@@ -72,7 +72,15 @@ final class TabletWebPrint {
     void pageFailed() { gate.pageFailed(); }
     void pageFinished(String url) {
         gate.pageFinished(url, webView.getUrl());
-        if (!destroyed && TabletUrlPolicy.trusted(webView.getUrl())) webView.evaluateJavascript(script(), null);
+        if (destroyed || !TabletUrlPolicy.trusted(webView.getUrl())) return;
+        webView.evaluateJavascript(script(), null);
+        if (TabletUrlPolicy.tabletPage(url) && !TabletUrlPolicy.controlPage(url) && url.equals(webView.getUrl())) {
+            // The prepared tab opens this exact printable document only after the user's tap.
+            // The existing print bridge still asks for authorization in the kiosk.
+            webView.evaluateJavascript("(function(){var root=document.documentElement;"
+                + "if(root.dataset.crPrintReportOnce!=='true')return;"
+                + "delete root.dataset.crPrintReportOnce;window.print();})();", null);
+        }
     }
 
     private void approved(TabletPrintRequestGate.Request request) {

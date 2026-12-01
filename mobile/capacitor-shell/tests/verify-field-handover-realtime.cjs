@@ -92,6 +92,48 @@ async function handover(browser,holdLock){
         console.log(JSON.stringify({holdLock,events,reads,first:result.first,second:result.second}));
     }finally{await ctx.close();}
 }
+async function periodicPollAfterCookieLoss(browser,mode){
+    const ctx=await browser.newContext({serviceWorkers:"block"}),page=await ctx.newPage();
+    const owner={...a,grant_until:deadline};
+    const remote=snapshot(owner,2,false,null);
+    try{
+        await ctx.route("**/*",async route=>{
+            const req=route.request(),url=new URL(req.url());
+            const json=(status,data)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(data)});
+            if(req.url()===home)return route.fulfill({contentType:"text/html",body:'<html data-cr-field-local="true"><body></body></html>'});
+            if(url.pathname==="/realtime/state/")return json(401,{authenticated:false});
+            if(!url.pathname.endsWith("/field-sync/"))return route.abort();
+            if(req.method()==="GET"){
+                if(!url.searchParams.has("challenge"))return json(403,{code:"authentication_required"});
+                return json(200,{protocol:"master-field/2",challenge:"qa-snapshot",csrf_token:"csrf",server_time:new Date().toISOString()});
+            }
+            if(req.postDataJSON().op!=="snapshot")return json(503,{});
+            if(mode==="temporary")return json(503,{});
+            return json(200,{protocol:"master-field/2",snapshot:remote});
+        });
+        await page.goto(home);
+        await page.addScriptTag({path:path.join(assets,"field-ledger.js")});
+        await page.evaluate(async({owner,mode,first})=>{
+            await FieldLedger.ingest(first);
+            await FieldLedger.putTicket(owner.key,owner.generation,"tablet-ticket");
+            if(mode==="pending")await FieldLedger.command("live.assign",{truck_id:11,excavator_id:21});
+        },{owner,mode,first:snapshot(owner,1,true,21)});
+        await page.addScriptTag({path:path.join(assets,"field-transport.js")});
+        const result=await page.evaluate(async()=>{
+            const poll=()=>FieldTransport.personalRealtime("/realtime/state/?include_events=1&role_app_code=mining_master");
+            const first=await poll(),second=await poll(),state=await FieldLedger.read();
+            return {first:first.status,second:second.status,open:state.shift.is_open,queued:state.outbox.length};
+        });
+        const expected={
+            pending:{first:409,second:409,open:true,queued:1},
+            temporary:{first:503,second:503,open:true,queued:0},
+            closed:{first:401,second:401,open:false,queued:0}
+        };
+        assert.deepEqual(result,expected[mode]);
+        assert.equal(page.url(),home);
+        console.log(JSON.stringify({mode,...result}));
+    }finally{await ctx.close();}
+}
 async function upgrade(browser,mode){
     const ctx=await browser.newContext({serviceWorkers:"block"}),page=await ctx.newPage();
     const phone="9000000002",phoneHash=createHash("sha256").update("7"+phone).digest("hex");
@@ -159,6 +201,7 @@ async function upgrade(browser,mode){
     const browser=await chromium.launch({headless:true});
     try{
         await handover(browser,false);await handover(browser,true);
+        for(const mode of ["pending","temporary","closed"])await periodicPollAfterCookieLoss(browser,mode);
         for(const mode of ["grant","scope","expired","wrong-generation","wrong-employee","wrong-access","wrong-key","explicit","server-cleared","server-revoked"])
             await upgrade(browser,mode);
     }finally{await browser.close();}

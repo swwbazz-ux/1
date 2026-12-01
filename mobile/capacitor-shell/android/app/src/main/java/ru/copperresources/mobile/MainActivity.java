@@ -62,7 +62,8 @@ public class MainActivity extends BridgeActivity {
                     lastObservedWebView = loadingWebView;
                     lastObservedPageState = PageState.STARTED;
                     lastObservedPageError = false;
-                    if (startupLoadingOverlay != null) {
+                    if (startupLoadingOverlay != null && (startupLoadingOverlay.hasVisibleCover()
+                            || !keepWebContentVisibleOnNavigation())) {
                         startupLoadingOverlay.onPageStarted(loadingWebView);
                     }
                     if (appUpdateManager != null) {
@@ -172,6 +173,10 @@ public class MainActivity extends BridgeActivity {
     /** Dedicated foreground-only workplaces can opt out without changing field profiles. */
     protected boolean usesBackgroundConnectionService() {
         return true;
+    }
+
+    protected boolean keepWebContentVisibleOnNavigation() {
+        return false;
     }
 
     private void configureProfileWebViewTextZoom(WebView webView) {

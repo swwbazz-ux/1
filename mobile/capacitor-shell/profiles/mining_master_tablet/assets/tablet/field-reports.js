@@ -7,7 +7,7 @@
     const pages=new Set(["dispatcher/reports/","dispatcher/shift-log/","dispatcher/management/","dispatcher/mining-volumes/","dispatcher/transport/","dispatcher/downtimes/","dispatcher/shift-reports/trucks/","dispatcher/shift-reports/excavation/","dispatcher/shift-reports/hourly/","dispatcher/shift-reports/hourly-grid/","reports/shift-analytics/","reports/volume/","reports/customer-daily/","reports/templates/","reports/downtimes/"].map(s=>ROOT+s));
     const exports=new Set([...pages].filter(s=>!s.endsWith("hourly-grid/")&&!s.endsWith("templates/")).map(s=>s+"export/"));
     const MAX=50*1024*1024, fetching=new Map(), waiters=new Map(), writers=new Map();
-    let database,bridgeBound=false,pumping=null,lastWrite=Promise.resolve();
+    let database,bridgeBound=false,pumping=null,lastWrite=Promise.resolve(),navigation=0;
     const ledger=()=>win.FieldLedger;
     function route(address){
         try{const u=new URL(address,location.href);
@@ -19,13 +19,17 @@
     function isExport(address){return exports.has(address.split("?")[0]);}
     function identity(s){
         const a=s.actor;
-        if(s.locked||!a?.verified||a.role!=="mining_master"||!s.shift?.is_open||!a.generation||
+        if(s.locked||s.server_shift_closed||!a?.verified||a.role!=="mining_master"||!s.shift?.is_open||!a.generation||
             a.grant_until&&Date.parse(a.grant_until)<=Date.now())return null;
         return {key:a.key,access:a.access_id,generation:a.generation,shift:s.shift.local_shift_id||String(s.shift.server_id||"")};
     }
     function key(scope,path){return JSON.stringify([scope.key,scope.access,scope.generation,scope.shift,path]);}
     function same(a,b){return a&&b&&a.key===b.key&&a.access===b.access&&a.generation===b.generation&&a.shift===b.shift;}
-    function notice(msg){if(win.FieldIdentity?.notice)win.FieldIdentity.notice(msg);else win.dispatchEvent(new CustomEvent("fieldreportnotice",{detail:msg}));}
+    function notice(msg){
+        if(win.CopperTabletReportTabs?.showNotice(msg))return;
+        if(win.FieldIdentity?.notice)win.FieldIdentity.notice(msg);
+        else win.dispatchEvent(new CustomEvent("fieldreportnotice",{detail:msg}));
+    }
     function db(){return database||=(new Promise((resolve,reject)=>{
         const req=indexedDB.open("cr-master-scoped-reports",3);
         req.onupgradeneeded=e=>{
@@ -97,24 +101,38 @@
         return true;
     }
     const stamp=at=>new Date(at).toLocaleString("ru-RU");
+    function showTimestamp(page,at){
+        if(!Number.isSafeInteger(at)||at<=0||!page.body)return;
+        let tag=page.querySelector("[data-field-report-snapshot]");
+        if(!tag){
+            tag=page.createElement("p");tag.dataset.fieldReportSnapshot="true";
+            const button=page.createElement("button");button.type="button";
+            button.dataset.fieldReportRefresh="";button.textContent="Обновить";
+            tag.append(page.createElement("time"),button);
+            const tools=page.querySelector(".dispatcher-report-actions");
+            const header=page.querySelector(".dispatcher-analytics-board > .dispatcher-topbar");
+            if(tools)tools.prepend(tag);
+            else if(header)header.after(tag);
+            else (page.querySelector("main")||page.body).prepend(tag);
+        }
+        const time=tag.firstElementChild,date=new Date(at).toISOString();
+        if(time.dateTime!==date){time.dateTime=date;time.textContent="Данные на "+stamp(at);}
+    }
     function showReportTimestamp(){
-        const at=Number(doc.documentElement.dataset.crFieldReportAt);
-        if(!route(location.href)||!doc.documentElement.hasAttribute("data-cr-field-local")||
-                !Number.isSafeInteger(at)||at<=0||!doc.body)return;
-        let tag=doc.querySelector("[data-field-report-snapshot]");
-        if(!tag){tag=doc.createElement("p");tag.dataset.fieldReportSnapshot="true";tag.setAttribute("role","status");
-            (doc.querySelector("main")||doc.body).prepend(tag);}
-        tag.textContent="Отчёт на планшете · данные получены "+stamp(at)+" ";
-        const button=doc.createElement("button");button.type="button";button.dataset.fieldReportRefresh="";button.textContent="Обновить";tag.append(button);
+        const root=doc.documentElement;
+        if(route(location.href)&&root.hasAttribute("data-cr-field-local"))showTimestamp(doc,Number(root.dataset.crFieldReportAt));
     }
-    async function render(page,scope){
-        if(!same(await scopeNow(),scope) || !win.CopperFieldPage?.postMessage)return false;
+    async function render(page,scope,requested,print){
+        if(!same(await scopeNow(),scope)||requested!==navigation||!win.CopperFieldPage?.postMessage)return false;
         if(!Number.isSafeInteger(page.at)||page.at<=0)return false;
-        // The archive already supplies the verified document. Add numeric metadata without reparsing its HTML.
-        const html=page.html.replace(/^<!doctype html><html(?=[\s>])/i,match=>match+' data-cr-field-report-at="'+page.at+'"');
+        const html=page.html.replace(/^<!doctype html><html(?=[\s>])/i,match=>match+' data-cr-field-report-at="'+page.at+'"'+(print?' data-cr-print-report-once="true"':""));
         if(html===page.html)return false;
-        win.CopperFieldPage.postMessage(JSON.stringify({route:page.path,html}));return true;
+        // The archive is displayed by this APK even when it was captured with an ordinary GET.
+        const nativeHtml=html.replace(/<body(?=[\s>])[^>]*>/i,tag=>tag
+            .replace(/\sdata-native-app="[^"]*"/i,"").replace(/^<body/i,'<body data-native-app="true"'));
+        win.CopperFieldPage.postMessage(JSON.stringify({route:page.path,html:nativeHtml}));return true;
     }
+
     // Do not assume a particular server filename: preserve the response's real export format.
     function filename(res,path){
         const d=res.headers.get("content-disposition")||"";
@@ -212,8 +230,20 @@
         lastWrite=job;
         writers.set(entry.id,job);return job;
     }
-    async function open(address,{background=false,force=false}={}){
+    async function prepared(address,{refresh=false,fetchMissing=false}={}){
+        const path=route(address),scope=path&&!isExport(path)&&await scopeNow();
+        if(!scope)return null;
+        let entry=await idb("pages","get",key(scope,path));
+        if(navigator.onLine&&(refresh||(!entry&&fetchMissing))){
+            try{entry=await fetchEntry(scope,path);}catch{/* Keep the last verified copy. */}
+        }
+        return entry&&same(await scopeNow(),scope)?entry:null;
+    }
+    async function open(address,{background=false,force=false,documentOnly=false,print=false}={}){
         const path=route(address);if(!path)return false;
+        if(!background&&!documentOnly&&win.CopperTabletReportTabs?.accepts(path))
+            return win.CopperTabletReportTabs.open(path,{force});
+        const requested=!background&&!isExport(path)?++navigation:0;
         const scope=await scopeNow();if(!scope){if(!background)notice("Для доступа к отчётам войдите в свою смену.");return false;}
         const shelf=isExport(path)?"files":"pages",k=key(scope,path);
         const cached=await idb(shelf,"get",k);
@@ -221,7 +251,7 @@
         await queued(scope,path);
         if(cached&&!background&&!force){
             if(isExport(path))await writeFile(cached,scope);
-            else await render(cached,scope);
+            else await render(cached,scope,requested,print);
             if(isExport(path))await idb("requests","delete",k);
             if(navigator.onLine){
                 // Returning to last week's known filter should not block on a broken Wi-Fi.
@@ -240,12 +270,13 @@
         }
         if(isExport(path)){await writeFile(entry,scope);if(entry!==cached || !cached || !navigator.onLine)await idb("requests","delete",k);}
         else{
-            if(!background)await render(entry,scope);
+            if(!background)await render(entry,scope,requested,print);
             if(entry!==cached || !cached)await idb("requests","delete",k);
             else if(!background)notice("Показаны сохранённые данные на "+stamp(entry.at)+".");
         }
         return true;
     }
+    function cancelNavigation(){navigation++;}
     async function missing(address){
         const path=route(address),s=await scopeNow();if(!path||!s)return false;
         await queued(s,path);notice("Запрос сохранён. Отчёт будет получен при восстановлении связи.");wake();return false;
@@ -259,15 +290,28 @@
             }
         })().catch(()=>{}).finally(()=>{pumping=null;});
     }
-    function submit(form){
-        const path=route(form.action||location.href);if(!path || isExport(path) || (form.method||"get").toUpperCase()!=="GET")return false;
+    function filterPath(form,base=location.href){
+        let path;
+        try{path=route(new URL(form.getAttribute("action")||base,base));}catch{return "";}
+        if(!path||isExport(path)||(form.method||"get").toUpperCase()!=="GET")return "";
         const u=new URL(path,location.origin);u.search=new URLSearchParams([...new FormData(form)].filter(([k,v])=>k!=="csrfmiddlewaretoken"&&typeof v==="string")).toString();
-        if(!route(u))return false;
-        open(u.href).catch(e=>notice(e.message));return true;
+        return route(u);
+    }
+    function submit(form){
+        const path=filterPath(form);
+        if(!path)return false;
+        open(path).catch(e=>notice(e.message));return true;
     }
     doc.addEventListener("click",e=>{
         if(e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
-        if(e.target.closest?.("[data-field-report-refresh]")){e.preventDefault();open(location.href,{force:true}).catch(err=>notice(err.message));return;}
+        const refresh=e.target.closest?.("[data-field-report-refresh]");
+        if(refresh){
+            e.preventDefault();
+            if(refresh.disabled)return;
+            refresh.disabled=true;
+            open(location.href,{force:true}).catch(err=>notice(err.message)).finally(()=>{refresh.disabled=false;});
+            return;
+        }
         const link=e.target.closest?.("a[href]");if(!link||link.getAttribute("href").startsWith("#")||!route(link.href))return;
         e.preventDefault();e.stopImmediatePropagation();open(link.href).catch(err=>notice(err.message));
     },true);
@@ -275,8 +319,10 @@
     const originalSubmit=HTMLFormElement.prototype.submit;
     HTMLFormElement.prototype.submit=function(){if(!submit(this))return originalSubmit.call(this);};
     win.addEventListener("online",wake);win.addEventListener("native-resume",wake);
+    win.addEventListener("pagehide",cancelNavigation);
     setInterval(()=>{if(!doc.hidden)wake();},30000);
-    win.FieldReports={handles:url=>!!route(url),open,remember,missing,wake,scopeId};
+    win.FieldReports={handles:url=>!!route(url),open,remember,missing,wake,scopeId,cancelNavigation,prepared,filterPath,showTimestamp,
+        scopeOfState:state=>{const scope=identity(state);return scope?key(scope,""):"";}};
     if(doc.readyState==="loading")doc.addEventListener("DOMContentLoaded",showReportTimestamp,{once:true});
     else showReportTimestamp();
     void db().catch(()=>{}); // Purge older copies even if this worker never opens reports.

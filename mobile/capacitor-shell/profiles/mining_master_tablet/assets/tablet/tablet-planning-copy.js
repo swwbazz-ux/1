@@ -8,7 +8,7 @@
     const truckSelector = "[data-dispatcher-drag='truck'][data-equipment-id]";
     const garageSelector = "[data-garage-item='excavator'][data-equipment-id]";
     const host = global.document;
-    let current = null;
+    let current = null, activation = 0;
 
     function make(doc, tag, className, label) {
         const element = doc.createElement(tag);
@@ -30,7 +30,7 @@
     }
     function safeClone(node, doc) {
         const copy = doc.importNode(node, true);
-        copy.querySelectorAll("script,iframe,frame,object,embed,link,style,base,meta,template,input[type=hidden]").forEach(n => n.remove());
+        copy.querySelectorAll("script,iframe,frame,object,embed,link,style,base,meta,template,input[type=hidden],[data-cr-mm-device-status]").forEach(n => n.remove());
         for (const child of [copy, ...copy.querySelectorAll("*")]) {
             // A search in the live pult does not select a truck in this copy.
             if (child.classList.contains("cr-mm-truck-hit")) child.classList.remove("cr-mm-truck-hit");
@@ -69,7 +69,18 @@
         const live={excavators:cards.filter(numeric).map(card=>({excavator_id:numeric(card),truck_ids:[...card.querySelectorAll(truckSelector)].map(numeric)}))};
         return {cards,zones,excavators,trucks,live};
     }
-    function parentNavigation(source, frameDoc, close) {
+    const fleetKinds=["trucks","excavators"];
+    function refreshCatalog(state) {
+        const board=state.source.querySelector(".dispatcher-board");
+        if(!board)return false;
+        const latest=catalog(board);
+        const changed=fleetKinds.some(kind=>latest[kind].size!==state.catalog[kind].size ||
+            [...latest[kind].keys()].some(id=>!state.catalog[kind].has(id)));
+        if(changed)state.catalog=latest;
+        return changed;
+    }
+    function parentNavigation(state, frameDoc, close) {
+        const {source}=state;
         const originals=[...source.querySelectorAll(".dispatcher-nav a")];
         const links=[...frameDoc.querySelectorAll(".dispatcher-nav a")];
         links.forEach((link,i)=>{
@@ -82,17 +93,27 @@
                 link.setAttribute("aria-current","page");
             }else{
                 const go=()=>{
-                    if(label==="Пульт") {close();return;}
+                    if(label==="Пульт") {
+                        global.CopperMiningMasterTablet?.showTop();
+                        suspend();
+                        return;
+                    }
                     const url=original?.getAttribute("href");
                     if(url && url!=="#"){
                         const target=new URL(url,host.baseURI);
                         if(target.origin===global.location.origin && target.pathname.startsWith("/mining-master/tablet/")){
-                            close();global.location.assign(target.href);
+                            if(global.FieldReports?.handles(target.href)){
+                                void global.FieldReports.open(target.href).then(opened=>{
+                                    if(!opened && current===state)message(state,"Раздел откроется после загрузки данных.");
+                                }).catch(error=>message(state,error.message));
+                            }else{
+                                close();global.location.assign(target.href);
+                            }
                         }
                     }
                 };
                 link.addEventListener("click",go);
-                link.addEventListener("keydown",e=>{if(e.key==="Enter")go();});
+                link.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();go();}});
             }
         });
     }
@@ -113,16 +134,28 @@
         canvas.dataset.dispatcherCanvas="on";
         const shell=make(doc,"main");copyAttributes(sourceShell,shell,attrs(sourceShell));
         const board=safeClone(sourceBoard,doc);
+        board.querySelector("[data-cr-mm-undo-placement]")?.remove();
+        const undoButton=global.CopperMiningMasterTablet.createPlacementUndo(doc,()=>editDraft(state,()=>{
+            const ctx={...state.ctx,revision:state.value.revision};
+            return global.CopperTabletDraft.undo(ctx);
+        }));
+        global.CopperMiningMasterTablet.prepareTabletHeader(board.querySelector(".dispatcher-topbar"),undoButton);
         global.CopperTabletPlanningCache.copyInitials(sourceBoard,board);
-        const title=board.querySelector(".dispatcher-command-context > strong");
-        if(title)title.textContent="Предварительная расстановка";
         const zoneTitle=board.querySelector(".dispatcher-zone-head h2");
         if(zoneTitle)zoneTitle.textContent="Предварительная расстановка";
         canvas.appendChild(shell);shell.appendChild(board);doc.body.appendChild(canvas);
         // A cloned HTML form can still react to Enter by itself. Block every submission.
         doc.addEventListener("submit",e=>{e.preventDefault();e.stopImmediatePropagation();},true);
-        board.querySelectorAll(".dispatcher-shift-slot button, .dispatcher-command-utility button").forEach(n=>{
+        board.querySelectorAll(".dispatcher-command-utility button").forEach(n=>{
             n.disabled=true;n.title="Управление сменой на вкладке «Пульт»";
+        });
+        board.addEventListener("click",event=>{
+            const action=event.target.closest?.('.dispatcher-shift-slot button[value="end_shift"]');
+            if(!action)return;
+            const live=state.source.querySelector('.dispatcher-board .dispatcher-shift-slot button[value="end_shift"]');
+            if(!live || live.disabled)return;
+            suspend();
+            live.click();
         });
         const toolbar=make(doc,"div");toolbar.id="cr-mm-toolbar";toolbar.dataset.crPanel="bottom";
         toolbar.setAttribute("aria-label","Предварительная расстановка");
@@ -157,8 +190,8 @@
         state.modal=standard?safeClone(standard,doc):fallbackModal(doc);
         doc.body.appendChild(state.modal);
         state.notice=make(doc,"div");state.notice.dataset.planNotice="";state.notice.setAttribute("role","status");state.notice.hidden=true;doc.body.appendChild(state.notice);
-        Object.assign(state,{doc,board,search,catalog:catalog(sourceBoard)});
-        parentNavigation(source,doc,close);
+        Object.assign(state,{doc,board,undoButton,search,catalog:catalog(sourceBoard)});
+        parentNavigation(state,doc,close);
     }
     function fallbackModal(doc){
         const modal=make(doc,"div","app-confirm-modal");modal.id="app-confirm-modal";modal.hidden=true;
@@ -251,7 +284,19 @@
         const sourceHasWrapper=state.source.body.classList.contains("mining-master-mobile-screen");
         const wrapper=sourceHasWrapper?make(doc,"div","complex-work-head"):card;
         wrapper.append(heading,make(doc,"div","complex-context"));if(sourceHasWrapper)card.append(wrapper);
-        card.appendChild(make(doc,"div","complex-assigned-trucks"));return card;
+        const rack=make(doc,"div","complex-assigned-trucks");
+        if(doc.documentElement.hasAttribute("data-cr-plan-copy")){
+            // A garage excavator has no measured rack to inherit from. The
+            // scriptless draft reuses the working board's common tile geometry.
+            rack.classList.add("cr-mm-draft-rack","is-rich-trucks");
+            const sample=state.source.querySelector('.complex-assigned-trucks[style*="--complex-truck-h:"]');
+            for(const suffix of ["cols","w","h","gap","font"]){
+                const property="--complex-truck-"+suffix;
+                const value=sample?.style.getPropertyValue(property);
+                if(value)rack.style.setProperty(property,value);
+            }
+        }
+        card.appendChild(rack);return card;
     }
     function truckTile(state,id,inGarage){
         const source=state.catalog.trucks.get(id);if(!source)return null;
@@ -360,6 +405,34 @@
         const activateButton=state.doc.querySelector("[data-plan-activate]");
         if(activateButton)activateButton.disabled=!mayEdit(state);
         showSelection(state);
+        if(state.undoButton)global.CopperMiningMasterTablet.labelPlacementUndo(state.undoButton,
+            mayEdit(state)?state.value.undoLabel:"");
+        fitDraftRacks(state);
+    }
+    function fitDraftRacks(state) {
+        if(!state.frame || state.frame.hidden)return;
+        const racks=Array.from(state.board.querySelectorAll(".complex-assigned-trucks"));
+        const view=state.doc.defaultView, limits=state.rackSizes;
+        const measured=racks.flatMap(rack=>{
+            if(!rack.clientHeight)return [];
+            const style=view.getComputedStyle(rack);
+            const count=rack.querySelectorAll(truckSelector+":not([hidden])").length;
+            const cols=Number.parseInt(style.getPropertyValue("--complex-truck-cols"),10) || 3;
+            const rows=Math.max(1,Math.ceil(count/cols)), gap=Number.parseFloat(style.rowGap)||0;
+            if(!limits.has(rack))limits.set(rack,Number.parseFloat(style.gridAutoRows)||63);
+            const height=Math.floor((rack.clientHeight-(rows-1)*gap)/rows);
+            return [{rack,count,height:Math.min(limits.get(rack),Math.max(44,height))}];
+        });
+        const occupied=measured.filter(item=>item.count);
+        if(!occupied.length)return;
+        // The prepared copy may have inherited the taller tiles from the pult's
+        // closed-header state. Fit a common height to the currently visible field.
+        const height=Math.min(...occupied.map(item=>item.height));
+        for(const {rack} of measured){
+            rack.style.setProperty("--complex-truck-h",height+"px");
+            rack.style.setProperty("--complex-truck-font",Math.round(height*.5)+"px");
+        }
+        state.board.style.setProperty("--cr-panel-tile-h",height+"px");
     }
     function mayEdit(state) {
         return state.source.querySelector(".dispatcher-board")?.dataset.dispatcherOwnShiftOpen==="true" && state.source.body.dataset.observerMode!=="true";
@@ -383,23 +456,35 @@
         if(first?.closest(".dispatcher-complex-card"))first.scrollIntoView({block:"nearest"});
         return first;
     }
-    async function save(state,payload){
+    async function editDraft(state,write){
         if(!mayEdit(state)){message(state,"Изменять расстановку можно в своей открытой смене.");return;}
         if(state.busy)return;
         state.busy=true;
         try{
-            const next=await global.CopperTabletDraft.save(payload,{...state.ctx,revision:state.value.revision});
+            const next=await write();
             if(current!==state)return;
             state.value=next;state.selected=null;renderPlan(state);search(state);
-        }catch(err){message(state,err.message||"Черновик не сохранён.");}
-        finally{state.busy=false;}
+        }catch(err){
+            if(current===state){
+                message(state,err.message||"Черновик не сохранён.");
+                if(err.code==="draft_changed"){
+                    const latest=await global.CopperTabletDraft.current().catch(()=>null);
+                    if(latest && current===state){state.value=latest;renderPlan(state);search(state);}
+                }
+            }
+        }finally{state.busy=false;}
+    }
+    function save(state,payload,placementLabel=""){
+        return editDraft(state,()=>global.CopperTabletDraft.save(payload,{
+            ...state.ctx,revision:state.value.revision,placementLabel
+        }));
     }
     function interactions(state){
         const {doc,board}=state;
         for(const n of board.querySelectorAll(sourceSelector))n.draggable=false;
         const getItem=el=>{
             const node=el?.closest(sourceSelector);
-            return node ? {id:numeric(node),kind:node.dataset.dispatcherDrag}:null;
+            return node ? {id:numeric(node),kind:node.dataset.dispatcherDrag,source:node}:null;
         };
         doc.querySelector("[data-plan-activate]").addEventListener("click",()=>{
             ask(state,"Активировать расстановку?","Применить подготовленный состав к действующему пульту смены?","Активировать",()=>activate(state));
@@ -412,58 +497,59 @@
             state.panels.request(hit?.closest(".dispatcher-right")?"right":null);
             if(!hit)message(state,"Самосвал с таким номером не найден.");
         });
-        let press=null, suppressClickUntil=0;
-        function clearPress(){
-            if(press)clearTimeout(press.timer);
-            press=null;state.dragging=false;state.panels.pause(false);state.panels.activity();
-        }
-        function trackDrag(x,y) {
-            if(!press || !state.dragging)return;
-            const w=doc.documentElement.clientWidth;
-            if(x<30)state.panels.request("left");
-            if(x>w-30)state.panels.request("right");
-            if(x>=30 && x<w-30 && (press.side==="left" || press.side==="right") && !press.leftGarage){
-                const entered=doc.elementFromPoint(x,y)?.closest(".dispatcher-complexes");
-                if(entered){press.leftGarage=true;state.panels.request(null);}
-            }
-        }
-        board.addEventListener("pointerdown",e=>{
-            const item=getItem(e.target);if(!item||!mayEdit(state)||e.button!==0||!e.isPrimary)return;
-            clearPress();press={item,x:e.clientX,y:e.clientY,id:e.pointerId,side:state.panels.state().active,source:e.target};
-            const begin=()=>{
-                if(!press)return;
-                state.dragging=true;state.selected=item;showSelection(state);state.panels.pause(true);
-                try{press.source.setPointerCapture(press.id);}catch{}
-            };
-            if(e.pointerType==="mouse")press.begin=begin;
-            press.timer=setTimeout(begin,270);
+        const swipe=global.CopperMiningMasterTablet.bindCardSwipe({
+            document:doc,mouse:true,
+            source(node){
+                if(!board.contains(node)||!state.modal.hidden||state.busy||!mayEdit(state) ||
+                    node.closest("button, input, select, textarea, a, .complex-truck-more"))return null;
+                return getItem(node);
+            },
+            start(){state.dragging=true;state.panels.pause(true);},
+            track(from,x){
+                if(x<40&&from.kind==="complex")state.panels.request("left");
+                if(x>doc.documentElement.clientWidth-40&&
+                    (from.kind==="complex"||from.source.dataset.complexTruck==="true"))state.panels.request("right");
+            },
+            target(from,x,y){
+                if(!mayEdit(state)||state.busy||!state.modal.hidden)return null;
+                const side=x<30?"left":x>doc.documentElement.clientWidth-30?"right":null;
+                const panel=state.panels.state();
+                const dest=side&&side===panel.active&&panel.phase==="open" ?
+                    board.querySelector(`[data-dispatcher-drop="${side==="left"?"excavator":"truck"}-garage"]`) :
+                    doc.elementFromPoint(x,y)?.closest("[data-dispatcher-drop]");
+                if(!dest||!board.contains(dest)||from.source.closest("[data-dispatcher-drop='complex']")===dest)return null;
+                const kind=dest.dataset.dispatcherDrop;
+                if(from.kind==="excavator")return kind==="complex"?dest:null;
+                if(from.kind==="complex")return kind.endsWith("-garage")?dest:null;
+                return (kind==="complex"&&numeric(dest)||kind==="truck-garage"&&from.source.dataset.complexTruck==="true")?dest:null;
+            },
+            drop(from,target){return move(state,from,target);},
+            prepareDrop(from,target){
+                const complexOf=node=>node.closest("[data-dispatcher-drop='complex']")?.dataset.equipmentId||"";
+                const originalComplex=complexOf(from.source);
+                const {dispatcherDrop,equipmentId,zoneId}=target.dataset;
+                const resolvePreview=()=>{
+                    const source=[...board.querySelectorAll(sourceSelector)].find(node=>
+                        numeric(node)===from.id&&node.dataset.dispatcherDrag===from.kind);
+                    const destination=[...board.querySelectorAll("[data-dispatcher-drop]")].find(node=>
+                        node.dataset.dispatcherDrop===dispatcherDrop&&node.dataset.equipmentId===equipmentId&&node.dataset.zoneId===zoneId);
+                    if(!source||complexOf(source)!==originalComplex||!destination)return null;
+                    const number=machineNumber(source).replace(/^[КK]-?/iu,"");
+                    const slot=from.kind==="excavator"? [...board.querySelectorAll(".dispatcher-complex-card.status-empty")]
+                        .filter(card=>!card.querySelector(":scope > [data-cr-mm-preview-card]"))
+                        .find(card=>(card.dataset.zoneLabel||"").replace(/^[КK]-?/iu,"")===number):null;
+                    return {from:getItem(source),target:destination,slot};
+                };
+                return {slot:resolvePreview()?.slot,commit:()=>{
+                    if(current!==state||!mayEdit(state)||state.busy||!state.modal.hidden)return false;
+                    const resolved=resolvePreview();
+                    return resolved?move(state,resolved.from,resolved.target):false;
+                }};
+            },
+            finish(){state.dragging=false;state.panels.pause(false);state.panels.activity();}
         });
-        doc.addEventListener("pointermove",e=>{
-            if(!press || e.pointerId!==press.id)return;
-            const dist=Math.hypot(e.clientX-press.x,e.clientY-press.y);
-            if(dist>7 && !state.dragging){
-                if(press.begin)press.begin();
-                else{clearPress();return;}
-            }
-            if(state.dragging){trackDrag(e.clientX,e.clientY);e.preventDefault();}
-        },{passive:false});
-        doc.addEventListener("touchmove",e=>{
-            if(!state.dragging || !e.cancelable)return;
-            e.preventDefault();
-        },{passive:false});
-        doc.addEventListener("pointerup",e=>{
-            if(!press || e.pointerId!==press.id)return;
-            if(state.dragging){
-                const target=doc.elementFromPoint(e.clientX,e.clientY);
-                if(Math.hypot(e.clientX-press.x,e.clientY-press.y)>12)move(state,press.item,target);
-                suppressClickUntil=Date.now()+400;
-            }
-            clearPress();
-        });
-        doc.addEventListener("pointercancel",clearPress);
-        doc.addEventListener("contextmenu",e=>{if(e.target.closest(sourceSelector))e.preventDefault();});
         board.addEventListener("click",e=>{
-            if(Date.now()<suppressClickUntil || !state.modal.hidden)return;
+            if(!state.modal.hidden)return;
             if(e.target.closest(".dispatcher-topbar"))return;
             const overflow=e.target.closest(".complex-truck-more");
             if(overflow){overflow.closest(".complex-assigned-trucks")?.classList.toggle("cr-mm-expanded-rack");return;}
@@ -476,25 +562,57 @@
             if(state.selected?.kind==="excavator")state.panels.request(null);
             else if(state.selected?.kind==="truck" && e.target.closest(".dispatcher-right"))state.panels.request(null);
         });
-        state.cleanup=clearPress;
+        state.cleanup=swipe.destroy;
     }
     function close(){
         const state=current;if(!state)return;
+        activation++;
         current=null;
+        global.FieldReports?.cancelNavigation?.();
         state.cleanup?.();state.panels?.destroy();clearTimeout(state.noticeTimer);
+        state.rackObserver?.disconnect();
         state.frame.remove();
+        global.CopperTabletDeviceStatus?.useSurface(host);
+        if(typeof state.ctx.onClose==="function")state.ctx.onClose();
+    }
+    function suspend(){
+        activation++;
+        const state=current;
+        if(!state || state.frame.hidden)return;
+        state.doc?.activeElement?.blur();
+        state.frame.hidden=true;
+        global.CopperTabletDeviceStatus?.useSurface(host);
         if(typeof state.ctx.onClose==="function")state.ctx.onClose();
     }
     function open(context={}){
-        if(current)return current.ready;
+        if(!current)create(context);
+        const state=current;
+        if(!state)return Promise.reject(new Error("Исходный пульт ещё не готов."));
+        if(context.preload)return state.ready;
+        const requested=++activation;
+        return state.ready.then(ready=>{
+            if(!ready || current!==state || requested!==activation)return false;
+            global.CopperTabletReportTabs?.hide?.();
+            if(!state.busy && !state.dragging && state.modal.hidden && refreshCatalog(state))renderPlan(state);
+            state.panels?.request("top", true);
+            state.frame.hidden=false;
+            fitDraftRacks(state);
+            mirrorHeading();
+            global.FieldPortrait?.paint();
+            global.CopperTabletDeviceStatus?.useSurface(state.doc);
+            return true;
+        });
+    }
+    function create(context){
         const source=context.document||host;
-        if(!source.querySelector(".dispatcher-canvas .dispatcher-shell .dispatcher-board"))return Promise.reject(new Error("Исходный пульт ещё не готов."));
+        if(!source.querySelector(".dispatcher-canvas .dispatcher-shell .dispatcher-board"))return;
         const frame=make(host,"iframe");frame.dataset.crPlanningFrame="";
+        frame.hidden=true;
         // WebView also suppresses listeners registered by the parent if sandboxed scripts are disabled.
         // CSP denies every script in the copy itself. Only the parent installs our local listeners.
         frame.title="Предварительная расстановка";frame.setAttribute("sandbox","allow-same-origin allow-scripts");
         Object.assign(frame.style,{position:"fixed",inset:"0",width:"100%",height:"100%",border:"0",zIndex:"2147482000",background:"#10191e"});
-        const state={source,ctx:{...context,document:source},frame,selected:null,busy:false,dragging:false};
+        const state={source,ctx:{...context,document:source},frame,selected:null,busy:false,dragging:false,rackSizes:new WeakMap()};
         current=state;
         state.ready=new Promise((resolve,reject)=>{
             const render=async()=>{
@@ -506,14 +624,17 @@
                     state.value=await global.CopperTabletDraft.load(state.catalog.live,state.ctx);
                     if(current!==state){resolve(false);return;}
                     panels(state);renderPlan(state);interactions(state);
-                    frame.dataset.ready="true";global.FieldPortrait?.paint();resolve(true);
+                    if(typeof global.ResizeObserver==="function"){
+                        state.rackObserver=new global.ResizeObserver(()=>fitDraftRacks(state));
+                        state.rackObserver.observe(state.board.querySelector(".dispatcher-complexes")||state.board);
+                    }
+                    frame.dataset.ready="true";resolve(true);
                 }catch(error){if(current===state)close();reject(error);}
             };
             frame.addEventListener("load",render);
             frame.srcdoc=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta data-plan-bootstrap><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; form-action 'none'; base-uri 'none'; script-src 'none'; connect-src 'none'; frame-src 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body></body></html>`;
             host.body.appendChild(frame);
         });
-        return state.ready;
     }
     function move(state,from,target) {
         if(!from || !target)return false;
@@ -521,14 +642,20 @@
         if(!dest)return false;
         const kind=dest.dataset.dispatcherDrop, id=numeric(dest);
         const next=structuredClone(state.value.payload), rows=next.excavators;
+        const number=machineNumber(from.source);
+        let label="";
         if(from.kind==="truck"){
             if(!((kind==="complex"&&id) || kind==="truck-garage"))return false;
             if(kind==="truck-garage"&&!rows.some(r=>r.truck_ids.includes(from.id)))return false;
             if(kind==="complex"&&rows.find(r=>r.excavator_id===id)?.truck_ids.includes(from.id))return false;
+            const origin=from.source.closest(".dispatcher-complex-card");
+            const complex=origin?.querySelector("h2")?.textContent.trim() || origin?.dataset.zoneLabel;
+            label="Вернуть №"+number+(origin?" в "+(complex || "исходный комплекс"):" в гараж");
             rows.forEach(r=>{r.truck_ids=r.truck_ids.filter(n=>n!==from.id);});
             if(id)rows.find(r=>r.excavator_id===id).truck_ids.push(from.id);
         }else if(from.kind==="excavator"){
             if(kind!=="complex" || rows.some(r=>r.excavator_id===from.id))return false;
+            label="Вернуть К-"+number.replace(/^[КK]-?/iu,"")+" в гараж";
             rows.push({excavator_id:from.id,truck_ids:[]});
         }else if(from.kind==="complex"){
             if(kind==="truck-garage"){
@@ -540,7 +667,7 @@
             next.excavators=rows.filter(r=>r.excavator_id!==from.id);
             ask(state,"Расформировать комплекс?","Экскаватор и его самосвалы вернутся в гаражи черновика.","Расформировать",()=>save(state,next));return true;
         }else return false;
-        void save(state,next);return true;
+        return save(state,next,label);
     }
     async function planText(state) {
         const snapshot=global.FieldLedger?await global.FieldLedger.read():{};
@@ -601,5 +728,25 @@
         renderPlan(state);
         return true;
     }
-    global.CopperTabletPlanning={open,close,isOpen:()=>!!current,projectSavedBoard};
+    function sync(state) {
+        const draft=current;
+        if(!draft?.value || !state.draft?.payload || draft.busy || draft.dragging || !draft.modal.hidden)return;
+        const next=global.CopperTabletDraft.viewFromLedger?.(state);
+        if(!next || next.revision<draft.value.revision)return;
+        const fleetChanged=fleetKinds.some(kind=>{
+            const entries=state.inventory?.[kind], cached=draft.catalog[kind];
+            return Array.isArray(entries) && (entries.length!==cached.size ||
+                entries.some(({id})=>!cached.has(Number(id))));
+        });
+        const refreshed=fleetChanged && refreshCatalog(draft);
+        if(!refreshed && next.revision===draft.value.revision && next.undoLabel===draft.value.undoLabel)return;
+        draft.value=next;
+        renderPlan(draft);
+        if(!draft.frame.hidden)search(draft);
+    }
+    function mirrorHeading() {
+        if(current?.doc && !current.frame.hidden)
+            global.CopperMiningMasterTablet.mirrorTabletHeader(current.doc,current.source);
+    }
+    global.CopperTabletPlanning={open,close,suspend,sync,mirrorHeading,isOpen:()=>!!current&&!current.frame.hidden,projectSavedBoard};
 })(window);

@@ -8,6 +8,7 @@
     var autofocusSelector = formSelector + " input[autofocus]";
     var displays = new WeakMap();
     var pendingCaret = new WeakMap();
+    var entryLabels = new WeakMap();
     var watchedModals = new WeakSet();
     var autofocused = new WeakSet();
     var fieldId = 0;
@@ -297,9 +298,23 @@
         var fields = form.querySelectorAll("input[data-tablet-phone], input[type=password]");
         if (!primary || fields.length !== 2) return;
         var phoneEntry = fields[0].hasAttribute("data-tablet-phone");
+        if (phoneEntry && form.closest(".tablet-auth-panel")) {
+            entryLabels.set(primary, "Начать смену");
+            var legacyCancel = form.querySelector("a.tablet-auth-secondary");
+            if (legacyCancel) {
+                var reset = doc.createElement("button");
+                reset.type = "reset";
+                reset.className = legacyCancel.className;
+                reset.textContent = legacyCancel.textContent;
+                legacyCancel.replaceWith(reset);
+            }
+        }
         var first = fieldComplete(fields[0]), last = fieldComplete(fields[1]);
         var mismatch = !phoneEntry && first && last && fields[0].value !== fields[1].value;
         var ready = first && last && !mismatch;
+        var pending = form.dataset.crEntryPending;
+        if (!entryLabels.has(primary)) entryLabels.set(primary, primary.textContent.trim());
+        setText(primary, pending === "activate" ? "Сохраняем…" : pending ? "Открываем…" : entryLabels.get(primary));
         var state = ready ? "ready" : mismatch ? "mismatch" : "incomplete";
         var status = form.querySelector(".cr-entry-status");
         if (!status) {
@@ -312,19 +327,39 @@
         }
         if (form.dataset.crEntryState !== state) form.dataset.crEntryState = state;
         var message;
-        if (ready) message = phoneEntry ? "Поля заполнены" : "PIN совпадают";
+        if (pending) message = pending === "activate" ? "Сохраняем личный PIN." : "Открываем смену.";
+        else if (ready) message = phoneEntry ? "Поля заполнены" : "PIN совпадают";
         else if (mismatch) message = "PIN не совпадают";
         else if (phoneEntry) message = !first && !last ? "Введите телефон и PIN" : !first ? "Проверьте номер телефона" : "Введите 6 цифр PIN";
         else message = first ? "Повторите PIN" : "Введите 6 цифр нового PIN";
         setText(status, message);
-        if (!ready && !primary.disabled) {
+        if ((!ready || pending) && !primary.disabled) {
             primary.setAttribute("data-cr-entry-disabled", "");
             primary.disabled = true;
-        } else if (ready && primary.hasAttribute("data-cr-entry-disabled")) {
+        } else if (ready && !pending && primary.hasAttribute("data-cr-entry-disabled")) {
             primary.removeAttribute("data-cr-entry-disabled");
             primary.disabled = false;
         }
         return ready;
+    }
+
+    function setPending(form, command) {
+        if (!form.matches(formSelector)) return;
+        var secondary = form.querySelector("button.tablet-auth-secondary");
+        if (secondary) secondary.disabled = Boolean(command);
+        if (command) {
+            form.dataset.crEntryPending = command;
+            resetPins(form, false);
+            var focused = doc.activeElement;
+            if (focused && focused.form === form && focused.matches("input")) {
+                focused.blur();
+                var keyboard = win.Capacitor?.Plugins?.NativeKeyboard;
+                if (typeof keyboard?.hide === "function") keyboard.hide().catch(function () {});
+            }
+        } else {
+            delete form.dataset.crEntryPending;
+        }
+        refresh(form);
     }
 
     function init(root) {
@@ -456,6 +491,7 @@
     });
     doc.addEventListener("reset", function (event) {
         if (event.target.matches(formSelector)) {
+            if (event.target.hasAttribute("data-cr-entry-pending")) { event.preventDefault(); return; }
             resetPins(event.target, false);
             afterChange();
         }
@@ -479,8 +515,12 @@
         if (doc.hidden) resetAllPins(false);
     });
     win.addEventListener("pagehide", function () { resetAllPins(true); });
-    win.addEventListener("pageshow", function () { resetAllPins(true); afterChange(); });
-    win.CopperTabletEntryFields = {init: init};
+    win.addEventListener("pageshow", function (event) {
+        resetAllPins(true);
+        if (event.persisted) doc.querySelectorAll(formSelector + "[data-cr-entry-pending]").forEach(function (form) { setPending(form, null); });
+        afterChange();
+    });
+    win.CopperTabletEntryFields = {init: init, setPending: setPending};
     if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", function () { init(doc); }, {once: true});
     else init(doc);
 })(window, document);

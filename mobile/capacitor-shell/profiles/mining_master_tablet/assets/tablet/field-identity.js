@@ -5,8 +5,10 @@
     if(win.FieldIdentity)return;
     const ROOT="/mining-master/tablet/",LOGIN=ROOT+"login/", ACTIVATE=ROOT+"activate/", ROLE="mining_master";
     const encoder=new TextEncoder(),GRANT_TTL=30*86400000,AGAIN="Телефон или личный PIN не подошли.";
+    const OCCUPIED="Смену на сервере уже занял другой мастер. Сохранённые действия ждут сверки.";
     const rawFetch=win.fetch.bind(win),ledger=()=>win.FieldLedger;
-    let authBusy=false,paintPending=false,updateReservation=null;
+    let authBusy=false,paintPending=false,updateReservation=null,recoveredAfterSync=false;
+    let lastQueue=null,lastQueueDiagnostic="",finishing=false,openingEntry=false;
     function fail(message,kind="denied"){return Object.assign(new Error(message),{kind});}
     async function request(path,opts={}){
         const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),6000);
@@ -174,26 +176,60 @@
         return {raw,page};
     }
     async function signIn(phoneValue,pin,activationForm=null){
-        const phone=digits(phoneValue), phoneKey=activationForm?sessionStorage.getItem("cr-first-phone-key"):await hash("7"+phone);
-        if(!phoneKey||(!activationForm&&!/^\d{10}$/.test(phone))||!/^\d{6}$/.test(pin))throw fail(AGAIN);
         if(updateReservation)throw fail("Устанавливается обновление. Планшет вернётся к входу автоматически.");
         if(authBusy)throw fail("Вход уже выполняется.");
         authBusy=true;
         try{
-            const before=await ledger().read(), key="phone:"+phoneKey;
+            const phone=digits(phoneValue), phoneKey=activationForm?sessionStorage.getItem("cr-first-phone-key"):await hash("7"+phone);
+            if(!phoneKey||(!activationForm&&!/^\d{10}$/.test(phone))||!/^\d{6}$/.test(pin))throw fail(AGAIN);
+            let before=await ledger().read();
+            const key="phone:"+phoneKey;
+            if(before.shift_blocked && navigator.onLine===false)
+                throw fail(OCCUPIED);
+            if(before.server_shift_closed && before.shift?.server_id && before.outbox.length)
+                before=await syncClosedShift(before,phoneKey,pin);
             if(before.shift?.is_open && before.actor && before.actor.key!==key)
                 throw fail("На планшете открыта смена другого мастера. Сначала завершите её.");
             let actor,snap,raw;
             try{
                 if(navigator.onLine===false)throw fail("Нет сети.","network");
-                const result=await onlineLogin(phone,pin,activationForm,!before.outbox.length);raw=result.raw;
-                const v=await verifiedState(result.page,phoneKey);actor=v.actor;snap=v.snap;
+                let result=await onlineLogin(phone,pin,activationForm,!before.outbox.length);raw=result.raw;
+                let v=await verifiedState(result.page,phoneKey);
+                const [opening,closing]=before.outbox;
+                if(v.snap.can_archive_duplicate_shift===true && v.actor.key===key &&
+                    v.actor.role===ROLE && v.actor.verified && before.outbox.length===2 &&
+                    opening.type==="shift.open" && opening.status==="conflict" && closing.type==="shift.close" &&
+                    opening.actor_key===key && closing.actor_key===key &&
+                    opening.actor_id===v.actor.id && closing.actor_id===v.actor.id &&
+                    opening.actor_access_id===v.actor.access_id && closing.actor_access_id===v.actor.access_id &&
+                    (await ledger().confirmation(opening.id))?.code==="shift_occupied" &&
+                    await ledger().getTicket(closing.actor_key,closing.actor_generation)){
+                    await ledger().selectActor(v.actor);
+                    const archived=await ledger().archiveDuplicateShift(opening.id,closing.id);
+                    if(archived.outbox.some(e=>e.type==="conflict.resolve" && e.payload.event_id===opening.id)){
+                        await win.FieldTransport.refresh();
+                        v=await verifiedState(result.page,phoneKey);
+                    }
+                }
+                if(before.outbox.length && !activationForm && !v.occupied && !v.snap.shift?.is_open &&
+                    v.actor.key===key && v.actor.role===ROLE && v.actor.verified){
+                    // Personal login can restore access and let the existing queue finish.
+                    // Submit a start only after the entire queue has been acknowledged.
+                    await win.FieldTransport.refresh?.();
+                    if(!(await ledger().read()).outbox.length){
+                        result=await onlineLogin(phone,pin,null,true);raw=result.raw;
+                        v=await verifiedState(result.page,phoneKey);
+                    }
+                }
+                actor=v.actor;snap=v.snap;
                 if(!snap.shift?.is_open || v.occupied){
                     win.FieldTransport.wake();
                     const message=result.page.querySelector(".dispatcher-messages")?.textContent.trim();
-                    throw fail(message || (before.outbox.length
-                        ?"Дождитесь сверки сохранённых действий и повторите вход."
-                        :"Сервер не подтвердил вашу открытую смену. Проверьте пересменку и повторите вход."));
+                    const reason=v.occupied
+                        ?"Смену на сервере уже занял другой мастер."
+                        :before.outbox.length?"Дождитесь сверки сохранённых действий и повторите вход."
+                        :"Сервер не подтвердил вашу открытую смену. Проверьте пересменку и повторите вход.";
+                    throw fail(message || reason);
                 }
                 if(actor.key!==key || actor.role!==ROLE || !actor.verified)throw fail("Не совпал подтверждённый доступ сотрудника.");
                 await enroll(phoneKey,pin,actor);
@@ -201,15 +237,15 @@
                 sessionStorage.removeItem("cr-first-phone-key");
             }catch(error){
                 if(raw!==undefined||activationForm||error.kind!=="network")throw error;
+                if(before.shift_blocked)throw fail(OCCUPIED);
                 actor=await localAuth(phoneKey,pin);
             }
             // An authorized shell and park must exist before starting a new local shift.
             if(raw){
                 try{
                     await win.FieldArchive.prime(actor,{raw});
-                    await Promise.all([win.FieldArchive.capture(LOGIN,actor),win.FieldArchive.capture(LOGIN+"?intent=start_shift",actor)]);
                 }catch(error){
-                    if(!await win.FieldArchive.has(actor)||!await win.FieldArchive.has(null,LOGIN+"?intent=start_shift"))throw error;
+                    if(!await win.FieldArchive.has(actor))throw error;
                 }
             }
             if(!(await win.FieldArchive.has(actor)))throw fail("Для первой подготовки пульта этого мастера нужна связь.");
@@ -226,9 +262,22 @@
             if(!await win.FieldArchive.render(ROOT,{actor}))throw fail("Пульт недоступен.");
         }finally{authBusy=false;}
     }
+    async function showEntry(actor){
+        if(openingEntry)return;
+        openingEntry=true;
+        try{
+            if(!await win.FieldArchive.render(LOGIN,{actor}))location.replace(LOGIN+"?intent=start_shift");
+        }catch(error){openingEntry=false;throw error;}
+    }
     async function finish(){
-        await ledger().closeShift();await ledger().lock();win.FieldTransport.wake();
-        if(!await win.FieldArchive.render(LOGIN))location.assign(LOGIN);
+        if(finishing)return;
+        finishing=true;
+        try{
+            await ledger().closeShift();
+            await ledger().lock();
+            win.FieldTransport.wake();
+            await showEntry(null);
+        }finally{finishing=false;}
     }
     function releaseUpdate(token){if(updateReservation===token)updateReservation=null;}
     function entryIdle(){
@@ -269,44 +318,94 @@
         const p=form.elements.phone||form.elements.reauth_phone;
         const secret=form.elements.access_code||form.elements.reauth_access_code||form.elements.new_access_code;
         if(cmd==="start_shift"&&(!p||!secret)){
-            if(!await win.FieldArchive.render(LOGIN+"?intent=start_shift"))location.assign(LOGIN+"?intent=start_shift");return;
+            return showEntry();
         }
-        if(!form.reportValidity())return;
-        try{await signIn(p?.value||"",String(secret?.value||"").replace(/\D/g,""),cmd==="activate"?form:null);}
-        finally{if(secret)secret.value="";const repeat=form.elements.confirm_access_code;if(repeat)repeat.value="";}
+        if(authBusy || form.hasAttribute("data-cr-entry-pending") || !form.reportValidity())return;
+        const fields=win.CopperTabletEntryFields, phone=p?.value||"", pin=String(secret?.value||"").replace(/\D/g,"");
+        form.parentElement?.querySelectorAll(":scope > .tablet-auth-error").forEach(box=>box.remove());
+        fields?.setPending(form,cmd);
+        let navigating=false;
+        try{
+            await signIn(phone,pin,cmd==="activate"?form:null);
+            navigating=true;
+        }catch(error){
+            // First entry is moving to the PIN setup screen.
+            if(error.kind!=="activation")throw error;
+            navigating=true;
+        }finally{
+            if(secret)secret.value="";
+            const repeat=form.elements.confirm_access_code;if(repeat)repeat.value="";
+            if(!navigating)fields?.setPending(form,null);
+        }
     }
     doc.addEventListener("submit",event=>{
-        if(updateReservation){event.preventDefault();event.stopImmediatePropagation();return;}
-        const form=event.target,cmd=controlForm(form,event.submitter);
-        if(!cmd){
-            if(doc.documentElement.hasAttribute("data-cr-field-local") && form.method==="get" && new URL(form.action).pathname===LOGIN){
-                event.preventDefault();event.stopImmediatePropagation();
-                win.FieldArchive.render(LOGIN+"?intent=start_shift").then(ok=>{if(!ok)notice("Для первичного входа нужна связь.");});
-            }
-            return;
+        if(updateReservation || event.target.hasAttribute?.("data-cr-entry-pending")){
+            event.preventDefault();event.stopImmediatePropagation();return;
         }
+        const form=event.target,cmd=controlForm(form,event.submitter);
+        if(!cmd)return;
         event.preventDefault();
         if((event.submitter?.dataset.confirm||form.dataset.confirm) && form.dataset.confirmed!=="1")return;
         event.stopImmediatePropagation();act(form,cmd).catch(e=>notice(e.message));
     },true);
     const priorSubmit=HTMLFormElement.prototype.submit;
     HTMLFormElement.prototype.submit=function(){
-        if(updateReservation)return;
+        if(updateReservation || this.hasAttribute("data-cr-entry-pending"))return;
         const cmd=controlForm(this);
         if(!cmd)return priorSubmit.call(this);
         if(cmd==="end_shift" && this.dataset.confirmed!=="1")return;
         act(this,cmd).catch(e=>notice(e.message));
     };
+    function resumable(state){
+        const actor=state.actor;
+        return actor?.verified && actor.role===ROLE && !state.locked && state.shift?.is_open &&
+            (!state.server_shift_closed || state.can_finish_local_shift) &&
+            !actor.grant_cleared && (!actor.grant_until || Date.parse(actor.grant_until)>Date.now());
+    }
+    function reportRecovery(result,source){
+        try{win.CopperFieldPage?.postMessage(JSON.stringify({op:"shift_restore",result,source}));}
+        catch{/* The WebView may already be navigating to the restored page. */}
+    }
     async function recover(){
         let route;
         try{route=decodeURIComponent((location.hash.split("#cr-saved-board=")[1]||ROOT).split("&startup=1")[0]);}catch{route=ROOT;}
-        const state=await ledger().read();
-        if(!state.actor?.verified||!state.shift?.is_open||state.locked)route=LOGIN;
-        const restored=await win.FieldArchive.render(route);
-        if(!restored && location.hash.endsWith("&startup=1") && navigator.onLine){
+        const startup=doc.documentElement.hasAttribute("data-cr-startup") || location.hash.endsWith("&startup=1");
+        const state=await ledger().reconcile();
+        if(state.can_finish_local_shift && resumable(state))route=ROOT;
+        else if(!resumable(state) && route!==LOGIN+"?intent=start_shift")route=LOGIN;
+        let restored=false;
+        try{restored=await win.FieldArchive.render(route,{actor:state.actor});}
+        catch{reportRecovery("archive_error","bootstrap");}
+        reportRecovery(restored ? (route===LOGIN?"login":"archive") : "archive_missing","bootstrap");
+        if(!restored && startup && navigator.onLine){
             location.replace(route.startsWith("/")?route:ROOT);return true;
         }
         return restored;
+    }
+    async function resumeFromLogin(){
+        // Older server responses may redirect to a page without credential fields.
+        if(location.pathname!==LOGIN || location.search || !doc.querySelector(".tablet-auth-welcome"))return;
+        const state=await ledger().read();
+        if(resumable(state)&&await win.FieldArchive.render(ROOT,{actor:state.actor})){
+            reportRecovery("archive","login");return;
+        }
+        await showEntry(state.actor);
+    }
+    async function resumeFromBootstrapSnapshot(status){
+        if(recoveredAfterSync || authBusy || status?.link!=="ok" || !status.last_snapshot_at ||
+            win.CopperTabletPlanning?.isOpen())return;
+        const atEntry=location.pathname===LOGIN && entryIdle();
+        if(!atEntry && !(doc.documentElement.hasAttribute("data-cr-saved-board") && location.pathname===ROOT))return;
+        // A cold WebView can present the read-only copy before its first signed
+        // snapshot. Retry the personal archive after the ledger has settled.
+        recoveredAfterSync=true;
+        let restored=false;
+        try{
+            const state=await ledger().read();
+            if(!resumable(state) || (atEntry && (!state.historical_queue_only || !entryIdle())))return;
+            restored=await win.FieldArchive.render(ROOT,{actor:state.actor});
+            reportRecovery(restored?"archive":"archive_missing","snapshot");
+        }finally{recoveredAfterSync=restored;}
     }
     async function attach(){
         const marker=doc.documentElement;
@@ -322,7 +421,7 @@
                     if(v.actor.generation)await vault("scope:"+await hash(v.actor.generation),v.actor);
                     win.FieldArchive.prime(v.actor).catch(err=>notice("Автономная копия: "+err.message));
                 }else if(state.locked && state.outbox?.some(e=>e.type==="shift.close")){
-                    await win.FieldArchive.render(LOGIN);return;
+                    await showEntry(null);return;
                 }
             }
             await paint();win.FieldTransport.wake();
@@ -332,13 +431,30 @@
         if(paintPending)return;paintPending=true;
         try{
             const state=await ledger().read(), board=doc.querySelector(".dispatcher-board");
-            if(!board)return;
-            const open=!!state.actor?.verified&&state.shift?.is_open&&!state.locked;
+            lastQueue=state;
+            paintConnection();
+            reportQueuedAction(state);
+            if(!board){
+                if(location.pathname===LOGIN && !authBusy){
+                    if(state.can_finish_local_shift && resumable(state))
+                        await win.FieldArchive.render(ROOT,{actor:state.actor});
+                    else if(state.shift_blocked)notice(OCCUPIED);
+                }
+                return;
+            }
+            const closed=state.locked || state.server_shift_closed && !state.can_finish_local_shift ||
+                (state.actor?.verified && state.snapshot_ready && state.shift?.is_open===false);
+            if(closed && !authBusy && !finishing){
+                if(!win.FieldLiveActions?.unsafe())await showEntry(state.actor);
+                return;
+            }
+            const open=!!state.actor?.verified&&state.shift?.is_open&&!state.locked&&!state.server_shift_closed;
             if(doc.documentElement.hasAttribute("data-cr-field-local")||state.pending_count){
-                board.dataset.dispatcherOwnShiftOpen=board.dataset.dispatcherShiftOpen=String(open);
+                board.dataset.dispatcherShiftOpen=String(open);
+                board.dataset.dispatcherOwnShiftOpen=String(open);
                 board.classList.toggle("is-readonly",!open);
-                if(open){
-                    doc.body.dataset.roleAccessActive="true";
+                if(open || state.can_finish_local_shift){
+                    if(open)doc.body.dataset.roleAccessActive="true";
                     const name=board.querySelector(".dispatcher-active-text strong");
                     const badge=board.querySelector(".dispatcher-active-badge"), avatar=badge?.querySelector(".dispatcher-active-avatar");
                     const parts=String(state.actor.full_name||"").trim().split(/\s+/);
@@ -371,13 +487,38 @@
                     }
                 }
             }
-            const badge=doc.querySelector(".app-connection-dot");
-            if(badge){const status=win.FieldTransport.status,blocked=state.blocked_count,n=state.pending_count;
-                const msg=blocked?"Нужна сверка: "+blocked:n?"На планшете, ожидает подтверждения: "+n:status.message||"Состояние связи";
-                badge.title=msg;badge.setAttribute("aria-label",msg);
-                if(n || blocked){badge.style.setProperty("--app-connection-color",blocked?"#ff6259":"#ffc54f");badge.dataset.fieldPending="true";}
-                else if(badge.dataset.fieldPending){delete badge.dataset.fieldPending;badge.style.removeProperty("--app-connection-color");}}
         }finally{paintPending=false;}
+    }
+    function paintConnection(){
+        const badge=doc.querySelector(".app-connection-dot"), status=win.FieldTransport?.status;
+        if(!badge || !status || !lastQueue)return;
+        const text={unknown:"Проверяем связь…",ok:"Связь с сервером есть",weak:"Обмен с сервером ограничен",lost:"Связь с сервером потеряна"};
+        const colors={unknown:"#8b9da3",ok:"#58df52",weak:"#ffd45b",lost:"#ff5a50"};
+        const state=Object.hasOwn(text,status.link)?status.link:"unknown";
+        const {blocked_count:blocked,pending_count:pending}=lastQueue;
+        const queue=blocked?"Нужна сверка: "+blocked:pending?"Ожидают подтверждения: "+pending:"";
+        const label=queue?text[state]+". "+queue:text[state];
+        badge.style.setProperty("--app-connection-color",colors[state]);
+        badge.title=label;
+        badge.setAttribute("aria-label",label);
+        badge.dataset.stateLabel=label;
+        if(queue)badge.dataset.fieldPending="true";
+        else delete badge.dataset.fieldPending;
+    }
+    async function reportQueuedAction(state){
+        const head=state.outbox?.[0];
+        if(!head || !win.CopperFieldPage)return;
+        try{
+            const confirmation=["auth","conflict"].includes(head.status)?await ledger().confirmation(head.id):null;
+            const code=confirmation?.code||"";
+            const detail={op:"field_queue_status",pending:state.pending_count,blocked:state.blocked_count,
+                    head:head.type,tail:state.outbox.length===2?state.outbox[1].type:"",status:head.status,
+                    code:/^[a-z0-9_]{0,48}$/.test(code)?code:""};
+            const stamp=JSON.stringify(detail);
+            if(lastQueue!==state || lastQueueDiagnostic===stamp)return;
+            lastQueueDiagnostic=stamp;
+            win.CopperFieldPage.postMessage(stamp);
+        }catch{/* A native diagnostic never controls the ledger. */}
     }
     const actionTitles={"shift.open":"Начало смены","shift.close":"Завершение смены","live.assign":"Назначение техники",
         "live.move":"Изменение комплекса","draft.save":"Сохранение черновика","draft.apply":"Активация расстановки",
@@ -385,6 +526,31 @@
         "trip.cancel":"Отмена рейса","trip.complete":"Завершение рейса","trip.manual":"Ручной рейс",
         "worker_shift.close":"Завершение смены сотрудника","report.trip_correct":"Исправление рейса",
         "report.template_save":"Сохранение шаблона отчёта","conflict.resolve":"Сверка с сервером"};
+    async function queueOriginals(state){
+        return Promise.all(state.outbox.map(async pending=>{
+            const stored=await ledger().journal(pending.id);
+            if(!stored || stored.signed_bytes!==pending.signed_bytes || stored.signature!==pending.signature)
+                throw fail("Исходная подпись в журнале не совпала. Сверка остановлена.");
+            const {signed_bytes,signature,...event}=stored;
+            const raw=Uint8Array.from(atob(signed_bytes.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
+            const fingerprint=hex(await crypto.subtle.digest("SHA-256",raw));
+            return {id:event.id,signed_bytes,signature,event,fingerprint};
+        }));
+    }
+    async function syncClosedShift(state,phoneKey,pin){
+        if(state.actor?.key!=="phone:"+phoneKey || navigator.onLine===false)
+            throw fail("Не удалось синхронизировать предыдущую смену. Записи остались на планшете.");
+        // Use the old, still-current device grant before online sign-in changes its generation.
+        await localAuth(phoneKey,pin);
+        const [originals,summary]=await Promise.all([queueOriginals(state),win.FieldTransport.queueReceipts(state)]);
+        const closed=summary.bound_shift;
+        if(!pos(closed?.id) || !closed.closed_at)
+            throw fail("Сервер не подтвердил завершение предыдущей смены. Записи остались на планшете.");
+        const fingerprints=new Map(originals.map(record=>[record.id,record.fingerprint]));
+        if(summary.receipts.some(receipt=>fingerprints.get(receipt.id)!==receipt.fingerprint))
+            throw fail("Серверная квитанция не совпала с оригиналом. Записи остались на планшете.");
+        return win.FieldTransport.archiveClosedQueue(state,originals,closed.id);
+    }
     async function queueDialog(){
         const state=await ledger().read();if(!state.outbox.length||doc.querySelector("[data-field-queue]"))return;
         const modal=doc.createElement("dialog");modal.dataset.fieldQueue="";modal.className="app-confirm-dialog";
@@ -411,10 +577,23 @@
     }
     doc.addEventListener("click",event=>{
         if(!event.target.closest?.(".app-connection-dot[data-field-pending]"))return;
-        event.preventDefault();event.stopImmediatePropagation();queueDialog().catch(e=>notice(e.message));
+        event.preventDefault();event.stopImmediatePropagation();
+        queueDialog().catch(e=>notice(e.message));
     },true);
-    win.FieldIdentity={confirmScope,enrolledGrantUntil,notice,signIn,finish,recover,attach,paint,reserveUpdate,releaseUpdate};
+    win.FieldIdentity={queueOriginals,confirmScope,enrolledGrantUntil,notice,signIn,finish,recover,attach,paint,reserveUpdate,releaseUpdate};
     win.addEventListener("fieldledgerchange",()=>paint().catch(()=>{}));
-    win.addEventListener("fieldtransportchange",()=>paint().catch(()=>{}));
-    if(doc.readyState==="loading")doc.addEventListener("DOMContentLoaded",()=>attach(),{once:true});else attach();
+    win.addEventListener("fieldtransportchange",event=>{
+        void paint().catch(()=>{});
+        void resumeFromBootstrapSnapshot(event.detail).catch(()=>reportRecovery("archive_error","snapshot"));
+    });
+    win.addEventListener("operational-state-connection",()=>queueMicrotask(paintConnection));
+    win.addEventListener("operational-state-refresh-applied",()=>queueMicrotask(paintConnection));
+    if(doc.readyState==="loading")doc.addEventListener("DOMContentLoaded",()=>paint().catch(()=>{}),{once:true});
+    else paint().catch(()=>{});
+    function start(){
+        void attach();
+        if(location.pathname===LOGIN)win.FieldTransport?.wake?.();
+        void resumeFromLogin().catch(()=>reportRecovery("archive_error","login"));
+    }
+    if(doc.readyState==="loading")doc.addEventListener("DOMContentLoaded",start,{once:true});else start();
 })(window,document);

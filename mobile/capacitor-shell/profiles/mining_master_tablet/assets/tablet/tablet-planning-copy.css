@@ -9,9 +9,6 @@ html[data-cr-plan-copy] :is(.dispatcher-truck-tile,.dispatcher-excavator-garage-
   border-color: color-mix(in srgb, var(--plan-accent) 74%, var(--gd-line)) !important;
   background-color: color-mix(in srgb, var(--plan-accent) 12%, var(--gd-panel)) !important;
 }
-html[data-cr-plan-copy] .dispatcher-command-context > strong {
-  font-size:clamp(12px,1.2vw,15px) !important; text-transform:none; letter-spacing:normal;
-}
 html[data-cr-plan-copy] .cr-mm-panel-handle [data-plan-grip-caption] {display:none;}
 html[data-cr-plan-copy] .cr-mm-panel-handle[data-cr-panel-side="top"][aria-expanded="false"]::before {visibility:hidden;}
 html[data-cr-plan-copy] .cr-mm-panel-handle[data-cr-panel-side="top"][aria-expanded="false"] [data-plan-grip-caption] {
@@ -19,6 +16,14 @@ html[data-cr-plan-copy] .cr-mm-panel-handle[data-cr-panel-side="top"][aria-expan
   font:700 10px/1 system-ui,sans-serif; letter-spacing:.02em; color:inherit;
 }
 html[data-cr-plan-copy] .complex-kpis { grid-template-columns: 1fr !important; }
+html[data-cr-plan-copy] .dispatcher-complex-card .cr-mm-draft-rack {
+  --complex-truck-cols: 2;
+  --complex-truck-w: var(--cr-panel-tile-w, 88px);
+  --complex-truck-h: var(--cr-panel-tile-h, 63px);
+  max-width: 100%;
+  overflow: auto;
+  scrollbar-width: none;
+}
 html[data-cr-plan-copy] .dispatcher-complex-card::before,
 html[data-cr-plan-copy] .dispatcher-truck-tile::before,
 html[data-cr-plan-copy] .dispatcher-excavator-garage-tile::before { content:none !important; }

@@ -15,6 +15,7 @@ const tile='<article data-dispatcher-drag="truck" data-equipment-id="10" class="
 function card(id,trucks=""){
     return '<section class="dispatcher-complex-card" data-dispatcher-drag="complex" data-equipment-id="'+id+'" data-zone-id="z'+id+'" data-dispatcher-drop="complex">'+
         '<span class="complex-state-chip">Назначена</span><div class="dispatcher-plan-strip"><strong>0%</strong><span>0 / 7 000 м³</span></div>'+
+        '<span class="complex-kpi is-zero" data-kpi="trucks"><b>0<small>/0</small></b></span>'+
         '<span class="complex-kpi" data-kpi="plan"><b>0%</b></span><span class="complex-kpi" data-kpi="volume"><b>0<small>м³</small></b></span>'+
         '<div class="complex-assigned-trucks">'+trucks+'</div></section>';
 }
@@ -31,7 +32,9 @@ function snapshotCards(fact,percent){
     };
 }
 const board='<main class="dispatcher-shell"><div class="dispatcher-board" data-operational-state-version="1">'+
-    card(1,tile)+card(2)+'<div class="dispatcher-trucks"></div></div></main><div id="dialog" hidden><div role="dialog" aria-modal="true">Подтвердите действие</div></div>';
+    '<span class="dispatcher-active-badge"><span class="dispatcher-active-avatar">МТ</span>'+
+    '<span class="dispatcher-active-text"><strong>Мастер Т.</strong><small>горный мастер</small></span></span>'+
+    '<div class="dispatcher-shift-slot"></div>'+card(1,tile)+card(2)+'<div class="dispatcher-trucks"></div></div></main><div id="dialog" hidden><div role="dialog" aria-modal="true">Подтвердите действие</div></div>';
 const template='<form method="post"><input name="name"><input type="checkbox" name="columns" value="truck" checked><button>Сохранить</button></form><table><tbody></tbody></table>';
 const checks={},ok=(k,value)=>{assert(value,k);checks[k]=true;};
 (async()=>{
@@ -46,13 +49,19 @@ const checks={},ok=(k,value)=>{assert(value,k);checks[k]=true;};
         if(req.url()===cardPath && cardOnline){cardReads++;return route.fulfill({contentType:"application/json",body:JSON.stringify({
             contract:"dispatcher-equipment-detail-v1",card_key:"10",operational_state_version:1,card:{name:"Проверенная машина №10"}})});}
         if(![home,reports].includes(req.url()))return route.abort("internetdisconnected");
-        return route.fulfill({contentType:"text/html",body:'<!doctype html><html data-cr-field-local><body>'+(req.url()===reports?template:board)+'</body></html>'});
+        const css=read(assets,"mining-master-tablet.css");
+        const badgeRule=css.match(/html\.cr-mm-tablet \.dispatcher-board\[data-dispatcher-own-shift-open="false"\] \.dispatcher-active-badge \{[^}]+\}/)?.[0];
+        assert(badgeRule);
+        return route.fulfill({contentType:"text/html",body:'<!doctype html><html class="cr-mm-tablet" data-cr-field-local><head><style>'+
+            badgeRule+'</style></head><body>'+(req.url()===reports?template:board)+'</body></html>'});
     });
     const tag=read(path.join(root,"СИСТЕМА_MVP/backend/static/js"),"dispatcher-board-mutations-v1.js");
-    await ctx.addInitScript({content:[tag,read(assets,"field-ledger.js"),
+    const fieldInit=[tag,read(assets,"field-ledger.js"),
         'window.FieldTransport={setBusy:fn=>FieldLedger.setBusy(fn),idle:()=>FieldLedger.reconcile(),status:{connected:false}};',
+        'window.createDispatcherTransport=()=>({getQueueState:()=>({}),readQueue:()=>[]});',
         read(assets,"field-live-actions.js"),
-        'window.addEventListener("DOMContentLoaded",()=>createDispatcherBoardMutations());'].join("\n")});
+        'window.addEventListener("DOMContentLoaded",()=>createDispatcherBoardMutations());'].join("\n");
+    await ctx.addInitScript({content:fieldInit});
     const truckAt=id=>p.locator('.dispatcher-complex-card[data-equipment-id="'+id+'"] [data-dispatcher-drag="truck"]');
     try{
         await p.goto(home);await p.evaluate(s=>FieldLedger.ingest(s),snapshot);
@@ -67,6 +76,18 @@ const checks={},ok=(k,value)=>{assert(value,k);checks[k]=true;};
         ok("snapshot_updates_truck_without_replacing_draggable_node",await oldTruck.evaluate(el=>el.isConnected&&
             el.classList.contains("status-blue")&&!el.classList.contains("status-gray")&&el.querySelector("span").textContent==="На погрузку"&&
             el.querySelector(".dispatcher-plan-loop-badge")?.textContent==="×1"&&el.style.getPropertyValue("--tile-progress")==="20%"));
+        ok("unchanged_snapshot_leaves_tile_geometry_attributes_untouched",await p.evaluate(async c=>{
+            const changes=[];
+            const observer=new MutationObserver(records=>changes.push(...records));
+            observer.observe(document.querySelector(".dispatcher-board"),{
+                subtree:true,childList:true,attributes:true,
+                attributeFilter:["style","data-plan-loop-percent","aria-label"]
+            });
+            await FieldLedger.ingest(c);
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            observer.disconnect();
+            return changes.length===0;
+        },{...snapshot,cards:snapshotCards("5 900",84)}));
         await p.locator("#dialog").evaluate(el=>el.hidden=false);
         await p.evaluate(c=>FieldLedger.ingest(c),{...snapshot,cards:snapshotCards("6 300",90)});
         ok("snapshot_keeps_open_dialog_and_card_values",await fact.textContent()==="5 900 / 7 000 м³");
@@ -92,12 +113,29 @@ const checks={},ok=(k,value)=>{assert(value,k);checks[k]=true;};
 
         await p.evaluate(s=>FieldLedger.ingest({...s,cards:{}}),snapshot);
         const res=await p.evaluate(async()=>{
-            const result=await fetch("/mining-master/tablet/dispatcher/control/truck/assign/",{method:"POST",
-                headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"assign",truck_id:10,excavator_id:2,expected_assignment_state_id:0})});
-            return {code:result.status,data:await result.json(),state:await FieldLedger.read()};
+            const pending=document.createElement("div");
+            pending.dataset.crMmPlacementPending="";
+            document.body.appendChild(pending);
+            const source=document.querySelector('[data-dispatcher-drag="truck"]');
+            const target=document.querySelector('.dispatcher-complex-card[data-equipment-id="2"]');
+            const transport=createDispatcherTransport();
+            let command;
+            const receipt=await FieldLiveActions.commitPlacement(()=>{
+                command=transport.post("/mining-master/tablet/dispatcher/control/truck/assign/",
+                    {action:"assign",truck_id:10,excavator_id:2,expected_assignment_state_id:0});
+                return true;
+            },{source,kind:"truck"},target);
+            const stillAtOrigin=source.closest(".dispatcher-complex-card").dataset.equipmentId==="1";
+            const state=await FieldLedger.read();
+            receipt();
+            const paintedWhileAnotherTransferIsPending=target.contains(source)&&FieldLiveActions.unsafe();
+            pending.remove();
+            return {data:await command,state,stillAtOrigin,paintedWhileAnotherTransferIsPending};
         });
-        ok("local_receipt_after_signed_commit",res.code===202&&res.data.queued&&!res.data.server_confirmed&&
+        ok("local_receipt_after_signed_commit",res.data.queued&&!res.data.server_confirmed&&
             res.state.outbox[0].signature&&res.state.outbox[0].id===res.data.local_event_id);
+        ok("completed_move_paints_while_another_local_write_is_pending",
+            res.stillAtOrigin&&res.paintedWhileAnotherTransferIsPending);
         await truckAt(2).waitFor();ok("original_pult_projects_durable_move",true);
         await p.reload();await truckAt(2).waitFor();ok("pending_survives_original_screen_reload",true);
         cardOnline=true;
@@ -119,33 +157,157 @@ const checks={},ok=(k,value)=>{assert(value,k);checks[k]=true;};
         ok("next_drag_sees_server_cas_token",await truckAt(1).getAttribute("data-haul-assignment-state-id")==="88");
         const unknown=await p.evaluate(()=>fetch("/mining-master/tablet/not-a-command/",{method:"POST"}).then(x=>x.status));
         ok("unknown_workspace_mutations_fail_closed",unknown===405);
-        await p.evaluate(async ({snap,cards,prior})=>{
-            const current=await FieldLedger.read();
-            await FieldLedger.ingest({...snap,server_version:3,shift:{is_open:false},cards:prior});
-            await FieldLedger.openShift(current.actor);
+        await p.reload(); // Clear the mock sender from the previous receipt scenario.
+        const conflict=await p.evaluate(async snap=>{
+            await createDispatcherTransport().post("/mining-master/tablet/dispatcher/control/truck/assign/",
+                {action:"assign",truck_id:10,excavator_id:2,expected_assignment_state_id:88});
+            await FieldLedger.command("draft.save",{excavators:[]});
             await FieldLedger.flush(async e=>({id:e.id,actor_id:e.actor_id,actor_access_id:e.actor_access_id,
-                actor_key:e.actor_key,status:"conflict",code:"shift_occupied",
-                snapshot:{...snap,server_version:4,shift:{is_open:false},cards}}));
-        },{snap:snapshot,cards:snapshotCards("1 197",17),prior:snapshotCards("969",14)});
-        await p.waitForFunction(()=>document.querySelector(".dispatcher-plan-strip span")?.textContent==="1 197 / 7 000 м³");
-        const complexWhileBlocked=await p.evaluate(async path=>await (await fetch(path)).json(),
-            home+"dispatcher/control/card/complex/1/?state_version=3");
-        ok("shift_conflict_detail_uses_current_plan",complexWhileBlocked.card.plan.completed_value==="1 197");
-        const conflict=await p.evaluate(()=>FieldLedger.read());
-        ok("shift_conflict_keeps_journal_and_updates_plan_without_reload",
-            conflict.shift.is_open&&conflict.outbox.length===1&&conflict.outbox[0].status==="conflict"&&conflict.server_version===3);
-        await p.evaluate(async snap=>{
-            const head=(await FieldLedger.read()).outbox[0];
-            await FieldLedger.resolveConflict(head.id);
-            await FieldLedger.flush(async e=>({id:e.id,actor_id:e.actor_id,actor_access_id:e.actor_access_id,
-                actor_key:e.actor_key,status:"applied",resolved_event_id:head.id,snapshot:{...snap,server_version:5}}));
+                actor_key:e.actor_key,status:"conflict",code:"shift_closed",
+                snapshot:{...snap,server_version:4,shift:{is_open:false}}}));
+            return FieldLedger.read();
         },snapshot);
+        ok("server_closed_shift_is_marked_without_removing_its_original_actions",
+            conflict.server_shift_closed&&conflict.shift.is_open&&conflict.outbox.length===2&&
+            conflict.outbox[0].status==="conflict"&&conflict.server_version===3);
+        const rejected=await p.evaluate(async()=>Promise.all([
+            fetch("/mining-master/tablet/dispatcher/control/truck/assign/",{
+                method:"POST",body:new URLSearchParams({truck_id:10,action:"release"})
+            }).then(response=>response.status),
+            fetch("/mining-master/tablet/dispatcher/control/card/complex/1/?state_version=3").then(response=>response.status)
+        ]));
+        ok("closed_shift_cannot_read_workplace_details_or_sign_a_new_move",rejected[0]===409&&rejected[1]===403);
+        await p.reload();
+        ok("closed_shift_remains_known_after_reload_without_rewriting_its_journal",await p.evaluate(async before=>{
+            const now=await FieldLedger.read();
+            return now.server_shift_closed&&JSON.stringify(now.outbox)===JSON.stringify(before.outbox)&&
+                JSON.stringify(now.shift)===JSON.stringify(before.shift)&&now.server_version===before.server_version;
+        },conflict));
+        const archive=await p.evaluate(async snap=>{
+            const before=await FieldLedger.read();
+            const originals=await Promise.all(before.outbox.map(async pending=>{
+                const source=await FieldLedger.journal(pending.id);
+                const bytes=Uint8Array.from(atob(source.signed_bytes.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
+                const digest=await crypto.subtle.digest("SHA-256",bytes);
+                const fingerprint=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+                return {...source,fingerprint};
+            }));
+            const receipts=originals.map(row=>({id:row.id,sequence:row.sequence,fingerprint:row.fingerprint,
+                local_shift_id:row.local_shift_id,status:"conflict",resolved:true}));
+            const next={...snap,server_version:6,shift:{is_open:true,server_id:23,local_shift_id:crypto.randomUUID()}};
+            let mismatchRejected=false;
+            try{
+                await FieldLedger.acceptClosedQueueArchive(originals,[{...receipts[0],fingerprint:"bad"},receipts[1]],next,3);
+            }catch(error){mismatchRejected=error.code==="archive_receipt_mismatch";}
+            const untouched=JSON.stringify((await FieldLedger.read()).outbox)===JSON.stringify(before.outbox);
+            const settled=await FieldLedger.acceptClosedQueueArchive(originals,receipts,next,3);
+            const kept=await Promise.all(originals.map(async row=>(await FieldLedger.journal(row.id)).signature===row.signature));
+            return {mismatchRejected,untouched,kept,archived:settled.outbox.length===0&&settled.shift.server_id===23&&settled.server_version===6};
+        },snapshot);
+        ok("archive_requires_matching_receipts_and_keeps_signed_originals",
+            archive.mismatchRejected&&archive.untouched&&archive.kept.every(Boolean)&&archive.archived);
         await p.goto(reports);await p.locator('[name="name"]').fill("Полевой шаблон");await p.locator("button").click();
         await p.locator("tbody [data-field-template-event]").waitFor();await p.reload();
         ok("normal_report_form_reload",await p.locator("tbody [data-field-template-event]").innerText().then(s=>s.includes("Полевой шаблон")));
         await p.locator("button").click();await p.getByText("Шаблон с этим названием уже сохранён на планшете.").waitFor();
         const state=await p.evaluate(()=>FieldLedger.read());
         ok("duplicate_create_is_not_signed_twice",state.outbox.length===1&&state.outbox[0].actor_key===actor.key);
+        const otherContext=await browser.newContext({viewport:{width:1333,height:800},hasTouch:true});
+        await otherContext.route("**/*",route=>route.request().url()===home
+            ?route.fulfill({contentType:"text/html",body:'<html data-cr-field-local><body data-app-role-code="mining_master">'+board+'</body></html>'})
+            :route.abort("internetdisconnected"));
+        await otherContext.addInitScript({content:[read(assets,"field-ledger.js"),
+            'window.FieldTransport={setBusy:fn=>FieldLedger.setBusy(fn),idle:()=>FieldLedger.reconcile(),status:{connected:true,protocol:"test"},protocol:"test"};',
+            read(assets,"field-live-actions.js")].join("\n")});
+        const tablet=await otherContext.newPage();
+        await tablet.goto(home);
+        await tablet.evaluate(async({snapshot,html})=>{
+            window.FieldIdentity={confirmScope:()=>{throw Error("cookie missing");}};
+            FieldTransport.readBoardFragment=async s=>new Response(JSON.stringify({html,version:s.server_version}));
+            window.applyOperationalStateRefresh=async({version})=>{
+                const response=await fetch("/mining-master/tablet/?_operational_fragment=dispatcher&_operational_version="+version);
+                if(!response.ok)throw Error("fragment not available");
+                const {html}=await response.json();
+                document.querySelector(".dispatcher-board").outerHTML=html;
+            };
+            await FieldLedger.ingest({...snapshot,server_version:2});
+        },{snapshot,html:'<div class="dispatcher-board" data-operational-state-version="2">'+
+            card(1,'<button class="is-free-bucket-away">В К-2</button>')+
+            card(2,'<button class="is-free-bucket-temporary">Свободный ковш · 2</button>')+'</div>'});
+        await tablet.getByText("Свободный ковш · 2").waitFor({timeout:3500});
+        ok("signed_canonical_board_shows_the_temporary_truck_after_cookie_loss",
+            await tablet.locator('.is-free-bucket-away').textContent()==="В К-2");
+        await otherContext.close();
+        const undoContext=await browser.newContext();
+        await undoContext.route("**/*",route=>route.request().url()===home && route.request().method()==="GET"
+            ? route.fulfill({contentType:"text/html",body:board}) : route.abort("blockedbyclient"));
+        await undoContext.addInitScript({content:fieldInit});
+        const undoPage=await undoContext.newPage();
+        undoPage.on("pageerror", e => err.push(e.message));
+        await undoPage.goto(home);
+        await undoPage.evaluate(s=>FieldLedger.ingest(s),snapshot);
+        await undoPage.evaluate(()=>FieldLiveActions.apply({type:"live.assign"},{
+            action:"assign",truck_id:10,excavator_id:2,expected_assignment_state_id:0
+        }));
+        await undoPage.reload();
+        await undoPage.waitForFunction(()=>FieldLiveActions.placementUndoLabel()==="Вернуть №10 в К-1");
+        const offlineUndo=await undoPage.evaluate(async()=>{
+            await FieldLiveActions.undoPlacement();
+            const s=await FieldLedger.read(), [forward,back]=s.outbox;
+            return {s,forward,back,label:FieldLiveActions.placementUndoLabel()};
+        });
+        ok("offline_undo_is_a_second_signed_move_and_consumes_the_button",
+            offlineUndo.s.outbox.length===2 && offlineUndo.forward.signature && offlineUndo.back.signature &&
+            offlineUndo.back.sequence===offlineUndo.forward.sequence+1 && offlineUndo.back.depends_on.includes(offlineUndo.forward.id) &&
+            offlineUndo.back.occurred_at>=offlineUndo.forward.occurred_at &&
+            offlineUndo.back.payload.expected_assignment_state_id===-1 &&
+            offlineUndo.s.live.excavators[0].truck_ids.includes(10) && !offlineUndo.label);
+        await undoPage.evaluate(async snap=>{
+            const projected=[
+                {excavator_id:1,truck_ids:[]},{excavator_id:2,truck_ids:[10]}
+            ];
+            await FieldLedger.flush(e=>{
+                const forward=e.payload.excavator_id===2;
+                return Promise.resolve({id:e.id,status:"applied",actor_id:e.actor_id,actor_access_id:e.actor_access_id,actor_key:e.actor_key,
+                    snapshot:{...snap,live:forward?{excavators:projected}:snap.live,server_version:e.sequence+1,
+                        live_tokens:{trucks:{"10":{target:e.payload.excavator_id,id:e.sequence+80}}}}
+                });
+            });
+            await FieldLedger.reconcile();
+            await FieldLiveActions.apply({type:"live.assign"},{action:"assign",truck_id:10,excavator_id:2,expected_assignment_state_id:82});
+            await FieldLedger.flush(e=>Promise.resolve({id:e.id,status:"applied",actor_id:e.actor_id,actor_access_id:e.actor_access_id,actor_key:e.actor_key,
+                snapshot:{...snap,live:{excavators:projected},server_version:4,live_tokens:{trucks:{"10":{id:91,target:2}}}}
+            }));
+            await FieldLedger.reconcile();
+        },snapshot);
+        await undoPage.waitForFunction(()=>FieldLiveActions.placementUndoLabel()==="Вернуть №10 в К-1");
+        const acknowledged=await undoPage.evaluate(async()=>FieldLedger.confirmation((await FieldLedger.read()).placement_undo.id));
+        ok("receipt_keeps_the_assignment_id_from_acceptance",acknowledged.placement_state.id===91);
+        await undoPage.evaluate(async snap=>{
+            const s=await FieldLedger.read();
+            // A later assignment to the same destination must not be undone by the old button.
+            await FieldLedger.ingest({...snap,live:s.live,server_version:5,live_tokens:{trucks:{"10":{id:99,target:2}}}});
+        },snapshot);
+        await undoPage.waitForFunction(()=>FieldLiveActions.placementUndoLabel()==="");
+        await undoPage.evaluate(()=>FieldLiveActions.undoPlacement());
+        ok("newer_assignment_to_same_complex_cannot_be_reverted",(await undoPage.evaluate(()=>FieldLedger.read())).outbox.length===0);
+
+        const draftUndo=await undoPage.evaluate(async()=>{
+            await FieldLedger.flush(async()=>{throw new Error("Network unavailable");});
+            const before=await FieldLedger.read();
+            const next=await FieldLedger.saveDraft({excavators:[
+                {excavator_id:1,truck_ids:[]},{excavator_id:2,truck_ids:[10]}
+            ]},before.draft.revision,"Вернуть №10 в К-1");
+            const after=await FieldLedger.undoDraft(next.draft.revision);
+            const stale=await FieldLedger.undoDraft(next.draft.revision).then(()=>false,error=>error.code==="draft_changed");
+            return {before,next,after,stale};
+        });
+        ok("draft_undo_is_signed_separately_and_refuses_an_old_revision",
+            draftUndo.next.draft_undo.label==="Вернуть №10 в К-1" && draftUndo.stale &&
+            JSON.stringify(draftUndo.before.live)===JSON.stringify(draftUndo.after.live) &&
+            JSON.stringify(draftUndo.before.draft.payload)===JSON.stringify(draftUndo.after.draft.payload) &&
+            draftUndo.after.outbox.length===2 && draftUndo.after.outbox.every(e=>e.type==="draft.save"&&e.signature));
+        await undoContext.close();
         ok("no_unjournaled_posts_or_browser_errors",!direct.length&&!err.length);
         fs.writeFileSync(path.join(out,"canonical-actions.json"),JSON.stringify(checks,null,2));console.log(checks);
     }finally{await browser.close();}

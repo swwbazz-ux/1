@@ -19,6 +19,21 @@ if (!new Set(["debug", "release"]).has(buildType)) {
   throw new Error(`Unsupported build type: ${buildType}`);
 }
 
+if (profile === "mining_master_tablet") {
+  // Gradle silently skips missing source directories. These assets are
+  // required at startup even when the web session must be restored offline.
+  const backend = resolve(root, "..", "..", "СИСТЕМА_MVP", "backend");
+  const equipmentImages = ["excavator", "truck"].flatMap(type =>
+    ["blue", "gray", "green", "red", "yellow"].map(color =>
+      join(backend, "static", "img", "equipment", `${type}-${color}.png`)
+    )
+  );
+  const assets = [join(backend, "templates", "includes", "tablet-runtime", "shared-shift-login.js"), ...equipmentImages];
+  for (const asset of assets) {
+    if (!existsSync(asset)) throw new Error(`Required Mining Master tablet asset is missing: ${asset}`);
+  }
+}
+
 function run(command, args, cwd = root) {
   const result = spawnSync(command, args, { cwd, stdio: "inherit", shell: false });
   if (result.error) throw result.error;

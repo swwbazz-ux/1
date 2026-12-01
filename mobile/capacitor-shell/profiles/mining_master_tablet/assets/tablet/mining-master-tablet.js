@@ -1,7 +1,7 @@
 /* APK-only presentation adapter. All operations stay in the existing role handlers. */
 (function (global) {
     "use strict";
-    var VERSION = "1.8.2";
+    var VERSION = "1.8.13";
     function supportsShell(version) {
         var match = /^mining-master-mobile-shell-v([0-9]+)$/.exec(version || "");
         return !!match && Number(match[1]) >= 165;
@@ -78,6 +78,387 @@
         }
     }
 
+    function gripFeedback() {
+        try {
+            if (global.CopperFieldPage) global.CopperFieldPage.postMessage('{"op":"card_grip"}');
+            else if (global.navigator.vibrate) global.navigator.vibrate(200);
+        } catch (_) { /* Feedback is optional. */ }
+    }
+
+    var PREVIEW_PAINT = ["background", "border-width", "border-style", "border-color", "border-radius",
+        "box-shadow", "color", "font", "font-variant-numeric", "letter-spacing", "text-align", "text-transform",
+        "text-shadow", "white-space", "opacity", "filter", "overflow", "text-overflow", "object-fit",
+        "object-position", "padding", "align-items", "justify-content", "z-index", "mask",
+        "line-height", "overflow-wrap", "word-break"];
+    function paintPreview(node, style) {
+        PREVIEW_PAINT.forEach(function (property) {
+            var value = style.getPropertyValue(property);
+            if (value) node.style.setProperty(property, value);
+        });
+    }
+
+    function paintPreviewContents(source, surface, rect, scaleX, scaleY) {
+        var page = source.ownerDocument, view = page.defaultView;
+        var style = view.getComputedStyle(source);
+        var borderX = parseFloat(style.borderLeftWidth) || 0, borderY = parseFloat(style.borderTopWidth) || 0;
+        paintPreview(surface, style);
+        function paintPseudo(pseudo) {
+            var effect = view.getComputedStyle(source, pseudo);
+            if (effect.display === "none" || !effect.content.startsWith('"') || !effect.content.endsWith('"')) return;
+            var layer = page.createElement("i");
+            paintPreview(layer, effect);
+            layer.textContent = effect.content.slice(1, -1);
+            Object.assign(layer.style, { position: effect.position, display: effect.display,
+                top: effect.top, right: effect.right, bottom: effect.bottom, left: effect.left,
+                boxSizing: effect.boxSizing, transform: effect.transform });
+            surface.appendChild(layer);
+        }
+        paintPseudo("::before");
+        source.childNodes.forEach(function (child) {
+            if (child.nodeType === 3) {
+                surface.appendChild(child.cloneNode());
+                return;
+            }
+            if (child.nodeType !== 1) return;
+            var childStyle = view.getComputedStyle(child);
+            if (childStyle.display === "contents") {
+                var contents = page.createElement("span");
+                contents.style.display = "contents";
+                paintPreviewContents(child, contents, rect, scaleX, scaleY);
+                surface.appendChild(contents);
+                return;
+            }
+            var childRect = child.getBoundingClientRect();
+            if (!childRect.width || !childRect.height || childStyle.visibility === "hidden") return;
+            var visual = page.createElement(child.localName);
+            if (child.localName === "img") { visual.src = child.currentSrc || child.src; visual.alt = ""; }
+            paintPreviewContents(child, visual, childRect, scaleX, scaleY);
+            Object.assign(visual.style, { position: "absolute", boxSizing: "border-box",
+                display: childStyle.display === "inline" ? "block" : childStyle.display,
+                margin: "0", minWidth: "0", minHeight: "0", maxWidth: "none", maxHeight: "none",
+                left: (childRect.left - rect.left) / scaleX - borderX + "px",
+                top: (childRect.top - rect.top) / scaleY - borderY + "px",
+                width: childRect.width / scaleX + "px", height: childRect.height / scaleY + "px" });
+            surface.appendChild(visual);
+        });
+        paintPseudo("::after");
+    }
+
+    function previewCard(source, ghost, rect) {
+        var surface = source.ownerDocument.createElement("div");
+        var width = source.offsetWidth, height = source.offsetHeight;
+        var scaleX = rect.width / width, scaleY = rect.height / height;
+        // Keep the visual copy outside the scaled and clipped board, in screen coordinates.
+        paintPreviewContents(source, surface, rect, scaleX, scaleY);
+        Object.assign(surface.style, { position: "relative", boxSizing: "border-box",
+            width: width + "px", height: height + "px", isolation: "isolate",
+            transformOrigin: "top left", transform: "scale(" + scaleX + "," + scaleY + ")" });
+        Object.assign(ghost.style, { width: rect.width + "px", height: rect.height + "px" });
+        ghost.inert = true;
+        ghost.appendChild(surface);
+    }
+
+    function animateTabletClock(event) {
+        if (event.type === "keydown" && event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.repeat || global.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        var ring = event.currentTarget.querySelector(".dispatcher-radial-clock-ring");
+        if (!ring?.animate) return;
+        ring.getAnimations().forEach(function (animation) { animation.cancel(); });
+        ring.animate([{ transform: "rotate(0turn)" }, { transform: "rotate(1turn)" }],
+            { duration: 720, easing: "ease-out" });
+    }
+
+    function prepareTabletHeader(topbar, undoButton) {
+        if (!topbar) return;
+        var clock = topbar.querySelector(".dispatcher-radial-clock");
+        if (clock) {
+            // Keep the time updater. A tap animates only the ring of the tablet clock.
+            if (clock.classList.contains("is-music")) {
+                try { global.sessionStorage.removeItem("dispatcher-radial-clock-music"); } catch (_) {}
+            }
+            setClass(clock, "is-music", false);
+            setClass(clock, "is-music-stopping", false);
+            for (var attribute of ["role", "tabindex", "aria-pressed", "title"]) setAttribute(clock, attribute, null);
+            clock.addEventListener("click", animateTabletClock, true);
+            clock.addEventListener("keydown", animateTabletClock, true);
+        }
+        var title = topbar.querySelector(".dispatcher-command-context > strong");
+        if (title && title.textContent !== "Горный мастер") title.textContent = "Горный мастер";
+        topbar.querySelector("[data-dispatcher-equipment-search-box]")?.remove();
+        var period = topbar.querySelector(".dispatcher-command-shift-name");
+        var date = topbar.querySelector(".dispatcher-command-date");
+        if (period && date && period.textContent.trim() === date.textContent.trim()) period.remove();
+        var name = topbar.querySelector(".dispatcher-active-badge:not(.is-muted) .dispatcher-active-text strong");
+        if (name) {
+            var full = name.textContent.trim(), parts = full.split(/\s+/u);
+            var short = parts[0] + " " + parts.slice(1).map(function (part) {
+                return /^(?:\p{L}\.)+$/u.test(part) ? part : part[0] + ".";
+            }).join("");
+            if (parts.length > 1 && short !== full) {
+                name.title = full;
+                name.textContent = short;
+            }
+        }
+        var nav = topbar.querySelector(".dispatcher-nav");
+        if (nav && !undoButton && !topbar.querySelector("[data-cr-mm-undo-placement]"))
+            undoButton = createPlacementUndo(topbar.ownerDocument);
+        if (nav && undoButton && undoButton.parentElement !== nav.parentElement) {
+            topbar.querySelectorAll("[data-cr-mm-undo-placement]").forEach(function (button) {
+                if (button !== undoButton) button.remove();
+            });
+            nav.after(undoButton);
+        }
+    }
+
+    function createPlacementUndo(page, undo) {
+        var button = page.createElement("button");
+        button.type = "button";
+        button.className = "cr-mm-undo-placement";
+        button.dataset.crMmUndoPlacement = "";
+        labelPlacementUndo(button, "");
+        if (!undo) return button;
+        button.addEventListener("click", async function () {
+            if (button.disabled) return;
+            button.setAttribute("aria-busy", "true");
+            button.disabled = true;
+            try { await undo(); }
+            finally {
+                button.removeAttribute("aria-busy");
+                labelPlacementUndo(button, button.value);
+            }
+        });
+        return button;
+    }
+
+    function labelPlacementUndo(button, label) {
+        var text = "↶ " + (label || "Вернуть");
+        var title = label || "Нет переноса для отмены";
+        var disabled = !label || button.hasAttribute("aria-busy");
+        if (button.value !== (label || "")) button.value = label || "";
+        if (button.textContent !== text) button.textContent = text;
+        if (button.title !== title) button.title = title;
+        if (button.disabled !== disabled) button.disabled = disabled;
+    }
+
+    function mirrorTabletHeader(page, source) {
+        for (var selector of [
+            ".dispatcher-topbar .dispatcher-active-badge",
+            ".dispatcher-topbar .dispatcher-command-context",
+            ".dispatcher-topbar .dispatcher-radial-clock-face",
+            "body > .app-connection-dot[data-connection-indicator]"
+        ]) {
+            var live = source.querySelector(selector), copy = page.querySelector(selector);
+            if (!live) continue;
+            if (copy && !copy.isEqualNode(live)) copy.replaceWith(page.importNode(live, true));
+            else if (!copy && live.matches(".app-connection-dot")) page.body.append(page.importNode(live, true));
+        }
+        var shift = ".dispatcher-topbar .dispatcher-shift-slot .dispatcher-shift-button";
+        var liveAction = source.querySelector(shift), action = page.querySelector(shift);
+        if (liveAction && action && liveAction.value === action.value && action.disabled !== liveAction.disabled)
+            action.disabled = liveAction.disabled;
+    }
+
+    // Keep the pending picture outside the selectors that identify real
+    // equipment. The field journal and the draft still see the original board.
+    function placementPreview(page, from, target) {
+        var source = from.source, preview = page.createElement("div");
+        if (from.kind === "truck") {
+            var garage = target.dataset.dispatcherDrop === "truck-garage";
+            var rack = garage ? target.querySelector(".dispatcher-trucks") :
+                target.querySelector(".complex-assigned-trucks");
+            if (!rack) return null;
+            preview = source.cloneNode(true);
+            [preview].concat(Array.from(preview.querySelectorAll("*"))).forEach(function (node) {
+                for (var attr of Array.from(node.attributes)) {
+                    if (attr.name.startsWith("data-") || ["id", "role", "tabindex", "title", "draggable"].includes(attr.name)) {
+                        node.removeAttribute(attr.name);
+                    }
+                }
+                if (node.tagName === "IMG") node.draggable = false;
+            });
+            preview.hidden = false;
+            preview.classList.remove("cr-mm-grabbed", "dispatcher-dragging", "is-assigned");
+            preview.classList.toggle("complex-truck-tile", !garage);
+            if (garage) preview.dataset.crMmPreviewGarage = "";
+            rack.insertBefore(preview, garage ? rack.querySelector(".is-placeholder, [data-cr-mm-garage-fill]") : null);
+        } else {
+            var slot = target.classList.contains("status-empty") ? target :
+                target.closest(".dispatcher-zone-grid")?.querySelector(".status-empty:not(:has(> [data-cr-mm-preview-card]))");
+            if (!slot || slot.querySelector(":scope > [data-cr-mm-preview-card]")) return null;
+            var number = source.dataset.excavatorSlot || source.querySelector("strong")?.textContent.trim() ||
+                source.dataset.equipmentName || source.dataset.equipmentId;
+            preview.className = "cr-mm-preview-excavator";
+            preview.textContent = "К-" + number.replace(/^[КK]-?/iu, "");
+            slot.appendChild(preview);
+        }
+        preview.dataset.crMmPreviewCard = from.kind;
+        preview.setAttribute("aria-hidden", "true");
+        return preview;
+    }
+
+    function placementQueue(page, settled) {
+        var view = page.defaultView, chain = Promise.resolve(), pending = 0, noticeTimer;
+        var notice = page.createElement("div");
+        notice.className = "cr-mm-placement-warning";
+        notice.dataset.crMmPlacementWarning = "";
+        notice.setAttribute("role", "status");
+        notice.textContent = "Перенос не выполнен. Проверьте расстановку.";
+
+        return function (from, target, commit, slot) {
+            var source = from.source, preview = placementPreview(page, from, slot || target);
+            source.setAttribute("data-cr-mm-preview-origin", "");
+            pending += 1;
+            page.documentElement.setAttribute("data-cr-mm-placement-pending", "");
+            function finish(result) {
+                preview?.remove();
+                source.removeAttribute("data-cr-mm-preview-origin");
+                if (--pending === 0) page.documentElement.removeAttribute("data-cr-mm-placement-pending");
+                try {
+                    try { if (typeof result === "function") result(); }
+                    catch (_) { /* The journal can repaint from its saved state. */ }
+                    if (result === false && !page.hidden && page.body.isConnected) {
+                        page.body.appendChild(notice);
+                        view.clearTimeout(noticeTimer);
+                        noticeTimer = view.setTimeout(function () { notice.remove(); }, 3500);
+                    }
+                } finally { settled?.(); }
+            }
+            // Hold the visual preview only until the signed local write finishes.
+            chain = chain.then(commit).then(finish, function () { finish(false); });
+        };
+    }
+
+    function bindCardSwipe(options) {
+        var page = options.document, ownerWindow = page.defaultView;
+        var press = null, suppressClick = false, touchOwnsDrag = false;
+        var place = placementQueue(page, options.settled);
+        var listeners = new ownerWindow.AbortController(), signal = listeners.signal;
+        function listen(type, handler) { page.addEventListener(type, handler, { capture: true, passive: false, signal: signal }); }
+        function clear() {
+            var previous = press;
+            press = null;
+            if (!previous) return;
+            previous.nativeSources.forEach(function (source) {
+                if (source.isConnected) source.draggable = true;
+            });
+            if (previous.item.kind === "truck") previous.pickup.removeAttribute("data-cr-mm-truck-press");
+            if (!previous.ghost) return;
+            previous.pickup.classList.remove("cr-mm-grabbed");
+            previous.ghost.remove();
+            if (previous.target) previous.target.classList.remove("cr-mm-drop-ready");
+            options.finish();
+        }
+        listen("pointerdown", function (event) {
+            if (!event.isPrimary) {
+                if (press && event.pointerType === "touch") clear();
+                return;
+            }
+            if (event.button !== 0) return;
+            var preview = event.target.closest?.("[data-cr-mm-preview-card]");
+            touchOwnsDrag = event.pointerType !== "mouse" && !!(preview || event.target.closest?.(SOURCE));
+            if (!options.mouse && event.pointerType === "mouse") return;
+            clear(); suppressClick = false;
+            var item = preview ? null : options.source(event.target);
+            if (!item || item.source.hasAttribute("data-cr-mm-preview-origin")) return;
+            var pickup = item.source;
+            var nativeSources = [];
+            // A nested truck and its containing complex are both draggable in
+            // the desktop board. The touch gesture owns the entire source chain.
+            for (var source = pickup; source; source = source.parentElement?.closest(SOURCE)) {
+                if (!source.draggable) continue;
+                source.draggable = false;
+                nativeSources.push(source);
+            }
+            press = { item: item, pickup: pickup, id: event.pointerId, x: event.clientX, y: event.clientY,
+                pan: event.pointerType !== "mouse" && ownerWindow.getComputedStyle(pickup).touchAction === "pan-y",
+                nativeSources: nativeSources };
+            if (item.kind === "truck") pickup.setAttribute("data-cr-mm-truck-press", "");
+        });
+        // Android can emit a late HTML dragstart after pointercancel. Leave
+        // programmatically dispatched drops and the desktop mouse path intact.
+        listen("dragstart", function (event) {
+            if (!touchOwnsDrag || !event.isTrusted || !event.target.closest?.(SOURCE)) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        });
+        listen("contextmenu", function (event) {
+            if (press && press.pickup.contains(event.target)) event.preventDefault();
+        });
+        listen("pointermove", function (event) {
+            if (!press || press.id !== event.pointerId) return;
+            var source = press.pickup;
+            if (!source.isConnected) { clear(); return; }
+            if (!press.ghost) {
+                var dx = Math.abs(event.clientX - press.x), dy = Math.abs(event.clientY - press.y);
+                if (Math.hypot(dx, dy) < 8) return;
+                if (press.pan && dx <= dy) { clear(); return; }
+                var rect = source.getBoundingClientRect();
+                if (!rect.width || !rect.height || !source.offsetWidth || !source.offsetHeight) { clear(); return; }
+                press.ghost = page.createElement("div");
+                press.ghost.className = "cr-mm-swipe-card";
+                press.ghost.setAttribute("aria-hidden", "true");
+                press.offsetX = 0; press.offsetY = 0;
+                if (press.item.kind === "truck" || press.item.kind === "complex") {
+                    press.ghost.classList.add("cr-mm-swipe-" + press.item.kind);
+                    previewCard(source, press.ghost, rect);
+                    press.offsetX = rect.left - press.x;
+                    press.offsetY = rect.top - press.y;
+                } else {
+                    press.ghost.textContent = source.querySelector(".complex-name, .dispatcher-tile-number")?.textContent.trim() ||
+                        source.dataset.equipmentName || source.dataset.equipmentId;
+                }
+                page.body.appendChild(press.ghost);
+                source.classList.add("cr-mm-grabbed");
+                try { source.setPointerCapture(event.pointerId); } catch (_) { /* Pointer may already have ended. */ }
+                options.start(press.item);
+                if (event.pointerType !== "mouse") gripFeedback();
+            }
+            var x = event.clientX, y = event.clientY;
+            press.ghost.style.transform = "translate3d(" + (x + press.offsetX) + "px," + (y + press.offsetY) + "px,0)";
+            options.track(press.item, x, y);
+            var target = options.target(press.item, x, y);
+            if (press.target !== target) {
+                if (press.target) press.target.classList.remove("cr-mm-drop-ready");
+                if (target) target.classList.add("cr-mm-drop-ready");
+                press.target = target;
+            }
+            event.preventDefault();
+        });
+        listen("touchmove", function (event) {
+            if (press?.ghost && event.cancelable) event.preventDefault();
+        });
+        listen("pointerup", function (event) {
+            if (!press || press.id !== event.pointerId) return;
+            try {
+                if (press.ghost) {
+                    suppressClick = true; event.preventDefault();
+                    var item = press.item, target = options.target(item, event.clientX, event.clientY);
+                    if (target && item.kind === "complex") options.drop(item, target);
+                    else if (target) {
+                        var prepared = options.prepareDrop(item, target);
+                        place(item, target, prepared.commit, prepared.slot);
+                    }
+                }
+            } finally {
+                clear();
+            }
+        });
+        function cancelPointer(event) { if (press && press.id === event.pointerId) clear(); }
+        listen("pointercancel", cancelPointer);
+        listen("lostpointercapture", function (event) {
+            if (press && event.target === press.pickup) cancelPointer(event);
+        });
+        listen("visibilitychange", function () { if (page.hidden) clear(); });
+        listen("click", function (event) {
+            if ((!suppressClick && !event.target.closest?.("[data-cr-mm-preview-card]")) || !event.detail) return;
+            suppressClick = false; event.preventDefault(); event.stopImmediatePropagation();
+        });
+        return { active: function () { return !!press?.ghost; }, cancel: clear,
+            destroy: function () { listeners.abort(); clear(); } };
+    }
+
     /* A single closing panel retains the screen until its transition completes.
        Activity only rearms timers; it never republishes unchanged DOM state. */
     function createPanelState(options) {
@@ -93,9 +474,17 @@
                 request(null);
             }, 10000);
         }
-        function request(side) {
+        function request(side, immediate) {
             if (dead) return;
             desired = side || null;
+            if (immediate && (active !== desired || phase === "closing")) {
+                if (motion !== null) options.clearTimer(motion);
+                motion = null;
+                active = desired;
+                phase = active ? "open" : "closed";
+                publish(); arm();
+                return;
+            }
             if (phase === "closing") return;
             if (active === desired) { arm(); return; }
             stopIdle();
@@ -119,7 +508,7 @@
         return;
     }
     if (global.document && global.document.documentElement.hasAttribute("data-cr-saved-board")) {
-        global.CopperMiningMasterTablet = { createPanelState: createPanelState };
+        global.CopperMiningMasterTablet = { createPanelState: createPanelState, bindCardSwipe: bindCardSwipe, createPlacementUndo: createPlacementUndo, labelPlacementUndo: labelPlacementUndo, prepareTabletHeader: prepareTabletHeader, mirrorTabletHeader: mirrorTabletHeader };
         return;
     }
     if (global.CopperMiningMasterTablet) {
@@ -128,6 +517,7 @@
     }
     var doc = global.document, board = null, compatible = false;
     var bound = false, queued = false, busyUntil = 0, edgePanels = null, foundTruckId = "";
+    var reportTab = "";
     var truckSearchTimer = null, searchPresented = false;
     var TRUCKS = "[data-dispatcher-drag='truck'][data-equipment-id]";
     function setText(node, value) { if (node && node.textContent !== value) node.textContent = value; }
@@ -144,6 +534,11 @@
     function setBoolean(node, name, value) { if (node[name] !== value) node[name] = value; }
     function setStyle(node, name, value) {
         if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
+    }
+    function isClockMutation(record) {
+        var target = record.target;
+        var element = target.nodeType === 1 ? target : target.parentElement;
+        return Boolean(element?.closest(".dispatcher-radial-clock"));
     }
     function syncWorkplaceHeader() {
         var shell = doc.querySelector("[data-dispatcher-theme]");
@@ -180,7 +575,7 @@
             if (global.initAppConfirmForms) global.initAppConfirmForms();
             if (global.initSharedShiftLogin) global.initSharedShiftLogin(newSlot);
         }
-        // Keep the same panel, navigation, search, utility controls and running clock.
+        // Keep the same panel, navigation, utility controls and running clock.
         if (identityChanged) syncWorkplaceHeader();
     }
     var headerFragmentRuntime = null;
@@ -196,6 +591,7 @@
             if (!current || !newHeader) return fresh;
             // Bind shift forms from the trusted bundled binder even on a full board replacement.
             newHeader.querySelectorAll("script").forEach(function (script) { script.remove(); });
+            prepareTabletHeader(newHeader);
             var shiftChanged = current.dataset.dispatcherShiftOpen !== fresh.dataset.dispatcherShiftOpen ||
                 current.dataset.dispatcherOwnShiftOpen !== fresh.dataset.dispatcherOwnShiftOpen;
             // Realtime parses only after checking version and interaction safety; its synchronous
@@ -321,7 +717,7 @@
         }
         var observer = new MutationObserver(function (records) {
             if (records.some(function (record) {
-                if (record.target === layer) return false;
+                if (record.target === layer || isClockMutation(record)) return false;
                 if (record.type === "attributes") return record.oldValue !== record.target.getAttribute(record.attributeName);
                 var target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
                 if (target && target.closest(".dispatcher-messages, .dispatcher-shift-report-messages, .management-linked-report-content > .message")) return true;
@@ -392,7 +788,7 @@
             setStyle(root, "--cr-panel-keyboard-inset", geometry.reserve + "px");
             setStyle(root, "--cr-panel-toolbar-inset", geometry.toolbar + "px");
         }
-        function blocked() { return doc.hidden || pointers.size > 0 || !!nativeDrag || editing() || dialogOpen() || keyboardOpen(); }
+        function blocked() { return doc.hidden || pointers.size > 0 || !!nativeDrag || swipe?.active() || editing() || dialogOpen() || keyboardOpen(); }
         function scrollRevealed() {
             if (!pendingReveal || !pendingReveal.node.isConnected || !owner.contains(pendingReveal.node)) { pendingReveal = null; return; }
             var state = machine.state();
@@ -407,7 +803,12 @@
                 reservedWidth = (parseFloat(owner.style.getPropertyValue("--cr-panel-tile-w")) || 88) + 22;
                 setStyle(owner, "--cr-panel-side-w", reservedWidth + "px");
             }
-            setAttribute(root, "data-cr-panel-open", state.active || "");
+            var track = state.active || "";
+            if (root.getAttribute("data-cr-panel-open") !== track) {
+                setAttribute(root, "data-cr-panel-open", track);
+                // Wait for the new track before measuring racks.
+                queueFieldLayout();
+            }
             Object.keys(nodes).forEach(function (side) {
                 var nodeState = state.active === side ? state.phase : "closed";
                 setAttribute(nodes[side], "data-cr-panel-state", nodeState);
@@ -570,11 +971,12 @@
         }
         function refresh() {
             if (dead) return;
+            syncPlacementUndo();
             /* Input pauses scale/rack work and panel switching, but its visible
                field must still end above the toolbar while the IME is open. */
             syncKeyboardInsets();
             setAttribute(root, "data-cr-panel-modal", dialogOpen() ? "true" : "false");
-            var paused = blocked(); machine.pause(paused);
+            var paused = blocked(); machine.pause(paused || !!reportTab);
             if (!paused) {
                 if (pendingLayout) layout(false);
                 if (pendingField) queueFieldLayout();
@@ -584,6 +986,7 @@
             }
         }
         function manualRequest(side) {
+            if (reportTab) return;
             cancelTruckSearchTimer();
             pendingReveal = null; pendingManual = { side: side };
             if (editing()) doc.activeElement.blur();
@@ -618,6 +1021,73 @@
             }
         }
         function inward(side, dx, dy) { return side === "left" ? dx : side === "right" ? -dx : side === "top" ? dy : -dy; }
+        function garageAtEdge(x, inset) {
+            return x <= inset ? "left" : x >= global.innerWidth - inset ? "right" : null;
+        }
+        var undoButton = createPlacementUndo(doc, function () {
+            if (!dialogOpen()) return global.FieldLiveActions?.undoPlacement?.();
+        });
+        function syncPlacementUndo() {
+            if (!undoButton) return;
+            prepareTabletHeader(nodes.top, undoButton);
+            var state = context();
+            labelPlacementUndo(undoButton, !reportTab && state.ownShiftOpen && !state.observer ?
+                global.FieldLiveActions?.placementUndoLabel?.() : "");
+            if (reportTab || nodes.top.hasAttribute("data-cr-mm-report-tab")) {
+                setAttribute(nodes.top, "data-cr-mm-report-tab", reportTab || null);
+                nodes.top.querySelectorAll(".dispatcher-nav > a[href]:not([data-cr-tv])").forEach(function (link) {
+                    var href = new URL(link.href, global.location.href);
+                    var selected = href.pathname === (reportTab || "/mining-master/tablet/") && !href.hash;
+                    setClass(link, "is-active", selected);
+                    setAttribute(link, "aria-current", selected ? "page" : null);
+                });
+            }
+        }
+        listen(global, "cr-mm-placement-undo-change", syncPlacementUndo);
+        syncPlacementUndo();
+        var swipe = bindCardSwipe({
+            document: doc,
+            source: function (node) {
+                var source = node.closest?.(SOURCE);
+                if (!source || !owner.contains(source) || !source.draggable || source.dataset.dragBound !== "true" ||
+                    node.closest("button, input, select, textarea, a, .complex-truck-more")) return null;
+                var state = context();
+                if (!state.compatible || !state.shiftOpen || !state.ownShiftOpen || state.observer || dialogOpen()) return null;
+                return snapshot(source, owner);
+            },
+            start: function (selection) {
+                if (selection.id === foundTruckId) dismissTruckSearch();
+                pendingReveal = null; pendingManual = null; machine.pause(true);
+            },
+            track: function (selection, x) {
+                var side = garageAtEdge(x, 40);
+                if (side && canDrop(selection, nodes[side].querySelector("[data-dispatcher-drop]"), context())) machine.request(side);
+            },
+            target: function (selection, x, y) {
+                var side = garageAtEdge(x, 30), state = machine.state();
+                var target = side && side === state.active && state.phase === "open" ?
+                    nodes[side].querySelector("[data-dispatcher-drop]") :
+                    doc.elementFromPoint(x, y)?.closest("[data-dispatcher-drop]");
+                return canDrop(selection, target, context()) ? target : null;
+            },
+            drop: function (selection, target) { return dispatchExistingDrop(selection, target, context(), global); },
+            prepareDrop: function (selection, target) {
+                var destination = target.dataset.equipmentId, zone = target.dataset.zoneId;
+                function shiftIdentity() {
+                    var end = owner.querySelector('[data-confirm-variant="shift-end"]');
+                    return end && [end.dataset.confirmDate, end.dataset.confirmTime, end.dataset.confirmPerson].join("|");
+                }
+                var shift = shiftIdentity();
+                return { commit: function () {
+                    if (shiftIdentity() !== shift || target.dataset.equipmentId !== destination || target.dataset.zoneId !== zone) return false;
+                    var drop = function () { return dispatchExistingDrop(selection, target, context(), global); };
+                    return global.FieldLiveActions?.commitPlacement ?
+                        global.FieldLiveActions.commitPlacement(drop, selection, target) : drop();
+                } };
+            },
+            settled: function () { doc.dispatchEvent(new global.Event("cr-mm-placement-settled")); },
+            finish: function () { refresh(); machine.activity(); }
+        });
         listen(doc, "pointerdown", function (event) {
             cancelTruckSearchTimer();
             pointers.add(event.pointerId); machine.pause(true);
@@ -693,6 +1163,7 @@
         listen(doc, "focusin", refresh, true);
         listen(doc, "focusout", function () { global.clearTimeout(settle); settle = global.setTimeout(refresh, 0); }, true);
         listen(doc, "keydown", function (event) {
+            if (event.key === "Escape" && swipe.active()) { stop(event); swipe.cancel(); return; }
             if (nativeDrag && event.key === "Escape") return;
             if (event.key === "Escape" && machine.state().active && !dialogOpen()) {
                 stop(event); var side = machine.state().active; manualRequest(null); handles[side].focus({ preventScroll: true });
@@ -705,8 +1176,10 @@
         function resize() { pendingLayout = true; if (frame !== null) return; frame = global.requestAnimationFrame(function () { frame = null; refresh(); }); }
         listen(global, "resize", resize);
         if (global.visualViewport) { listen(global.visualViewport, "resize", resize); listen(global.visualViewport, "scroll", resize); }
-        listen(doc, "visibilitychange", function () { if (doc.hidden) { pointers.clear(); gesture = null; pendingReveal = null; finishNativeDrag(); machine.request(null); } refresh(); });
-        var observer = new MutationObserver(refresh);
+        listen(doc, "visibilitychange", function () { if (doc.hidden) { pointers.clear(); gesture = null; pendingReveal = null; finishNativeDrag(); if (!reportTab) machine.request(null); } refresh(); });
+        var observer = new MutationObserver(function (records) {
+            if (records.some(function (record) { return !isClockMutation(record); })) refresh();
+        });
         observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "open", "aria-hidden", "class"] });
         return {
             owner: owner, matches: function () { return owner.isConnected && nodes.top === owner.querySelector(":scope > .dispatcher-topbar") && nodes.left === owner.querySelector(":scope > .dispatcher-left") && nodes.right === owner.querySelector(":scope > .dispatcher-right") && nodes.bottom === doc.getElementById("cr-mm-toolbar") && garageLists.every(function (list) { return owner.contains(list); }); },
@@ -717,6 +1190,7 @@
                 var nextCanvas = next && next.closest("[data-dispatcher-canvas]");
                 var replacements = next && { top: next.querySelector(":scope > .dispatcher-topbar"), left: next.querySelector(":scope > .dispatcher-left"), right: next.querySelector(":scope > .dispatcher-right") };
                 if (!nextCanvas || nodes.bottom !== doc.getElementById("cr-mm-toolbar") || Object.keys(replacements).some(function (side) { return !replacements[side]; })) return false;
+                if (boardChanged) swipe.cancel();
                 ["tile-w", "tile-h", "side-w"].forEach(function (suffix) {
                     setStyle(next, "--cr-panel-" + suffix, owner.style.getPropertyValue("--cr-panel-" + suffix));
                 });
@@ -742,16 +1216,25 @@
                 }
                 next.querySelectorAll(".cr-mm-panel-backdrop").forEach(function (node) { node.remove(); });
                 watchCanvas(); watchTiles(); render(machine.state());
-                if (boardChanged && !keepInput) machine.request(null);
+                if (boardChanged && !keepInput && !reportTab) machine.request(null);
                 refresh(); return true;
             },
             layout: function () { layout(false); },
+            revealTop: function () {
+                root.setAttribute("data-cr-mm-snap-panels", "");
+                machine.request("top", true);
+                nodes.top.getBoundingClientRect();
+                root.removeAttribute("data-cr-mm-snap-panels");
+                refresh();
+            },
             reveal: function (node) { pendingReveal = node ? { node: node, side: sideFor(node) } : null; refresh(); },
             cancelReveal: function () { pendingReveal = null; },
             selected: function (node) { if (sideFor(node)) { pendingReveal = null; machine.request(null); } },
             completeAction: function () { if (machine.state().active === "bottom") { pendingReveal = null; machine.request(null); } },
             escape: function () { return !!machine.state().active; },
             destroy: function () {
+                swipe.destroy();
+                undoButton.remove();
                 if (dead) return; keepCanvasMode(); dead = true; machine.destroy(); observer.disconnect(); canvasObserver.disconnect(); tileObserver.disconnect(); garageObserver.disconnect(); if (garageResize) garageResize.disconnect(); if (tileResize) tileResize.disconnect(); if (fieldResize) fieldResize.disconnect(); listeners.forEach(function (off) { off(); });
                 garageLists.forEach(function (list) { list.querySelectorAll("[data-cr-mm-garage-fill]").forEach(function (slot) { slot.remove(); }); });
                 setAttribute(canvas, "data-dispatcher-canvas", serverCanvasMode);
@@ -1136,6 +1619,7 @@
         if (global.visualViewport) global.visualViewport.addEventListener("resize", fitCanvas);
         var observer = new MutationObserver(function (records) {
             if (records.some(function (record) {
+                if (isClockMutation(record)) return false;
                 var node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
                 if (node && node.closest("#cr-mm-toolbar, #cr-mm-compatibility-warning")) return false;
                 if (record.type === "attributes") return record.oldValue !== record.target.getAttribute(record.attributeName);
@@ -1158,11 +1642,31 @@
                 doc.body.classList.contains("dispatcher-control-screen") &&
                 !!doc.querySelector(".dispatcher-analytics-shell > .dispatcher-analytics-board");
             setClass(doc.documentElement, "cr-mm-tablet-page", pageReady);
+            if (pageReady) {
+                var reportHeader = doc.querySelector(".dispatcher-analytics-board > .dispatcher-topbar");
+                var title = reportHeader?.querySelector(".dispatcher-command-context > strong");
+                if (title && !title.dataset.crReportPrintTitle && title.textContent.trim() !== "Горный мастер") {
+                    title.dataset.crReportPrintTitle = title.textContent.trim();
+                }
+                prepareTabletHeader(reportHeader);
+                // Direct visits can arrive without the APK marker on a server-generated document.
+                if (global.CopperFieldPage?.postMessage && doc.body.dataset.nativeApp !== "true") {
+                    doc.body.dataset.nativeApp = "true";
+                    var guard = global.AppPwaContractGuard;
+                    if (guard) guard.registerJavaScript(guard.getState().javascriptVersion);
+                }
+            }
             return;
         }
         bindShiftHeaderFragments();
         bind(); reconcile();
     }
-    global.CopperMiningMasterTablet = { version: VERSION, init: init, createPanelState: createPanelState, cancel: function () { var toolbar = doc.getElementById("cr-mm-toolbar"); if (toolbar) toolbar.reset(); syncAssignmentButton(); clearFoundTruck(); } };
+    function setReportHeader(tab) {
+        reportTab = tab;
+        if (!edgePanels) return false;
+        edgePanels.revealTop();
+        return true;
+    }
+    global.CopperMiningMasterTablet = { version: VERSION, init: init, createPanelState: createPanelState, bindCardSwipe: bindCardSwipe, createPlacementUndo: createPlacementUndo, labelPlacementUndo: labelPlacementUndo, prepareTabletHeader: prepareTabletHeader, mirrorTabletHeader: mirrorTabletHeader, setReportHeader: setReportHeader, showTop: function () { edgePanels?.revealTop(); }, cancel: function () { var toolbar = doc.getElementById("cr-mm-toolbar"); if (toolbar) toolbar.reset(); syncAssignmentButton(); clearFoundTruck(); } };
     init();
 })(typeof window !== "undefined" ? window : globalThis);
