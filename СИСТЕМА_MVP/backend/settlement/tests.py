@@ -6760,7 +6760,7 @@ class SettlementOccupancyWorkflowTests(TestCase):
         self.assertEqual(response.json()['code'], 'settlement.manual.period_ambiguous')
         self.assertFalse(EmployeeBedOccupancy.objects.exists())
 
-    def test_manual_settle_revalidates_official_assignment(self):
+    def test_manual_settle_confirms_changed_official_assignment(self):
         assignment = self.candidate_manual_context.assignment
         EquipmentAssignment._base_manager.filter(pk=assignment.pk).update(
             ended_at=timezone.make_aware(
@@ -6770,14 +6770,21 @@ class SettlementOccupancyWorkflowTests(TestCase):
         self.authenticate(self.client, self.clerk_access)
         self.client.post(reverse('settlement_control_acquire'))
 
-        response = self.post_settle(acquire_control=False)
-
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(
-            response.json()['code'],
-            'settlement.cohort.shift_review_required',
-        )
+        warning = self.post_settle(acquire_control=False)
+        self.assertEqual(warning.status_code, 400, warning.json())
+        self.assertEqual(warning.json()['code'], 'settlement.manual.shift_unconfirmed')
         self.assertFalse(EmployeeBedOccupancy.objects.exists())
+
+        accepted = self.post_settle(
+            acquire_control=False, category_exception=warning.json()['category_exception'],
+        )
+        self.assertEqual(accepted.status_code, 201, accepted.json())
+        occupancy = EmployeeBedOccupancy.objects.get()
+        self.assertIsNone(occupancy.work_shift)
+        self.assertIsNone(occupancy.shift_official_assignment_id)
+        self.assertEqual(occupancy.watch_period_id, self.watch_period.pk)
+        self.assertEqual(occupancy.cohort_member_id, self.candidate_manual_context.member.pk)
+        self.assertIn('Официальная смена сотрудника требует уточнения', accepted.json()['occupancy']['category_exception'])
 
     def test_old_employee_only_and_bed_only_payloads_fail_controlled(self):
         self.authenticate(self.client, self.clerk_access)

@@ -785,24 +785,32 @@ def _lock_manual_application_context(
         .select_related('resident')
         .get(pk=member_id)
     )
-    source = resolve_internal_official_shift_source(
-        resident=resident,
-        period=period,
-        expected_assignment_id=member.official_equipment_assignment_id,
-        require_expected_assignment=True,
-    )
     if (
-        source['work_shift'] != work_shift
-        or member.resident_id != resident.pk
+        member.resident_id != resident.pk
         or member.cohort_id != application.cohort_id
-        or member.work_shift != application.work_shift
-        or member.shift_source_fingerprint != source['shift_source_fingerprint']
+        or member.work_shift != work_shift
     ):
         raise _settlement_error(
-            'Требуется проверка официальной смены сотрудника.',
-            'settlement.cohort.shift_review_required',
+            'Состав применённой смены изменился. Повторите действие.',
+            'settlement.manual.period_stale',
         )
-    return application, period, member, source
+    try:
+        source = resolve_internal_official_shift_source(
+            resident=resident,
+            period=period,
+            expected_assignment_id=member.official_equipment_assignment_id,
+            require_expected_assignment=True,
+        )
+    except ValidationError as error:
+        if error.code != 'settlement.cohort.shift_review_required':
+            raise
+        source = None
+    if source and (
+        source['work_shift'] != work_shift
+        or member.shift_source_fingerprint != source['shift_source_fingerprint']
+    ):
+        source = None
+    return period, member, source
 
 
 def _occupancy_snapshot_by_id(*, occupancy_id, using):
@@ -1627,6 +1635,16 @@ def settle_resident_on_bed(
         resident = resident_rows.resident_by_id(resident_id)
         _validate_resident_state(resident=resident)
 
+        period = member = shift_source = None
+        if resident.employee_id:
+            period, member, shift_source = _lock_manual_application_context(
+                resident=resident, application_snapshot=application_snapshot, moment=moment, using=using,
+            )
+        shift_warnings = []
+        if resident.employee_id and shift_source is None:
+            shift_warnings.append(_manual_shift_warning())
+        shift_fields = _official_occupancy_shift_fields(shift_source)
+
         bed_id = bed_snapshot['pk']
         bed = _locked_beds(bed_id, using=using)[bed_id]
         if (
@@ -1662,31 +1680,10 @@ def settle_resident_on_bed(
             confirm_itr=confirm_itr,
             placement_reason=placement_reason,
             category_exception=category_exception,
+            category_exception_scope=('roster-settle', bed.pk, application_snapshot),
+            additional_warnings=shift_warnings,
             using=using,
         )
-        if resident.employee_id:
-            _application, period, member, shift_source = (
-                _lock_manual_application_context(
-                    resident=resident,
-                    application_snapshot=application_snapshot,
-                    moment=moment,
-                    using=using,
-                )
-            )
-            shift_source_kind = (
-                EmployeeBedOccupancy.ShiftSourceKind.OFFICIAL_ASSIGNMENT
-            )
-        else:
-            period = None
-            member = None
-            shift_source = {
-                'work_shift': None,
-                'shift_source_fingerprint': '',
-                'official_equipment_assignment': None,
-            }
-            shift_source_kind = (
-                EmployeeBedOccupancy.ShiftSourceKind.UNVERIFIED_LEGACY
-            )
         _ensure_bed_has_no_active_preparation(
             bed=bed,
             resident_id=resident.pk,
@@ -1738,14 +1735,7 @@ def settle_resident_on_bed(
                     placement_reason=placement_reason,
                     watch_period=period,
                     cohort_member=member,
-                    work_shift=shift_source['work_shift'],
-                    shift_source_kind=shift_source_kind,
-                    shift_source_fingerprint=(
-                        shift_source['shift_source_fingerprint']
-                    ),
-                    shift_official_assignment=(
-                        shift_source['official_equipment_assignment']
-                    ),
+                    **shift_fields,
                 )
         except IntegrityError as error:
             if EmployeeBedOccupancy.objects.using(using).filter(
@@ -1978,6 +1968,21 @@ def relocate_resident_to_bed(
 MANUAL_SHIFT_WARNING = 'Официальная смена сотрудника требует уточнения в расстановке.'
 
 
+def _manual_shift_warning():
+    return _settlement_error(MANUAL_SHIFT_WARNING, 'settlement.manual.shift_unconfirmed')
+
+
+def _official_occupancy_shift_fields(source):
+    if source is None:
+        return {}
+    return {
+        'work_shift': source['work_shift'],
+        'shift_source_kind': EmployeeBedOccupancy.ShiftSourceKind.OFFICIAL_ASSIGNMENT,
+        'shift_source_fingerprint': source['shift_source_fingerprint'],
+        'shift_official_assignment': source['official_equipment_assignment'],
+    }
+
+
 def _manual_move_shift_evidence(occupancy, resident, *, shift_source=None, imported=False):
     kind = EmployeeBedOccupancy.ShiftSourceKind
     if resident.employee_id and occupancy.watch_period_id:
@@ -1988,12 +1993,7 @@ def _manual_move_shift_evidence(occupancy, resident, *, shift_source=None, impor
                 raise
 
     if shift_source is not None:
-        return {
-            'work_shift': shift_source['work_shift'],
-            'shift_source_kind': kind.OFFICIAL_ASSIGNMENT,
-            'shift_source_fingerprint': shift_source['shift_source_fingerprint'],
-            'shift_official_assignment': shift_source['official_equipment_assignment'],
-        }, []
+        return _official_occupancy_shift_fields(shift_source), []
 
     if occupancy.shift_source_kind == kind.CLERK_SELECTED:
         return {
@@ -2020,7 +2020,7 @@ def _manual_move_shift_evidence(occupancy, resident, *, shift_source=None, impor
     # Temporary check-ins can already have an explicit, unverified shift source.
     if imported or occupancy.assignment_type == EmployeeBedOccupancy.AssignmentType.TEMPORARY_UNAPPROVED:
         return {}, []
-    return {}, [_settlement_error(MANUAL_SHIFT_WARNING, 'settlement.manual.shift_unconfirmed')]
+    return {}, [_manual_shift_warning()]
 
 
 def swap_resident_beds(
