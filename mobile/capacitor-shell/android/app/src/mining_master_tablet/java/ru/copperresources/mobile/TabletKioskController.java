@@ -225,6 +225,7 @@ final class TabletKioskController {
         boolean locked = manager != null && manager.getLockTaskModeState() == ActivityManager.LOCK_TASK_MODE_LOCKED;
         String status = "Управление устройством: " + (owner() ? "Device Owner" : "ещё не назначено")
             + "\nЗащищённый режим: " + (locked ? "включён" : "выключен")
+            + "\n" + activity.updateMaintenanceStatus()
             + "\nСлужебный вход проверен. USB-отладка не заблокирована.";
         String[] choices = {
             "Включить рабочий режим", "Приостановить защиту для обслуживания",

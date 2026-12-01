@@ -154,3 +154,20 @@ test('the server dragstart veto is respected and drag state is cleaned', () => {
   const f = fixture(); f.server.dispatcherShiftOpen = false;
   assert.equal(run(f), false); assert.equal(f.posts.length, 0); assert.equal(f.source.classList.contains('dispatcher-dragging'), false);
 });
+
+test('tablet swipe calls the shared placement command without synthesizing mouse events', () => {
+    const f = fixture();
+    const selection = adapter.snapshot(f.source, f.board);
+    let submitted = 0;
+    const browser = {
+        placeDispatcherEquipment(source, target) {
+            assert.equal(source, f.source);
+            assert.equal(target, f.target);
+            submitted++;
+            return true;
+        }
+    };
+    assert.equal(adapter.dispatchPlacement(selection, f.target, f.context, browser), true);
+    assert.equal(adapter.dispatchPlacement(selection, f.target, f.context, browser), false);
+    assert.equal(submitted, 1);
+});

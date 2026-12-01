@@ -294,9 +294,10 @@
         try{
             const s=await ledger().read();
             if(s.shift?.is_open || Object.values(s.shifts||{}).some(shift=>shift.is_open))result="shift";
-            else if(!authBusy && s.storage_ok && s.snapshot_ready && s.locked && !s.actor &&
-                    s.pending_count===0 && entryIdle())result="ready";
-        }catch{/* A journal read error cannot authorize installation. */}
+            else if(!s.storage_ok || !s.snapshot_ready)result="journal";
+            else if(s.pending_count!==0)result="queue";
+            else if(!authBusy && s.locked && !s.actor && entryIdle())result="ready";
+        }catch{result="journal";}
         if(updateReservation!==token)return;
         try{win.CopperFieldPage.postMessage(JSON.stringify({op:"tablet_update_window",token,state:result}));}
         catch{releaseUpdate(token);return;}

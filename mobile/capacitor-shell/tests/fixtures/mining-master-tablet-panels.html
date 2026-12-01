@@ -62,10 +62,17 @@ document.addEventListener('DOMContentLoaded',function(){
   window.addEventListener('resize',fixtureRacks.refreshAll);
   window.fixtureBind=function(){
     fixtureLayout.refreshExcavatorGarage();fixtureRacks.watch();fixtureRacks.refreshAll();
-    window.createDispatcherBoardDnD({document:document,getBoard:function(){return document.querySelector('.dispatcher-board')},getShiftOpen:function(){return document.querySelector('.dispatcher-board').dataset.dispatcherShiftOpen==='true'},
+    const placement=createDispatcherBoardDnD({document:document,getBoard:function(){return document.querySelector('.dispatcher-board')},getShiftOpen:function(){return document.querySelector('.dispatcher-board').dataset.dispatcherShiftOpen==='true'},
       moveExcavatorUrl:'/mining-master/tablet/dispatcher/control/excavator/move/',assignTruckUrl:'/mining-master/tablet/dispatcher/control/truck/assign/',getAssignmentStateId:function(node){return Number(node.dataset.haulAssignmentStateId||0)},
       post:function(url,payload){window.fixturePosts.push({url:url,payload:payload});return Promise.resolve({ok:true})}
-    }).bind();
+    });
+    placement.bind();
+    if (placement.placeTile) {
+      window.placeDispatcherEquipment=function(tile,target) {
+        window.fixtureDirectPlacements=(window.fixtureDirectPlacements||0)+1;
+        return placement.placeTile(tile,target);
+      };
+    }
     document.querySelectorAll('[data-garage-item],.complex-truck-tile').forEach(function(node){if(fixtureDetailNodes.has(node))return;fixtureDetailNodes.add(node);node.addEventListener('click',function(){window.fixtureDetails++})});
     document.getElementById('fixture-dialog').onclick=function(){document.querySelector('.app-confirm-modal').hidden=false};
     document.getElementById('fixture-dialog-close').onclick=function(){document.querySelector('.app-confirm-modal').hidden=true};
