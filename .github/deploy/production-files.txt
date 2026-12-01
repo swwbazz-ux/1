@@ -1,8 +1,1 @@
-СИСТЕМА_MVP/backend/settlement/views.py
-СИСТЕМА_MVP/backend/shifts/models.py
-СИСТЕМА_MVP/backend/shifts/watch_shift_changes.py
-СИСТЕМА_MVP/backend/shifts/migrations/0024_shift_until_move_out.py
-СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
-СИСТЕМА_MVP/backend/static/js/watch-shift-changes.js
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
-СИСТЕМА_MVP/backend/templates/shifts/_watch_shift_changes.html
+СИСТЕМА_MVP/backend/trips/views.py
