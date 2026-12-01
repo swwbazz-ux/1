@@ -1255,6 +1255,7 @@ class ShiftAnalyticsReportTests(TestCase):
         refreshed = self.client.get(url, {**params, '_operational_fragment': 'management-overview'})
         refreshed_html = refreshed.json()['html']
         self.assertIn('<div hidden id="overview-hour-data">', refreshed_html)
+        self.assertNotContains(response, 'id="overview-machine-hours"')
         for source, equipment in zip(response.context['overview_sources'], (self.excavator, self.truck)):
             row = source['rows'][0]
             self.assertIn(escape(f'"{row["hours_key"]}":'), refreshed_html)
@@ -1263,7 +1264,10 @@ class ShiftAnalyticsReportTests(TestCase):
                 'count': row['count'], 'volume': row['volume'], 'missing': 0,
             })
             card = reverse('management_shift_history_detail', args=[equipment.pk])
-            self.assertEqual(source['rows'][0]['card_url'], f'{card}?date={self.date}&shift_type=day#history-card')
+            self.assertEqual(row['card_url'], f'{card}?date={self.date}&shift_type=day#history-card')
+            tile = f'<a class="overview-tile-hit" href="{escape(row["card_url"])}"'
+            self.assertContains(response, tile)
+            self.assertIn(tile, refreshed_html)
             fragment = self.client.get(card, {**params, 'shift_type': 'day', '_fragment': 'card'})
             self.assertContains(fragment, f'data-equipment-id="{equipment.pk}"')
 

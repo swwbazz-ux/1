@@ -15,12 +15,12 @@
                         <div class="overview-tile-share"><span>Доля объёма</span><strong>{% widthratio item.volume volume 100 %}%</strong></div>
                         <div class="overview-share-track" aria-hidden="true"><i style="width: {% widthratio item.volume volume 100 %}%"></i></div>
                     {% endif %}
-                    {% if item.hours_key %}
-                        <span class="overview-source-link">Объём по часам</span>
-                        <button class="overview-tile-hit" type="button" aria-label="{{ source.label }} №{{ item.number }}, объём по часам"
-                            aria-haspopup="dialog" aria-controls="overview-machine-hours" data-overview-hours="{{ item.hours_key }}"
-                            data-name="{{ source.label }} №{{ item.number }}" data-operation="{% if source.key == 'loaded' %}Погрузка{% else %}Разгрузка{% endif %}"
-                            data-volume="{% if not item.volume_unknown %}{{ item.volume|unlocalize }}{% endif %}" data-trips="{{ item.count|unlocalize }}" data-history="{{ item.card_url }}"></button>
+                    {% if item.card_url %}
+                        <span class="overview-source-link">История смены</span>
+                        <a class="overview-tile-hit" href="{{ item.card_url }}" aria-label="{{ source.label }} №{{ item.number }}"
+                            aria-haspopup="dialog" data-overview-machine data-overview-hours="{{ item.hours_key }}"
+                            data-operation="{% if source.key == 'loaded' %}Погружено{% else %}Разгружено{% endif %}"
+                            data-volume="{% if not item.volume_unknown %}{{ item.volume|unlocalize }}{% endif %}" data-trips="{{ item.count|unlocalize }}"></a>
                     {% endif %}
                 </li>
             {% endfor %}

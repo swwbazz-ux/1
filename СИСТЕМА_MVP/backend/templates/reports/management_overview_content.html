@@ -41,7 +41,7 @@
     {% include "reports/includes/management_overview_fleet_dialog.html" with source=overview_sources.0 volume=shift_analytics_totals.volume_m3 trips=shift_analytics_totals.loaded_trip_count icon="img/equipment/excavator-gray.png" %}
     {% include "reports/includes/management_overview_fleet_dialog.html" with source=overview_sources.1 volume=daily_total_volume trips=daily_trip_count icon="img/equipment/truck-gray.png" %}
     {% include "reports/includes/management_overview_plan_dialog.html" %}
-    {% if overview_hours %}{% include "reports/includes/management_overview_hours_dialog.html" %}{% endif %}
+    {% if overview_hours %}{% include "reports/includes/management_overview_daily_volume.html" %}{% endif %}
 
     <div class="overview-operations">
         <section class="overview-panel overview-shifts" aria-labelledby="overview-shift-title">

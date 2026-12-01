@@ -51,22 +51,9 @@
         return section;
     }
 
-    function openHours(button) {
-        const dialog = document.getElementById(button.getAttribute("aria-controls"));
-        dialog.querySelector("#overview-hour-title").textContent = button.dataset.name;
-        dialog.querySelector("[data-hour-operation]").textContent = button.dataset.operation;
-        dialog.querySelector("[data-hour-total]").textContent = button.dataset.volume === ""
-            ? "Нет данных" : format.format(button.dataset.volume) + " м³";
-        dialog.querySelector("[data-hour-trips]").textContent = format.format(button.dataset.trips);
-        const history = dialog.querySelector("[data-overview-machine]");
-        history.href = button.dataset.history;
-        history.setAttribute("aria-label", button.dataset.name);
-        const shifts = dialog.querySelector("[data-hour-shifts]");
-        const notes = dialog.querySelector("[data-hour-notes]");
-        shifts.replaceChildren();
-        notes.replaceChildren();
-        dialog.showModal();
-        dialog.scrollTop = 0;
+    function renderHours(section, key) {
+        const shifts = section.querySelector("[data-hour-shifts]");
+        const notes = section.querySelector("[data-hour-notes]");
         const snapshot = document.getElementById("overview-hour-data");
         let data;
         try {
@@ -74,7 +61,7 @@
         } catch (error) {
             data = null;
         }
-        const buckets = data?.equipment?.[button.dataset.overviewHours];
+        const buckets = data?.equipment?.[key];
         if (!buckets) {
             shifts.append(element("p", "Не удалось открыть почасовые данные. Закройте окно и обновите сводку."));
             return;
@@ -101,14 +88,24 @@
         if (missing) notes.append(element("p", "Записей без указанного объёма · " + missing));
     }
 
+    document.addEventListener("management:shift-history-opened", event => {
+        const {link, url} = event.detail;
+        const template = document.getElementById("overview-daily-volume-template");
+        if (!link.dataset.overviewHours || !template || new URL(url).searchParams.get("date") !== template.dataset.date) return;
+        const section = template.content.firstElementChild.cloneNode(true);
+        section.querySelector("[data-hour-operation]").textContent = link.dataset.operation;
+        section.querySelector("[data-hour-total]").textContent = link.dataset.volume === ""
+            ? "Нет данных" : format.format(link.dataset.volume) + " м³";
+        section.querySelector("[data-hour-trips]").textContent = format.format(link.dataset.trips);
+        section.addEventListener("toggle", () => renderHours(section, link.dataset.overviewHours), {once: true});
+        event.target.prepend(section);
+    });
+
     document.addEventListener("click", event => {
-        const button = event.target.closest("[data-overview-source-button], [data-overview-hours]");
-        if (button?.hasAttribute("data-overview-hours")) {
-            openHours(button);
-        } else if (button) {
-            const dialog = document.getElementById(button.getAttribute("aria-controls"));
-            dialog.showModal();
-            dialog.scrollTop = 0;
-        }
+        const button = event.target.closest("[data-overview-source-button]");
+        if (!button) return;
+        const dialog = document.getElementById(button.getAttribute("aria-controls"));
+        dialog.showModal();
+        dialog.scrollTop = 0;
     });
 })(document);

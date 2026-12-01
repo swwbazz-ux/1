@@ -177,6 +177,9 @@ function enableMachineSelection(slot) {
         selectUrl(url, push);
         if (!embedded) document.title = heading.textContent + " · История смен";
         activateCard();
+        if (embedded) {
+            slot.dispatchEvent(new CustomEvent("management:shift-history-opened", {bubbles: true, detail: {link, url}}));
+        }
         heading.focus({preventScroll: true});
         dialog.scrollTop = 0;
     }
