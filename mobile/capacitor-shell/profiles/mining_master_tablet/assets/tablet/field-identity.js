@@ -282,7 +282,9 @@
     function releaseUpdate(token){if(updateReservation===token)updateReservation=null;}
     function entryIdle(){
         return location.pathname===LOGIN && doc.readyState!=="loading" &&
-            !doc.querySelector("dialog[open], [aria-modal=true]") &&
+            ![...doc.querySelectorAll("dialog[open], [aria-modal=true]")].some(node=>
+                !node.closest("[hidden]") && node.getClientRects().length>0 &&
+                win.getComputedStyle(node).visibility==="visible") &&
             !doc.activeElement?.matches("input, textarea, select, [contenteditable=true]") &&
             ![...doc.querySelectorAll('form[data-tablet-shift-entry] input:not([type=hidden])')]
                 .some(input=>input.value.trim()!=="" && !(input.name==="phone" && input.value.trim()==="+7"));
