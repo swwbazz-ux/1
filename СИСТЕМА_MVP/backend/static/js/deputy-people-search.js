@@ -68,11 +68,11 @@ window.deputyPeopleSearch = function (ui) {
 
     function description(hit) {
         const place = hit.place;
-        const parts = [ui.categoryLabel(place.role)];
+        const parts = place.offEquipment ? ["Без техники", place.offEquipment] : [ui.categoryLabel(place.role)];
         if (place.equipment) {
             parts.push("№ " + place.number, place.shift === "day" ? "1-я смена" : "2-я смена");
             if (place.position === "secondary") parts.push("Второе место");
-        } else parts.push("Свободен");
+        } else if (!place.offEquipment) parts.push("Свободен");
         if (hit.person.personnel_number) parts.push("Таб. " + hit.person.personnel_number);
         return parts.join(" · ");
     }
@@ -123,14 +123,14 @@ window.deputyPeopleSearch = function (ui) {
 
     function show(hits, ticket) {
         alternatives = hits;
-        if (hits.length === 1) return select(hits[0], ticket);
+        if (hits.length === 1 && !hits[0].place.offEquipment) return select(hits[0], ticket);
         ui.render();
         if (!hits.length && ui.hasLocalMatches()) return hidePanel();
         message(hits.length ? new Set(hits.map(hit => hit.person.id)).size + " найдено" : "Совпадений нет");
         const query = ui.query();
         for (const hit of hits) {
             const button = document.createElement("a");
-            button.href = ui.categoryUrl(hit.place.role);
+            button.href = hit.place.offEquipment ? ui.offEquipmentUrl(hit.person) : ui.categoryUrl(hit.place.role);
             button.setAttribute("data-role-readonly-safe", "");
             const name = document.createElement("strong");
             name.textContent = hit.person.full_name;
@@ -139,7 +139,7 @@ window.deputyPeopleSearch = function (ui) {
             location.textContent = description(hit);
             button.append(name, location);
             button.addEventListener("click", event => {
-                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                if (hit.place.offEquipment || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
                 select(hit, ticket);
                 input.focus({preventScroll: true});
@@ -160,7 +160,8 @@ window.deputyPeopleSearch = function (ui) {
             for (const person of people) {
                 if (!nameMatch(person.full_name, query)) continue;
                 const places = person.places.length ? person.places :
-                    [{role: person.roles.includes(ui.role()) ? ui.role() : person.roles[0]}];
+                    [person.off_equipment ? {offEquipment: person.off_equipment} :
+                        {role: person.roles.includes(ui.role()) ? ui.role() : person.roles[0]}];
                 for (const place of places) hits.push({person, place});
             }
             hits.sort((a, b) => a.person.full_name.localeCompare(b.person.full_name, "ru") ||
@@ -253,7 +254,8 @@ window.deputyPeopleSearch = function (ui) {
             buttons[next % buttons.length].focus();
         } else if (event.key === "Enter" && index === -1) {
             event.preventDefault();
-            buttons[0].focus();
+            if (alternatives.length === 1 && alternatives[0].place.offEquipment) buttons[0].click();
+            else buttons[0].focus();
         }
     }
     input.addEventListener("keydown", handleKeys);

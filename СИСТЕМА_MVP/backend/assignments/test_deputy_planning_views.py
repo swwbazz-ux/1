@@ -408,6 +408,41 @@ class DeputyPlanningViewTests(TestCase):
                 dict(role='driver', equipment=self.truck_2.pk, number='Т-02', shift='night', position=position),
             ])
 
+    def test_people_search_finds_off_equipment_without_changing_assignability(self):
+        day = production_work_date()
+        position = PersonnelPosition.objects.create(
+            name='Машинист специальной техники', code='qa_search_off_equipment', requires_equipment=True,
+        )
+        review, suspended, other_brigade = [
+            Employee.objects.create(
+                full_name=name, personnel_position=position, brigade_number=brigade,
+                status=Employee.Status.ACTIVE,
+            ) for name, brigade in [
+                ('Мальков Иван Петрович', 1), ('Мальков Пётр Иванович', 1), ('Мальков Олег Игоревич', 3),
+            ]
+        ]
+        CrewOffEquipment.objects.create(
+            work_date=day, employee=suspended, status=OffEquipmentStatus.SUSPENDED,
+        )
+        url = reverse('deputy_placement_people')
+        with patch.dict('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {
+            sha256(f'{self.deputy.personnel_number}|{self.deputy.full_name.casefold()}'.encode()).hexdigest():
+                ('1', '2'),
+        }):
+            entries = {row['id']: row for row in self.client.get(url).json()['people']}
+            for worker, label in [
+                (review, 'Требует уточнения'), (suspended, 'Отстранён от управления техникой'),
+            ]:
+                self.assertEqual(entries[worker.pk]['off_equipment'], label)
+                self.assertEqual(entries[worker.pk]['places'], [])
+                self.assertEqual(entries[worker.pk]['roles'], [])
+                page = self.client.get(reverse('deputy_off_equipment'), {'q': worker.full_name})
+                self.assertContains(page, f'id="duty-employee-{worker.pk}"')
+            self.assertNotIn(other_brigade.pk, entries)
+        history = self.client.get(url, {'date': (day - timedelta(days=1)).isoformat()}).json()
+        self.assertNotIn(review.pk, {row['id'] for row in history['people']})
+        self.assertFalse(CrewPlan.objects.exists())
+
     def test_reported_primary_visible_in_publication_without_operational_assignment(self):
         call_command('prepare_deputy_fleet')
         # The worker must be released from the current truck before joining a roller crew.

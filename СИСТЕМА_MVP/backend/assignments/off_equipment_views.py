@@ -3,7 +3,7 @@ import re
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -15,8 +15,7 @@ from django.views.decorators.vary import vary_on_headers
 from rotations.services import approved_watch_extensions_on
 from settlement.models import EmployeeBedOccupancy
 from settlement.services import effective_occupancy_at_q, unsettled_current_roster_employees
-from users.models import Employee, EmployeeAccess
-from users.work_profiles import PRODUCTION_APP_ROLE_CODES
+from users.models import Employee
 
 from .crew_off_equipment_transfer import transfer_off_equipment
 from .deputy_views import (
@@ -24,7 +23,7 @@ from .deputy_views import (
     build_crew_plan_payload, deputy_access_from_request,
 )
 from .models import OffEquipmentStatus, WorkShiftType
-from .off_equipment import booked_on_equipment_ids, off_equipment_on, publish_off_equipment
+from .off_equipment import booked_on_equipment_ids, off_equipment_on, off_equipment_workers, publish_off_equipment
 from .services import production_work_date
 
 
@@ -54,23 +53,6 @@ class OffEquipmentTransferForm(OffEquipmentForm):
     status = forms.ChoiceField(choices=[
         (key, label) for key, label in OffEquipmentStatus.choices if key != OffEquipmentStatus.CLEARED
     ])
-
-
-def _workers(work_date, entry_ids, *, assigned_employee_id=None):
-    legacy_production_access = EmployeeAccess.objects.filter(
-        employee_id=OuterRef('pk'), role__code__in=PRODUCTION_APP_ROLE_CODES,
-        role__is_active=True, is_active=True, status=EmployeeAccess.Status.ACTIVATED,
-    )
-    return Employee.objects.filter(
-        Employee.work_eligibility_q(work_date), is_active=True, status=Employee.Status.ACTIVE,
-    ).filter(
-        Q(personnel_position__requires_equipment=True)
-        | Q(base_specialization__equipment_type__isnull=False)
-        | Q(work_category__in=[Employee.WorkCategory.DRIVER, Employee.WorkCategory.EXCAVATOR_OPERATOR])
-        | (Q(personnel_position__isnull=True) & Exists(legacy_production_access))
-        | Q(pk__in=entry_ids)
-        | Q(pk=assigned_employee_id),
-    )
 
 
 def _validate_worker(employee, workers, brigades, extensions):
@@ -122,7 +104,7 @@ def deputy_off_equipment_transfer_view(request):
         def validate_worker(employee, belongs_to_crew):
             # Older cards can still be present in the actual crew through a
             # legacy assignment even before their кадровая должность is filled.
-            workers = _workers(date, entries, assigned_employee_id=employee.pk if belongs_to_crew else None)
+            workers = off_equipment_workers(date, entries, assigned_employee_id=employee.pk if belongs_to_crew else None)
             _validate_worker(employee, workers, brigades, extensions)
 
         plan = transfer_off_equipment(**data, actor_access=access, validate_employee=validate_worker)
@@ -143,7 +125,7 @@ def deputy_off_equipment_view(request):
     brigades = _deputy_brigades(access.employee)
     extensions = approved_watch_extensions_on(work_date)
     entries = {entry.employee_id: entry for entry in off_equipment_on(work_date)}
-    workers = _workers(work_date, entries.keys())
+    workers = off_equipment_workers(work_date, entries.keys())
     options = [(key, label) for key, label in OffEquipmentStatus.choices if key != OffEquipmentStatus.CLEARED]
     filters = [('all', 'Все'), ('review', 'Требует уточнения'), *options]
     active_filter = request.GET.get('status', 'all')

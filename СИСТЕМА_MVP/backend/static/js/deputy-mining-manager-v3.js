@@ -2227,6 +2227,12 @@
             isSnapshot: function () { return new URL(location.href).searchParams.has("plan"); },
             categoryLabel: function (code) { return categoryFor(code)?.label || code; },
             categoryUrl: function (code) { return categoryFor(code)?.url || location.href; },
+            offEquipmentUrl: function (person) {
+                var url = new URL(categoryNav.dataset.offEquipmentUrl, location.origin);
+                url.searchParams.set("q", person.full_name);
+                url.hash = "duty-employee-" + person.id;
+                return url.href;
+            },
             navigate: function (code) { return switchCategory(new URL(categoryFor(code).url, location.origin), false); },
             cancelNavigation: function () { if (categoryRequest) categoryRequest.abort(); },
             hasLocalMatches: function () {

@@ -2,17 +2,35 @@
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from core.models import bump_operational_state
 from shifts.models import EmployeeShift
-from users.models import AdminActionLog, Employee
+from users.models import AdminActionLog, Employee, EmployeeAccess
+from users.work_profiles import PRODUCTION_APP_ROLE_CODES
 
 from .models import AssignmentStatus, CrewOffEquipment, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment, OffEquipmentStatus
 
 
 BLOCKING_STATUSES = (OffEquipmentStatus.OTHER_WORK, OffEquipmentStatus.SUSPENDED)
+
+
+def off_equipment_workers(work_date, entry_ids, *, assigned_employee_id=None):
+    legacy_production_access = EmployeeAccess.objects.filter(
+        employee_id=OuterRef('pk'), role__code__in=PRODUCTION_APP_ROLE_CODES,
+        role__is_active=True, is_active=True, status=EmployeeAccess.Status.ACTIVATED,
+    )
+    return Employee.objects.filter(
+        Employee.work_eligibility_q(work_date), is_active=True, status=Employee.Status.ACTIVE,
+    ).filter(
+        Q(personnel_position__requires_equipment=True)
+        | Q(base_specialization__equipment_type__isnull=False)
+        | Q(work_category__in=[Employee.WorkCategory.DRIVER, Employee.WorkCategory.EXCAVATOR_OPERATOR])
+        | (Q(personnel_position__isnull=True) & Exists(legacy_production_access))
+        | Q(pk__in=entry_ids)
+        | Q(pk=assigned_employee_id),
+    )
 
 
 def off_equipment_on(work_date, *, employee_ids=None):

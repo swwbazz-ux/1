@@ -42,7 +42,7 @@
             <div class="duty-list" aria-label="Список сотрудников" tabindex="0">
                 <div class="duty-columns" aria-hidden="true"><span>Сотрудник / должность</span><span>Состояние</span><span>Смена / место работы</span><span></span></div>
                 {% for row in rows %}
-                <article class="deputy-duty-row">
+                <article class="deputy-duty-row" id="duty-employee-{{ row.employee.pk }}" tabindex="-1">
                     {% if row.editable %}<details{% if row.employee.pk|stringformat:"s" == editing_employee_id %} open{% endif %}><summary class="duty-row-head">{% else %}<div class="duty-row-head">{% endif %}
                         <span class="duty-person"><strong>{{ row.employee.full_name }}</strong><small>{{ row.profession|default:"Должность не указана" }}{% if row.employee.personnel_number %} · Таб. {{ row.employee.personnel_number }}{% endif %}</small>{% if row.outside_roster %}<small class="duty-outside">Вне списка суток</small>{% endif %}</span>
                         <span class="duty-badge duty-{{ row.status }}"><svg aria-hidden="true"><use href="{{ duty_icons }}#{{ row.status }}"/></svg>{{ row.label }}</span>

@@ -1128,6 +1128,7 @@ def deputy_placement_people(request):
         visible_free=lambda employee, extensions: (
             _in_deputy_roster(employee, brigades, extensions) or _employee_brigade_code(employee) in ALL_BRIGADES
         ),
+        visible_off_equipment=lambda employee, extensions: _in_deputy_roster(employee, brigades, extensions),
     )
     return JsonResponse({'access_id': access.pk, 'people': people})
 

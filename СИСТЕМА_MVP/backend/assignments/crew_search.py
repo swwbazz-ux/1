@@ -7,11 +7,11 @@ from users.work_profiles import effective_specializations_by_employee_id
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS
 from .models import AssignmentStatus, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment, WorkShiftType
-from .off_equipment import blocked_off_equipment_ids
+from .off_equipment import BLOCKING_STATUSES, booked_on_equipment_ids, off_equipment_on, off_equipment_workers
 from .services import WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, eligible_crew_employee_ids, production_work_date
 
 
-def placement_people_index(work_date, *, visible_free):
+def placement_people_index(work_date, *, visible_free, visible_off_equipment):
     current = work_date == production_work_date()
     roles = set(Role.objects.filter(code__in=CATEGORY_LABELS, is_active=True).values_list('code', flat=True))
     kinds = {**WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, **{r: c.equipment_type for r, c in AUXILIARY_CATEGORIES.items()}}
@@ -66,8 +66,11 @@ def placement_people_index(work_date, *, visible_free):
 
     eligible = defaultdict(set)
     free = []
+    off_equipment = {}
+    entries = {}
     if current:
-        unavailable_ids = set(locations) | blocked_off_equipment_ids(work_date)
+        entries = {entry.employee_id: entry for entry in off_equipment_on(work_date)}
+        unavailable_ids = set(locations) | {pk for pk, entry in entries.items() if entry.status in BLOCKING_STATUSES}
         free = list(Employee.objects.filter(Employee.work_eligibility_q(), is_active=True, status=Employee.Status.ACTIVE)
                     .exclude(pk__in=unavailable_ids).select_related('base_specialization'))
         specs = effective_specializations_by_employee_id(free, infer_from_position=True)
@@ -80,16 +83,32 @@ def placement_people_index(work_date, *, visible_free):
                     eligible[person].add('excavator_operator')
                 eligible[person].update(role for role, category in AUXILIARY_CATEGORIES.items()
                                         if role in roles and category.specialization == spec.code)
+        booked = booked_on_equipment_ids(work_date, include_drafts=True)
+        off_equipment = {
+            employee.pk: employee for employee in off_equipment_workers(work_date, entries)
+            .exclude(pk__in=booked - entries.keys())
+            .only('full_name', 'personnel_number', 'brigade_number', 'rotation')
+        }
 
-    employees = list(Employee.objects.filter(pk__in=locations).only('id', 'full_name', 'personnel_number')) + free
-    extensions = approved_watch_extensions_on(work_date, employee_ids=[e.pk for e in free]) if free else {}
+    employees = {employee.pk: employee for employee in free}
+    employees.update(Employee.objects.filter(pk__in=locations).only('full_name', 'personnel_number').in_bulk())
+    employees.update(off_equipment)
+    extension_candidates = {employee.pk for employee in free} | off_equipment.keys()
+    extensions = approved_watch_extensions_on(work_date, employee_ids=extension_candidates) if extension_candidates else {}
     result = []
-    for employee in employees:
+    for employee in employees.values():
         places = locations.get(employee.pk, [])
         available = sorted(role for role in eligible[employee.pk]
                            if not (reserved_roles[employee.pk] - {role}))
-        if not places and not (available and visible_free(employee, extensions)):
+        if not places and available and not visible_free(employee, extensions):
+            available = []
+        duty = ''
+        if not places and employee.pk in off_equipment and (employee.pk in entries or not available):
+            if visible_off_equipment(employee, extensions):
+                entry = entries.get(employee.pk)
+                duty = entry.get_status_display() if entry else 'Требует уточнения'
+        if not (places or available or duty):
             continue
         result.append(dict(id=employee.pk, full_name=employee.full_name, personnel_number=employee.personnel_number,
-                           places=places, roles=available))
+                           places=places, roles=available, off_equipment=duty))
     return result

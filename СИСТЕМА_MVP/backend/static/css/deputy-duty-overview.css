@@ -109,6 +109,11 @@
 .duty-columns, .duty-row-head { display: grid; grid-template-columns: var(--duty-columns); align-items: center; gap: 12px; padding: 10px 16px; }
 .duty-columns { position: sticky; top: 0; z-index: 1; background: var(--admin-panel-soft); border-block: 1px solid var(--admin-line-soft); color: var(--admin-muted); font-size: 12px; font-weight: 700; }
 .deputy-duty-row { border-bottom: 1px solid var(--admin-line-soft); overflow-wrap: anywhere; }
+.deputy-duty-row:target .duty-row-head {
+    background: var(--admin-green-soft);
+    box-shadow: inset 3px 0 var(--admin-green);
+}
+.deputy-duty-row:target { scroll-margin-block-start: 40px; }
 summary.duty-row-head { cursor: pointer; }
 summary.duty-row-head::-webkit-details-marker { display: none; }
 summary.duty-row-head:hover, .deputy-duty-row details[open] { background: var(--admin-panel-soft); }
