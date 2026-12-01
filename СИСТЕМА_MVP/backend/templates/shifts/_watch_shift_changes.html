@@ -1,0 +1,11 @@
+{% load static %}
+<section class="rotation-cycle-card" data-watch-shift-list aria-label="Изменения смен на вахте" {% if not watch_shift_changes %}hidden{% endif %}>
+    <h3>Изменения смен на вахте</h3>
+    {% if watch_shift_viewer == 'deputy' %}<p>Сверьте назначение техники с рабочей сменой сотрудника.</p>{% endif %}
+    <ul data-watch-shift-rows>
+        {% for change in watch_shift_changes %}
+            <li>{{ change.employee }} · {{ change.shift_label }} · {{ change.effective_on }} — {{ change.ends_on }}{% if change.pending %} · запланировано{% endif %}</li>
+        {% endfor %}
+    </ul>
+</section>
+<script src="{% static 'js/watch-shift-changes.js' %}?v=2" defer></script>
