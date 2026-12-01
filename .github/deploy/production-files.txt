@@ -1,11 +1,10 @@
-# Поиск сотрудников из раздела «Без техники».
-СИСТЕМА_MVP/backend/assignments/crew_search.py
-СИСТЕМА_MVP/backend/assignments/deputy_views.py
-СИСТЕМА_MVP/backend/assignments/off_equipment.py
-СИСТЕМА_MVP/backend/assignments/off_equipment_views.py
-СИСТЕМА_MVP/backend/static/css/deputy-duty-overview.css
-СИСТЕМА_MVP/backend/static/js/deputy-mining-manager-v3.js
-СИСТЕМА_MVP/backend/static/js/deputy-people-search.js
-СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
-СИСТЕМА_MVP/backend/templates/assignments/deputy_off_equipment.html
-СИСТЕМА_MVP/backend/templates/assignments/includes/deputy_duty_overview.html
+СИСТЕМА_MVP/backend/assignments/field_commands.py
+СИСТЕМА_MVP/backend/assignments/field_sync.py
+СИСТЕМА_MVP/backend/core/snapshot.py
+СИСТЕМА_MVP/backend/static/js/dispatcher-board-dnd-v1.js
+СИСТЕМА_MVP/backend/static/js/dispatcher-board-v1.js
+СИСТЕМА_MVP/backend/static/js/dispatcher-control-v1.js
+СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
+СИСТЕМА_MVP/backend/trips/dispatcher_downtime_projection.py
+СИСТЕМА_MVP/backend/trips/dispatcher_topology_commands.py
+СИСТЕМА_MVP/backend/trips/views.py
