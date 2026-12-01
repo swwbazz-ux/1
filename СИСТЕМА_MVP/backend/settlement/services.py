@@ -1636,14 +1636,16 @@ def settle_resident_on_bed(
         _validate_resident_state(resident=resident)
 
         period = member = shift_source = None
+        context_error = None
         if resident.employee_id:
-            period, member, shift_source = _lock_manual_application_context(
-                resident=resident, application_snapshot=application_snapshot, moment=moment, using=using,
-            )
-        shift_warnings = []
-        if resident.employee_id and shift_source is None:
-            shift_warnings.append(_manual_shift_warning())
-        shift_fields = _official_occupancy_shift_fields(shift_source)
+            try:
+                period, member, shift_source = _lock_manual_application_context(
+                    resident=resident, application_snapshot=application_snapshot, moment=moment, using=using,
+                )
+            except ValidationError as error:
+                # The period is locked before the bed, but room restrictions have
+                # precedence when explaining why a placement is impossible.
+                context_error = error
 
         bed_id = bed_snapshot['pk']
         bed = _locked_beds(bed_id, using=using)[bed_id]
@@ -1672,17 +1674,23 @@ def settle_resident_on_bed(
                     'Ручное заселение внешнего жильца ещё не подключено.',
                     'settlement.manual.external_unavailable',
                 )
-        accepted_conflict = _validate_resident_and_destination(
+        warnings = _resident_destination_warnings(
             resident=resident,
             room=room,
             starts_at=moment,
             ends_at=ends_at,
             confirm_itr=confirm_itr,
             placement_reason=placement_reason,
-            category_exception=category_exception,
-            category_exception_scope=('roster-settle', bed.pk, application_snapshot),
-            additional_warnings=shift_warnings,
             using=using,
+        )
+        if context_error:
+            raise context_error
+        if resident.employee_id and shift_source is None:
+            warnings.append(_manual_shift_warning())
+        shift_fields = _official_occupancy_shift_fields(shift_source)
+        accepted_conflict = _confirm_placement_warnings(
+            warnings, confirmation=category_exception,
+            scope=('roster-settle', resident.pk, bed.pk, application_snapshot),
         )
         _ensure_bed_has_no_active_preparation(
             bed=bed,
