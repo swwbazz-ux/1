@@ -57,7 +57,7 @@ final class TabletWebRuntime {
             "tablet/tablet-placement-text.js", "tablet/tablet-planning-copy.js",
             "tablet/tablet-planning-entry.js", "tablet/tablet-tv.js", "tablet/tablet-device-status.js");
         script.append("if(!savedBoard){\n");
-        appendScripts(script, assets, "tablet/tablet-report-tabs.js");
+        appendScripts(script, assets, "tablet/vendor/dompurify.min.js", "tablet/tablet-report-tabs.js");
         return script.append("""
                 }
             } else if(document.querySelector('#tablet-phone,[data-tablet-welcome],form[action*=login]') ||

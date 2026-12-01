@@ -22,6 +22,8 @@ public class TabletWebRuntimeTest {
         }
         assertTrue(script.indexOf(marker("tablet/field-ledger.js")) < script.indexOf(marker("tablet/field-identity.js")));
         assertTrue(script.indexOf(marker("tablet/tablet-entry-fields.js")) < script.indexOf("function boot()"));
+        assertTrue(script.indexOf(marker("tablet/vendor/dompurify.min.js"))
+            < script.indexOf(marker("tablet/tablet-report-tabs.js")));
         assertTrue(script.contains("window.CopperTabletRuntimeDocument===document"));
     }
 

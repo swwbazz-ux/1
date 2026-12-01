@@ -5,6 +5,22 @@
     const root = "/mining-master/tablet/";
     if (location.pathname !== root || win.CopperTabletReportTabs) return;
 
+    const purifier = typeof win.DOMPurify === "function" ? win.DOMPurify(win) : null;
+    if (!purifier?.isSupported) return;
+    const reportMarkup = {
+        WHOLE_DOCUMENT: true,
+        RETURN_DOM: true,
+        USE_PROFILES: {html: true, svg: true},
+        FORBID_TAGS: ["script", "iframe", "frame", "object", "embed", "base", "link", "meta", "template"],
+        FORBID_ATTR: ["target", "srcdoc", "ping", "formaction", "autofocus"]
+    };
+    purifier.addHook("uponSanitizeAttribute", (node, attribute) => {
+        if (node.tagName === "BUTTON" && attribute.attrName === "onclick" &&
+            /^window\.print\(\);?$/.test(attribute.attrValue.trim())) {
+            node.dataset.crReportPrint = "";
+        }
+    });
+
     const analytics = root + "dispatcher/management/";
     const journal = root + "dispatcher/shift-log/";
     const routes = new Map([
@@ -91,28 +107,21 @@
     }
 
     function parseReport(entry) {
-        const parsed = new DOMParser().parseFromString(entry.html, "text/html");
-        const shell = parsed.querySelector(".dispatcher-analytics-shell");
+        const parsed = purifier.sanitize(entry.html, reportMarkup);
+        const body = parsed?.querySelector("body");
+        const shell = body?.querySelector(".dispatcher-analytics-shell");
         const board = shell?.querySelector(":scope > .dispatcher-analytics-board");
         if (!board?.querySelector(":scope > .dispatcher-topbar") ||
-                parsed.body.dataset.appRoleCode !== "mining_master" ||
-                parsed.body.dataset.observerMode === "true") return null;
+                body.dataset.appRoleCode !== "mining_master" ||
+                body.dataset.observerMode === "true") return null;
 
-        shell.querySelectorAll("script,iframe,frame,object,embed,base,link,meta,template").forEach(node => node.remove());
         const base = location.origin + entry.path;
-        for (const node of shell.querySelectorAll("*")) {
-            if (node.matches('button[onclick*="window.print"]')) node.dataset.crReportPrint = "";
-            for (const attr of Array.from(node.attributes)) {
-                if (/^on/i.test(attr.name) || /^(target|srcdoc|ping|formaction|autofocus)$/i.test(attr.name))
-                    node.removeAttribute(attr.name);
-            }
-            if (node.matches("a[href]")) {
-                try {
-                    const u = new URL(node.getAttribute("href"), base);
-                    if (u.origin === location.origin) node.href = u.href;
-                    else node.removeAttribute("href");
-                } catch (_) { node.removeAttribute("href"); }
-            }
+        for (const link of shell.querySelectorAll("a[href]")) {
+            try {
+                const u = new URL(link.getAttribute("href"), base);
+                if (u.origin === location.origin) link.href = u.href;
+                else link.removeAttribute("href");
+            } catch (_) { link.removeAttribute("href"); }
         }
         shell.classList.add("dispatcher-night");
         for (const link of board.querySelectorAll(".dispatcher-nav a")) {
@@ -123,7 +132,7 @@
             }
         }
         win.CopperMiningMasterTablet?.prepareTabletHeader(board.querySelector(".dispatcher-topbar"));
-        return {shell, board, styles: parsed.head.querySelectorAll("style"), bodyClass: parsed.body.className};
+        return {shell, board, styles: parsed.querySelectorAll("head > style"), bodyClass: body.className};
     }
 
     function updateCards(previous, next) {

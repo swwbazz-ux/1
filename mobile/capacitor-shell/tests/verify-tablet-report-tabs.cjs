@@ -94,6 +94,7 @@ const makeReport = (title, value) => '<!doctype html><html data-cr-field-local="
                     return prepared(path, options);
                 };
             });
+            await page.addScriptTag({path: path.join(assets, "vendor/dompurify.min.js")});
             await page.addScriptTag({path: path.join(assets, "tablet-report-tabs.js")});
             await page.waitForFunction(() => preparedLookups.length >= 2);
             await page.evaluate(async () => {
@@ -110,6 +111,9 @@ const makeReport = (title, value) => '<!doctype html><html data-cr-field-local="
             const activity = reportFrame(journal);
             await summary.locator("#volume").waitFor({state: "attached"});
             await activity.locator("#volume").waitFor({state: "attached"});
+            const printButton = summary.getByRole("button", {name: "Печать", exact: true});
+            assert.equal(await printButton.getAttribute("onclick"), null);
+            assert.equal(await printButton.getAttribute("data-cr-report-print"), "");
             assert.equal(await page.evaluate(() => fetchLog.length), 0, "cached neighbor preparation issues no GET");
             await summary.getByText("114 м³").waitFor();
             assert.deepEqual(await page.evaluate(() => preparedLookups.slice().sort()), [analytics, journal].sort());
