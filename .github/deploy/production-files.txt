@@ -1,13 +1,8 @@
-СИСТЕМА_MVP/backend/assignments/deputy_views.py
-СИСТЕМА_MVP/backend/rotations/views.py
-СИСТЕМА_MVP/backend/settlement/residents.py
-СИСТЕМА_MVP/backend/settlement/views.py
-СИСТЕМА_MVP/backend/shifts/migrations/0022_employee_watch_shift_change.py
-СИСТЕМА_MVP/backend/shifts/models.py
-СИСТЕМА_MVP/backend/shifts/watch_shift_changes.py
-СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
-СИСТЕМА_MVP/backend/static/js/watch-shift-changes.js
-СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
-СИСТЕМА_MVP/backend/templates/rotations/timekeeper_dashboard.html
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
-СИСТЕМА_MVP/backend/templates/shifts/_watch_shift_changes.html
+# Management summary equipment breakdown and shift-history dialog.
+СИСТЕМА_MVP/backend/reports/shift_analytics.py
+СИСТЕМА_MVP/backend/reports/views.py
+СИСТЕМА_MVP/backend/static/css/management-overview.css
+СИСТЕМА_MVP/backend/static/js/management-overview-refresh-v1.js
+СИСТЕМА_MVP/backend/static/js/management-shift-history.js
+СИСТЕМА_MVP/backend/templates/reports/management_dashboard.html
+СИСТЕМА_MVP/backend/templates/reports/management_overview_content.html
