@@ -1,1 +1,6 @@
-СИСТЕМА_MVP/backend/assignments/field_commands.py
+СИСТЕМА_MVP/backend/settlement/services.py
+СИСТЕМА_MVP/backend/settlement/temporary_placement.py
+СИСТЕМА_MVP/backend/settlement/views.py
+СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
+СИСТЕМА_MVP/backend/templates/settlement/_category_exception_confirmation.html
+СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
