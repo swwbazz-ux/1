@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link rel="stylesheet" href="{% static 'css/management-overview.css' %}?v={{ static_asset_release }}-sources1">
+<link rel="stylesheet" href="{% static 'css/management-overview.css' %}?v={{ static_asset_release }}-daily2">
 {% if overview_can_open_history %}
 <link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-sources1">
 {% endif %}
@@ -25,13 +25,17 @@
     </script>
     <section class="dispatcher-analytics-board management-dashboard-board" aria-label="Витрина руководства">
         {% management_workplace_header "summary" %}
-        <form class="dispatcher-report-filters management-dashboard-filters" method="get" data-auto-filter-form>
-            <label>
-                <span>Производственные сутки</span>
-                <input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}">
-            </label>
-            <button type="submit">Показать</button>
-        </form>
+        <div class="overview-period">
+            <h2 id="overview-day-title">Сводка за сутки</h2>
+            <form class="dispatcher-report-filters management-dashboard-filters" method="get" data-auto-filter-form>
+                <label>
+                    <span class="overview-visually-hidden">Производственные сутки</span>
+                    <input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}">
+                </label>
+                <button type="submit">Показать</button>
+            </form>
+            <span class="overview-period-bounds">{{ overview_start|date:"d.m H:i" }} — {{ overview_end|date:"d.m H:i" }}</span>
+        </div>
 
         {% include "reports/management_overview_content.html" %}
         {% if overview_can_open_history %}

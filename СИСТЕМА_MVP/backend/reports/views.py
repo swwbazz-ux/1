@@ -1,6 +1,6 @@
 import json
 import mimetypes
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
@@ -38,6 +38,7 @@ from shifts.services import (
     shift_plan_totals_for_dates,
 )
 from trips.dispatcher_header import build_dispatcher_header_context
+from trips.dispatcher_downtime_projection import format_dispatcher_downtime_duration
 from trips.dispatcher_duty import log_dispatcher_action
 from trips.tablet_control import get_control_shift, is_tablet_master_request
 from trips.models import (
@@ -6203,6 +6204,7 @@ def management_dashboard_context(request, access):
         overview_completed_trips, shift_analytics_source['loading_trips'], shift_analytics['excavator_rows'],
         selected_date, can_open_history=overview_can_open_history,
     )
+    loading_statuses = Counter(trip.status for trip in shift_analytics['loading_trips'])
     trend_dates = [
         trend_start + timedelta(days=day_offset)
         for day_offset in range(7)
@@ -6356,13 +6358,23 @@ def management_dashboard_context(request, access):
         'overview_start': overview_start,
         'overview_end': overview_end,
         'overview_completed_rows': overview_completed_trips[:8],
+        'overview_has_tonnage': any(trip['tonnage'] is not None for trip in daily_trip_rows),
         'overview_sources': overview_sources,
+        'overview_downtime_duration': format_dispatcher_downtime_duration(
+            round(shift_analytics['totals']['downtime_hours'] * 60) * 60,
+        ),
+        'overview_loading_outcomes': (
+            ('Завершены', loading_statuses[TripStatus.COMPLETED]),
+            ('Ожидают разгрузки', loading_statuses[TripStatus.LOADED_WAITING_UNLOAD]),
+            ('Без контроля разгрузки', loading_statuses[TripStatus.UNCONTROLLED]),
+        ),
         'overview_can_open_history': overview_can_open_history,
         'daily_plan_total': daily_plan_total,
         'daily_plan_source': daily_plan_source,
         'daily_total_volume': daily_total_volume,
         'daily_deviation': daily_deviation,
         'daily_plan_completion_percent': daily_plan_completion_percent,
+        'overview_plan_difference': abs(daily_deviation),
         'daily_plan_completion_css': str(daily_plan_completion_percent or 0),
         'daily_plan_completion_class': daily_plan_completion_class,
         'daily_total_tonnage': daily_total_tonnage,
@@ -6371,8 +6383,6 @@ def management_dashboard_context(request, access):
         'daily_top_rocks': daily_top_rocks,
         'shift_analytics': shift_analytics,
         'shift_analytics_totals': shift_analytics['totals'],
-        'shift_analytics_excavator_rows': shift_analytics['excavator_rows'][:4],
-        'shift_analytics_truck_rows': shift_analytics['truck_rows'][:4],
         'shift_analytics_downtime_reason_rows': shift_analytics['downtime_reason_rows'][:4],
         'shift_analytics_shift_cards': shift_analytics_shift_cards,
         'daily_max_excavator_volume': daily_max_excavator_volume,
@@ -6383,7 +6393,6 @@ def management_dashboard_context(request, access):
         'daily_trend': daily_trend,
         'max_daily_trend_volume': max_daily_trend_volume,
         'max_daily_trend_plan': max_daily_trend_plan,
-        'overview_trend_scale': max(max_daily_trend_volume, max_daily_trend_plan),
         'trend_total_volume': trend_total_volume,
         'trend_total_plan': trend_total_plan,
         'trend_total_deviation': trend_total_deviation,
