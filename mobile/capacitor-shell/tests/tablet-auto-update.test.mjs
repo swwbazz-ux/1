@@ -60,15 +60,15 @@ test('verified tablet connection stays green with a conflict and red on network 
 
 test('defers for pending actions, missing journal, active board or typed credentials', async () => {
   for (const config of [
-    { state: { pending_count: 1 } }, { state: { storage_ok: false } },
-    { state: { snapshot_ready: false } }, { state: { locked: false } },
-    { read: async () => { throw new Error('journal unavailable'); } },
+    { state: { pending_count: 1 }, reason: 'queue' }, { state: { storage_ok: false }, reason: 'journal' },
+    { state: { snapshot_ready: false }, reason: 'journal' }, { state: { locked: false } },
+    { read: async () => { throw new Error('journal unavailable'); }, reason: 'journal' },
     { path: '/mining-master/tablet/' }, { focused: true },
     { inputs: [{ name: 'phone', value: '9' }] }, { inputs: [{ name: 'access_code', value: '1' }] },
   ]) {
     const { identity, messages } = load(config);
     await identity.reserveUpdate(token);
-    assert.equal(messages[0].state, 'waiting');
+    assert.equal(messages[0].state, config.reason || 'waiting');
   }
 });
 

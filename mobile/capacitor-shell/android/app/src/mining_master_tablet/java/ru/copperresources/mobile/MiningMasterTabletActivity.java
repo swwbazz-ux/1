@@ -1,5 +1,6 @@
 package ru.copperresources.mobile;
 
+import android.app.AlertDialog;
 import android.content.pm.ActivityInfo;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -14,7 +15,9 @@ import android.telephony.SignalStrength;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
 import android.view.KeyEvent;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -42,6 +45,8 @@ import org.json.JSONObject;
 /** This class and all device-management code exist only in the tablet flavor. */
 public final class MiningMasterTabletActivity extends MainActivity {
     private static final long CARD_GRIP_DURATION_MS = 200;
+    private static final long RENDERER_RETRY_WINDOW_MS = 30_000L;
+    private static long lastRendererRestartAt = -1;
     private TabletKioskController kiosk;
     private TabletEdgeGuard edgeGuard;
     private TabletReportDownloads reportDownloads;
@@ -55,6 +60,7 @@ public final class MiningMasterTabletActivity extends MainActivity {
     private String preparedPageUrl;
     private boolean displayingPreparedPage;
     private boolean loadingOfflineCopy;
+    private boolean rendererLost;
     private boolean openingAfterCacheRefresh;
     private boolean systemInsetsKnown;
     private int systemInsetTopPx;
@@ -121,6 +127,9 @@ public final class MiningMasterTabletActivity extends MainActivity {
         }
         bridgeBuilder.addWebViewListener(new WebViewListener() {
             @Override public void onPageLoaded(WebView view) { injectTablet(view); }
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                return recoverRenderer(view, detail.didCrash());
+            }
         });
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -170,7 +179,7 @@ public final class MiningMasterTabletActivity extends MainActivity {
         }
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
-                if (getBridge() != null) {
+                if (!rendererLost && getBridge() != null) {
                     WebView webView = getBridge().getWebView();
                     String url = webView.getUrl();
                     if (url != null && TabletUrlPolicy.entryPage(url)
@@ -191,6 +200,52 @@ public final class MiningMasterTabletActivity extends MainActivity {
         });
         adminHandler.postDelayed(() -> { if (!isFinishing()) kiosk.offerInitialSetup(); }, 800L);
         immersive();
+    }
+
+    static boolean canRestartRenderer(long now, long lastAttempt) {
+        return lastAttempt < 0 || now - lastAttempt >= RENDERER_RETRY_WINDOW_MS;
+    }
+
+    private boolean recoverRenderer(WebView view, boolean crashed) {
+        if (rendererLost) return true;
+        rendererLost = true;
+        if (autoUpdate != null) {
+            autoUpdate.rendererLost();
+            autoUpdate = null;
+        }
+        if (webPrint != null) {
+            webPrint.destroy();
+            webPrint = null;
+        }
+        if (reportDownloads != null) {
+            reportDownloads.destroy();
+            reportDownloads = null;
+        }
+        if (view.getParent() instanceof ViewGroup parent) parent.removeView(view);
+        view.destroy();
+        if (isFinishing() || isDestroyed()) return true;
+
+        // A fresh Activity uses the regular saved-board and kiosk startup, with
+        // the same WebView data directory and journal.
+        long now = SystemClock.elapsedRealtime();
+        boolean restart = canRestartRenderer(now, lastRendererRestartAt);
+        android.util.Log.w("MiningMasterTablet",
+            "web_renderer event=gone crashed=" + crashed + " automatic=" + restart);
+        if (restart) {
+            lastRendererRestartAt = now;
+            adminHandler.post(() -> {
+                if (!isFinishing() && !isDestroyed()) recreate();
+            });
+        } else {
+            new AlertDialog.Builder(this).setTitle("Рабочий экран")
+                .setMessage("Не удалось восстановить экран. Нажмите «Повторить», чтобы открыть пульт.")
+                .setCancelable(false)
+                .setPositiveButton("Повторить", (dialog, button) -> {
+                    lastRendererRestartAt = SystemClock.elapsedRealtime();
+                    recreate();
+                }).show();
+        }
+        return true;
     }
 
     private BridgeWebViewClient createTabletWebViewClient() {
@@ -499,6 +554,7 @@ public final class MiningMasterTabletActivity extends MainActivity {
     }
 
     private void injectTablet(WebView view) {
+        if (rendererLost) return;
         if (!tabletScript.isEmpty() && (TabletUrlPolicy.tabletPage(view.getUrl()) || TabletUrlPolicy.entryPage(view.getUrl()))) {
             recordSystemInsets(ViewCompat.getRootWindowInsets(getWindow().getDecorView()));
             view.evaluateJavascript(systemInsetsScript() + tabletScript, null);
@@ -544,7 +600,7 @@ public final class MiningMasterTabletActivity extends MainActivity {
     }
 
     private void publishSystemInsets() {
-        if (!systemInsetsKnown || getBridge() == null || getBridge().getWebView() == null) return;
+        if (rendererLost || !systemInsetsKnown || getBridge() == null || getBridge().getWebView() == null) return;
         WebView view = getBridge().getWebView();
         if (TabletUrlPolicy.tabletPage(view.getUrl())) {
             view.evaluateJavascript(systemInsetsScript(), null);
@@ -565,6 +621,10 @@ public final class MiningMasterTabletActivity extends MainActivity {
             + "root.style.setProperty('--cr-tablet-system-top',(" + top + "/ratio)+'px');"
             + "root.style.setProperty('--cr-tablet-system-bottom',(" + bottom + "/ratio)+'px');}"
             + "if(document.documentElement)apply();else document.addEventListener('DOMContentLoaded',apply,{once:true});})();";
+    }
+
+    String updateMaintenanceStatus() {
+        return autoUpdate == null ? TabletAutoUpdate.installedBuildLabel() : autoUpdate.maintenanceStatus();
     }
 
     private void openMaxPlacement(String text) {
@@ -609,10 +669,10 @@ public final class MiningMasterTabletActivity extends MainActivity {
     boolean beginTvRoute(long duration) { return releaseEdgeGuard() && kiosk != null && kiosk.beginTvRouting(duration); }
     void finishTvRoute() { if (kiosk != null) kiosk.finishTvRouting(); }
     void publishTv(JSONObject value) {
-        if (getBridge() == null || isFinishing()) return;
+        if (rendererLost || getBridge() == null || isFinishing()) return;
         WebView view = getBridge().getWebView();
         if (view != null && TabletUrlPolicy.trusted(view.getUrl())) view.post(() -> {
-            if (!isFinishing()) view.evaluateJavascript("window.CopperTabletTv&&window.CopperTabletTv.setState(" + value.toString() + ");", null);
+            if (!rendererLost && !isFinishing()) view.evaluateJavascript("window.CopperTabletTv&&window.CopperTabletTv.setState(" + value.toString() + ");", null);
         });
     }
 

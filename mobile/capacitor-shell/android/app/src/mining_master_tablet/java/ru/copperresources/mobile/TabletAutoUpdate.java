@@ -50,7 +50,7 @@ public final class TabletAutoUpdate {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final PackageInstaller installer;
-    private boolean resumed, checking, installing, committed;
+    private boolean resumed, checking, installing, committed, checkFailed;
     private long nextCheck, nextGate;
     private String request, lastDeferral;
     private Release pending;
@@ -85,6 +85,34 @@ public final class TabletAutoUpdate {
         worker.shutdown();
     }
 
+    void rendererLost() {
+        request = null;
+        destroy();
+    }
+
+    static String installedBuildLabel() {
+        return "Версия приложения: " + BuildConfig.VERSION_NAME + " (сборка " + BuildConfig.VERSION_CODE + ")";
+    }
+
+    String maintenanceStatus() {
+        String update;
+        if (!isOwner()) update = "Автообновление доступно в управляемом режиме.";
+        else if (installing) update = "Устанавливается сборка " + pending.code + ".";
+        else if (pending != null) {
+            String reason = switch (lastDeferral == null ? "" : lastDeferral) {
+                case "shift" -> "ожидает завершения смены";
+                case "queue" -> "ожидает подтверждения действий";
+                case "journal" -> "ожидает проверки журнала";
+                default -> "ожидает свободный экран входа";
+            };
+            update = "Скачана версия " + pending.name + " (сборка " + pending.code + "), " + reason + ".";
+        }
+        else if (checking || nextCheck == 0) update = "Проверка обновлений.";
+        else if (checkFailed) update = "Не удалось проверить обновление. Проверка повторится.";
+        else update = "Доступных обновлений нет.";
+        return installedBuildLabel() + "\n" + update;
+    }
+
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!resumed) return;
@@ -116,14 +144,18 @@ public final class TabletAutoUpdate {
                 main.post(() -> {
                     checking = false;
                     nextCheck = SystemClock.elapsedRealtime() + CHECK_MS;
-                    if (found != null && (pending == null || found.code != pending.code))
+                    checkFailed = false;
+                    if (found != null && (pending == null || found.code != pending.code)) {
+                        lastDeferral = null;
                         Log.i(TAG, "tablet_update event=download_verified version=" + found.code);
+                    }
                     pending = found;
                 });
             } catch (Exception failure) {
                 main.post(() -> {
                     checking = false;
                     pending = null;
+                    checkFailed = true;
                     nextCheck = SystemClock.elapsedRealtime() + RETRY_MS;
                     Log.w(TAG, "tablet_update event=check_retry type=" + failure.getClass().getSimpleName());
                 });
@@ -186,10 +218,13 @@ public final class TabletAutoUpdate {
     void answer(WebView sender, String token, String reason) {
         if (sender != view || pending == null || request == null || !request.equals(token) || installing) return;
         if (!"ready".equals(reason) || !safeWindow()) {
-            if (!reason.equals(lastDeferral)) {
-                lastDeferral = reason;
-                Log.i(TAG, "tablet_update event=deferred version=" + pending.code + " reason="
-                    + ("shift".equals(reason) ? "shift" : "waiting_for_handover"));
+            String deferral = switch (reason) {
+                case "shift", "queue", "journal" -> reason;
+                default -> "waiting_for_handover";
+            };
+            if (!deferral.equals(lastDeferral)) {
+                lastDeferral = deferral;
+                Log.i(TAG, "tablet_update event=deferred version=" + pending.code + " reason=" + deferral);
             }
             clearRequest();
             return;

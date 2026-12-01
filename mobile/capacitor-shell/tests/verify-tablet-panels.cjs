@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const { chromium } = require(process.env.COPPER_PLAYWRIGHT_MODULE || 'playwright');
 (async () => {
   const repo = path.resolve(__dirname, '../../..');
+  const boardRepo = process.env.COPPER_PLACEMENT_SERVER_ROOT || repo;
   const output = path.resolve(process.argv[2] || path.join(repo, 'qa_artifacts/tablet-panels'));
   fs.mkdirSync(output, { recursive: true });
   const script = fs.readFileSync(path.join(__dirname, '../profiles/mining_master_tablet/assets/tablet/mining-master-tablet.js'), 'utf8');
@@ -28,8 +29,8 @@ const { chromium } = require(process.env.COPPER_PLAYWRIGHT_MODULE || 'playwright
       if (url.pathname === '/mining-master/tablet/') return route.fulfill({ contentType: 'text/html', body: fixture.replace('</head>', `<style>${css}</style><script defer src="/tablet-tv.js"></script></head>`) });
       if (url.pathname === '/tablet-adapter.js') return route.fulfill({ contentType: 'application/javascript', body: script });
       if (url.pathname === '/tablet-tv.js') return route.fulfill({ contentType: 'application/javascript', path: path.join(__dirname,'../profiles/mining_master_tablet/assets/tablet/tablet-tv.js') });
-      if (['/static/img/equipment/excavator-gray.png', '/static/img/equipment/truck-gray.png'].includes(url.pathname)) return route.fulfill({ path: path.join(repo, 'СИСТЕМА_MVP/backend', url.pathname.slice(1)) });
-      if (['/static/js/role-readonly.js', '/static/js/dispatcher-board-dnd-v1.js', '/static/js/dispatcher-canvas-v1.js', '/static/js/dispatcher-board-layout-v1.js', '/static/js/dispatcher-complex-truck-racks-v1.js'].includes(url.pathname)) return route.fulfill({ contentType: 'application/javascript', body: fs.readFileSync(path.join(repo, 'СИСТЕМА_MVP/backend', url.pathname.slice(1)), 'utf8') });
+      if (['/static/img/equipment/excavator-gray.png', '/static/img/equipment/truck-gray.png'].includes(url.pathname)) return route.fulfill({ path: path.join(boardRepo, 'СИСТЕМА_MVP/backend', url.pathname.slice(1)) });
+      if (['/static/js/role-readonly.js', '/static/js/dispatcher-board-dnd-v1.js', '/static/js/dispatcher-canvas-v1.js', '/static/js/dispatcher-board-layout-v1.js', '/static/js/dispatcher-complex-truck-racks-v1.js'].includes(url.pathname)) return route.fulfill({ contentType: 'application/javascript', body: fs.readFileSync(path.join(boardRepo, 'СИСТЕМА_MVP/backend', url.pathname.slice(1)), 'utf8') });
     }
     requests.push({ method: route.request().method(), url: url.pathname }); return route.abort();
   });
@@ -695,6 +696,11 @@ const { chromium } = require(process.env.COPPER_PLAYWRIGHT_MODULE || 'playwright
     await page.locator('[data-cr-mm-assign-truck]').fill('58');
     await page.locator('[data-cr-mm-assign-submit]').click(); await tick(450);
     assert.equal(await page.locator('[data-cr-panel-state="open"]').count(), 0);
+    if (process.env.COPPER_PLACEMENT_SERVER_ROOT) {
+      assert(await page.evaluate(() => (window.fixtureDirectPlacements || 0) > 0),
+        'the live tablet passed its swipe directly to the shared placement command');
+      checks.push('direct tablet placement through the same command as mouse drag');
+    }
     const posts = await page.evaluate(() => fixturePosts); assert.equal(posts.length, 1); assert.equal(posts[0].url, '/mining-master/tablet/dispatcher/control/truck/assign/'); assert.equal(posts[0].payload.expected_assignment_state_id, 10);
     checks.push('the number form sends one assignment through the existing DnD contract and closes');
     await handle('top').click(); await tick(250); await page.locator('#fixture-dialog').click();

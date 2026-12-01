@@ -78,6 +78,16 @@
         }
     }
 
+    function dispatchPlacement(selection, target, context, browser) {
+        if (typeof browser.placeDispatcherEquipment === "function") {
+            if (!canDrop(selection, target, context)) return false;
+            selection.consumed = true;
+            return browser.placeDispatcherEquipment(selection.source, target);
+        }
+        // A preserved offline archive may still have the pre-upgrade board scripts.
+        return dispatchExistingDrop(selection, target, context, browser);
+    }
+
     function gripFeedback() {
         try {
             if (global.CopperFieldPage) global.CopperFieldPage.postMessage('{"op":"card_grip"}');
@@ -504,7 +514,7 @@
 
     /* Pure adapter exports let tests execute real server DnD handlers without HTTP. */
     if (typeof module !== "undefined" && module.exports) {
-        module.exports = { allowedLocation: allowedLocation, allowedRelatedLocation: allowedRelatedLocation, snapshot: snapshot, canDrop: canDrop, dispatchExistingDrop: dispatchExistingDrop, createPanelState: createPanelState };
+        module.exports = { allowedLocation: allowedLocation, allowedRelatedLocation: allowedRelatedLocation, snapshot: snapshot, canDrop: canDrop, dispatchExistingDrop: dispatchExistingDrop, dispatchPlacement: dispatchPlacement, createPanelState: createPanelState };
         return;
     }
     if (global.document && global.document.documentElement.hasAttribute("data-cr-saved-board")) {
@@ -1070,7 +1080,7 @@
                     doc.elementFromPoint(x, y)?.closest("[data-dispatcher-drop]");
                 return canDrop(selection, target, context()) ? target : null;
             },
-            drop: function (selection, target) { return dispatchExistingDrop(selection, target, context(), global); },
+            drop: function (selection, target) { return dispatchPlacement(selection, target, context(), global); },
             prepareDrop: function (selection, target) {
                 var destination = target.dataset.equipmentId, zone = target.dataset.zoneId;
                 function shiftIdentity() {
@@ -1080,7 +1090,7 @@
                 var shift = shiftIdentity();
                 return { commit: function () {
                     if (shiftIdentity() !== shift || target.dataset.equipmentId !== destination || target.dataset.zoneId !== zone) return false;
-                    var drop = function () { return dispatchExistingDrop(selection, target, context(), global); };
+                    var drop = function () { return dispatchPlacement(selection, target, context(), global); };
                     return global.FieldLiveActions?.commitPlacement ?
                         global.FieldLiveActions.commitPlacement(drop, selection, target) : drop();
                 } };
@@ -1262,7 +1272,8 @@
             if (move.origin !== global.location.origin || assign.origin !== global.location.origin ||
                 move.pathname !== "/mining-master/tablet/dispatcher/control/excavator/move/" || assign.pathname !== "/mining-master/tablet/dispatcher/control/truck/assign/") return false;
         } catch (_) { return false; }
-        return typeof global.DataTransfer === "function" && typeof global.DragEvent === "function";
+        return typeof global.placeDispatcherEquipment === "function" ||
+            (typeof global.DataTransfer === "function" && typeof global.DragEvent === "function");
     }
     function context() {
         return { compatible: compatible && isCompatible(), board: doc.querySelector(".dispatcher-board"),
@@ -1493,7 +1504,7 @@
         }
         busyUntil = Date.now() + 1200;
         try {
-            if (!dispatchExistingDrop(assignment, excavator, state, global)) {
+            if (!dispatchPlacement(assignment, excavator, state, global)) {
                 assignmentError(excavatorInput, "Назначение недоступно. Проверьте состояние техники.");
                 return;
             }
