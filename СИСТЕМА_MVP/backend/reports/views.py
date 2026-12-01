@@ -6066,6 +6066,7 @@ def management_dashboard_context(request, access):
         .order_by('started_at')
     )
     selected_date = management_report_date(request)
+    overview_start, overview_end = production_day_bounds(selected_date)
     shift_analytics_source = load_shift_analytics_data(selected_date)
     shift_analytics = build_shift_analytics(
         selected_date,
@@ -6130,7 +6131,9 @@ def management_dashboard_context(request, access):
             'loading_shift__shift_type',
             'unloading_shift__shift_type',
             'excavator__garage_number',
+            'truck__garage_number',
             'rock_type__name',
+            'actual_dump_point__name',
         )
     )
     daily_trip_rows = [
@@ -6140,6 +6143,9 @@ def management_dashboard_context(request, access):
     ]
     daily_total_volume = sum((trip['volume_m3'] or 0) for trip in daily_trip_rows)
     daily_total_tonnage = sum((trip['tonnage'] or 0) for trip in daily_trip_rows)
+    overview_completed_rows = sorted(
+        daily_trip_rows, key=lambda trip: trip['completed_at'] or trip['created_at'], reverse=True,
+    )[:8]
     trend_dates = [
         trend_start + timedelta(days=day_offset)
         for day_offset in range(7)
@@ -6290,6 +6296,9 @@ def management_dashboard_context(request, access):
             {'label': 'Пилот', 'href': reverse('pilot_report_checklist')},
         ],
         'selected_date': selected_date,
+        'overview_start': overview_start,
+        'overview_end': overview_end,
+        'overview_completed_rows': overview_completed_rows,
         'daily_plan_total': daily_plan_total,
         'daily_plan_source': daily_plan_source,
         'daily_total_volume': daily_total_volume,
@@ -6315,6 +6324,7 @@ def management_dashboard_context(request, access):
         'daily_trend': daily_trend,
         'max_daily_trend_volume': max_daily_trend_volume,
         'max_daily_trend_plan': max_daily_trend_plan,
+        'overview_trend_scale': max(max_daily_trend_volume, max_daily_trend_plan),
         'trend_total_volume': trend_total_volume,
         'trend_total_plan': trend_total_plan,
         'trend_total_deviation': trend_total_deviation,

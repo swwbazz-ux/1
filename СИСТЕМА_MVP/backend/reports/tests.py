@@ -1210,8 +1210,11 @@ class ShiftAnalyticsReportTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Погрузка')
-        self.assertContains(response, 'Выгрузка')
+        self.assertContains(response, 'Объём завершённых рейсов')
         self.assertContains(response, 'Поток смены')
+        self.assertContains(response, 'Завершённые рейсы за выбранные сутки')
+        self.assertEqual(len(response.context['overview_completed_rows']), 1)
+        self.assertEqual(response.context['overview_completed_rows'][0]['volume_m3'], Decimal('40.00'))
 
     def test_management_date_defaults_to_workday_and_prefers_explicit_filter(self):
         workday = self.date + timedelta(days=14)

@@ -6,45 +6,25 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
+<link rel="stylesheet" href="{% static 'css/management-overview.css' %}?v={{ static_asset_release }}-summary1">
 {% endblock %}
 
 {% block body %}
-<main class="dispatcher-shell dispatcher-analytics-shell" data-dispatcher-theme>
+<main class="dispatcher-shell dispatcher-analytics-shell management-overview-page dispatcher-night" data-dispatcher-theme>
+    <script>
+        (function (shell) {
+            try {
+                if ((localStorage.getItem("dispatcher-theme") || localStorage.getItem("dispatcherTheme")) === "day") {
+                    shell.classList.replace("dispatcher-night", "dispatcher-day");
+                }
+            } catch (error) {}
+        })(document.currentScript.parentElement);
+    </script>
     <section class="dispatcher-analytics-board management-dashboard-board" aria-label="Витрина руководства">
         {% management_workplace_header "summary" %}
-        <div hidden>
-            Выгрузить витрину в Excel
-            Чеклист пилотной проверки
-            Журнал замечаний пилота
-            Факт за сутки
-            План за сутки
-            Выполнение плана
-            Отклонение за сутки
-            Первая и вторая смены
-            Динамика за 7 дней
-            Итог за 7 дней
-            План за 7 дней
-            Выполнение за неделю
-            Лучший день
-            Самая сильная просадка
-            Рейсы за сутки
-            Экскаваторы за сутки
-            Породы и грузы за сутки
-            Общая накопленная картина
-            Открытые механические простои
-            {{ trend_total_volume|floatformat:"0" }} м3
-            {{ trend_total_plan }} м3
-            {% for item in daily_trend %}
-                {{ item.date|date:"d.m" }}
-                {{ item.volume }}
-                {{ item.plan }}
-                {% if item.has_plan %}{{ item.completion_percent }}%{% endif %}
-            {% endfor %}
-        </div>
-
         <form class="dispatcher-report-filters management-dashboard-filters" method="get" data-auto-filter-form>
             <label>
-                <span>Дата среза</span>
+                <span>Производственные сутки</span>
                 <input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}">
             </label>
             <button type="submit">Показать</button>
@@ -54,30 +34,6 @@
     </section>
 </main>
 
-<script>
-document.addEventListener("DOMContentLoaded", function () {
-    var shell = document.querySelector("[data-dispatcher-theme]");
-    var saved = localStorage.getItem("dispatcher-theme") || "night";
-    function setTheme(theme) {
-        if (!shell) return;
-        shell.classList.toggle("dispatcher-night", theme === "night");
-        shell.classList.toggle("dispatcher-day", theme !== "night");
-        localStorage.setItem("dispatcher-theme", theme);
-        localStorage.setItem("dispatcherTheme", theme);
-        document.querySelectorAll("[data-dispatcher-theme-toggle]").forEach(function (toggle) {
-            toggle.textContent = "";
-            toggle.dataset.themeIcon = theme === "night" ? "moon" : "sun";
-            toggle.title = theme === "night" ? "Дневной режим" : "Ночной режим";
-            toggle.setAttribute("aria-label", theme === "night" ? "Включить дневную тему" : "Включить ночную тему");
-        });
-    }
-    setTheme(saved);
-    document.querySelectorAll("[data-dispatcher-theme-toggle]").forEach(function (toggle) {
-        toggle.addEventListener("click", function () {
-            setTheme(shell.classList.contains("dispatcher-night") ? "day" : "night");
-        });
-    });
-});
-</script>
-<script src="{% static 'js/management-overview-refresh-v1.js' %}?v=1" defer></script>
+{% include "reports/includes/management_report_theme.html" %}
+<script src="{% static 'js/management-overview-refresh-v1.js' %}?v={{ static_asset_release }}-summary1" defer></script>
 {% endblock %}
