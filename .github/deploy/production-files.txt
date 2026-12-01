@@ -1,1 +1,5 @@
-СИСТЕМА_MVP/backend/templates/base.html
+СИСТЕМА_MVP/backend/settlement/residents.py
+СИСТЕМА_MVP/backend/settlement/views.py
+СИСТЕМА_MVP/backend/shifts/watch_shift_changes.py
+СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
+СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
