@@ -1791,7 +1791,7 @@
 {% endblock %}
 
 <div class="app-confirm-modal" id="app-confirm-modal" hidden>
-    <div class="app-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="app-confirm-title">
+    <div class="app-confirm-dialog" role="dialog" aria-labelledby="app-confirm-title">
         <button class="app-confirm-close" type="button" aria-label="Закрыть" data-confirm-close>×</button>
         <div class="app-confirm-accent" aria-hidden="true"></div>
         <div class="app-confirm-icon">!</div>
@@ -1932,6 +1932,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var roleHomePath = "{% url 'role_home' %}";
     var linkedReportsHomePath = "{% if access.role.code == 'dispatcher' %}{% url 'dispatcher_reports' %}{% elif access.role.code == 'mechanic' %}{% url 'mechanic_dashboard' %}{% else %}{% url 'management_dashboard' %}{% endif %}";
     var confirmModal = document.getElementById("app-confirm-modal");
+    var confirmDialog = confirmModal ? confirmModal.querySelector(".app-confirm-dialog") : null;
     var confirmMessage = document.getElementById("app-confirm-message");
     var confirmAccept = confirmModal ? confirmModal.querySelector("[data-confirm-accept]") : null;
     var confirmCancel = confirmModal ? confirmModal.querySelector("[data-confirm-cancel]") : null;
@@ -2089,7 +2090,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function openConfirmDialog(message, action, delaySeconds, acceptLabel, options) {
-        if (!confirmModal || !confirmMessage || !confirmAccept || !confirmCancel) {
+        if (!confirmModal || !confirmDialog || !confirmMessage || !confirmAccept || !confirmCancel) {
             return;
         }
         if (typeof window.isAppRoleReadonly === "function" && window.isAppRoleReadonly()) {
@@ -2120,6 +2121,7 @@ document.addEventListener("DOMContentLoaded", function () {
         } else {
             resetConfirmAccept(acceptLabel);
         }
+        confirmDialog.setAttribute("aria-modal", "true");
         confirmModal.hidden = false;
         document.body.classList.add("modal-open");
         if (delaySeconds > 0) {
@@ -2141,6 +2143,7 @@ document.addEventListener("DOMContentLoaded", function () {
             return;
         }
         confirmModal.hidden = true;
+        if (confirmDialog) confirmDialog.removeAttribute("aria-modal");
         document.body.classList.remove("modal-open");
         clearConfirmVariant();
         resetConfirmAccept();
