@@ -89,6 +89,11 @@ window.deputyPeopleSearch = function (ui) {
             message("Дождитесь сохранения расстановки и повторите поиск.");
             return;
         }
+        if (hit.place.offEquipment) {
+            hidePanel();
+            window.location.assign(ui.offEquipmentUrl(hit.person));
+            return;
+        }
         target = hit;
         choosing = true;
         hidePanel();
@@ -123,7 +128,7 @@ window.deputyPeopleSearch = function (ui) {
 
     function show(hits, ticket) {
         alternatives = hits;
-        if (hits.length === 1 && !hits[0].place.offEquipment) return select(hits[0], ticket);
+        if (hits.length === 1) return select(hits[0], ticket);
         ui.render();
         if (!hits.length && ui.hasLocalMatches()) return hidePanel();
         message(hits.length ? new Set(hits.map(hit => hit.person.id)).size + " найдено" : "Совпадений нет");
@@ -139,10 +144,10 @@ window.deputyPeopleSearch = function (ui) {
             location.textContent = description(hit);
             button.append(name, location);
             button.addEventListener("click", event => {
-                if (hit.place.offEquipment || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
                 select(hit, ticket);
-                input.focus({preventScroll: true});
+                if (!hit.place.offEquipment) input.focus({preventScroll: true});
             });
             choices.appendChild(button);
         }
@@ -254,8 +259,7 @@ window.deputyPeopleSearch = function (ui) {
             buttons[next % buttons.length].focus();
         } else if (event.key === "Enter" && index === -1) {
             event.preventDefault();
-            if (alternatives.length === 1 && alternatives[0].place.offEquipment) buttons[0].click();
-            else buttons[0].focus();
+            buttons[0].focus();
         }
     }
     input.addEventListener("keydown", handleKeys);
