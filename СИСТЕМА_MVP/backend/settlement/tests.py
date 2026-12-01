@@ -9979,9 +9979,11 @@ class SettlementFrontendContractTests(TestCase):
         self.assertIn('addEventListener("dragstart"', javascript)
         self.assertIn('addEventListener("drop"', javascript)
         self.assertIn('function configureRelocation(sourceBed, destinationBed)', javascript)
-        self.assertIn('addEventListener("dblclick"', javascript)
-        self.assertIn('function openResidentPanel(id)', javascript)
-        self.assertIn('openResidentPanel(Number(bed.dataset.residentId))', javascript)
+        self.assertIn('function openResidentPanel(id, bed = null)', javascript)
+        self.assertIn('openResidentPanel(Number(bed.dataset.residentId), bed)', javascript)
+        self.assertIn('[data-resident-bed-actions]', javascript)
+        self.assertIn('[data-resident-move]', javascript)
+        self.assertIn('[data-resident-swap]', javascript)
         self.assertIn(
             'occupancy_id: Number(relocationSourceBed.dataset.occupancyId)',
             javascript,
