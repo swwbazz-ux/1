@@ -153,6 +153,7 @@ from .dispatcher_downtime_projection import (
     dispatcher_downtime_report_extras,
     dispatcher_downtime_row_meta,
     dispatcher_report_with_downtimes,
+    dispatcher_shift_downtime_events_by_equipment,
     dispatcher_shift_downtime_rows,
     downtime_reason_color_group,
     format_dispatcher_datetime,
@@ -2058,6 +2059,14 @@ def build_dispatcher_dashboard_context(
         if equipment_card_ids is None
         else {str(card_id) for card_id in equipment_card_ids}
     )
+    shifts_downtime_events = None
+    if requested_equipment_card_ids is None:
+        equipment_ids = truck_equipment_ids | excavator_equipment_ids
+        shifts_downtime_events = dispatcher_shift_downtime_events_by_equipment(
+            (shift for shift in selected_equipment_shifts if shift.equipment_id in equipment_ids),
+            now=dashboard_now,
+        )
+
     reported_crew = {}
     if not is_mining_master_reporting_period:
         equipment_without_employee = (truck_equipment_ids | excavator_equipment_ids).difference(
@@ -2086,6 +2095,16 @@ def build_dispatcher_dashboard_context(
             equipment_id, open_shift_by_equipment_id, work_assignment_by_equipment_id, reported_crew,
         )
 
+    def card_report_with_downtimes(report, equipment):
+        equipment_id = getattr(equipment, 'id', None)
+        return dispatcher_report_with_downtimes(
+            report,
+            equipment,
+            open_shift_by_equipment_id.get(equipment_id),
+            now=dashboard_now,
+            events=shifts_downtime_events[equipment_id] if shifts_downtime_events is not None else None,
+        )
+
     def dispatcher_card_shift_report(equipment, equipment_kind):
         """Отчёт карточки: рейсы и простои текущей смены самой техники."""
         report = dispatcher_shift_report_for_equipment(
@@ -2093,12 +2112,7 @@ def build_dispatcher_dashboard_context(
             equipment_kind=equipment_kind,
             shift_trips=dispatcher_card_shift_trips(equipment),
         )
-        return dispatcher_report_with_downtimes(
-            report,
-            equipment,
-            open_shift_by_equipment_id.get(getattr(equipment, 'id', None)),
-            now=dashboard_now,
-        )
+        return card_report_with_downtimes(report, equipment)
 
     def dispatcher_card_shift_trips(equipment):
         """Рейсы для блока «смена на текущий момент» в карточке техники.
@@ -3153,12 +3167,7 @@ def build_dispatcher_dashboard_context(
             zone=card.get('material'),
             percent=card.get('percent', 0),
             details=details,
-            shift_report=dispatcher_report_with_downtimes(
-                complex_report,
-                complex_excavator,
-                open_shift_by_equipment_id.get(complex_excavator.id),
-                now=dashboard_now,
-            ),
+            shift_report=card_report_with_downtimes(complex_report, complex_excavator),
             category='complex',
             plan=card.get('plan'),
             employee=equipment_employee,

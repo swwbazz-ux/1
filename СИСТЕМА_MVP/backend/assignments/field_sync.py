@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from django.core import signing
 from django.core.exceptions import ValidationError
 from . import field_commands, field_portrait, field_reports, field_signing
-from django.db import transaction, IntegrityError
+from django.db import connection, transaction, IntegrityError
 from django.db.models import Q
 from django.http import JsonResponse, Http404
 from django.middleware.csrf import get_token
@@ -23,9 +23,11 @@ from core.models import (
     OfflineFieldEvent,
     OfflineFieldEventConflict,
     OfflineFieldEventStatus,
+    OperationalStateVersion,
     lock_production_state,
     bump_operational_state,
 )
+from core.snapshot import operational_snapshot_transaction
 from references.models import Equipment
 from shifts.models import EmployeeShift
 from shifts.services import can_work_parallel_roles, employee_shift_scope, lock_active_employee_for_shift
@@ -124,9 +126,10 @@ def _server_local_shift_id(device, shift_id):
     return str(UUID(hex=digest[:32], version=4))
 
 
-def _snapshot(access, device, *, live=None, v2=False):
-    # Bind the placement and cards to the same committed production version.
-    version = lock_production_state().version
+def _snapshot(access, device, *, live=None, v2=False, version=None):
+    if version is None:
+        # Legacy callers and write acknowledgements share the production lock.
+        version = lock_production_state().version
     current = live or _live_state()
     shift = _own_shift(access)
     local_id = None
@@ -1119,7 +1122,7 @@ def authorize_tablet_stream(body):
     }
 
 
-def tablet_stream_grant_is_current(grant):
+def _current_tablet_read_access(grant):
     access = (
         EmployeeAccess.objects.select_related("employee", "role", "employee__contractor_organization")
         .filter(pk=grant["access_id"], employee_id=grant["employee_id"])
@@ -1130,10 +1133,15 @@ def tablet_stream_grant_is_current(grant):
         or _version(access) != grant["access_version"]
         or not _read_grant(access, grant)
     ):
-        return False
+        return None
     key = field_signing.registration(grant["device_id"])
+    return access if key and key.fingerprint == grant["fingerprint"] else None
+
+
+def tablet_stream_grant_is_current(grant):
+    access = _current_tablet_read_access(grant)
     return bool(
-        key and key.fingerprint == grant["fingerprint"]
+        access
         and mining_master_shift_queryset().filter(pk=grant["shift_id"], employee_id=access.employee_id).exists()
     )
 
@@ -1343,7 +1351,46 @@ def _archive_closed_queue(access, event, key):
 
 
 
+def _field_state_response(access, event, op, csrf_secret, *, version=None):
+    if op == "board":
+        shift_id = event.get("shift_id")
+        if (
+            type(shift_id) is not int or shift_id <= 0
+            or event.get("actor_id") != access.employee_id or event.get("actor_access_id") != access.pk
+        ):
+            raise FieldProblem("shift_scope_changed", "Смена мастера изменилась.", status="auth")
+        return field_commands.render_board_fragment(access, shift_id, csrf_secret)
+    return JsonResponse(
+        {
+            "protocol": field_signing.PROTOCOL,
+            "snapshot": _snapshot(access, event["device_id"], v2=True, version=version),
+        },
+        json_dumps_params={"ensure_ascii": False, "separators": (",", ":")},
+    )
+
+
+def _read_field_state(ticket, event, key, op, csrf_secret):
+    # Commit the one-time proof before running the long read. An authorized read
+    # then has its own consistent view of the access, version and equipment.
+    with transaction.atomic():
+        access, proof = _consume_personal_read(ticket, event, key, op)
+    grant = {**proof, "employee_id": access.employee_id, "fingerprint": key.fingerprint}
+    with operational_snapshot_transaction(read_only=True):
+        access = _current_tablet_read_access(grant)
+        if access is None:
+            raise FieldProblem("access_revoked", "Доступ сотрудника изменён. Нужна проверка входа.", status="auth")
+        version = None
+        if op == "snapshot":
+            version = (
+                OperationalStateVersion.objects.filter(key="production")
+                .values_list("version", flat=True).first() or 0
+            )
+        return _field_state_response(access, event, op, csrf_secret, version=version)
+
+
 def _pull(ticket, event, key, op, csrf_secret):
+    if op in {"snapshot", "board"} and connection.vendor == "postgresql" and not connection.in_atomic_block:
+        return _read_field_state(ticket, event, key, op, csrf_secret)
     with transaction.atomic():
         if op == "archive_closed_queue":
             lock_idempotency_key("master-device-sequence", event["device_id"])
@@ -1352,21 +1399,10 @@ def _pull(ticket, event, key, op, csrf_secret):
             return _queue_receipts(access, event, key)
         if op == "archive_closed_queue":
             return _archive_closed_queue(access, event, key)
-        if op == "board":
-            shift_id = event.get("shift_id")
-            if (type(shift_id) is not int or shift_id <= 0
-                or event.get("actor_id") != access.employee_id or event.get("actor_access_id") != access.pk):
-                raise FieldProblem("shift_scope_changed", "Смена мастера изменилась.", status="auth")
-            return field_commands.render_board_fragment(access, shift_id, csrf_secret)
+        if op in {"snapshot", "board"}:
+            return _field_state_response(access, event, op, csrf_secret)
         if op == "report":
             return field_reports.render_report(access, event.get("path"), csrf_secret)
-        if op == "snapshot":
-            return JsonResponse(
-                {
-                    "protocol": field_signing.PROTOCOL,
-                    "snapshot": _snapshot(access, event["device_id"], v2=True),
-                }
-            )
         # A portrait has no destination, employee selector or resource URL.
         if (
             set(event)

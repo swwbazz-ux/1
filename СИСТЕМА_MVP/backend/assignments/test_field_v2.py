@@ -1338,3 +1338,33 @@ class MasterFieldSnapshotTransactionTests(MasterFieldV2Fixture, TransactionTestC
             card = snapshot["cards"][f"complex:{excavator.pk}"]["card"]
             trucks = card["shift_report"]["current_trucks"]
             self.assertEqual(self.truck.garage_number in trucks, excavator == expected)
+
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_signed_read_uses_snapshot_without_taking_the_production_lock(self):
+        from . import field_sync
+
+        self.open()
+        with patch.object(field_sync, "lock_production_state", side_effect=AssertionError):
+            response = self.read_signed_snapshot()
+        self.assertEqual(response.status_code, 200, response.content[:200])
+        self.assertTrue(response.json()["snapshot"]["shift"]["is_open"])
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_signed_read_rechecks_access_after_consuming_the_nonce(self):
+        from . import field_sync
+
+        self.open()
+        consume = field_sync._consume_personal_read
+
+        def revoke_after_proof(*args):
+            result = consume(*args)
+            transaction.on_commit(
+                lambda: EmployeeAccess.objects.filter(pk=self.access.pk).update(is_active=False)
+            )
+            return result
+
+        with patch.object(field_sync, "_consume_personal_read", side_effect=revoke_after_proof):
+            response = self.read_signed_snapshot()
+        self.assertEqual(response.json()["code"], "access_revoked")
+        self.assertNotIn("snapshot", response.json())

@@ -204,6 +204,37 @@ class DispatcherDowntimeProjectionReadModelTests(TestCase):
         self.assertTrue(rows[1]['is_open'])
         self.assertEqual(rows[1]['accent'], 'yellow')
 
+    def test_batched_overlapping_downtimes_match_one_card_reads(self):
+        second = Equipment.objects.create(equipment_type=self.equipment_type, garage_number='Д-2')
+        author = Employee.objects.create(full_name='Машинист второй смены')
+        second_shift = EmployeeShift.objects.create(
+            employee=author, equipment=second, shift_type='day', workplace_code='truck_driver',
+            opened_at=self.now - timedelta(minutes=45),
+        )
+        DowntimeEvent.objects.create(
+            equipment=second, employee=author, subject_employee=author, recorded_by=author,
+            reason=self.repair_reason, started_at=self.now - timedelta(minutes=55),
+            ended_at=self.now - timedelta(minutes=35),
+        )
+        DowntimeEvent.objects.create(
+            equipment=second, employee=author, subject_employee=author, recorded_by=author,
+            reason=self.waiting_reason, started_at=self.now - timedelta(minutes=60),
+            ended_at=self.now - timedelta(minutes=45),
+        )
+        with self.assertNumQueries(1):
+            events = dispatcher_downtime_projection.dispatcher_shift_downtime_events_by_equipment(
+                [self.shift, second_shift], now=self.now,
+            )
+        for equipment, shift in ((self.equipment, self.shift), (second, second_shift)):
+            expected = dispatcher_downtime_projection.dispatcher_shift_downtime_rows(
+                equipment, shift, now=self.now,
+            )
+            with self.assertNumQueries(0):
+                batch = dispatcher_downtime_projection.dispatcher_shift_downtime_rows(
+                    equipment, shift, now=self.now, events=events[equipment.pk],
+                )
+            self.assertEqual(batch, expected)
+
     def test_report_extras_and_merge_keep_existing_card_contract(self):
         metrics, charts = (
             dispatcher_downtime_projection.dispatcher_downtime_report_extras(

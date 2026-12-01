@@ -1,6 +1,19 @@
+from contextlib import contextmanager
 from functools import wraps
 
 from django.db import connection, transaction
+
+
+@contextmanager
+def operational_snapshot_transaction(*, read_only=False):
+    with transaction.atomic():
+        if connection.vendor == 'postgresql':
+            mode = 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'
+            if read_only:
+                mode += ', READ ONLY'
+            with connection.cursor() as cursor:
+                cursor.execute(mode)
+        yield
 
 
 def operational_snapshot_view(view):
@@ -22,10 +35,7 @@ def operational_snapshot_view(view):
         )
         if not is_snapshot:
             return view(request, *args, **kwargs)
-        with transaction.atomic():
-            if connection.vendor == 'postgresql':
-                with connection.cursor() as cursor:
-                    cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+        with operational_snapshot_transaction():
             response = view(request, *args, **kwargs)
             response['X-Operational-Snapshot'] = 'repeatable-read-v1'
             return response
