@@ -1,6 +1,6 @@
 """Transfer approved proposals through the existing crew and check-in workflows."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 from urllib.parse import urlencode
 
 from django.core import signing
@@ -10,23 +10,27 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
-from assignments.models import CrewPlan, CrewPlanStatus
-from assignments.off_equipment import validate_off_equipment_assignment
+from assignments.models import CrewOffEquipment, CrewPlan, CrewPlanStatus
+from assignments.off_equipment import BLOCKING_STATUSES, validate_off_equipment_assignment
 from assignments.services import (
-    _locked_deputy_publish_access, get_or_create_crew_draft, update_crew_draft_slot,
+    _locked_deputy_publish_access, get_or_create_crew_draft, publish_crew_plan, update_crew_draft_slot,
     validate_other_crew_bookings,
 )
 from core.production_time import business_localtime, production_work_date
+from rotations.models import ArrivalRosterRoutingRow
 from shifts.models import WatchPeriod
 from users.models import Employee
 from users.work_profiles import effective_specialization
 
 from .bed_availability import planned_blocked_bed_ids
 from .models import PhysicalBed, WatchArrivalDraft
-from .watch_arrival import TRANSFER_RECEIPTS, housing_suggestions, validate_approved_project
+from .watch_arrival import (
+    TRANSFER_RECEIPTS, brigade_rows, confirmed_roster, housing_suggestions, validate_approved_project,
+)
 
 
 CHECKIN_SALT = 'watch-arrival-checkin'
+CREW_WATCH_RECEIPT = 'watch'
 
 
 def _approved_revision(project_id, revision, *, lock=False):
@@ -43,26 +47,31 @@ def _approved_revision(project_id, revision, *, lock=False):
     return draft
 
 
+def watch_transfer_receipt(draft):
+    return draft.decisions.get(TRANSFER_RECEIPTS, {}).get(CREW_WATCH_RECEIPT)
+
+
 def default_transfer_date(draft):
-    return max(production_work_date(), draft.target.starts_on)
+    receipt = watch_transfer_receipt(draft)
+    return date.fromisoformat(receipt['starts_on']) if receipt else max(production_work_date(), draft.target.starts_on)
 
 
-def _crew_rows(draft, work_date):
-    if not default_transfer_date(draft) <= work_date <= draft.target.ends_on:
-        raise ValidationError('Выберите незавершённые производственные сутки внутри целевой вахты.')
+def _crew_rows(draft, start_date):
+    if start_date > draft.target.ends_on:
+        raise ValidationError('Целевая вахта завершена.')
     validate_approved_project(draft)
     rows = []
     for key, row in draft.rows.items():
-        if not row['equipment'] or not row['arrival'] <= work_date.isoformat() <= row['departure']:
+        if not row['equipment'] or not row['arrival'] <= start_date.isoformat() <= row['departure']:
             continue
         employee = Employee.objects.get(pk=key)
-        specialization = effective_specialization(employee, as_of=work_date, infer_from_position=True)
+        specialization = effective_specialization(employee, as_of=start_date, infer_from_position=True)
         if not specialization:
-            raise ValidationError(f'{employee.full_name}: специализация на выбранную дату не подтверждена.')
+            raise ValidationError(f'{employee.full_name}: специализация на начало работы не подтверждена.')
         role = specialization.access_role
         rows.append((role, employee, row))
     if not rows:
-        raise ValidationError('На выбранную дату в проекте нет готовых назначений.')
+        raise ValidationError('В проекте нет готовых назначений на начало работы.')
     return sorted(rows, key=lambda item: (item[0].pk, item[1].pk))
 
 
@@ -83,8 +92,6 @@ def _check_transfer_slot(plan, employee, row):
 
 
 def _check_crew_date(role, employee, work_date):
-    if CrewPlan.objects.filter(role=role, work_date=work_date, status=CrewPlanStatus.PUBLISHED).exists():
-        raise ValidationError(f'{role.name}: расстановка на эту дату уже опубликована.')
     validate_off_equipment_assignment(work_date, [employee.pk])
 
 
@@ -94,8 +101,9 @@ def _placement_links(plans, work_date):
             for role in plans]
 
 
-def crew_transfer_preview(draft, work_date):
-    receipt = draft.decisions.get(TRANSFER_RECEIPTS, {}).get(work_date.isoformat())
+def crew_transfer_preview(draft):
+    work_date = default_transfer_date(draft)
+    receipt = watch_transfer_receipt(draft)
     if receipt:
         plans = CrewPlan.objects.filter(pk__in=receipt['plans'], status=CrewPlanStatus.DRAFT).select_related('role')
         return _placement_links([plan.role for plan in plans], work_date)
@@ -108,21 +116,21 @@ def crew_transfer_preview(draft, work_date):
 
 
 @transaction.atomic
-def transfer_crew_drafts(*, project_id, revision, work_date, access, brigades):
+def transfer_crew_drafts(*, project_id, revision, access, brigades):
     draft = _approved_revision(project_id, revision, lock=True)
     actor, access = _locked_deputy_publish_access(actor_access=access, actor=access.employee)
     if str(draft.brigade_number) not in brigades:
         raise ValidationError('Нет доступа к проекту этой бригады.')
     validate_approved_project(draft)
-    key = work_date.isoformat()
+    work_date = default_transfer_date(draft)
     receipts = draft.decisions.get(TRANSFER_RECEIPTS, {})
-    if key in receipts:
-        ids = receipts[key]['plans']
+    if receipt := watch_transfer_receipt(draft):
+        ids = receipt['plans']
         plans = list(CrewPlan.objects.filter(pk__in=ids, status=CrewPlanStatus.DRAFT).select_related('role'))
-        if receipts[key]['revision'] != revision:
-            raise ValidationError('Данные на эту дату уже переносились из предыдущей версии. Сверьте изменения в рабочем черновике.')
+        if receipt['revision'] != revision:
+            raise ValidationError('Эта вахта уже переносилась из предыдущей версии. Сверьте изменения в рабочем черновике.')
         if len(plans) != len(ids):
-            raise ValidationError('Данные уже переносились. Проверьте опубликованную расстановку на эту дату.')
+            raise ValidationError('Назначения этой вахты уже опубликованы.')
         return plans, 0
     rows = _crew_rows(draft, work_date)
     plans = {}
@@ -136,6 +144,9 @@ def transfer_crew_drafts(*, project_id, revision, work_date, access, brigades):
                 plans[role.pk], _ = get_or_create_crew_draft(role=role, work_date=work_date, actor=actor)
         _check_crew_date(role, employee, work_date)
         plan = plans[role.pk]
+        other_project = transferred_project(plan)
+        if other_project and other_project.pk != draft.pk:
+            raise ValidationError('Этот черновик занят другой бригадой. Сначала опубликуйте её проект.')
         if _check_transfer_slot(plan, employee, row):
             plans[role.pk] = update_crew_draft_slot(
                 plan=plan, equipment=row['equipment'], employee=employee, shift_type=row['work_shift'],
@@ -144,9 +155,95 @@ def transfer_crew_drafts(*, project_id, revision, work_date, access, brigades):
             transferred += 1
     # Keep a receipt across project revisions: a repeat must not refill a slot
     # that the deputy deliberately cleared after the initial transfer.
-    draft.decisions[TRANSFER_RECEIPTS] = {**receipts, key: {'revision': revision, 'plans': [p.pk for p in plans.values()]}}
+    draft.decisions[TRANSFER_RECEIPTS] = {
+        **receipts, CREW_WATCH_RECEIPT: {
+            'revision': revision, 'starts_on': work_date.isoformat(), 'plans': [p.pk for p in plans.values()],
+        },
+    }
     draft.save(update_fields=['decisions'])
     return list(plans.values()), transferred
+
+
+def transferred_project(plan):
+    projects = WatchArrivalDraft.objects.filter(
+        target__starts_on__lte=plan.work_date,
+        target__ends_on__gte=plan.work_date,
+        decisions__has_key=TRANSFER_RECEIPTS,
+    ).select_related('source', 'target')
+    return next(
+        (draft for draft in projects if plan.pk in (watch_transfer_receipt(draft) or {}).get('plans', ())),
+        None,
+    )
+
+
+def watch_publication_context(plan):
+    draft = transferred_project(plan)
+    if not draft or plan.status != CrewPlanStatus.DRAFT:
+        return None
+    receipt = watch_transfer_receipt(draft)
+    plans = list(CrewPlan.objects.filter(pk__in=receipt['plans']).select_related('role').order_by('role_id'))
+    return {
+        'label': f'Бригада {draft.brigade_number} · {draft.target.starts_on:%d.%m.%Y}–{draft.target.ends_on:%d.%m.%Y}',
+        'categories': ', '.join(item.role.name for item in plans),
+        'versions': {str(item.pk): item.version for item in plans},
+        'starts_on': receipt['starts_on'],
+        'ends_on': draft.target.ends_on.isoformat(),
+    }
+
+
+def personal_watch_end(*, period, employee, work_date, missing_ok=False):
+    """Only confirmed and uniquely routed attendance can bound a new watch assignment."""
+    if missing_ok and not ArrivalRosterRoutingRow.objects.filter(batch__watch_period=period, employee=employee).exists():
+        return None
+    batch = confirmed_roster(period)
+    matches = list(batch.rows.filter(employee=employee)[:2])
+    if not matches and missing_ok:
+        return None
+    if len(matches) != 1:
+        raise ValidationError(f'{employee.full_name}: требуется однозначная строка утверждённого списка заезда.')
+    row = matches[0]
+    dates = row.dates_snapshot
+    arrival = dates.get('arrival_on')
+    departure = dates.get('departure_on')
+    if (row.route_state == ArrivalRosterRoutingRow.RouteState.REVIEW_REQUIRED
+            or row.participation_snapshot.get('participation_status') not in ('arriving', 'additional')
+            or not arrival or not departure or not arrival <= work_date.isoformat() <= departure
+            or not period.starts_on <= work_date <= period.ends_on
+            or date.fromisoformat(departure) > period.ends_on):
+        raise ValidationError(f'{employee.full_name}: приезд и даты работы на эту вахту требуют сверки.')
+    last = date.fromisoformat(departure)
+    blocked = CrewOffEquipment.objects.filter(
+        employee=employee, work_date__range=(work_date, last), status__in=BLOCKING_STATUSES,
+    ).order_by('work_date').first()
+    if blocked:
+        raise ValidationError(f'{employee.full_name}: {blocked.work_date:%d.%m.%Y} есть отметка «{blocked.get_status_display()}».')
+    return last
+
+
+@transaction.atomic
+def publish_transferred_watch(*, draft, plan, expected_version, versions, access, brigades):
+    receipt = watch_transfer_receipt(draft)
+    draft = _approved_revision(draft.pk, receipt['revision'], lock=True)
+    if str(draft.brigade_number) not in brigades:
+        raise ValidationError('Нет доступа к проекту этой бригады.')
+    now = production_work_date()
+    if not default_transfer_date(draft) <= now <= draft.target.ends_on:
+        raise ValidationError('Публикация доступна с начала работы до окончания вахты.')
+    validate_approved_project(draft)
+    ids = watch_transfer_receipt(draft)['plans']
+    plans = list(CrewPlan.objects.filter(pk__in=ids).order_by('role_id'))
+    expected = {str(item.pk): item.version for item in plans}
+    if (len(plans) != len(ids) or plan.pk not in ids or expected.get(str(plan.pk)) != expected_version
+            or expected != versions or any(item.status != CrewPlanStatus.DRAFT for item in plans)):
+        raise ValidationError('Черновики вахты изменились. Обновите данные.', code='stale_version')
+    batch = confirmed_roster(draft.target)
+    members = {row.employee_id for row in brigade_rows(batch, draft.work_schedule_id, draft.brigade_number)}
+    transferred = {int(key) for key, row in draft.rows.items() if row['equipment']}
+    for item in plans:
+        publish_crew_plan(
+            plan=item, expected_version=expected[str(item.pk)], actor=access.employee, actor_access=access,
+            watch_scope=(draft.target, members, transferred),
+        )
 
 
 def project_checkin_url(draft, row):

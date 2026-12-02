@@ -8,7 +8,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
-from assignments.models import CrewPlanSlot, CrewPlanStatus
+from assignments.models import AssignmentStatus, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment
 from assignments.services import equipment_queryset_for_work_role, validate_employee_equipment_organization
 from core.production_time import business_localtime, production_day_bounds, production_work_date
 from references.models import Equipment
@@ -102,12 +102,27 @@ def capture_archive(*, period, schedule_id, brigade, access, temporary_slots):
     ).select_related('resident', 'physical_bed'):
         stays[stay.resident.employee_id].append(stay)
     work = defaultdict(list)
+    bounded = EquipmentAssignment.objects.filter(
+        watch_period=period, employee_id__in=members, status=AssignmentStatus.ACCEPTED,
+    )
+    bounded_workers = set(bounded.values_list('employee_id', flat=True))
+    for assignment in bounded.within_watch(moment).filter(assigned_at__lte=moment).filter(
+        Q(ended_at__isnull=True) | Q(ended_at__gt=moment),
+    ).select_related('equipment', 'source_crew_plan_slot'):
+        slot = assignment.source_crew_plan_slot
+        work[assignment.employee_id].append({
+            'slot': slot.pk, 'plan': slot.plan_id, 'role': assignment.role_id,
+            'equipment': assignment.equipment_id, 'machine': assignment.equipment.garage_number,
+            'shift': assignment.shift_type, 'temporary': slot.pk in temporary_slots or bool(
+                active_temporary_work_transfer(members[assignment.employee_id].employee, as_of=day)
+            ),
+        })
     slots = CrewPlanSlot.objects.filter(plan__status=CrewPlanStatus.PUBLISHED, plan__work_date=day).filter(
         Q(employee_id__in=members) | Q(secondary_employee_id__in=members) | Q(reported_employee_id__in=members),
     ).select_related('equipment', 'plan')
     for slot in slots:
         for employee_id, primary in ((slot.employee_id, True), (slot.secondary_employee_id, False), (slot.reported_employee_id, False)):
-            if employee_id not in members:
+            if employee_id not in members or (primary and employee_id in bounded_workers):
                 continue
             employee = members[employee_id].employee
             work[employee_id].append({
@@ -166,6 +181,16 @@ def _equipment_issue(equipment_id, employee, role_id, shift, date_from, date_unt
             return 'Сотрудник уже назначен в опубликованной расстановке на другое место.'
     if occupied.exists():
         return 'Это место уже занято в опубликованной расстановке на даты заезда.'
+    start, _ = production_day_bounds(date_from)
+    _, end = production_day_bounds(date_until)
+    active_watch = EquipmentAssignment.objects.within_watch(start).filter(
+        watch_period__isnull=False, status=AssignmentStatus.ACCEPTED, assigned_at__lt=end,
+    ).filter(Q(ended_at__isnull=True) | Q(ended_at__gt=start))
+    overlapping = active_watch.filter(Q(employee=employee) | Q(equipment_id=equipment_id, shift_type=shift))
+    if allow_published_match:
+        overlapping = overlapping.exclude(employee=employee, equipment_id=equipment_id, shift_type=shift)
+    if overlapping.exists():
+        return 'Назначение пересекается с действующей расстановкой вахты.'
     specialization = effective_specialization(employee, as_of=date_from, infer_from_position=True)
     if not specialization or (role_id is not None and specialization.access_role_id != role_id):
         return 'Действующая специализация не подтверждает это рабочее место.'

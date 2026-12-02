@@ -954,7 +954,7 @@ def build_registration_dashboard(params):
     active_assignments_by_employee = {}
     if candidate_cohort:
         active_assignments = (
-            EquipmentAssignment.objects.filter(
+            EquipmentAssignment.objects.within_watch().filter(
                 employee_id__in=candidate_cohort,
                 status=AssignmentStatus.ACCEPTED,
                 ended_at__isnull=True,

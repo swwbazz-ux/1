@@ -80,12 +80,9 @@
           {% elif workspace == 'deputy' and transfer_date <= draft.target.ends_on %}
             <form method="post" class="watch-arrival-form">
               {% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
-              <label>Производственные сутки
-                <input type="date" name="work_date" value="{{ transfer_date|date:'Y-m-d' }}"
-                       min="{{ draft.target.starts_on|date:'Y-m-d' }}" max="{{ draft.target.ends_on|date:'Y-m-d' }}" required>
-              </label>
-              <button class="admin-button" name="action" value="transfer_crew">Перенести в черновик расстановки</button>
-              <p>Переносит назначения на выбранные сутки. Опубликовать расстановку можно в рабочем экране.</p>
+              <button class="admin-button" name="action" value="transfer_crew">Перенести расстановку на вахту</button>
+              <p>Работа с {{ transfer_date|date:"d.m.Y" }} по {{ draft.target.ends_on|date:"d.m.Y" }}, с учётом дат каждого сотрудника.
+                Подтвердите публикацию в «Расстановке» с даты начала работы.</p>
               {% if transfer_error %}<p role="status">{{ transfer_error }}</p>{% endif %}
               {% for label, url in transfer_links %}<a href="{{ url }}">Открыть черновик · {{ label }}</a>{% endfor %}
             </form>

@@ -94,6 +94,7 @@
     var autosaveText = root.querySelector("[data-autosave-text]");
     var exportButton = root.querySelector("[data-export-excel]");
     var publishButton = root.querySelector("[data-publish-button]");
+    var publishTitle = document.getElementById("deputy-publish-title");
     var temporaryTransferOpenButton = root.querySelector("[data-temporary-transfer-open]");
     var candidateDialog = document.querySelector("[data-candidate-dialog]");
     var candidateContext = document.querySelector("[data-candidate-context]");
@@ -1858,8 +1859,11 @@
         );
         publishButton.disabled = !canPublish;
         var futureDraft = state.plan.editable && !state.endpoints.publish;
-        publishButton.textContent = futureDraft ? "Публикация в дату смены" :
-            state.plan.editable ? "Опубликовать" : "Опубликовано";
+        publishButton.textContent = futureDraft
+            ? (state.plan.watch_publication ? "Публикация с начала вахты" : "Публикация в дату смены")
+            : state.plan.editable
+                ? (state.plan.watch_publication ? "Опубликовать на вахту" : "Опубликовать")
+                : "Опубликовано";
         if (conflicts > 0) {
             publishButton.title = "Сначала устраните конфликты";
         } else if (!state.endpoints.publish) {
@@ -2020,7 +2024,12 @@
             || saving
         ) return;
         var unfilled = Number(state.summary.unfilled_count || 0);
-        if (publishSummary) {
+        var watch = state.plan.watch_publication;
+        if (publishTitle) publishTitle.textContent = watch ? "Опубликовать расстановку на вахту?" : "Опубликовать расстановку?";
+        if (publishSummary && watch) {
+            publishSummary.textContent = watch.label + " · " + watch.categories
+                + ". Назначения действуют с учётом дат каждого сотрудника.";
+        } else if (publishSummary) {
             var publishObject = (state.role.category_label || state.role.label)
                 + " · производственные сутки " + state.plan.work_date_label
                 + " · ревизия r" + textValue(state.plan.revision || 1) + ". ";
@@ -2045,7 +2054,8 @@
         try {
             var payload = await postJson(state.endpoints.publish, {
                 plan_id: state.plan.id,
-                expected_version: state.plan.version
+                expected_version: state.plan.version,
+                watch_versions: state.plan.watch_publication?.versions
             });
             applyPayload(payload);
             hideNotice();

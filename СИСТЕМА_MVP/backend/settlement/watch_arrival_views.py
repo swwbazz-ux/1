@@ -1,4 +1,3 @@
-from datetime import date
 from urllib.parse import urlencode
 
 from django import forms
@@ -103,21 +102,16 @@ def watch_arrival_workspace(request, workspace):
                 change = DraftChange(request.POST)
                 if not change.is_valid():
                     raise ValidationError('Откройте свежую версию проекта.')
-                try:
-                    work_date = date.fromisoformat(request.POST.get('work_date', ''))
-                except ValueError as exc:
-                    raise ValidationError('Выберите производственные сутки.') from exc
-                transfer_date = work_date
                 plans, count = transfer_crew_drafts(
-                    project_id=draft.pk, revision=change.cleaned_data['revision'], work_date=work_date,
-                    access=access, brigades=scope,
+                    project_id=draft.pk, revision=change.cleaned_data['revision'], access=access, brigades=scope,
                 )
+                work_date = plans[0].work_date
                 messages.success(request, f'В черновик перенесено назначений: {count}.' if count else
                                  'Назначения уже в рабочем черновике. Ручные правки сохранены.')
                 url = reverse('deputy_mining_manager_placement')
                 if len(plans) == 1:
                     return redirect(url + '?' + urlencode({'date': work_date.isoformat(), 'role': plans[0].role.code}))
-                return redirect(request.path + '?' + urlencode({'draft': draft.pk, 'work_date': work_date.isoformat()}))
+                return redirect(request.path + '?' + urlencode({'draft': draft.pk}))
             if draft and ((action in ('refresh', 'revise') and workspace in ('timekeeper', 'deputy'))
                           or (action in ('replace', 'assign', 'clear', 'approve') and workspace == 'deputy')):
                 change = DraftChange(request.POST)
@@ -155,11 +149,7 @@ def watch_arrival_workspace(request, workspace):
             review_needed = confirmed_roster(draft.target).arrival_roster_version_id != draft.roster_id
         if draft and draft.approved_at and workspace == 'deputy' and not approval and not review_needed:
             try:
-                if request.GET.get('work_date'):
-                    transfer_date = date.fromisoformat(request.GET['work_date'])
-                transfer_links = crew_transfer_preview(draft, transfer_date)
-            except ValueError:
-                transfer_error = 'Выберите производственные сутки.'
+                transfer_links = crew_transfer_preview(draft)
             except ValidationError as exc:
                 transfer_error = ' '.join(exc.messages)
         if draft and workspace == 'clerk' and not approval:

@@ -8,9 +8,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from assignments.models import CrewPlan, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment
-from assignments.services import get_or_create_crew_draft
+from assignments.services import get_active_equipment_assignment, get_or_create_crew_draft, publish_crew_plan
 from assignments.test_deputy_arrival_roster_routing import DeputyArrivalRosterRoutingQueueTests as RoutingFixture
-from core.production_time import production_day_bounds, production_work_date
+from core.production_time import production_day_bounds, production_shift_bounds, production_work_date
 from references.models import Dormitory, Equipment, EquipmentType
 from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion
 from rotations.timekeeper_auth import start_timekeeper_app_session
@@ -284,14 +284,14 @@ class WatchArrivalTests(TestCase):
     def transfer_request(self, draft):
         return (
             f"{reverse('deputy_watch_arrivals')}?draft={draft.pk}",
-            {'action': 'transfer_crew', 'revision': draft.revision, 'work_date': self.target.starts_on.isoformat()},
+            {'action': 'transfer_crew', 'revision': draft.revision},
         )
 
     def test_crew_transfer_uses_existing_future_editor_and_repeat_preserves_manual_clear(self):
         draft = self.approve_returning()
         deputy = self.login(self.deputy_access)
         url, data = self.transfer_request(draft)
-        self.assertContains(deputy.get(url), 'Перенести в черновик расстановки')
+        self.assertContains(deputy.get(url), 'Перенести расстановку на вахту')
         self.assertFalse(CrewPlan.objects.filter(work_date=self.target.starts_on).exists())
         self.assertEqual(self.login(self.clerk_access).post(url, data).status_code, 403)
         moved = deputy.post(url, data)
@@ -420,3 +420,134 @@ class WatchArrivalTests(TestCase):
         draft = self.prepare(actor=self.deputy_access, draft_id=draft.pk, revision=draft.revision,
                              replacement=(str(self.newcomer.pk), str(self.departed.pk)))
         return self.prepare(actor=self.deputy_access, draft_id=draft.pk, revision=draft.revision, approve=True)
+
+    def test_watch_publication_covers_personal_dates_and_keeps_unrelated_and_unchanged_assignments(self):
+        newcomer_row = self.target_batch.rows.get(employee=self.newcomer)
+        early_departure = self.target.starts_on + timedelta(days=4)
+        ArrivalRosterRoutingRow._base_manager.filter(pk=newcomer_row.pk).update(dates_snapshot={
+            'arrival_on': self.target.starts_on.isoformat(), 'departure_on': early_departure.isoformat(),
+        })
+        other = self._employee('Другая бригада', work_schedule=self.schedule, brigade_number=1,
+                               watch_composition=self.composition, personnel_position=self.position,
+                               base_specialization=self.driver_specialization)
+        foreign_assignment = EquipmentAssignment.objects.create(
+            employee=other, equipment=self.trucks[2], role=self.driver_role, shift_type='day',
+            status='accepted', accepted_at=timezone.now(),
+        )
+        draft = self.approve_returning_with_replacement()
+        url, data = self.transfer_request(draft)
+        deputy = self.login(self.deputy_access)
+        transfer = deputy.post(url, data)
+        self.assertEqual(transfer.status_code, 302, transfer.content)
+        model = CrewPlan.objects.get(work_date=self.target.starts_on, status=CrewPlanStatus.DRAFT)
+        repeated = deputy.post(url, {**data, 'work_date': (self.target.starts_on + timedelta(days=1)).isoformat()})
+        self.assertEqual(repeated.status_code, 302, repeated.content)
+        self.assertEqual(CrewPlan.objects.filter(status=CrewPlanStatus.DRAFT).count(), 1)
+        self.assertEqual(EquipmentAssignment.objects.count(), 1)
+
+        operation = reverse('deputy_mining_manager_publish')
+        def publish(client, plan, *, versions=None):
+            return client.post(operation, {
+                'plan_id': plan.pk, 'expected_version': plan.version, 'watch_versions': versions,
+            }, content_type='application/json')
+
+        self.assertNotEqual(publish(deputy, model, versions={str(model.pk): model.version}).status_code, 200)
+        first_night, _ = production_shift_bounds(self.target.starts_on, 'night')
+        with patch('django.utils.timezone.now', return_value=first_night):
+            deputy = self.login(self.deputy_access)
+            current = deputy.get(transfer.url).context['planning_payload']
+            self.assertEqual(current['plan']['watch_publication']['ends_on'], self.target.ends_on.isoformat())
+            self.assertEqual(EquipmentAssignment.objects.count(), 1)
+            with self.assertRaisesMessage(ValidationError, 'Опубликовать на вахту'):
+                publish_crew_plan(plan=model, expected_version=model.version)
+            versions = current['plan']['watch_publication']['versions']
+            published = publish(deputy, model, versions=versions)
+            self.assertEqual(published.status_code, 200, published.content)
+            self.assertNotEqual(publish(deputy, model, versions=versions).status_code, 200)
+            returning = get_active_equipment_assignment(self.returning)
+            short = get_active_equipment_assignment(self.newcomer)
+            self.assertEqual(returning.watch_period, self.target)
+            self.assertEqual(returning.planned_ends_at, production_shift_bounds(self.target.ends_on, 'night')[1])
+            self.assertEqual(short.planned_ends_at, production_shift_bounds(early_departure, 'night')[1])
+            self.assertIsNone(get_active_equipment_assignment(self.late))
+            self.assertEqual(get_active_equipment_assignment(other).pk, foreign_assignment.pk)
+        self.assertEqual(EquipmentAssignment.objects.count(), 3)
+
+        after_midnight = first_night + timedelta(hours=8)
+        with patch('django.utils.timezone.now', return_value=after_midnight):
+            self.assertEqual(get_active_equipment_assignment(self.returning).pk, returning.pk)
+            self.assertEqual(production_work_date(), self.target.starts_on)
+        middle = first_night + timedelta(days=2)
+        with patch('django.utils.timezone.now', return_value=middle):
+            self.assertEqual(get_active_equipment_assignment(self.returning).pk, returning.pk)
+            snapshot = capture_archive(period=self.target, schedule_id=self.schedule.pk, brigade=2,
+                                       access=self.clerk_access, temporary_slots=set())
+            self.assertEqual(snapshot.snapshot['entries'][str(self.returning.pk)]['work'][0]['equipment'],
+                             self.trucks[0].pk)
+            deputy = self.login(self.deputy_access)
+            placement = deputy.get(reverse('deputy_mining_manager_placement'))
+            middle_plan = placement.context['planning_payload']['plan']
+            moved = deputy.post(reverse('deputy_mining_manager_slot'), {
+                'plan_id': middle_plan['id'], 'expected_version': middle_plan['version'], 'employee_id': self.returning.pk,
+                'equipment_id': self.trucks[2].pk, 'shift_type': 'night',
+            }, content_type='application/json')
+            self.assertEqual(moved.status_code, 200, moved.content)
+            saved = publish(deputy, CrewPlan.objects.get(pk=middle_plan['id']))
+            self.assertEqual(saved.status_code, 200, saved.content)
+            replacement = get_active_equipment_assignment(self.returning)
+            self.assertNotEqual(replacement.pk, returning.pk)
+            self.assertEqual(replacement.equipment, self.trucks[2])
+            self.assertEqual(replacement.planned_ends_at, returning.planned_ends_at)
+            self.assertEqual(get_active_equipment_assignment(self.newcomer).pk, short.pk)
+            self.assertEqual(get_active_equipment_assignment(other).pk, foreign_assignment.pk)
+            point_plan = deputy.get(reverse('deputy_mining_manager_placement')).context['planning_payload']['plan']
+            add_late = deputy.post(reverse('deputy_mining_manager_slot'), {
+                'plan_id': point_plan['id'], 'expected_version': point_plan['version'], 'employee_id': self.late.pk,
+                'equipment_id': self.trucks[0].pk, 'shift_type': 'day',
+            }, content_type='application/json')
+            self.assertEqual(add_late.status_code, 200, add_late.content)
+            confirmation = publish(deputy, CrewPlan.objects.get(pk=point_plan['id']))
+            self.assertEqual(confirmation.status_code, 200, confirmation.content)
+            late_assignment = get_active_equipment_assignment(self.late)
+            self.assertEqual(late_assignment.accepted_at, middle)
+            self.assertEqual(late_assignment.planned_ends_at, production_shift_bounds(self.target.ends_on, 'day')[1])
+            self.assertEqual(get_active_equipment_assignment(self.returning).pk, replacement.pk)
+            self.assertEqual(get_active_equipment_assignment(self.newcomer).pk, short.pk)
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 3)
+
+        with patch('django.utils.timezone.now', return_value=short.planned_ends_at):
+            self.assertIsNone(get_active_equipment_assignment(self.newcomer))
+            self.assertEqual(get_active_equipment_assignment(self.returning).pk, replacement.pk)
+        closing_day = late_assignment.planned_ends_at
+        with patch('django.utils.timezone.now', return_value=closing_day - timedelta(seconds=1)):
+            board = get_or_create_crew_draft(role=self.driver_role, work_date=self.target.ends_on)[0]
+            self.assertEqual(board.slots.get(equipment=self.trucks[0], shift_type='day').employee_id, self.late.pk)
+        with patch('django.utils.timezone.now', return_value=closing_day):
+            refreshed = get_or_create_crew_draft(role=self.driver_role, work_date=self.target.ends_on)[0]
+            self.assertEqual(refreshed.pk, board.pk)
+            self.assertGreater(refreshed.version, board.version)
+            self.assertIsNone(refreshed.slots.get(equipment=self.trucks[0], shift_type='day').employee_id)
+            self.assertIsNone(get_active_equipment_assignment(self.late))
+        with patch('django.utils.timezone.now', return_value=returning.planned_ends_at - timedelta(seconds=1)):
+            self.assertEqual(get_active_equipment_assignment(self.returning).pk, replacement.pk)
+        with patch('django.utils.timezone.now', return_value=returning.planned_ends_at):
+            self.assertIsNone(get_active_equipment_assignment(self.returning))
+            self.assertEqual(get_active_equipment_assignment(other).pk, foreign_assignment.pk)
+
+    def test_changed_roster_after_watch_transfer_blocks_explicit_publication(self):
+        draft = self.approve_returning()
+        deputy = self.login(self.deputy_access)
+        url, data = self.transfer_request(draft)
+        moved = deputy.post(url, data)
+        self.assertEqual(moved.status_code, 302)
+        day, _ = production_day_bounds(self.target.starts_on)
+        with patch('django.utils.timezone.now', return_value=day):
+            deputy = self.login(self.deputy_access)
+            plan = deputy.get(moved.url).context['planning_payload']['plan']
+            self.replace_roster()
+            blocked = deputy.post(reverse('deputy_mining_manager_publish'), {
+                'plan_id': plan['id'], 'expected_version': plan['version'],
+                'watch_versions': plan['watch_publication']['versions'],
+            }, content_type='application/json')
+            self.assertIn('Утверждённый список изменился', blocked.json()['error'])
+            self.assertFalse(EquipmentAssignment.objects.exists())

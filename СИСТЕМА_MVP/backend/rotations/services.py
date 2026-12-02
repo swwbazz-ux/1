@@ -41,7 +41,7 @@ def _snapshot_position(employee):
 
 def _active_shift_by_employee(employee_ids):
     assignments = (
-        EquipmentAssignment.objects
+        EquipmentAssignment.objects.within_watch()
         .filter(
             employee_id__in=employee_ids,
             status=AssignmentStatus.ACCEPTED,

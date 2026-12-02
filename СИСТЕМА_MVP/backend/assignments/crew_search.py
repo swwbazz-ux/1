@@ -43,7 +43,7 @@ def _placement_locations(work_date, roles, *, current, include_drafts):
             seats[key] = (number.removeprefix(kind + ' № '), occupant, secondary, status)
 
     if current:
-        assignments = EquipmentAssignment.objects.filter(
+        assignments = EquipmentAssignment.objects.within_watch().filter(
             role__code__in=roles, status=AssignmentStatus.ACCEPTED, ended_at__isnull=True,
             shift__isnull=True, shift_type__in=WorkShiftType.values,
         ).order_by('-assigned_at', '-pk')

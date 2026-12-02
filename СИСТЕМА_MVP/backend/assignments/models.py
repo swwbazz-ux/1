@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.utils import timezone
 
 
 class AssignmentStatus(models.TextChoices):
@@ -59,7 +60,15 @@ class EquipmentAssignmentQuerySet(models.QuerySet):
         'source_kind',
         'source_crew_plan_slot',
         'source_crew_plan_slot_id',
+        'watch_period',
+        'watch_period_id',
+        'planned_ends_at',
     }
+
+    def within_watch(self, moment=None):
+        return self.filter(
+            models.Q(planned_ends_at__isnull=True) | models.Q(planned_ends_at__gt=moment or timezone.now()),
+        )
 
     def update(self, **kwargs):
         if self.PROVENANCE_FIELDS.intersection(kwargs):
@@ -121,6 +130,10 @@ class EquipmentAssignment(models.Model):
     assigned_at = models.DateTimeField('Назначено', auto_now_add=True)
     accepted_at = models.DateTimeField('Принято', null=True, blank=True)
     ended_at = models.DateTimeField('Завершено', null=True, blank=True)
+    watch_period = models.ForeignKey(
+        'shifts.WatchPeriod', on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+    )
+    planned_ends_at = models.DateTimeField('По графику до', null=True, blank=True)
     ended_by = models.ForeignKey(
         'users.Employee',
         verbose_name='Кто завершил',
@@ -184,6 +197,14 @@ class EquipmentAssignment(models.Model):
                 ),
                 name='assignment_source_shape_valid',
             ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(watch_period__isnull=True, planned_ends_at__isnull=True)
+                    | models.Q(watch_period__isnull=False, planned_ends_at__isnull=False,
+                               source_kind='deputy_published_plan')
+                ),
+                name='assignment_watch_period_shape_valid',
+            ),
         ]
 
     def clean(self):
@@ -231,12 +252,14 @@ class EquipmentAssignment(models.Model):
             if self.pk:
                 persisted = (
                     type(self)._base_manager.select_for_update()
-                    .only('source_kind', 'source_crew_plan_slot_id')
+                    .only('source_kind', 'source_crew_plan_slot_id', 'watch_period_id', 'planned_ends_at')
                     .get(pk=self.pk)
                 )
                 if (
                     persisted.source_kind != self.source_kind
                     or persisted.source_crew_plan_slot_id != self.source_crew_plan_slot_id
+                    or persisted.watch_period_id != self.watch_period_id
+                    or persisted.planned_ends_at != self.planned_ends_at
                 ):
                     raise ValidationError(
                         'Происхождение назначения после создания изменять нельзя.',

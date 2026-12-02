@@ -3678,7 +3678,7 @@ def excavator_truck_load_block_payload(code):
 
 
 def excavator_driver_assignments():
-    return EquipmentAssignment.objects.filter(
+    return EquipmentAssignment.objects.within_watch().filter(
         Q(role__code='driver') | Q(role__isnull=True),
         ended_at__isnull=True,
         status__in=(AssignmentStatus.PENDING, AssignmentStatus.ACCEPTED),

@@ -80,7 +80,7 @@ def employee_work_category_blockers(employee):
     blockers = []
     if EmployeeShift.objects.filter(employee=employee, closed_at__isnull=True).exists():
         blockers.append('есть открытая рабочая смена')
-    if EquipmentAssignment.objects.filter(
+    if EquipmentAssignment.objects.within_watch().filter(
         employee=employee,
         status__in=[AssignmentStatus.PENDING, AssignmentStatus.ACCEPTED],
         ended_at__isnull=True,

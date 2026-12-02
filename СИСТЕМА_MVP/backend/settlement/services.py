@@ -129,7 +129,7 @@ def _auto_settlement_preview_conflict(code, *, assignments=(), **details):
 
 def _effective_auto_settlement_equipment_assignments(effective_date):
     return list(
-        EquipmentAssignment.objects.filter(
+        EquipmentAssignment.objects.within_watch(effective_date).filter(
             status=AssignmentStatus.ACCEPTED,
             role__isnull=False,
             shift__isnull=True,

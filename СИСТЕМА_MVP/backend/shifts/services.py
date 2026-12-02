@@ -677,7 +677,7 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
             employee = lock_active_employee_for_shift(employee, role_code='driver')
             from assignments.models import AssignmentStatus, EquipmentAssignment
             locked_assignment = (
-                EquipmentAssignment.objects
+                EquipmentAssignment.objects.within_watch()
                 .select_for_update(of=('self',))
                 .select_related('equipment', 'equipment__model', 'role')
                 .filter(

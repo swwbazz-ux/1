@@ -917,7 +917,7 @@ def _employee_profiles(employees, *, settlement_date=None):
 
     if employee_ids:
         equipment_assignments = (
-            EquipmentAssignment.objects
+            EquipmentAssignment.objects.within_watch()
             .filter(
                 employee_id__in=employee_ids,
                 status=AssignmentStatus.ACCEPTED,
