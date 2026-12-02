@@ -278,8 +278,214 @@
             escapeHtml: escapeHtml
         });
 
-        function renderDetailShiftReport(report) {
-            detailCharts.renderShiftReport(report);
+        var truckShiftPanel = document.querySelector("[data-gd-truck-shift]");
+        var detailShiftControls = document.querySelector("[data-gd-detail-shift-controls]");
+
+        var truckDialog = truckShiftPanel && truckShiftPanel.querySelector("dialog");
+        var truckPane = "plan";
+        var truckDestination = "";
+
+        function renderTruckShiftReport(report, plan) {
+            if (!truckShiftPanel) return false;
+            truckShiftPanel.hidden = !report;
+            detailLayer.classList.toggle("has-truck-shift-report", Boolean(report));
+            if (detailShiftControls) detailShiftControls.open = !report;
+            if (!report) {
+                if (truckDialog && truckDialog.open) truckDialog.close();
+                truckDestination = "";
+                return false;
+            }
+            if (detailPlanBox) detailPlanBox.hidden = true;
+
+            function field(name) {
+                return truckShiftPanel.querySelector("[data-gd-truck-shift-" + name + "]");
+            }
+            function renderRows(name, rows, statusClass) {
+                var body = field(name);
+                body.replaceChildren();
+                rows.forEach(function (row, index) {
+                    var tr = document.createElement("tr");
+                    if (statusClass) tr.className = statusClass(index);
+                    row.forEach(function (value) {
+                        var td = document.createElement("td");
+                        td.textContent = value || "—";
+                        tr.appendChild(td);
+                    });
+                    body.appendChild(tr);
+                });
+                field(name + "-empty").hidden = rows.length > 0;
+            }
+
+            var hasPlan = plan && plan.progress_percent != null;
+            var tripPlan = hasPlan && plan.plan_calculation_mode === "trips";
+            var tripPlural = new Intl.PluralRules("ru");
+            function tripValue(value) {
+                var form = tripPlural.select(Number(String(value).replace(/\s/g, "")));
+                var unit = {one: "рейс", few: "рейса", many: "рейсов", other: "рейса"};
+                return value + " " + unit[form];
+            }
+            function planValue(value) {
+                return tripPlan ? tripValue(value) : [value, plan.unit].filter(Boolean).join(" ");
+            }
+            var metrics = [
+                ["План", hasPlan ? planValue(plan.plan_value) : "Не назначен"],
+                [tripPlan && !report.has_driver_shift ? "Учтено погрузок" : "Факт",
+                    hasPlan ? planValue(plan.completed_value) : tripValue(report.completed_count)],
+                ["Выполнение", hasPlan ? plan.progress_percent + "%" : "—"]
+            ];
+            var metricList = field("metrics");
+            metricList.replaceChildren();
+            metrics.forEach(function (metric) {
+                var item = document.createElement("div");
+                var label = document.createElement("dt");
+                var value = document.createElement("dd");
+                label.textContent = metric[0];
+                value.textContent = metric[1];
+                item.append(label, value);
+                metricList.appendChild(item);
+            });
+            field("period").textContent = (report.has_driver_shift ? "С " : "Производственная смена с ") + report.started;
+            var trips = report.trips;
+            var routes = report.destinations;
+            var inTransit = trips.filter(function (row) { return row.status_code === "loaded_waiting_unload"; });
+            field("percent").textContent = hasPlan ? plan.progress_percent + "%" : "Без плана";
+            field("progress").hidden = !hasPlan;
+            field("progress").value = hasPlan ? Math.min(100, plan.progress_percent) : 0;
+            field("plan-summary").textContent = metrics[1][0] + " " + metrics[1][1] + (hasPlan ? " · план " + metrics[0][1] : "");
+            field("trip-total").textContent = String(report.completed_count);
+            field("transit").textContent = "Завершено · в пути " + inTransit.length;
+            field("route-total").textContent = String(routes.length);
+            var routePreview = field("top-route");
+            routePreview.replaceChildren();
+            routes.slice(0, 2).forEach(function (route) {
+                var label = document.createElement("small");
+                label.textContent = route.label + " · " + route.count;
+                var share = document.createElement("progress");
+                share.max = report.completed_count;
+                share.value = route.count;
+                share.setAttribute("aria-label", route.label + " · " + tripValue(route.count));
+                routePreview.append(label, share);
+            });
+            if (!routes.length) routePreview.textContent = "Пока без разгрузок";
+            var difference = hasPlan ? Number(String(plan.completed_value).replace(/\s/g, "").replace(",", ".")) -
+                Number(String(plan.plan_value).replace(/\s/g, "").replace(",", ".")) : NaN;
+            field("plan-gap").textContent = !hasPlan ? "Сменный план не назначен." :
+                difference === 0 ? "План выполнен." : Number.isFinite(difference) ?
+                (difference < 0 ? "До плана осталось " : "Сверх плана ") + planValue(Math.abs(difference).toLocaleString("ru-RU")) : "";
+            var destinations = field("destinations");
+            destinations.replaceChildren();
+            routes.forEach(function (route) {
+                var button = document.createElement("button");
+                button.type = "button";
+                button.dataset.truckDestination = route.label;
+                var label = document.createElement("span");
+                label.textContent = route.label;
+                var count = document.createElement("strong");
+                count.textContent = tripValue(route.count);
+                var bar = document.createElement("progress");
+                bar.max = report.completed_count;
+                bar.value = route.count;
+                bar.setAttribute("aria-label", "Доля завершённых рейсов");
+                button.append(label, count, bar);
+                destinations.appendChild(button);
+            });
+            if (!routes.length) destinations.textContent = "Завершённых рейсов пока нет.";
+            function renderTrips() {
+                var selection = truckDestination ? trips.filter(function (row) {
+                    return row.status_code === "completed" && row.destination === truckDestination;
+                }) : trips;
+                field("filter").textContent = truckDestination ? truckDestination + " · " + tripValue(selection.length) :
+                    "Завершено " + report.completed_count + " · в пути " + inTransit.length;
+                truckDialog.querySelector("[data-truck-reset]").hidden = !truckDestination;
+                renderRows("trips", selection.map(function (row) {
+                    var route = row.excavator + " → " + row.destination;
+                    return [row.loaded, row.unloaded, route + (row.rock ? "\n" + row.rock : ""),
+                        row.tonnage == null ? "" : Number(row.tonnage).toLocaleString("ru-RU") + " т", row.duration, row.status];
+                }), function (index) {
+                    return selection[index].status_code === "loaded_waiting_unload" ? "is-current" : "";
+                });
+                field("trip-table").hidden = !selection.length;
+            }
+            var downtime = report.downtimes;
+            field("downtime-total").textContent = downtime.total || "0 мин";
+            var longest = downtime.rows.reduce(function (best, row) {
+                return !best || row.seconds > best.seconds ? row : best;
+            }, null);
+            field("top-stop").textContent = longest ? longest.reason + " · " + longest.duration : "Простоев нет";
+            field("stop-summary").textContent = "В простое за смену " + downtime.total + " · интервалов " + downtime.rows.length;
+            renderRows("downtimes", downtime.rows.map(function (row) {
+                return [
+                    row.started + " — " + (row.ended || "сейчас"),
+                    row.reason + (row.carried_over ? " · с прошлой смены" : ""),
+                    row.duration
+                ];
+            }), function (index) {
+                return downtime.rows[index].ended ? "" : "is-current";
+            });
+            field("downtime-table").hidden = !downtime.rows.length;
+            var events = [];
+            function record(order, time, label, kind) {
+                if (order != null) events.push({order: order, time: time, label: label, kind: kind});
+            }
+            trips.forEach(function (row) {
+                record(row.load_order, row.loaded, "Погрузка · " + row.excavator + " → " + row.destination, "load");
+                record(row.unload_order, row.unloaded, "Разгрузка · " + row.destination, "unload");
+            });
+            downtime.rows.forEach(function (row) {
+                record(row.start_order, row.started, (row.carried_over ? "Продолжается простой · " : "Начало простоя · ") + row.reason, "stop");
+                if (row.ended) record(row.end_order, row.ended, "Окончен простой · " + row.reason, "stop");
+            });
+            var recent = field("recent");
+            recent.replaceChildren();
+            events.sort(function (a, b) { return b.order - a.order; }).slice(0, 3).forEach(function (event) {
+                var item = document.createElement("li");
+                item.dataset.kind = event.kind;
+                var time = document.createElement("strong");
+                time.textContent = event.time;
+                var label = document.createElement("span");
+                label.textContent = event.label;
+                item.append(time, label);
+                recent.appendChild(item);
+            });
+            if (!events.length) {
+                var empty = document.createElement("li");
+                empty.textContent = "Пока нет рейсов и простоев.";
+                recent.appendChild(empty);
+            }
+            var titles = {plan: "Сменный план", trips: "Рейсы смены", routes: "Точки разгрузки", stops: "Простои смены"};
+            function showPane(name) {
+                truckPane = name;
+                truckDialog.querySelector("h3").textContent = titles[name];
+                truckDialog.querySelectorAll("[data-truck-pane]").forEach(function (section) {
+                    section.hidden = section.dataset.truckPane !== name;
+                });
+                if (name === "trips") renderTrips();
+                if (!truckDialog.open) truckDialog.showModal();
+            }
+            truckShiftPanel.onclick = function (event) {
+                var button = event.target.closest("button");
+                if (!button) return;
+                if (button.hasAttribute("data-truck-close")) truckDialog.close();
+                if (button.dataset.truckOpen) {
+                    truckDestination = "";
+                    showPane(button.dataset.truckOpen);
+                }
+                if (button.hasAttribute("data-truck-destination") || button.hasAttribute("data-truck-reset")) {
+                    truckDestination = button.dataset.truckDestination || "";
+                    showPane("trips");
+                    truckDialog.querySelector("[data-truck-close]").focus();
+                }
+            };
+            if (truckDialog.open) showPane(truckPane);
+            return true;
+        }
+
+        function renderDetailShiftReport(report, plan) {
+            if (renderTruckShiftReport(report.truck_shift, plan)) {
+                if (detailShiftReport) detailShiftReport.hidden = true;
+            } else {
+                detailCharts.renderShiftReport(report);
+            }
         }
         function currentDispatcherBoardVersion() {
             var currentBoard = document.querySelector(".dispatcher-board");
@@ -314,6 +520,7 @@
             detailSettingsRuntime.reset();
             if (detailList) detailList.innerHTML = "";
             if (detailShiftReport) detailShiftReport.hidden = true;
+            renderTruckShiftReport(null);
             if (detailMeta) detailMeta.textContent = "";
             if (detailPlanBox) detailPlanBox.hidden = true;
             if (detailShiftBox) detailShiftBox.hidden = true;
@@ -909,7 +1116,7 @@
                     detailList.appendChild(value);
                 });
             }
-            renderDetailShiftReport(data.shift_report || {});
+            renderDetailShiftReport(data.shift_report || {}, data.plan);
             detailLayer.hidden = false;
             return true;
         }
@@ -1014,6 +1221,7 @@
         }
 
         function closeEquipmentCard() {
+            if (truckDialog && truckDialog.open) truckDialog.close();
             detailRequestToken += 1;
             if (detailRequestController) detailRequestController.abort();
             detailRequestController = null;
@@ -1120,7 +1328,7 @@
         });
 
         document.addEventListener("keydown", function (event) {
-            if (event.key === "Escape") closeEquipmentCard();
+            if (event.key === "Escape" && !(truckDialog && truckDialog.open)) closeEquipmentCard();
         });
 
 

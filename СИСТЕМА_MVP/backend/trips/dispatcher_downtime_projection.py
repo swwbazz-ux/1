@@ -278,3 +278,41 @@ def dispatcher_report_with_downtimes(report, equipment, shift, *, now=None, even
     merged['metrics'] = list(merged.get('metrics') or []) + metrics
     merged['charts'] = list(merged.get('charts') or []) + charts
     return merged
+
+
+def dispatcher_downtime_timeline(equipment, *, start, end, now, events=None):
+    if events is None:
+        events = (
+            DowntimeEvent.objects.filter(equipment=equipment, started_at__lt=end)
+            .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=start))
+            .select_related('reason')
+            .order_by('-started_at', '-pk')
+        )
+
+    rows = []
+    intervals = []
+    for event in events:
+        counted_from = max(event.started_at, start)
+        counted_until = min(event.ended_at or end, end)
+        if counted_until <= counted_from:
+            continue
+        intervals.append((counted_from, counted_until))
+        rows.append({
+            'started': format_dispatcher_datetime(counted_from),
+            'ended': '' if event.ended_at is None and end == now else format_dispatcher_datetime(counted_until),
+            'carried_over': event.started_at < start,
+            'start_order': counted_from.timestamp(),
+            'end_order': counted_until.timestamp(),
+            'seconds': (counted_until - counted_from).total_seconds(),
+            'reason': event.reason.button_label,
+            'duration': format_dispatcher_downtime_duration((counted_until - counted_from).total_seconds()),
+        })
+
+    # Overlapping events describe the same elapsed time on one truck.
+    total_seconds = 0
+    covered_until = start
+    for interval_start, interval_end in sorted(intervals):
+        if interval_end > covered_until:
+            total_seconds += (interval_end - max(interval_start, covered_until)).total_seconds()
+            covered_until = interval_end
+    return {'rows': rows, 'total': format_dispatcher_downtime_duration(total_seconds)}

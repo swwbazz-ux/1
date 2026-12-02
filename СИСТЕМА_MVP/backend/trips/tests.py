@@ -703,7 +703,7 @@ class DispatcherGarageCurrentStateTests(TestCase):
             is_critical=True,
         )
 
-    def build_dashboard(self, *, reporting_period=None):
+    def build_dashboard(self, *, reporting_period=None, equipment_card_ids=None):
         active_trips = Trip.objects.filter(status__in=(TripStatus.ACTIVE, TripStatus.LOADED_WAITING_UNLOAD))
         return build_dispatcher_dashboard_context(
             dispatcher_shift=self.shift,
@@ -717,6 +717,7 @@ class DispatcherGarageCurrentStateTests(TestCase):
             excavators=Equipment.objects.filter(equipment_type=self.excavator_type).order_by('garage_number'),
             recent_dispatcher_actions=[],
             reporting_period=reporting_period,
+            equipment_card_ids=equipment_card_ids,
         )
 
     def test_k5_board_uses_selected_rock_even_after_trips_with_old_rock(self):
@@ -1192,6 +1193,26 @@ class DispatcherGarageCurrentStateTests(TestCase):
         self.assertEqual(tile['plan']['fact_plan_label'], '1 / 3 рейса')
         self.assertEqual(tile['plan']['value'], truck_shift.plan_value)
         self.assertFalse(tile['plan_inactive_fill'])
+
+    def test_truck_shift_detail_counts_only_its_completed_trips_and_actual_destinations(self):
+        shift = self.open_equipment_shift(self.free_truck, employee_name='Водитель')
+        completed = self.create_completed_trip(truck=self.free_truck, excavator=self.excavator, unloading_shift=shift)
+        actual = DumpPoint.objects.create(name='Северный склад')
+        Trip.objects.filter(pk=completed.pk).update(actual_dump_point=actual)
+        self.create_completed_trip(truck=self.assigned_truck, excavator=self.excavator, unloading_shift=shift)
+        Trip.objects.create(
+            truck=self.free_truck, excavator=self.excavator, rock_type=self.rock, dump_point=self.dump_point,
+            status=TripStatus.LOADED_WAITING_UNLOAD, loaded_at=timezone.now(),
+        )
+
+        key = str(self.free_truck.pk)
+        card = self.build_dashboard(equipment_card_ids=[key])['equipment_cards'][key]
+        report = card['shift_report']['truck_shift']
+        self.assertEqual(report['completed_count'], 1)
+        self.assertEqual(report['destinations'], [{'label': str(actual), 'count': 1}])
+        self.assertCountEqual([row['status_code'] for row in report['trips']], [
+            TripStatus.LOADED_WAITING_UNLOAD, TripStatus.COMPLETED,
+        ])
 
     def test_assigned_truck_without_open_shift_uses_current_group_plan_with_neutral_fill(self):
         self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT

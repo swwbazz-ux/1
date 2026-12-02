@@ -1199,3 +1199,229 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) [data-gd-trip-history-message]:empty {
     display: none;
 }
+
+
+.gd-detail-shift-controls > summary {
+    display: none;
+}
+
+.has-truck-shift-report .gd-detail-shift-controls > summary {
+    display: list-item;
+    margin-top: 10px;
+    color: var(--gd-detail-muted);
+    cursor: pointer;
+}
+
+body.dispatcher-control-screen .has-truck-shift-report .gd-detail-hero-plan[hidden],
+.has-truck-shift-report .mm-detail-list {
+    display: none;
+}
+
+.gd-truck-shift {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.gd-truck-shift [hidden],
+.gd-truck-shift[hidden] {
+    display: none;
+}
+
+.gd-truck-shift-heading {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px 12px;
+    margin: 0;
+}
+
+.gd-truck-shift-heading h3 {
+    margin: 0;
+    font-size: 19px;
+}
+
+.gd-truck-shift-heading span,
+.gd-truck-shift-metrics dt {
+    color: var(--gd-detail-muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.gd-truck-shift-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 0;
+    overflow: hidden;
+    border: 1px solid var(--gd-detail-line);
+    border-radius: 8px;
+}
+
+.gd-truck-shift-metrics > div {
+    padding: 8px 12px;
+    overflow-wrap: anywhere;
+}
+
+.gd-truck-shift-metrics > div + div {
+    border-left: 1px solid var(--gd-detail-line);
+}
+
+.gd-truck-shift-metrics dd {
+    margin: 2px 0 0;
+    font-size: clamp(16px, 1.65vw, 23px);
+    font-weight: 800;
+}
+
+.gd-truck-shift-metrics > div:nth-child(3) dd {
+    color: var(--gd-green, #a2dc55);
+}
+
+.gd-truck-shift-scroll {
+    max-height: 184px;
+    margin-top: 6px;
+    overflow: auto;
+    border: 1px solid var(--gd-detail-line);
+    border-radius: 6px;
+    scrollbar-gutter: stable;
+}
+
+.gd-truck-shift-scroll table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 13px;
+    text-align: left;
+}
+
+.gd-truck-shift-scroll th,
+.gd-truck-shift-scroll td {
+    padding: 6px 8px;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.gd-truck-shift-scroll th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--gd-detail-panel);
+    color: var(--gd-detail-muted);
+    font-size: 11px;
+}
+
+.gd-truck-shift-scroll td {
+    border-top: 1px solid var(--gd-detail-line);
+}
+
+.gd-truck-shift-scroll td:last-child {
+    white-space: normal;
+    font-weight: 700;
+}
+
+.gd-truck-shift-scroll .is-current td:last-child {
+    color: var(--gd-green, #a2dc55);
+}
+
+@media (max-width: 640px) {
+    .gd-truck-shift-scroll th,
+    .gd-truck-shift-scroll td {
+        padding: 5px 4px;
+    }
+
+    .gd-truck-shift-metrics > div {
+        padding: 6px;
+    }
+}
+
+.gd-truck-menu {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.gd-truck-menu button, .gd-truck-routes button, .gd-truck-dialog button {
+    background: var(--gd-detail-panel);
+    color: var(--gd-detail-ink);
+    border: 1px solid var(--gd-detail-line);
+    border-radius: 8px;
+    cursor: pointer;
+    font: inherit;
+}
+
+.gd-truck-menu button {
+    --tile-color: var(--gd-cyan, #20aaca);
+    position: relative;
+    display: grid;
+    align-content: start;
+    justify-content: stretch;
+    justify-items: start;
+    gap: 3px;
+    text-align: left;
+    padding: 11px 26px 11px 13px;
+    border-inline-start: 3px solid var(--tile-color);
+    background: linear-gradient(110deg, color-mix(in srgb, var(--tile-color) 9%, var(--gd-detail-panel)), var(--gd-detail-panel));
+}
+
+.gd-truck-menu button:first-child { --tile-color: var(--gd-green, #81bc44); }
+.gd-truck-menu button:last-child { --tile-color: #db9953; }
+.gd-truck-menu button::after { content: "›"; position: absolute; right: 12px; top: 9px; font-size: 19px; }
+.gd-truck-shift button:is(:hover, :focus-visible) { outline: 2px solid currentColor; outline-offset: -2px; }
+.gd-truck-menu button strong { font-size: clamp(24px, 2.4vw, 32px); line-height: 1.05; }
+.gd-truck-menu button span { font-size: 14px; font-weight: 700; }
+.gd-truck-menu button small { font-size: 13px; color: var(--gd-detail-muted); }
+.gd-truck-shift progress { width: 100%; height: 6px; border: 0; accent-color: var(--tile-color, var(--gd-cyan, #20aaca)); }
+
+.gd-truck-recent h4 { margin: 2px 0 6px; }
+.gd-truck-recent ol { list-style: none; padding: 0; margin: 0; }
+.gd-truck-recent li { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; border-top: 1px solid var(--gd-detail-line); font-size: 14px; }
+.gd-truck-recent li::before { content: ""; flex: 0 0 7px; height: 7px; border-radius: 50%; background: var(--gd-cyan, #20aaca); }
+.gd-truck-recent li[data-kind="unload"]::before { background: var(--gd-green, #81bc44); }
+.gd-truck-recent li[data-kind="stop"]::before { background: #db9953; }
+.gd-truck-recent li strong { white-space: nowrap; }
+
+.gd-truck-dialog {
+    zoom: calc(1 / var(--gd-detail-zoom, 1));
+    box-sizing: border-box;
+    width: min(810px, calc(100vw - 24px));
+    max-height: 86dvh;
+    margin: auto;
+    padding: clamp(12px, 2.4vw, 26px);
+    overflow: auto;
+    background: var(--gd-detail-panel);
+    color: var(--gd-detail-ink);
+    border: 1px solid var(--gd-detail-line);
+    border-radius: 12px;
+}
+.gd-truck-dialog::backdrop { background: rgb(5 14 19 / 70%); }
+.gd-truck-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.gd-truck-dialog h3 { margin: 0; font-size: 22px; }
+.gd-truck-dialog button { padding: 8px 12px; }
+.gd-truck-dialog .gd-truck-shift-scroll { max-height: 58dvh; }
+.gd-truck-shift-scroll td:nth-child(3) { white-space: pre-line; }
+.gd-truck-routes { display: grid; gap: 8px; }
+.gd-truck-routes button { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 7px 12px; text-align: left; }
+.gd-truck-routes progress { grid-column: 1 / -1; }
+@media (max-width: 640px) {
+    .gd-truck-dialog .gd-truck-shift-scroll table { font-size: 12px; }
+    .gd-truck-dialog .gd-truck-shift-scroll th { font-size: 11px; }
+}
+
+.gd-truck-dialog header button { flex: 0 0 auto; width: auto; min-width: 5em; }
+@media (max-width: 640px) {
+    .dispatcher-canvas:has(.has-truck-shift-report:not([hidden])) {
+        inset: 0; width: 100%; height: 100dvh; transform: none;
+    }
+    .dispatcher-canvas:has(.has-truck-shift-report:not([hidden])) > .dispatcher-shell {
+        transform: none; width: 100%; height: 100%;
+    }
+    body.dispatcher-control-screen:not(.mining-master-mobile-screen) .has-truck-shift-report .mm-equipment-detail-panel {
+        --gd-detail-zoom: 1;
+        width: calc(100vw - 12px);
+        max-height: calc(100dvh - 16px);
+    }
+}
+
+.gd-truck-route-preview { width: 100%; display: grid; grid-template-columns: minmax(0, auto) minmax(24px, 1fr); align-items: center; gap: 3px 8px; }
+.gd-truck-route-preview small { font-weight: 500; overflow-wrap: anywhere; }

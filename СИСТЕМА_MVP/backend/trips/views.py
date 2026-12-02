@@ -153,6 +153,7 @@ from .dispatcher_downtime_projection import (
     dispatcher_downtime_count_label,
     dispatcher_downtime_report_extras,
     dispatcher_downtime_row_meta,
+    dispatcher_downtime_timeline,
     dispatcher_report_with_downtimes,
     dispatcher_shift_downtime_events_by_equipment,
     dispatcher_shift_downtime_rows,
@@ -2111,14 +2112,58 @@ def build_dispatcher_dashboard_context(
 
     def dispatcher_card_shift_report(equipment, equipment_kind):
         """Отчёт карточки: рейсы и простои текущей смены самой техники."""
-        report = dispatcher_shift_report_for_equipment(
-            equipment,
-            equipment_kind=equipment_kind,
-            shift_trips=dispatcher_card_shift_trips(equipment),
+        compact_truck = (
+            equipment and equipment_kind == 'Самосвал'
+            and requested_equipment_card_ids is not None
+            and not is_mining_master_reporting_period
         )
+        trips = dispatcher_card_shift_trips(equipment, full_timeline=compact_truck)
+        if compact_truck:
+            shift = open_shift_by_equipment_id.get(equipment.id)
+            start = shift.opened_at if shift else production_shift_start
+            end = dashboard_now if shift else min(dashboard_now, production_shift_end)
+            destinations = {}
+            rows = []
+            completed_count = 0
+            for trip in trips:
+                destination = trip.actual_dump_point or trip.assigned_dump_point or trip.dump_point
+                completed = trip.status == TripStatus.COMPLETED
+                if completed:
+                    completed_count += 1
+                    label = str(destination) if destination else 'Точка не указана'
+                    destinations[label] = destinations.get(label, 0) + 1
+                rows.append({
+                    'loaded': format_dispatcher_datetime(trip.loaded_at),
+                    'unloaded': format_dispatcher_datetime(trip.completed_at) if completed else '',
+                    'load_order': trip.loaded_at.timestamp() if trip.loaded_at else None,
+                    'unload_order': trip.completed_at.timestamp() if completed and trip.completed_at else None,
+                    'excavator': dispatcher_complex_label(trip.excavator),
+                    'destination': str(destination) if destination else 'Точка не указана',
+                    'rock': str(trip.rock_type) if trip.rock_type else '',
+                    'tonnage': trip.tonnage,
+                    'duration': format_dispatcher_downtime_duration((trip.completed_at - trip.loaded_at).total_seconds())
+                    if completed and trip.completed_at and trip.loaded_at and trip.completed_at >= trip.loaded_at else '',
+                    'status': 'В пути' if trip.status == TripStatus.LOADED_WAITING_UNLOAD else trip.get_status_display(),
+                    'status_code': trip.status,
+                })
+            return {'truck_shift': {
+                'started': format_dispatcher_datetime(start),
+                'has_driver_shift': bool(shift),
+                'completed_count': completed_count,
+                'trips': rows,
+                'destinations': [
+                    {'label': label, 'count': count}
+                    for label, count in sorted(destinations.items(), key=lambda item: (-item[1], item[0]))
+                ],
+                'downtimes': dispatcher_downtime_timeline(
+                    equipment, start=start, end=end, now=dashboard_now,
+                    events=shifts_downtime_events[equipment.id] if shift and shifts_downtime_events is not None else None,
+                ),
+            }}
+        report = dispatcher_shift_report_for_equipment(equipment, equipment_kind=equipment_kind, shift_trips=trips)
         return card_report_with_downtimes(report, equipment)
 
-    def dispatcher_card_shift_trips(equipment):
+    def dispatcher_card_shift_trips(equipment, *, full_timeline=False):
         """Рейсы для блока «смена на текущий момент» в карточке техники.
 
         Сводки доски привязаны к смене диспетчера, и это правильно: доска —
@@ -2143,8 +2188,8 @@ def build_dispatcher_dashboard_context(
             scope = Q(truck_id=equipment.id) & loaded_in_production_shift
         elif equipment_is_truck(equipment):
             # Рейс попадает в смену водителя по выгрузке — так же считает план.
-            scope = Q(unloading_shift_id=equipment_shift.id) | Q(
-                truck_id=equipment.id, status__in=OPEN_TRIP_STATUSES
+            scope = Q(truck_id=equipment.id) & (
+                Q(unloading_shift_id=equipment_shift.id) | Q(status__in=OPEN_TRIP_STATUSES)
             )
         else:
             scope = Q(loading_shift_id=equipment_shift.id) | Q(
@@ -2154,9 +2199,13 @@ def build_dispatcher_dashboard_context(
             Trip.objects
             .filter(scope)
             .exclude(status=TripStatus.CANCELLED)
-            .select_related('truck', 'excavator', 'rock_type', 'dump_point', 'actual_dump_point')
-            .order_by('-created_at', '-id')
+            .select_related('truck', 'excavator', 'rock_type', 'dump_point', 'actual_dump_point', 'assigned_dump_point')
         )
+        if full_timeline:
+            return sorted(
+                trips, key=lambda trip: (trip.completed_at or trip.loaded_at or trip.created_at, trip.pk), reverse=True,
+            )
+        trips = trips.order_by('-created_at', '-id')
         return list(trips[:200] if has_equipment_shift else trips)
     equipment_state_map = get_equipment_state_ui_map()
 
