@@ -7,12 +7,13 @@
     const navSelector = ".dispatcher-nav";
     const frameSelector = "iframe[data-cr-planning-frame], iframe[data-cr-report-frame]";
     const mounts = navSelector + ", " + frameSelector;
+    const labels = {connected:"Остановить",wifi:"Готовим Wi-Fi…",connecting:"Подключаем…",stopping:"Останавливаем…"};
     const css = `
 .dispatcher-nav[data-cr-tv-nav]{grid-template-columns:repeat(5,minmax(0,1fr))!important;width:100%!important;max-width:none!important;gap:calc(8px / var(--cr-mm-scale,1))!important;align-items:center}
 .dispatcher-nav .cr-mm-tv-button{box-sizing:border-box!important;display:inline-flex;align-items:center;justify-content:center;gap:calc(6px / var(--cr-mm-scale,1));height:calc(44px / var(--cr-mm-scale,1));min-height:calc(44px / var(--cr-mm-scale,1))!important;max-height:calc(44px / var(--cr-mm-scale,1));padding:0 calc(8px / var(--cr-mm-scale,1));border:1px solid #647b86;border-radius:6px;background:#11252f;color:#dce8ed;font:inherit;font-size:calc(12px / var(--cr-mm-scale,1))!important;font-weight:700;text-decoration:none;white-space:nowrap;cursor:pointer}
 .cr-mm-tv-button svg{width:calc(22px / var(--cr-mm-scale,1));height:calc(22px / var(--cr-mm-scale,1));flex:none}
 .dispatcher-nav .cr-mm-tv-button[data-state=connected]{border-color:#7edb42;color:#9cef64;background:#15311b}
-.dispatcher-nav .cr-mm-tv-button[data-state=connecting]{border-color:#ffd200;color:#ffd200}
+.dispatcher-nav .cr-mm-tv-button:is([data-state=wifi],[data-state=connecting]){border-color:#ffd200;color:#ffd200}
 @media print{.cr-mm-tv-button{display:none!important}}
 `;
     function send(op) { global.CopperFieldPage?.postMessage(JSON.stringify({op:"tv_action",action:op})); }
@@ -38,10 +39,11 @@
                 nav.appendChild(button);
                 console.info("cr-tv: button mounted");
             }
-            const text=state.phase==="connected"?"Остановить":state.phase==="connecting"?"Подключаем…":state.phase==="stopping"?"Останавливаем…":"На ТВ";
+            const text=labels[state.phase]||"На ТВ";
             if (button.querySelector("span").textContent!==text) button.querySelector("span").textContent=text;
             if (button.dataset.state!==state.phase) button.dataset.state=state.phase;
-            const aria=state.phase==="connected"?"Остановить показ на ТВ":"Показать приложение на ТВ";
+            const aria=state.phase==="connected"?"Остановить показ на ТВ":
+                state.phase==="wifi"||state.phase==="connecting"?"Отменить подключение ТВ":"Показать приложение на ТВ";
             if(button.getAttribute("aria-label")!==aria)button.setAttribute("aria-label",aria);
             const title=(state.name?"ТВ: "+state.name:"Первое подключение телевизора")+". Удерживайте для выбора другого ТВ.";
             if(button.title!==title)button.title=title;
