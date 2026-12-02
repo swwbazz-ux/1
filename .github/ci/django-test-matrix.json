@@ -33,7 +33,7 @@
     {
       "name": "settlement-extended",
       "apps": [],
-      "tests": "settlement.test_control settlement.test_validator settlement.test_arrival_roster_cohort_readiness settlement.test_arrival_roster_cohort_auto_integration settlement.test_arrival_roster_cohort_creation settlement.test_arrival_roster_routing_queue settlement.test_arrival_roster_cohort_preview_ui settlement.test_cohort_member_watch_profile_provenance settlement.test_arrival_roster_cohort_creation_ui settlement.test_arrival_roster_cohort_provenance settlement.test_arrival_roster_cohort_creation_view"
+      "tests": "settlement.test_control settlement.test_validator settlement.test_arrival_roster_cohort_readiness settlement.test_arrival_roster_cohort_auto_integration settlement.test_arrival_roster_cohort_creation settlement.test_arrival_roster_routing_queue settlement.test_arrival_roster_cohort_preview_ui settlement.test_cohort_member_watch_profile_provenance settlement.test_arrival_roster_cohort_creation_ui settlement.test_arrival_roster_cohort_provenance settlement.test_arrival_roster_cohort_creation_view settlement.test_auto_settlement_250 settlement.test_clerk_shifts settlement.test_current_housing_import settlement.test_external_resident_views settlement.test_fund_panel settlement.test_fund_panel_ui settlement.test_m4_map_import settlement.test_resolver_scarcity_matching settlement.test_room_card_anchor_badge settlement.test_t029_b1c_qa settlement.test_temporary_placement settlement.test_watch_arrival"
     }
   ],
   "postgresql": [
