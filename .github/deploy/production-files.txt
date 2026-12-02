@@ -1,3 +1,6 @@
-СИСТЕМА_MVP/backend/static/css/settlement-map-header.css
-СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
+СИСТЕМА_MVP/backend/static/css/dispatcher-detail-overrides-v1.css
+СИСТЕМА_MVP/backend/static/js/dispatcher-detail-v1.js
+СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
+СИСТЕМА_MVP/backend/templates/trips/includes/dispatcher_equipment_detail.html
+СИСТЕМА_MVP/backend/trips/dispatcher_trip_commands.py
+СИСТЕМА_MVP/backend/trips/views.py
