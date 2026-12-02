@@ -1,0 +1,379 @@
+from collections import Counter, defaultdict
+from datetime import date
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from assignments.models import CrewPlanSlot, CrewPlanStatus
+from assignments.services import equipment_queryset_for_work_role, validate_employee_equipment_organization
+from core.production_time import production_day_bounds, production_work_date
+from references.models import Equipment
+from rotations.employee_watch_profile_changes import resolve_employee_watch_profile
+from rotations.models import ArrivalRosterRoutingBatch, ArrivalRosterRoutingRow, ArrivalRosterVersion
+from shifts.brigade_phase_calendar import resolve_confirmed_brigade_phase
+from shifts.models import WatchPeriod
+from users.models import Employee
+from users.work_profiles import active_temporary_work_transfer, effective_specialization
+
+from .bed_availability import planned_blocked_bed_ids
+from .control import ensure_control_lease
+from .intervals import occupancy_overlaps_period
+from .models import EmployeeBedOccupancy, PhysicalBed, SettlementResident, SettlementWatchTemplate, WatchArrivalDraft
+from .personnel_categories import employee_settlement_category
+from .services import effective_occupancy_at_q
+from .temporary_placement import preview_bed_checkin
+from .watch_templates import store_watch_snapshot
+
+
+SOURCE_KIND = 'brigade_watch_archive'
+OPPOSITE = {'day': 'night', 'night': 'day'}
+SHIFT_LABEL = {'day': 'День', 'night': 'Ночь'}
+
+
+def archives():
+    return SettlementWatchTemplate.objects.filter(snapshot__source_kind=SOURCE_KIND)
+
+
+def confirmed_roster(period):
+    batches = list(ArrivalRosterRoutingBatch.objects.filter(
+        watch_period=period, arrival_roster_version__status=ArrivalRosterVersion.Status.CONFIRMED,
+        arrival_roster_version__superseded_at__isnull=True,
+        arrival_roster_version__confirmed_by_access__role__code='timekeeper',
+    ).select_related('arrival_roster_version')[:2])
+    if len(batches) != 1:
+        raise ValidationError('Требуется одна актуальная версия списка заезда, утверждённая табельщиком.')
+    return batches[0]
+
+
+def brigade_rows(batch, schedule_id, brigade):
+    composition = batch.watch_period.watch_composition_id
+    for row in batch.rows.filter(employee__isnull=False).select_related('employee'):
+        profile = row.employee
+        if profile.is_active and profile.status == Employee.Status.ACTIVE:
+            profile = resolve_employee_watch_profile(employee_id=row.employee_id, watch_period_id=batch.watch_period_id)
+        if (profile.work_schedule_id, profile.brigade_number, profile.watch_composition_id) == (schedule_id, brigade, composition):
+            yield row
+
+
+def phase(period, schedule_id, brigade):
+    return resolve_confirmed_brigade_phase(
+        watch_period_id=period.pk, work_schedule_id=schedule_id, brigade_number=brigade,
+    )
+
+
+@transaction.atomic
+def capture_archive(*, period, schedule_id, brigade, access, temporary_slots):
+    moment = timezone.now()
+    day = production_work_date(moment)
+    if not period.watch_composition_id or not period.starts_on <= day <= period.ends_on:
+        raise ValidationError('Для снимка выберите текущую календарную вахту с составом.')
+    batch = confirmed_roster(period)
+    source_phase = phase(period, schedule_id, brigade)
+    if source_phase.phase not in OPPOSITE:
+        raise ValidationError('Бригада на межвахте.')
+    ensure_control_lease()
+    members = {}
+    for row in brigade_rows(batch, schedule_id, brigade):
+        if row.participation_snapshot.get('participation_status') not in ('arriving', 'additional', 'extended'):
+            continue
+        if row.employee_id in members:
+            raise ValidationError('В исходном списке есть повторяющиеся сотрудники.')
+        members[row.employee_id] = row
+    if not members:
+        raise ValidationError('В утверждённом списке нет сотрудников выбранной бригады и графика.')
+    stays = defaultdict(list)
+    for stay in EmployeeBedOccupancy.objects.filter(
+        effective_occupancy_at_q(moment), resident__employee_id__in=members,
+    ).select_related('resident', 'physical_bed'):
+        stays[stay.resident.employee_id].append(stay)
+    work = defaultdict(list)
+    slots = CrewPlanSlot.objects.filter(plan__status=CrewPlanStatus.PUBLISHED, plan__work_date=day).filter(
+        Q(employee_id__in=members) | Q(secondary_employee_id__in=members) | Q(reported_employee_id__in=members),
+    ).select_related('equipment', 'plan')
+    for slot in slots:
+        for employee_id, primary in ((slot.employee_id, True), (slot.secondary_employee_id, False), (slot.reported_employee_id, False)):
+            if employee_id not in members:
+                continue
+            employee = members[employee_id].employee
+            work[employee_id].append({
+                'slot': slot.pk, 'plan': slot.plan_id, 'role': slot.plan.role_id,
+                'equipment': slot.equipment_id, 'machine': slot.equipment.garage_number, 'shift': slot.shift_type,
+                'temporary': not primary or slot.pk in temporary_slots or bool(active_temporary_work_transfer(employee, as_of=day)),
+            })
+    if temporary_slots - {place['slot'] for places in work.values() for place in places}:
+        raise ValidationError('Указано временное место из другой бригады или даты.')
+    entries = {}
+    for pk, member in members.items():
+        stay = stays[pk][0] if len(stays[pk]) == 1 else None
+        entries[str(pk)] = {
+            'name': member.employee.full_name,
+            'bed': stay.physical_bed.stable_id if stay else '',
+            'occupancy': stay.pk if stay else None,
+            'housing_shift': stay.work_shift if stay else '',
+            'housing_start': stay.starts_at.isoformat() if stay else '',
+            'housing_end': stay.ends_at.isoformat() if stay and stay.ends_at else '',
+            'work': work[pk],
+        }
+    snapshot = {
+        'source_kind': SOURCE_KIND, 'schema_version': 1, 'entries': entries,
+        'schedule': schedule_id, 'brigade': brigade, 'roster': batch.arrival_roster_version_id,
+        'composition': period.watch_composition_id,
+        'starts': period.starts_on.isoformat(), 'ends': period.ends_on.isoformat(),
+        'phase': source_phase.phase, 'phase_version': source_phase.version_id,
+    }
+    name = f'{period.name} · бригада {brigade}'[:128]
+    return store_watch_snapshot(snapshot, name, day, moment, period, access)[0]
+
+
+def latest_archive(target, schedule_id, brigade):
+    return archives().filter(
+        snapshot__composition=target.watch_composition_id, snapshot__ends__lt=target.starts_on.isoformat(),
+        snapshot__schedule=schedule_id, snapshot__brigade=brigade,
+    ).order_by('-snapshot__ends', '-saved_at', '-pk').first()
+
+
+def _equipment_issue(equipment_id, employee, role_id, shift, date_from, date_until):
+    equipment = Equipment.objects.filter(pk=equipment_id, is_active=True, equipment_type__is_active=True).first()
+    if not equipment:
+        return 'Техника недоступна.'
+    if CrewPlanSlot.objects.filter(
+        plan__status=CrewPlanStatus.PUBLISHED, plan__work_date__range=(date_from, date_until),
+        equipment_id=equipment_id, shift_type=shift,
+    ).filter(
+        Q(employee__isnull=False) | Q(secondary_employee__isnull=False) | Q(reported_employee__isnull=False),
+    ).exists():
+        return 'Это место уже занято в опубликованной расстановке на даты заезда.'
+    specialization = effective_specialization(employee, as_of=date_from, infer_from_position=True)
+    if not specialization or (role_id is not None and specialization.access_role_id != role_id):
+        return 'Действующая специализация не подтверждает это рабочее место.'
+    if not equipment_queryset_for_work_role(specialization.access_role.code).filter(pk=equipment.pk).exists():
+        return 'Тип техники не соответствует рабочей роли.'
+    try:
+        validate_employee_equipment_organization(employee, equipment)
+    except ValidationError as error:
+        return ' '.join(error.messages)
+    return ''
+
+
+def _placement_issue(source, employee, source_phase, target_phase, date_from, date_until):
+    if source['temporary']:
+        return 'В прошлом заезде была временная подмена.'
+    shift = OPPOSITE.get(source['shift'])
+    if not shift or source['shift'] != source_phase or target_phase.phase != shift:
+        return 'Противоположная смена расходится с подтверждённым графиком.'
+    return _equipment_issue(source['equipment'], employee, source['role'], shift, date_from, date_until)
+
+
+def _rows(source, target, batch, target_phase, decisions):
+    result = {}
+    previous = source.snapshot['entries']
+    brigade = source.snapshot['brigade']
+    schedule = source.snapshot['schedule']
+    members = defaultdict(list)
+    successors = {person: key for key, person in decisions.items() if isinstance(person, str)}
+    for item in brigade_rows(batch, schedule, brigade):
+        members[str(item.employee_id)].append(item)
+    for key in sorted(previous.keys() | members.keys(), key=int):
+        old = previous.get(key)
+        records = members[key]
+        member = records[0] if len(records) == 1 else None
+        employee = member.employee if member else None
+        participation = member.participation_snapshot.get('participation_status') if member else ''
+        dates = member.dates_snapshot if member else {}
+        arrival = date.fromisoformat(dates['arrival_on']) if dates.get('arrival_on') else None
+        departure = date.fromisoformat(dates['departure_on']) if dates.get('departure_on') else None
+        dismissed = Employee.objects.filter(pk=int(key), status=Employee.Status.DISMISSED).exists()
+        item = {'name': employee.full_name if employee else (old or {}).get('name', f'Сотрудник №{key}'),
+                'equipment': None, 'shift': '', 'bed': '', 'issue': '',
+                'newcomer': not old and bool(member), 'dismissed': dismissed,
+                'arrival': arrival.isoformat() if arrival else '', 'departure': departure.isoformat() if departure else ''}
+        decision = decisions.get(key)
+        manual = decision.get('equipment') if isinstance(decision, dict) else None
+        replacement = decision if isinstance(decision, str) else None
+        if dismissed:
+            item['issue'] = 'Уволен. Постоянная замена требует решения заместителя.'
+        elif len(records) > 1:
+            item['issue'] = 'В списке заезда несколько строк с этим ID.'
+        elif not member or participation not in ('arriving', 'additional'):
+            item['issue'] = 'Не подтверждён приезд. Место не освобождается для постоянной замены.'
+        elif member.route_state == ArrivalRosterRoutingRow.RouteState.REVIEW_REQUIRED:
+            item['issue'] = 'Строка списка заезда требует проверки перед назначением.'
+        elif not employee.is_active or employee.status != Employee.Status.ACTIVE:
+            item['issue'] = 'Карточка сотрудника неактивна.'
+        elif not arrival or not departure or not target.starts_on <= arrival <= departure <= target.ends_on:
+            item['issue'] = 'Даты сотрудника отсутствуют или выходят за границы целевой вахты.'
+        elif arrival > target.starts_on:
+            item['issue'] = 'Заезжает позже начала вахты. Требуется сверка.'
+        elif manual:
+            shift = target_phase.phase
+            item['issue'] = (_equipment_issue(manual, employee, None, shift, arrival, departure)
+                             if shift in SHIFT_LABEL else 'Для бригады не подтверждена рабочая смена.')
+            if not item['issue']:
+                item.update(equipment=manual, machine=Equipment.objects.get(pk=manual).garage_number,
+                            shift=SHIFT_LABEL[shift], work_shift=shift)
+        elif not old and not replacement:
+            item['issue'] = 'Новичок. Требуется ручное назначение заместителя.'
+        else:
+            base = previous.get(replacement) if replacement else old
+            if not base or (replacement and not Employee.objects.filter(pk=replacement, status=Employee.Status.DISMISSED).exists()):
+                item['issue'] = 'Предшественник для ручной замены больше не подтверждён.'
+            elif len(base['work']) != 1:
+                item['issue'] = 'Нет одного подтверждённого рабочего места в архиве.'
+            else:
+                work = base['work'][0]
+                item['candidate'] = work['machine']
+                item['issue'] = _placement_issue(work, employee, source.snapshot['phase'], target_phase, arrival, departure)
+                if not item['issue']:
+                    item.update(equipment=work['equipment'], machine=work['machine'],
+                                shift=SHIFT_LABEL[target_phase.phase], work_shift=target_phase.phase,
+                                bed=base['bed'], predecessor=replacement)
+        result[key] = item
+    counts = Counter((row['equipment'], row['shift']) for row in result.values() if row['equipment'])
+    other_projects = WatchArrivalDraft.objects.filter(
+        approved_at__isnull=False, target__starts_on__lte=target.ends_on, target__ends_on__gte=target.starts_on,
+    ).exclude(target=target, work_schedule_id=schedule, brigade_number=brigade)
+    other_rows = [item for project in other_projects.values_list('rows', flat=True) for item in project.values()
+                  if item['equipment']]
+    for row in result.values():
+        if not row['equipment']:
+            continue
+        issue = ''
+        if counts[row['equipment'], row['shift']] > 1:
+            issue = 'На это рабочее место претендует несколько сотрудников.'
+        elif any(item['equipment'] == row['equipment'] and item['shift'] == row['shift']
+                 and item['arrival'] <= row['departure'] and row['arrival'] <= item['departure'] for item in other_rows):
+            issue = 'Рабочее место занято в другом утверждённом проекте заезда.'
+        if issue:
+            row.update(equipment=None, bed='', issue=issue)
+    for predecessor, successor in successors.items():
+        if result.get(predecessor, {}).get('dismissed') and result.get(successor, {}).get('equipment'):
+            result[predecessor]['issue'] = f'Уволен. Место предложено сотруднику {result[successor]["name"]}.'
+    return result
+
+
+@transaction.atomic
+def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None, revision=None,
+                  replacement=None, manual_equipment=None, approve=False):
+    target = WatchPeriod.objects.select_for_update().get(pk=target_id)
+    if not target.is_active or target.starts_on <= production_work_date():
+        raise ValidationError('Проект можно менять только до начала целевой вахты.')
+    draft = WatchArrivalDraft.objects.filter(target=target, work_schedule_id=schedule_id, brigade_number=brigade).first()
+    if draft_id is not None and (not draft or draft.pk != draft_id or draft.revision != revision):
+        raise ValidationError('Проект уже изменился. Откройте свежую версию.')
+    if draft and draft.approved_at:
+        raise ValidationError('Проект уже утверждён.')
+    if approve:
+        ensure_control_lease()
+    source = draft.source if draft else latest_archive(target, schedule_id, brigade)
+    if not source:
+        raise ValidationError('Нет архивного снимка предыдущей вахты этой бригады.')
+    batch = confirmed_roster(target)
+    target_phase = phase(target, schedule_id, brigade)
+    decisions = dict(draft.decisions) if draft else {}
+    if replacement or manual_equipment:
+        newcomer, predecessor = replacement or manual_equipment
+        if newcomer in source.snapshot['entries'] or not (draft.rows.get(newcomer) or {}).get('newcomer'):
+            raise ValidationError('Для замены выберите новичка из этого списка.')
+        if manual_equipment:
+            equipment_id = predecessor
+            if not Equipment.objects.filter(pk=equipment_id, is_active=True).exists():
+                raise ValidationError('Выберите действующую технику.')
+            if any(place['equipment'] == equipment_id for row in source.snapshot['entries'].values() for place in row['work']):
+                raise ValidationError('Для места из архива укажите конкретного предшественника в форме постоянной замены.')
+            decisions[newcomer] = {'equipment': equipment_id}
+        elif not predecessor:
+            decisions.pop(newcomer, None)
+        else:
+            old = source.snapshot['entries'].get(predecessor)
+            if (not old or len(old['work']) != 1 or old['work'][0]['temporary']
+                    or not Employee.objects.filter(pk=predecessor, status=Employee.Status.DISMISSED).exists()):
+                raise ValidationError('Выберите постоянное рабочее место уволенного сотрудника этой бригады.')
+            if any(owner != newcomer and person == predecessor for owner, person in decisions.items()):
+                raise ValidationError('Это постоянное место уже выбрано для другого новичка.')
+            decisions[newcomer] = predecessor
+    rows = _rows(source, target, batch, target_phase, decisions)
+    if approve and (not draft or rows != draft.rows or draft.roster_id != batch.arrival_roster_version_id):
+        raise ValidationError('Входные данные изменились. Пересчитайте проект перед утверждением.')
+    if approve and not any(row['equipment'] for row in rows.values()):
+        raise ValidationError('В проекте нет проверенных назначений.')
+    if not draft:
+        return WatchArrivalDraft.objects.create(
+            source=source, target=target, work_schedule_id=schedule_id, brigade_number=brigade,
+            roster=batch.arrival_roster_version, rows=rows,
+        )
+    if approve:
+        draft.approved_at = timezone.now()
+        draft.approved_by = actor
+    if approve or rows != draft.rows or decisions != draft.decisions or draft.roster_id != batch.arrival_roster_version_id:
+        draft.rows, draft.decisions, draft.roster = rows, decisions, batch.arrival_roster_version
+        draft.revision += 1
+        draft.save()
+    return draft
+
+
+def housing_suggestions(draft):
+    if not draft.approved_at:
+        return []
+    batch = confirmed_roster(draft.target)
+    if batch.arrival_roster_version_id != draft.roster_id:
+        raise ValidationError('Утверждённый список изменился. Требуется повторная сверка проекта.')
+    current_phase = phase(draft.target, draft.work_schedule_id, draft.brigade_number)
+    if _rows(draft.source, draft.target, batch, current_phase, draft.decisions) != draft.rows:
+        raise ValidationError('Расстановка, график или состав изменились. Требуется повторная сверка проекта.')
+    results = []
+    proposed = defaultdict(list)
+    proposed_rooms = defaultdict(list)
+    for key, row in draft.rows.items():
+        if not row['equipment']:
+            continue
+        bed_code = row['bed']
+        issue = ''
+        try:
+            if not bed_code:
+                raise ValidationError('В архиве нет однозначной койки. Выберите место вручную.')
+            bed = PhysicalBed.objects.select_related('room__dormitory').get(stable_id=bed_code)
+            if not bed.room.dormitory.is_active:
+                raise ValidationError('Общежитие недоступно.')
+            resident = SettlementResident.objects.get(employee_id=key, status=SettlementResident.Status.ACTIVE)
+            start, _ = production_day_bounds(date.fromisoformat(row['arrival']))
+            _, end = production_day_bounds(date.fromisoformat(row['departure']))
+            if bed.pk in planned_blocked_bed_ids(bed_ids=[bed.pk]):
+                raise ValidationError('Койка в резерве или подготовлена для другого приезда.')
+            preview_bed_checkin(resident=resident, bed_stable_id=bed_code, starts_at=start, ends_at=end,
+                                confirm_itr=False, basis='')
+            proposed[bed.room_id, bed.block].append((len(results), start, end))
+            proposed_rooms[bed.room_id].append((len(results), start, end, resident.employee.sex,
+                                                employee_settlement_category(resident.employee)))
+        except ValidationError as error:
+            issue = ' '.join(error.messages)
+        except (PhysicalBed.DoesNotExist, SettlementResident.DoesNotExist):
+            issue = 'В жилфонде отсутствует койка или карточка жильца.'
+        results.append({**row, 'housing_issue': issue})
+    counts = Counter(row['bed'] for row in results if row['bed'])
+    for row in results:
+        if row['bed'] and counts[row['bed']] > 1:
+            row['housing_issue'] = 'В проекте несколько сотрудников претендуют на эту койку.'
+    for (room_id, block), candidates in proposed.items():
+        existing = list(EmployeeBedOccupancy.objects.filter(
+            physical_bed__room_id=room_id, physical_bed__block=block,
+            replaced_by_application__isnull=True, replaced_by_occupancy__isnull=True,
+        ))
+        for index, start, end in candidates:
+            row = results[index]
+            shift = row['work_shift']
+            others = sum(1 for peer, begins, finishes in candidates
+                         if peer != index and results[peer]['work_shift'] == shift and begins < end and start < finishes)
+            overlapping = [stay for stay in existing if occupancy_overlaps_period(occupancy=stay, starts_at=start, ends_at=end)]
+            same_or_unknown = sum(1 for stay in overlapping if stay.work_shift in (shift, '', None))
+            if not row['housing_issue'] and others + same_or_unknown >= 2:
+                row['housing_issue'] = 'В этом блоке возможно трое в одну смену. Проверьте даты и смены жильцов.'
+    for proposals in proposed_rooms.values():
+        for index, start, end, sex, category in proposals:
+            if not results[index]['housing_issue'] and any(
+                peer != index and begins < end and start < finishes and (sex != peer_sex or category != peer_category)
+                for peer, begins, finishes, peer_sex, peer_category in proposals
+            ):
+                results[index]['housing_issue'] = 'В проекте пересекаются несовместимые заселения в одну комнату.'
+    return results

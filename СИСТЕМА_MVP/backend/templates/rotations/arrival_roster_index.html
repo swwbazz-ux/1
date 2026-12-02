@@ -34,6 +34,7 @@
     </header>
 
     <main class="admin-console-page rotation-page">
+        <a class="admin-button admin-button-secondary" href="{% url 'timekeeper_watch_arrivals' %}">Архив вахт и проекты заезда</a>
         {% for message in messages %}<div class="message {{ message.tags }}" role="status">{{ message }}</div>{% endfor %}
         <section class="rotation-page-heading">
             <div>

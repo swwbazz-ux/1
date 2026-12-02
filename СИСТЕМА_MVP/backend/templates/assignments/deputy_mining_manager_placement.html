@@ -13,6 +13,7 @@
     {% include "includes/deputy_mining_manager_header.html" with active_section="placement" screen_title="Расстановка" screen_subtitle="Расстановка сотрудников по технике на две смены." %}
 
     <main class="admin-console-page deputy-planning-page" data-deputy-planning-root>
+        <a class="admin-button admin-button-secondary" href="{% url 'deputy_watch_arrivals' %}">Проекты заезда</a>
         <section class="deputy-planning-toolbar" aria-label="Управление расстановкой">
             <nav class="deputy-category-nav" data-category-nav data-placement-url="{% url 'deputy_mining_manager_placement_data' %}"
                  data-off-equipment-url="{% url 'deputy_off_equipment' %}"

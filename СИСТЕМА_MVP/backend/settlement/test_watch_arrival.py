@@ -1,0 +1,203 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.core.exceptions import ValidationError
+from django.test import Client, RequestFactory, TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from assignments.models import CrewPlan, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment
+from assignments.test_deputy_arrival_roster_routing import DeputyArrivalRosterRoutingQueueTests as RoutingFixture
+from core.production_time import production_day_bounds, production_work_date
+from references.models import Dormitory, Equipment, EquipmentType
+from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion
+from rotations.timekeeper_auth import start_timekeeper_app_session
+from shifts.models import WatchPeriod
+from users.models import Employee, EmployeeAccess, PersonnelPosition, WorkSchedule
+
+from .models import EmployeeBedOccupancy, PhysicalBed, PhysicalRoom, SettlementResident, WatchArrivalDraft
+from .test_arrival_roster_cohort_readiness import ArrivalRosterCohortReadinessTests as CalendarFixture
+from .watch_arrival import capture_archive, housing_suggestions, prepare_draft
+
+
+class WatchArrivalTests(TestCase):
+    _employee = RoutingFixture._employee
+    _insert = RoutingFixture._insert
+    _confirmed_batch = RoutingFixture._confirmed_batch
+    _routing_row = RoutingFixture._routing_row
+    _confirm_calendar = CalendarFixture._confirm_calendar
+
+    def setUp(self):
+        RoutingFixture.setUp(self)
+        self.schedule = WorkSchedule.objects.get(code='schedule_12')
+        self.position.settlement_category = PersonnelPosition.SettlementCategory.WORKER
+        self.position.save(update_fields=['settlement_category'])
+        today = production_work_date()
+        self.source = WatchPeriod.objects.create(
+            name='Снимок бригады', watch_composition=self.composition,
+            starts_on=today - timedelta(days=14), ends_on=today + timedelta(days=1), is_active=True,
+        )
+        self.target = WatchPeriod.objects.create(
+            name='Целевой заезд', watch_composition=self.composition,
+            starts_on=today + timedelta(days=17), ends_on=today + timedelta(days=30), is_active=True,
+        )
+        self.period = self.source
+        self._confirm_calendar()
+        self.period = self.target
+        self._confirm_calendar(phases=[
+            {'brigade_number': 1, 'phase': 'day'}, {'brigade_number': 2, 'phase': 'night'},
+            {'brigade_number': 3, 'phase': 'off'}, {'brigade_number': 4, 'phase': 'off'},
+        ], order_number='Целевая вахта № 2')
+        self.source_version, self.source_batch = self._confirmed_batch(self.source)
+        self.target_version, self.target_batch = self._confirmed_batch(self.target)
+        self.clerk = self._employee('Проверочный делопроизводитель')
+        self.clerk_access = EmployeeAccess.objects.create(employee=self.clerk, role=self.clerk_role, access_code='archive-clerk',
+                                                        status=EmployeeAccess.Status.ACTIVATED, is_active=True)
+        self.returning, self.departed, self.late, self.newcomer = [
+            self._employee(name, work_schedule=self.schedule, brigade_number=2,
+                           watch_composition=self.composition, personnel_position=self.position,
+                           base_specialization=self.driver_specialization, sex=Employee.Sex.MALE)
+            for name in ('Возвращается Тестовый', 'Уволен Тестовый', 'Опоздает Тестовый', 'Новичок Тестовый')
+        ]
+        dorm = Dormitory.objects.create(number='5')
+        room = PhysicalRoom.objects.create(dormitory=dorm, floor=1, number=1, capacity=6,
+                                           transfer_status='transferred', sex_restriction='male_only',
+                                           corridor_side='left', side_position=1)
+        self.beds = [PhysicalBed.objects.create(room=room, stable_id=f'KIS5-F1-R1-A{i}', block='A', position=i) for i in range(1, 4)]
+        type_, _ = EquipmentType.objects.get_or_create(name='Самосвал')
+        self.trucks = [Equipment.objects.create(equipment_type=type_, garage_number=f'ARCH-{i}') for i in range(3)]
+        plan = CrewPlan.objects.create(role=self.driver_role, status=CrewPlanStatus.PUBLISHED, work_date=today)
+        for employee, bed, truck in zip((self.returning, self.departed, self.late), self.beds, self.trucks, strict=True):
+            route = self.add_row(employee, self.source_batch)
+            start, _ = production_day_bounds(self.source.starts_on)
+            _, end = production_day_bounds(self.source.ends_on)
+            EmployeeBedOccupancy.objects.create(
+                resident=route.resident, physical_bed=bed, assignment_type='permanent',
+                starts_at=start, ends_at=end, settled_by=self.clerk, work_shift='day',
+                shift_source_kind='clerk_selected', shift_source_fingerprint='archive-fixture',
+                shift_selected_at=timezone.now(), shift_selected_by_access=self.clerk_access,
+                shift_selection_basis='Проверочные данные',
+            )
+            CrewPlanSlot.objects.create(plan=plan, equipment=truck, employee=employee, shift_type='day')
+        self.add_row(self.returning, self.target_batch)
+        self.add_row(self.newcomer, self.target_batch)
+        self.add_row(self.late, self.target_batch, arrival=self.target.starts_on + timedelta(days=2))
+
+    def add_row(self, employee, batch, *, arrival=None):
+        insert = self._insert
+
+        def insert_or_reuse(obj):
+            if isinstance(obj, SettlementResident):
+                existing = SettlementResident.objects.filter(employee=employee).first()
+                if existing:
+                    return existing
+            return insert(obj)
+
+        with patch.object(self, '_insert', side_effect=insert_or_reuse):
+            row = self._routing_row(employee=employee, batch=batch)
+        ArrivalRosterRoutingRow._base_manager.filter(pk=row.pk).update(dates_snapshot={
+            'arrival_on': (arrival or batch.watch_period.starts_on).isoformat(),
+            'departure_on': batch.watch_period.ends_on.isoformat(),
+        })
+        return row
+
+    def capture(self):
+        return capture_archive(period=self.source, schedule_id=self.schedule.pk, brigade=2, access=self.clerk_access,
+                               temporary_slots=set())
+
+    def prepare(self, **kwargs):
+        return prepare_draft(target_id=self.target.pk, schedule_id=self.schedule.pk, brigade=2, **kwargs)
+
+    def dismiss(self):
+        Employee.objects.filter(pk=self.departed.pk).update(status=Employee.Status.DISMISSED, is_active=False)
+
+    def login(self, access, *, timekeeper=False):
+        client = Client()
+        session = client.session
+        if timekeeper:
+            request = RequestFactory().get('/')
+            request.session = session
+            start_timekeeper_app_session(request, access, device_kind='desktop')
+        else:
+            session['employee_access_id'] = access.pk
+        session.save()
+        client.cookies['sessionid'] = session.session_key
+        return client
+
+    def test_three_roles_from_archive_to_reviewed_housing(self):
+        clerk = self.login(self.clerk_access)
+        timekeeper = self.login(self.timekeeper_access, timekeeper=True)
+        deputy = self.login(self.deputy_access)
+        archive_url = reverse('clerk_watch_arrivals')
+        timekeeper_url = reverse('timekeeper_watch_arrivals')
+        deputy_url = reverse('deputy_watch_arrivals')
+        for client, url in ((clerk, archive_url), (timekeeper, timekeeper_url), (deputy, deputy_url)):
+            self.assertContains(client.get(url), 'Архив вахт')
+            self.assertEqual(Client().get(url).status_code, 403)
+        response = clerk.post(archive_url, {'action':'capture', 'period':self.source.pk, 'schedule':self.schedule.pk, 'brigade':2}, follow=True)
+        self.assertContains(response, 'Снимок бригады сохранён')
+        self.dismiss()
+        data = {'action':'create', 'period':self.target.pk, 'schedule':self.schedule.pk, 'brigade':2}
+        self.assertEqual(clerk.post(archive_url, data).status_code, 403)
+        self.assertContains(timekeeper.post(timekeeper_url, data, follow=True), 'Проект заезда рассчитан')
+        draft = WatchArrivalDraft.objects.get()
+        deputy_url += f'?draft={draft.pk}'
+        archive_url += f'?draft={draft.pk}'
+        self.assertEqual(clerk.get(archive_url).status_code, 404)
+        self.assertIn('позже', draft.rows[str(self.late.pk)]['issue'])
+        self.assertEqual(draft.rows[str(self.returning.pk)]['shift'], 'Ночь')
+        self.assertEqual(draft.rows[str(self.returning.pk)]['equipment'], self.trucks[0].pk)
+        self.assertEqual(self.prepare().revision, draft.revision)
+        change = {'action':'replace', 'revision':draft.revision, 'newcomer':self.newcomer.pk, 'predecessor':self.departed.pk}
+        self.assertEqual(timekeeper.post(f'{timekeeper_url}?draft={draft.pk}', change).status_code, 403)
+        self.assertContains(deputy.post(deputy_url, change, follow=True), self.trucks[1].garage_number)
+        draft.refresh_from_db()
+        first_revision = draft.revision
+        ArrivalRosterVersion._base_manager.filter(pk=self.target_version.pk).update(
+            status=ArrivalRosterVersion.Status.SUPERSEDED, superseded_at=timezone.now(),
+        )
+        newer_version, newer_batch = self._confirmed_batch(self.target)
+        self.add_row(self.returning, newer_batch)
+        self.add_row(self.newcomer, newer_batch)
+        self.add_row(self.late, newer_batch, arrival=self.target.starts_on + timedelta(days=2))
+        self.assertEqual(deputy.post(deputy_url, {'action':'approve','revision':first_revision}).status_code, 400)
+        self.assertEqual(deputy.post(deputy_url, {'action':'refresh','revision':first_revision}).status_code, 302)
+        draft.refresh_from_db()
+        self.assertEqual(draft.roster_id, newer_version.pk)
+        self.assertEqual(draft.decisions, {str(self.newcomer.pk): str(self.departed.pk)})
+        self.assertEqual(deputy.post(deputy_url, {'action':'approve','revision':draft.revision}).status_code, 302)
+        self.assertContains(clerk.get(archive_url), self.beds[1].stable_id)
+        draft.refresh_from_db()
+        suggestions = housing_suggestions(draft)
+        self.assertEqual({row['bed'] for row in suggestions if not row['housing_issue']}, {bed.stable_id for bed in self.beds[:2]})
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 3)
+        self.assertEqual(EquipmentAssignment.objects.count(), 0)
+        self.assertEqual(CrewPlan.objects.count(), 1)
+        start, _ = production_day_bounds(self.target.starts_on)
+        EmployeeBedOccupancy.objects.create(
+            resident=SettlementResident.objects.get(employee=self.late), physical_bed=self.beds[1],
+            assignment_type='permanent', starts_at=start, settled_by=self.clerk,
+        )
+        blocked = next(row for row in housing_suggestions(draft) if row['bed'] == self.beds[1].stable_id)
+        self.assertTrue(blocked['housing_issue'])
+
+    def test_temporary_slot_cannot_supply_permanent_replacement(self):
+        slot = CrewPlanSlot.objects.get(employee=self.departed)
+        capture_archive(period=self.source, schedule_id=self.schedule.pk, brigade=2, access=self.clerk_access,
+                        temporary_slots={slot.pk})
+        self.dismiss()
+        draft = self.prepare()
+        with self.assertRaisesMessage(ValidationError, 'постоянное рабочее место'):
+            self.prepare(draft_id=draft.pk, revision=draft.revision, replacement=(str(self.newcomer.pk),str(self.departed.pk)))
+
+    def test_newcomer_on_new_equipment_does_not_inherit_housing(self):
+        self.capture()
+        draft = self.prepare()
+        equipment = Equipment.objects.create(equipment_type=self.trucks[0].equipment_type, garage_number='ARCH-NEW')
+        with self.assertRaisesMessage(ValidationError, 'укажите конкретного предшественника'):
+            self.prepare(draft_id=draft.pk, revision=draft.revision,
+                         manual_equipment=(str(self.newcomer.pk), self.trucks[2].pk))
+        draft = self.prepare(draft_id=draft.pk, revision=draft.revision,
+                             manual_equipment=(str(self.newcomer.pk), equipment.pk))
+        row = draft.rows[str(self.newcomer.pk)]
+        self.assertEqual((row['equipment'], row['shift'], row['bed']), (equipment.pk, 'Ночь', ''))

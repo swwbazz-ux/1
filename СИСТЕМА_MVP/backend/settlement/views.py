@@ -1720,6 +1720,8 @@ def settlement_watch_template_detail_view(request, template_id):
     if not access:
         return redirect(f'{reverse("clerk_login")}?{urlencode({"next": request.path})}')
     template = get_object_or_404(SettlementWatchTemplate.objects.select_related('watch_period'), pk=template_id)
+    if template.snapshot.get('source_kind') == 'brigade_watch_archive':
+        return redirect(f'{reverse("clerk_watch_arrivals")}?archive={template.pk}')
     return render(request, 'settlement/watch_template.html', {
         'access': access,
         'watch_template': template,

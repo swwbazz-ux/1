@@ -1,0 +1,133 @@
+from django import forms
+from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.http import HttpResponseForbidden
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+
+from assignments.deputy_views import _deputy_brigades, deputy_access_from_request
+from core.production_time import production_work_date
+from references.models import Equipment
+from rotations.timekeeper_auth import timekeeper_app_access_from_request
+from shifts.models import WatchPeriod
+from users.models import WorkSchedule
+
+from .models import WatchArrivalDraft
+from .views import settlement_clerk_access_from_request
+from .watch_arrival import archives, capture_archive, housing_suggestions, prepare_draft
+
+
+class WatchSelection(forms.Form):
+    period = forms.ModelChoiceField(label='Период', queryset=WatchPeriod.objects.none())
+    schedule = forms.ModelChoiceField(label='График', queryset=WorkSchedule.objects.filter(is_active=True))
+    brigade = forms.IntegerField(label='Номер бригады', min_value=1)
+    temporary_slots = forms.CharField(label='Номера мест временных подмен', required=False, max_length=500)
+
+    def __init__(self, *args, current, **kwargs):
+        super().__init__(*args, **kwargs)
+        today = production_work_date()
+        periods = WatchPeriod.objects.filter(is_active=True, watch_composition__isnull=False)
+        self.fields['period'].queryset = (periods.filter(starts_on__lte=today, ends_on__gte=today)
+                                          if current else periods.filter(starts_on__gt=today)).order_by('starts_on')
+        if not current:
+            del self.fields['temporary_slots']
+
+    def clean_temporary_slots(self):
+        raw = self.cleaned_data['temporary_slots'].replace(',', ' ').split()
+        if any(not value.isascii() or not value.isdecimal() or len(value) > 18 for value in raw):
+            raise ValidationError('Укажите номера мест через пробел или запятую.')
+        return {int(value) for value in raw}
+
+
+class DraftChange(forms.Form):
+    revision = forms.IntegerField(min_value=1)
+    newcomer = forms.IntegerField(min_value=1, required=False)
+    predecessor = forms.IntegerField(min_value=1, required=False)
+    equipment = forms.IntegerField(min_value=1, required=False)
+
+
+@require_http_methods(['GET', 'POST'])
+@never_cache
+def watch_arrival_workspace(request, workspace):
+    if workspace == 'timekeeper':
+        access = timekeeper_app_access_from_request(request)
+    elif workspace == 'deputy':
+        access = deputy_access_from_request(request)
+    else:
+        access = settlement_clerk_access_from_request(request)
+    if not access:
+        return HttpResponseForbidden('Откройте рабочее место под своей учётной записью.')
+    scope = _deputy_brigades(access.employee) if workspace == 'deputy' else None
+    available_archives = archives().select_related('watch_period')
+    drafts = WatchArrivalDraft.objects.select_related('source', 'target', 'work_schedule', 'roster')
+    if scope is not None:
+        available_archives = available_archives.filter(snapshot__brigade__in=[int(number) for number in scope])
+        drafts = drafts.filter(brigade_number__in=scope)
+    if workspace == 'clerk':
+        drafts = drafts.filter(approved_at__isnull=False)
+    draft = get_object_or_404(drafts, pk=request.GET['draft']) if request.GET.get('draft', '').isdigit() else None
+    archive = (get_object_or_404(available_archives, pk=request.GET['archive'])
+               if request.GET.get('archive', '').isdigit() else None)
+    action = request.POST.get('action')
+    selection = WatchSelection(request.POST if action in ('capture', 'create') else None, current=workspace == 'clerk')
+    error, housing = '', []
+    try:
+        if request.method == 'POST':
+            if action == 'capture' and workspace == 'clerk' and selection.is_valid():
+                data = selection.cleaned_data
+                saved = capture_archive(period=data['period'], schedule_id=data['schedule'].pk,
+                                        brigade=data['brigade'], access=access, temporary_slots=data['temporary_slots'])
+                messages.success(request, 'Снимок бригады сохранён.')
+                return redirect(f'{request.path}?archive={saved.pk}')
+            if action == 'create' and workspace == 'timekeeper' and selection.is_valid():
+                data = selection.cleaned_data
+                draft = prepare_draft(target_id=data['period'].pk, schedule_id=data['schedule'].pk, brigade=data['brigade'])
+                messages.success(request, 'Проект заезда рассчитан. Проверьте строки перед утверждением.')
+                return redirect(f'{request.path}?draft={draft.pk}')
+            if draft and ((action == 'refresh' and workspace in ('timekeeper', 'deputy'))
+                          or (action in ('replace', 'assign', 'approve') and workspace == 'deputy')):
+                change = DraftChange(request.POST)
+                if not change.is_valid():
+                    raise ValidationError('Проверьте выбранное действие и версию проекта.')
+                data = change.cleaned_data
+                replacement = manual_equipment = None
+                if action in ('replace', 'assign'):
+                    if not data['newcomer']:
+                        raise ValidationError('Выберите новичка.')
+                    if action == 'replace':
+                        replacement = (str(data['newcomer']), str(data['predecessor']) if data['predecessor'] else '')
+                    else:
+                        manual_equipment = (str(data['newcomer']), data['equipment'])
+                previous = draft
+                draft = prepare_draft(target_id=draft.target_id, schedule_id=draft.work_schedule_id,
+                                      brigade=draft.brigade_number, actor=access, draft_id=draft.pk,
+                                      revision=data['revision'], replacement=replacement, manual_equipment=manual_equipment,
+                                      approve=action == 'approve')
+                if action == 'approve':
+                    messages.success(request, 'Проект расстановки передан делопроизводителю.')
+                else:
+                    changed = [key for key, row in draft.rows.items() if previous.rows.get(key) != row]
+                    names = [draft.rows[key]['name'] for key in changed]
+                    removed = [row['name'] for key, row in previous.rows.items() if key not in draft.rows]
+                    messages.success(request, 'Без изменений.' if draft.revision == previous.revision else
+                                     f'Версия {draft.revision}. Изменены: {", ".join(names) or "—"}. Убраны из списка: {", ".join(removed) or "—"}.')
+                return redirect(f'{request.path}?draft={draft.pk}')
+            if not ((action == 'capture' and workspace == 'clerk') or (action == 'create' and workspace == 'timekeeper')):
+                return HttpResponseForbidden('Для этого действия нужна другая рабочая роль.')
+        if draft and workspace == 'clerk':
+            housing = housing_suggestions(draft)
+    except ValidationError as exc:
+        error = ' '.join(exc.messages)
+    newcomers = [(key, row) for key, row in draft.rows.items() if row['newcomer']] if draft else []
+    vacancies = [(key, row) for key, row in draft.source.snapshot['entries'].items()
+                 if draft.rows.get(key, {}).get('dismissed') and len(row['work']) == 1 and not row['work'][0]['temporary']] if draft else []
+    equipment = ()
+    if draft and workspace == 'deputy' and not draft.approved_at and newcomers:
+        archived_equipment = {place['equipment'] for row in draft.source.snapshot['entries'].values() for place in row['work']}
+        equipment = Equipment.objects.filter(is_active=True).exclude(pk__in=archived_equipment).order_by('garage_number')
+    return render(request, 'settlement/watch_arrival_workspace.html', {
+        'workspace': workspace, 'selection': selection, 'draft': draft, 'archive': archive,
+        'archives': available_archives[:40], 'drafts': drafts.order_by('-target__starts_on', 'brigade_number')[:40],
+        'newcomers': newcomers, 'vacancies': vacancies, 'equipment': equipment, 'housing': housing, 'error': error,
+    }, status=400 if error or selection.errors else 200)

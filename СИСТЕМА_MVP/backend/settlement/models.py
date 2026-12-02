@@ -3907,6 +3907,26 @@ class SettlementWatchTemplate(models.Model):
         ordering = ['-saved_at', '-pk']
 
 
+class WatchArrivalDraft(models.Model):
+    """Review-only transfer of an archived brigade into a future arrival."""
+
+    source = models.ForeignKey(SettlementWatchTemplate, on_delete=models.PROTECT)
+    target = models.ForeignKey('shifts.WatchPeriod', on_delete=models.PROTECT)
+    roster = models.ForeignKey('rotations.ArrivalRosterVersion', on_delete=models.PROTECT)
+    work_schedule = models.ForeignKey('users.WorkSchedule', on_delete=models.PROTECT)
+    brigade_number = models.PositiveSmallIntegerField()
+    rows = models.JSONField(default=dict)
+    decisions = models.JSONField(default=dict)
+    revision = models.PositiveIntegerField(default=1)
+    approved_by = models.ForeignKey('users.EmployeeAccess', null=True, blank=True, on_delete=models.PROTECT)
+    approved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('target', 'work_schedule', 'brigade_number'), name='uniq_watch_arrival_draft_brigade'),
+        ]
+
+
 class EmployeeBedOccupancyQuerySet(models.QuerySet):
     MASS_WRITE_FORBIDDEN_CODE = 'employee_bed_occupancy_mass_write_forbidden'
     MASS_WRITE_FORBIDDEN_MESSAGE = (
