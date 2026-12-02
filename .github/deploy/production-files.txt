@@ -2,5 +2,7 @@
 СИСТЕМА_MVP/backend/static/js/dispatcher-detail-v1.js
 СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
 СИСТЕМА_MVP/backend/templates/trips/includes/dispatcher_equipment_detail.html
+СИСТЕМА_MVP/backend/templates/trips/includes/dispatcher_service_lists.html
 СИСТЕМА_MVP/backend/trips/dispatcher_trip_commands.py
+СИСТЕМА_MVP/backend/trips/urls.py
 СИСТЕМА_MVP/backend/trips/views.py
