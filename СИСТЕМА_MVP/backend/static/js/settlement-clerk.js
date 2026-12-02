@@ -3083,6 +3083,11 @@
     mapModeButtons.forEach(function (button) {
         button.addEventListener("click", function () {
             setMapMode(button.dataset.mapMode);
+            var url = new URL(window.location.href);
+            if (activeMapMode === "next") url.searchParams.set("mode", "next");
+            else url.searchParams.delete("mode");
+            url.searchParams.delete("bed");
+            window.history.replaceState({}, "", url.pathname + url.search + url.hash);
         });
     });
 
@@ -3617,7 +3622,19 @@
 
     restoreMapSelection();
     applyFilters();
-    setMapMode(new URLSearchParams(window.location.search).get("mode"));
+    var entryParams = new URLSearchParams(window.location.search);
+    setMapMode(entryParams.get("mode"));
+    var requestedBed = entryParams.get("bed");
+    if (requestedBed && activeMapMode === "current") {
+        var proposedBed = root.querySelector('#settlement-map-list [data-bed-id="' + CSS.escape(requestedBed) + '"]');
+        if (proposedBed) {
+            showMapFloor(proposedBed.closest("[data-room-card]"));
+            proposedBed.classList.add("is-proposed-bed");
+            proposedBed.focus({preventScroll: true});
+            proposedBed.scrollIntoView({block: "nearest", inline: "nearest"});
+            proposedBed.addEventListener("blur", function () { proposedBed.classList.remove("is-proposed-bed"); }, {once: true});
+        }
+    }
     if (watchExtensionStateNode) {
         acceptWatchExtensions(JSON.parse(watchExtensionStateNode.textContent), Date.now());
         document.addEventListener("visibilitychange", resumeWatchExtensions);

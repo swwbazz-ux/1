@@ -1,9 +1,11 @@
 from collections import Counter, defaultdict
 from datetime import date, timedelta
+from urllib.parse import urlencode
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
+from django.urls import reverse
 from django.utils import timezone
 
 from assignments.models import CrewPlanSlot, CrewPlanStatus
@@ -369,10 +371,16 @@ def housing_suggestions(draft):
             continue
         bed_code = row['bed']
         issue = ''
+        address = map_url = ''
         try:
             if not bed_code:
                 raise ValidationError('В архиве нет однозначной койки. Выберите место вручную.')
             bed = PhysicalBed.objects.select_related('room__dormitory').get(stable_id=bed_code)
+            room = bed.room
+            dormitory = room.dormitory
+            address = f'КИС-{dormitory.number} · {room.floor} этаж · комната {room.number} · {bed.get_block_display()}{bed.position}'
+            if dormitory.number in ('5', '6') and dormitory.kind == dormitory.Kind.OWN:
+                map_url = reverse('settlement_map') + '?' + urlencode({'bed': bed_code})
             if not bed.room.dormitory.is_active:
                 raise ValidationError('Общежитие недоступно.')
             resident = SettlementResident.objects.get(employee_id=key, status=SettlementResident.Status.ACTIVE)
@@ -389,7 +397,7 @@ def housing_suggestions(draft):
             issue = ' '.join(error.messages)
         except (PhysicalBed.DoesNotExist, SettlementResident.DoesNotExist):
             issue = 'В жилфонде отсутствует койка или карточка жильца.'
-        results.append({**row, 'housing_issue': issue})
+        results.append({**row, 'housing_issue': issue, 'bed_address': address, 'map_url': map_url})
     counts = Counter(row['bed'] for row in results if row['bed'])
     for row in results:
         if row['bed'] and counts[row['bed']] > 1:

@@ -36,3 +36,8 @@
 .watch-arrival-table :is(th, td) { padding: 8px; text-align: start; border-bottom: 1px solid var(--admin-line); }
 .watch-arrival-table thead { background: var(--admin-panel-soft); }
 .watch-arrival [role="alert"] { color: var(--admin-danger, #a12621); }
+.watch-arrival-context { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.watch-arrival-context dt { font-weight: 650; }
+.watch-arrival-context dd { margin: 0; }
+.watch-arrival details > summary { cursor: pointer; font-weight: 650; }
+.watch-arrival details[open] > summary { margin-bottom: 10px; }
