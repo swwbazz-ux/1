@@ -1775,6 +1775,7 @@ def build_dispatcher_dashboard_context(
     equipment_work_assignments=(),
     reporting_period=None,
     stable_complex_order=True,
+    tablet_master=False,
 ):
     active_trips_list = list(active_trips)
     pending_assignments_list = list(pending_assignments)
@@ -2115,23 +2116,33 @@ def build_dispatcher_dashboard_context(
         compact_truck = (
             equipment and equipment_kind == 'Самосвал'
             and requested_equipment_card_ids is not None
-            and not is_mining_master_reporting_period
+            and (tablet_master or not is_mining_master_reporting_period)
         )
         trips = dispatcher_card_shift_trips(equipment, full_timeline=compact_truck)
         if compact_truck:
             shift = open_shift_by_equipment_id.get(equipment.id)
-            start = shift.opened_at if shift else production_shift_start
-            end = dashboard_now if shift else min(dashboard_now, production_shift_end)
+            if is_mining_master_reporting_period:
+                start = reporting_starts_at
+                end = min(reporting_ends_at or dashboard_now, dashboard_now)
+            else:
+                start = shift.opened_at if shift else production_shift_start
+                end = dashboard_now if shift else min(dashboard_now, production_shift_end)
             destinations = {}
             rows = []
             completed_count = 0
             for trip in trips:
-                destination = trip.actual_dump_point or trip.assigned_dump_point or trip.dump_point
                 completed = trip.status == TripStatus.COMPLETED
+                destination = trip.actual_dump_point or (
+                    trip.dump_point if completed and is_mining_master_reporting_period
+                    else trip.assigned_dump_point or trip.dump_point
+                )
                 if completed:
                     completed_count += 1
                     label = str(destination) if destination else 'Точка не указана'
                     destinations[label] = destinations.get(label, 0) + 1
+                travel_end = trip.completed_at if completed else (
+                    end if is_mining_master_reporting_period and trip.status == TripStatus.LOADED_WAITING_UNLOAD else None
+                )
                 rows.append({
                     'loaded': format_dispatcher_datetime(trip.loaded_at),
                     'unloaded': format_dispatcher_datetime(trip.completed_at) if completed else '',
@@ -2141,14 +2152,15 @@ def build_dispatcher_dashboard_context(
                     'destination': str(destination) if destination else 'Точка не указана',
                     'rock': str(trip.rock_type) if trip.rock_type else '',
                     'tonnage': trip.tonnage,
-                    'duration': format_dispatcher_downtime_duration((trip.completed_at - trip.loaded_at).total_seconds())
-                    if completed and trip.completed_at and trip.loaded_at and trip.completed_at >= trip.loaded_at else '',
+                    'duration': format_dispatcher_downtime_duration((travel_end - trip.loaded_at).total_seconds())
+                    if travel_end and trip.loaded_at and travel_end >= trip.loaded_at else '',
                     'status': 'В пути' if trip.status == TripStatus.LOADED_WAITING_UNLOAD else trip.get_status_display(),
                     'status_code': trip.status,
                 })
             return {'truck_shift': {
                 'started': format_dispatcher_datetime(start),
                 'has_driver_shift': bool(shift),
+                'master_period': is_mining_master_reporting_period,
                 'completed_count': completed_count,
                 'trips': rows,
                 'destinations': [
@@ -2177,6 +2189,12 @@ def build_dispatcher_dashboard_context(
         """
         if is_mining_master_reporting_period:
             # У мастера карточка обязана совпадать с его отчётным периодом.
+            if full_timeline:
+                return sorted(
+                    shift_trip_queryset.filter(truck_id=equipment.id),
+                    key=lambda trip: (trip.completed_at or trip.loaded_at or trip.created_at, trip.pk),
+                    reverse=True,
+                )
             return shift_trips
         if equipment is None:
             return shift_trips
@@ -6668,6 +6686,7 @@ def dispatcher_equipment_detail_view(request, category, equipment_id, *, deputy_
         access_override=access,
         **tablet_overrides,
         deputy_viewer=deputy_viewer,
+        signed_board_read=getattr(request, 'field_verified_truck_card_read', False),
         equipment_detail={
             'card_key': card_key,
             'state_version': state_version,

@@ -1240,6 +1240,85 @@ class MasterFieldV2Tests(MasterFieldV2Fixture, TestCase):
         self.assertEqual(result.status_code, 413)
         self.assertEqual(result.json()["code"], "report_too_large")
 
+    def test_signed_truck_card_follows_master_period_across_complexes(self):
+        from downtimes.models import DowntimeEvent, DowntimeReason
+        from trips.models import Trip, TripStatus
+        from .field_commands import actual_cards
+
+        self.open()
+        shift = EmployeeShift.objects.get(employee=self.employee, closed_at__isnull=True)
+        other_excavator = Equipment.objects.create(
+            equipment_type=self.exc.equipment_type, garage_number="5",
+        )
+        assignment = HaulAssignment.objects.create(
+            truck=self.truck, excavator=self.exc, status=AssignmentStatus.ACCEPTED,
+        )
+        planned = DumpPoint.objects.create(name="Отвал 60")
+        actual = DumpPoint.objects.create(name="Северный склад")
+        rock = RockType.objects.create(name="Порода тест", density="2.6")
+
+        def loaded(excavator, minutes, **extra):
+            return Trip.objects.create(
+                truck=self.truck, excavator=excavator, dump_point=planned, assigned_dump_point=planned,
+                rock_type=rock, loaded_at=shift.opened_at + timedelta(minutes=minutes), **extra,
+            )
+
+        for excavator, minutes, destination in ((self.exc, 4, planned), (other_excavator, 5, actual)):
+            loaded(
+                excavator, minutes, status=TripStatus.COMPLETED, actual_dump_point=destination,
+                completed_at=shift.opened_at + timedelta(minutes=minutes + 2),
+            )
+        loaded(
+            other_excavator, -10, status=TripStatus.COMPLETED, actual_dump_point=actual,
+            completed_at=shift.opened_at - timedelta(minutes=5),
+        )
+        loaded(other_excavator, 7, status=TripStatus.LOADED_WAITING_UNLOAD)
+        reason = DowntimeReason.objects.create(name="Ремонт ходовой тестового самосвала")
+        for minutes_from, minutes_to in ((1, 21), (16, 61)):
+            DowntimeEvent.objects.create(
+                equipment=self.truck, reason=reason,
+                started_at=shift.opened_at + timedelta(minutes=minutes_from),
+                ended_at=shift.opened_at + timedelta(minutes=minutes_to),
+            )
+        with patch("trips.views.timezone.now", return_value=shift.opened_at + timedelta(minutes=70)):
+            client = Client(enforce_csrf_checks=True)
+            root = "/mining-master/tablet/dispatcher/control/card/"
+            path = f"{root}equipment/{self.truck.pk}/"
+            result, _, _ = self.report_read(path, client=client)
+            self.assertEqual(result.status_code, 200, result.content[:1200])
+            self.assertEqual(result["X-Copper-Report-Read"], "1")
+            report = result.json()["card"]["shift_report"]["truck_shift"]
+            self.assertTrue(report["master_period"])
+            self.assertEqual(report["completed_count"], 2)
+            self.assertCountEqual(report["destinations"], [
+                {"label": planned.name, "count": 1}, {"label": actual.name, "count": 1},
+            ])
+            self.assertEqual(report["trips"][0]["status_code"], TripStatus.LOADED_WAITING_UNLOAD)
+            self.assertEqual(len(report["trips"]), 3)
+            self.assertEqual(report["downtimes"]["total"], "1 ч")
+
+            assignment.excavator = other_excavator
+            assignment.save(update_fields=["excavator"])
+            moved, _, _ = self.report_read(path, client=client)
+            self.assertEqual(moved.status_code, 200)
+            self.assertEqual(moved.json()["card"]["shift_report"]["truck_shift"], report)
+
+            bulk = actual_cards(self.access, 1)[f"equipment:{self.truck.pk}"]["card"]
+            self.assertNotIn("truck_shift", bulk["shift_report"])
+            for denied in (
+                path + "?state_version=100",
+                f"{root}equipment/{self.exc.pk}/",
+                f"{root}complex/{self.exc.pk}/",
+            ):
+                with self.subTest(path=denied):
+                    result, _, _ = self.report_read(denied, client=client)
+                    self.assertEqual(result.json()["code"], "report_not_allowed")
+
+        shift.closed_at = timezone.now()
+        shift.save(update_fields=["closed_at"])
+        result, _, _ = self.report_read(path, client=client)
+        self.assertEqual(result.json()["code"], "report_not_allowed")
+
     def test_report_whitelist_matches_original_tablet_permissions(self):
         from django.urls import reverse
         from .tablet_urls import REPORT_NAMES

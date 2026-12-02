@@ -1,4 +1,4 @@
-    <div class="gd-equipment-detail mm-equipment-detail" data-gd-equipment-detail hidden>
+    <div class="gd-equipment-detail mm-equipment-detail" data-gd-equipment-detail hidden{% if mining_master_tablet %} data-gd-tablet-equipment-detail{% endif %}>
         <div class="mm-equipment-detail-backdrop" data-gd-detail-close></div>
         <section class="mm-equipment-detail-panel" role="dialog" aria-modal="true" aria-labelledby="gd-detail-title">
             {% comment %}Карточка техники/комплекса на пульте. Разметка сгруппирована по областям сетки
@@ -154,6 +154,7 @@
                                 <p data-gd-truck-shift-trips-empty hidden>Рейсов за смену пока нет.</p>
                                 <div class="gd-truck-shift-scroll" data-gd-truck-shift-trip-table tabindex="0" role="region" aria-label="Рейсы текущей смены">
                                     <table><thead><tr><th>Погрузка</th><th>Разгрузка</th><th>Маршрут и порода</th><th>Груз</th><th>В пути</th><th>Статус</th></tr></thead>
+                                        {% if mining_master_tablet %}<tbody data-gd-truck-shift-active-trips hidden></tbody>{% endif %}
                                         <tbody data-gd-truck-shift-trips></tbody></table>
                                 </div>
                             </section>

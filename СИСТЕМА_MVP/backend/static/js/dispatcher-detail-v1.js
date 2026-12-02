@@ -300,9 +300,18 @@
             function field(name) {
                 return truckShiftPanel.querySelector("[data-gd-truck-shift-" + name + "]");
             }
-            function renderRows(name, rows, statusClass) {
+            function renderRows(name, rows, statusClass, heading) {
                 var body = field(name);
                 body.replaceChildren();
+                if (heading && rows.length) {
+                    var header = document.createElement("tr");
+                    var title = document.createElement("th");
+                    title.scope = "rowgroup";
+                    title.colSpan = rows[0].length;
+                    title.textContent = heading;
+                    header.appendChild(title);
+                    body.appendChild(header);
+                }
                 rows.forEach(function (row, index) {
                     var tr = document.createElement("tr");
                     if (statusClass) tr.className = statusClass(index);
@@ -313,7 +322,8 @@
                     });
                     body.appendChild(tr);
                 });
-                field(name + "-empty").hidden = rows.length > 0;
+                var empty = field(name + "-empty");
+                if (empty) empty.hidden = rows.length > 0;
             }
 
             var hasPlan = plan && plan.progress_percent != null;
@@ -344,10 +354,12 @@
                 item.append(label, value);
                 metricList.appendChild(item);
             });
-            field("period").textContent = (report.has_driver_shift ? "С " : "Производственная смена с ") + report.started;
+            field("period").textContent = (report.master_period ? "Период мастера с "
+                : report.has_driver_shift ? "С " : "Производственная смена с ") + report.started;
             var trips = report.trips;
             var routes = report.destinations;
-            var inTransit = trips.filter(function (row) { return row.status_code === "loaded_waiting_unload"; });
+            function isInTransit(row) { return row.status_code === "loaded_waiting_unload"; }
+            var inTransit = trips.filter(isInTransit);
             field("percent").textContent = hasPlan ? plan.progress_percent + "%" : "Без плана";
             field("progress").hidden = !hasPlan;
             field("progress").value = hasPlan ? Math.min(100, plan.progress_percent) : 0;
@@ -397,14 +409,26 @@
                 field("filter").textContent = truckDestination ? truckDestination + " · " + tripValue(selection.length) :
                     "Завершено " + report.completed_count + " · в пути " + inTransit.length;
                 truckDialog.querySelector("[data-truck-reset]").hidden = !truckDestination;
-                renderRows("trips", selection.map(function (row) {
+                function tripColumns(row) {
                     var route = row.excavator + " → " + row.destination;
                     return [row.loaded, row.unloaded, route + (row.rock ? "\n" + row.rock : ""),
                         row.tonnage == null ? "" : Number(row.tonnage).toLocaleString("ru-RU") + " т", row.duration, row.status];
-                }), function (index) {
-                    return selection[index].status_code === "loaded_waiting_unload" ? "is-current" : "";
-                });
-                field("trip-table").hidden = !selection.length;
+                }
+                var activeGroup = field("active-trips");
+                function isCompleted(row) { return row.status_code === "completed"; }
+                var activeRows = activeGroup && !truckDestination ? trips.filter(function (row) { return !isCompleted(row); }) : [];
+                if (activeGroup) {
+                    activeGroup.hidden = !activeRows.length;
+                    renderRows("active-trips", activeRows.map(tripColumns), function () { return "is-current"; },
+                        activeRows.every(isInTransit) ? "В пути" : "Текущие рейсы");
+                    selection = selection.filter(isCompleted);
+                }
+                renderRows("trips", selection.map(tripColumns), function (index) {
+                    return isInTransit(selection[index]) ? "is-current" : "";
+                }, activeRows.length ? "Завершённые" : "");
+                var hasRows = Boolean(selection.length || activeRows.length);
+                field("trips-empty").hidden = hasRows;
+                field("trip-table").hidden = !hasRows;
             }
             var downtime = report.downtimes;
             field("downtime-total").textContent = downtime.total || "0 мин";
@@ -1209,6 +1233,14 @@
                 }
                 equipmentCards[cardKey] = payload.card;
                 renderEquipmentCard(cardKey, payload.card);
+                if (detailLayer.hasAttribute("data-gd-tablet-equipment-detail") &&
+                    payload.card.type === "Самосвал" && !payload.card.shift_report?.truck_shift &&
+                    typeof global.FieldLiveActions?.readTruckReport === "function") {
+                    global.FieldLiveActions.readTruckReport(Number(trigger.dataset.equipmentId)).then(function (saved) {
+                        if (!saved || requestToken !== detailRequestToken || detailLayer.hidden) return;
+                        renderDetailShiftReport({truck_shift: saved.report}, saved.plan);
+                    }).catch(function () { /* Keep the current workplace card available. */ });
+                }
             }).catch(function (error) {
                 if (error && error.name === "AbortError") return;
                 if (requestToken !== detailRequestToken || detailLayer.hidden) return;

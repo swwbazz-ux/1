@@ -282,6 +282,7 @@ def build_dispatcher_control_read_model(
         equipment_work_assignments=equipment_work_assignments,
         reporting_period=reporting_period,
         stable_complex_order=access.role.code != 'mining_master',
+        tablet_master=bool(overrides.get('mining_master_tablet')),
     )
 
     return DispatcherControlReadModel(
