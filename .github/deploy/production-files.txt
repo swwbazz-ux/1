@@ -1,6 +1,7 @@
+СИСТЕМА_MVP/backend/assignments/field_reports.py
 СИСТЕМА_MVP/backend/static/css/dispatcher-detail-overrides-v1.css
 СИСТЕМА_MVP/backend/static/js/dispatcher-detail-v1.js
 СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
 СИСТЕМА_MVP/backend/templates/trips/includes/dispatcher_equipment_detail.html
-СИСТЕМА_MVP/backend/trips/dispatcher_downtime_projection.py
+СИСТЕМА_MVP/backend/trips/dispatcher_read_model.py
 СИСТЕМА_MVP/backend/trips/views.py
