@@ -287,6 +287,68 @@ class MasterFieldV2Tests(MasterFieldV2Fixture, TestCase):
         self.assertIn("signature", receipt.context_snapshot)
         self.assertLess(receipt.occurred_at, receipt.received_at)
 
+    def test_final_assignment_conflict_advances_delivery_but_not_its_business_dependency(self):
+        from .field_signing import registration
+        from .services import schedule_haul_assignment
+
+        self.assertEqual(self.grant["snapshot"]["queue_order_version"], 1)
+        opened = self.open()
+        shift_id = EmployeeShift.objects.get().pk
+        second_truck = Equipment.objects.create(
+            equipment_type=self.truck.equipment_type, garage_number="32"
+        )
+        other_excavator = Equipment.objects.create(
+            equipment_type=self.exc.equipment_type, garage_number="2"
+        )
+        first = {
+            **self.event("live.assign", 2, {
+                "action": "assign", "truck_id": self.truck.pk, "excavator_id": self.exc.pk,
+                "expected_assignment_state_id": 0,
+            }),
+            "previous_event_id": opened["id"],
+        }
+        independent = {
+            **self.event("live.assign", 3, {
+                "action": "assign", "truck_id": second_truck.pk, "excavator_id": self.exc.pk,
+                "expected_assignment_state_id": 0,
+            }),
+            "previous_event_id": first["id"],
+        }
+        dependent = {
+            **self.event("live.assign", 4, {
+                "action": "release", "truck_id": self.truck.pk, "expected_assignment_state_id": 0,
+            }, deps=[first["id"]]),
+            "previous_event_id": independent["id"],
+        }
+        schedule_haul_assignment(
+            truck=self.truck, excavator=other_excavator, assigned_by=self.employee,
+            now=self.now + timedelta(seconds=1), expected_state_id=0,
+        )
+        self.assertEqual(self.post(independent)["code"], "previous_event_required")
+        first_envelope = self.envelope(first)
+        rejected = self.client.post(self.url, first_envelope, content_type="application/json").json()
+        self.assertEqual((rejected["status"], rejected["code"], rejected["final"]),
+                         ("conflict", "state_conflict", True))
+        replay = self.client.post(self.url, first_envelope, content_type="application/json").json()
+        self.assertTrue(replay["deduplicated"])
+        self.assertEqual((replay["status"], replay["code"], replay["final"]),
+                         (rejected["status"], rejected["code"], rejected["final"]))
+        self.assertEqual(self.post(independent)["status"], "applied")
+        repeat = self.post(independent)
+        self.assertEqual(repeat["status"], "applied")
+        self.assertTrue(repeat["deduplicated"])
+        blocked = self.post(dependent)
+        self.assertEqual((blocked["code"], blocked["final"]), ("dependency_rejected", True))
+        self.assertEqual(registration(self.device).result_payload["contiguous_sequence"], 4)
+        self.assertEqual(HaulAssignment.objects.filter(truck=second_truck).count(), 1)
+        self.assertEqual(HaulAssignment.objects.get(truck=second_truck).assigned_at,
+                         self.now + timedelta(seconds=3))
+        self.assertEqual(HaulAssignment.objects.get(truck=self.truck).excavator_id, other_excavator.pk)
+        original = OfflineFieldEvent.objects.get(event_id=first["id"])
+        self.assertEqual(original.context_snapshot["signed_bytes"], first_envelope["signed_bytes"])
+        self.assertEqual(original.context_snapshot["signature"], first_envelope["signature"])
+        self.assertFalse(EmployeeShift.objects.filter(pk=shift_id, closed_at__isnull=False).exists())
+
     def test_card_changes_preserve_concurrent_fields(self):
         self.open()
         rock = RockType.objects.create(name="Руда")

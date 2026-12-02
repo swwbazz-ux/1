@@ -520,7 +520,7 @@ def execute(access, event, occurred, *, shift):
         body = json.loads(response.content)
         if response.status_code != 200 or body.get("ok") is False:
             raise FieldProblem(
-                str(body.get("error") or "command_rejected"),
+                str(body.get("code") or body.get("error") or "command_rejected"),
                 str(body.get("message") or body.get("error") or "Система отклонила действие."),
             )
     elif req is not None and 300 <= response.status_code < 400:

@@ -47,6 +47,12 @@ PROTOCOL = "master-field/1"
 SALT = "mining-master-field-ticket-v1"
 EVENT_PREFIX = "master.field."
 EVENT_TYPES = {"shift.open", "shift.close", "draft.save", "live.save", "draft.apply"}
+QUEUE_ORDER_VERSION = 1
+FINAL_CONFLICT_CODES = {
+    "assignment_changed", "dependency_rejected", "downtime_changed", "report_changed",
+    "settings_changed", "shift_closed", "state_conflict", "target_changed",
+    "template_changed", "trip_changed", "worker_shift_changed", "zone_changed",
+}
 TICKET_AGE = 7 * 24 * 60 * 60
 IDENTITY_FIELDS = (
     "id",
@@ -174,6 +180,7 @@ def _snapshot(access, device, *, live=None, v2=False, version=None):
         snapshot["portrait_revision"] = field_portrait.revision(access.employee)
         snapshot["can_archive_duplicate_shift"] = True
         snapshot["queue_archive_version"] = 2
+        snapshot["queue_order_version"] = QUEUE_ORDER_VERSION
         snapshot["live_tokens"] = {"trucks": current[0]["trucks"], "zones": current[0]["zones"]}
         return field_commands.enrich_snapshot(access, snapshot)
     return snapshot
@@ -217,6 +224,12 @@ def _validate_event(raw, *, v2=False):
         )
     if v2:
         _v2_dependencies(raw)
+        if "previous_event_id" in raw:
+            previous = raw["previous_event_id"]
+            if (raw["sequence"] == 1 and previous is not None) or (
+                raw["sequence"] > 1 and (not _uuid(previous) or previous == raw["id"])
+            ):
+                raise FieldProblem("invalid_predecessor", "Не подтверждён предыдущий номер журнала планшета.")
     identity = {key: raw.get(key) for key in IDENTITY_FIELDS}
     fingerprint = hashlib.sha256(
         json.dumps(identity, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
@@ -611,6 +624,18 @@ def _accepted_or_resolved(row):
     )
 
 
+def _final_conflict(row):
+    return row.status == OfflineFieldEventStatus.CONFLICT and row.result_payload.get("final") is True
+
+
+def _delivered(row):
+    return _accepted_or_resolved(row) or _final_conflict(row)
+
+
+def _settles_conflict(event, status, code):
+    return "previous_event_id" in event and status == "conflict" and code in FINAL_CONFLICT_CODES
+
+
 def _check_order(event):
     if event["type"] == "conflict.resolve":
         return
@@ -624,17 +649,26 @@ def _check_order(event):
     previous = OfflineFieldEvent.objects.filter(
         role_code=ROLE, device_id=event["device_id"], sequence=event["sequence"] - 1
     ).first()
-    if not previous or not _accepted_or_resolved(previous):
+    scoped = "previous_event_id" in event
+    if not previous or not (_delivered(previous) if scoped else _accepted_or_resolved(previous)):
         raise FieldProblem(
             "previous_event_required",
             "Сначала нужно доставить или сверить предыдущее действие планшета.",
             status="retry",
         )
+    if scoped:
+        previous_id = None if previous.event_type == field_signing.ENROLLMENT else previous.event_id
+        if event["previous_event_id"] != previous_id:
+            raise FieldProblem("invalid_predecessor", "Предыдущее действие в подписанном журнале не совпало.")
 
     for key in event["depends_on"]:
         prior = OfflineFieldEvent.objects.filter(
             event_id=key, role_code=ROLE, device_id=event["device_id"]
         ).first()
+        if scoped and prior and prior.sequence < event["sequence"] and _final_conflict(prior):
+            raise FieldProblem(
+                "dependency_rejected", "Связанное действие отклонено. Повторите операцию по актуальным данным."
+            )
         if not prior or prior.sequence >= event["sequence"] or not _accepted_or_resolved(prior):
             raise FieldProblem(
                 "dependency_required",
@@ -652,13 +686,13 @@ def _check_order(event):
 
 
 def _advance_sequence(key):
-    # A resolution can arrive ahead of its sequence. Advance only the confirmed
-    # contiguous prefix. The per-device advisory lock is held until commit.
+    # A final receipt consumes the sequence even when its effect was rejected.
+    # Semantic dependencies are checked separately. The device lock is held until commit.
     position = key.result_payload.get("contiguous_sequence", 0)
     for row in OfflineFieldEvent.objects.filter(
         device_id=key.device_id, role_code=ROLE, sequence__gt=position
     ).order_by("sequence"):
-        if row.sequence != position + 1 or not _accepted_or_resolved(row):
+        if row.sequence != position + 1 or not _delivered(row):
             break
         position = row.sequence
     if key.result_payload.get("contiguous_sequence", 0) != position:
@@ -767,6 +801,16 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
                 message="Номер действия уже использован с другими данными.",
             )
         if existing.status != OfflineFieldEventStatus.RETRY:
+            # A rollback may have recorded this signed event using the former
+            # receipt rules. The original conflict can be settled without re-execution.
+            if (
+                v2 and not _accepted_or_resolved(existing) and not _final_conflict(existing)
+                and _settles_conflict(event, existing.result_payload.get("status"), existing.error_code)
+            ):
+                _check_order(event)
+                existing.result_payload = {**existing.result_payload, "final": True}
+                existing.save(update_fields=["result_payload", "updated_at"])
+                _advance_sequence(field_signing.registration(event["device_id"]))
             reply = {**existing.result_payload, "deduplicated": True}
             if v2 and _read_grant(access, proof):
                 reply["snapshot"] = _snapshot(access, event["device_id"], v2=True)
@@ -940,6 +984,9 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
             else str(error)
         )
         result = _reply(event, status, code=code, message=message)
+        final = v2 and _settles_conflict(event, status, code)
+        if final:
+            result["final"] = True
         if v2 and _read_grant(access, proof):
             result["snapshot"] = _snapshot(access, event["device_id"], v2=True)
         receipt.status = (
@@ -958,6 +1005,8 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
                 "updated_at",
             ]
         )
+        if final:
+            _advance_sequence(field_signing.registration(event["device_id"]))
     return result
 
 
@@ -1177,6 +1226,7 @@ def _queue_receipt(row):
         "occurred_at": row.occurred_at.isoformat(),
         "fingerprint": row.fingerprint,
         "resolved": bool(row.result_payload.get("resolved_by")),
+        "final": _final_conflict(row),
     }
 
 
@@ -1311,15 +1361,20 @@ def _archive_closed_queue(access, event, key):
             or local_shift == _server_local_shift_id(device, current.pk)):
             raise FieldProblem("archive_shift_unbound", "Принадлежность закрытой локальной очереди не подтверждена.")
     for previous, following in zip(verified, verified[1:]):
-        if previous[0]["id"] not in following[0]["depends_on"] or following[1] < previous[1]:
+        predecessor = previous[0]["id"]
+        linked = (
+            following[0]["previous_event_id"] == predecessor if "previous_event_id" in following[0]
+            else predecessor in following[0]["depends_on"]
+        )
+        if not linked or following[1] < previous[1]:
             raise FieldProblem("archive_sequence_gap", "Нарушена подписанная цепочка очереди.")
 
     results = []
     for raw, occurred, fingerprint, envelope in verified:
         row = by_id.get(raw["id"])
-        if raw["sequence"] <= contiguous and (not row or not _accepted_or_resolved(row)):
+        if raw["sequence"] <= contiguous and (not row or not _delivered(row)):
             raise FieldProblem("archive_receipt_mismatch", "Оригинал ранее подтверждённой записи не найден.")
-        if row and _accepted_or_resolved(row):
+        if row and _delivered(row):
             results.append(_queue_receipt(row))
             continue
         if row is None:
