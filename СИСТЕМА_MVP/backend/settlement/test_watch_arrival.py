@@ -12,7 +12,7 @@ from assignments.services import get_active_equipment_assignment, get_or_create_
 from assignments.test_deputy_arrival_roster_routing import DeputyArrivalRosterRoutingQueueTests as RoutingFixture
 from core.production_time import production_day_bounds, production_shift_bounds, production_work_date
 from references.models import Dormitory, Equipment, EquipmentType
-from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion
+from rotations.models import ArrivalRosterRoutingEvent, ArrivalRosterRoutingRow, ArrivalRosterVersion
 from rotations.timekeeper_auth import start_timekeeper_app_session
 from shifts.models import WatchPeriod
 from users.models import Employee, EmployeeAccess, PersonnelPosition, WorkSchedule
@@ -557,6 +557,67 @@ class WatchArrivalTests(TestCase):
         with patch('django.utils.timezone.now', return_value=returning.planned_ends_at):
             self.assertIsNone(get_active_equipment_assignment(self.returning))
             self.assertEqual(get_active_equipment_assignment(other).pk, foreign_assignment.pk)
+
+    def test_republish_reconfirms_only_changed_roster_dates(self):
+        draft = self.approve_returning_with_replacement()
+        deputy = self.login(self.deputy_access)
+        url, data = self.transfer_request(draft)
+        transferred = deputy.post(url, data)
+        self.assertEqual(transferred.status_code, 302)
+        start, _ = production_shift_bounds(self.target.starts_on, 'night')
+        publish_url = reverse('deputy_mining_manager_publish')
+        placement_url = reverse('deputy_mining_manager_placement')
+        with patch('django.utils.timezone.now', return_value=start):
+            deputy = self.login(self.deputy_access)
+            plan = deputy.get(transferred.url).context['planning_payload']['plan']
+            first = deputy.post(publish_url, {
+                'plan_id': plan['id'], 'expected_version': plan['version'],
+                'watch_versions': plan['watch_publication']['versions'],
+            }, content_type='application/json')
+            self.assertEqual(first.status_code, 200, first.content)
+        unchanged = get_active_equipment_assignment(self.returning)
+        changed = get_active_equipment_assignment(self.newcomer)
+        self.assertEqual(EquipmentAssignment.objects.count(), 2)
+        original = self.target_version
+        batch = self.replace_roster()
+        ArrivalRosterVersion._base_manager.filter(pk=batch.arrival_roster_version_id).update(based_on_version=original)
+        retained_row = self.add_row(self.returning, batch)
+        revised_row = self.add_row(self.newcomer, batch)
+        shorter = self.target.ends_on - timedelta(days=1)
+        ArrivalRosterRoutingRow._base_manager.filter(pk=revised_row.pk).update(
+            dates_snapshot={'arrival_on': self.target.starts_on.isoformat(), 'departure_on': shorter.isoformat()},
+        )
+        for participant in (retained_row, revised_row):
+            self._insert(ArrivalRosterRoutingEvent(
+                routing_row=participant, event_type=ArrivalRosterRoutingEvent.EventType.SENT_TO_DEPUTY,
+                actor_access=self.timekeeper_access,
+            ))
+        self._insert(ArrivalRosterRoutingEvent(
+            routing_row=retained_row, event_type=ArrivalRosterRoutingEvent.EventType.OFFICIAL_ASSIGNMENT_PUBLISHED,
+            actor_access=self.deputy_access, crew_plan_slot_id=unchanged.source_crew_plan_slot_id,
+            equipment_assignment=unchanged,
+        ))
+        old_assignment_state = list(EquipmentAssignment.objects.filter(pk=unchanged.pk).values())
+        occupied = list(EmployeeBedOccupancy.objects.order_by('pk').values())
+        moment = start + timedelta(minutes=10)
+        with patch('django.utils.timezone.now', return_value=moment):
+            deputy = self.login(self.deputy_access)
+            for _ in range(2):
+                plan = deputy.get(placement_url).context['planning_payload']['plan']
+                response = deputy.post(publish_url, {
+                    'plan_id': plan['id'], 'expected_version': plan['version'],
+                }, content_type='application/json')
+                self.assertEqual(response.status_code, 200, response.content)
+            updated = get_active_equipment_assignment(self.newcomer)
+        changed.refresh_from_db()
+        self.assertEqual(changed.ended_at, moment)
+        self.assertEqual(updated.planned_ends_at, production_shift_bounds(shorter, 'night')[1])
+        self.assertEqual(updated.equipment_id, changed.equipment_id)
+        self.assertEqual(EquipmentAssignment.objects.count(), 3)
+        self.assertEqual(list(EquipmentAssignment.objects.filter(pk=unchanged.pk).values()), old_assignment_state)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.order_by('pk').values()), occupied)
+        self.assertEqual(revised_row.events.order_by('-pk').first().equipment_assignment_id, updated.pk)
+        self.assertEqual(retained_row.events.order_by('-pk').first().equipment_assignment_id, unchanged.pk)
 
     def test_changed_roster_after_watch_transfer_blocks_explicit_publication(self):
         draft = self.approve_returning()

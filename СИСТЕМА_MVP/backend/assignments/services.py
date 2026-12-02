@@ -830,7 +830,8 @@ def _merge_watch_crew_slots(slots, current_assignments, watch_scope):
     return inherited
 
 
-def _crew_watch_terms(slot, *, watch_scope, current_assignments, work_date, moment, inherited=False):
+def _crew_watch_terms(slot, *, watch_scope, current_assignments, work_date, moment, inherited=False,
+                      reconfirm_dates=False):
     from settlement.watch_arrival_transfer import personal_watch_end
 
     if inherited or not slot.employee_id:
@@ -865,7 +866,7 @@ def _crew_watch_terms(slot, *, watch_scope, current_assignments, work_date, mome
     if ((destination and destination.watch_period_id != period.pk)
             or (prior and prior.watch_period_id != period.pk)):
         raise ValidationError(f'{slot.employee.full_name}: конфликт с действующей расстановкой другой вахты.')
-    if prior and not watch_scope:
+    if prior and not watch_scope and not reconfirm_dates:
         # Preserve the approved last production date when moving the worker.
         last = production_work_date(prior.planned_ends_at - timedelta(microseconds=1))
     else:
@@ -1131,9 +1132,18 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
     changed_semantic_triples = current_semantic_triples.symmetric_difference(
         desired_slots.keys()
     )
+    from rotations.arrival_roster_routing import revised_watch_assignment_employee_ids
+
+    reconfirmed = (
+        revised_watch_assignment_employee_ids(
+            assignment for assignment in current_role_assignments if assignment.employee_id in primary_employee_ids
+        )
+        if actor_access is not None and not watch_scope else set()
+    )
     watch_terms = {
         slot.pk: _crew_watch_terms(slot, watch_scope=watch_scope, current_assignments=current_role_assignments,
-                                  work_date=work_date, moment=now, inherited=slot.pk in inherited)
+                                  work_date=work_date, moment=now, inherited=slot.pk in inherited,
+                                  reconfirm_dates=slot.employee_id in reconfirmed)
         for slot in desired_slots.values()
     }
     preserve_unchanged = bool(watch_scope or any(assignment.watch_period_id for assignment in current_role_assignments))
@@ -1148,6 +1158,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         if (
             assignment.status == AssignmentStatus.ACCEPTED
             and source_slot is not None
+            and assignment.employee_id not in reconfirmed
             and (
                 source_slot.pk in inherited
                 or preserve_unchanged and (
@@ -1224,6 +1235,8 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         for slot in slots
         if slot.secondary_employee_id != slot.baseline_secondary_employee_id
     }
+    changed_employee_ids.update(reconfirmed)
+    changed_equipment_ids.update(slot.equipment_id for slot in desired_slots.values() if slot.employee_id in reconfirmed)
     changed_employee_ids.update(changed_secondary_employee_ids)
     changed_equipment_ids.update(changed_secondary_equipment_ids)
     (
@@ -1259,9 +1272,10 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
     if actor_access is not None:
         from rotations.arrival_roster_routing import _record_published_crew_plan_routing
 
+        published_slots = {assignment.source_crew_plan_slot_id for assignment in new_assignments}
         _record_published_crew_plan_routing(
             plan=locked_plan,
-            slots=slots,
+            slots=[slot for slot in slots if slot.pk in published_slots],
             actor_access=actor_access,
         )
     clear_assigned_reserves(work_date, active_targets if occupied_ids else set(), actor)
