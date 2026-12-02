@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
@@ -15,7 +16,7 @@ from users.models import WorkSchedule
 
 from .models import WatchArrivalDraft
 from .views import settlement_clerk_access_from_request
-from .watch_arrival import archives, capture_archive, housing_suggestions, prepare_draft
+from .watch_arrival import archives, capture_archive, confirmed_roster, housing_suggestions, prepare_draft
 
 
 class WatchSelection(forms.Form):
@@ -65,15 +66,19 @@ def watch_arrival_workspace(request, workspace):
         available_archives = available_archives.filter(snapshot__brigade__in=[int(number) for number in scope])
         drafts = drafts.filter(brigade_number__in=scope)
     if workspace == 'clerk':
-        drafts = drafts.filter(approved_at__isnull=False)
+        drafts = drafts.filter(Q(approved_at__isnull=False) | Q(approvals__isnull=False)).distinct()
     draft = get_object_or_404(drafts, pk=request.GET['draft']) if request.GET.get('draft', '').isdigit() else None
+    approval = (get_object_or_404(draft.approvals, revision=request.GET['version'])
+                if draft and request.GET.get('version', '').isdigit() else None)
     archive = (get_object_or_404(available_archives, pk=request.GET['archive'])
                if request.GET.get('archive', '').isdigit() else None)
     action = request.POST.get('action')
     selection = WatchSelection(request.POST if action in ('capture', 'create') else None, current=workspace == 'clerk')
-    error, housing = '', []
+    error, housing, review_needed = '', [], False
     try:
         if request.method == 'POST':
+            if approval:
+                return HttpResponseForbidden('Историческая версия доступна для просмотра.')
             if action == 'capture' and workspace == 'clerk' and selection.is_valid():
                 data = selection.cleaned_data
                 saved = capture_archive(period=data['period'], schedule_id=data['schedule'].pk,
@@ -85,8 +90,8 @@ def watch_arrival_workspace(request, workspace):
                 draft = prepare_draft(target_id=data['period'].pk, schedule_id=data['schedule'].pk, brigade=data['brigade'])
                 messages.success(request, 'Проект заезда рассчитан. Проверьте строки перед утверждением.')
                 return redirect(f'{request.path}?draft={draft.pk}')
-            if draft and ((action == 'refresh' and workspace in ('timekeeper', 'deputy'))
-                          or (action in ('replace', 'assign', 'approve') and workspace == 'deputy')):
+            if draft and ((action in ('refresh', 'revise') and workspace in ('timekeeper', 'deputy'))
+                          or (action in ('replace', 'assign', 'clear', 'approve') and workspace == 'deputy')):
                 change = DraftChange(request.POST)
                 if not change.is_valid():
                     raise ValidationError('Проверьте выбранное действие и версию проекта.')
@@ -100,10 +105,13 @@ def watch_arrival_workspace(request, workspace):
                     else:
                         manual_equipment = (str(data['newcomer']), data['equipment'])
                 previous = draft
+                if action == 'clear' and not data['newcomer']:
+                    raise ValidationError('Выберите ручное решение.')
                 draft = prepare_draft(target_id=draft.target_id, schedule_id=draft.work_schedule_id,
                                       brigade=draft.brigade_number, actor=access, draft_id=draft.pk,
                                       revision=data['revision'], replacement=replacement, manual_equipment=manual_equipment,
-                                      approve=action == 'approve')
+                                      clear_decision=str(data['newcomer']) if action == 'clear' else None,
+                                      approve=action == 'approve', revise=action == 'revise')
                 if action == 'approve':
                     messages.success(request, 'Проект расстановки передан делопроизводителю.')
                 else:
@@ -115,7 +123,9 @@ def watch_arrival_workspace(request, workspace):
                 return redirect(f'{request.path}?draft={draft.pk}')
             if not ((action == 'capture' and workspace == 'clerk') or (action == 'create' and workspace == 'timekeeper')):
                 return HttpResponseForbidden('Для этого действия нужна другая рабочая роль.')
-        if draft and workspace == 'clerk':
+        if draft and draft.approved_at and workspace != 'clerk' and not approval:
+            review_needed = confirmed_roster(draft.target).arrival_roster_version_id != draft.roster_id
+        if draft and workspace == 'clerk' and not approval:
             housing = housing_suggestions(draft)
     except ValidationError as exc:
         error = ' '.join(exc.messages)
@@ -126,8 +136,19 @@ def watch_arrival_workspace(request, workspace):
     if draft and workspace == 'deputy' and not draft.approved_at and newcomers:
         archived_equipment = {place['equipment'] for row in draft.source.snapshot['entries'].values() for place in row['work']}
         equipment = Equipment.objects.filter(is_active=True).exclude(pk__in=archived_equipment).order_by('garage_number')
+    show_draft = bool(draft and (workspace != 'clerk' or draft.approved_at))
+    approval_versions = list(draft.approvals.select_related('roster')) if draft else []
+    changes = []
+    if show_draft and not draft.approved_at and approval_versions:
+        old_rows = approval_versions[0].rows
+        for key in dict.fromkeys((*draft.rows, *old_rows)):
+            before, after = old_rows.get(key), draft.rows.get(key)
+            if before != after:
+                changes.append({'name': (after or before)['name'], 'states': (before, after)})
     return render(request, 'settlement/watch_arrival_workspace.html', {
         'workspace': workspace, 'selection': selection, 'draft': draft, 'archive': archive,
         'archives': available_archives[:40], 'drafts': drafts.order_by('-target__starts_on', 'brigade_number')[:40],
         'newcomers': newcomers, 'vacancies': vacancies, 'equipment': equipment, 'housing': housing, 'error': error,
+        'approval': approval, 'approval_versions': approval_versions, 'changes': changes,
+        'show_draft': show_draft, 'review_needed': review_needed,
     }, status=400 if error or selection.errors else 200)

@@ -3927,6 +3927,24 @@ class WatchArrivalDraft(models.Model):
         ]
 
 
+class WatchArrivalApproval(models.Model):
+    """Historical approval of an exact project revision."""
+
+    draft = models.ForeignKey(WatchArrivalDraft, related_name='approvals', on_delete=models.PROTECT)
+    revision = models.PositiveIntegerField()
+    roster = models.ForeignKey('rotations.ArrivalRosterVersion', on_delete=models.PROTECT)
+    rows = models.JSONField()
+    decisions = models.JSONField()
+    approved_by = models.ForeignKey('users.EmployeeAccess', on_delete=models.PROTECT)
+    approved_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ['-revision']
+        constraints = [
+            models.UniqueConstraint(fields=('draft', 'revision'), name='uniq_watch_arrival_approved_revision'),
+        ]
+
+
 class EmployeeBedOccupancyQuerySet(models.QuerySet):
     MASS_WRITE_FORBIDDEN_CODE = 'employee_bed_occupancy_mass_write_forbidden'
     MASS_WRITE_FORBIDDEN_MESSAGE = (

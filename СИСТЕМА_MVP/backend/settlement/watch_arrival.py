@@ -1,5 +1,5 @@
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -20,7 +20,10 @@ from users.work_profiles import active_temporary_work_transfer, effective_specia
 from .bed_availability import planned_blocked_bed_ids
 from .control import ensure_control_lease
 from .intervals import occupancy_overlaps_period
-from .models import EmployeeBedOccupancy, PhysicalBed, SettlementResident, SettlementWatchTemplate, WatchArrivalDraft
+from .models import (
+    EmployeeBedOccupancy, PhysicalBed, SettlementResident, SettlementWatchTemplate,
+    WatchArrivalApproval, WatchArrivalDraft,
+)
 from .personnel_categories import employee_settlement_category
 from .services import effective_occupancy_at_q
 from .temporary_placement import preview_bed_checkin
@@ -175,7 +178,9 @@ def _rows(source, target, batch, target_phase, decisions):
     successors = {person: key for key, person in decisions.items() if isinstance(person, str)}
     for item in brigade_rows(batch, schedule, brigade):
         members[str(item.employee_id)].append(item)
-    for key in sorted(previous.keys() | members.keys(), key=int):
+    missing_names = dict(Employee.objects.filter(pk__in=decisions.keys() - previous.keys() - members.keys())
+                         .values_list('pk', 'full_name'))
+    for key in sorted(previous.keys() | members.keys() | decisions.keys(), key=int):
         old = previous.get(key)
         records = members[key]
         member = records[0] if len(records) == 1 else None
@@ -185,10 +190,13 @@ def _rows(source, target, batch, target_phase, decisions):
         arrival = date.fromisoformat(dates['arrival_on']) if dates.get('arrival_on') else None
         departure = date.fromisoformat(dates['departure_on']) if dates.get('departure_on') else None
         dismissed = Employee.objects.filter(pk=int(key), status=Employee.Status.DISMISSED).exists()
-        item = {'name': employee.full_name if employee else (old or {}).get('name', f'Сотрудник №{key}'),
+        early_night = target_phase.phase == 'night' and arrival == target.starts_on - timedelta(days=1)
+        item = {'name': employee.full_name if employee else (old or {}).get('name', missing_names.get(int(key), f'Сотрудник №{key}')),
                 'equipment': None, 'shift': '', 'bed': '', 'issue': '',
                 'newcomer': not old and bool(member), 'dismissed': dismissed,
                 'arrival': arrival.isoformat() if arrival else '', 'departure': departure.isoformat() if departure else ''}
+        if early_night:
+            item['early_night'] = True
         decision = decisions.get(key)
         manual = decision.get('equipment') if isinstance(decision, dict) else None
         replacement = decision if isinstance(decision, str) else None
@@ -202,13 +210,15 @@ def _rows(source, target, batch, target_phase, decisions):
             item['issue'] = 'Строка списка заезда требует проверки перед назначением.'
         elif not employee.is_active or employee.status != Employee.Status.ACTIVE:
             item['issue'] = 'Карточка сотрудника неактивна.'
-        elif not arrival or not departure or not target.starts_on <= arrival <= departure <= target.ends_on:
+        elif not arrival or not departure or not max(arrival, target.starts_on) <= departure <= target.ends_on or (
+            arrival < target.starts_on and not early_night
+        ):
             item['issue'] = 'Даты сотрудника отсутствуют или выходят за границы целевой вахты.'
         elif arrival > target.starts_on:
             item['issue'] = 'Заезжает позже начала вахты. Требуется сверка.'
         elif manual:
             shift = target_phase.phase
-            item['issue'] = (_equipment_issue(manual, employee, None, shift, arrival, departure)
+            item['issue'] = (_equipment_issue(manual, employee, None, shift, max(arrival, target.starts_on), departure)
                              if shift in SHIFT_LABEL else 'Для бригады не подтверждена рабочая смена.')
             if not item['issue']:
                 item.update(equipment=manual, machine=Equipment.objects.get(pk=manual).garage_number,
@@ -224,7 +234,8 @@ def _rows(source, target, batch, target_phase, decisions):
             else:
                 work = base['work'][0]
                 item['candidate'] = work['machine']
-                item['issue'] = _placement_issue(work, employee, source.snapshot['phase'], target_phase, arrival, departure)
+                item['issue'] = _placement_issue(work, employee, source.snapshot['phase'], target_phase,
+                                                 max(arrival, target.starts_on), departure)
                 if not item['issue']:
                     item.update(equipment=work['equipment'], machine=work['machine'],
                                 shift=SHIFT_LABEL[target_phase.phase], work_shift=target_phase.phase,
@@ -250,28 +261,49 @@ def _rows(source, target, batch, target_phase, decisions):
     for predecessor, successor in successors.items():
         if result.get(predecessor, {}).get('dismissed') and result.get(successor, {}).get('equipment'):
             result[predecessor]['issue'] = f'Уволен. Место предложено сотруднику {result[successor]["name"]}.'
+    for key in decisions:
+        if not result[key]['equipment']:
+            result[key]['manual_conflict'] = True
     return result
+
+
+def _record_approval(draft):
+    WatchArrivalApproval.objects.get_or_create(draft=draft, revision=draft.revision, defaults={
+        'roster_id': draft.roster_id, 'rows': draft.rows, 'decisions': draft.decisions,
+        'approved_by_id': draft.approved_by_id, 'approved_at': draft.approved_at,
+    })
 
 
 @transaction.atomic
 def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None, revision=None,
-                  replacement=None, manual_equipment=None, approve=False):
+                  replacement=None, manual_equipment=None, clear_decision=None, approve=False, revise=False):
     target = WatchPeriod.objects.select_for_update().get(pk=target_id)
     if not target.is_active or target.starts_on <= production_work_date():
         raise ValidationError('Проект можно менять только до начала целевой вахты.')
     draft = WatchArrivalDraft.objects.filter(target=target, work_schedule_id=schedule_id, brigade_number=brigade).first()
+    if revise and draft and draft.pk == draft_id and not draft.approved_at and draft.approvals.filter(revision=revision).exists():
+        return draft
     if draft_id is not None and (not draft or draft.pk != draft_id or draft.revision != revision):
         raise ValidationError('Проект уже изменился. Откройте свежую версию.')
-    if draft and draft.approved_at:
+    if draft and draft.approved_at and draft_id is None:
+        return draft
+    was_approved = bool(draft and draft.approved_at)
+    if was_approved and not revise:
         raise ValidationError('Проект уже утверждён.')
+    if revise and not was_approved:
+        raise ValidationError('Пересмотр доступен для утверждённой версии.')
     if approve:
         ensure_control_lease()
     source = draft.source if draft else latest_archive(target, schedule_id, brigade)
     if not source:
         raise ValidationError('Нет архивного снимка предыдущей вахты этой бригады.')
     batch = confirmed_roster(target)
+    if revise and draft.roster_id == batch.arrival_roster_version_id:
+        return draft
     target_phase = phase(target, schedule_id, brigade)
     decisions = dict(draft.decisions) if draft else {}
+    if clear_decision and clear_decision in decisions:
+        del decisions[clear_decision]
     if replacement or manual_equipment:
         newcomer, predecessor = replacement or manual_equipment
         if newcomer in source.snapshot['entries'] or not (draft.rows.get(newcomer) or {}).get('newcomer'):
@@ -298,6 +330,8 @@ def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None,
         raise ValidationError('Входные данные изменились. Пересчитайте проект перед утверждением.')
     if approve and not any(row['equipment'] for row in rows.values()):
         raise ValidationError('В проекте нет проверенных назначений.')
+    if approve and any(row.get('manual_conflict') for row in rows.values()):
+        raise ValidationError('Разберите конфликтные ручные решения перед утверждением.')
     if not draft:
         return WatchArrivalDraft.objects.create(
             source=source, target=target, work_schedule_id=schedule_id, brigade_number=brigade,
@@ -306,10 +340,15 @@ def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None,
     if approve:
         draft.approved_at = timezone.now()
         draft.approved_by = actor
+    if revise:
+        _record_approval(draft)
+        draft.approved_at = draft.approved_by = None
     if approve or rows != draft.rows or decisions != draft.decisions or draft.roster_id != batch.arrival_roster_version_id:
         draft.rows, draft.decisions, draft.roster = rows, decisions, batch.arrival_roster_version
         draft.revision += 1
         draft.save()
+    if approve:
+        _record_approval(draft)
     return draft
 
 

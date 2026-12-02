@@ -34,8 +34,29 @@
     {% if draft %}
       <section>
         <h2>{{ draft.target }} · бригада {{ draft.brigade_number }}</h2>
+        {% if approval %}
+          <p>Историческая версия {{ approval.revision }} · список №{{ approval.roster.version_number }} · утверждена {{ approval.approved_at|date:"d.m.Y H:i" }}.</p>
+          <p>Доступна для просмотра. <a href="?draft={{ draft.pk }}">Вернуться к текущей версии</a></p>
+          <div class="watch-arrival-table"><table>
+            <thead><tr><th>Сотрудник</th><th>Техника</th><th>Смена</th><th>Решение на дату утверждения</th></tr></thead>
+            <tbody>{% for key, row in approval.rows.items %}
+              <tr><th scope="row">{{ row.name }}</th><td>{{ row.machine|default:"—" }}</td><td>{{ row.shift|default:"—" }}</td>
+                <td>{{ row.issue|default:"Предложено" }}</td></tr>
+            {% endfor %}</tbody>
+          </table></div>
+        {% elif not show_draft %}
+          <p role="status">Проект пересматривается. Предложения по койкам приостановлены до повторного утверждения.</p>
+        {% else %}
         <p>Основа <a href="?archive={{ draft.source_id }}">{{ draft.source.name }}</a> · список №{{ draft.roster.version_number }} · версия проекта {{ draft.revision }}.</p>
-        {% if draft.approved_at %}<p>Проект расстановки утверждён {{ draft.approved_at|date:"d.m.Y H:i" }}.</p>
+        {% if draft.approved_at %}
+          <p>Проект расстановки утверждён {{ draft.approved_at|date:"d.m.Y H:i" }}.</p>
+          {% if review_needed %}
+            <p>Утверждён новый список заезда. Предложения делопроизводителю приостановлены.</p>
+            <form method="post" class="watch-arrival-actions">
+              {% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
+              <button class="admin-button" name="action" value="revise">Начать пересмотр</button>
+            </form>
+          {% endif %}
         {% elif workspace == 'timekeeper' or workspace == 'deputy' %}
           <form method="post" class="watch-arrival-actions">
             {% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
@@ -43,11 +64,40 @@
             {% if workspace == 'deputy' %}<button class="admin-button" name="action" value="approve">Утвердить проект расстановки</button>{% endif %}
           </form>
         {% endif %}
+        {% if changes %}
+          <h3>Изменения к последней утверждённой версии</h3>
+          <div class="watch-arrival-table"><table>
+            <thead><tr><th>Сотрудник</th><th>Было</th><th>Стало</th></tr></thead>
+            <tbody>{% for change in changes %}
+              <tr><th scope="row">{{ change.name }}</th>
+                {% for state in change.states %}
+                  <td>{% if state %}
+                    {{ state.machine|default:"—" }} {{ state.shift }}
+                    {% if state.arrival %}<br>{{ state.arrival }} — {{ state.departure }}{% endif %}
+                    {% if state.early_night %}<br>Ранний заезд{% endif %}
+                    {% if state.issue %}<br>{{ state.issue }}{% endif %}
+                  {% elif forloop.first %}В списке не было{% else %}Убран из списка{% endif %}</td>
+                {% endfor %}
+              </tr>
+            {% endfor %}</tbody>
+          </table></div>
+        {% endif %}
         <div class="watch-arrival-table"><table>
           <thead><tr><th>Сотрудник</th><th>Техника</th><th>Смена</th><th>Решение</th></tr></thead>
           <tbody>{% for key, row in draft.rows.items %}
             <tr><th scope="row">{{ row.name }}</th><td>{% if row.machine %}{{ row.machine }}{% else %}{{ row.candidate|default:"—" }}{% endif %}</td>
-              <td>{{ row.shift|default:"—" }}</td><td>{{ row.issue|default:"Предложено" }}</td></tr>
+              <td>{{ row.shift|default:"—" }}{% if row.early_night %} · ранний заезд {{ row.arrival }}{% endif %}</td>
+              <td>{{ row.issue|default:"Предложено" }}
+                {% if row.manual_conflict %}<strong>Ручное решение требует разбора.</strong>
+                  {% if workspace == 'deputy' and not draft.approved_at %}
+                    <form method="post" class="watch-arrival-actions">
+                      {% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
+                      <input type="hidden" name="newcomer" value="{{ key }}">
+                      <button class="admin-button" name="action" value="clear">Снять ручное решение</button>
+                    </form>
+                  {% endif %}
+                {% endif %}
+              </td></tr>
           {% endfor %}</tbody>
         </table></div>
         {% if workspace == 'deputy' and not draft.approved_at and newcomers %}
@@ -84,9 +134,16 @@
           <div class="watch-arrival-table"><table>
             <thead><tr><th>Сотрудник</th><th>Койка</th><th>Результат проверки</th></tr></thead>
             <tbody>{% for row in housing %}
-              <tr><th scope="row">{{ row.name }}</th><td>{{ row.bed|default:"—" }}</td><td>{{ row.housing_issue|default:"Можно предложить" }}</td></tr>
+              <tr><th scope="row">{{ row.name }}</th><td>{{ row.bed|default:"—" }}{% if row.early_night %} · ранний заезд {{ row.arrival }}{% endif %}</td><td>{{ row.housing_issue|default:"Можно предложить" }}</td></tr>
             {% endfor %}</tbody>
           </table></div>
+        {% endif %}
+        {% endif %}
+        {% if approval_versions %}
+          <h3>История утверждений</h3>
+          <ul>{% for version in approval_versions %}
+            <li><a href="?draft={{ draft.pk }}&amp;version={{ version.revision }}">Версия {{ version.revision }}</a> · список №{{ version.roster.version_number }}</li>
+          {% endfor %}</ul>
         {% endif %}
       </section>
     {% endif %}
@@ -104,7 +161,7 @@
     {% endif %}
     <section>
       <h2>Проекты заезда</h2>
-      <ul>{% for item in drafts %}<li><a href="?draft={{ item.pk }}">{{ item.target }} · бригада {{ item.brigade_number }} · {% if item.approved_at %}утверждён{% else %}черновик{% endif %}</a></li>
+      <ul>{% for item in drafts %}<li><a href="?draft={{ item.pk }}">{{ item.target }} · бригада {{ item.brigade_number }} · {% if item.approved_at %}утверждён{% elif workspace == 'clerk' %}на пересмотре{% else %}черновик{% endif %}</a></li>
       {% empty %}<li>Проектов пока нет.</li>{% endfor %}</ul>
       <h2>Снимки вахт</h2>
       <ul>{% for item in archives %}<li><a href="?archive={{ item.pk }}">{{ item.name }} · {{ item.saved_at|date:"d.m.Y H:i" }}</a></li>

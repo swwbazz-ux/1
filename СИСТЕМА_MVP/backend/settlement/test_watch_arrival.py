@@ -15,7 +15,7 @@ from rotations.timekeeper_auth import start_timekeeper_app_session
 from shifts.models import WatchPeriod
 from users.models import Employee, EmployeeAccess, PersonnelPosition, WorkSchedule
 
-from .models import EmployeeBedOccupancy, PhysicalBed, PhysicalRoom, SettlementResident, WatchArrivalDraft
+from .models import EmployeeBedOccupancy, PhysicalBed, PhysicalRoom, SettlementResident, WatchArrivalApproval, WatchArrivalDraft
 from .test_arrival_roster_cohort_readiness import ArrivalRosterCohortReadinessTests as CalendarFixture
 from .watch_arrival import capture_archive, housing_suggestions, prepare_draft
 
@@ -83,7 +83,7 @@ class WatchArrivalTests(TestCase):
         self.add_row(self.newcomer, self.target_batch)
         self.add_row(self.late, self.target_batch, arrival=self.target.starts_on + timedelta(days=2))
 
-    def add_row(self, employee, batch, *, arrival=None):
+    def add_row(self, employee, batch, *, arrival=None, participation='arriving'):
         insert = self._insert
 
         def insert_or_reuse(obj):
@@ -94,7 +94,7 @@ class WatchArrivalTests(TestCase):
             return insert(obj)
 
         with patch.object(self, '_insert', side_effect=insert_or_reuse):
-            row = self._routing_row(employee=employee, batch=batch)
+            row = self._routing_row(employee=employee, batch=batch, participation=participation)
         ArrivalRosterRoutingRow._base_manager.filter(pk=row.pk).update(dates_snapshot={
             'arrival_on': (arrival or batch.watch_period.starts_on).isoformat(),
             'departure_on': batch.watch_period.ends_on.isoformat(),
@@ -110,6 +110,13 @@ class WatchArrivalTests(TestCase):
 
     def dismiss(self):
         Employee.objects.filter(pk=self.departed.pk).update(status=Employee.Status.DISMISSED, is_active=False)
+
+    def replace_roster(self):
+        old = ArrivalRosterVersion.objects.get(watch_period=self.target, status=ArrivalRosterVersion.Status.CONFIRMED)
+        ArrivalRosterVersion._base_manager.filter(pk=old.pk).update(
+            status=ArrivalRosterVersion.Status.SUPERSEDED, superseded_at=timezone.now(),
+        )
+        return self._confirmed_batch(self.target)[1]
 
     def login(self, access, *, timekeeper=False):
         client = Client()
@@ -201,3 +208,64 @@ class WatchArrivalTests(TestCase):
                              manual_equipment=(str(self.newcomer.pk), equipment.pk))
         row = draft.rows[str(self.newcomer.pk)]
         self.assertEqual((row['equipment'], row['shift'], row['bed']), (equipment.pk, 'Ночь', ''))
+
+    def test_revision_preserves_approval_and_requires_conflicting_manual_decision_review(self):
+        self.capture()
+        self.dismiss()
+        draft = self.prepare()
+        draft = self.prepare(draft_id=draft.pk, revision=draft.revision,
+                             replacement=(str(self.newcomer.pk), str(self.departed.pk)))
+        approved = self.prepare(draft_id=draft.pk, revision=draft.revision, approve=True, actor=self.deputy_access)
+        history = WatchArrivalApproval.objects.get(draft=approved)
+        self.assertEqual(self.prepare(draft_id=approved.pk, revision=approved.revision, revise=True).revision, approved.revision)
+        batch = self.replace_roster()
+        self.add_row(self.returning, batch)
+        self.add_row(self.newcomer, batch, participation='not_arriving')
+        self.add_row(self.late, batch, participation='not_arriving')
+        with self.assertRaisesMessage(ValidationError, 'Утверждённый список изменился'):
+            housing_suggestions(approved)
+        clerk = self.login(self.clerk_access)
+        timekeeper = self.login(self.timekeeper_access, timekeeper=True)
+        query = f'?draft={approved.pk}'
+        clerk_url = reverse('clerk_watch_arrivals') + query
+        timekeeper_url = reverse('timekeeper_watch_arrivals') + query
+        revise = {'action': 'revise', 'revision': approved.revision}
+        self.assertEqual(clerk.post(clerk_url, revise).status_code, 403)
+        self.assertContains(timekeeper.get(timekeeper_url), 'Начать пересмотр')
+        self.assertContains(timekeeper.post(timekeeper_url, revise, follow=True), 'Изменения к последней утверждённой версии')
+        revised = WatchArrivalDraft.objects.get(pk=approved.pk)
+        self.assertEqual(revised.pk, approved.pk)
+        self.assertIsNone(revised.approved_at)
+        self.assertTrue(revised.rows[str(self.newcomer.pk)]['manual_conflict'])
+        self.assertFalse(revised.rows[str(self.late.pk)]['dismissed'])
+        self.assertEqual(housing_suggestions(revised), [])
+        self.assertContains(clerk.get(clerk_url), 'Предложения по койкам приостановлены')
+        self.assertContains(clerk.get(clerk_url + f'&version={history.revision}'), 'Историческая версия')
+        self.assertEqual(timekeeper.post(timekeeper_url, {'action':'clear','revision':revised.revision,
+                                                        'newcomer':self.newcomer.pk}).status_code, 403)
+        self.assertEqual(self.prepare(draft_id=approved.pk, revision=approved.revision, revise=True).revision, revised.revision)
+        with self.assertRaisesMessage(ValidationError, 'Разберите конфликтные'):
+            self.prepare(draft_id=revised.pk, revision=revised.revision, approve=True, actor=self.deputy_access)
+        revised = self.prepare(draft_id=revised.pk, revision=revised.revision, clear_decision=str(self.newcomer.pk))
+        revised = self.prepare(draft_id=revised.pk, revision=revised.revision, approve=True, actor=self.deputy_access)
+        self.assertIsNotNone(revised.approved_at)
+        self.assertEqual(revised.approvals.count(), 2)
+        self.assertEqual(WatchArrivalDraft.objects.count(), 1)
+        history.refresh_from_db()
+        self.assertEqual(history.rows, approved.rows)
+        self.assertEqual(history.decisions, approved.decisions)
+
+    def test_early_night_detects_previous_day_bed_conflict(self):
+        self.capture()
+        batch = self.replace_roster()
+        early = self.target.starts_on - timedelta(days=1)
+        self.add_row(self.returning, batch, arrival=early)
+        draft = self.prepare()
+        self.assertTrue(draft.rows[str(self.returning.pk)]['early_night'])
+        approved = self.prepare(draft_id=draft.pk, revision=draft.revision, approve=True, actor=self.deputy_access)
+        start, end = production_day_bounds(early)
+        EmployeeBedOccupancy.objects.create(
+            resident=SettlementResident.objects.get(employee=self.late), physical_bed=self.beds[0],
+            assignment_type='permanent', starts_at=start, ends_at=end, settled_by=self.clerk,
+        )
+        self.assertTrue(housing_suggestions(approved)[0]['housing_issue'])
