@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v2-swap-picker-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v3-surfaces">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v4-vacancy-focus">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v1">
 {% endblock %}
 
@@ -163,8 +163,9 @@
             </div>
 
             <div class="settlement-resident-lists" role="group" aria-label="Места и жильцы">
-                <button type="button" class="settlement-vacancy-trigger" data-vacancy-open title="Свободные койки в КИС-5 и КИС-6 без резерва и подготовки"
-                        aria-haspopup="dialog" aria-controls="settlement-vacancies">Свободные места</button>
+                <button type="button" class="settlement-vacancy-trigger" data-vacancy-toggle
+                        aria-pressed="false" aria-controls="settlement-map-list"
+                        title="Выделить свободные койки на плане">Свободные места</button>
                 <button type="button"
                         class="settlement-work-badge"
                         data-unsettled-panel-toggle
@@ -963,17 +964,6 @@
         </div>
     </aside>
 
-    <dialog class="settlement-swap-dialog settlement-vacancies" id="settlement-vacancies"
-            data-vacancy-url="{% url 'settlement_vacancies' %}" aria-labelledby="settlement-vacancy-title">
-        <header class="settlement-swap-heading">
-            <h2 id="settlement-vacancy-title">Свободные места</h2>
-            <form method="dialog"><button class="settlement-swap-close" aria-label="Закрыть" autofocus>×</button></form>
-        </header>
-        <p data-vacancy-status role="status"></p>
-        <div class="settlement-vacancy-list" data-vacancy-list></div>
-        <button type="button" data-vacancy-retry hidden>Обновить список</button>
-    </dialog>
-
     <dialog class="settlement-swap-dialog settlement-watch-template-dialog" id="settlement-watch-template-dialog"
             data-watch-template-dialog aria-labelledby="settlement-watch-template-title">
         <header class="settlement-swap-heading">
@@ -1079,7 +1069,7 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v6-room-preview"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v45-vacancies"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v46-vacancy-focus"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v39-resident-personnel-v1"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v39-parallel-admin-v1-header-v1"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v39-resident-personnel-v1"></script>

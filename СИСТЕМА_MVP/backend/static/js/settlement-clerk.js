@@ -104,7 +104,7 @@
     var mapModeButtons = Array.from(root.querySelectorAll("[data-map-mode]"));
     var mapModePanels = Array.from(root.querySelectorAll("[data-map-mode-panel]"));
     var watchTemplateButton = root.querySelector("[data-watch-template-open]");
-    var vacancyDialog = root.querySelector("#settlement-vacancies");
+    var vacancyToggle = root.querySelector("[data-vacancy-toggle]");
     var planMap = root.querySelector("[data-plan-map]");
     var planStatus = root.querySelector("[data-plan-status]");
     var planLists = root.querySelector("[data-plan-lists]");
@@ -1546,65 +1546,10 @@
         }
     }
 
-    if (vacancyDialog) {
-        const list = vacancyDialog.querySelector("[data-vacancy-list]");
-        const status = vacancyDialog.querySelector("[data-vacancy-status]");
-        const retry = vacancyDialog.querySelector("[data-vacancy-retry]");
-        let pending;
-        async function loadVacancies() {
-            if (pending) pending.abort();
-            const request = new AbortController();
-            pending = request;
-            list.replaceChildren();
-            retry.hidden = true;
-            status.textContent = "Ищем свободные койки…";
-            try {
-                const response = await fetch(vacancyDialog.dataset.vacancyUrl, {cache: "no-store", signal: request.signal});
-                if (!response.ok || response.redirected) throw new Error();
-                const html = await response.text();
-                if (request.signal.aborted) return;
-                list.innerHTML = html;
-                status.textContent = "";
-            } catch (error) {
-                if (request.signal.aborted) return;
-                status.textContent = "Не удалось получить свободные места.";
-                retry.hidden = false;
-            }
-        }
-        root.querySelector("[data-vacancy-open]").addEventListener("click", function () {
-            vacancyDialog.showModal();
-            loadVacancies();
-        });
-        vacancyDialog.addEventListener("close", function () {
-            if (pending) pending.abort();
-        });
-        retry.addEventListener("click", loadVacancies);
-        list.addEventListener("change", function (event) {
-            if (!event.target.matches("[data-vacancy-filter]")) return;
-            const filter = event.target.value;
-            list.querySelectorAll("[data-vacancy-floor]").forEach(function (floor) {
-                floor.hidden = Boolean(filter && floor.dataset.vacancyFloor !== filter);
-            });
-            list.querySelector(".settlement-vacancy-floors").scrollTop = 0;
-        });
-        list.addEventListener("click", function (event) {
-            const option = event.target.closest("[data-vacancy-bed]");
-            if (!option) return;
-            const bed = root.querySelector('[data-room-card] [data-bed-id="' + CSS.escape(option.dataset.vacancyBed) + '"]');
-            if (!bed || bed.disabled || !isTransferredBed(bed) || bed.dataset.occupied === "true") {
-                option.disabled = true;
-                status.textContent = "Место изменилось на карте. Выберите другую койку или откройте карту заново.";
-                retry.hidden = false;
-                return;
-            }
-            vacancyDialog.close();
-            searchInput.value = "";
-            searchInput.dispatchEvent(new Event("input"));
-            residentFinder.value = "";
-            residentFinder.dispatchEvent(new Event("input"));
-            showMapFloor(bed.closest("[data-room-card]"));
-            bed.scrollIntoView({block: "nearest", inline: "nearest"});
-            bed.click();
+    if (vacancyToggle) {
+        vacancyToggle.addEventListener("click", function () {
+            const active = root.classList.toggle("is-focusing-vacancies");
+            vacancyToggle.setAttribute("aria-pressed", String(active));
         });
     }
 
@@ -3295,7 +3240,7 @@
         var focused = document.activeElement;
         return !document.hidden && !saving && !dragSourceBed && !moveSource
             && (!relocationModal || relocationModal.hidden)
-            && !document.querySelector("dialog[open]:not(#settlement-vacancies), .app-confirm-modal:not([hidden])")
+            && !document.querySelector("dialog[open], .app-confirm-modal:not([hidden])")
             && !(focused && root.contains(focused) && focused.matches("input:not([type=search]), textarea, select"));
     }
 
@@ -3625,7 +3570,7 @@
         });
     });
     document.addEventListener("keydown", function (event) {
-        if (event.key !== "Escape" || (vacancyDialog && vacancyDialog.open)) return;
+        if (event.key !== "Escape") return;
         if (unsettledPanel && !unsettledPanel.hidden) {
             closeUnsettledPanel(true);
         } else if (autoPreviewModal && !autoPreviewModal.hidden) {

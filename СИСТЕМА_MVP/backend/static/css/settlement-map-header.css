@@ -370,52 +370,48 @@
 .settlement-resident-lists :is(button, summary):hover,
 .settlement-shift-info summary:hover { border-color: var(--admin-green); }
 
-.settlement-vacancies { width: min(32rem, calc(100vw - 1rem)); }
-.settlement-vacancies .settlement-swap-heading { margin-bottom: 8px; }
-.settlement-vacancies [data-vacancy-status]:empty { display: none; }
-.settlement-vacancy-filter { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.settlement-vacancy-filter select {
-    flex: 1;
-    min-width: 0;
-    min-height: 38px;
-    padding: 4px 8px;
-    border: 1px solid var(--admin-line);
-    border-radius: 6px;
-    background: var(--admin-panel-soft);
+.settlement-resident-lists .settlement-vacancy-trigger[aria-pressed="true"] {
+    border-color: var(--settlement-accent);
+    background: var(--admin-green-soft);
     color: var(--admin-ink);
+    box-shadow: inset 0 -2px var(--settlement-accent);
 }
-.settlement-vacancy-floors { max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain; }
-.settlement-vacancy-list h3 {
-    position: sticky;
-    top: 0;
-    margin: 0;
-    padding: 6px 8px;
-    background: var(--admin-panel-soft);
-    color: var(--admin-ink);
-    font-size: 15px;
+
+.settlement-vacancy-trigger[aria-pressed="true"]::before {
+    content: "";
+    display: inline-block;
+    width: 0.3em;
+    height: 0.6em;
+    margin-inline-end: 0.55em;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
 }
-.settlement-vacancy-room {
-    display: grid;
-    grid-template-columns: minmax(6rem, 1fr) 2fr;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 8px;
-    border-bottom: 1px solid var(--admin-line-soft);
+
+.is-focusing-vacancies #settlement-map-list .settlement-room:has(> [data-room-anchor="reserve"]) .settlement-bed,
+.is-focusing-vacancies #settlement-map-list .settlement-bed:is(
+    [data-bed-state="occupied"], [data-bed-state="unavailable"], .is-reserve, .is-prepared
+) {
+    filter: grayscale(0.9) brightness(0.48);
 }
-.settlement-vacancy-room small { display: block; color: var(--admin-muted); }
-.settlement-vacancy-beds { display: flex; flex-wrap: wrap; gap: 4px; }
-.settlement-vacancy-beds button {
-    width: auto;
-    min-width: 40px;
-    min-height: 36px;
-    padding: 3px 8px;
-    border: 1px solid var(--admin-line);
-    border-radius: 6px;
-    background: var(--admin-panel);
-    color: var(--admin-ink);
-    cursor: pointer;
+
+.is-focusing-vacancies #settlement-map-list .settlement-room.is-filter-muted {
+    filter: none;
+    opacity: 1;
 }
-.settlement-vacancy-beds button:is(:hover, :focus-visible) { border-color: var(--settlement-accent); background: var(--admin-panel-soft); }
+
+.is-focusing-vacancies #settlement-map-list .settlement-room:is(
+    .has-shift-conflict, :has([data-category-exception]:not([data-category-exception=""]))
+) {
+    animation: none;
+    outline: none;
+}
+
+.is-focusing-vacancies #settlement-map-list .settlement-room-number { text-decoration: none; }
+
+.is-focusing-vacancies #settlement-map-list :is(.settlement-bed.shift-just-changed, .settlement-bed .settlement-bed-warning) {
+    animation: none;
+}
 
 [data-settlement-root] :is(.settlement-map-entry, .settlement-toolbar, .clerk-workplace-header) :is(a, button, summary):focus-visible {
     outline: 2px solid var(--settlement-accent);
@@ -474,8 +470,6 @@
     }
     .settlement-map-entry .settlement-map-entry__excel :is(button, a) { padding: 4px; font-size: 13px; }
     .settlement-map-entry__excel svg { width: 16px; }
-    .settlement-vacancy-beds button { min-width: 44px; min-height: 44px; }
-    .settlement-vacancy-filter select { min-height: 44px; }
     .settlement-map-entry .settlement-control-panel {
         display: grid;
         grid-template-columns: 8px minmax(0, 1fr) auto;
