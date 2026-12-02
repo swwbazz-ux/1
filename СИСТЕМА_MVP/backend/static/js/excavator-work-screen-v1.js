@@ -566,8 +566,9 @@ window.initExcavatorWorkShell = function () {
             badgeAnchor.before(syncBadge);
         }
         screens.forEach(function (screen) {
-            screen.hidden = screen.dataset.eoScreen !== name;
+            screen.hidden = screen.dataset.eoScreen !== name && !(screen === workScreen && name === "events");
         });
+        if (workScreen) workScreen.toggleAttribute("inert", name === "events");
         tabs.forEach(function (tab) {
             var isActive = tab.dataset.eoTab === name;
             tab.classList.toggle("is-active", isActive);
@@ -1925,11 +1926,14 @@ window.initExcavatorWorkShell = function () {
     var downtimeEdge = window.ExcavatorDowntimeEdge && window.ExcavatorDowntimeEdge.bind(shell, eventsScreen, function (name) {
         activateTab(name || "events");
         scheduleExcavatorTabSettle(name || "events");
+    }, function (pointerId) {
+        if (excavatorDashboardDrag) excavatorDashboardDrag.cancel(pointerId);
     });
 
     var excavatorDashboardDrag = window.ExcavatorDashboardDrag.attach({
         shell: shell,
         showComet: false,
+        deferPickup: function (pointerId) { return downtimeEdge && downtimeEdge.tracksTruck(pointerId); },
         canDrag: canTruckLoad,
         isInactive: isInactiveTruck,
         isBlocked: isTruckLoadBlocked,

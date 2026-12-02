@@ -3460,11 +3460,18 @@ body.excavator-operator-screen main.eo-shell[data-eo-shell] {
     touch-action: pan-y pinch-zoom;
 }
 
+body.excavator-operator-screen main.eo-shell:is([data-eo-downtime-preview], [data-eo-active-tab="events"]) .eo-screen.mobile-work-screen[data-eo-screen="events"] {
+    position: absolute !important;
+    inset: calc(var(--eo-fixed-header-reserve) + var(--eo-fixed-header-gap)) var(--eo-page-x) calc(var(--eo-fixed-nav-reserve) + 8px);
+    width: auto !important;
+    height: auto !important;
+    z-index: 11 !important;
+    background: var(--eo-shell-finish) !important;
+}
+
 body.excavator-operator-screen main.eo-shell[data-eo-downtime-preview] .eo-screen.mobile-work-screen[data-eo-screen="events"] {
     display: grid !important;
-    z-index: 11 !important;
     pointer-events: none;
-    background: var(--eo-shell-finish) !important;
     transform: translateX(var(--eo-downtime-offset, 100%));
 }
 

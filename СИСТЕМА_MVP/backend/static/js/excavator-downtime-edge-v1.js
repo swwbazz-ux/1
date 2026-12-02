@@ -18,7 +18,7 @@
     window.addEventListener("pageshow", function () { syncNative(); });
     window.addEventListener("pagehide", function () { syncNative(true); });
 
-    function bind(shell, panel, switchTab) {
+    function bind(shell, panel, switchTab, cancelTruckDrag) {
         var work = shell.querySelector('[data-eo-screen="trucks"]');
         if (!work || !panel) return null;
         var drag = null;
@@ -32,8 +32,8 @@
             var origin = shell.dataset.eoDowntimePreview;
             if (!origin) return;
             shell.dataset.eoActiveTab = origin;
-            work.hidden = origin !== "trucks";
-            work.removeAttribute("inert");
+            work.hidden = false;
+            work.toggleAttribute("inert", origin === "events");
             shell.removeAttribute("data-eo-downtime-preview");
             panel.style.removeProperty("--eo-downtime-offset");
             panel.removeAttribute("inert");
@@ -49,22 +49,33 @@
             if (origin !== "trucks" && origin !== "events") return;
             var opening = origin === "trucks";
             if (!(opening ? work : panel).contains(event.target)) return;
-            if (opening && event.target.closest('button, a, input, select, textarea, [role="button"], [data-eo-truck-card], [data-eo-dump-target]')) return;
+            var card = opening && event.target.closest("[data-eo-truck-card]");
+            if (opening && !card && event.target.closest('button, a, input, select, textarea, [role="button"], [data-eo-dump-target]')) return;
             if (document.body.classList.contains("modal-open") ||
                 Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]')).some(function (dialog) {
                     return dialog.getClientRects().length > 0;
                 })) return;
-            drag = {id: event.pointerId, x: event.clientX, y: event.clientY, opening: opening, offset: 0};
-        });
+            drag = {id: event.pointerId, x: event.clientX, y: event.clientY, opening: opening, card: card, offset: 0};
+        }, true);
 
         shell.addEventListener("pointermove", function (event) {
             if (!drag || event.pointerId !== drag.id) return;
             var dx = (event.clientX - drag.x) * (drag.opening ? -1 : 1);
             var dy = Math.abs(event.clientY - drag.y);
             if (!shell.hasAttribute("data-eo-downtime-preview")) {
-                if (Math.max(dy, Math.abs(dx)) >= 8) suppressClick = true;
-                if ((dy > 8 && dy >= Math.abs(dx)) || dx < -8) { reset(); return; }
-                if (dx < 8 || dx < dy * 1.3) return;
+                if (drag.card && drag.card.classList.contains("is-picked-up")) { reset(); return; }
+                var threshold = drag.card ? 10 : 8;
+                if (Math.max(dy, Math.abs(dx)) < threshold) return;
+                if (dx < threshold || dx < dy * 1.3) {
+                    suppressClick = !drag.card;
+                    reset();
+                    return;
+                }
+                suppressClick = true;
+                if (drag.card && cancelTruckDrag) cancelTruckDrag(drag.id);
+                if (shell.setPointerCapture) {
+                    try { shell.setPointerCapture(drag.id); } catch (error) {}
+                }
                 // The live Work dashboard is the backdrop in both directions.
                 // Tab selection and persistence only change after a completed swipe.
                 shell.dataset.eoDowntimePreview = shell.dataset.eoActiveTab;
@@ -75,17 +86,20 @@
                 panel.setAttribute("aria-hidden", "true");
                 panel.hidden = false;
             }
+            event.preventDefault();
             var distance = Math.min(shell.clientWidth, Math.max(0, dx));
             drag.offset = drag.opening ? shell.clientWidth - distance : distance;
             panel.style.setProperty("--eo-downtime-offset", drag.offset + "px");
-        });
+        }, true);
 
         shell.addEventListener("pointerup", function (event) {
             if (!drag || event.pointerId !== drag.id) return;
             if (!shell.hasAttribute("data-eo-downtime-preview")) { reset(); return; }
             var width = shell.clientWidth;
             var distance = (event.clientX - drag.x) * (drag.opening ? -1 : 1);
-            var completed = distance >= Math.min(84, width * 0.23);
+            var bounds = shell.getBoundingClientRect();
+            var available = drag.opening ? drag.x - bounds.left : bounds.right - drag.x;
+            var completed = distance >= Math.min(84, width * 0.23, Math.max(24, available * 0.7));
             var origin = shell.dataset.eoDowntimePreview;
             var destination = drag.opening ? "events" : "trucks";
             var finalTab = completed ? destination : origin;
@@ -108,7 +122,10 @@
         });
 
         function cancelPointer(event) {
-            if (drag && event.pointerId === drag.id) reset();
+            if (!drag || event.pointerId !== drag.id) return;
+            if (event.type === "lostpointercapture" && event.target !== shell
+                && shell.hasAttribute("data-eo-downtime-preview")) return;
+            reset();
         }
         shell.addEventListener("pointercancel", cancelPointer);
         shell.addEventListener("lostpointercapture", cancelPointer);
@@ -118,7 +135,11 @@
             event.preventDefault();
             event.stopImmediatePropagation();
         }, true);
-        return {reset: reset, syncNative: syncNative};
+        return {
+            reset: reset,
+            syncNative: syncNative,
+            tracksTruck: function (pointerId) { return Boolean(drag && drag.card && drag.id === pointerId); }
+        };
     }
 
     window.ExcavatorDowntimeEdge = {bind: bind};
