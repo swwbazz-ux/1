@@ -387,6 +387,48 @@
                     (event===last || ["live.assign","live.move","draft.save"].includes(event.type)));
         });
     }
+    function currentShiftSnapshot(s,snap){
+        const actor=s.actor, remote=snap.actor, shift=shiftOf(s);
+        return !s.locked && actor?.verified && remote?.verified && remote.key===actor.key &&
+            remote.id===actor.id && remote.access_id===actor.access_id && remote.generation===actor.generation &&
+            shift.is_open && positive(shift.server_id) && snap.shift?.is_open===true &&
+            snap.shift.server_id===shift.server_id && !snap.blocking_shift;
+    }
+    function projectPendingAssignments(s,snap,version){
+        if(version<s.sync.observed_version || version<=(s.sync.projected_version??-1) ||
+            !currentShiftSnapshot(s,snap) || !Array.isArray(snap.inventory?.trucks) ||
+            !Array.isArray(snap.inventory?.excavators))return;
+        const shift=shiftOf(s), trucks=new Set();
+        for(const event of s.outbox){
+            const payload=event.payload;
+            if(event.actor_key!==s.actor.key || event.actor_id!==s.actor.id || event.actor_access_id!==s.actor.access_id ||
+                event.local_shift_id!==shift.local_shift_id || (event.server_shift_id!=null && event.server_shift_id!==shift.server_id))return;
+            if(event.type==="draft.save")continue;
+            if(event.type!=="live.assign" || !positive(payload?.truck_id) || !["assign","release"].includes(payload.action))return;
+            trucks.add(payload.truck_id);
+        }
+        let live;
+        try{live=checkedPlan(snap.live,snap.inventory);}
+        catch(err){if(err.code==="invalid_plan")return;throw err;}
+        const known=new Set(snap.inventory.trucks.map(truck=>truck.id));
+        if([...trucks].some(id=>!known.has(id)))return;
+        const byComplex=new Map(live.excavators.map(row=>[row.excavator_id,row]));
+        for(const row of live.excavators)row.truck_ids=row.truck_ids.filter(id=>!trucks.has(id));
+        for(const local of s.live.excavators){
+            const pending=local.truck_ids.filter(id=>trucks.has(id));
+            const remote=byComplex.get(local.excavator_id);
+            if(pending.length && !remote)return;
+            if(remote)remote.truck_ids.push(...pending);
+        }
+        // Keep the optimistic placement and the original signed records intact.
+        // The rest of the board can follow the server while the queue is blocked.
+        const tokens=clone(snap.live_tokens||{});
+        for(const id of trucks)if(tokens.trucks)delete tokens.trucks[id];
+        s.live=live;
+        s.inventory=clone(snap.inventory);
+        s.live_tokens=tokens;
+        s.sync.projected_version=version;
+    }
     function applySnapshot(s,snap,defer=false){
         if(snap.actor && (s.actor&&s.actor.key!==snap.actor.key || s.locked&&!s.actor))return;
         const version=Number(snap.server_version??snap.version??0);
@@ -410,7 +452,9 @@
                     (old.is_open && sh.is_open && !old.server_id ? old.local_shift_id:null) || (sh.is_open?uuid():null)};
         }
         if((s.outbox.length && !earlier) || defer){
-            if(!s.deferred || version>=Number(s.deferred.server_version??s.deferred.version??0))s.deferred=clone(snap);
+            if(s.deferred!==snap && (!s.deferred || version>=Number(s.deferred.server_version??s.deferred.version??0)))
+                s.deferred=clone(snap);
+            if(!defer && s.outbox.length)projectPendingAssignments(s,snap,version);
             s.sync.needs_reconcile=true;return;
         }
         if(snap.inventory){
@@ -434,6 +478,7 @@
         if(snap.refs)s.refs=clone(snap.refs);
         if(snap.live && snap.inventory)s.snapshot_ready=true;
         if(snap.live){
+            delete s.sync.projected_version;
             s.sync.applied_version=version;s.sync.needs_reconcile=version<s.sync.observed_version;s.deferred=null;
         }
     }
@@ -491,7 +536,7 @@
     }
     function reconcile(){
         return stateTx(true,s=>{
-            if(s.deferred && !busy() && (!s.outbox.length || priorShiftQueue(s,s.deferred.actor,s.deferred.shift)))
+            if(s.deferred && !busy())
                 applySnapshot(s,s.deferred);
             return summary(s);
         });

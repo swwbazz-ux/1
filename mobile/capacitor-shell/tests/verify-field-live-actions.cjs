@@ -308,6 +308,70 @@ const checks={},ok=(k,value)=>{assert(value,k);checks[k]=true;};
             JSON.stringify(draftUndo.before.draft.payload)===JSON.stringify(draftUndo.after.draft.payload) &&
             draftUndo.after.outbox.length===2 && draftUndo.after.outbox.every(e=>e.type==="draft.save"&&e.signature));
         await undoContext.close();
+
+        const pendingContext=await browser.newContext();
+        const secondTile=tile.replace('equipment-id="10"','equipment-id="11"').replace('<strong>10','<strong>11');
+        const pendingBoard=board.replace(card(2),card(2,secondTile));
+        await pendingContext.route("**/*",route=>route.request().url()===home && route.request().method()==="GET"
+            ?route.fulfill({contentType:"text/html",body:pendingBoard}):route.abort("blockedbyclient"));
+        await pendingContext.addInitScript({content:fieldInit});
+        const pendingPage=await pendingContext.newPage();
+        pendingPage.on("pageerror",e=>err.push(e.message));
+        await pendingPage.goto(home);
+        const initial={...snapshot,inventory:{...inventory,trucks:[...inventory.trucks,{id:11,number:"11"}]},
+            live:{excavators:[{excavator_id:1,truck_ids:[10]},{excavator_id:2,truck_ids:[11]}]},
+            cards:snapshotCards("2 800",40)};
+        const conflicted=await pendingPage.evaluate(async snap=>{
+            await FieldLedger.ingest(snap);
+            await FieldLiveActions.apply({type:"live.assign"},{
+                action:"assign",truck_id:10,excavator_id:2,expected_assignment_state_id:0});
+            await FieldLiveActions.apply({type:"live.assign"},{
+                action:"release",truck_id:10,expected_assignment_state_id:-1});
+            await FieldLedger.flush(e=>Promise.resolve({id:e.id,actor_key:e.actor_key,actor_id:e.actor_id,
+                actor_access_id:e.actor_access_id,status:"conflict",code:"assignment_changed"}));
+            const s=await FieldLedger.read();
+            return {outbox:s.outbox,shift:s.shift,originals:await Promise.all(s.outbox.map(e=>FieldLedger.journal(e.id)))};
+        },initial);
+        ok("replicated_two_pending_assignments_with_first_in_conflict",
+            conflicted.outbox.length===2 && conflicted.outbox[0].status==="conflict");
+        const latest={...initial,server_version:4,
+            live:{excavators:[{excavator_id:1,truck_ids:[10,11]},{excavator_id:2,truck_ids:[]}]},
+            live_tokens:{trucks:{"10":{id:75,target:1},"11":{id:144,target:1}}},
+            cards:{...snapshotCards("5 900",84),
+                "equipment:11":{card:{id:"11",status_key:"green",status_label:"В работе",plan:plan("1 400",20)}}}};
+        await pendingPage.locator("#dialog").evaluate(el=>el.hidden=false);
+        const deferred=await pendingPage.evaluate(s=>FieldLedger.ingest(s),latest);
+        ok("snapshot_does_not_move_other_equipment_while_dialog_is_open",
+            deferred.live.excavators[1].truck_ids.includes(11));
+        await pendingPage.locator("#dialog").evaluate(el=>el.hidden=true);
+        const confirmedTruck=pendingPage.locator('.dispatcher-complex-card[data-equipment-id="1"] [data-equipment-id="11"]');
+        await confirmedTruck.waitFor();
+        const pendingTruck=pendingPage.locator('.dispatcher-trucks [data-equipment-id="10"]');
+        await pendingTruck.waitFor();
+        const complex=pendingPage.locator('.dispatcher-complex-card[data-equipment-id="1"]');
+        await pendingPage.waitForFunction(()=>document.querySelector(".dispatcher-plan-strip span")?.textContent==="5 900 / 7 000 м³");
+        const cardDetail=await pendingPage.evaluate(()=>fetch("/mining-master/tablet/dispatcher/control/card/complex/1/?state_version=1").then(r=>r.json()));
+        ok("blocked_queue_keeps_other_assignments_and_plans_fresh",
+            await confirmedTruck.getAttribute("data-haul-assignment-state-id")==="144" &&
+            await confirmedTruck.locator("span").textContent()==="В работе" &&
+            await pendingTruck.getAttribute("data-haul-assignment-state-id")!=="75" &&
+            await pendingTruck.getAttribute("data-plan-percent")==="120" &&
+            await complex.getAttribute("data-plan-percent")==="84" &&
+            cardDetail.source_server_version===4 && cardDetail.card.plan.progress_percent===84 &&
+            cardDetail.card.shift_report.current_trucks.join(",")==="11");
+        ok("blocked_board_refresh_keeps_exact_pending_events_and_open_shift",await pendingPage.evaluate(async before=>{
+            const s=await FieldLedger.read();
+            const originals=await Promise.all(s.outbox.map(e=>FieldLedger.journal(e.id)));
+            return s.server_version===1 && s.sync.projected_version===4 &&
+                JSON.stringify(s.shift)===JSON.stringify(before.shift) &&
+                JSON.stringify(s.outbox)===JSON.stringify(before.outbox) &&
+                JSON.stringify(originals)===JSON.stringify(before.originals);
+        },conflicted));
+        await pendingPage.evaluate(s=>FieldLedger.ingest(s),{...initial,server_version:3});
+        ok("out_of_order_snapshot_does_not_undo_projected_assignment",await confirmedTruck.count()===1 &&
+            await pendingTruck.count()===1 && await complex.getAttribute("data-plan-percent")==="84");
+        await pendingContext.close();
+
         ok("no_unjournaled_posts_or_browser_errors",!direct.length&&!err.length);
         fs.writeFileSync(path.join(out,"canonical-actions.json"),JSON.stringify(checks,null,2));console.log(checks);
     }finally{await browser.close();}

@@ -350,13 +350,25 @@
         const remote=await L().remoteSnapshot(), actor=remote?.actor;
         if(!actor?.verified || actor.key!==state.actor.key || actor.id!==state.actor.id ||
             actor.generation!==state.actor.generation || actor.access_id!==state.actor.access_id ||
-            remote.server_version<state.server_version || !remote.cards)return null;
+            !Number.isSafeInteger(remote.server_version) ||
+            remote.server_version<state.sync.observed_version || !remote.cards)return null;
         return remote;
     }
-    function planOnlySnapshot(state,remote){
-        const opening=state.outbox[0];
-        return state.outbox.length===1 && opening.type==="shift.open" && opening.status==="conflict" &&
-            opening.actor_key===state.actor.key ? remote : null;
+    function pendingFacts(state,remote){
+        if(!remote || remote.blocking_shift)return null;
+        const [head]=state.outbox;
+        if(state.outbox.length===1 && head.type==="shift.open" && head.status==="conflict" &&
+            head.actor_key===state.actor.key)return remote;
+        if(!state.shift.server_id || remote.shift?.is_open!==true || remote.shift.server_id!==state.shift.server_id)
+            return null;
+        return state.outbox.every(e=>e.actor_key===state.actor.key && e.actor_id===state.actor.id &&
+            e.actor_access_id===state.actor.access_id && e.local_shift_id===state.shift.local_shift_id &&
+            ["live.assign","live.move","live.save","draft.save","draft.apply"].includes(e.type)) ? remote : null;
+    }
+    function projectedAssignments(state){
+        return Number.isSafeInteger(state.sync.projected_version) && state.outbox.every(
+            e=>e.type==="draft.save" || e.type==="live.assign" && pos(e.payload?.truck_id) &&
+                ["assign","release"].includes(e.payload.action));
     }
     async function localDetail(state,cmd,url){
         if(!state.actor?.verified||state.locked||state.server_shift_closed||(pageActor&&pageActor!==actorScope(state)))
@@ -364,7 +376,7 @@
         const {category,equipment_id}=cmd.ids;
         const card=clone(detail(state,category,equipment_id));
         if(!card)return json({error:"card_not_cached",message:"Нет подтверждённого снимка этой карточки."},503);
-        const remote=planOnlySnapshot(state,await pendingSnapshot(state));
+        const remote=pendingFacts(state,await pendingSnapshot(state));
         const fresh=remote?.cards[cardKey(category,equipment_id)]?.card;
         if(fresh?.plan && fresh.id===card.id){
             card.plan=fresh.plan;
@@ -384,7 +396,8 @@
         // The legacy dialog compares the version it requested with the displayed board.
         const version=Number(url.searchParams.get("state_version")??board()?.dataset.operationalStateVersion??state.server_version);
         return json({ok:true,contract:"dispatcher-equipment-detail-v1",card_key:rowKey(category,equipment_id),
-            operational_state_version:version,source_server_version:state.server_version,source:"device",card});
+            operational_state_version:version,source_server_version:fresh?.plan && fresh.id===card.id ?
+                remote.server_version : state.server_version,source:"device",card});
     }
     async function readCard(cmd,url,input,opts){
         const state=await L().read(), actor=actorScope(state);
@@ -616,14 +629,16 @@
         const value=hasPlan?percent+"%":"—";
         if(kpiValue && kpiValue.textContent!==value)kpiValue.textContent=value;
     }
-    function paintSnapshotCards(state,remoteCards=null){
+    function paintSnapshotCards(state,remoteCards=null,refreshRemoteStatus=false){
         // Use exact card keys. A complex and its excavator can have different presentation states.
+        const pendingTrucks=new Set(refreshRemoteStatus ? state.outbox.map(e=>e.payload?.truck_id) : []);
         for(const tile of board().querySelectorAll('[data-dispatcher-drag][data-equipment-id]:not(.is-placeholder)')){
             const kind=tile.dataset.dispatcherDrag, id=pos(tile.dataset.equipmentId);
             const key=kind==="complex"?"complex":"equipment";
             const card=remoteCards ? remoteCards[cardKey(key,id)]?.card : state.details?.[cardKey(key,id)];
             if(!id||card?.id!==rowKey(key,id))continue;
-            if(!remoteCards && statusColors.includes(card.status_key)){
+            const refreshStatus=!remoteCards || refreshRemoteStatus && (kind!=="truck" || !pendingTrucks.has(id));
+            if(refreshStatus && statusColors.includes(card.status_key)){
                 for(const color of statusColors)tile.classList.toggle("status-"+color,color===card.status_key);
                 const label=tile.querySelector(kind==="complex"?".complex-state-chip":":scope > span");
                 if(label&&card.status_label&&label.textContent!==card.status_label)label.textContent=card.status_label;
@@ -674,9 +689,13 @@
         // A cached original board may be older than the signed snapshot. Restore the
         // server's real assignment IDs for the next drag, without inventing IDs for
         // moves that have only been recorded on this tablet.
-        if((!state.outbox.length || state.historical_queue_only) && !state.sync.needs_reconcile &&
-            state.server_version>=Number(board().dataset.operationalStateVersion||0)){
+        const boardVersion=Number(board().dataset.operationalStateVersion||0);
+        const projected=projectedAssignments(state) && state.sync.projected_version>=boardVersion;
+        if(projected || ((!state.outbox.length || state.historical_queue_only) && !state.sync.needs_reconcile &&
+            state.server_version>=boardVersion)){
+            const pendingTrucks=new Set(projected ? state.outbox.map(e=>e.payload?.truck_id) : []);
             for(const tile of board().querySelectorAll('[data-dispatcher-drag="truck"][data-equipment-id]')){
+                if(pendingTrucks.has(pos(tile.dataset.equipmentId)))continue;
                 const token=state.live_tokens?.trucks?.[tile.dataset.equipmentId];
                 const target=pos(tile.closest(".dispatcher-complex-card")?.dataset.equipmentId)||null;
                 if(token && token.target===target && Number.isSafeInteger(token.id) && token.id>=0)
@@ -773,8 +792,12 @@
                     updateProjection(state);
                     win.CopperTabletPlanning?.sync?.(state);
                 }
-                const planOnly=planOnlySnapshot(state,remote);
-                if(element && planOnly)paintSnapshotCards(state,planOnly.cards);
+                const facts=pendingFacts(state,remote);
+                if(element && facts && facts.server_version>=boardVersion){
+                    const refreshStatus=projectedAssignments(state) && state.sync.projected_version===facts.server_version;
+                    paintSnapshotCards(state,facts.cards,refreshStatus);
+                    reportBoardSnapshot(facts.server_version,refreshStatus);
+                }
                 if(canonical){
                     const source=win.FieldTransport?.status.snapshot_source;
                     const usesSnapshot=activeLocal() || source==="device_ticket" || source==="cookie";
@@ -786,6 +809,13 @@
                 if(maySeedMissingCard(state))void hydrateCards();
             }catch(err){notice(err.message);}
         },30);
+    }
+    let reportedBoardVersion=-1;
+    function reportBoardSnapshot(version,placements){
+        if(version===reportedBoardVersion)return;
+        reportedBoardVersion=version;
+        try{win.CopperFieldPage?.postMessage(JSON.stringify({op:"pending_board_painted",version,placements}));}
+        catch{/* Rendering does not depend on diagnostics. */}
     }
     function wrap(name,factory){
         const original=win[name];if(typeof original!=="function"||original.fieldWrapped)return;
