@@ -1,4 +1,16 @@
 /* Map workspace only; the import and housing-stock screens share the role header. */
+[data-settlement-root] {
+    --settlement-navigation-surface: #d7e5df;
+    --settlement-tools-surface: #dfece7;
+    --settlement-tools-divider: #a4b9b1;
+}
+
+[data-settlement-root].admin-night {
+    --settlement-navigation-surface: #263d3b;
+    --settlement-tools-surface: #203532;
+    --settlement-tools-divider: #496963;
+}
+
 [data-settlement-root] :is(.clerk-workplace-header, .settlement-map-entry, .settlement-toolbar, .settlement-floor-heading) {
     font-family: "Segoe UI", Arial, sans-serif;
 }
@@ -11,6 +23,8 @@
     max-height: none;
     padding: 4px 12px;
     gap: 16px;
+    background: var(--settlement-navigation-surface);
+    border-bottom-color: var(--settlement-tools-divider);
 }
 
 [data-settlement-root] .clerk-workplace-header > section {
@@ -98,10 +112,19 @@
     --bar-control-size: 36px;
     padding: 6px 8px;
     gap: 8px;
-    border: 1px solid var(--admin-line);
+    border: 1px solid var(--settlement-tools-divider);
     border-radius: 8px;
-    background: var(--admin-panel);
+    background: var(--settlement-tools-surface);
     box-shadow: none;
+}
+
+.settlement-page .settlement-next-arrival-toolbar {
+    background: var(--settlement-tools-surface);
+    border-color: var(--settlement-tools-divider);
+}
+
+.settlement-page :is(.settlement-toolbar, .settlement-next-arrival-toolbar) {
+    box-shadow: 0 2px 0 color-mix(in srgb, var(--settlement-tools-divider) 45%, transparent);
 }
 
 .settlement-page .settlement-map-entry {
@@ -215,6 +238,13 @@
     color: white;
     white-space: normal;
 }
+
+[data-settlement-root].admin-night .settlement-map-entry :is(
+    .settlement-map-modes button.is-active,
+    [data-control-acquire]:not(:disabled),
+    .settlement-clerk-shift-actions .is-start-action
+) { color: var(--admin-panel); }
+
 .settlement-map-entry .settlement-clerk-shift-actions { width: auto; }
 .settlement-clerk-shift-actions:not(:has(button:not([hidden]))) { display: none; }
 
@@ -305,6 +335,7 @@
 .settlement-toolbar .settlement-search-field input { min-height: var(--bar-control-size); font-size: 13px; }
 .settlement-toolbar .settlement-filter-buttons button { padding-inline: 10px; font-weight: 600; }
 .settlement-toolbar .settlement-search-field input {font-weight: 500;}
+.settlement-toolbar .settlement-search-field input:not(:focus) { background: var(--admin-panel); }
 .settlement-toolbar .settlement-map-searches { grid-template-columns: minmax(6rem, 2fr) minmax(8rem, 3fr); }
 
 .settlement-resident-lists {
