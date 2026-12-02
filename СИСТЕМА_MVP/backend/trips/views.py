@@ -1716,6 +1716,7 @@ def build_dispatcher_equipment_card(
     downtime=None,
     shift=None,
     manual_trip=None,
+    cancel_trip=None,
     include_equipment_metadata=True,
 ):
     card_details = []
@@ -1751,6 +1752,7 @@ def build_dispatcher_equipment_card(
         'downtime': dispatcher_downtime_card_payload(downtime),
         'shift': dispatcher_shift_card_payload(shift),
         'manual_trip': manual_trip,
+        'cancel_trip': cancel_trip,
     }
 
 
@@ -3187,6 +3189,16 @@ def build_dispatcher_dashboard_context(
         ]
         for truck_id, trip in free_bucket_trips.items()
     }
+
+    def cancel_trip_card(truck):
+        trip = active_trip_by_truck_id.get(truck.id)
+        if not trip:
+            return None
+        return {
+            'url': reverse('dispatcher_cancel_trip', args=[trip.id]),
+            'route': f'{dispatcher_complex_label(trip.excavator)} → {trip.dump_point}',
+        }
+
     for complex_card in complex_cards:
         for tile in complex_card.get('active_truck_tiles', []):
             card_id = str(tile.get('card_id') or '')
@@ -3234,6 +3246,7 @@ def build_dispatcher_dashboard_context(
                 percent=tile.get('percent', 0),
                 employee=equipment_employee,
                 shift=open_shift_by_equipment_id.get(equipment.id) if equipment else None,
+                cancel_trip=cancel_trip_card(equipment) if equipment else None,
                 manual_trip=dispatcher_manual_trip_payload(
                     equipment,
                     excavator=complex_card.get('excavator'),
@@ -3307,6 +3320,7 @@ def build_dispatcher_dashboard_context(
                 employee=equipment_employee,
                 employee_presence_label=employee_presence_label,
                 shift=open_shift_by_equipment_id.get(equipment.id),
+                cancel_trip=cancel_trip_card(equipment),
                 manual_trip=dispatcher_manual_trip_payload(
                     equipment,
                     excavator=getattr(assignment, 'excavator', None),
@@ -6753,6 +6767,9 @@ def dispatcher_control_view(
     if context_overrides:
         context.update(context_overrides)
 
+    context['dispatcher_can_cancel_trip'] = (
+        access.role.code in {'dispatcher', 'admin'} and not is_tablet_control_request(request)
+    )
     template = 'trips/includes/dispatcher_board.html' if signed_board_read else 'trips/dispatcher_control.html'
     response = render(request, template, context)
     if requested_fragment in {'dispatcher', 'mining_master'}:

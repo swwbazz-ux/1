@@ -151,15 +151,20 @@
                     <section class="gd-detail-manual-trip" data-gd-detail-manual-trip hidden>
                         <div class="gd-detail-settings-head">
                             <div>
-                                <strong>Ручной рейс</strong>
+                                <strong>Рейсы</strong>
                                 <span data-gd-detail-manual-trip-hint></span>
                             </div>
+                        </div>
+                        <div class="gd-detail-trip-actions">
+                            <button type="button" class="gd-detail-shift-close-toggle gd-detail-manual-trip-toggle" data-gd-detail-manual-trip-toggle hidden>+ Добавить рейс вручную</button>
+                            {% if dispatcher_can_cancel_trip %}
+                            <button type="button" class="gd-detail-shift-close-toggle" data-gd-cancel-trip-toggle aria-expanded="false" hidden>Отменить рейс</button>
+                            {% endif %}
                         </div>
                         <p class="gd-detail-manual-trip-blocked" data-gd-detail-manual-trip-blocked hidden></p>
                         <form class="gd-detail-shift-close gd-detail-manual-trip-form" data-gd-detail-manual-trip-form method="post" action="" hidden>
                             {% csrf_token %}
                             <input type="hidden" name="excavator_id" value="">
-                            <button type="button" class="gd-detail-shift-close-toggle gd-detail-manual-trip-toggle" data-gd-detail-manual-trip-toggle>+ Добавить рейс вручную</button>
                             <div class="gd-detail-shift-close-body" data-gd-detail-manual-trip-body hidden>
                                 <p>Рейс запишется выполненным водителю открытой смены и попадёт в план. Отменить его потом нельзя — проверьте точку и время.</p>
                                 <div class="gd-detail-shift-close-readings gd-detail-manual-trip-fields">
@@ -191,6 +196,23 @@
                                 </div>
                             </div>
                         </form>
+                        {% if dispatcher_can_cancel_trip %}
+                        <form class="gd-detail-shift-close" data-gd-cancel-trip-form method="post" hidden>
+                            {% csrf_token %}
+                            <div class="gd-detail-shift-close-body">
+                                <p data-gd-cancel-trip-route></p>
+                                <label>
+                                    <span>Причина отмены</span>
+                                    <input type="text" name="reason" maxlength="200" required>
+                                </label>
+                                <p data-gd-cancel-trip-message role="status"></p>
+                                <div class="gd-detail-shift-close-actions">
+                                    <button type="button" class="gd-detail-shift-close-cancel" data-gd-cancel-trip-back>Назад</button>
+                                    <button type="submit" class="gd-detail-shift-close-submit">Подтвердить отмену</button>
+                                </div>
+                            </div>
+                        </form>
+                        {% endif %}
                     </section>
 {% endif %}
 

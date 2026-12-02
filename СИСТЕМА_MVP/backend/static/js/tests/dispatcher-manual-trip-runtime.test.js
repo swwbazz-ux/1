@@ -58,7 +58,7 @@ test("ручной рейс: свой блок, форма POST с csrf, точ�
 test("скрипт ручного рейса: точки забоя с плечом первыми, порода по умолчанию, подтверждение перед отправкой", () => {
     assert.match(JS, /function renderDetailManualTrip\(manual\)/);
     assert.match(JS, /renderDetailManualTrip\(data\.manual_trip \|\| null\);/);
-    assert.match(JS, /detailManualTripForm\.hidden = !!blocked \|\| !manual\.url;/);
+    assert.match(JS, /detailManualTripToggle\.hidden = !!blocked \|\| !manual\.url;/);
     assert.match(JS, /blocked = "Нужна открытая смена диспетчера\.";/);
     assert.match(JS, /group\.label = \(manual\.destinations \|\| \[\]\)\.length \? "Другие точки" : "Точки разгрузки";/);
     assert.match(JS, /String\(manual\.rock_type_id \|\| ""\) === String\(rock\.id\)/);

@@ -344,7 +344,8 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-shif
     display: none;
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-shift-close button {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-shift-close button,
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-actions > button {
     box-sizing: border-box;
     min-height: 34px;
     padding: 0 14px;
@@ -698,6 +699,20 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-manu
 }
 
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-manual-trip-blocked[hidden] {
+    display: none;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-actions > button {
+    width: auto;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-actions > button[hidden] {
     display: none;
 }
 

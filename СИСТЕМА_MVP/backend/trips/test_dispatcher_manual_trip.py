@@ -355,6 +355,31 @@ class DispatcherManualTripTests(TestCase):
         self.assertFalse(DispatcherActionLog.objects.exists())
         self.assertFalse(self.manual_events().exists())
 
+    def test_truck_card_cancels_active_trip_once_with_a_reason(self):
+        trip = Trip.objects.create(
+            truck=self.truck, excavator=self.excavator, rock_type=self.rock,
+            dump_point=self.dump_point, driver_control_shift=self.truck_shift,
+            status=TripStatus.LOADED_WAITING_UNLOAD, loaded_at=timezone.now(),
+        )
+        url = reverse('dispatcher_cancel_trip', args=[trip.pk])
+
+        empty = self.client.post(url, {'reason': '  '}, HTTP_ACCEPT='application/json')
+        self.assertEqual(empty.status_code, 400)
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.LOADED_WAITING_UNLOAD)
+
+        reason = 'Погрузка отмечена ошибочно'
+        response = self.client.post(url, {'reason': reason}, HTTP_ACCEPT='application/json')
+        self.assertEqual(response.json(), {'ok': True})
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.CANCELLED)
+        self.assertIsNotNone(trip.cancelled_at)
+
+        retry = self.client.post(url, {'reason': reason}, HTTP_ACCEPT='application/json')
+        self.assertEqual(retry.status_code, 409)
+        events = DispatcherActionLog.objects.filter(trip=trip, action_type=DispatcherActionType.CANCEL_TRIP)
+        self.assertEqual(events.get().reason, reason)
+
     def test_completed_manual_trip_cannot_be_cancelled(self):
         self.post_manual_trip(trips_count='1')
         trip = Trip.objects.get()

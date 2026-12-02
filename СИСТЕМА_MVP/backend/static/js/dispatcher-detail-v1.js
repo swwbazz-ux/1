@@ -71,6 +71,11 @@
         var detailManualTripToggle = document.querySelector("[data-gd-detail-manual-trip-toggle]");
         var detailManualTripBody = document.querySelector("[data-gd-detail-manual-trip-body]");
         var detailManualTripCancel = document.querySelector("[data-gd-detail-manual-trip-cancel]");
+        var cancelTripToggle = document.querySelector("[data-gd-cancel-trip-toggle]");
+        var cancelTripForm = document.querySelector("[data-gd-cancel-trip-form]");
+        var cancelTripBack = document.querySelector("[data-gd-cancel-trip-back]");
+        var cancelTripRoute = document.querySelector("[data-gd-cancel-trip-route]");
+        var cancelTripMessage = document.querySelector("[data-gd-cancel-trip-message]");
         var detailManualTripDump = document.querySelector("[data-gd-detail-manual-trip-dump]");
         var detailManualTripRock = document.querySelector("[data-gd-detail-manual-trip-rock]");
         var detailManualTripTime = document.querySelector("[data-gd-detail-manual-trip-time]");
@@ -312,6 +317,7 @@
             if (detailShiftVerdict) detailShiftVerdict.hidden = true;
             if (detailManualTrip) detailManualTrip.hidden = true;
             closeDetailManualTripForm();
+            renderCancelTrip(null);
             closeDetailServiceCloseForm();
             if (detailServiceClose) {
                 detailServiceClose.hidden = true;
@@ -445,6 +451,7 @@
         function closeDetailManualTripForm() {
             if (!detailManualTripForm) return;
             detailManualTripForm.classList.remove("is-open");
+            detailManualTripForm.hidden = true;
             if (detailManualTripBody) detailManualTripBody.hidden = true;
             var reason = detailManualTripForm.querySelector("[name=reason]");
             if (reason) reason.value = "";
@@ -458,12 +465,86 @@
         }
 
         function openDetailManualTripForm() {
-            if (!detailManualTripForm || detailManualTripForm.hidden) return;
+            if (!detailManualTripForm || !detailManualTripForm.getAttribute("action")) return;
+            closeCancelTripForm();
+            detailManualTripForm.hidden = false;
             detailManualTripForm.classList.add("is-open");
             if (detailManualTripBody) detailManualTripBody.hidden = false;
             if (detailManualTripTime) detailManualTripTime.max = detailLocalDateTimeValue(new Date());
             var reason = detailManualTripForm.querySelector("[name=reason]");
             if (reason) reason.focus();
+        }
+
+        function closeCancelTripForm() {
+            if (!cancelTripForm) return;
+            cancelTripForm.hidden = true;
+            cancelTripForm.reset();
+            cancelTripToggle.setAttribute("aria-expanded", "false");
+            cancelTripMessage.textContent = "";
+            cancelTripForm.querySelector('button[type="submit"]').disabled = false;
+        }
+
+        function renderCancelTrip(trip) {
+            if (!cancelTripForm) return;
+            closeCancelTripForm();
+            var allowed = trip && trip.url && !dispatcherRoleIsReadonly() && dispatcherShiftIsOpen();
+            cancelTripToggle.hidden = !allowed;
+            cancelTripForm.removeAttribute("action");
+            if (allowed) {
+                cancelTripForm.setAttribute("action", trip.url);
+                cancelTripRoute.textContent = trip.route;
+            }
+        }
+
+        if (cancelTripForm) {
+            cancelTripToggle.addEventListener("click", function () {
+                if (!cancelTripForm.hidden) {
+                    closeCancelTripForm();
+                    return;
+                }
+                closeDetailManualTripForm();
+                cancelTripForm.hidden = false;
+                cancelTripToggle.setAttribute("aria-expanded", "true");
+                cancelTripForm.elements.reason.focus();
+            });
+            cancelTripBack.addEventListener("click", function () {
+                closeCancelTripForm();
+                cancelTripToggle.focus();
+            });
+            cancelTripForm.addEventListener("submit", async function (event) {
+                event.preventDefault();
+                var url = cancelTripForm.getAttribute("action");
+                var submit = cancelTripForm.querySelector('button[type="submit"]');
+                if (!url || submit.disabled) return;
+                var reason = cancelTripForm.elements.reason;
+                if (!reason.value.trim()) {
+                    cancelTripMessage.textContent = "Укажите причину отмены.";
+                    reason.focus();
+                    return;
+                }
+                var formData = new FormData(cancelTripForm);
+                submit.disabled = true;
+                cancelTripMessage.textContent = "Отменяю рейс…";
+                try {
+                    var response = await fetch(url, {
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: {"Accept": "application/json"},
+                        body: formData
+                    });
+                    var result = await response.json().catch(function () { return {}; });
+                    if (!response.ok || !result.ok) {
+                        throw new Error(result.error || "Не удалось отменить рейс. Откройте карточку снова.");
+                    }
+                    if (cancelTripForm.getAttribute("action") === url) closeEquipmentCard();
+                } catch (error) {
+                    if (cancelTripForm.getAttribute("action") === url) {
+                        cancelTripMessage.textContent = error.message || "Не удалось отменить рейс.";
+                    }
+                } finally {
+                    if (cancelTripForm.getAttribute("action") === url) submit.disabled = false;
+                }
+            });
         }
 
         function appendDetailOption(parent, value, label, selected) {
@@ -480,8 +561,12 @@
         function renderDetailManualTrip(manual) {
             if (!detailManualTrip) return;
             closeDetailManualTripForm();
+            if (detailManualTripToggle) detailManualTripToggle.hidden = true;
             if (!manual) {
-                detailManualTrip.hidden = true;
+                if (detailManualTripHint) detailManualTripHint.textContent = "";
+                if (detailManualTripBlocked) detailManualTripBlocked.hidden = true;
+                if (detailManualTripForm) detailManualTripForm.removeAttribute("action");
+                detailManualTrip.hidden = !cancelTripToggle || cancelTripToggle.hidden;
                 return;
             }
             detailManualTrip.hidden = false;
@@ -499,7 +584,7 @@
                 detailManualTripBlocked.hidden = !blocked;
             }
             if (detailManualTripForm) {
-                detailManualTripForm.hidden = !!blocked || !manual.url;
+                if (detailManualTripToggle) detailManualTripToggle.hidden = !!blocked || !manual.url;
                 if (manual.url) detailManualTripForm.setAttribute("action", manual.url);
                 else detailManualTripForm.removeAttribute("action");
                 var excavatorInput = detailManualTripForm.querySelector("[name=excavator_id]");
@@ -730,6 +815,7 @@
             }
             renderDetailShift(data.shift || null, data.employee || null);
             renderDetailPlan(data.plan || null);
+            renderCancelTrip(data.cancel_trip);
             renderDetailManualTrip(data.manual_trip || null);
             window.setTimeout(syncDetailScrollHint, 0);
             renderDetailDowntime(data.downtime || null);

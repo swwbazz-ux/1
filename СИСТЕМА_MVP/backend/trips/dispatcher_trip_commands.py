@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.http import JsonResponse
 from django.shortcuts import redirect
 from .tablet_control import command_time
 
@@ -78,8 +79,11 @@ def execute_dispatcher_cancel_trip(
     shift_error = dispatcher_shift_required_redirect(request, access, redirect_url)
     if shift_error:
         return shift_error
+    wants_json = request.headers.get('Accept') == 'application/json'
     reason = request.POST.get('reason', '').strip()
-    if not reason:
+    if not reason or len(reason) > 200:
+        if wants_json:
+            return JsonResponse({'error': 'Укажите причину отмены (до 200 символов).'}, status=400)
         messages.error(request, 'Укажите причину отмены рейса.')
         return redirect(redirect_url)
 
@@ -98,6 +102,8 @@ def execute_dispatcher_cancel_trip(
         .first()
     )
     if not trip:
+        if wants_json:
+            return JsonResponse({'error': 'Рейс уже закрыт или отменён.'}, status=409)
         messages.error(request, 'Активный рейс для отмены не найден.')
         return redirect(redirect_url)
 
@@ -127,6 +133,8 @@ def execute_dispatcher_cancel_trip(
             'status': TripStatus.CANCELLED,
         },
     )
+    if wants_json:
+        return JsonResponse({'ok': True})
     messages.success(request, f'Рейс {trip.truck} -> {trip.dump_point} отменен.')
     return redirect(redirect_url)
 
