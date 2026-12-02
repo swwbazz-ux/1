@@ -907,7 +907,7 @@ def settlement_arrival_roster_create_preview_view(request, cohort_id):
     return redirect('settlement_map')
 
 
-def _employee_profiles(employees, *, settlement_date=None):
+def _employee_profiles(employees, *, moment, settlement_date=None):
     employees = list(employees)
     employee_ids = [employee.pk for employee in employees]
     equipment_by_employee = {}
@@ -917,7 +917,7 @@ def _employee_profiles(employees, *, settlement_date=None):
 
     if employee_ids:
         equipment_assignments = (
-            EquipmentAssignment.objects.within_watch()
+            EquipmentAssignment.objects.within_watch(moment)
             .filter(
                 employee_id__in=employee_ids,
                 status=AssignmentStatus.ACCEPTED,
@@ -1031,7 +1031,7 @@ def _employee_profiles(employees, *, settlement_date=None):
 
 def _unsettled_employee_cards(moment):
     employees = list(unsettled_current_roster_employees(moment))
-    profiles = _employee_profiles(employees)
+    profiles = _employee_profiles(employees, moment=moment)
     return [
         {
             'id': employee.pk,
@@ -1126,6 +1126,7 @@ def _housing_work_by_resident(residents, occupancies, moment):
     """Use the current assignment for both views, retaining the recorded stay shift as a fallback."""
     profiles = _employee_profiles(
         (resident.employee for resident in residents if resident.employee_id),
+        moment=moment,
         settlement_date=production_work_date(moment),
     )
     by_resident = {occupancy.resident_id: occupancy for occupancy in occupancies}
@@ -1861,7 +1862,7 @@ def settlement_employee_search_view(request):
         .select_related('personnel_position', 'settlement_resident')
         .order_by('full_name', 'pk')[:12]
     )
-    profiles = _employee_profiles(employees)
+    profiles = _employee_profiles(employees, moment=moment)
     return JsonResponse({
         'ok': True,
         'results': [
