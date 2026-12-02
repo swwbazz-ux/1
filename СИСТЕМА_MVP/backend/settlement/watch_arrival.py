@@ -252,6 +252,8 @@ def _rows(source, target, batch, target_phase, decisions, *, allow_published_mat
             item['issue'] = 'Не подтверждён приезд. Место не освобождается для постоянной замены.'
         elif member.route_state == ArrivalRosterRoutingRow.RouteState.REVIEW_REQUIRED:
             item['issue'] = 'Строка списка заезда требует проверки перед назначением.'
+        elif member.route_state == ArrivalRosterRoutingRow.RouteState.TO_CLERK and (decision or (old and old['work'])):
+            item['issue'] = 'Направлен непосредственно к делопроизводителю.'
         elif not employee.is_active or employee.status != Employee.Status.ACTIVE:
             item['issue'] = 'Карточка сотрудника неактивна.'
         elif not arrival or not departure or not max(arrival, target.starts_on) <= departure <= target.ends_on or (
@@ -355,6 +357,10 @@ def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None,
         newcomer, predecessor = replacement or manual_equipment
         if newcomer in source.snapshot['entries'] or not (draft.rows.get(newcomer) or {}).get('newcomer'):
             raise ValidationError('Для замены выберите новичка из этого списка.')
+        if not batch.rows.filter(
+            employee_id=newcomer, route_state=ArrivalRosterRoutingRow.RouteState.TO_DEPUTY,
+        ).exists():
+            raise ValidationError('Сотрудник не направлен на расстановку техники в действующем списке заезда.')
         if manual_equipment:
             equipment_id = predecessor
             if not Equipment.objects.filter(pk=equipment_id, is_active=True).exists():

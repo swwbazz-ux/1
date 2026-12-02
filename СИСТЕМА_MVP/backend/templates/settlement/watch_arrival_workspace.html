@@ -117,7 +117,7 @@
         {% endif %}
         <div class="watch-arrival-table"><table>
           <thead><tr><th>Сотрудник</th><th>Техника</th><th>Смена</th><th>Решение</th></tr></thead>
-          <tbody>{% for key, row in draft.rows.items %}
+          <tbody>{% for key, row in project_rows.items %}
             <tr><th scope="row">{{ row.name }}</th><td>{% if row.machine %}{{ row.machine }}{% else %}{{ row.candidate|default:"—" }}{% endif %}</td>
               <td>{{ row.shift|default:"—" }}{% if row.early_night %} · ранний заезд {{ row.arrival }}{% endif %}</td>
               <td>{{ row.issue|default:"Предложено" }}

@@ -180,7 +180,15 @@
     var rosterPlacement = root.querySelector("[data-roster-placement]");
     var checkinStart = root.querySelector("[data-checkin-start]");
     var checkin = window.createSettlementBedCheckin && window.createSettlementBedCheckin(
-        root.querySelector("[data-bed-checkin]"), updateMapAfterSettlement
+        root.querySelector("[data-bed-checkin]"), function (result, bed) {
+            if (projectCheckin && projectCheckin.bed === bed.dataset.bedId) {
+                projectCheckin = null;
+                var url = new URL(window.location.href);
+                url.searchParams.delete("arrival_project");
+                window.history.replaceState(window.history.state, "", url);
+            }
+            updateMapAfterSettlement(result, bed);
+        }
     );
 
     function hasFloorSelection(dormitory, floor) {

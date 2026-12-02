@@ -12,6 +12,7 @@ from django.views.decorators.http import require_http_methods
 
 from assignments.deputy_views import _deputy_brigades, deputy_access_from_request
 from core.production_time import production_work_date
+from rotations.models import ArrivalRosterRoutingRow
 from references.models import Equipment
 from rotations.timekeeper_auth import timekeeper_app_access_from_request
 from shifts.models import WatchPeriod
@@ -159,7 +160,18 @@ def watch_arrival_workspace(request, workspace):
                     row['checkin_url'] = project_checkin_url(draft, row)
     except ValidationError as exc:
         error = ' '.join(exc.messages)
-    newcomers = [(key, row) for key, row in draft.rows.items() if row['newcomer']] if draft else []
+    roster_routes = dict(ArrivalRosterRoutingRow.objects.filter(
+        batch__arrival_roster_version_id=draft.roster_id, employee_id__isnull=False,
+    ).values_list('employee_id', 'route_state')) if draft else {}
+    project_rows = {}
+    newcomers = []
+    for key, row in (draft.rows.items() if draft else ()):
+        route = roster_routes.get(int(key))
+        if route == ArrivalRosterRoutingRow.RouteState.TO_CLERK and not row['equipment']:
+            row = {**row, 'issue': 'Направлен непосредственно к делопроизводителю.'}
+        project_rows[key] = row
+        if row['newcomer'] and route == ArrivalRosterRoutingRow.RouteState.TO_DEPUTY:
+            newcomers.append((key, row))
     vacancies = [(key, row) for key, row in draft.source.snapshot['entries'].items()
                  if draft.rows.get(key, {}).get('dismissed') and len(row['work']) == 1 and not row['work'][0]['temporary']] if draft else []
     equipment = ()
@@ -178,7 +190,7 @@ def watch_arrival_workspace(request, workspace):
     return render(request, 'settlement/watch_arrival_workspace.html', {
         'workspace': workspace, 'selection': selection, 'draft': draft, 'archive': archive,
         'archives': available_archives[:40], 'drafts': drafts.order_by('-target__starts_on', 'brigade_number')[:40],
-        'newcomers': newcomers, 'vacancies': vacancies, 'equipment': equipment, 'housing': housing, 'error': error,
+        'project_rows': project_rows, 'newcomers': newcomers, 'vacancies': vacancies, 'equipment': equipment, 'housing': housing, 'error': error,
         'approval': approval, 'approval_versions': approval_versions, 'changes': changes,
         'show_draft': show_draft, 'review_needed': review_needed,
         'transfer_date': transfer_date, 'transfer_error': transfer_error, 'transfer_links': transfer_links,

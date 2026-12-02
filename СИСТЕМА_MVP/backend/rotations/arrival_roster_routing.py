@@ -1359,6 +1359,8 @@ def _record_crew_plan_role_review(*, plan, actor_access):
         .filter(
             employee_id__in=employee_ids,
             route_state=ArrivalRosterRoutingRow.RouteState.TO_DEPUTY,
+            batch__arrival_roster_version__watch_period__starts_on__lte=slots[0].plan.work_date,
+            batch__arrival_roster_version__watch_period__ends_on__gte=slots[0].plan.work_date,
             batch__arrival_roster_version__status=ArrivalRosterVersion.Status.CONFIRMED,
             batch__arrival_roster_version__superseded_at__isnull=True,
         )
@@ -1443,6 +1445,8 @@ def _record_published_crew_plan_routing(*, plan, slots, actor_access):
         .filter(
             employee_id__in=employee_ids,
             route_state=ArrivalRosterRoutingRow.RouteState.TO_DEPUTY,
+            batch__arrival_roster_version__watch_period__starts_on__lte=plan.work_date,
+            batch__arrival_roster_version__watch_period__ends_on__gte=plan.work_date,
             batch__arrival_roster_version__status=ArrivalRosterVersion.Status.CONFIRMED,
             batch__arrival_roster_version__superseded_at__isnull=True,
         )
@@ -1473,6 +1477,8 @@ def _record_published_crew_plan_routing(*, plan, slots, actor_access):
         )
         for row in rows:
             period = row.batch.arrival_roster_version.watch_period
+            if assignment and assignment.watch_period_id and assignment.watch_period_id != period.pk:
+                continue
             if period.pk not in transfers_by_period:
                 transfers_by_period[period.pk] = _locked_active_transfers(
                     employee_ids=[

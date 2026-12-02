@@ -193,6 +193,30 @@ class WatchArrivalTests(TestCase):
         blocked = next(row for row in housing_suggestions(draft) if row['bed'] == self.beds[1].stable_id)
         self.assertTrue(blocked['housing_issue'])
 
+    def test_direct_housing_route_is_not_offered_or_accepted_for_equipment(self):
+        direct = self._employee(
+            'Инженер сразу к делопроизводителю', work_schedule=self.schedule, brigade_number=2,
+            watch_composition=self.composition,
+        )
+        row = self._routing_row(employee=direct, batch=self.target_batch, route_state='to_clerk', role_code=None)
+        ArrivalRosterRoutingRow._base_manager.filter(pk=row.pk).update(
+            dates_snapshot={'arrival_on': self.target.starts_on.isoformat(),
+                            'departure_on': self.target.ends_on.isoformat()},
+        )
+        self.capture()
+        draft = self.prepare()
+        deputy = self.login(self.deputy_access)
+        url = f"{reverse('deputy_watch_arrivals')}?draft={draft.pk}"
+        screen = deputy.get(url)
+        self.assertContains(screen, 'Направлен непосредственно к делопроизводителю.')
+        self.assertNotContains(screen, f'<option value="{direct.pk}">{direct.full_name}</option>')
+        response = deputy.post(url, {
+            'action': 'assign', 'revision': draft.revision, 'newcomer': direct.pk, 'equipment': self.trucks[0].pk,
+        })
+        self.assertContains(response, 'Сотрудник не направлен на расстановку техники', status_code=400)
+        draft.refresh_from_db()
+        self.assertEqual(draft.decisions, {})
+
     def test_temporary_slot_cannot_supply_permanent_replacement(self):
         slot = CrewPlanSlot.objects.get(employee=self.departed)
         capture_archive(period=self.source, schedule_id=self.schedule.pk, brigade=2, access=self.clerk_access,

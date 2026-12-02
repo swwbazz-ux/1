@@ -130,7 +130,7 @@ test("check-in, map, preparation and clerk shift assets are versioned and load i
     assert.ok(checkinIndex >= 0 && checkinIndex < mapIndex);
     assert.ok(mapIndex < prepIndex && prepIndex < shiftIndex);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v7-project/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v48-project-checkin/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v49-project-checkin/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v40-project-preview/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v39/);
 });
