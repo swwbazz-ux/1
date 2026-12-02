@@ -4961,11 +4961,37 @@ class SettlementMapAccessTests(TestCase):
         self.assertIn('data-room-panel', content)
         self.assertIn('data-settlement-form', content)
         self.assertIn('data-employee-search', content)
-        self.assertEqual(content.count('-settlement-map-v39'), 5)
-        self.assertEqual(
-            len(re.findall(r'<script[^>]*-settlement-map-v39', content)),
-            4,
+        stylesheets = (
+            'settlement-one-button-v1.css',
+            'settlement-special-fund-v1.css',
+            'settlement-housing-import.css',
+            'settlement-map-header.css',
+            'settlement-floor-heading.css',
         )
+        scripts = (
+            'settlement-bed-checkin.js',
+            'settlement-clerk.js',
+            'settlement-temporary-placement.js',
+            'settlement-clerk-shift.js',
+            'settlement-external-residents.js',
+            'settlement-one-button-v1.js',
+            'settlement-special-fund-v1.js',
+        )
+        release = re.escape(response.context['static_asset_release'])
+        for filename in stylesheets:
+            with self.subTest(asset=filename):
+                self.assertRegex(
+                    content,
+                    rf'<link\b[^>]*href="/static/css/{re.escape(filename)}'
+                    rf'\?v={release}-[a-z0-9-]+">',
+                )
+        for filename in scripts:
+            with self.subTest(asset=filename):
+                self.assertRegex(
+                    content,
+                    rf'<script\b[^>]*src="/static/js/{re.escape(filename)}'
+                    rf'\?v={release}-[a-z0-9-]+">',
+                )
         self.assertIn(
             'js/settlement-temporary-placement.js',
             content,
