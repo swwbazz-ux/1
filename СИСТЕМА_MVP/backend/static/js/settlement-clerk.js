@@ -166,6 +166,8 @@
     var watchExtensionInFlight = false;
     var planDragSource = null;
     var controlHeld = false;
+    var projectCheckinNode = document.getElementById("settlement-project-checkin");
+    var projectCheckin = projectCheckinNode ? JSON.parse(projectCheckinNode.textContent) : null;
     var controlState = "free";
     var controlActionInFlight = false;
     var heartbeatInFlight = false;
@@ -1216,7 +1218,10 @@
     function updatePlacementPanel() {
         if (!placementHint || !settlementForm) return;
         var freeBed = selectedBed && isTransferredBed(selectedBed) && selectedBed.dataset.occupied !== "true";
-        if (checkin) checkin.select(controlHeld && freeBed && !relocationSourceBed ? selectedBed : null);
+        var proposal = freeBed && projectCheckin && selectedBed.dataset.bedId === projectCheckin.bed
+            ? projectCheckin : null;
+        if (checkin) checkin.select((controlHeld || proposal) && freeBed && !relocationSourceBed ? selectedBed : null,
+            relocationSourceBed ? null : proposal, controlHeld);
         syncCheckinStart();
         if (rosterPlacement && relocationSourceBed) rosterPlacement.open = true;
         updateRelocationDetails();
@@ -3630,7 +3635,11 @@
         if (proposedBed) {
             showMapFloor(proposedBed.closest("[data-room-card]"));
             proposedBed.classList.add("is-proposed-bed");
-            proposedBed.focus({preventScroll: true});
+            if (projectCheckin && projectCheckin.bed === requestedBed) {
+                openRoom(proposedBed.closest("[data-room-card]"), proposedBed);
+            } else {
+                proposedBed.focus({preventScroll: true});
+            }
             proposedBed.scrollIntoView({block: "nearest", inline: "nearest"});
             proposedBed.addEventListener("blur", function () { proposedBed.classList.remove("is-proposed-bed"); }, {once: true});
         }

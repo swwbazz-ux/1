@@ -562,7 +562,7 @@ def _role_from_request(request):
     return get_object_or_404(Role, code=role_code, is_active=True)
 
 
-def _work_date_from_request(request):
+def _work_date_from_request(request, *, allow_future=False):
     current_date = production_work_date()
     raw_value = request.GET.get('date', '').strip()
     if not raw_value:
@@ -571,7 +571,7 @@ def _work_date_from_request(request):
         selected_date = date.fromisoformat(raw_value)
     except ValueError:
         return current_date
-    return min(selected_date, current_date)
+    return selected_date if allow_future else min(selected_date, current_date)
 
 
 def _slot_employee_issue(
@@ -698,7 +698,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
     secondary_position_label = 'Стажёр' if plan.role.code == 'driver' else 'Помощник или стажёр'
     other_bookings = {} if plan.status == CrewPlanStatus.SUPERSEDED else crew_bookings_on_other_equipment(plan)
     other_role_assignment_employee_ids = set(other_bookings)
-    editable = plan.status == CrewPlanStatus.DRAFT and plan.work_date == production_work_date()
+    editable = plan.status == CrewPlanStatus.DRAFT and plan.work_date >= production_work_date()
     eligible_employees = []
     transfer_candidates = []
     factual_candidates = []
@@ -1026,8 +1026,8 @@ def build_crew_plan_payload(plan, *, deputy=None):
         'categories': _crew_category_navigation(plan.work_date),
         'endpoints': {
             'slot': reverse('deputy_mining_manager_slot'),
-            'publish': reverse('deputy_mining_manager_publish'),
-            'off_equipment_transfer': reverse('deputy_off_equipment_transfer'),
+            'publish': reverse('deputy_mining_manager_publish') if plan.work_date == production_work_date() else '',
+            'off_equipment_transfer': reverse('deputy_off_equipment_transfer') if plan.work_date == production_work_date() else '',
             'export': reverse('deputy_mining_manager_export', args=[plan.id]),
             'temporary_transfer_request': reverse('deputy_mining_manager_temporary_transfer_request'),
         },
@@ -1125,7 +1125,7 @@ def deputy_placement_people(request):
         return JsonResponse({'error': 'Требуется вход в расстановку.'}, status=403)
     brigades = _deputy_brigades(access.employee)
     people = placement_people_index(
-        _work_date_from_request(request),
+        _work_date_from_request(request, allow_future=True),
         visible_free=lambda employee, extensions: (
             _in_deputy_roster(employee, brigades, extensions) or _employee_brigade_code(employee) in ALL_BRIGADES
         ),
@@ -1404,7 +1404,7 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
     brigades = _deputy_brigades(access.employee)
     watch_scope = None if brigades == ALL_BRIGADES else brigades
     today = production_work_date()
-    selected_date = _work_date_from_request(request)
+    selected_date = _work_date_from_request(request, allow_future=True)
     requested_plan_id = request.GET.get('plan', '').strip()
     if request.GET.get('watch_shift_changes') == '1':
         rows = watch_shift_changes_for_display(today, brigades=watch_scope)
@@ -1420,8 +1420,10 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             id=requested_plan_id,
         )
         selected_date = plan.work_date
-    elif selected_date == production_work_date():
+    elif selected_date == today:
         plan, _ = get_or_create_crew_draft(work_date=selected_date, role=role, actor=access.employee)
+    elif selected_date > today:
+        plan = CrewPlan.objects.filter(work_date=selected_date, role=role, status=CrewPlanStatus.DRAFT).first()
     else:
         plan = (
             CrewPlan.objects

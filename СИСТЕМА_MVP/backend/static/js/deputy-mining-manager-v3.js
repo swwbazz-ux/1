@@ -1857,11 +1857,13 @@
             && conflicts === 0
         );
         publishButton.disabled = !canPublish;
-        publishButton.textContent = state.plan.editable ? "Опубликовать" : "Опубликовано";
+        var futureDraft = state.plan.editable && !state.endpoints.publish;
+        publishButton.textContent = futureDraft ? "Публикация в дату смены" :
+            state.plan.editable ? "Опубликовать" : "Опубликовано";
         if (conflicts > 0) {
             publishButton.title = "Сначала устраните конфликты";
         } else if (!state.endpoints.publish) {
-            publishButton.title = "Публикация недоступна";
+            publishButton.title = futureDraft ? "Черновик можно редактировать. Публикация доступна в указанные сутки." : "Публикация недоступна";
         } else {
             publishButton.removeAttribute("title");
         }

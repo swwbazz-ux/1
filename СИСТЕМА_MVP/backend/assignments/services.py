@@ -158,8 +158,9 @@ def _locked_deputy_publish_access(*, actor_access, actor):
     return locked_employee, access
 
 
-def _validate_current_crew_plan(plan):
-    if plan.work_date != production_work_date():
+def _validate_current_crew_plan(plan, *, allow_future=False):
+    today = production_work_date()
+    if plan.work_date < today or (plan.work_date > today and not allow_future):
         raise ValidationError(
             'Производственные сутки этого черновика уже завершены. Обновите страницу.',
             code='plan_work_date_closed',
@@ -450,7 +451,7 @@ def _sync_crew_draft_equipment_slots(plan, *, actor=None, bump_version=True):
         .order_by('-assigned_at', '-id')
     )
     baseline_by_slot = {}
-    for assignment in active_assignments:
+    for assignment in active_assignments if plan.work_date <= production_work_date() else ():
         baseline_by_slot.setdefault(
             (assignment.equipment_id, assignment.shift_type),
             assignment.employee_id,
@@ -599,7 +600,11 @@ def update_crew_draft_slot(
     role = _crew_plan_role(locked_plan.role)
     if locked_plan.status != CrewPlanStatus.DRAFT:
         raise ValidationError('Опубликованный план нельзя редактировать.', code='plan_not_draft')
-    _validate_current_crew_plan(locked_plan)
+    _validate_current_crew_plan(locked_plan, allow_future=True)
+    if locked_plan.work_date > production_work_date() and (
+        allow_factual or reported_source is not None or specialization_id is not None
+    ):
+        raise ValidationError('До начала производственных суток можно редактировать только плановые назначения.')
     if locked_plan.version != expected_version:
         raise ValidationError(
             'Черновик уже изменен в другом окне. Обновите данные.',

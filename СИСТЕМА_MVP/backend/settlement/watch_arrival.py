@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from assignments.models import CrewPlanSlot, CrewPlanStatus
 from assignments.services import equipment_queryset_for_work_role, validate_employee_equipment_organization
-from core.production_time import production_day_bounds, production_work_date
+from core.production_time import business_localtime, production_day_bounds, production_work_date
 from references.models import Equipment
 from rotations.employee_watch_profile_changes import resolve_employee_watch_profile
 from rotations.models import ArrivalRosterRoutingBatch, ArrivalRosterRoutingRow, ArrivalRosterVersion
@@ -32,9 +32,17 @@ from .temporary_placement import preview_bed_checkin
 from .watch_templates import store_watch_snapshot
 
 
+TRANSFER_RECEIPTS = '_crew_transfers'
+
+
+def project_decisions(draft):
+    return {key: choice for key, choice in draft.decisions.items() if key != TRANSFER_RECEIPTS}
+
+
 SOURCE_KIND = 'brigade_watch_archive'
 OPPOSITE = {'day': 'night', 'night': 'day'}
 SHIFT_LABEL = {'day': 'День', 'night': 'Ночь'}
+HOUSING_DATES_ISSUE = 'Даты сотрудника отсутствуют или выходят за границы целевой вахты.'
 
 
 def archives():
@@ -139,16 +147,24 @@ def latest_archive(target, schedule_id, brigade):
     ).order_by('-snapshot__ends', '-saved_at', '-pk').first()
 
 
-def _equipment_issue(equipment_id, employee, role_id, shift, date_from, date_until):
+def _equipment_issue(equipment_id, employee, role_id, shift, date_from, date_until, *, allow_published_match=False):
     equipment = Equipment.objects.filter(pk=equipment_id, is_active=True, equipment_type__is_active=True).first()
     if not equipment:
         return 'Техника недоступна.'
-    if CrewPlanSlot.objects.filter(
+    published = CrewPlanSlot.objects.filter(
         plan__status=CrewPlanStatus.PUBLISHED, plan__work_date__range=(date_from, date_until),
-        equipment_id=equipment_id, shift_type=shift,
-    ).filter(
+    )
+    occupied = published.filter(equipment_id=equipment_id, shift_type=shift).filter(
         Q(employee__isnull=False) | Q(secondary_employee__isnull=False) | Q(reported_employee__isnull=False),
-    ).exists():
+    )
+    if allow_published_match:
+        occupied = occupied.exclude(employee=employee)
+        other_place = published.filter(
+            Q(employee=employee) | Q(secondary_employee=employee) | Q(reported_employee=employee),
+        ).exclude(equipment_id=equipment_id, shift_type=shift, employee=employee)
+        if other_place.exists():
+            return 'Сотрудник уже назначен в опубликованной расстановке на другое место.'
+    if occupied.exists():
         return 'Это место уже занято в опубликованной расстановке на даты заезда.'
     specialization = effective_specialization(employee, as_of=date_from, infer_from_position=True)
     if not specialization or (role_id is not None and specialization.access_role_id != role_id):
@@ -162,16 +178,17 @@ def _equipment_issue(equipment_id, employee, role_id, shift, date_from, date_unt
     return ''
 
 
-def _placement_issue(source, employee, source_phase, target_phase, date_from, date_until):
+def _placement_issue(source, employee, source_phase, target_phase, date_from, date_until, *, allow_published_match=False):
     if source['temporary']:
         return 'В прошлом заезде была временная подмена.'
     shift = OPPOSITE.get(source['shift'])
     if not shift or source['shift'] != source_phase or target_phase.phase != shift:
         return 'Противоположная смена расходится с подтверждённым графиком.'
-    return _equipment_issue(source['equipment'], employee, source['role'], shift, date_from, date_until)
+    return _equipment_issue(source['equipment'], employee, source['role'], shift, date_from, date_until,
+                            allow_published_match=allow_published_match)
 
 
-def _rows(source, target, batch, target_phase, decisions):
+def _rows(source, target, batch, target_phase, decisions, *, allow_published_match=False):
     result = {}
     previous = source.snapshot['entries']
     brigade = source.snapshot['brigade']
@@ -215,12 +232,13 @@ def _rows(source, target, batch, target_phase, decisions):
         elif not arrival or not departure or not max(arrival, target.starts_on) <= departure <= target.ends_on or (
             arrival < target.starts_on and not early_night
         ):
-            item['issue'] = 'Даты сотрудника отсутствуют или выходят за границы целевой вахты.'
+            item['issue'] = HOUSING_DATES_ISSUE
         elif arrival > target.starts_on:
             item['issue'] = 'Заезжает позже начала вахты. Требуется сверка.'
         elif manual:
             shift = target_phase.phase
-            item['issue'] = (_equipment_issue(manual, employee, None, shift, max(arrival, target.starts_on), departure)
+            item['issue'] = (_equipment_issue(manual, employee, None, shift, max(arrival, target.starts_on), departure,
+                                              allow_published_match=allow_published_match)
                              if shift in SHIFT_LABEL else 'Для бригады не подтверждена рабочая смена.')
             if not item['issue']:
                 item.update(equipment=manual, machine=Equipment.objects.get(pk=manual).garage_number,
@@ -237,7 +255,8 @@ def _rows(source, target, batch, target_phase, decisions):
                 work = base['work'][0]
                 item['candidate'] = work['machine']
                 item['issue'] = _placement_issue(work, employee, source.snapshot['phase'], target_phase,
-                                                 max(arrival, target.starts_on), departure)
+                                                 max(arrival, target.starts_on), departure,
+                                                 allow_published_match=allow_published_match)
                 if not item['issue']:
                     item.update(equipment=work['equipment'], machine=work['machine'],
                                 shift=SHIFT_LABEL[target_phase.phase], work_shift=target_phase.phase,
@@ -271,7 +290,7 @@ def _rows(source, target, batch, target_phase, decisions):
 
 def _record_approval(draft):
     WatchArrivalApproval.objects.get_or_create(draft=draft, revision=draft.revision, defaults={
-        'roster_id': draft.roster_id, 'rows': draft.rows, 'decisions': draft.decisions,
+        'roster_id': draft.roster_id, 'rows': draft.rows, 'decisions': project_decisions(draft),
         'approved_by_id': draft.approved_by_id, 'approved_at': draft.approved_at,
     })
 
@@ -303,7 +322,8 @@ def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None,
     if revise and draft.roster_id == batch.arrival_roster_version_id:
         return draft
     target_phase = phase(target, schedule_id, brigade)
-    decisions = dict(draft.decisions) if draft else {}
+    previous_decisions = project_decisions(draft) if draft else {}
+    decisions = previous_decisions.copy()
     if clear_decision and clear_decision in decisions:
         del decisions[clear_decision]
     if replacement or manual_equipment:
@@ -345,7 +365,9 @@ def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None,
     if revise:
         _record_approval(draft)
         draft.approved_at = draft.approved_by = None
-    if approve or rows != draft.rows or decisions != draft.decisions or draft.roster_id != batch.arrival_roster_version_id:
+    if approve or rows != draft.rows or decisions != previous_decisions or draft.roster_id != batch.arrival_roster_version_id:
+        if TRANSFER_RECEIPTS in draft.decisions:
+            decisions[TRANSFER_RECEIPTS] = draft.decisions[TRANSFER_RECEIPTS]
         draft.rows, draft.decisions, draft.roster = rows, decisions, batch.arrival_roster_version
         draft.revision += 1
         draft.save()
@@ -354,21 +376,38 @@ def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None,
     return draft
 
 
-def housing_suggestions(draft):
-    if not draft.approved_at:
-        return []
+def validate_approved_project(draft):
+    if not draft.approved_at or not draft.target.is_active:
+        raise ValidationError('Откройте актуальный утверждённый проект заезда.')
     batch = confirmed_roster(draft.target)
     if batch.arrival_roster_version_id != draft.roster_id:
         raise ValidationError('Утверждённый список изменился. Требуется повторная сверка проекта.')
     current_phase = phase(draft.target, draft.work_schedule_id, draft.brigade_number)
-    if _rows(draft.source, draft.target, batch, current_phase, draft.decisions) != draft.rows:
+    if _rows(draft.source, draft.target, batch, current_phase, project_decisions(draft),
+             allow_published_match=True) != draft.rows:
         raise ValidationError('Расстановка, график или состав изменились. Требуется повторная сверка проекта.')
+
+
+def housing_suggestions(draft):
+    if not draft.approved_at:
+        return []
+    validate_approved_project(draft)
     results = []
     proposed = defaultdict(list)
     proposed_rooms = defaultdict(list)
+    now = timezone.now()
     for key, row in draft.rows.items():
         if not row['equipment']:
-            continue
+            previous = draft.source.snapshot['entries'].get(key, {})
+            if not previous.get('bed') or row['issue'] != HOUSING_DATES_ISSUE:
+                continue
+            arrival = date.fromisoformat(row['arrival']) if row['arrival'] else None
+            departure = date.fromisoformat(row['departure']) if row['departure'] else None
+            if (arrival and departure or
+                    arrival and not (draft.target.starts_on <= arrival <= draft.target.ends_on or row.get('early_night')) or
+                    departure and not draft.target.starts_on <= departure <= draft.target.ends_on):
+                continue
+            row = {**row, 'bed': previous['bed'], 'housing_dates_required': True}
         bed_code = row['bed']
         issue = ''
         address = map_url = ''
@@ -384,20 +423,22 @@ def housing_suggestions(draft):
             if not bed.room.dormitory.is_active:
                 raise ValidationError('Общежитие недоступно.')
             resident = SettlementResident.objects.get(employee_id=key, status=SettlementResident.Status.ACTIVE)
-            start, _ = production_day_bounds(date.fromisoformat(row['arrival']))
-            _, end = production_day_bounds(date.fromisoformat(row['departure']))
             if bed.pk in planned_blocked_bed_ids(bed_ids=[bed.pk]):
                 raise ValidationError('Койка в резерве или подготовлена для другого приезда.')
-            preview_bed_checkin(resident=resident, bed_stable_id=bed_code, starts_at=start, ends_at=end,
-                                confirm_itr=False, basis='')
-            proposed[bed.room_id, bed.block].append((len(results), start, end))
-            proposed_rooms[bed.room_id].append((len(results), start, end, resident.employee.sex,
-                                                employee_settlement_category(resident.employee)))
+            if row['arrival'] and row['departure']:
+                arrival = date.fromisoformat(row['arrival'])
+                start = now if arrival == business_localtime(now).date() else production_day_bounds(arrival)[0]
+                end, _ = production_day_bounds(date.fromisoformat(row['departure']))
+                preview_bed_checkin(resident=resident, bed_stable_id=bed_code, starts_at=start, ends_at=end,
+                                    confirm_itr=False, basis='')
+                proposed[bed.room_id, bed.block].append((len(results), start, end))
+                proposed_rooms[bed.room_id].append((len(results), start, end, resident.employee.sex,
+                                                    employee_settlement_category(resident.employee)))
         except ValidationError as error:
             issue = ' '.join(error.messages)
         except (PhysicalBed.DoesNotExist, SettlementResident.DoesNotExist):
             issue = 'В жилфонде отсутствует койка или карточка жильца.'
-        results.append({**row, 'housing_issue': issue, 'bed_address': address, 'map_url': map_url})
+        results.append({**row, 'employee_id': key, 'housing_issue': issue, 'bed_address': address, 'map_url': map_url})
     counts = Counter(row['bed'] for row in results if row['bed'])
     for row in results:
         if row['bed'] and counts[row['bed']] > 1:

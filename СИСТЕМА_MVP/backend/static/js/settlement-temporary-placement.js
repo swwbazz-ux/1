@@ -575,7 +575,12 @@
         var free = available && !preparation && bed.dataset.occupied !== "true";
         if (!free) state.formOpen = false;
         var showingForm = free && state.formOpen;
-        if (checkinForm) setHidden(checkinForm, !free || showingForm || !checkinForm.dataset.targetBed);
+        if (checkinForm) {
+            var projectPreview = checkinForm.hasAttribute("data-from-arrival-project")
+                && bed && isTransferredBed(bed) && !preparation && !reserve
+                && bed.dataset.occupied !== "true" && (!panel || !panel.hidden);
+            setHidden(checkinForm, (!free && !projectPreview) || showingForm || !checkinForm.dataset.targetBed);
+        }
 
         setHidden(prepBlock, !available || !preparation);
         setHidden(prepActions, !free || showingForm);

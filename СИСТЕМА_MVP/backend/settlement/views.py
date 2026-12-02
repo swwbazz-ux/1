@@ -47,6 +47,10 @@ from users.role_apps import (
 from rotations.arrival_roster_routing import settlement_clerk_arrival_roster_routing_queue
 from rotations.services import approved_watch_extensions_on
 
+from .watch_arrival_transfer import (
+    project_checkin_context, project_checkin_reference, validate_project_checkin,
+)
+
 from .control import (
     SettlementControlWriteContext,
     acquire_control_lease,
@@ -1737,6 +1741,12 @@ def settlement_map_view(request):
         return redirect(f'{reverse("clerk_login")}?{next_url}')
 
     moment = timezone.now()
+    project_checkin, project_error = None, ''
+    if token := request.GET.get('arrival_project'):
+        try:
+            project_checkin = project_checkin_context(token)
+        except ValidationError as error:
+            project_error = ' '.join(error.messages)
     preview_requested = request.GET.get('preview') == '1'
     preview_form = AutoSettlementPreviewForm(
         request.GET if preview_requested else None,
@@ -1788,6 +1798,8 @@ def settlement_map_view(request):
         {
             'access': access,
             'dormitories': dormitories,
+            'project_checkin': project_checkin,
+            'project_checkin_error': project_error,
             'clerk_admin_login_available': (
                 access.role.code == 'settlement_clerk'
                 and active_access_for_employee_role(access.employee, 'admin') is not None
@@ -3570,6 +3582,8 @@ def settlement_bed_checkin_preview_view(request):
         return _temporary_placement_json_response({'ok': False, 'error': 'Нет доступа к расселению.'}, status=403)
     try:
         payload = _temporary_placement_payload(request)
+        if token := payload.get('arrival_project'):
+            validate_project_checkin(project_checkin_context(token), payload)
         _, start, end = BedCheckinForm(payload).stay(now=timezone.now())
         kind, pk = _bed_checkin_subject_id(payload.get('subject'))
         employee = (
@@ -3600,7 +3614,11 @@ def settlement_bed_checkin_view(request):
         control = _temporary_placement_write_context(request)
         form = BedCheckinForm(payload)
         with transaction.atomic():
+            token = payload.get('arrival_project')
+            reference = project_checkin_reference(token, lock=True) if token else None
             lock_settlement_write_lease(control_context=control, using='default')
+            if reference:
+                validate_project_checkin(project_checkin_context(token, reference=reference), payload)
             now = timezone.now()
             arrival, start, end = form.stay(now=now)
             resident_id = _bed_checkin_resident(payload, control)

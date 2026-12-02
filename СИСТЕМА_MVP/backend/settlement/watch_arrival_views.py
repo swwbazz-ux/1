@@ -1,9 +1,13 @@
+from datetime import date
+from urllib.parse import urlencode
+
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
@@ -17,6 +21,9 @@ from users.models import WorkSchedule
 from .models import WatchArrivalDraft
 from .views import settlement_clerk_access_from_request
 from .watch_arrival import archives, capture_archive, confirmed_roster, housing_suggestions, prepare_draft
+from .watch_arrival_transfer import (
+    crew_transfer_preview, default_transfer_date, project_checkin_url, transfer_crew_drafts,
+)
 
 
 class WatchSelection(forms.Form):
@@ -75,6 +82,8 @@ def watch_arrival_workspace(request, workspace):
     action = request.POST.get('action')
     selection = WatchSelection(request.POST if action in ('capture', 'create') else None, current=workspace == 'clerk')
     error, housing, review_needed = '', [], False
+    transfer_date = default_transfer_date(draft) if draft else None
+    transfer_error, transfer_links = '', []
     try:
         if request.method == 'POST':
             if approval:
@@ -90,6 +99,25 @@ def watch_arrival_workspace(request, workspace):
                 draft = prepare_draft(target_id=data['period'].pk, schedule_id=data['schedule'].pk, brigade=data['brigade'])
                 messages.success(request, 'Проект заезда рассчитан. Проверьте строки перед утверждением.')
                 return redirect(f'{request.path}?draft={draft.pk}')
+            if draft and action == 'transfer_crew' and workspace == 'deputy':
+                change = DraftChange(request.POST)
+                if not change.is_valid():
+                    raise ValidationError('Откройте свежую версию проекта.')
+                try:
+                    work_date = date.fromisoformat(request.POST.get('work_date', ''))
+                except ValueError as exc:
+                    raise ValidationError('Выберите производственные сутки.') from exc
+                transfer_date = work_date
+                plans, count = transfer_crew_drafts(
+                    project_id=draft.pk, revision=change.cleaned_data['revision'], work_date=work_date,
+                    access=access, brigades=scope,
+                )
+                messages.success(request, f'В черновик перенесено назначений: {count}.' if count else
+                                 'Назначения уже в рабочем черновике. Ручные правки сохранены.')
+                url = reverse('deputy_mining_manager_placement')
+                if len(plans) == 1:
+                    return redirect(url + '?' + urlencode({'date': work_date.isoformat(), 'role': plans[0].role.code}))
+                return redirect(request.path + '?' + urlencode({'draft': draft.pk, 'work_date': work_date.isoformat()}))
             if draft and ((action in ('refresh', 'revise') and workspace in ('timekeeper', 'deputy'))
                           or (action in ('replace', 'assign', 'clear', 'approve') and workspace == 'deputy')):
                 change = DraftChange(request.POST)
@@ -125,8 +153,20 @@ def watch_arrival_workspace(request, workspace):
                 return HttpResponseForbidden('Для этого действия нужна другая рабочая роль.')
         if draft and draft.approved_at and workspace != 'clerk' and not approval:
             review_needed = confirmed_roster(draft.target).arrival_roster_version_id != draft.roster_id
+        if draft and draft.approved_at and workspace == 'deputy' and not approval and not review_needed:
+            try:
+                if request.GET.get('work_date'):
+                    transfer_date = date.fromisoformat(request.GET['work_date'])
+                transfer_links = crew_transfer_preview(draft, transfer_date)
+            except ValueError:
+                transfer_error = 'Выберите производственные сутки.'
+            except ValidationError as exc:
+                transfer_error = ' '.join(exc.messages)
         if draft and workspace == 'clerk' and not approval:
             housing = housing_suggestions(draft)
+            for row in housing:
+                if row['map_url'] and not row['housing_issue']:
+                    row['checkin_url'] = project_checkin_url(draft, row)
     except ValidationError as exc:
         error = ' '.join(exc.messages)
     newcomers = [(key, row) for key, row in draft.rows.items() if row['newcomer']] if draft else []
@@ -151,4 +191,5 @@ def watch_arrival_workspace(request, workspace):
         'newcomers': newcomers, 'vacancies': vacancies, 'equipment': equipment, 'housing': housing, 'error': error,
         'approval': approval, 'approval_versions': approval_versions, 'changes': changes,
         'show_draft': show_draft, 'review_needed': review_needed,
+        'transfer_date': transfer_date, 'transfer_error': transfer_error, 'transfer_links': transfer_links,
     }, status=400 if error or selection.errors else 200)

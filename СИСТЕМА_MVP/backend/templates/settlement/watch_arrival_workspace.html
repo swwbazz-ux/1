@@ -77,6 +77,18 @@
               {% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
               <button class="admin-button" name="action" value="revise">Начать пересмотр</button>
             </form>
+          {% elif workspace == 'deputy' and transfer_date <= draft.target.ends_on %}
+            <form method="post" class="watch-arrival-form">
+              {% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
+              <label>Производственные сутки
+                <input type="date" name="work_date" value="{{ transfer_date|date:'Y-m-d' }}"
+                       min="{{ draft.target.starts_on|date:'Y-m-d' }}" max="{{ draft.target.ends_on|date:'Y-m-d' }}" required>
+              </label>
+              <button class="admin-button" name="action" value="transfer_crew">Перенести в черновик расстановки</button>
+              <p>Переносит назначения на выбранные сутки. Опубликовать расстановку можно в рабочем экране.</p>
+              {% if transfer_error %}<p role="status">{{ transfer_error }}</p>{% endif %}
+              {% for label, url in transfer_links %}<a href="{{ url }}">Открыть черновик · {{ label }}</a>{% endfor %}
+            </form>
           {% endif %}
         {% elif workspace == 'timekeeper' or workspace == 'deputy' %}
           {% if workspace == 'deputy' %}
@@ -155,7 +167,7 @@
         {% endif %}
         {% if workspace == 'clerk' and housing %}
           <h3>Предложения по койкам</h3>
-          <p>Откройте койку на текущей карте для проверки адреса. Фактическое заселение оформляется отдельно с выбором сотрудника и дат.</p>
+          <p>Фактическое заселение оформляется отдельно. Откройте заполненную форму и подтвердите заселение в дату приезда.</p>
           <div class="watch-arrival-table"><table>
             <thead><tr><th>Сотрудник</th><th>Койка</th><th>Результат проверки</th></tr></thead>
             <tbody>{% for row in housing %}
@@ -164,7 +176,10 @@
                   {% if row.arrival %}<br>{{ row.arrival }} — {{ row.departure }}{% endif %}
                   {% if row.early_night %}<br>Ранний заезд{% endif %}</td>
                 <td>{% if row.housing_issue %}<strong>Требуется сверка</strong><br>{{ row.housing_issue }}
-                    {% else %}Можно предложить{% endif %}</td></tr>
+                    {% elif row.checkin_url %}
+                    {% if row.housing_dates_required %}Укажите недостающие даты.{% else %}Можно предложить{% endif %}
+                    <br><a href="{{ row.checkin_url }}">Открыть заселение</a>
+                  {% else %}Выберите койку в рабочем экране.{% endif %}</td></tr>
             {% endfor %}</tbody>
           </table></div>
         {% endif %}

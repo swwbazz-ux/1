@@ -1,5 +1,6 @@
 from datetime import timedelta
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from django.core.exceptions import ValidationError
 from django.test import Client, RequestFactory, TestCase
@@ -7,6 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from assignments.models import CrewPlan, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment
+from assignments.services import get_or_create_crew_draft
 from assignments.test_deputy_arrival_roster_routing import DeputyArrivalRosterRoutingQueueTests as RoutingFixture
 from core.production_time import production_day_bounds, production_work_date
 from references.models import Dormitory, Equipment, EquipmentType
@@ -15,9 +17,10 @@ from rotations.timekeeper_auth import start_timekeeper_app_session
 from shifts.models import WatchPeriod
 from users.models import Employee, EmployeeAccess, PersonnelPosition, WorkSchedule
 
-from .models import EmployeeBedOccupancy, PhysicalBed, PhysicalRoom, SettlementResident, WatchArrivalApproval, WatchArrivalDraft
+from .models import EmployeeBedOccupancy, PhysicalBed, PhysicalRoom, SettlementResident, SettlementBedReserve, WatchArrivalApproval, WatchArrivalDraft
 from .test_arrival_roster_cohort_readiness import ArrivalRosterCohortReadinessTests as CalendarFixture
 from .watch_arrival import capture_archive, housing_suggestions, prepare_draft
+from .watch_arrival_transfer import project_checkin_url
 
 
 class WatchArrivalTests(TestCase):
@@ -271,3 +274,149 @@ class WatchArrivalTests(TestCase):
             assignment_type='permanent', starts_at=start, ends_at=end, settled_by=self.clerk,
         )
         self.assertTrue(housing_suggestions(approved)[0]['housing_issue'])
+
+    def approve_returning(self):
+        self.capture()
+        self.dismiss()
+        draft = self.prepare()
+        return self.prepare(actor=self.deputy_access, draft_id=draft.pk, revision=draft.revision, approve=True)
+
+    def transfer_request(self, draft):
+        return (
+            f"{reverse('deputy_watch_arrivals')}?draft={draft.pk}",
+            {'action': 'transfer_crew', 'revision': draft.revision, 'work_date': self.target.starts_on.isoformat()},
+        )
+
+    def test_crew_transfer_uses_existing_future_editor_and_repeat_preserves_manual_clear(self):
+        draft = self.approve_returning()
+        deputy = self.login(self.deputy_access)
+        url, data = self.transfer_request(draft)
+        self.assertContains(deputy.get(url), 'Перенести в черновик расстановки')
+        self.assertFalse(CrewPlan.objects.filter(work_date=self.target.starts_on).exists())
+        self.assertEqual(self.login(self.clerk_access).post(url, data).status_code, 403)
+        moved = deputy.post(url, data)
+        self.assertEqual(moved.status_code, 302, moved.content)
+        plan = CrewPlan.objects.get(work_date=self.target.starts_on)
+        slot = plan.slots.get(equipment=self.trucks[0], shift_type='night')
+        self.assertEqual(slot.employee, self.returning)
+        self.assertEqual(plan.status, CrewPlanStatus.DRAFT)
+        self.assertEqual(EquipmentAssignment.objects.count(), 0)
+        editor = deputy.get(moved.url)
+        self.assertEqual(editor.context['planning_payload']['plan']['id'], plan.pk)
+        self.assertTrue(editor.context['planning_payload']['plan']['editable'])
+        self.assertFalse(editor.context['planning_payload']['endpoints']['publish'])
+        edit = deputy.post(reverse('deputy_mining_manager_slot'), {
+            'plan_id': plan.pk, 'equipment_id': self.trucks[0].pk, 'shift_type': 'night',
+            'expected_version': plan.version,
+        }, content_type='application/json')
+        self.assertEqual(edit.status_code, 200, edit.content)
+        self.assertEqual(deputy.post(url, data).status_code, 302)
+        slot.refresh_from_db()
+        self.assertIsNone(slot.employee_id)
+        self.assertEqual(CrewPlan.objects.filter(work_date=self.target.starts_on).count(), 1)
+
+    def test_crew_transfer_conflict_and_replaced_roster_do_not_overwrite(self):
+        draft = self.approve_returning()
+        deputy = self.login(self.deputy_access)
+        url, data = self.transfer_request(draft)
+        plan, _ = get_or_create_crew_draft(role=self.driver_role, work_date=self.target.starts_on)
+        slot = plan.slots.get(equipment=self.trucks[0], shift_type='night')
+        slot.employee = self.newcomer
+        slot.save(update_fields=['employee'])
+        self.assertContains(deputy.get(url), 'место уже занято')
+        blocked = deputy.post(url, data)
+        self.assertContains(blocked, 'место уже занято', status_code=400)
+        slot.refresh_from_db()
+        self.assertEqual(slot.employee, self.newcomer)
+        self.replace_roster()
+        stale = deputy.post(url, data)
+        self.assertContains(stale, 'Утверждённый список изменился', status_code=400)
+        self.assertEqual(CrewPlan.objects.filter(work_date=self.target.starts_on).count(), 1)
+
+    def project_checkin_request(self, draft):
+        row = next(row for row in housing_suggestions(draft) if row['employee_id'] == str(self.returning.pk))
+        url = project_checkin_url(draft, row)
+        token = parse_qs(urlsplit(url).query)['arrival_project'][0]
+        return url, dict(bed_stable_id=row['bed'], subject=f'employee:{self.returning.pk}',
+                         arrival=row['arrival'], departure=row['departure'], arrival_project=token)
+
+    def test_prefilled_checkin_requires_explicit_save_and_rechecks_reserve(self):
+        draft = self.approve_returning()
+        url, data = self.project_checkin_request(draft)
+        clerk = self.login(self.clerk_access)
+        self.assertNotContains(self.login(self.deputy_access).get(url, follow=True), 'settlement-project-checkin')
+        response = clerk.get(url)
+        self.assertEqual(response.context['project_checkin']['subject'], data['subject'])
+        self.assertEqual(response.context['project_checkin']['arrival'], data['arrival'])
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 3)
+        today, _ = production_day_bounds(self.target.starts_on)
+        with patch('django.utils.timezone.now', return_value=today + timedelta(hours=1)):
+            clerk = self.login(self.clerk_access)
+            opened = clerk.post(reverse('settlement_clerk_shift_open'))
+            self.assertEqual(opened.status_code, 200, opened.content)
+            acquired = clerk.post(reverse('settlement_control_acquire'))
+            self.assertEqual(acquired.status_code, 200, acquired.content)
+            SettlementBedReserve.objects.create(physical_bed=self.beds[0], created_by_access=self.clerk_access)
+            posted = clerk.post(reverse('settlement_bed_checkin'), data, content_type='application/json')
+            self.assertIn('резерве', posted.json()['error'])
+            self.assertEqual(EmployeeBedOccupancy.objects.count(), 3)
+            SettlementBedReserve.objects.all().delete()
+            success = clerk.post(reverse('settlement_bed_checkin'), data, content_type='application/json')
+            self.assertEqual(success.status_code, 201, success.content)
+            occupancy = EmployeeBedOccupancy.objects.get(
+                physical_bed=self.beds[0], starts_at=today + timedelta(hours=1),
+            )
+            self.assertEqual(occupancy.resident.employee_id, self.returning.pk)
+            repeated = clerk.post(reverse('settlement_bed_checkin'), data, content_type='application/json')
+            self.assertNotEqual(repeated.status_code, 201)
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 4)
+
+    def test_open_project_checkin_rejects_replaced_roster_on_confirmation(self):
+        draft = self.approve_returning()
+        url, data = self.project_checkin_request(draft)
+        clerk = self.login(self.clerk_access)
+        self.assertIsNotNone(clerk.get(url).context['project_checkin'])
+        self.replace_roster()
+        self.assertContains(clerk.get(url), 'Утверждённый список изменился')
+        today, _ = production_day_bounds(self.target.starts_on)
+        with patch('django.utils.timezone.now', return_value=today + timedelta(hours=1)):
+            clerk = self.login(self.clerk_access)
+            opened = clerk.post(reverse('settlement_clerk_shift_open'))
+            self.assertEqual(opened.status_code, 200, opened.content)
+            acquired = clerk.post(reverse('settlement_control_acquire'))
+            self.assertEqual(acquired.status_code, 200, acquired.content)
+            posted = clerk.post(reverse('settlement_bed_checkin'), data, content_type='application/json')
+        self.assertIn('Утверждённый список изменился', posted.json()['error'])
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 3)
+
+    def test_project_missing_departure_is_not_guessed(self):
+        row = self.target_batch.rows.get(employee=self.returning)
+        ArrivalRosterRoutingRow._base_manager.filter(pk=row.pk).update(dates_snapshot={
+            'arrival_on': self.target.starts_on.isoformat(),
+        })
+        draft = self.approve_returning_with_replacement()
+        url, data = self.project_checkin_request(draft)
+        clerk = self.login(self.clerk_access)
+        self.assertEqual(clerk.get(url).context['project_checkin']['departure'], '')
+        self.assertEqual(data['departure'], '')
+        today, _ = production_day_bounds(self.target.starts_on)
+        with patch('django.utils.timezone.now', return_value=today + timedelta(hours=1)):
+            clerk = self.login(self.clerk_access)
+            opened = clerk.post(reverse('settlement_clerk_shift_open'))
+            self.assertEqual(opened.status_code, 200, opened.content)
+            acquired = clerk.post(reverse('settlement_control_acquire'))
+            self.assertEqual(acquired.status_code, 200, acquired.content)
+            missing = clerk.post(reverse('settlement_bed_checkin'), data, content_type='application/json')
+            self.assertIn('недостающие даты', missing.json()['error'])
+            success = clerk.post(reverse('settlement_bed_checkin'), {
+                **data, 'departure': self.target.ends_on.isoformat(),
+            }, content_type='application/json')
+        self.assertEqual(success.status_code, 201, success.content)
+
+    def approve_returning_with_replacement(self):
+        self.capture()
+        self.dismiss()
+        draft = self.prepare()
+        draft = self.prepare(actor=self.deputy_access, draft_id=draft.pk, revision=draft.revision,
+                             replacement=(str(self.newcomer.pk), str(self.departed.pk)))
+        return self.prepare(actor=self.deputy_access, draft_id=draft.pk, revision=draft.revision, approve=True)

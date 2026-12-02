@@ -4,6 +4,7 @@
       aria-labelledby="bed-checkin-title" hidden>
     {% csrf_token %}
     <h3 id="bed-checkin-title">Заселение на койку <span data-checkin-place></span></h3>
+    <p class="settlement-placement-hint" data-checkin-project-hint hidden></p>
     <div class="settlement-checkin-modes" role="group" aria-label="Как выбрать жильца">
         <button type="button" data-checkin-find aria-pressed="true">Поиск жильца</button>
         <button type="button" data-checkin-new aria-pressed="false">Новый жилец</button>
