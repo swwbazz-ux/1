@@ -44,6 +44,7 @@ from core.db_locks import lock_idempotency_key
 from core.models import OperationalStateVersion, bump_operational_state, lock_production_state
 from core.operational_fragments import operational_fragment_response
 from core.production_time import (
+    assigned_shift_open_bounds,
     production_shift_bounds,
     production_shift_context,
     production_shift_type,
@@ -1852,6 +1853,7 @@ def build_dispatcher_dashboard_context(
         )
     shift_trip_queryset = Trip.objects.none()
     shift_trip_attribution = None
+    active_volume = Decimal('0')
     production_shift_start = None
     production_shift_end = None
     dispatcher_plan_date = None
@@ -1897,8 +1899,13 @@ def build_dispatcher_dashboard_context(
             dispatcher_plan_date,
             dispatcher_plan_shift_type,
         )
+        assigned_start, assigned_end = assigned_shift_open_bounds(dispatcher_plan_date, dispatcher_plan_shift_type)
         shift_trip_attribution = (
-            Q(loading_shift=dispatcher_shift)
+            Q(
+                loading_shift__shift_type=dispatcher_plan_shift_type,
+                loading_shift__opened_at__gte=assigned_start,
+                loading_shift__opened_at__lt=assigned_end,
+            )
             | Q(
                 loading_shift__isnull=True,
                 created_at__gte=production_shift_start,
@@ -1917,6 +1924,21 @@ def build_dispatcher_dashboard_context(
                 'actual_dump_point',
             )
             .order_by('-created_at')
+        )
+        active_volume = sum(
+            (
+                trip.tonnage or trip.volume_m3 or Decimal('0')
+                for trip in active_trips_list
+                if (
+                    trip.loading_shift_id
+                    and trip.loading_shift.shift_type == dispatcher_plan_shift_type
+                    and assigned_start <= trip.loading_shift.opened_at < assigned_end
+                ) or (
+                    not trip.loading_shift_id
+                    and production_shift_start <= trip.created_at < production_shift_end
+                )
+            ),
+            Decimal('0'),
         )
     if dispatcher_plan_date is None:
         # Без диспетчерской смены план техники относится к текущему
@@ -2264,25 +2286,6 @@ def build_dispatcher_dashboard_context(
         active_volume = sum(
             (trip.tonnage or trip.volume_m3 or Decimal('0'))
             for trip in active_shift_trips
-        )
-    else:
-        active_volume = (
-            sum(
-                (trip.tonnage or trip.volume_m3 or Decimal('0'))
-                for trip in active_trips_list
-                if (
-                    (
-                        trip.loading_shift_id
-                        and production_shift_start <= trip.loading_shift.opened_at < production_shift_end
-                    )
-                    or (
-                        not trip.loading_shift_id
-                        and production_shift_start <= trip.created_at < production_shift_end
-                    )
-                )
-            )
-            if dispatcher_shift
-            else Decimal('0')
         )
     fact_tons = completed_tons + active_volume
     display_fact_tons = fact_tons
