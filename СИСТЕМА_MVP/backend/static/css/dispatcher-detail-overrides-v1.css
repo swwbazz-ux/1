@@ -1166,3 +1166,36 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-repo
     letter-spacing: .01em;
     line-height: 1.15;
 }
+
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-history-list {
+    display: grid;
+    gap: 4px;
+    max-height: 16rem;
+    overflow-y: auto;
+    margin: 0 0 8px;
+    padding: 0;
+    list-style: none;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-history-list > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--gd-border, #52636a);
+    overflow-wrap: anywhere;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-history-list > li > button {
+    width: auto;
+    max-width: 100%;
+    min-height: 30px;
+    padding: 4px 10px;
+    margin-inline-start: auto;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) [data-gd-trip-history-message]:empty {
+    display: none;
+}

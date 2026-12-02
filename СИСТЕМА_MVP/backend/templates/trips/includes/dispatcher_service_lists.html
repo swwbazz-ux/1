@@ -80,12 +80,6 @@
                                                 <input type="text" name="reason" required aria-required="true" maxlength="255" placeholder="Причина служебного завершения">
                                                 <button type="submit">Завершить служебно</button>
                                             </form>
-                                            <form method="post" action="{% url 'dispatcher_cancel_trip' trip.id %}" class="dispatcher-inline-form">
-                                                {% csrf_token %}
-                                                {% for filter_name, filter_value in dispatcher_filter_items %}<input type="hidden" name="{{ filter_name }}" value="{{ filter_value }}">{% endfor %}
-                                                <input type="text" name="reason" required aria-required="true" maxlength="255" placeholder="Причина отмены рейса">
-                                                <button type="submit">Отменить</button>
-                                            </form>
                                         {% else %}-{% endif %}
                                     </td>
                                 </tr>

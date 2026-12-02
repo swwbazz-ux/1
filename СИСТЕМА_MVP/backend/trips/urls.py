@@ -14,6 +14,7 @@ from .dispatcher_duty_offline import observations_view
 from .views import (
     dispatcher_cancel_assignment_view,
     dispatcher_cancel_trip_view,
+    dispatcher_trip_history_view,
     dispatcher_assign_truck_view,
     dispatcher_complete_trip_view,
     deputy_dispatcher_control_view,
@@ -66,6 +67,7 @@ urlpatterns = [
     path('dispatcher/control/truck/assign/', dispatcher_assign_truck_view, name='dispatcher_assign_truck'),
     path('dispatcher/shift/toggle/', dispatcher_toggle_shift_view, name='dispatcher_toggle_shift'),
     path('dispatcher/assignments/<int:assignment_id>/cancel/', dispatcher_cancel_assignment_view, name='dispatcher_cancel_assignment'),
+    path('dispatcher/trucks/<int:equipment_id>/trip-history/', dispatcher_trip_history_view, name='dispatcher_trip_history'),
     path('dispatcher/trips/<int:trip_id>/cancel/', dispatcher_cancel_trip_view, name='dispatcher_cancel_trip'),
     path('dispatcher/trips/<int:trip_id>/complete/', dispatcher_complete_trip_view, name='dispatcher_complete_trip'),
     path('dispatcher/trucks/<int:equipment_id>/manual-trip/', dispatcher_manual_trip_view, name='dispatcher_manual_trip'),

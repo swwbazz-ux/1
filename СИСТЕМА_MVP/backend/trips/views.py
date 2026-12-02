@@ -115,6 +115,7 @@ from users.role_apps import (
 from .excavator_hourly_report import build_excavator_hourly_report
 from .dispatcher_header import build_dispatcher_header_context, get_active_dispatcher_shift
 from .tablet_control import (
+    command_time,
     control_access_allowed,
     get_control_shift,
     is_tablet_control_request,
@@ -196,6 +197,7 @@ from .dispatcher_shift_commands import (
 )
 from .dispatcher_trip_commands import (
     DISPATCHER_MANUAL_TRIP_MAX_COUNT,
+    dispatcher_trip_history_payload,
     execute_dispatcher_cancel_trip as _execute_dispatcher_cancel_trip,
     execute_dispatcher_complete_trip as _execute_dispatcher_complete_trip,
     execute_dispatcher_manual_trip as _execute_dispatcher_manual_trip,
@@ -1716,7 +1718,7 @@ def build_dispatcher_equipment_card(
     downtime=None,
     shift=None,
     manual_trip=None,
-    cancel_trip=None,
+    trip_history_url=None,
     include_equipment_metadata=True,
 ):
     card_details = []
@@ -1752,7 +1754,7 @@ def build_dispatcher_equipment_card(
         'downtime': dispatcher_downtime_card_payload(downtime),
         'shift': dispatcher_shift_card_payload(shift),
         'manual_trip': manual_trip,
-        'cancel_trip': cancel_trip,
+        'trip_history_url': trip_history_url,
     }
 
 
@@ -3190,14 +3192,8 @@ def build_dispatcher_dashboard_context(
         for truck_id, trip in free_bucket_trips.items()
     }
 
-    def cancel_trip_card(truck):
-        trip = active_trip_by_truck_id.get(truck.id)
-        if not trip:
-            return None
-        return {
-            'url': reverse('dispatcher_cancel_trip', args=[trip.id]),
-            'route': f'{dispatcher_complex_label(trip.excavator)} → {trip.dump_point}',
-        }
+    def trip_history_url(truck):
+        return reverse('dispatcher_trip_history', args=[truck.pk]) if truck else None
 
     for complex_card in complex_cards:
         for tile in complex_card.get('active_truck_tiles', []):
@@ -3246,7 +3242,7 @@ def build_dispatcher_dashboard_context(
                 percent=tile.get('percent', 0),
                 employee=equipment_employee,
                 shift=open_shift_by_equipment_id.get(equipment.id) if equipment else None,
-                cancel_trip=cancel_trip_card(equipment) if equipment else None,
+                trip_history_url=trip_history_url(equipment),
                 manual_trip=dispatcher_manual_trip_payload(
                     equipment,
                     excavator=complex_card.get('excavator'),
@@ -3320,7 +3316,7 @@ def build_dispatcher_dashboard_context(
                 employee=equipment_employee,
                 employee_presence_label=employee_presence_label,
                 shift=open_shift_by_equipment_id.get(equipment.id),
-                cancel_trip=cancel_trip_card(equipment),
+                trip_history_url=trip_history_url(equipment),
                 manual_trip=dispatcher_manual_trip_payload(
                     equipment,
                     excavator=getattr(assignment, 'excavator', None),
@@ -6817,6 +6813,22 @@ def dispatcher_cancel_assignment_view(request, assignment_id):
         lock_mutation_access=lock_dispatcher_mutation_access,
         action_logger=log_dispatcher_action,
     )
+
+
+@require_GET
+def dispatcher_trip_history_view(request, equipment_id):
+    access = (
+        EmployeeAccess.objects.select_related('employee', 'role')
+        .filter(pk=request.session.get('employee_access_id'), is_active=True).first()
+    )
+    if is_tablet_control_request(request) or not control_access_allowed(
+        request, access, role_codes={'dispatcher', 'admin'},
+    ):
+        return JsonResponse({'error': 'Доступ к рейсам ограничен.'}, status=403)
+    equipment = Equipment.objects.select_related('equipment_type').filter(pk=equipment_id).first()
+    if not equipment or not equipment_is_truck(equipment):
+        return JsonResponse({'error': 'Самосвал не найден.'}, status=404)
+    return JsonResponse({'trips': dispatcher_trip_history_payload(equipment_id, now=command_time(request))})
 
 
 @transaction.atomic

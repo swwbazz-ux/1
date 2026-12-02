@@ -242,8 +242,11 @@ class DispatcherTripCommandTests(TestCase):
             reason='Trip:dispatcher_complete_trip',
         )
 
-    def test_cancel_writes_full_contract_and_closes_free_bucket(self):
-        trip = self.create_trip()
+    def test_completed_correction_writes_full_audit_contract(self):
+        trip = self.create_trip(status=TripStatus.COMPLETED)
+        trip.completed_at = timezone.now()
+        trip.unloading_shift = self.driver_shift
+        trip.save(update_fields=['completed_at', 'unloading_shift'])
         used_at = timezone.now()
         acceptance = FreeBucketAcceptance.objects.create(
             client_acceptance_id='trip-cancel-free-bucket',
@@ -261,6 +264,7 @@ class DispatcherTripCommandTests(TestCase):
 
         response = self.post_cancel(
             trip,
+            completed_marker=trip.completed_at.isoformat(),
             truck='TRIP-CANCEL-TRUCK',
             show_pending_assignments='1',
         )
@@ -275,8 +279,8 @@ class DispatcherTripCommandTests(TestCase):
         acceptance.refresh_from_db()
         self.assertEqual(trip.status, TripStatus.CANCELLED)
         self.assertIsNotNone(trip.cancelled_at)
-        self.assertEqual(acceptance.status, FreeBucketAcceptanceStatus.CLOSED)
-        self.assertEqual(acceptance.closed_at, trip.cancelled_at)
+        self.assertEqual(acceptance.status, FreeBucketAcceptanceStatus.USED)
+        self.assertIsNone(acceptance.closed_at)
 
         action = DispatcherActionLog.objects.get()
         self.assertEqual(action.actor, self.dispatcher)
@@ -408,7 +412,7 @@ class DispatcherTripCommandTests(TestCase):
         self.assertFalse(DispatcherActionLog.objects.exists())
         self.assertFalse(self.cancel_events().exists())
 
-    def test_terminal_trip_returns_original_error_without_new_side_effects(self):
+    def test_completed_trip_without_selection_is_rejected_without_side_effects(self):
         trip = self.create_trip(status=TripStatus.COMPLETED)
 
         response = self.post_cancel(trip)
@@ -419,7 +423,7 @@ class DispatcherTripCommandTests(TestCase):
         self.assertFalse(DispatcherActionLog.objects.exists())
         self.assertFalse(self.cancel_events().exists())
         self.assertIn(
-            'Активный рейс для отмены не найден.',
+            'Выберите завершённый рейс из списка рейсов текущей смены.',
             self.messages_text(response),
         )
 

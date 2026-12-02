@@ -76,6 +76,11 @@
         var cancelTripBack = document.querySelector("[data-gd-cancel-trip-back]");
         var cancelTripRoute = document.querySelector("[data-gd-cancel-trip-route]");
         var cancelTripMessage = document.querySelector("[data-gd-cancel-trip-message]");
+        var tripHistory = document.querySelector("[data-gd-trip-history]");
+        var tripHistoryList = document.querySelector("[data-gd-trip-history-list]");
+        var tripHistoryMessage = document.querySelector("[data-gd-trip-history-message]");
+        var tripHistoryUrl = null;
+        var tripHistoryRequest = null;
         var detailManualTripDump = document.querySelector("[data-gd-detail-manual-trip-dump]");
         var detailManualTripRock = document.querySelector("[data-gd-detail-manual-trip-rock]");
         var detailManualTripTime = document.querySelector("[data-gd-detail-manual-trip-time]");
@@ -317,7 +322,7 @@
             if (detailShiftVerdict) detailShiftVerdict.hidden = true;
             if (detailManualTrip) detailManualTrip.hidden = true;
             closeDetailManualTripForm();
-            renderCancelTrip(null);
+            renderTripHistoryControl(null);
             closeDetailServiceCloseForm();
             if (detailServiceClose) {
                 detailServiceClose.hidden = true;
@@ -475,40 +480,92 @@
             if (reason) reason.focus();
         }
 
-        function closeCancelTripForm() {
-            if (!cancelTripForm) return;
+        function resetTripConfirmation() {
             cancelTripForm.hidden = true;
             cancelTripForm.reset();
-            cancelTripToggle.setAttribute("aria-expanded", "false");
+            cancelTripForm.removeAttribute("action");
             cancelTripMessage.textContent = "";
             cancelTripForm.querySelector('button[type="submit"]').disabled = false;
         }
 
-        function renderCancelTrip(trip) {
+        function closeCancelTripForm() {
+            if (!cancelTripForm) return;
+            if (tripHistoryRequest) tripHistoryRequest.abort();
+            tripHistoryRequest = null;
+            tripHistory.hidden = true;
+            tripHistoryList.replaceChildren();
+            tripHistoryMessage.textContent = "";
+            cancelTripToggle.setAttribute("aria-expanded", "false");
+            resetTripConfirmation();
+        }
+
+        function renderTripHistoryControl(url) {
             if (!cancelTripForm) return;
             closeCancelTripForm();
-            var allowed = trip && trip.url && !dispatcherRoleIsReadonly() && dispatcherShiftIsOpen();
-            cancelTripToggle.hidden = !allowed;
-            cancelTripForm.removeAttribute("action");
-            if (allowed) {
-                cancelTripForm.setAttribute("action", trip.url);
-                cancelTripRoute.textContent = trip.route;
+            tripHistoryUrl = url;
+            cancelTripToggle.hidden = !url || dispatcherRoleIsReadonly() || !dispatcherShiftIsOpen();
+        }
+
+        function tripHistoryRow(trip) {
+            var row = document.createElement("li");
+            var time = document.createElement("strong");
+            var route = document.createElement("span");
+            var status = document.createElement("span");
+            time.textContent = trip.time;
+            route.textContent = trip.route + " · № " + trip.id;
+            status.textContent = trip.status;
+            row.append(time, route, status);
+            if (trip.cancel_url) {
+                var button = document.createElement("button");
+                button.type = "button";
+                button.className = "gd-detail-shift-close-cancel";
+                button.textContent = "Отменить этот рейс";
+                button.addEventListener("click", function () {
+                    resetTripConfirmation();
+                    cancelTripForm.setAttribute("action", trip.cancel_url);
+                    cancelTripForm.elements.completed_marker.value = trip.completed_marker;
+                    cancelTripRoute.textContent = trip.time + " · " + trip.route + " · № " + trip.id;
+                    cancelTripForm.hidden = false;
+                    cancelTripForm.elements.reason.focus();
+                });
+                row.append(button);
+            }
+            return row;
+        }
+
+        async function openTripHistory() {
+            closeDetailManualTripForm();
+            tripHistory.hidden = false;
+            cancelTripToggle.setAttribute("aria-expanded", "true");
+            tripHistoryMessage.textContent = "Загружаю рейсы…";
+            var request = new AbortController();
+            tripHistoryRequest = request;
+            try {
+                var response = await fetch(tripHistoryUrl, {
+                    credentials: "same-origin", cache: "no-store", signal: request.signal
+                });
+                if (!response.ok) throw new Error();
+                var result = await response.json();
+                if (request.signal.aborted) return;
+                tripHistoryList.replaceChildren(...result.trips.map(tripHistoryRow));
+                tripHistoryMessage.textContent = result.trips.length ? "" : "Рейсов в текущей смене пока нет.";
+            } catch (error) {
+                if (!request.signal.aborted) tripHistoryMessage.textContent = "Не удалось загрузить рейсы. Закройте список и откройте его снова.";
+            } finally {
+                if (tripHistoryRequest === request) tripHistoryRequest = null;
             }
         }
 
         if (cancelTripForm) {
             cancelTripToggle.addEventListener("click", function () {
-                if (!cancelTripForm.hidden) {
+                if (tripHistory.hidden) {
+                    if (tripHistoryUrl) openTripHistory();
+                } else {
                     closeCancelTripForm();
-                    return;
                 }
-                closeDetailManualTripForm();
-                cancelTripForm.hidden = false;
-                cancelTripToggle.setAttribute("aria-expanded", "true");
-                cancelTripForm.elements.reason.focus();
             });
             cancelTripBack.addEventListener("click", function () {
-                closeCancelTripForm();
+                resetTripConfirmation();
                 cancelTripToggle.focus();
             });
             cancelTripForm.addEventListener("submit", async function (event) {
@@ -815,7 +872,7 @@
             }
             renderDetailShift(data.shift || null, data.employee || null);
             renderDetailPlan(data.plan || null);
-            renderCancelTrip(data.cancel_trip);
+            renderTripHistoryControl(data.trip_history_url);
             renderDetailManualTrip(data.manual_trip || null);
             window.setTimeout(syncDetailScrollHint, 0);
             renderDetailDowntime(data.downtime || null);

@@ -306,12 +306,16 @@ class TripTerminalSequentialRegressionTests(TripTerminalFixtureMixin, TestCase):
 
         for action_name, route_name, action_type, expected_status, reason in scenarios:
             with self.subTest(action=action_name):
-                trip = self.create_trip()
+                trip = self.create_trip(
+                    status=TripStatus.COMPLETED, completed_at=timezone.now(),
+                    driver=self.driver_one, unloading_shift=self.driver_one_shift,
+                ) if action_name == 'cancel' else self.create_trip()
+                selection = {'completed_marker': trip.completed_at.isoformat()} if action_name == 'cancel' else {}
                 requested_at = timezone.now()
 
                 response = dispatcher_client.post(
                     reverse(route_name, args=[trip.pk]),
-                    data={'reason': f'  {reason}  '},
+                    data={'reason': f'  {reason}  ', **selection},
                     HTTP_HOST='localhost',
                 )
 
@@ -334,14 +338,10 @@ class TripTerminalSequentialRegressionTests(TripTerminalFixtureMixin, TestCase):
                     DispatcherActionLog.objects.filter(trip=trip).count(),
                     1,
                 )
-                if expected_status == TripStatus.COMPLETED:
-                    self.assertIsNotNone(trip.completed_at)
-                    self.assertEqual(trip.driver, self.driver_one)
-                    self.assertEqual(trip.unloading_shift, self.driver_one_shift)
-                else:
-                    self.assertIsNone(trip.completed_at)
-                    self.assertIsNone(trip.driver_id)
-                    self.assertIsNone(trip.unloading_shift_id)
+                self.assertIsNotNone(trip.completed_at)
+                self.assertEqual(trip.driver, self.driver_one)
+                self.assertEqual(trip.unloading_shift, self.driver_one_shift)
+                if expected_status == TripStatus.CANCELLED:
                     self.assertIsNotNone(trip.cancelled_at)
 
     def test_repeated_dispatcher_terminal_actions_keep_first_result_and_single_audit(self):
@@ -363,12 +363,16 @@ class TripTerminalSequentialRegressionTests(TripTerminalFixtureMixin, TestCase):
 
         for action_name, route_name, action_type, expected_status in scenarios:
             with self.subTest(action=action_name):
-                trip = self.create_trip()
+                trip = self.create_trip(
+                    status=TripStatus.COMPLETED, completed_at=timezone.now(),
+                    driver=self.driver_one, unloading_shift=self.driver_one_shift,
+                ) if action_name == 'cancel' else self.create_trip()
+                selection = {'completed_marker': trip.completed_at.isoformat()} if action_name == 'cancel' else {}
                 action_url = reverse(route_name, args=[trip.pk])
 
                 first_response = dispatcher_client.post(
                     action_url,
-                    data={'reason': 'Первая подтвержденная причина'},
+                    data={'reason': 'Первая подтвержденная причина', **selection},
                     HTTP_HOST='localhost',
                 )
                 trip.refresh_from_db()
@@ -380,7 +384,7 @@ class TripTerminalSequentialRegressionTests(TripTerminalFixtureMixin, TestCase):
                 )
                 second_response = dispatcher_client.post(
                     action_url,
-                    data={'reason': 'Повторная причина не должна попасть в аудит'},
+                    data={'reason': 'Повторная причина не должна попасть в аудит', **selection},
                     HTTP_HOST='localhost',
                 )
 
@@ -419,14 +423,12 @@ class TripTerminalSequentialRegressionTests(TripTerminalFixtureMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         parser = TripActionReasonInputParser()
         parser.feed(response.content.decode('utf-8'))
-        for route_name in (
-            'dispatcher_cancel_trip',
-            'dispatcher_complete_trip',
-        ):
-            action_url = reverse(route_name, args=[trip.pk])
-            with self.subTest(action=route_name):
-                self.assertIn(action_url, parser.reason_inputs)
-                self.assertIn('required', parser.reason_inputs[action_url])
+        complete_url = reverse('dispatcher_complete_trip', args=[trip.pk])
+        active_cancel_url = reverse('dispatcher_cancel_trip', args=[trip.pk])
+        self.assertIn('required', parser.reason_inputs[complete_url])
+        self.assertNotIn(active_cancel_url, parser.reason_inputs)
+        self.assertContains(response, 'data-gd-cancel-trip-form')
+        self.assertContains(response, 'name="reason" maxlength="200" required')
 
     def test_service_close_reason_is_required_only_for_coordinated_close(self):
         """Причина нужна, когда сотрудник сам попросил закрыть смену.
@@ -492,7 +494,7 @@ class TripTerminalSequentialRegressionTests(TripTerminalFixtureMixin, TestCase):
             ).exists()
         )
 
-    def test_dispatcher_cancel_reconciles_waiting_when_truck_becomes_loadable(self):
+    def test_dispatcher_cancel_preserves_active_trip_and_excavator_downtime(self):
         HaulAssignment.objects.create(
             truck=self.truck_one,
             excavator=self.excavator,
@@ -524,8 +526,8 @@ class TripTerminalSequentialRegressionTests(TripTerminalFixtureMixin, TestCase):
         self.assertEqual(response.status_code, 302)
         trip.refresh_from_db()
         waiting.refresh_from_db()
-        self.assertEqual(trip.status, TripStatus.CANCELLED)
-        self.assertIsNotNone(waiting.ended_at)
+        self.assertEqual(trip.status, TripStatus.LOADED_WAITING_UNLOAD)
+        self.assertIsNone(waiting.ended_at)
 
     def test_repeated_finalize_does_not_overwrite_completed_terminal_fact(self):
         original_completed_at = timezone.now()
@@ -591,7 +593,7 @@ class TripTerminalSequentialRegressionTests(TripTerminalFixtureMixin, TestCase):
             ).exists()
         )
 
-    def test_sequential_dispatcher_cancel_then_unload_keeps_cancelled_winner(self):
+    def test_legacy_dispatcher_cancel_does_not_prevent_driver_unload(self):
         trip = self.create_trip()
         dispatcher_client = self.client_for_access(self.dispatcher_access)
         driver_client = self.client_for_access(self.driver_one_access)
@@ -600,11 +602,11 @@ class TripTerminalSequentialRegressionTests(TripTerminalFixtureMixin, TestCase):
         self.post_driver_unload(driver_client, trip, 'sequential-cancel-first')
 
         trip.refresh_from_db()
-        self.assertEqual(trip.status, TripStatus.CANCELLED)
-        self.assertIsNone(trip.completed_at)
-        self.assertIsNone(trip.driver)
-        self.assertIsNone(trip.unloading_shift)
-        self.assertFalse(
+        self.assertEqual(trip.status, TripStatus.COMPLETED)
+        self.assertIsNotNone(trip.completed_at)
+        self.assertEqual(trip.driver, self.driver_one)
+        self.assertEqual(trip.unloading_shift, self.driver_one_shift)
+        self.assertTrue(
             TripClientAction.objects.filter(
                 action_type='trip_unloaded',
                 client_action_id='sequential-cancel-first',
@@ -615,7 +617,7 @@ class TripTerminalSequentialRegressionTests(TripTerminalFixtureMixin, TestCase):
                 trip=trip,
                 action_type=DispatcherActionType.CANCEL_TRIP,
             ).count(),
-            1,
+            0,
         )
 
     def test_sequential_service_complete_then_unload_creates_one_terminal_audit(self):
@@ -876,37 +878,27 @@ class TripTerminalPostgreSQLConcurrencyTests(TripTerminalFixtureMixin, Transacti
         else:
             self.fail(f'Получен нетерминальный статус после конфликта: {trip.status}')
 
-    def test_unload_races_dispatcher_cancel(self):
+    def test_unload_races_stale_dispatcher_cancel(self):
         trip = self.create_trip()
         driver_session = self.session_key_for_access(self.driver_one_access)
         dispatcher_session = self.session_key_for_access(self.dispatcher_access)
-        save_barrier = Barrier(2)
-        original_save = Trip.save
-
-        def coordinated_save(instance, *args, **kwargs):
-            if (
-                instance.pk == trip.pk
-                and 'status' in set(kwargs.get('update_fields') or [])
-            ):
-                self.wait_for_competitor(save_barrier)
-            return original_save(instance, *args, **kwargs)
-
-        with patch.object(Trip, 'save', new=coordinated_save):
-            results = self.run_pair(
-                lambda: self.post_in_thread(
-                    driver_session,
-                    reverse('driver_complete_trip', args=[trip.pk]),
-                    {'client_action_id': 'pg-unload-vs-cancel'},
-                ),
-                lambda: self.post_in_thread(
-                    dispatcher_session,
-                    reverse('dispatcher_cancel_trip', args=[trip.pk]),
-                    {'reason': 'PG конкурентная отмена'},
-                ),
-            )
+        results = self.run_pair(
+            lambda: self.post_in_thread(
+                driver_session,
+                reverse('driver_complete_trip', args=[trip.pk]),
+                {'client_action_id': 'pg-unload-vs-cancel'},
+            ),
+            lambda: self.post_in_thread(
+                dispatcher_session,
+                reverse('dispatcher_cancel_trip', args=[trip.pk]),
+                {'reason': 'PG конкурентная отмена из старой вкладки'},
+            ),
+        )
 
         self.assert_no_server_error(results)
         self.assert_single_coherent_terminal_fact(trip)
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.COMPLETED)
 
     def test_unload_races_dispatcher_service_complete(self):
         trip = self.create_trip()
