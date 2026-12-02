@@ -8,7 +8,8 @@
     const wireFetch=win.fetch.bind(win);
     const STREAM="/realtime/stream/", STREAM_SILENT_MS=25000, STREAM_AUDIT_MS=300000;
     const status={connected:false,link:"unknown",protocol:null,message:"Ожидание обмена",last_ack_at:null,last_snapshot_at:null,sse:false};
-    let pending=null,timer=null,queuedStreamVersion=null,wasSupported=false,uiBusy=()=>false,reportedSource=null;
+    let pending=null,outgoing=null,timer=null,queuedStreamVersion=null,uiBusy=()=>false,reportedSource=null;
+    let lastReceiptEpoch=0,retryOnReconnect=false;
     let recentRead=null,networkGeneration=0,refreshAgain=false;
     let stream=null,streamRetryAt=0,snapshotVersion=null,streamAuditAt=0;
     const fail=(code,message,serverResponded=false)=>Object.assign(new Error(message),{code,serverResponded});
@@ -98,7 +99,6 @@
             // Only a server-proven alias for this very session may finish its legacy shift.
             data.snapshot.actor={...actor,key:previous.actor.key};
         }
-        wasSupported=true;
         return {device_id,protocol:PROTOCOL,via:"cookie",legacy:false,actor:data.snapshot.actor,snapshot:data.snapshot,ticket:data.ticket,actor_aliases:data.actor_aliases||[]};
     }
     async function send(event,proof){
@@ -117,7 +117,7 @@
             if(!data.id && data.status==="auth" && !response.ok)return ack("auth",data.message||"Не подтверждён допуск или ключ планшета.");
             if(data.status==="applied" && data.id===event.id && data.actor_key===event.actor_key)update({last_ack_at:new Date().toISOString()});
             return data;
-        }catch(e){update({connected:e.code!=="network",message:e.message});return ack(e.code==="auth"?"auth":"retry",e.message);}
+        }catch(e){return ack(e.code==="auth"?"auth":"retry",e.message);}
     }
     async function readAs(actor,ticket){
         const device_id=(await ledger().read()).device_id, nonce=await challenge(device_id);
@@ -167,7 +167,7 @@
         const matches=s=>!s.locked && s.actor?.verified && sameLocal(a,s.actor) &&
             a.id===s.actor.id && a.access_id===s.actor.access_id && s.shift?.is_open &&
             s.shift.server_id===sh?.server_id && s.shift.local_shift_id===sh.local_shift_id &&
-            !s.outbox.length && !s.sync.needs_reconcile;
+            (!s.outbox.length && !s.sync.needs_reconcile || ledger().projectionReady?.(s));
         if(!a?.verified || !Number.isSafeInteger(sh?.server_id) || sh.server_id<=0 || !matches(state))
             return null;
         const ticket=await ledger().getTicket(a.key,a.generation);
@@ -181,6 +181,10 @@
         if(!matches(after) || payload.contract!=="operational-fragment-v1" || payload.screen!=="dispatcher" ||
             !Number.isSafeInteger(payload.version) || payload.version<after.server_version || typeof payload.html!=="string")
             throw fail("board_scope_changed","Во время обновления изменилось состояние пульта.");
+        if(after.outbox.length && payload.version!==after.sync.projected_version){
+            if(payload.version>after.sync.projected_version)wake(payload.version);
+            throw fail("board_scope_changed","Пульт получил более новую версию расстановки.");
+        }
         return new Response(JSON.stringify(payload),{headers:{"Content-Type":"application/json"}});
     }
     async function readReport(path,actor){
@@ -313,13 +317,48 @@
             throw fail("portrait_unavailable","Система не подтвердила фотографию этого сотрудника.");
         return photo;
     }
+    async function reuseOpenShift(state,snapshot){
+        const [opening]=state.outbox;
+        if(uiBusy() || state.outbox.length!==1 || opening.type!=="shift.open" ||
+            opening.status!=="conflict" || !snapshot.shift?.is_open ||
+            (await ledger().confirmation(opening.id))?.code!=="shift_occupied")return false;
+        await ledger().resolveConflict(opening.id,{reuseOpenShift:true});
+        return true;
+    }
+    function submitPending(cap){
+        if(cap?.legacy)return Promise.resolve();
+        if(outgoing)return outgoing;
+        outgoing=(async()=>{
+            const state=await ledger().read(),head=state.outbox[0];
+            if(!head){
+                if(cap)await ledger().flush(send);
+                retryOnReconnect=false;
+                return;
+            }
+            const sameActor=cap && state.actor?.verified && sameLocal(state.actor,cap.actor);
+            if(sameActor && !uiBusy()){
+                await reconcileHistorical(state,cap.snapshot);
+                await reuseOpenShift(state,cap.snapshot);
+            }
+            // An active ticket can deliver the previous owner's signed records
+            // even when the current WebView cookie has expired.
+            if(await ledger().getTicket(head.actor_key,head.actor_generation)){
+                let sent=await ledger().flush(send);
+                if(sameActor && (retryOnReconnect || sent.outbox[0]?.status==="auth")){
+                    retryOnReconnect=false;
+                    sent=await ledger().retry(cap.actor.key,cap.actor.generation);
+                }
+                if(sameActor && head.status!=="conflict" && await reuseOpenShift(sent,cap.snapshot))
+                    await ledger().flush(send);
+            }
+        })().finally(()=>{outgoing=null;});
+        return outgoing;
+    }
     async function cycle(streamVersion){
         let cap,own;
         const generation=networkGeneration;
         try{
-            const local=await ledger().read(),head=local.outbox[0];
-            // A signed old shift is allowed to arrive before the new UI signs in.
-            if(head && await ledger().getTicket(head.actor_key,head.actor_generation))await ledger().flush(send);
+            const local=await ledger().read();
             own=local.actor?.verified&&!local.locked?local.actor:null;
             const localTicket=own && await ledger().getTicket(own.key,own.generation);
             if(localTicket && Number.isSafeInteger(streamVersion) && stream &&
@@ -338,27 +377,12 @@
             }
             if(cap.legacy){update({connected:true,link:"weak",protocol:null,message:"Сервер ещё не принимает подписанные события мастера. Действия сохранены."});return cap;}
             update({connected:true,link:"ok",protocol:PROTOCOL,message:""});
-            await ledger().ingest(cap.snapshot,{defer:uiBusy()});
-            const beforeFlush=await ledger().read();
-            if(!uiBusy())await reconcileHistorical(beforeFlush,cap.snapshot);
-            await ledger().flush(send);
-            await ledger().retry(cap.actor.key,cap.actor.generation);
-            const afterFlush=await ledger().read();
-            const needPostAckRead=beforeFlush.outbox.length && afterFlush.sync.needs_reconcile;
-            if(!afterFlush.outbox.length && (needPostAckRead || afterFlush.server_version>cap.snapshot.server_version)){
-                // Read after the commit(s), never replace the projection with the pre-flush snapshot.
-                const later=own && localTicket ? await readAs(own,localTicket):await identify();
-                if(later.actor?.key===cap.actor.key){cap=later;await ledger().ingest(later.snapshot,{defer:uiBusy()});}
+            const ingested=await ledger().ingest(cap.snapshot,{defer:uiBusy(),receiptEpoch:local.sync.receipt_epoch??0});
+            if(ingested===null){
+                refreshAgain=true;
+                return null;
             }
-            let settled=uiBusy()?afterFlush:await ledger().reconcile();
-            const opening=settled.outbox[0];
-            if(!uiBusy() && settled.outbox.length===1 && opening?.type==="shift.open" &&
-                opening.status==="conflict" && cap.snapshot.shift?.is_open &&
-                (await ledger().confirmation(opening.id))?.code==="shift_occupied"){
-                await ledger().resolveConflict(opening.id,{reuseOpenShift:true});
-                settled=await ledger().flush(send);
-                if(!uiBusy())settled=await ledger().reconcile();
-            }
+            const settled=uiBusy()?await ledger().read():await ledger().reconcile();
             if(settled.actor?.verified && sameLocal(settled.actor,cap.actor) && settled.shift?.is_open && !settled.locked){
                 Promise.resolve().then(()=>win.FieldPortrait?.observe(cap.actor,cap.snapshot,cap.via)).catch(()=>{});
             }
@@ -374,7 +398,7 @@
                 cap.snapshot.shift?.is_open && !cap.snapshot.blocking_shift && cap.snapshot.shift.server_id===settled.shift.server_id &&
                 cap.snapshot.server_version===settled.server_version && cap.snapshot.live && cap.snapshot.inventory ?
                 {scope,version:cap.snapshot.server_version,at:performance.now()} : null;
-            if(reportedSource!==cap.via && win.CopperFieldPage && !afterFlush.locked && sameLocal(cap.actor,afterFlush.actor)
+            if(reportedSource!==cap.via && win.CopperFieldPage && !settled.locked && sameLocal(cap.actor,settled.actor)
                 && Number.isSafeInteger(cap.snapshot.server_version) && typeof cap.snapshot.shift?.is_open==="boolean"
                 && cap.snapshot.live && cap.snapshot.inventory){
                 try{
@@ -395,9 +419,6 @@
             if(own && e.code==="personal_denied")await ledger().revokeActor(own);
             update({connected:e.code!=="network" && e.code!=="read_unavailable",
                 link:e.code==="network" && !e.serverResponded?"lost":"weak",message:e.message});
-            // An expired UI session cannot switch ownership of a previously signed event.
-            // A valid device ticket can still submit it to the CSRF-protected endpoint.
-            if(e.code==="auth" && (wasSupported || (await ledger().read()).outbox.length))await ledger().flush(send);
             return null;
         }
     }
@@ -411,13 +432,22 @@
         clearTimeout(timer);timer=null;
         const requestedVersion=queuedStreamVersion;
         queuedStreamVersion=null;refreshAgain=false;
-        pending=cycle(requestedVersion).finally(()=>{
+        pending=cycle(requestedVersion).then(cap=>{
+            void submitPending(cap).catch(()=>{});
+            return cap;
+        }).finally(()=>{
             pending=null;
             if(queuedStreamVersion!==null && snapshotVersion!==null && queuedStreamVersion<=snapshotVersion)
                 queuedStreamVersion=null;
             if(refreshAgain || queuedStreamVersion!==null)scheduleRefresh();
         });
         return pending;
+    }
+    async function reconcileQueue(){
+        const cap=await refresh();
+        await submitPending(cap);
+        if(cap && !cap.legacy)await ledger().retry(cap.actor.key,cap.actor.generation);
+        return refresh();
     }
     function streamScope(s){
         const a=s.actor,sh=s.shift;
@@ -560,8 +590,10 @@
     }
     function setBusy(fn){uiBusy=typeof fn==="function"?fn:()=>false;ledger().setBusy(uiBusy);}
     function idle(){if(!uiBusy())return ledger().reconcile();}
-    win.FieldTransport={identify,refresh,wake,setBusy,idle,status,wireFetch,readPortrait,readBoardFragment,readReport,readTruckReport,queueReceipts,archiveClosedQueue,personalRealtime,protocol:PROTOCOL};
-    win.addEventListener("online",()=>{networkGeneration++;recentRead=null;reportedSource=null;streamRetryAt=0;wake();});
+    win.FieldTransport={identify,refresh,reconcileQueue,wake,setBusy,idle,status,wireFetch,readPortrait,readBoardFragment,readReport,readTruckReport,queueReceipts,archiveClosedQueue,personalRealtime,protocol:PROTOCOL};
+    win.addEventListener("online",()=>{
+        networkGeneration++;recentRead=null;reportedSource=null;streamRetryAt=0;retryOnReconnect=true;wake();
+    });
     win.addEventListener("native-resume",wake);
     win.addEventListener("offline",()=>{
         stopStream();
@@ -570,9 +602,13 @@
     win.addEventListener("pagehide",stopStream);
     win.addEventListener("fieldledgerchange",async()=>{
         const current=stream;
-        if(!current)return;
         const state=await ledger().read().catch(()=>null);
-        if(stream===current && (!state || streamScope(state)!==current.scope))stopStream();
+        if(current && stream===current && (!state || streamScope(state)!==current.scope))stopStream();
+        const epoch=state?.sync.receipt_epoch??0;
+        if(epoch>lastReceiptEpoch){
+            lastReceiptEpoch=epoch;
+            if(state.sync.needs_reconcile)wake();
+        }
     });
     doc.addEventListener("visibilitychange",()=>{if(doc.hidden)stopStream();else wake();});
     // Ordinary foreground polling also catches server recovery with Wi-Fi still connected.

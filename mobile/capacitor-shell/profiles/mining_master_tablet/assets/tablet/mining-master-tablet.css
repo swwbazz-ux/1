@@ -399,7 +399,8 @@ html.cr-mm-panels[data-cr-mm-snap-panels] [data-cr-panel] { transition: none !im
 html.cr-mm-panels [data-cr-panel-state="open"] { visibility: visible; pointer-events: auto; transform: translate(0, 0) !important; }
 html.cr-mm-panels [data-cr-panel-state="closing"] { visibility: visible; pointer-events: none; }
 html.cr-mm-panels [data-cr-panel-state="closed"] { visibility: hidden; pointer-events: none; transition: none !important; }
-.app-connection-dot[data-field-pending] i {
+html.cr-mm-tablet .app-connection-dot[data-connection-indicator] { pointer-events: auto; }
+.app-connection-dot:is([data-field-pending], [data-field-rejected]) i {
     outline: 2px solid #ffc54f;
     outline-offset: 3px;
 }

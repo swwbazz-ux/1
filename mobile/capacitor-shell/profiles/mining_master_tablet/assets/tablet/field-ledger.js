@@ -158,7 +158,12 @@
         let blocked=0;
         for(const event of s.outbox)if(event.status==="auth" || event.status==="conflict")blocked++;
         const shiftProblem=serverShiftProblem(s);
-        return {...s,deferred:undefined,lease:undefined,truck_report_cache:undefined,shift:shiftOf(s),server_version:s.sync.applied_version,storage_ok:true,
+        const shift=shiftOf(s);
+        const rejections=Object.entries(s.receipts).filter(([,row])=>row.status==="rejected" &&
+            row.actor_key===s.actor?.key && row.local_shift_id===shift.local_shift_id).slice(-20)
+            .map(([id,row])=>({id,...row}));
+        return {...s,deferred:undefined,lease:undefined,truck_report_cache:undefined,shift,server_version:s.sync.applied_version,storage_ok:true,
+            rejections,
             historical_queue_only:priorShiftQueue(s,s.actor,shiftOf(s)),
             server_shift_closed:!!shiftProblem,shift_blocked:shiftProblem==="occupied",can_finish_local_shift:canFinishLocal(shiftProblem),
             pending_count:s.outbox.length,blocked_count:blocked,
@@ -206,6 +211,31 @@
         });
         return {excavators:rows};
     }
+    function scopedDependencies(s,type,payload,shift,explicit){
+        const dependencies=new Set(explicit);
+        const topology=["live.assign","live.move","live.save","draft.apply","assignment.cancel"];
+        for(const event of s.outbox){
+            if(event.actor_key!==s.actor.key || event.local_shift_id!==shift.local_shift_id)continue;
+            const opening=event.type==="shift.open" && !shift.server_id;
+            const draft=(type==="draft.save" || type==="draft.apply") &&
+                ["draft.save","draft.apply"].includes(event.type);
+            const wholeBoard=(type==="live.save" || type==="draft.apply") && topology.includes(event.type);
+            const settings=type==="card.settings" && event.type===type && event.payload.equipment_id===payload.equipment_id;
+            const report=(type==="report.trip_correct" || type==="report.template_save") && event.type===type &&
+                (payload.trip_id ? event.payload.trip_id===payload.trip_id :
+                    payload.template_id && event.payload.template_id===payload.template_id);
+            const manual=type==="trip.manual" && event.type==="live.assign" && event.payload.truck_id===payload.truck_id;
+            if(opening || draft || wholeBoard || settings || report || manual)dependencies.add(event.id);
+        }
+        // Keep only the direct causal frontier. A long offline series of
+        // moves for one truck already links each step to its predecessor.
+        const covered=new Set();
+        for(const event of [...s.outbox].reverse()){
+            if(dependencies.has(event.id) || covered.has(event.id))
+                for(const parent of event.depends_on)covered.add(parent);
+        }
+        return [...dependencies].filter(id=>!covered.has(id));
+    }
     // Prepare outside IDB: an IDB transaction cannot be kept alive over subtle.sign().
     // The revision CAS prevents a signed snapshot based on a stale actor/shift/sequence.
     async function commit(build,existingId){
@@ -221,11 +251,15 @@
             const operation=build(s,id,time);
             if(!operation)return summary(s);
             const {type,payload,base_payload,reduce,extraDeps,independent}=operation,actor=s.actor,shift=shiftOf(s);
-            const deps=independent?[]:[...new Set([s.last_event_id,...(extraDeps||[])].filter(Boolean))];
+            const scoped=s.sync.queue_order_version===1;
+            const deps=independent?[]:scoped?scopedDependencies(s,type,payload,shift,extraDeps):
+                [...new Set([s.last_event_id,...(extraDeps||[])].filter(Boolean))];
+            if(deps.length>64)throw error("too_many_dependencies","Часть связанных действий ждёт подтверждения. Повторите после синхронизации.");
             const wire={id,format_version:2,device_id:s.device_id,sequence:s.sequence+1,type,occurred_at:time,
                 actor_key:actor.key,actor_id:actor.id,actor_access_id:actor.access_id,actor_generation:actor.generation,
                 local_shift_id:shift.local_shift_id,server_shift_id:shift.server_id||null,depends_on:deps,payload:clone(payload)};
             if(base_payload!==undefined)wire.base_payload=clone(base_payload);
+            if(scoped)wire.previous_event_id=s.last_event_id;
             const sig=await sign(wire);
             if(reduce && typeof reduce(s,clone(wire))?.then==="function")throw error("async_reducer","Действие должно обновлять проекцию атомарно.");
             const item={...wire,...sig,status:"pending",attempts:0,next_retry_at:0};
@@ -394,50 +428,112 @@
             shift.is_open && positive(shift.server_id) && snap.shift?.is_open===true &&
             snap.shift.server_id===shift.server_id && !snap.blocking_shift;
     }
-    function projectPendingAssignments(s,snap,version){
-        if(version<s.sync.observed_version || version<=(s.sync.projected_version??-1) ||
+    function stillEffective(s){
+        const rejected=new Set(Object.entries(s.receipts).filter(([,row])=>row.status==="rejected").map(([id])=>id));
+        return s.outbox.filter(event=>{
+            if(Object.hasOwn(event,"previous_event_id") && event.depends_on.some(id=>rejected.has(id))){
+                rejected.add(event.id);
+                return false;
+            }
+            return true;
+        });
+    }
+    function placementTargets(plan){
+        return new Map((plan?.excavators||[]).flatMap(row=>row.truck_ids.map(id=>[id,row.excavator_id])));
+    }
+    function pendingTopology(events){
+        const trucks=new Set(), zones=new Set();
+        for(const {type,payload,base_payload:base} of events){
+            if(type==="live.assign" && positive(payload.truck_id))trucks.add(payload.truck_id);
+            if(type==="live.move" || type==="live.assign" && payload.action==="release_complex"){
+                for(const id of base?.excavators?.find(row=>row.excavator_id===payload.excavator_id)?.truck_ids||[])trucks.add(id);
+                if(type==="live.move")zones.add(payload.excavator_id);
+            }
+            if(type==="draft.apply" || type==="live.save"){
+                const before=placementTargets(base), after=placementTargets(payload);
+                for(const id of new Set([...before.keys(),...after.keys()]))
+                    if(before.get(id)!==after.get(id))trucks.add(id);
+                const active=new Set((base?.excavators||[]).map(row=>row.excavator_id));
+                const desired=new Set(payload.excavators.map(row=>row.excavator_id));
+                for(const id of new Set([...active,...desired]))
+                    if(active.has(id)!==desired.has(id))zones.add(id);
+            }
+        }
+        return {trucks,zones};
+    }
+    function updateSnapshotDetails(s,snap,local=[]){
+        if(snap.details)s.details=clone(snap.details);
+        if(!snap.cards)return;
+        const details={};
+        for(const [key,item] of Object.entries(snap.cards)){
+            if(!item?.card || !/^(?:equipment|complex):[1-9][0-9]*$/.test(key))continue;
+            const equipmentId=Number(key.split(":")[1]),saved=s.details[key];
+            const changed=local.some(e=>e.type==="card.settings" && e.payload.equipment_id===equipmentId ||
+                ["downtime.close","worker_shift.close"].includes(e.type) && e.base_payload?.equipment_id===equipmentId);
+            details[key]=clone(changed && saved?saved:item.card);
+        }
+        s.details=details;
+    }
+    function projectPendingBoard(s,snap,version){
+        if(version<s.sync.observed_version || version<(s.sync.projected_version??-1) ||
+            (version===s.sync.projected_version && s.sync.projected_epoch===s.sync.receipt_epoch &&
+                s.sync.projected_sequence===s.sequence) ||
             !currentShiftSnapshot(s,snap) || !Array.isArray(snap.inventory?.trucks) ||
             !Array.isArray(snap.inventory?.excavators))return;
-        const shift=shiftOf(s), trucks=new Set();
-        for(const event of s.outbox){
-            const payload=event.payload;
-            if(event.actor_key!==s.actor.key || event.actor_id!==s.actor.id || event.actor_access_id!==s.actor.access_id ||
-                event.local_shift_id!==shift.local_shift_id || (event.server_shift_id!=null && event.server_shift_id!==shift.server_id))return;
-            if(event.type==="draft.save")continue;
-            if(event.type!=="live.assign" || !positive(payload?.truck_id) || !["assign","release"].includes(payload.action))return;
-            trucks.add(payload.truck_id);
-        }
+        const shift=shiftOf(s);
+        const effects=stillEffective(s);
+        const local=effects.filter(event=>event.actor_key===s.actor.key && event.actor_id===s.actor.id &&
+            event.actor_access_id===s.actor.access_id && event.local_shift_id===shift.local_shift_id &&
+            (event.server_shift_id==null || event.server_shift_id===shift.server_id));
+        const {trucks,zones}=pendingTopology(local);
         let live;
         try{live=checkedPlan(snap.live,snap.inventory);}
         catch(err){if(err.code==="invalid_plan")return;throw err;}
         const known=new Set(snap.inventory.trucks.map(truck=>truck.id));
-        if([...trucks].some(id=>!known.has(id)))return;
+        const knownZones=new Set(snap.inventory.excavators.map(excavator=>excavator.id));
         const byComplex=new Map(live.excavators.map(row=>[row.excavator_id,row]));
-        for(const row of live.excavators)row.truck_ids=row.truck_ids.filter(id=>!trucks.has(id));
-        for(const local of s.live.excavators){
-            const pending=local.truck_ids.filter(id=>trucks.has(id));
-            const remote=byComplex.get(local.excavator_id);
-            if(pending.length && !remote)return;
-            if(remote)remote.truck_ids.push(...pending);
+        const localZones=new Set(s.live.excavators.map(row=>row.excavator_id));
+        for(const id of zones){
+            if(localZones.has(id) && knownZones.has(id) && !byComplex.has(id))
+                byComplex.set(id,{excavator_id:id,truck_ids:[]});
+            if(!localZones.has(id) && byComplex.get(id)?.truck_ids.every(truck=>trucks.has(truck)))
+                byComplex.delete(id);
+        }
+        const targets=placementTargets(s.live);
+        for(const id of trucks){
+            const target=targets.get(id);
+            if(!known.has(id) || (target && !byComplex.has(target)))continue;
+            for(const row of byComplex.values())row.truck_ids=row.truck_ids.filter(truck=>truck!==id);
+            if(target)byComplex.get(target).truck_ids.push(id);
         }
         // Keep the optimistic placement and the original signed records intact.
         // The rest of the board can follow the server while the queue is blocked.
         const tokens=clone(snap.live_tokens||{});
-        for(const id of trucks)if(tokens.trucks)delete tokens.trucks[id];
-        s.live=live;
+        if(tokens.trucks)for(const id of trucks)delete tokens.trucks[id];
+        if(tokens.zones)for(const id of zones)delete tokens.zones[id];
+        s.live={excavators:[...byComplex.values()]};
         s.inventory=clone(snap.inventory);
         s.live_tokens=tokens;
+        updateSnapshotDetails(s,snap,local);
+        if(snap.refs)s.refs=clone(snap.refs);
         s.sync.projected_version=version;
+        s.sync.projected_epoch=s.sync.receipt_epoch;
+        s.sync.projected_sequence=s.sequence;
+        s.sync.protected_trucks=[...trucks];
+        s.sync.protected_excavators=[...zones];
     }
     function applySnapshot(s,snap,defer=false){
         if(snap.actor && (s.actor&&s.actor.key!==snap.actor.key || s.locked&&!s.actor))return;
         const version=Number(snap.server_version??snap.version??0);
         if(!Number.isSafeInteger(version)||version<0)throw error("invalid_snapshot","Некорректная версия данных смены.");
         s.sync.observed_version=Math.max(s.sync.observed_version,version);
-        if(version<s.sync.applied_version)return;
+        if(version<s.sync.observed_version || version<s.sync.applied_version)return;
         if(snap.actor&&s.actor?.key===snap.actor.key&&snap.actor.verified===false){
             s.actor.verified=false;s.actors[s.actor.key].verified=false;s.locked=true;return;
         }
+        if(snap.queue_order_version===1 && snap.actor?.verified &&
+            (!s.actor || snap.actor.id===s.actor.id && snap.actor.access_id===s.actor.access_id &&
+                snap.actor.generation===s.actor.generation))s.sync.queue_order_version=1;
         const earlier=version>=s.sync.observed_version && !!snap.live && !!snap.inventory &&
             !snap.blocking_shift && priorShiftQueue(s,snap.actor,snap.shift);
         if(earlier && !defer && !s.outbox[0].server_shift_id && s.outbox[0].status==="conflict"){
@@ -454,7 +550,7 @@
         if((s.outbox.length && !earlier) || defer){
             if(s.deferred!==snap && (!s.deferred || version>=Number(s.deferred.server_version??s.deferred.version??0)))
                 s.deferred=clone(snap);
-            if(!defer && s.outbox.length)projectPendingAssignments(s,snap,version);
+            if(!defer && s.outbox.length)projectPendingBoard(s,snap,version);
             s.sync.needs_reconcile=true;return;
         }
         if(snap.inventory){
@@ -469,18 +565,22 @@
             s.draft={revision:s.draft.revision+(canonical(payload)===canonical(s.draft.payload)?0:1),payload,initialized:true,dirty:false};
         }
         else if(snap.live&&!s.draft.initialized)s.draft={revision:0,payload:clone(s.live),initialized:true,dirty:false};
-        if(snap.details)s.details=clone(snap.details);
-        if(snap.cards){
-            const details={};
-            for(const [key,item] of Object.entries(snap.cards))if(item?.card && /^(?:equipment|complex):[1-9][0-9]*$/.test(key))details[key]=clone(item.card);
-            s.details=details;
-        }
+        updateSnapshotDetails(s,snap);
         if(snap.refs)s.refs=clone(snap.refs);
         if(snap.live && snap.inventory)s.snapshot_ready=true;
         if(snap.live){
             delete s.sync.projected_version;
+            delete s.sync.projected_epoch;
+            delete s.sync.projected_sequence;
+            delete s.sync.protected_trucks;
+            delete s.sync.protected_excavators;
             s.sync.applied_version=version;s.sync.needs_reconcile=version<s.sync.observed_version;s.deferred=null;
         }
+    }
+    function projectionReady(s){
+        return !s.server_shift_closed && Number.isSafeInteger(s.sync.projected_version) &&
+            s.sync.projected_version===s.sync.observed_version && s.sync.projected_sequence===s.sequence &&
+            s.sync.projected_epoch===s.sync.receipt_epoch;
     }
     function historicalPrefix(s){
         const head=s.outbox[0], sh=shiftOf(s), a=s.actor;
@@ -492,7 +592,8 @@
         const prefix=s.outbox.slice(0,end+1);
         return prefix.every((e,i)=>e.local_shift_id===head.local_shift_id && e.actor_key===a.key &&
             e.actor_id===a.id && e.actor_access_id===a.access_id && e.server_shift_id!==sh.server_id &&
-            e.sequence===head.sequence+i && (!i || e.depends_on.includes(prefix[i-1].id)) &&
+            e.sequence===head.sequence+i && (!i || (Object.hasOwn(e,"previous_event_id") ?
+                e.previous_event_id===prefix[i-1].id : e.depends_on.includes(prefix[i-1].id))) &&
             (i===end || ["live.assign","live.move","draft.save"].includes(e.type))) &&
             s.outbox.slice(end+1).every(e=>e.local_shift_id!==head.local_shift_id) ? prefix : [];
     }
@@ -519,20 +620,25 @@
                         receipt.type!=="master.field."+saved.type || (receipt.shift_id!=null && receipt.shift_id!==closedServerShift))) ||
                     receipt.id!==saved.id || receipt.sequence!==saved.sequence ||
                     receipt.local_shift_id!==saved.local_shift_id || receipt.fingerprint!==original.fingerprint ||
-                    !(receipt.status==="accepted" || (receipt.status==="conflict" && receipt.resolved)))
+                    !(receipt.status==="accepted" || (receipt.status==="conflict" && (receipt.resolved || receipt.final===true))))
                     throw error("archive_receipt_mismatch","Квитанции не совпали с исходной очередью. Ничего не изменено.");
                 tx.objectStore("confirmations").put({...receipt,received_at:new Date().toISOString()});
             }
             // The journal store is append-only. Keep the original signed records and remove only their pending references.
             s.outbox.splice(0,prefix.length);
             delete s.prior_queue_head;
+            s.sync.receipt_epoch=(s.sync.receipt_epoch??0)+1;
             if(!prior)s.shifts[a.key]={...sh,is_open:false};
             applySnapshot(s,snapshot,busy());
             return summary(s);
         });
     }
     function ingest(snapshot,opts={}){
-        return stateTx(true,s=>{applySnapshot(s,snapshot,opts.defer||busy());return summary(s);});
+        return stateTx(true,s=>{
+            if(opts.receiptEpoch!==undefined && opts.receiptEpoch!==(s.sync.receipt_epoch??0))return null;
+            applySnapshot(s,snapshot,opts.defer||busy());
+            return summary(s);
+        });
     }
     function reconcile(){
         return stateTx(true,s=>{
@@ -572,7 +678,7 @@
             return true;
         });
     }
-    const wireKeys=["id","format_version","device_id","sequence","type","occurred_at","actor_key","actor_id","actor_access_id","actor_generation","local_shift_id","server_shift_id","depends_on","payload","base_payload"];
+    const wireKeys=["id","format_version","device_id","sequence","type","occurred_at","actor_key","actor_id","actor_access_id","actor_generation","local_shift_id","server_shift_id","depends_on","previous_event_id","payload","base_payload"];
     function wireOf(item){return Object.fromEntries(wireKeys.filter(k=>Object.hasOwn(item,k)).map(k=>[k,clone(item[k])]));}
     function ackMatches(item,ack){
         return ack?.id===item.id && ack.actor_key===item.actor_key && ack.actor_id===item.actor_id && ack.actor_access_id===item.actor_access_id;
@@ -602,13 +708,22 @@
                 s.lease=null;const current=s.outbox.find(e=>e.id===item.id);
                 if(!current)return false;
                 const valid=ackMatches(current,ack);
-                if(valid && ack.status==="applied"){
+                const accepted=valid && ack.status==="applied";
+                const rejected=valid && Object.hasOwn(current,"previous_event_id") &&
+                    ack.status==="conflict" && ack.final===true;
+                if(accepted || rejected){
                     if(current.type==="conflict.resolve"&&ack.resolved_event_id!==current.payload.event_id){
                         current.status="retry";current.next_retry_at=Date.now()+5000;return false;
                     }
-                    placementAccepted=current.type==="live.assign" || current.type==="live.move";
+                    placementAccepted=accepted && (current.type==="live.assign" || current.type==="live.move");
                     s.receipts[current.id]={sequence:current.sequence,local_shift_id:current.local_shift_id,actor_key:current.actor_key,server_shift_id:ack.server_shift_id||ack.shift_id||null};
-                    if(current.type==="live.assign" && current.payload.truck_id){
+                    if(rejected){
+                        Object.assign(s.receipts[current.id],{status:"rejected",code:ack.code,
+                            message:ack.message,type:current.type,occurred_at:current.occurred_at,
+                            truck_id:current.payload.truck_id||null});
+                        if(s.placement_undo?.id===current.id)s.placement_undo=null;
+                    }
+                    if(accepted && current.type==="live.assign" && current.payload.truck_id){
                         const id=current.payload.truck_id;
                         // A fresh snapshot is returned in the acceptance transaction. On
                         // retry only the original result can prove the assignment's ID.
@@ -617,18 +732,25 @@
                         if(token?.target===target && Number.isSafeInteger(token.id) && token.id>=0)
                             s.receipts[current.id].placement_state={id:token.id,target};
                     }
-                    tx.objectStore("confirmations").put({id:current.id,...s.receipts[current.id],status:"applied",received_at:new Date().toISOString(),server_received_at:ack.server_received_at||null});
+                    tx.objectStore("confirmations").put({id:current.id,...s.receipts[current.id],
+                        status:rejected?"rejected":"applied",received_at:new Date().toISOString(),server_received_at:ack.server_received_at||null});
                     if(current.type==="conflict.resolve")s.receipts[ack.resolved_event_id]={resolved_by:current.id};
                     if(current.type==="conflict.resolve")tx.objectStore("confirmations").put({id:ack.resolved_event_id,status:"conflict",resolved_by:current.id});
                     const receiptKeys=Object.keys(s.receipts);
                     if(receiptKeys.length>512)delete s.receipts[receiptKeys[0]];
-                    if(s.last_activation?.id===current.id)s.last_activation.status="applied";
+                    if(s.last_activation?.id===current.id){
+                        s.last_activation.status=rejected?"conflict":"applied";
+                        if(rejected)s.last_activation.message=ack.message;
+                    }
                     if(s.last_activation?.id===ack.resolved_event_id && current.type==="conflict.resolve")s.last_activation.status="resolved";
                     s.outbox=s.outbox.filter(e=>e.id!==current.id && !(current.type==="conflict.resolve"&&e.id===ack.resolved_event_id));
                     const sh=s.shifts[current.actor_key];
                     if(current.type==="shift.open"&&sh?.local_shift_id===current.local_shift_id&&s.receipts[current.id].server_shift_id)
                         sh.server_id=s.receipts[current.id].server_shift_id;
+                    // A read started before this receipt must not restore its old projection.
+                    s.sync.receipt_epoch=(s.sync.receipt_epoch??0)+1;
                     s.sync.needs_reconcile=true;
+                    s.deferred=null;
                     if(ack.snapshot && (!ack.snapshot.actor || s.actor?.key===ack.snapshot.actor.key))applySnapshot(s,ack.snapshot,busy());
                     return true;
                 }
@@ -696,7 +818,7 @@
         });
     }
     const journal=id=>lookup("journal",id);
-    win.FieldLedger={read,ingest,reconcile,cacheDetails,truckReportCache,cacheTruckReport,selectActor,revokeActor,lock,openShift,closeShift,command,resolveConflict,archiveDuplicateShift,importDraft,
+    win.FieldLedger={read,ingest,reconcile,projectionReady,cacheDetails,truckReportCache,cacheTruckReport,selectActor,revokeActor,lock,openShift,closeShift,command,resolveConflict,archiveDuplicateShift,importDraft,
         saveDraft:(p,rev,placementLabel)=>savePlan("draft",p,rev,{placementLabel}),
         undoDraft:rev=>savePlan("draft",null,rev,{undo:true}),
         saveLive:p=>savePlan("live",p),applyDraft,flush,retry,journal,

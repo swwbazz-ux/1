@@ -204,8 +204,9 @@ test("a partial event receipt remains subject to the request deadline", async ()
     const window = new EventTarget();
     const document = Object.assign(new EventTarget(), { hidden: true, cookie: "csrftoken=local" });
     const event = { id: "event-1", actor_key: "master", actor_generation: "shift", actor_id: 1, actor_access_id: 2 };
-    let deadline, requestSignal, receipt, bodyStarted;
+    let deadline, requestSignal, receiptReady, bodyStarted;
     const readingBody = new Promise(resolve => { bodyStarted = resolve; });
+    const completed = new Promise(resolve => { receiptReady = resolve; });
     window.fetch = async (_, init) => {
         requestSignal = init.signal;
         return {
@@ -223,7 +224,7 @@ test("a partial event receipt remains subject to the request deadline", async ()
     window.FieldLedger = {
         read: async () => ({ outbox: [event], locked: true }),
         getTicket: async () => "local-ticket",
-        flush: async send => { receipt = await send(event, {}); },
+        flush: async send => { receiptReady(await send(event, {})); },
         deviceIdentity: async () => { throw Error("end of fixture"); }
     };
     vm.runInNewContext(source, {
@@ -235,9 +236,10 @@ test("a partial event receipt remains subject to the request deadline", async ()
     });
     const refresh = window.FieldTransport.refresh();
     await readingBody;
+    await refresh;
     assert.equal(deadline?.ms, 7500);
     deadline.fn();
-    await refresh;
+    const receipt = await completed;
     assert.equal(requestSignal.aborted, true);
     assert.equal(receipt.status, "retry");
     assert.equal(receipt.id, event.id);
