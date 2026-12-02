@@ -186,13 +186,23 @@
     async function readReport(path,actor){
         if(!win.FieldReports?.handles(path) || !path.startsWith("/mining-master/tablet/") || path.includes("#"))
             throw fail("report_not_allowed","Этот запрос не входит в отчёты мастера.");
+        return readSignedReport(path,actor,30000);
+    }
+    async function readTruckReport(equipmentId,actor){
+        if(!Number.isSafeInteger(equipmentId) || equipmentId<=0)
+            throw fail("report_not_allowed","Не удалось определить самосвал.");
+        const path="/mining-master/tablet/dispatcher/control/card/equipment/"+equipmentId+"/";
+        const response=await readSignedReport(path,actor,6500);
+        return response.json();
+    }
+    async function readSignedReport(path,actor,timeout){
         const state=await ledger().read();
         if(state.locked || !state.shift?.is_open || !sameLocal(actor,state.actor) || !state.actor?.verified)
             throw fail("auth","Нет открытой смены владельца отчёта.");
         const ticket=await ledger().getTicket(actor.key,actor.generation);
         if(!ticket)throw fail("auth","У этого сотрудника нет подписанного допуска для отчётов.");
         const nonce=await challenge(state.device_id), proof=await ledger().signReportRead(actor,nonce.challenge,nonce.server_time,path);
-        const response=await post({protocol:PROTOCOL,op:"report",ticket,...proof},nonce.csrf_token,30000);
+        const response=await post({protocol:PROTOCOL,op:"report",ticket,...proof},nonce.csrf_token,timeout);
         if(!response.ok || response.headers.get("X-Copper-Report-Read")!=="1")
             throw fail("report_unavailable","Система не вернула запрошенный отчёт мастера.");
         const after=await ledger().read();
@@ -550,7 +560,7 @@
     }
     function setBusy(fn){uiBusy=typeof fn==="function"?fn:()=>false;ledger().setBusy(uiBusy);}
     function idle(){if(!uiBusy())return ledger().reconcile();}
-    win.FieldTransport={identify,refresh,wake,setBusy,idle,status,wireFetch,readPortrait,readBoardFragment,readReport,queueReceipts,archiveClosedQueue,personalRealtime,protocol:PROTOCOL};
+    win.FieldTransport={identify,refresh,wake,setBusy,idle,status,wireFetch,readPortrait,readBoardFragment,readReport,readTruckReport,queueReceipts,archiveClosedQueue,personalRealtime,protocol:PROTOCOL};
     win.addEventListener("online",()=>{networkGeneration++;recentRead=null;reportedSource=null;streamRetryAt=0;wake();});
     win.addEventListener("native-resume",wake);
     win.addEventListener("offline",()=>{

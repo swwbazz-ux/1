@@ -406,6 +406,26 @@
             return now.outbox.length?localDetail(now,cmd,url):net;
         }catch(err){if(opts?.signal?.aborted)throw err;return localDetail(await L().read(),cmd,url);}
     }
+    async function readTruckReport(id){
+        const state=await L().read(), actor=state.actor, shift=state.shift;
+        if(!actor?.verified || state.locked || !shift?.is_open || state.server_shift_closed ||
+            (pageActor && pageActor!==actor.key) || !state.inventory.trucks.some(truck=>truck.id===id))return null;
+        const scope=JSON.stringify([actor.key,actor.generation,actor.id,actor.access_id,shift.local_shift_id]);
+        const cached=await L().truckReportCache(id);
+        if(cached.scope!==scope)return null;
+        if(navigator.onLine===false || !shift.server_id || !maySeedMissingCard(state))return cached.value;
+        try{
+            const data=await win.FieldTransport.readTruckReport(id,actor);
+            const report=data.card?.shift_report?.truck_shift;
+            if(data.contract==="dispatcher-equipment-detail-v1" && data.card_key===String(id) &&
+                Number.isSafeInteger(data.operational_state_version) && report?.master_period){
+                const value={report,plan:data.card.plan,version:data.operational_state_version};
+                if(await L().cacheTruckReport(id,scope,value))return value;
+            }
+        }catch(_){/* The current card and the last confirmed report remain available. */}
+        const latest=await L().truckReportCache(id);
+        return latest.scope===scope?latest.value:null;
+    }
     async function parseBody(input,opts){
         const request=new Request(input,opts);
         if(request.headers.get("content-type")?.includes("json"))return request.json();
@@ -846,7 +866,7 @@
     });
     win.addEventListener("fieldtransportchange",schedulePaint);
     win.addEventListener("pageshow",schedulePaint);
-    win.FieldLiveActions={route,unsafe,refresh:schedulePaint,apply,installFactories,commitPlacement,placementUndoLabel,undoPlacement};
+    win.FieldLiveActions={route,unsafe,refresh:schedulePaint,apply,installFactories,commitPlacement,placementUndoLabel,undoPlacement,readTruckReport};
     if(doc.readyState==="loading")win.addEventListener("DOMContentLoaded",install,{capture:true,once:true});
     else install();
 })(window,document);

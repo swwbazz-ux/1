@@ -158,7 +158,7 @@
         let blocked=0;
         for(const event of s.outbox)if(event.status==="auth" || event.status==="conflict")blocked++;
         const shiftProblem=serverShiftProblem(s);
-        return {...s,deferred:undefined,lease:undefined,shift:shiftOf(s),server_version:s.sync.applied_version,storage_ok:true,
+        return {...s,deferred:undefined,lease:undefined,truck_report_cache:undefined,shift:shiftOf(s),server_version:s.sync.applied_version,storage_ok:true,
             historical_queue_only:priorShiftQueue(s,s.actor,shiftOf(s)),
             server_shift_closed:!!shiftProblem,shift_blocked:shiftProblem==="occupied",can_finish_local_shift:canFinishLocal(shiftProblem),
             pending_count:s.outbox.length,blocked_count:blocked,
@@ -182,11 +182,13 @@
         const a=s.actors[actor.key];
         if(a?.generation!==actor.generation || a.id!==actor.id || a.access_id!==actor.access_id)return;
         a.verified=false;
-        if(s.actor?.key===actor.key && s.actor.generation===actor.generation){s.actor=null;s.locked=true;}
+        if(s.actor?.key===actor.key && s.actor.generation===actor.generation){
+            s.actor=null;s.locked=true;delete s.truck_report_cache;
+        }
     });}
     function lock(){return stateTx(true,s=>{
         if(shiftOf(s).is_open)throw error("own_shift_open","Сначала завершите смену.");
-        s.locked=true;s.actor=null;return summary(s);
+        s.locked=true;s.actor=null;delete s.truck_report_cache;return summary(s);
     });}
     function checkedPlan(p,items){
         if(!Array.isArray(p?.excavators))throw error("invalid_plan","Недопустимая расстановка.");
@@ -504,6 +506,27 @@
             return summary(s);
         });
     }
+    function truckReportScope(s){
+        const a=s.actor,shift=shiftOf(s);
+        return !s.locked && a?.verified && shift.is_open && shift.local_shift_id && !serverShiftProblem(s)
+            ? JSON.stringify([a.key,a.generation,a.id,a.access_id,shift.local_shift_id]) : "";
+    }
+    function truckReportCache(id){
+        return stateTx(false,s=>{
+            const scope=truckReportScope(s),saved=s.truck_report_cache;
+            return {scope,value:scope && saved?.scope===scope && positive(id) ? saved.reports[id] || null : null};
+        });
+    }
+    function cacheTruckReport(id,scope,value){
+        return stateTx(true,s=>{
+            if(!positive(id) || !scope || scope!==truckReportScope(s))return false;
+            if(s.truck_report_cache?.scope!==scope)s.truck_report_cache={scope,reports:{}};
+            const reports=s.truck_report_cache.reports;
+            if(reports[id]?.version>value.version)return false;
+            reports[id]=clone(value);
+            return true;
+        });
+    }
     const wireKeys=["id","format_version","device_id","sequence","type","occurred_at","actor_key","actor_id","actor_access_id","actor_generation","local_shift_id","server_shift_id","depends_on","payload","base_payload"];
     function wireOf(item){return Object.fromEntries(wireKeys.filter(k=>Object.hasOwn(item,k)).map(k=>[k,clone(item[k])]));}
     function ackMatches(item,ack){
@@ -628,7 +651,7 @@
         });
     }
     const journal=id=>lookup("journal",id);
-    win.FieldLedger={read,ingest,reconcile,cacheDetails,selectActor,revokeActor,lock,openShift,closeShift,command,resolveConflict,archiveDuplicateShift,importDraft,
+    win.FieldLedger={read,ingest,reconcile,cacheDetails,truckReportCache,cacheTruckReport,selectActor,revokeActor,lock,openShift,closeShift,command,resolveConflict,archiveDuplicateShift,importDraft,
         saveDraft:(p,rev,placementLabel)=>savePlan("draft",p,rev,{placementLabel}),
         undoDraft:rev=>savePlan("draft",null,rev,{undo:true}),
         saveLive:p=>savePlan("live",p),applyDraft,flush,retry,journal,
