@@ -124,19 +124,28 @@
 }
 
 .settlement-map-entry .settlement-map-entry__excel {
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
     padding-inline-start: 8px;
     border-inline-start: 1px solid var(--admin-line);
 }
 
 .settlement-map-entry__excel svg { width: 20px; height: 20px; }
 
-.settlement-template-trigger {
+.settlement-map-entry .settlement-template-trigger {
+    width: auto;
+    height: auto;
+    padding-block: 4px;
+    line-height: 1.15;
     border: 1px solid var(--admin-line);
     border-radius: 8px;
     background: var(--admin-panel);
     color: var(--admin-ink);
     cursor: pointer;
 }
+
+.settlement-map-entry .settlement-template-trigger:hover { border-color: var(--settlement-accent); }
 
 .settlement-watch-template-form {
     display: grid;
@@ -308,10 +317,10 @@
     border-inline-start: 1px solid var(--admin-line);
 }
 
-.settlement-resident-lists :is(.settlement-work-badge, .settlement-external-residents-trigger) {
+.settlement-resident-lists :is(.settlement-work-badge, .settlement-external-residents-trigger, .settlement-vacancy-trigger) {
     width: auto;
     min-height: var(--bar-control-size);
-    padding-inline: 9px;
+    padding: 3px 9px;
     border: 1px solid var(--admin-line);
     background: var(--admin-panel-soft);
     color: var(--admin-ink);
@@ -320,6 +329,8 @@
     font-weight: 600;
     letter-spacing: normal;
     text-transform: none;
+    border-radius: 6px;
+    cursor: pointer;
 }
 
 .settlement-resident-lists .settlement-work-badge i { display: none; }
@@ -328,9 +339,65 @@
 .settlement-resident-lists :is(button, summary):hover,
 .settlement-shift-info summary:hover { border-color: var(--admin-green); }
 
+.settlement-vacancies { width: min(32rem, calc(100vw - 1rem)); }
+.settlement-vacancies .settlement-swap-heading { margin-bottom: 8px; }
+.settlement-vacancies [data-vacancy-status]:empty { display: none; }
+.settlement-vacancy-filter { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.settlement-vacancy-filter select {
+    flex: 1;
+    min-width: 0;
+    min-height: 38px;
+    padding: 4px 8px;
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    background: var(--admin-panel-soft);
+    color: var(--admin-ink);
+}
+.settlement-vacancy-floors { max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain; }
+.settlement-vacancy-list h3 {
+    position: sticky;
+    top: 0;
+    margin: 0;
+    padding: 6px 8px;
+    background: var(--admin-panel-soft);
+    color: var(--admin-ink);
+    font-size: 15px;
+}
+.settlement-vacancy-room {
+    display: grid;
+    grid-template-columns: minmax(6rem, 1fr) 2fr;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--admin-line-soft);
+}
+.settlement-vacancy-room small { display: block; color: var(--admin-muted); }
+.settlement-vacancy-beds { display: flex; flex-wrap: wrap; gap: 4px; }
+.settlement-vacancy-beds button {
+    width: auto;
+    min-width: 40px;
+    min-height: 36px;
+    padding: 3px 8px;
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    background: var(--admin-panel);
+    color: var(--admin-ink);
+    cursor: pointer;
+}
+.settlement-vacancy-beds button:is(:hover, :focus-visible) { border-color: var(--settlement-accent); background: var(--admin-panel-soft); }
+
 [data-settlement-root] :is(.settlement-map-entry, .settlement-toolbar, .clerk-workplace-header) :is(a, button, summary):focus-visible {
     outline: 2px solid var(--settlement-accent);
     outline-offset: -2px;
+}
+
+@media (min-width: 901px) and (max-width: 1450px) {
+    .settlement-page .settlement-map-entry { gap: 4px; padding-inline: 5px; }
+    .settlement-map-entry .settlement-control-copy { max-inline-size: 18ch; }
+    .settlement-map-entry :is(.settlement-map-modes button, .settlement-map-entry__excel a, .settlement-template-trigger, .settlement-control-actions button, .settlement-clerk-shift-actions button) {
+        padding-inline: 7px;
+        font-size: 13px;
+    }
 }
 
 @media (max-width: 1180px) {
@@ -368,7 +435,16 @@
     .settlement-map-entry .settlement-map-modes,
     .settlement-map-entry .settlement-map-entry__excel { width: 100%; }
     .settlement-map-entry .settlement-map-modes button { flex: 1; }
-    .settlement-map-entry .settlement-map-entry__excel { padding: 0; border: 0; }
+    .settlement-map-entry .settlement-map-entry__excel {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        padding: 0;
+        border: 0;
+    }
+    .settlement-map-entry .settlement-map-entry__excel :is(button, a) { padding: 4px; font-size: 13px; }
+    .settlement-map-entry__excel svg { width: 16px; }
+    .settlement-vacancy-beds button { min-width: 44px; min-height: 44px; }
+    .settlement-vacancy-filter select { min-height: 44px; }
     .settlement-map-entry .settlement-control-panel {
         display: grid;
         grid-template-columns: 8px minmax(0, 1fr) auto;
@@ -384,17 +460,12 @@
     .settlement-toolbar .settlement-filter-buttons button { padding-inline: 6px; }
     .settlement-toolbar .settlement-map-searches,
     .settlement-resident-lists { grid-column: 1 / -1; width: 100%; }
-    .settlement-resident-lists { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.1fr); padding: 0; border: 0; }
-    .settlement-resident-lists :is(.settlement-external-residents-trigger,.settlement-work-badge, .settlement-watch-extensions summary) {
+    .settlement-resident-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; border: 0; }
+    .settlement-resident-lists :is(.settlement-external-residents-trigger, .settlement-work-badge, .settlement-vacancy-trigger, .settlement-watch-extensions summary) {
         width: 100%; white-space: normal; text-align: center; line-height: 1.2; font-size: 12px;
+        padding-inline: 5px;
     }
-    .settlement-resident-lists :is(.settlement-work-badge, .settlement-external-residents-trigger, .settlement-watch-extensions summary) { padding-inline: 5px; }
     .settlement-shift-info .settlement-clerk-shift-copy { inset-inline: 0 auto; max-width: 100%; }
-}
-
-@media (max-width: 374px) {
-    .settlement-resident-lists { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .settlement-resident-lists .settlement-watch-extensions { grid-column: 1 / -1; }
 }
 
 @media (max-width: 350px) {

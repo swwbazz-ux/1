@@ -60,6 +60,7 @@ from .control import (
     takeover_control_lease,
 )
 from .apply import apply_confirmed_settlement_preview
+from .bed_availability import planned_blocked_bed_ids
 from .cohorts import (
     ArrivalRosterCohortCreationError,
     create_approved_arrival_roster_cohort,
@@ -150,7 +151,7 @@ from .services import (
     unsettled_current_roster_employees,
     update_resident_stay,
 )
-from .special_fund import room_anchor_types_by_room
+from .special_fund import is_manual_only_room, room_anchor_types_by_room
 from .temporary_placement import (
     cancel_bed_preparation,
     clear_bed_reserve,
@@ -1508,6 +1509,50 @@ def settlement_clerk_extensions_view(request):
     return JsonResponse(_clerk_map_extension_state(list(_clerk_map_rooms(moment)), moment))
 
 
+def _transferred_map_beds():
+    return PhysicalBed.objects.filter(
+        room__dormitory__number__in=['5', '6'],
+        room__dormitory__kind=Dormitory.Kind.OWN,
+        room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+    )
+
+
+@require_GET
+@never_cache
+def settlement_vacancies(request):
+    if not settlement_clerk_access_from_request(request):
+        return HttpResponse(status=403)
+    moment = timezone.now()
+    occupied = EmployeeBedOccupancy.objects.filter(effective_occupancy_at_q(moment))
+    available = (
+        _transferred_map_beds()
+        .exclude(pk__in=occupied.values('physical_bed_id'))
+        .exclude(pk__in=planned_blocked_bed_ids(moment=moment))
+        .select_related('room__dormitory')
+        .order_by('room__dormitory__number', 'room__floor', 'room__number', 'block', 'position')
+    )
+    rooms = {}
+    for bed in available:
+        row = rooms.setdefault(bed.room_id, {'room': bed.room, 'beds': []})
+        row['beds'].append(bed)
+    anchors = room_anchor_types_by_room(room_ids=rooms)
+    floors = {}
+    for room_id, row in rooms.items():
+        kinds = anchors.get(room_id, frozenset())
+        if kinds & {'reserve', 'service'}:
+            continue
+        room = row['room']
+        if 'protected' in kinds:
+            row['restriction'] = 'Защищённая'
+        elif is_manual_only_room(room):
+            row['restriction'] = 'ИТР'
+        key = (room.dormitory.number, room.floor)
+        floor = floors.setdefault(key, {'dormitory': key[0], 'number': key[1], 'rooms': [], 'count': 0})
+        floor['rooms'].append(row)
+        floor['count'] += len(row['beds'])
+    return render(request, 'settlement/_vacancies.html', {'floors': floors.values()})
+
+
 @require_GET
 def settlement_map_assignments(request):
     if not settlement_clerk_access_from_request(request):
@@ -2858,12 +2903,7 @@ def _occupancy_response(occupancy):
         effective_occupancy_at_q(moment),
         physical_bed__room=room,
     ).count()
-    transferred_beds = PhysicalBed.objects.filter(
-        room__dormitory__number__in=['5', '6'],
-        # T-029 m3: счётчики считают только собственный фонд (см. карту).
-        room__dormitory__kind=Dormitory.Kind.OWN,
-        room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
-    )
+    transferred_beds = _transferred_map_beds()
     occupied_beds = EmployeeBedOccupancy.objects.filter(
         effective_occupancy_at_q(moment),
         physical_bed__in=transferred_beds,

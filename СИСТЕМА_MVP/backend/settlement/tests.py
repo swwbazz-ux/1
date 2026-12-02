@@ -5854,6 +5854,27 @@ class SettlementOccupancyWorkflowTests(TestCase):
             settled_by=self.clerk,
         )
 
+    def test_vacancies_exclude_occupied_reserved_prepared_and_untransferred_beds(self):
+        url = reverse('settlement_vacancies')
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.authenticate(self.client, self.clerk_access)
+        occupied, reserved, prepared = self.transferred_beds
+        self.create_workflow_occupancy(bed=occupied)
+        SettlementBedReserve.objects.create(physical_bed=reserved, created_by_access=self.clerk_access)
+        SettlementBedPreparation.objects.create(
+            resident=self.second_candidate_resident, physical_bed=prepared,
+            arrival_date=timezone.localdate(), hold_until=timezone.now() + timedelta(days=1),
+            created_by_access=self.clerk_access,
+        )
+        closed = PhysicalBed.objects.filter(room__transfer_status=PhysicalRoom.TransferStatus.NOT_TRANSFERRED).first()
+        free = occupied.room.beds.exclude(pk__in=[bed.pk for bed in self.transferred_beds]).first()
+        response = self.client.get(url)
+        for bed in (occupied, reserved, prepared, closed):
+            self.assertNotContains(response, f'data-vacancy-bed="{bed.stable_id}"')
+        self.assertContains(response, f'data-vacancy-bed="{free.stable_id}"')
+        PhysicalRoom.objects.all().update(transfer_status=PhysicalRoom.TransferStatus.NOT_TRANSFERRED)
+        self.assertContains(self.client.get(url), 'нет свободных мест для заселения')
+
     def occupancy_state(self):
         field_names = tuple(
             field.attname
