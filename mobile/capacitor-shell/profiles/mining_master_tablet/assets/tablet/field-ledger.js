@@ -502,7 +502,14 @@
         const targets=placementTargets(s.live);
         for(const id of trucks){
             const target=targets.get(id);
-            if(!known.has(id) || (target && !byComplex.has(target)))continue;
+            if(!known.has(id))continue;
+            if(target && !byComplex.has(target)){
+                if(!knownZones.has(target))continue;
+                // The signed move is still pending. Keep its locally active
+                // destination visible while a newer snapshot changes the zone.
+                byComplex.set(target,{excavator_id:target,truck_ids:[]});
+                zones.add(target);
+            }
             for(const row of byComplex.values())row.truck_ids=row.truck_ids.filter(truck=>truck!==id);
             if(target)byComplex.get(target).truck_ids.push(id);
         }

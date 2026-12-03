@@ -7,6 +7,7 @@
     const ledger=()=>win.FieldLedger;
     const wireFetch=win.fetch.bind(win);
     const STREAM="/realtime/stream/", STREAM_SILENT_MS=25000, STREAM_AUDIT_MS=300000;
+    const supersededSnapshot=Object.freeze({superseded:true});
     const status={connected:false,link:"unknown",protocol:null,message:"Ожидание обмена",last_ack_at:null,last_snapshot_at:null,sse:false};
     let pending=null,outgoing=null,timer=null,queuedStreamVersion=null,uiBusy=()=>false,reportedSource=null;
     let lastReceiptEpoch=0,retryOnReconnect=false;
@@ -380,7 +381,7 @@
             const ingested=await ledger().ingest(cap.snapshot,{defer:uiBusy(),receiptEpoch:local.sync.receipt_epoch??0});
             if(ingested===null){
                 refreshAgain=true;
-                return null;
+                return supersededSnapshot;
             }
             const settled=uiBusy()?await ledger().read():await ledger().reconcile();
             if(settled.actor?.verified && sameLocal(settled.actor,cap.actor) && settled.shift?.is_open && !settled.locked){
@@ -433,7 +434,7 @@
         const requestedVersion=queuedStreamVersion;
         queuedStreamVersion=null;refreshAgain=false;
         pending=cycle(requestedVersion).then(cap=>{
-            void submitPending(cap).catch(()=>{});
+            if(cap!==supersededSnapshot)void submitPending(cap).catch(()=>{});
             return cap;
         }).finally(()=>{
             pending=null;
@@ -444,7 +445,9 @@
         return pending;
     }
     async function reconcileQueue(){
-        const cap=await refresh();
+        let cap=await refresh();
+        if(cap===supersededSnapshot)cap=await refresh();
+        if(cap===supersededSnapshot)return null;
         await submitPending(cap);
         if(cap && !cap.legacy)await ledger().retry(cap.actor.key,cap.actor.generation);
         return refresh();
@@ -565,6 +568,7 @@
         const cap=await refresh(),current=await ledger().read();
         if(!sameLocal(a,current.actor)||!current.actor?.verified||current.locked||!current.shift?.is_open)return denied();
         if(!(Date.parse(current.actor.grant_until)>Date.now()) || current.actor.grant_cleared)return denied();
+        if(cap===supersededSnapshot)return new Response(null,{status:503});
         if(!cap)return status.connected?denied():new Response(null,{status:503});
         if(cap.protocol!==PROTOCOL||!sameLocal(a,cap.actor)||!Number.isSafeInteger(cap.snapshot.server_version))return denied();
         if(current.shift_blocked)return denied();

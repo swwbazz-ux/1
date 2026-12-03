@@ -36,13 +36,16 @@ function tablet(t, { streamEnabled = true } = {}) {
     window.ReadableStream = ReadableStream;
     window.CopperFieldPage = { postMessage: (message) => trace.push(JSON.parse(message)) };
     window.FieldLedger = {
-        read: async () => projection,
+        read: async () => structuredClone(projection),
         deviceIdentity: async () => ({ device_id: projection.device_id }),
         getTicket: async () => "device-admission",
         signSnapshotRead: async () => ({ event: { type: "snapshot.read" } }),
         signStreamRead: async (_, challenge, __, shiftId) => ({ event: { challenge, shiftId, type: "stream.read" } }),
         signBoardRead: async (_, challenge, __, shiftId) => ({ event: { challenge, shift_id: shiftId, type: "board.read" } }),
-        ingest: async (snapshot) => { projection.server_version = snapshot.server_version; },
+        ingest: async (snapshot,{receiptEpoch}) => {
+            if(receiptEpoch!==(projection.sync.receipt_epoch??0))return null;
+            projection.server_version = snapshot.server_version;
+        },
         flush: async () => {},
         retry: async () => {},
         reconcile: async () => projection,
@@ -165,6 +168,21 @@ test("coalesces events arriving during a read and skips cookie checks for an act
         [endpoint, undefined], [endpoint, "snapshot"],
     ]);
     assert.ok(!a.trace.some(row => row.phase === "applied" && row.version === 82));
+});
+
+test("a receipt arriving during fallback polling keeps the authenticated shift", async (t) => {
+    const a = tablet(t, {streamEnabled: false});
+    await a.transport.refresh();
+    a.state().sync.needs_reconcile=true;
+    const paused=a.pauseNextSnapshot();
+    const request=a.transport.personalRealtime(statePath);
+    await paused.started;
+    a.state().sync.receipt_epoch=1;
+    paused.resume();
+    assert.equal((await request).status,503);
+    const retry=await a.transport.personalRealtime(statePath);
+    assert.equal(retry.status,200);
+    assert.equal((await retry.json()).authenticated,true);
 });
 
 test("a disconnected stream leaves signed snapshots on the established fallback", async (t) => {

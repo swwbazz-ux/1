@@ -370,6 +370,18 @@ const checks={},ok=(k,value)=>{assert(value,k);checks[k]=true;};
         await pendingPage.evaluate(s=>FieldLedger.ingest(s),{...initial,server_version:3});
         ok("out_of_order_snapshot_does_not_undo_projected_assignment",await confirmedTruck.count()===1 &&
             await pendingTruck.count()===1 && await complex.getAttribute("data-plan-percent")==="84");
+        await pendingPage.evaluate(()=>FieldLiveActions.apply({type:"live.assign"},{
+            action:"assign",truck_id:10,excavator_id:2,expected_assignment_state_id:0
+        }));
+        await pendingPage.evaluate(s=>FieldLedger.ingest(s),{...latest,server_version:5,
+            live:{excavators:[{excavator_id:1,truck_ids:[10,11]}]}});
+        await pendingPage.waitForFunction(()=>FieldLiveActions.placementUndoLabel()==="Вернуть №10 в гараж");
+        ok("absent_remote_complex_retains_unacknowledged_local_target",
+            await pendingPage.evaluate(async()=>{
+                const s=await FieldLedger.read();
+                return s.sync.projected_version===5 && s.outbox.length===3 &&
+                    s.live.excavators.some(r=>r.excavator_id===2 && r.truck_ids.includes(10));
+            }));
         await pendingContext.close();
 
         ok("no_unjournaled_posts_or_browser_errors",!direct.length&&!err.length);
