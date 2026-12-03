@@ -129,6 +129,7 @@ from .active_role import (
     activate_role_session,
     role_session_state,
 )
+from .excavator_machine_access import is_machine_actor, personnel_accesses_only, personnel_only
 from .protected_cards import (
     PROTECTED_WRITE_CODE,
     allow_protected_card_write,
@@ -858,6 +859,8 @@ def get_current_access(request):
     role_app = get_role_app_for_request(request)
     if access and role_app and access.role.code != role_app.role_code:
         access = None
+    if access and is_machine_actor(access.employee) and not role_session_state(request, access)['is_active']:
+        return None
     if access and not employee_has_effective_access_role(access.employee, access.role.code):
         return None
     return access
@@ -1900,10 +1903,13 @@ def activate_access_view(request):
 
 
 def logout_view(request):
+    from .excavator_machine_access import machine_login_path
     from trips.dispatcher_duty import record_dispatcher_logout
     record_dispatcher_logout(request)
+
+    destination = machine_login_path(request) or 'login'
     request.session.flush()
-    return redirect('login')
+    return redirect(destination)
 
 
 def role_home_view(request):
@@ -1953,13 +1959,15 @@ def system_admin_dashboard_view(request):
     if not access:
         return redirect('role_home')
 
+    employees = personnel_only(Employee.objects.all())
+    accesses = personnel_accesses_only(EmployeeAccess.objects.all())
     employee_status_counts = {
         item['status']: item['total']
-        for item in Employee.objects.values('status').annotate(total=Count('id'))
+        for item in employees.values('status').annotate(total=Count('id'))
     }
     access_status_counts = {
         item['status']: item['total']
-        for item in EmployeeAccess.objects.values('status').annotate(total=Count('id'))
+        for item in accesses.values('status').annotate(total=Count('id'))
     }
     reference_counts = [
         ('Подразделения', PersonnelDepartment.objects.count(), '/system-admin/references/personnel-departments/'),
@@ -1981,20 +1989,20 @@ def system_admin_dashboard_view(request):
     ]
 
     recent_employees = attach_application_presence(
-        Employee.objects.order_by('-created_at')[:5]
+        employees.order_by('-created_at')[:5]
     )
     return render(
         request,
         'users/system_admin_dashboard.html',
         {
             'access': access,
-            'employee_total': Employee.objects.count(),
+            'employee_total': employees.count(),
             'active_total': employee_status_counts.get(Employee.Status.ACTIVE, 0),
             'not_activated_total': access_status_counts.get(EmployeeAccess.Status.NOT_ACTIVATED, 0),
             'blocked_total': access_status_counts.get(EmployeeAccess.Status.BLOCKED, 0),
             'deactivated_total': access_status_counts.get(EmployeeAccess.Status.DEACTIVATED, 0),
             'recent_employees': recent_employees,
-            'recent_accesses': EmployeeAccess.objects.select_related('employee', 'role').order_by('-last_login_at', '-created_at')[:5],
+            'recent_accesses': accesses.select_related('employee', 'role').order_by('-last_login_at', '-created_at')[:5],
             'recent_logs': AdminActionLog.objects.select_related('actor')[:8],
             'open_conflicts': AdminConflict.objects.select_related('employee', 'role').filter(status=AdminConflict.Status.OPEN)[:8],
             'reference_counts': reference_counts,
@@ -2736,6 +2744,8 @@ def _rating_period_automation_context():
 
 
 def system_admin_reference_detail_view(request, reference_code):
+    from .excavator_machine_access import machine_slot
+
     access = require_admin_access(request)
     if not access:
         return redirect('role_home')
@@ -2959,6 +2969,9 @@ def system_admin_reference_detail_view(request, reference_code):
             'reference_config': config,
             'form': form,
             'selected_record': selected_record,
+            'supports_machine_pin': bool(
+                reference_code == 'equipment' and selected_record and machine_slot(selected_record)
+            ),
             'records': records,
             'records_total': count_queryset.count(),
             'active_total': active_total,
@@ -3280,7 +3293,7 @@ def system_admin_employees_view(request):
         return redirect('role_home')
 
     employees = (
-        Employee.objects
+        personnel_only(Employee.objects.all())
         .select_related('personnel_position', 'contractor_organization')
         .prefetch_related('accesses__role')
         .order_by('full_name')
@@ -3446,7 +3459,7 @@ def system_admin_employee_detail_view(request, employee_id):
     if not access:
         return redirect('role_home')
 
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     if request.method == 'POST':
         initial_status = employee.status
         old_photo_name = employee.photo.name if employee.photo else ''
@@ -3585,7 +3598,7 @@ def system_admin_generate_access_view(request, employee_id):
     access = require_admin_access(request)
     if not access:
         return redirect('role_home')
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     if request.method == 'POST':
         form = AdminAccessRoleForm(request.POST)
         if form.is_valid():
@@ -3641,7 +3654,7 @@ def system_admin_change_access_role_view(request, access_id):
 
     form = AdminAccessRoleForm(request.POST)
     employee_access = get_object_or_404(
-        EmployeeAccess.objects.select_related('employee', 'role'),
+        personnel_accesses_only(EmployeeAccess.objects.select_related('employee', 'role')),
         id=access_id,
     )
     employee_id = employee_access.employee_id
@@ -3778,7 +3791,10 @@ def system_admin_access_action_view(request, access_id, action):
     admin_access = require_admin_access(request)
     if not admin_access:
         return redirect('role_home')
-    employee_access = get_object_or_404(EmployeeAccess.objects.select_related('employee'), id=access_id)
+    employee_access = get_object_or_404(
+        personnel_accesses_only(EmployeeAccess.objects.select_related('employee')),
+        id=access_id,
+    )
     if request.method == 'POST':
         with transaction.atomic():
             employee = Employee.objects.select_for_update().get(pk=employee_access.employee_id)
@@ -3922,7 +3938,7 @@ def system_admin_employee_status_action_view(request, employee_id, action):
     access = require_admin_access(request)
     if not access:
         return redirect('role_home')
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     # Деактивация и удаление защищённой карточки запрещены моделью. Без этой
     # проверки администратор получил бы вместо объяснения страницу с ошибкой.
     if (
@@ -4092,7 +4108,7 @@ def system_admin_employee_export_view(request):
         'Дата приема', 'Дата увольнения', 'График работы', 'Бригада',
         'Утверждённый состав вахты', 'Место проживания',
     ])
-    for employee in Employee.objects.select_related(
+    for employee in personnel_only(Employee.objects.all()).select_related(
         'personnel_department',
         'work_schedule',
         'watch_composition',
@@ -4122,7 +4138,8 @@ def system_admin_access_export_view(request):
     sheet = workbook.active
     sheet.title = 'Доступы'
     sheet.append(['Сотрудник', 'Роль', 'Статус доступа', 'Дата выдачи', 'Дата активации', 'Последний вход'])
-    for employee_access in EmployeeAccess.objects.select_related('employee', 'role').order_by('employee__full_name'):
+    personnel_accesses = personnel_accesses_only(EmployeeAccess.objects.all())
+    for employee_access in personnel_accesses.select_related('employee', 'role').order_by('employee__full_name'):
         sheet.append([
             employee_access.employee.full_name,
             employee_access.role.name,

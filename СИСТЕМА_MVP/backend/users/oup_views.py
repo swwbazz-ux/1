@@ -17,6 +17,7 @@ from .employee_access_locks import (
     build_employee_access_lock_plan,
     lock_employee_access_plan,
 )
+from .excavator_machine_access import personnel_accesses_only, personnel_only
 from .live_monitor import presence_by_employee_id
 from .models import (
     AdminActionLog,
@@ -160,7 +161,7 @@ def _employee_history(employee):
 
 
 def _employees_queryset(scope):
-    queryset = Employee.objects.select_related(
+    queryset = personnel_only(Employee.objects.all()).select_related(
         'personnel_department',
         'work_schedule',
         'watch_composition',
@@ -335,7 +336,7 @@ def oup_employee_detail_view(request, employee_id):
     access = require_oup_access(request)
     if not access:
         return redirect('role_home')
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     is_dismissed = _employee_is_read_only(employee)
 
     if request.method == 'POST':
@@ -604,7 +605,7 @@ def oup_employee_access_issue_view(request, employee_id):
     access = require_oup_access(request)
     if not access:
         return redirect('role_home')
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     if not _require_open_shift(request, access):
         return redirect('oup_employee_detail', employee_id=employee.id)
     form = OupAccessRoleForm(request.POST)
@@ -701,7 +702,7 @@ def oup_employee_access_deactivate_view(request, access_id):
     if not access:
         return redirect('role_home')
     employee_access = get_object_or_404(
-        EmployeeAccess.objects.select_related('employee', 'role'),
+        personnel_accesses_only(EmployeeAccess.objects.select_related('employee', 'role')),
         id=access_id,
     )
     employee_id = employee_access.employee_id
@@ -726,7 +727,7 @@ def oup_employee_dismiss_view(request, employee_id):
     access = require_oup_access(request)
     if not access:
         return redirect('role_home')
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     if employee.pk == access.employee_id:
         messages.error(request, 'Нельзя оформить собственное увольнение.')
         return redirect('oup_employee_detail', employee_id=employee.id)

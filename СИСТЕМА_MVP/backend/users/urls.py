@@ -34,6 +34,7 @@ from .live_monitor_views import (
 )
 from .start_views import universal_start_view
 from .client_errors import client_error_report_view
+from .excavator_machine_views import machine_excavator_login, machine_excavator_manage
 from .field_test_views import system_admin_field_test_view
 from .enter_employee_views import system_admin_enter_employee_view
 from .push_views import (
@@ -88,6 +89,8 @@ from .views import (
 )
 
 urlpatterns = [
+    path('excavator/contractor/<slug:slot>/', machine_excavator_login, name='machine_excavator_login'),
+    path('system-admin/contractor-excavator/<int:equipment_id>/', machine_excavator_manage, name='machine_excavator_manage'),
     path('session-heartbeat/', application_session_heartbeat_view, name='application_session_heartbeat'),
     path('push/key/', push_public_key_view, name='push_public_key'),
     path('push/subscribe/', push_subscribe_view, name='push_subscribe'),

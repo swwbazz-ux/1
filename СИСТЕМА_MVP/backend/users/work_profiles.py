@@ -181,8 +181,10 @@ def employee_has_effective_access_role(
 
 def eligible_employee_ids_for_work_role(role_code, *, as_of=None, infer_from_position=False):
     """Evaluate eligibility in one place so deputy planning and admin agree."""
+    from .excavator_machine_access import personnel_only
+
     as_of = as_of or timezone.localdate()
-    eligible = Employee.objects.filter(
+    eligible = personnel_only(Employee.objects.all()).filter(
         Employee.work_eligibility_q(as_of),
         is_active=True,
         status=Employee.Status.ACTIVE,

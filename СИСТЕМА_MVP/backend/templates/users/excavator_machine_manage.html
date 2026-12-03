@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Доступ подрядчика · {{ equipment.garage_number }}{% endblock %}
+{% block body %}
+<main class="page">
+    <section class="card">
+        <h1>Доступ для {{ equipment.garage_number }}</h1>
+        {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+        {% if pin %}
+            <p>Новый PIN <strong>{{ pin }}</strong></p>
+            <p>Скопируйте PIN сейчас. После ухода со страницы его можно только заменить.</p>
+        {% endif %}
+        {% if enabled %}
+            <p><a href="{{ login_url }}">Вход для бригады {{ equipment.garage_number }}</a></p>
+            <p>Новый PIN завершит предыдущий вход. Открытая смена сохранится.</p>
+        {% else %}
+            <p>Доступ отключён.</p>
+        {% endif %}
+        <form method="post" class="form">
+            {% csrf_token %}
+            <button type="submit" name="action" value="issue">{% if enabled %}Заменить PIN{% else %}Выдать PIN{% endif %}</button>
+            {% if enabled %}<button type="submit" name="action" value="disable">Отключить доступ</button>{% endif %}
+        </form>
+        <p><a href="{% url 'system_admin_reference_detail' 'equipment' %}?edit={{ equipment.pk }}">Карточка техники</a></p>
+    </section>
+</main>
+{% endblock %}

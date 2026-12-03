@@ -191,6 +191,10 @@ def _crew_plan_employee(employee):
 
 
 def employee_matches_work_role(employee, role, *, infer_from_position=False):
+    from users.excavator_machine_access import is_machine_actor
+
+    if is_machine_actor(employee):
+        return False
     category = AUXILIARY_CATEGORIES.get(role.code)
     if category:
         specialization = effective_specialization(employee, infer_from_position=infer_from_position)

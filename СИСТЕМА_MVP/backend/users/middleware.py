@@ -250,6 +250,8 @@ class ActiveRoleSessionMiddleware:
         '/settlement/login/',
         '/timekeeper/login/',
         '/timekeeper/logout/',
+        '/excavator/contractor/528/',
+        '/excavator/contractor/530/',
     }
 
     def __init__(self, get_response):

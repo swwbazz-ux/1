@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Вход подрядчика · {{ equipment.garage_number }}{% endblock %}
+{% block body %}
+<main class="page">
+    <section class="card">
+        <h1>{{ equipment.garage_number }}</h1>
+        <p>Подрядный экскаватор</p>
+        <form method="post" class="form">
+            {% csrf_token %}
+            {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+            <label for="machine-pin">PIN машины</label>
+            <input id="machine-pin" name="pin" type="password" inputmode="numeric"
+                   autocomplete="current-password" maxlength="8" pattern="[0-9]{8}" required>
+            <button type="submit">Войти</button>
+        </form>
+    </section>
+</main>
+{% endblock %}

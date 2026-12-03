@@ -73,6 +73,12 @@ class EmployeeAdminForm(forms.ModelForm):
 @admin.register(Employee)
 class EmployeeAdmin(admin.ModelAdmin):
     form = EmployeeAdminForm
+
+    def get_queryset(self, request):
+        from .excavator_machine_access import personnel_only
+
+        return personnel_only(super().get_queryset(request))
+
     list_display = (
         'full_name',
         'employment_type',
@@ -179,6 +185,11 @@ class EmployeeAccessAdmin(admin.ModelAdmin):
         if db_field.name == 'access_code':
             kwargs['widget'] = forms.PasswordInput(attrs={'autocomplete': 'off'}, render_value=True)
         return super().formfield_for_dbfield(db_field, request, **kwargs)
+
+    def get_queryset(self, request):
+        from .excavator_machine_access import personnel_accesses_only
+
+        return personnel_accesses_only(super().get_queryset(request))
 
 
 @admin.register(ActiveApplicationSession)

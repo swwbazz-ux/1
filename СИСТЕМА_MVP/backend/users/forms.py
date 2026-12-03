@@ -391,9 +391,13 @@ class EmployeeCardForm(forms.ModelForm):
         return value
 
     def clean_personnel_number(self):
+        from .excavator_machine_access import MACHINE_ACTOR_PREFIX
+
         value = (self.cleaned_data.get('personnel_number') or '').strip()
         if not value:
             return ''
+        if value.casefold().startswith(MACHINE_ACTOR_PREFIX):
+            raise ValidationError('Этот формат зарезервирован для доступа техники.')
         queryset = Employee.objects.filter(personnel_number__iexact=value)
         if self.instance and self.instance.pk:
             queryset = queryset.exclude(pk=self.instance.pk)

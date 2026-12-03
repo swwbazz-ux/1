@@ -109,6 +109,7 @@ from .free_bucket import (
 )
 from users.active_role import role_session_state
 from users.app_catalog import role_app_public_url
+from users.excavator_machine_access import is_machine_actor, machine_login_path, machine_workplace
 from users.role_apps import (
     role_app_manifest_response,
     role_app_service_worker_response,
@@ -3571,12 +3572,20 @@ def excavator_access_from_request(request, *, require_active_role=True):
         not access
         or access.role.code != 'excavator_operator'
         or (
-            require_active_role
+            (require_active_role or is_machine_actor(access.employee))
             and not role_session_state(request, access)['is_active']
         )
     ):
         return None
     return access
+
+
+def excavator_workplace_from_request(request, access):
+    if is_machine_actor(access.employee):
+        workplace = machine_workplace(request, access)
+        return workplace, 'assigned' if workplace else 'no_active_assignment'
+    assignment = get_active_equipment_assignment(access.employee, 'excavator_operator')
+    return assignment, work_assignment_state(access.employee, assignment)
 
 
 def lock_excavator_mutation_access(request, access):
@@ -5129,8 +5138,7 @@ def excavator_shift_action_view(request):
             )
             return JsonResponse(response_payload)
 
-        work_assignment = get_active_equipment_assignment(access.employee, 'excavator_operator')
-        assignment_state = work_assignment_state(access.employee, work_assignment)
+        work_assignment, assignment_state = excavator_workplace_from_request(request, access)
         if assignment_state not in {'assigned', 'assignment_conflict'}:
             return JsonResponse({'ok': False, 'error': work_assignment_error_message(assignment_state), 'assignment_state': assignment_state}, status=409)
         fuel_value = payload.get('fuel')
@@ -5220,6 +5228,10 @@ def excavator_work_view(request):
     # /excavator/work/ -> /home/ -> /excavator/work/ redirect loop.
     access = excavator_access_from_request(request, require_active_role=False)
     if not access:
+        if requested_fragment == 'excavator' and machine_login_path(request):
+            return JsonResponse({'authenticated': False}, status=401)
+        if machine_login_path(request):
+            return redirect(machine_login_path(request))
         return redirect('role_home')
 
     reconcile_due_haul_assignments()
@@ -5227,8 +5239,7 @@ def excavator_work_view(request):
     reconcile_expired_manual_trips()
 
     open_shift = get_excavator_open_shift(access.employee)
-    work_assignment = get_active_equipment_assignment(access.employee, 'excavator_operator')
-    assignment_state = work_assignment_state(access.employee, work_assignment)
+    work_assignment, assignment_state = excavator_workplace_from_request(request, access)
     current_excavator = open_shift.equipment if open_shift else None
     reconcile_excavator_waiting_for_trucks(
         current_excavator,

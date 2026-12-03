@@ -294,6 +294,9 @@
                     </div>
                 {% endif %}
 
+                {% if supports_machine_pin %}
+                    <p><a class="admin-button admin-button-secondary" href="{% url 'machine_excavator_manage' selected_record.pk %}">PIN подрядной машины</a></p>
+                {% endif %}
                 <form class="reference-editor-form" method="post" enctype="multipart/form-data">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="save">
