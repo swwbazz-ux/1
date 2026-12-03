@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -11,7 +12,11 @@ from datetime import date
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2]
-EXPECTED_BASE = "34d9257d9a3cd30437225b760b407abf2aa0a879"
+MODEL_SHA256 = {
+    "users/models.py": "1dce4155cd82a526b3800ae852542b0184ccc2e068a248e0caac29966ab35129",
+    "shifts/models.py": "3ff55818a1688342862779733c0149a885610a7719bd408da6c2a4074339d27d",
+    "rotations/models.py": "a4f293f486a13ddc1582db93d2dbe08e44d2e8e7b20b746ba083a76f738b2b3e",
+}
 SELECTOR_SALT = "copper.oup.master_watch_baseline.20261203.v1"
 # Opaque selectors are derived on production. The public package contains no
 # employee identifiers, names, contacts, or access records.
@@ -44,9 +49,11 @@ CHANGES = (
 BRIGADE_COUNTS = {"schedule_11_1_2026": 2, "schedule_12_1_2026": 4}
 
 
-def check_base():
-    if (APP / "DEPLOYED_COMMIT").read_text(encoding="utf-8").strip() != EXPECTED_BASE:
-        raise SystemExit("Изменилась версия рабочего приложения.")
+def check_models():
+    for name, expected in MODEL_SHA256.items():
+        source = (APP / name).read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(source).hexdigest() != expected:
+            raise SystemExit(f"Изменилась рабочая модель {name}.")
 
 
 def profile(schedule, brigade):
@@ -85,7 +92,7 @@ def main():
     mode.add_argument("--apply", action="store_true")
     args = parser.parse_args()
 
-    check_base()
+    check_models()
     sys.path.insert(0, str(APP))
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
     import django
@@ -163,7 +170,7 @@ def main():
                 pending[employee.pk] = values
 
         if args.apply:
-            check_base()
+            check_models()
             with connection.cursor() as cursor:
                 for pk, values in pending.items():
                     cursor.execute(
