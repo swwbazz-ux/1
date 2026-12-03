@@ -1,18 +1,35 @@
-{% extends "base.html" %}
+{% extends "users/login.html" %}
+
 {% block title %}Вход подрядчика · {{ equipment.garage_number }}{% endblock %}
-{% block body %}
-<main class="page">
-    <section class="card">
-        <h1>{{ equipment.garage_number }}</h1>
-        <p>Подрядный экскаватор</p>
-        <form method="post" class="form">
-            {% csrf_token %}
-            {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-            <label for="machine-pin">PIN машины</label>
+
+{% block login_form %}
+<form method="post" data-machine-pin-login data-login-combined="true"
+      class="app-confirm-content unified-login-form is-pin-step is-combined-login">
+    {% csrf_token %}
+    <div class="unified-login-role-identity">
+        <img src="{{ login_role_app.icon_180_url }}" width="72" height="72" alt="">
+        <span>Подрядный экскаватор</span>
+    </div>
+    <h1>{{ equipment.garage_number }}</h1>
+    <div class="shared-shift-login-field">
+        <span><label for="machine-pin">PIN машины</label></span>
+        <span class="login-pin-shell credential-field">
             <input id="machine-pin" name="pin" type="password" inputmode="numeric"
-                   autocomplete="current-password" maxlength="8" pattern="[0-9]{8}" required>
-            <button type="submit">Войти</button>
-        </form>
-    </section>
-</main>
+                   autocomplete="off" enterkeyhint="go" maxlength="8" pattern="[0-9]{8}"
+                   placeholder="••••••••" data-pin-input aria-describedby="machine-pin-hint{% if error %} machine-pin-error{% endif %}"
+                   {% if error %}aria-invalid="true"{% endif %} required>
+            {% include "includes/credential_visibility_button.html" with field_id="machine-pin" login_style=True only %}
+        </span>
+        <small id="machine-pin-hint" class="input-hint">Введите 8 цифр</small>
+    </div>
+    {% if error %}
+        <div id="machine-pin-error" class="mobile-role-login__feedback" role="alert">
+            <p class="message error">{{ error }}</p>
+        </div>
+    {% endif %}
+    <button class="cr-button cr-is-medium cr-is-rounded cr-is-fullwidth entry-action unified-login-submit" type="submit">
+        Войти
+        <svg class="mobile-role-login__submit-arrow" viewBox="0 0 32 24" fill="none" aria-hidden="true" focusable="false"><path d="M2 12h25M18 3l9 9-9 9" /></svg>
+    </button>
+</form>
 {% endblock %}

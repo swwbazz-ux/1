@@ -600,6 +600,7 @@ _is_native_app в users/context_processors.py — метка в User-Agent).
         </div>
     </section>
     {% endif %}
+    {% block login_form %}
     <form method="post" data-validated-login{% if combined_mobile_login %} data-login-combined="true" data-login-step="{{ login_step|default:'phone' }}"{% endif %}{% if phone_is_prefill_only %} data-phone-prefill-only{% endif %} class="app-confirm-content unified-login-form{% if login_step == 'pin' %} is-pin-step{% elif login_step == 'consent' %} is-consent-step{% elif combined_mobile_login %} is-phone-step{% endif %}{% if combined_mobile_login %} is-combined-login{% endif %}">
         {% csrf_token %}
         {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
@@ -678,6 +679,7 @@ _is_native_app в users/context_processors.py — метка в User-Agent).
         <a class="unified-login-change-phone" href="/?form=1&amp;reset=1" data-login-retry data-login-clear-phone>Ввести другой номер</a>
         {% endif %}
     </form>
+    {% endblock %}
     {% if timekeeper_install_url %}
     <a class="unified-login-change-phone" href="{{ timekeeper_install_url }}" target="_blank" rel="noopener">Установить «Табельщик»</a>
     {% endif %}
@@ -868,7 +870,7 @@ _is_native_app в users/context_processors.py — метка в User-Agent).
     }
 
     function hasFocusedLoginInput() {
-        var form = document.querySelector("[data-validated-login]");
+        var form = document.querySelector("[data-validated-login], [data-machine-pin-login]");
         var active = document.activeElement;
         return Boolean(
             form

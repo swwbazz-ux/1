@@ -15,7 +15,7 @@ from .excavator_machine_access import (
     sign_in_to_machine,
 )
 from .models import Role
-from .role_apps import get_role_app_for_request
+from .role_apps import get_role_app, get_role_app_for_request
 
 
 @never_cache
@@ -40,7 +40,11 @@ def machine_excavator_login(request, slot):
             error = 'PIN не подошёл или доступ к машине отключён.'
             status = 400
     return render(request, 'users/excavator_machine_login.html', {
-        'equipment': equipment, 'error': error,
+        'equipment': equipment,
+        'error': error,
+        'login_role_app': get_role_app(MACHINE_ROLE),
+        'combined_mobile_login': True,
+        'login_step': 'pin',
     }, status=status)
 
 
