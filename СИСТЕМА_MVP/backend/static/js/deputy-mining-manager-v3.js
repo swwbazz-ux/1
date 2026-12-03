@@ -2059,8 +2059,13 @@
             });
             applyPayload(payload);
             hideNotice();
-            updateAutosave("saved", "Расстановка опубликована");
-            showToast("Расстановка опубликована. Карточки сотрудников обновлены.", false);
+            if (payload.publication_unchanged) {
+                updateAutosave("saved", "Расстановка без изменений");
+                showToast("Расстановка уже опубликована.", false);
+            } else {
+                updateAutosave("saved", "Расстановка опубликована");
+                showToast("Расстановка опубликована. Карточки сотрудников обновлены.", false);
+            }
         } catch (error) {
             if (error.payload) applyPayload(error.payload);
             updateAutosave("error", "Не опубликовано");
