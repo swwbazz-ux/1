@@ -273,6 +273,32 @@ class EmployeePositionFilterTests(TestCase):
         self.assertIn('Бездолжностев Борис', names)
         self.assertNotIn('Сдолжностев Семён', names)
 
+    def test_mining_masters_list_includes_active_masters_and_senior_masters(self):
+        master_position, _ = PersonnelPosition.objects.get_or_create(name='Горный мастер')
+        senior_position, _ = PersonnelPosition.objects.get_or_create(name='Старший горный мастер')
+        master = Employee.objects.create(
+            full_name='Действующий мастер', personnel_position=master_position,
+            status=Employee.Status.ACTIVE,
+        )
+        senior = Employee.objects.create(
+            full_name='Действующий старший мастер', personnel_position=senior_position,
+            status=Employee.Status.ACTIVE,
+        )
+        former = Employee.objects.create(
+            full_name='Бывший мастер', personnel_position=master_position,
+            status=Employee.Status.DEACTIVATED, is_active=False,
+        )
+        url = reverse('system_admin_employees')
+        for selected in ('active_mining_masters', str(master_position.pk)):
+            with self.subTest(selected=selected):
+                response = self.client.get(url, {'personnel_position': selected})
+                self.assertEqual(self.names(response), {master.full_name, senior.full_name})
+                self.assertTrue(response.context['show_active_mining_masters'])
+                self.assertEqual(response.context['selected_status'], Employee.Status.ACTIVE)
+
+        response = self.client.get(url, {'status': Employee.Status.DEACTIVATED})
+        self.assertIn(former.full_name, self.names(response))
+
     def test_no_filter_shows_everyone(self):
         response = self.client.get(reverse('system_admin_employees'))
         names = self.names(response)

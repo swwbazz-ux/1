@@ -3405,6 +3405,9 @@ def system_admin_exports_view(request):
 
 
 EMPLOYEES_WITHOUT_POSITION = 'none'
+ACTIVE_MINING_MASTERS = 'active_mining_masters'
+MINING_MASTER_POSITION = 'Горный мастер'
+SENIOR_MINING_MASTER_POSITION = 'Старший горный мастер'
 
 
 def system_admin_employees_view(request):
@@ -3425,6 +3428,17 @@ def system_admin_employees_view(request):
     employment_type = request.GET.get('employment_type', '').strip()
     contractor_organization = request.GET.get('contractor_organization', '').strip()
     query = request.GET.get('q', '').strip()
+    if personnel_position.isdigit() and PersonnelPosition.objects.filter(
+        pk=int(personnel_position), name=MINING_MASTER_POSITION,
+    ).exists():
+        personnel_position = ACTIVE_MINING_MASTERS
+    show_active_mining_masters = personnel_position == ACTIVE_MINING_MASTERS
+    if show_active_mining_masters:
+        status = Employee.Status.ACTIVE
+        employees = employees.filter(
+            is_active=True,
+            personnel_position__name__in=(MINING_MASTER_POSITION, SENIOR_MINING_MASTER_POSITION),
+        )
     if status:
         employees = employees.filter(status=status)
     if access_status:
@@ -3455,15 +3469,19 @@ def system_admin_employees_view(request):
             'access_statuses': EmployeeAccess.Status.choices,
             'roles': Role.objects.filter(is_active=True).order_by('name'),
             'personnel_positions': (
-                PersonnelPosition.objects.filter(is_active=True).order_by('name')
+                PersonnelPosition.objects.filter(is_active=True)
+                .exclude(name=MINING_MASTER_POSITION)
+                .order_by('name')
             ),
             'employment_types': Employee.EmploymentType.choices,
             'contractor_organizations': ContractorOrganization.objects.filter(is_active=True).order_by('name'),
             # Отдельной строкой — те, у кого должность не проставлена: при разборе
             # выгрузки из отдела кадров их надо находить в первую очередь.
             'personnel_position_groups': [
+                (ACTIVE_MINING_MASTERS, 'Горные мастера'),
                 (EMPLOYEES_WITHOUT_POSITION, 'Без кадровой должности'),
             ],
+            'show_active_mining_masters': show_active_mining_masters,
             'selected_status': status,
             'selected_access_status': access_status,
             'selected_role': role_id,
