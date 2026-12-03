@@ -9,7 +9,7 @@
         <link rel="stylesheet" href="{% static 'css/dispatcher-control-v1.css' %}?v=dispatcher-desktop-shell-v171">
         <link rel="stylesheet" href="{% static 'css/dispatcher-workspace-v1.css' %}?v=dispatcher-desktop-shell-v171">
         <link rel="stylesheet" href="{% static 'css/dispatcher-detail-v1.css' %}?v=dispatcher-desktop-shell-v171">
-        <link rel="stylesheet" href="{% static 'css/dispatcher-adaptive-v1.css' %}?v=dispatcher-desktop-shell-v171-shift-output-1">
+        <link rel="stylesheet" href="{% static 'css/dispatcher-adaptive-v1.css' %}?v=dispatcher-desktop-shell-v171-shift-output-2">
         <link rel="stylesheet" href="{% static 'css/dispatcher-detail-overrides-v1.css' %}?v=dispatcher-desktop-shell-v171-truck-shift-3">
         <link rel="stylesheet" href="{% static 'css/dispatcher-canvas-v1.css' %}?v=dispatcher-desktop-shell-v171">
     {% endif %}
@@ -6478,9 +6478,9 @@ document.addEventListener("DOMContentLoaded", function () {
                 "beforebegin",
                 '<div class="complex-kpis" aria-label="Показатели комплекса">' +
                     '<span class="complex-kpi is-zero" data-kpi="trucks" title="Назначено самосвалов / нужно по составу"><i>Машин</i><b>0<small>/0</small></b></span>' +
+                    '<span class="complex-kpi" data-kpi="dispatched" title="Рейсов отгружено с комплекса за производственную смену"><i>Рейсы</i><b>0</b></span>' +
                     '<span class="complex-kpi" data-kpi="volume" title="Погружено за производственную смену, м³"><i>Объём</i><strong>0<small>м³</small></strong></span>' +
                     '<span class="complex-kpi is-muted" data-kpi="plan" title="План не назначен"><i>План</i><b>&mdash;</b></span>' +
-                    '<span class="complex-kpi" data-kpi="dispatched" title="Рейсов отправлено с комплекса за производственную смену"><i>Отправлено</i><b>0</b></span>' +
                 "</div>"
             );
         }
@@ -6889,7 +6889,7 @@ document.addEventListener("DOMContentLoaded", function () {
 <script src="{% static 'js/dispatcher-complex-truck-racks-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-haul-assignment-state-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-board-dnd-v1.js' %}?v=dispatcher-desktop-shell-v171&amp;placement=1" defer></script>
-<script src="{% static 'js/dispatcher-board-mutations-v1.js' %}?v=dispatcher-desktop-shell-v171-shift-output-1" defer></script>
+<script src="{% static 'js/dispatcher-board-mutations-v1.js' %}?v=dispatcher-desktop-shell-v171-shift-output-2" defer></script>
 <script src="{% static 'js/dispatcher-board-actions-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-board-v1.js' %}?v=dispatcher-desktop-shell-v171&amp;placement=1" defer></script>
 <script src="{% static 'js/dispatcher-fragment-reconciler-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>

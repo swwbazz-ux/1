@@ -1641,7 +1641,6 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-com
 /* Показатели у нижнего края карточки. Ширина панели зависит от ряда самосвалов. */
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-complex-card .complex-kpis {
     grid-area: kpis;
-    container: complex-kpis / inline-size;
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
@@ -1658,24 +1657,12 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-com
     min-width: 0;
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-complex-card .complex-kpi:is([data-kpi="volume"], [data-kpi="plan"]) {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-complex-card .complex-kpi[data-kpi="volume"] {
     text-align: center;
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-complex-card .complex-kpi[data-kpi="dispatched"] {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-complex-card .complex-kpi[data-kpi="plan"] {
     text-align: right;
-}
-
-@container complex-kpis (max-width: 234px) {
-    body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-complex-card .complex-kpi:is([data-kpi="trucks"], [data-kpi="plan"]) {
-        flex-basis: 40%;
-        text-align: left;
-    }
-
-    body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-complex-card .complex-kpi:is([data-kpi="volume"], [data-kpi="dispatched"]) {
-        flex-basis: calc(60% - 4px);
-        text-align: right;
-    }
 }
 
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-complex-card .complex-kpi > i {
@@ -1719,7 +1706,8 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-com
     color: rgba(142, 158, 166, .7);
 }
 
-html[data-cr-plan-copy] .dispatcher-complex-card .complex-kpi[data-kpi="dispatched"] {
+html:not([data-cr-plan-copy]) .dispatcher-complex-card .complex-kpi[data-kpi="trucks"],
+html[data-cr-plan-copy] .dispatcher-complex-card .complex-kpi:not([data-kpi="trucks"]) {
     display: none !important;
 }
 

@@ -316,9 +316,10 @@ test("карточка, собранная скриптом в пустой зо
         const builder = source.slice(from, source.indexOf("tile.remove();", from));
         assert.match(builder, /data-truck-need="0"/);
         assert.match(builder, /class="complex-kpis"/);
-        for (const kpi of ["trucks", "volume", "plan"]) {
-            assert.match(builder, new RegExp(`data-kpi="${kpi}"`));
-        }
+        assert.match(builder, /data-kpi="trucks"/);
+        assert.match(builder, /data-kpi="dispatched"[^>]+><i>Рейсы<\/i><b>0<\/b>/);
+        assert.match(builder, /data-kpi="volume"[^>]+><i>Объём<\/i><strong>0<small>м³<\/small><\/strong>/);
+        assert.match(builder, /data-kpi="plan"/);
         /* Полоса — только на настольном пульте, у горного мастера её нет. */
         assert.match(builder, /mining-master-mobile-screen/);
     }
