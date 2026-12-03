@@ -1,3 +1,4 @@
-СИСТЕМА_MVP/backend/templates/users/excavator_machine_login.html
-СИСТЕМА_MVP/backend/templates/users/login.html
-СИСТЕМА_MVP/backend/users/excavator_machine_views.py
+СИСТЕМА_MVP/backend/assignments/deputy_views.py
+СИСТЕМА_MVP/backend/assignments/services.py
+СИСТЕМА_MVP/backend/static/js/deputy-mining-manager-v3.js
+СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
