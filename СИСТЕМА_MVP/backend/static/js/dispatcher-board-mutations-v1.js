@@ -266,16 +266,15 @@
             if (!rootDocument.body.classList.contains("mining-master-mobile-screen")) {
                 /* До authoritative fragment показываем лишь нейтральные цифры, не
                    выдумывая значения или фазу сменного плана. */
-                var unitNode = rootDocument.querySelector('.dispatcher-complex-card .complex-kpi[data-kpi="volume"] small');
-                var unit = unitNode ? unitNode.textContent : "т";
                 var truckRack = targetCard.querySelector(".complex-assigned-trucks");
                 if (truckRack) {
                     truckRack.insertAdjacentHTML(
                         "beforebegin",
                         '<div class="complex-kpis" aria-label="Показатели комплекса">' +
                             '<span class="complex-kpi is-zero" data-kpi="trucks" title="Назначено самосвалов / нужно по составу"><i>Машин</i><b>0<small>/0</small></b></span>' +
-                            '<span class="complex-kpi" data-kpi="volume" title="Погружено за смену"><i>Объём</i><b>0<small>' + escapeHtml(unit) + "</small></b></span>" +
+                            '<span class="complex-kpi" data-kpi="volume" title="Погружено за производственную смену, м³"><i>Объём</i><strong>0<small>м³</small></strong></span>' +
                             '<span class="complex-kpi is-muted" data-kpi="plan" title="План не назначен"><i>План</i><b>&mdash;</b></span>' +
+                            '<span class="complex-kpi" data-kpi="dispatched" title="Рейсов отправлено с комплекса за производственную смену"><i>Отправлено</i><b>0</b></span>' +
                         "</div>"
                     );
                 }

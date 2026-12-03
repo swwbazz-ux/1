@@ -1636,6 +1636,42 @@ class DispatcherGarageCurrentStateTests(TestCase):
         self.assertEqual(card['percent'], 28)
         self.assertEqual(card['plan']['fact_plan_label'], '850 / 3 000 м³')
 
+    def test_complex_shift_output_uses_loads_and_cubic_metres_independently_of_plan(self):
+        self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT
+        self.shift.save(update_fields=['opened_at'])
+        self.create_plan_group(equipment=self.excavator, mode=PlanCalculationMode.TONNAGE, value='1000')
+        excavator_shift = self.open_equipment_shift(self.excavator)
+        for excavator in (self.excavator, self.idle_excavator):
+            ExcavatorPlacement.objects.create(excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE)
+        load_time = self.shift.opened_at + timedelta(minutes=10)
+
+        def trip(status, volume, tonnage, *, loaded_at=load_time, excavator=self.excavator, loading_shift=None):
+            return Trip.objects.create(
+                truck=self.assigned_truck, excavator=excavator, rock_type=self.rock, dump_point=self.dump_point,
+                status=status, loaded_at=loaded_at, loading_shift=loading_shift,
+                completed_at=load_time + timedelta(minutes=2) if status == TripStatus.COMPLETED else None,
+                volume_m3=volume, tonnage=tonnage,
+            )
+
+        with patch('django.utils.timezone.now', return_value=load_time + timedelta(minutes=3)):
+            trip(TripStatus.COMPLETED, '49.50', 107, loading_shift=excavator_shift)
+            trip(TripStatus.LOADED_WAITING_UNLOAD, 57, 189, loading_shift=excavator_shift)
+            trip(TripStatus.UNCONTROLLED, None, 25, loaded_at=None, loading_shift=excavator_shift)
+            trip(TripStatus.CANCELLED, 99, 210, loading_shift=excavator_shift)
+            trip(TripStatus.COMPLETED, 99, 210, loaded_at=load_time - timedelta(hours=4))
+            trip(TripStatus.COMPLETED, 99, 210, loaded_at=self.shift.opened_at.replace(hour=19))
+            trip(TripStatus.COMPLETED, 30, 60, excavator=self.idle_excavator)
+            dashboard = self.build_dashboard()
+
+        cards = {card['id']: card for card in dashboard['complex_cards']}
+        output = {'volume_m3': '106.5', 'dispatched_count': 3}
+        self.assertEqual(cards['K-1']['shift_output'], output)
+        self.assertEqual(cards['K-1']['plan_unit'], 'т')
+        self.assertEqual(cards['K-1']['percent'], 32)
+        self.assertFalse(cards['K-2']['plan_has_plan'])
+        self.assertEqual(cards['K-2']['shift_output'], {'volume_m3': '30', 'dispatched_count': 1})
+        self.assertEqual(dashboard['equipment_cards'][cards['K-1']['card_id']]['shift_output'], output)
+
     def test_dispatcher_dashboard_does_not_turn_missing_plans_into_zero_percent(self):
         no_group_shift = self.open_equipment_shift(self.downtime_truck, employee_name='Водитель без группы')
         inactive_truck = Equipment.objects.create(equipment_type=self.truck_type, garage_number='16')

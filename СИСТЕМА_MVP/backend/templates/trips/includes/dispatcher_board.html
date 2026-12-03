@@ -88,16 +88,18 @@
                                    «три самосвала», хотя в составе их семь.{% endcomment %}
                                 <b>{{ complex.need|default:0 }}<small>/{{ complex.assigned|default:0 }}</small></b>
                             </span>
-                            <span class="complex-kpi" data-kpi="volume" title="{% if complex.plan_has_plan %}{{ complex.plan_fact_label }}{% else %}Погружено за смену{% endif %}">
+                            <span class="complex-kpi" data-kpi="volume" title="Погружено за производственную смену, м³">
                                 <i>Объём</i>
-                                {% comment %}Тот же факт, что в карточке комплекса: fact_tons считался по
-                                   активным рейсам и только при открытой смене диспетчера, из-за чего доска
-                                   показывала ноль там, где карточка показывала выполненный объём.{% endcomment %}
-                                <b>{% if complex.plan_has_plan %}{{ complex.plan_fact_value|default:"0" }}<small>{{ complex.plan_unit|default:"м³" }}</small>{% else %}{{ complex.fact_tons|default:"0" }}<small>{{ dispatcher_dashboard.shift_plan_detail.unit_label|default:"т" }}</small>{% endif %}</b>
+                                {% comment %}Старые версии APK обновляют <b> из единицы плана.{% endcomment %}
+                                <strong>{{ complex.shift_output.volume_m3|default:"0" }}<small>м³</small></strong>
                             </span>
                             <span class="complex-kpi{% if not complex.plan_has_plan %} is-muted{% endif %}" data-kpi="plan" title="{% if complex.plan_has_plan %}{{ complex.plan_fact_label }}{% else %}План не назначен{% endif %}">
                                 <i>План</i>
                                 <b>{% if complex.plan_has_plan %}{{ complex.plan_percent_label }}{% else %}&mdash;{% endif %}</b>
+                            </span>
+                            <span class="complex-kpi" data-kpi="dispatched" title="Рейсов отправлено с комплекса за производственную смену">
+                                <i>Отправлено</i>
+                                <b>{{ complex.shift_output.dispatched_count|default:0 }}</b>
                             </span>
                         </div>
                         {% endif %}

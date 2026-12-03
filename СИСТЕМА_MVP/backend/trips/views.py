@@ -2012,16 +2012,29 @@ def build_dispatcher_dashboard_context(
     truck_equipment_ids = {truck.id for truck in trucks_list}
     excavator_equipment_ids = {excavator.id for excavator in excavators_list}
     inactive_truck_ids = truck_equipment_ids.difference(open_shift_by_equipment_id)
-    # Без смены водителя учитываем погрузки по самосвалу за весь производственный
-    # период. Переназначение и смена экскаватора не влияют на этот факт.
     loaded_in_production_shift = (
         Q(loaded_at__gte=production_shift_start, loaded_at__lt=production_shift_end)
         | Q(loaded_at__isnull=True, created_at__gte=production_shift_start, created_at__lt=production_shift_end)
     )
+    production_loads = Trip.objects.filter(loaded_in_production_shift)
+    complex_shift_output = {
+        row['excavator_id']: {
+            'volume_m3': format_dispatcher_plan_number(row['volume_m3'] or 0),
+            'dispatched_count': row['dispatched_count'],
+        }
+        for row in production_loads.filter(excavator_id__in=excavator_equipment_ids)
+        .exclude(status=TripStatus.CANCELLED).order_by().values('excavator_id').annotate(
+            volume_m3=Sum('volume_m3'),
+            dispatched_count=Count('pk'),
+        )
+    }
+    empty_shift_output = {'volume_m3': '0', 'dispatched_count': 0}
+    # Без смены водителя учитываем погрузки по самосвалу за весь производственный
+    # период. Переназначение и смена экскаватора не влияют на этот факт.
     inactive_truck_plans = calculate_unstaffed_truck_plans(
         (truck for truck in trucks_list if truck.pk in inactive_truck_ids),
         dispatcher_plan_date, dispatcher_plan_shift_type,
-        Trip.objects.filter(loaded_in_production_shift),
+        production_loads,
     )
     selected_equipment_shifts = list(open_shift_by_equipment_id.values())
     snapshot_trip_facts = aggregate_completed_trip_facts_by_shift(
@@ -2616,6 +2629,7 @@ def build_dispatcher_dashboard_context(
             'plan_tons': format_dispatcher_number(plan),
             'fact_tons': format_dispatcher_number(fact),
             'forecast_tons': format_dispatcher_number(forecast),
+            'shift_output': complex_shift_output.get(excavator.id, empty_shift_output),
             'card_id': f'complex-equipment-{excavator.id}',
             'equipment_card_id': str(excavator.id) if excavator else '',
             'truck_rows': truck_rows,
@@ -3228,7 +3242,7 @@ def build_dispatcher_dashboard_context(
         elif card.get('status_key') == 'blue':
             details.append({'label': 'Требует внимания', 'value': 'Комплекс назначен без активной операции'})
         equipment_employee, employee_presence_label = employee_for_equipment(complex_excavator.id)
-        equipment_cards[str(card['card_id'])] = build_dispatcher_equipment_card(
+        card_payload = build_dispatcher_equipment_card(
             card_id=card['card_id'],
             equipment=complex_excavator,
             type_name='Комплекс',
@@ -3254,6 +3268,8 @@ def build_dispatcher_dashboard_context(
             downtime=downtime_by_equipment_id.get(complex_excavator.id),
             include_equipment_metadata=False,
         )
+        card_payload['shift_output'] = card['shift_output']
+        equipment_cards[str(card['card_id'])] = card_payload
 
     free_bucket_trip_details = {
         truck_id: [
