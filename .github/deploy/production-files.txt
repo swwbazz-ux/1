@@ -44,3 +44,7 @@
 СИСТЕМА_MVP/backend/users/forms.py
 СИСТЕМА_MVP/backend/users/oup_services.py
 СИСТЕМА_MVP/backend/users/registration_dashboard.py
+СИСТЕМА_MVP/backend/settlement/migrations/0011_resident_subject_transition.py
+СИСТЕМА_MVP/backend/settlement/migrations/0013_resident_occupancy_subject.py
+СИСТЕМА_MVP/backend/templates/users/oup_employee_dismiss.html
+СИСТЕМА_MVP/backend/templates/users/oup_logs.html
