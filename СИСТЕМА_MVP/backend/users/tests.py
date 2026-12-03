@@ -5911,7 +5911,7 @@ class AccessLoginTests(TestCase):
         self.assertEqual(trip.status, TripStatus.ACTIVE)
         self.assertIsNone(trip.completed_at)
 
-    def test_dispatcher_can_cancel_active_trip_from_control_panel(self):
+    def test_dispatcher_can_cancel_only_completed_trip_from_control_panel(self):
         truck_type = EquipmentType.objects.create(name='Самосвал')
         excavator_type = EquipmentType.objects.create(name='Экскаватор')
         truck = Equipment.objects.create(equipment_type=truck_type, garage_number='10')
@@ -5932,17 +5932,28 @@ class AccessLoginTests(TestCase):
         )
 
         self.client.post('/', {'access_code': '5000'}, follow=True, HTTP_HOST='localhost')
+        cancel_url = reverse('dispatcher_cancel_trip', args=[trip.pk])
+        payload = {'reason': 'Ошибочно созданный рейс'}
+        response = self.client.post(cancel_url, payload, HTTP_HOST='localhost', HTTP_ACCEPT='application/json')
+        self.assertEqual(response.status_code, 409)
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.ACTIVE)
+        self.assertFalse(DispatcherActionLog.objects.exists())
+
+        trip.status = TripStatus.COMPLETED
+        trip.completed_at = timezone.now()
+        trip.save(update_fields=['status', 'completed_at'])
         response = self.client.post(
-            f'/dispatcher/trips/{trip.id}/cancel/',
-            {'reason': 'Ошибочно созданный рейс'},
-            follow=True,
+            cancel_url,
+            {**payload, 'completed_marker': trip.completed_at.isoformat()},
             HTTP_HOST='localhost',
+            HTTP_ACCEPT='application/json',
         )
         trip.refresh_from_db()
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'ok': True})
         self.assertEqual(trip.status, TripStatus.CANCELLED)
-        self.assertContains(response, 'Активных рейсов сейчас нет.')
         action = DispatcherActionLog.objects.get()
         self.assertEqual(action.action_type, DispatcherActionType.CANCEL_TRIP)
         self.assertEqual(action.reason, 'Ошибочно созданный рейс')

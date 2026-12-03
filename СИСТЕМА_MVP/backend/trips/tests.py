@@ -722,6 +722,9 @@ class DispatcherGarageCurrentStateTests(TestCase):
         )
 
     def test_k5_board_uses_selected_rock_even_after_trips_with_old_rock(self):
+        self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT
+        self.shift.save(update_fields=['opened_at'])
+        completed_at = self.shift.opened_at + timedelta(minutes=30)
         self.excavator.garage_number = '5'
         self.excavator.save(update_fields=['garage_number'])
         ExcavatorPlacement.objects.create(
@@ -754,9 +757,10 @@ class DispatcherGarageCurrentStateTests(TestCase):
             rock_type=loose_rock,
             dump_point=self.dump_point,
             status=TripStatus.COMPLETED,
-            completed_at=timezone.now(),
+            completed_at=completed_at,
             volume_m3=50,
         )
+        Trip.objects.filter(pk=trip.pk).update(created_at=completed_at - timedelta(minutes=10))
 
         board = self.build_dashboard()
         k5 = next(card for card in board['complex_zones'] if card['id'] == 'K-5')
@@ -1051,9 +1055,16 @@ class DispatcherGarageCurrentStateTests(TestCase):
             equipment_type=self.excavator_type,
             is_critical=False,
         )
+        loading_shift = EmployeeShift.objects.create(
+            employee=Employee.objects.create(full_name='Машинист текущей смены'),
+            equipment=self.excavator,
+            shift_type='day',
+            opened_at=timezone.now() - timedelta(minutes=10),
+        )
         Trip.objects.create(
             excavator=self.excavator,
             truck=self.active_truck,
+            loading_shift=loading_shift,
             rock_type=self.rock,
             dump_point=self.dump_point,
             status=TripStatus.ACTIVE,
@@ -7559,11 +7570,15 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertNotIn('closeEventHoldController', source)
         self.assertNotIn('Удерживайте 2 секунды, чтобы завершить простой', source)
         self.assertNotIn('function registerHoldAction', source)
-        downtime_control_script = source[
-            source.index('var downtimeActionPending = false;'):
-            source.index('var shiftPendingActionId = "";')
-        ]
-        self.assertNotIn('window.openAppConfirmDialog(', downtime_control_script)
+        start_handler = source.index(
+            'downtimeReasonButtons.forEach(function (button) {\n'
+            '        button.addEventListener("click", function (event)',
+        )
+        start_end = source.index('var applySettings =', start_handler)
+        close_handler = source.index('closeEvent.addEventListener("click", function (event)')
+        close_end = source.index('startDowntimeTimer({', close_handler)
+        self.assertNotIn('window.openAppConfirmDialog(', source[start_handler:start_end])
+        self.assertNotIn('window.openAppConfirmDialog(', source[close_handler:close_end])
         self.assertNotIn('eo-hold-action', html)
         self.assertNotIn('data-eo-instant', html)
 

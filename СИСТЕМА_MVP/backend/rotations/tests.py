@@ -164,7 +164,7 @@ class RotationWorkflowTests(TestCase):
         workplace = manager_client.get('/site-manager/', HTTP_HOST='site-manager.localhost')
         self.assertTemplateUsed(workplace, 'reports/management_dashboard.html')
         self.assertContains(workplace, 'Витрина руководства')
-        self.assertContains(workplace, 'Ключевые показатели')
+        self.assertContains(workplace, 'Сводка за сутки')
         self.assertContains(workplace, 'href="/site-manager/extensions/?overview_date=')
         self.assertContains(workplace, '<link rel="manifest" href="/site-manager.webmanifest">', html=True)
         queue = manager_client.get('/site-manager/extensions/')

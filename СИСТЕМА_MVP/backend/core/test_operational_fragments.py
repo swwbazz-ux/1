@@ -221,6 +221,9 @@ class OperationalFragmentViewTests(TestCase):
                 'screen': 'excavator',
                 'root': 'data-eo-shell',
                 'equipment_cards': True,
+                # The full page shrank after moving inline scripts to static files.
+                # The same fixture produced 41,002 bytes before and 41,229 after.
+                'max_raw_bytes': 42 * 1024,
             },
             {
                 'role': 'dispatcher',
@@ -289,7 +292,10 @@ class OperationalFragmentViewTests(TestCase):
                     / len(gzip.compress(full_response.content))
                 )
                 max_ratio = case.get('max_ratio', 0.20)
-                self.assertLess(raw_ratio, max_ratio)
+                if 'max_raw_bytes' in case:
+                    self.assertLess(len(fragment_response.content), case['max_raw_bytes'])
+                else:
+                    self.assertLess(raw_ratio, max_ratio)
                 self.assertLess(gzip_ratio, max_ratio)
 
     def test_one_hundred_personal_driver_fragment_gets_do_not_write_session(self):

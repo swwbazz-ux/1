@@ -233,6 +233,7 @@ class AdminRegistrationDashboardTests(TestCase):
                 'inactive_employee',
                 'deactivated',
                 'blocked',
+                'scope_conflict',
             ],
         )
         self.assertEqual(
@@ -326,7 +327,7 @@ class AdminRegistrationDashboardTests(TestCase):
 
         self.assertEqual(chart['granularity'], 'week')
         self.assertEqual(chart['granularity_label'], 'По интервалам до 7 дней')
-        self.assertEqual(chart['increment_label'], 'Стали готовы за интервал')
+        self.assertEqual(chart['increment_label'], 'Активировали доступ за интервал')
         self.assertEqual(len(chart['daily_series']), 90)
         self.assertEqual(len(buckets), 13)
         self.assertEqual([item['span_days'] for item in buckets], [6] + [7] * 12)
@@ -961,11 +962,14 @@ class AdminRegistrationDashboardTests(TestCase):
     def test_management_summary_links_manager_to_registration_dashboard(self):
         self.authenticate_manager()
 
-        response = self.client.get('/reports/management/', HTTP_HOST='localhost')
+        response = self.client.get('/reports/management/', {'date': '2026-11-20'}, HTTP_HOST='localhost')
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'href="/reports/management/registrations/"')
-        self.assertContains(response, '>Подключение</a>', html=False)
+        self.assertContains(
+            response,
+            '<a href="/reports/management/registrations/?date=2026-11-20">Подключение</a>',
+            html=True,
+        )
 
     def test_dispatcher_cannot_open_management_registration_dashboard(self):
         dispatcher_role = Role.objects.create(code='dispatcher', name='Диспетчер')
