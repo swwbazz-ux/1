@@ -330,7 +330,9 @@
                 {% if messages %}
                     <div class="reference-messages">
                         {% for message in messages %}
-                            <div class="reference-message reference-message-{{ message.tags }}">{{ message }}</div>
+                            {% if message.extra_tags != 'equipment-delete' %}
+                                <div class="reference-message reference-message-{{ message.tags }}">{{ message }}</div>
+                            {% endif %}
                         {% endfor %}
                     </div>
                 {% endif %}
@@ -421,13 +423,21 @@
             </section>
 
             {% if not reference_config.hide_actions_card %}
-                <section class="references-side-card reference-editor-card">
+                <section id="equipment-actions" class="references-side-card reference-editor-card">
                     <div class="employee-detail-card-head">
                         <div>
                             <h2>Действия</h2>
                             <p class="muted">Отключение не удаляет запись из истории.</p>
                         </div>
                     </div>
+                    {% if equipment_delete_blocker %}
+                        <p id="equipment-delete-blocker" class="muted">{{ equipment_delete_blocker }}</p>
+                    {% endif %}
+                    {% for message in messages %}
+                        {% if message.extra_tags == 'equipment-delete' and not equipment_delete_blocker %}
+                            <div class="reference-message reference-message-error" role="alert">{{ message }}</div>
+                        {% endif %}
+                    {% endfor %}
                     <div class="references-actions">
                         <a class="button-link button-secondary" href="{% url 'system_admin_reference_detail' reference_code %}">Новая запись</a>
                         {% if selected_record and has_active_status %}
@@ -447,7 +457,9 @@
                                 </form>
                             {% endif %}
                         {% endif %}
-                        {% if show_equipment_delete %}
+                        {% if equipment_delete_blocker %}
+                            <button class="button-link button-danger-soft" type="button" disabled aria-describedby="equipment-delete-blocker">Удалить</button>
+                        {% elif show_equipment_delete %}
                             <form method="post" data-confirm="Удалить экскаватор {{ selected_record.garage_number }} из справочника? Восстановить карточку через интерфейс нельзя.">
                                 {% csrf_token %}
                                 <input type="hidden" name="action" value="delete_equipment">

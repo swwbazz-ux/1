@@ -2744,9 +2744,34 @@ def _rating_period_automation_context():
     }
 
 
+def excavator_deletion_blocker(record):
+    from .excavator_machine_access import machine_actor_key
+
+    # An explicit relation can hold work history or settings even when Django
+    # would cascade the delete. Auto-created join rows only list plan membership.
+    for relation in record._meta.get_fields(include_hidden=True):
+        if (
+            relation.auto_created
+            and (relation.one_to_many or relation.one_to_one)
+            and not relation.related_model._meta.auto_created
+            and relation.related_model._base_manager.filter(**{relation.field.name: record}).exists()
+        ):
+            kind = str(relation.related_model._meta.verbose_name_plural).lower()
+            return f'Есть связанные записи — {kind}. Для вывода машины из работы используйте «Отключить».'
+
+    actor_key = machine_actor_key(record.pk)
+    if EmployeeAccess.objects.filter(
+        Q(employee__personnel_number=actor_key) | Q(employee__personnel_number__startswith=f'{actor_key}:'),
+        is_active=True,
+        status=EmployeeAccess.Status.ACTIVATED,
+    ).exists():
+        return 'Для удаления сначала отключите действующие PIN экскаватора.'
+    return ''
+
+
 @transaction.atomic
 def delete_unused_excavator(record_id, actor):
-    from .excavator_machine_access import lock_machine_pin_changes, machine_actor_key
+    from .excavator_machine_access import lock_machine_pin_changes
 
     lock_machine_pin_changes()
     record = (
@@ -2760,26 +2785,9 @@ def delete_unused_excavator(record_id, actor):
     if record.equipment_type.name != 'Экскаватор':
         raise Http404
 
-    # An explicit relation can hold work history or settings even when Django
-    # would cascade the delete. Auto-created join rows only list plan membership.
-    for relation in record._meta.get_fields(include_hidden=True):
-        if (
-            relation.auto_created
-            and (relation.one_to_many or relation.one_to_one)
-            and not relation.related_model._meta.auto_created
-            and relation.related_model._base_manager.filter(**{relation.field.name: record}).exists()
-        ):
-            raise ValidationError(
-                'У экскаватора есть связанные рабочие записи. Для вывода из работы используйте «Отключить».'
-            )
-
-    actor_key = machine_actor_key(record.pk)
-    if EmployeeAccess.objects.filter(
-        Q(employee__personnel_number=actor_key) | Q(employee__personnel_number__startswith=f'{actor_key}:'),
-        is_active=True,
-        status=EmployeeAccess.Status.ACTIVATED,
-    ).exists():
-        raise ValidationError('Сначала отключите действующие PIN этого экскаватора.')
+    blocker = excavator_deletion_blocker(record)
+    if blocker:
+        raise ValidationError(blocker)
 
     number = record.garage_number
     log_admin_action(actor, 'Экскаватор удалён из справочника', record)
@@ -2844,11 +2852,15 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
         try:
             deleted_number = delete_unused_excavator(record_id, access.employee)
         except ValidationError as error:
-            messages.error(request, error.message)
-            return redirect(reference_detail_redirect_url(record_id))
+            messages.error(request, ' '.join(error.messages), extra_tags='equipment-delete')
+            return redirect(reference_detail_redirect_url(record_id) + '#equipment-actions')
         except IntegrityError:
-            messages.error(request, 'Не удалось удалить экскаватор. Проверьте связанные записи.')
-            return redirect(reference_detail_redirect_url(record_id))
+            messages.error(
+                request,
+                'Удаление не выполнено. Проверьте связанные записи и обновите карточку.',
+                extra_tags='equipment-delete',
+            )
+            return redirect(reference_detail_redirect_url(record_id) + '#equipment-actions')
         if deleted_number is None:
             messages.info(request, 'Карточка экскаватора уже удалена.')
         else:
@@ -3055,6 +3067,11 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
             submitted=pin_action is not None,
         )
 
+    show_equipment_delete = (
+        reference_code == 'equipment'
+        and selected_record is not None
+        and selected_record.equipment_type.name == 'Экскаватор'
+    )
     response = render(
         request,
         'users/system_admin_reference_detail.html',
@@ -3065,10 +3082,9 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
             'form': form,
             'selected_record': selected_record,
             'machine_pin': pin_card,
-            'show_equipment_delete': bool(
-                reference_code == 'equipment'
-                and selected_record
-                and selected_record.equipment_type.name == 'Экскаватор'
+            'show_equipment_delete': show_equipment_delete,
+            'equipment_delete_blocker': (
+                excavator_deletion_blocker(selected_record) if show_equipment_delete else ''
             ),
             'machine_pin_action_url': (
                 reference_detail_redirect_url(selected_record.id) + '#contractor-machine-pin' if pin_card else ''

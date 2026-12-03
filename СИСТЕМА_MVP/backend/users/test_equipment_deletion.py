@@ -59,14 +59,22 @@ class ExcavatorDeletionTests(WorkAssignmentFixtureMixin, TestCase):
         machine.is_active = False
         machine.save(update_fields=['is_active'])
 
+        card = self.admin_client.get(self.card(machine))
+        blocker = f'Есть связанные записи — {EmployeeShift._meta.verbose_name_plural.lower()}'
+        self.assertContains(card, blocker)
+        self.assertContains(card, 'disabled aria-describedby="equipment-delete-blocker"')
+        self.assertNotContains(card, 'value="delete_equipment"')
         result = self.delete(machine, follow=True)
-        self.assertContains(result, 'У экскаватора есть связанные рабочие записи.')
+        self.assertContains(result, blocker)
+        self.assertEqual(result.redirect_chain[0], (self.card(machine) + '#equipment-actions', 302))
         self.assertEqual(EmployeeShift.objects.get(pk=shift.pk).equipment_id, machine.pk)
         self.assertTrue(Equipment.objects.filter(pk=machine.pk).exists())
 
     def test_placement_that_would_cascade_blocks_deletion(self):
         placement = ExcavatorPlacement.objects.create(excavator=self.machine, zone=ExcavatorPlacement.Zone.ACTIVE)
-        self.assertContains(self.delete(self.machine, follow=True), 'У экскаватора есть связанные рабочие записи.')
+        blocker = f'Есть связанные записи — {ExcavatorPlacement._meta.verbose_name_plural.lower()}'
+        self.assertContains(self.admin_client.get(self.card(self.machine)), blocker)
+        self.assertContains(self.delete(self.machine, follow=True), blocker)
         self.assertTrue(ExcavatorPlacement.objects.filter(pk=placement.pk).exists())
 
     def test_contractor_with_active_pin_must_disable_it_before_deletion(self):
@@ -75,7 +83,8 @@ class ExcavatorDeletionTests(WorkAssignmentFixtureMixin, TestCase):
             garage_number='ТМС-001', equipment_type=self.excavator_type, is_own=False, contractor_organization=company,
         )
         change_machine_pins(machine, action='issue', shift_types=('day',))
-        self.assertContains(self.delete(machine, follow=True), 'Сначала отключите действующие PIN')
+        self.assertContains(self.admin_client.get(self.card(machine)), 'Для удаления сначала отключите действующие PIN')
+        self.assertContains(self.delete(machine, follow=True), 'Для удаления сначала отключите действующие PIN')
         self.assertTrue(Equipment.objects.filter(pk=machine.pk).exists())
 
         change_machine_pins(machine, action='disable', shift_types=('day',))
