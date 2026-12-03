@@ -1876,9 +1876,9 @@ class SettlementControlHttpLifecycleTests(
         self.assertContains(response, self.acquire_url)
         self.assertContains(response, self.heartbeat_url)
         self.assertContains(response, self.release_url)
-        self.assertEqual(response.content.count(b'-settlement-map-v39'), 5)
-        self.assertContains(response, 'js/settlement-temporary-placement.js')
-        self.assertContains(response, 'js/settlement-clerk-shift.js')
+        release = response.context['static_asset_release']
+        self.assertContains(response, f'/static/js/settlement-temporary-placement.js?v={release}-')
+        self.assertContains(response, f'/static/js/settlement-clerk-shift.js?v={release}-')
         self.assertNotContains(response, '-settlement-map-v37')
         self.assertNotContains(response, '-settlement-map-v36')
         self.assertNotContains(response, '-settlement-map-v35')

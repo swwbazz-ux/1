@@ -641,9 +641,12 @@ class ArrivalRosterCohortProvenanceSchemaTests(TestCase):
             ('settlement', '0019_cohort_member_watch_profile_provenance'),
             MigrationLoader(None).graph.nodes,
         )
-        self.assertEqual(
-            MigrationLoader(None).graph.leaf_nodes('settlement'),
-            [('settlement', '0023_alter_settlementplacementevent_event_type')],
+        graph = MigrationLoader(None).graph
+        leaves = graph.leaf_nodes('settlement')
+        self.assertEqual(len(leaves), 1)
+        self.assertIn(
+            ('settlement', '0019_cohort_member_watch_profile_provenance'),
+            graph.forwards_plan(leaves[0]),
         )
 
 

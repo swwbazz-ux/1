@@ -243,6 +243,7 @@ class ExternalResidentCardViewTests(TestCase):
                 'position_title',
                 'organization',
                 'phone',
+                'personnel_number',
                 'external_sex',
             },
         )
@@ -371,7 +372,7 @@ class ExternalResidentCardViewTests(TestCase):
         self.authenticate()
         self.acquire_control()
 
-        for field_name in ('full_name', 'position_title', 'organization', 'phone'):
+        for field_name in ('full_name', 'organization', 'phone'):
             with self.subTest(field=field_name):
                 response = self.post_create(**{field_name: '   '})
                 self.assertEqual(response.status_code, 400)
@@ -380,6 +381,15 @@ class ExternalResidentCardViewTests(TestCase):
                     'settlement.resident.required_field',
                 )
                 self.assertFalse(SettlementResident.objects.exists())
+
+    def test_create_accepts_blank_position_title(self):
+        self.authenticate()
+        self.acquire_control()
+
+        response = self.post_create(position_title='   ')
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(SettlementResident.objects.get().position_title, '')
 
     def test_create_rejects_internal_resident_type(self):
         self.authenticate()
@@ -436,7 +446,6 @@ class ExternalResidentCardViewTests(TestCase):
         }
 
         for override, expected_code in (
-            ({'position_title': '   '}, 'settlement.resident.required_field'),
             ({'phone': ''}, 'settlement.resident.required_field'),
             (
                 {'resident_type': SettlementResident.ResidentType.EMPLOYEE},
@@ -786,10 +795,14 @@ class ExternalResidentMapRenderQaTests(TestCase):
                 reverse('settlement_external_resident_create'),
             ),
         )
-        self.assertContains(response, 'js/settlement-external-residents.js')
-        self.assertContains(response, 'js/settlement-temporary-placement.js')
-        self.assertContains(response, 'js/settlement-clerk-shift.js')
-        self.assertEqual(response.content.count(b'-settlement-map-v39'), 5)
+        release = response.context['static_asset_release']
+        for asset in (
+            'settlement-external-residents.js',
+            'settlement-temporary-placement.js',
+            'settlement-clerk-shift.js',
+        ):
+            with self.subTest(asset=asset):
+                self.assertContains(response, f'/static/js/{asset}?v={release}-')
         self.assertNotContains(response, 'settlement-map-v37')
         self.assertNotContains(response, 'settlement-map-v36')
         self.assertNotContains(response, 'settlement-map-v35')

@@ -555,9 +555,12 @@ class CohortMemberWatchProfileProvenanceSchemaTests(TestCase):
         )
         self.assertFalse(defaults['watch_profile_fingerprint'].preserve_default)
         self.assertEqual(defaults['watch_profile_fingerprint'].field.default, '')
-        self.assertEqual(
-            MigrationLoader(None).graph.leaf_nodes('settlement'),
-            [('settlement', '0023_alter_settlementplacementevent_event_type')],
+        graph = MigrationLoader(None).graph
+        leaves = graph.leaf_nodes('settlement')
+        self.assertEqual(len(leaves), 1)
+        self.assertIn(
+            ('settlement', '0019_cohort_member_watch_profile_provenance'),
+            graph.forwards_plan(leaves[0]),
         )
 
 

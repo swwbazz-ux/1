@@ -3989,8 +3989,12 @@ class PhysicalRoomSexRestrictionMigrationTests(TransactionTestCase):
         PhysicalRoomAfter = self.apps.get_model('settlement', 'PhysicalRoom')
 
         self.assertEqual(
-            PhysicalRoomAfter.objects.filter(pk__in=self.room_ids).count(),
-            60,
+            set(
+                PhysicalRoomAfter.objects
+                .filter(pk__in=self.room_ids)
+                .values_list('pk', flat=True)
+            ),
+            set(self.room_ids),
         )
         self.assertEqual(
             set(
