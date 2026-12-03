@@ -237,7 +237,7 @@ ROLE_APPS = (
         icon_slug='driver',
         manifest_url='/driver.webmanifest',
         service_worker_url='/driver-sw.js',
-        shell_version='driver-mobile-shell-v386',
+        shell_version='driver-mobile-shell-v387',
     ),
     RoleApp(
         role_code='excavator_operator',
