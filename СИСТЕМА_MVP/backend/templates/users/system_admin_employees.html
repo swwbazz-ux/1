@@ -96,7 +96,7 @@
             </div>
             <div class="field select-field">
                 <label for="employee-status">Статус сотрудника</label>
-                <select id="employee-status" name="status">
+                <select id="employee-status" name="status" {% if show_active_mining_masters %}disabled{% endif %}>
                     <option value="">Все статусы</option>
                     {% for value, label in statuses %}
                         <option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>
