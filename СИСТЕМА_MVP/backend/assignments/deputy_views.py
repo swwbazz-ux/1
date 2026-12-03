@@ -1671,9 +1671,11 @@ def deputy_mining_manager_publish_view(request):
         'deputy_mining_manager_export',
         args=[published_plan.id],
     )
+    publication_unchanged = published_plan.pk != plan.pk
+    next_payload['publication_unchanged'] = publication_unchanged
     return JsonResponse({
         'ok': True,
-        'published': True,
+        'published': not publication_unchanged,
         'payload': next_payload,
     })
 
