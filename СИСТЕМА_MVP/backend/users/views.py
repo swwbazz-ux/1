@@ -2744,7 +2744,7 @@ def _rating_period_automation_context():
 
 
 def system_admin_reference_detail_view(request, reference_code):
-    from .excavator_machine_access import machine_slot
+    from .excavator_machine_access import machine_is_eligible
 
     access = require_admin_access(request)
     if not access:
@@ -2970,7 +2970,7 @@ def system_admin_reference_detail_view(request, reference_code):
             'form': form,
             'selected_record': selected_record,
             'supports_machine_pin': bool(
-                reference_code == 'equipment' and selected_record and machine_slot(selected_record)
+                reference_code == 'equipment' and selected_record and machine_is_eligible(selected_record)
             ),
             'records': records,
             'records_total': count_queryset.count(),

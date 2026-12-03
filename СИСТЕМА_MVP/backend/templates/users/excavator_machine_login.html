@@ -1,6 +1,6 @@
 {% extends "users/login.html" %}
 
-{% block title %}Вход подрядчика · {{ equipment.garage_number }}{% endblock %}
+{% block title %}Вход подрядчиков{% if equipment %} · {{ equipment.garage_number }}{% endif %}{% endblock %}
 
 {% block login_form %}
 <form method="post" data-machine-pin-login data-login-combined="true"
@@ -10,17 +10,17 @@
         <img src="{{ login_role_app.icon_180_url }}" width="72" height="72" alt="">
         <span>Подрядный экскаватор</span>
     </div>
-    <h1>{{ equipment.garage_number }}</h1>
+    <h1>{% if equipment %}{{ equipment.garage_number }}{% else %}Вход подрядчиков{% endif %}</h1>
     <div class="shared-shift-login-field">
-        <span><label for="machine-pin">PIN машины</label></span>
+        <span><label for="machine-pin">{% if equipment %}PIN машины{% else %}PIN смены{% endif %}</label></span>
         <span class="login-pin-shell credential-field">
             <input id="machine-pin" name="pin" type="password" inputmode="numeric"
-                   autocomplete="off" enterkeyhint="go" maxlength="8" pattern="[0-9]{8}"
-                   placeholder="••••••••" data-pin-input aria-describedby="machine-pin-hint{% if error %} machine-pin-error{% endif %}"
+                   autocomplete="off" enterkeyhint="go" maxlength="{{ pin_length }}" pattern="{{ pin_pattern }}"
+                   placeholder="{{ pin_placeholder }}" data-pin-input aria-describedby="machine-pin-hint{% if error %} machine-pin-error{% endif %}"
                    {% if error %}aria-invalid="true"{% endif %} required>
             {% include "includes/credential_visibility_button.html" with field_id="machine-pin" login_style=True only %}
         </span>
-        <small id="machine-pin-hint" class="input-hint">Введите 8 цифр</small>
+        <small id="machine-pin-hint" class="input-hint">Введите {{ pin_length }} цифр</small>
     </div>
     {% if error %}
         <div id="machine-pin-error" class="mobile-role-login__feedback" role="alert">

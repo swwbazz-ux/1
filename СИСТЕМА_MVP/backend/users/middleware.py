@@ -250,6 +250,7 @@ class ActiveRoleSessionMiddleware:
         '/settlement/login/',
         '/timekeeper/login/',
         '/timekeeper/logout/',
+        '/excavator/contractor/',
         '/excavator/contractor/528/',
         '/excavator/contractor/530/',
     }

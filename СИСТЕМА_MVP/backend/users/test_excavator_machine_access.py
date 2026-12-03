@@ -1,6 +1,8 @@
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.contrib.auth.hashers import make_password
+from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -11,21 +13,26 @@ from references.models import DumpPoint, Equipment, RockType, TruckCapacityRule
 from shifts.models import EmployeeShift
 from trips.models import Trip
 
-from .excavator_machine_access import machine_access_queryset, set_machine_access
-from .models import ContractorOrganization, Role
+from .excavator_machine_access import MAX_LOGIN_FAILURES, machine_access_queryset, machine_actor_key
+from .models import ContractorOrganization, Employee, EmployeeAccess, Role
 from .work_profiles import eligible_employee_ids_for_work_role
 
 
-@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+@override_settings(
+    PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'],
+    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'test-machine-pin'}},
+)
 class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
     def setUp(self):
         super().setUp()
+        cache.clear()
         company = ContractorOrganization.objects.create(name='Подрядчик ТМС')
         self.machine = self.create_machine('ТМС 528', company)
         self.other_machine = self.create_machine('ТМС-530', company)
         admin_role = Role.objects.create(code='admin', name='Системный администратор')
         self.admin = self.create_employee_with_access('Ответственный', admin_role, '981234')
         self.admin_client = self.authenticated_client(self.admin, admin_role)
+        self.login = reverse('machine_excavator_login')
 
     def create_machine(self, number, company):
         return Equipment.objects.create(
@@ -33,14 +40,17 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
             is_own=False, contractor_organization=company,
         )
 
-    def issue(self, machine):
+    def issue(self, machine, shift='both'):
         url = reverse('machine_excavator_manage', args=[machine.pk])
-        response = self.admin_client.post(url, {'action': 'issue'})
+        response = self.admin_client.post(url, {'action': f'issue:{shift}'})
         self.assertEqual(response.status_code, 200)
-        pin = response.context['pin']
-        self.assertContains(response, pin)
-        self.assertNotContains(self.admin_client.get(url), pin)
-        return pin
+        pins = {row['shift']: row['pin'] for row in response.context['pin_rows'] if row['pin']}
+        self.assertEqual(set(pins), {'day', 'night'} if shift == 'both' else {shift}, response.content)
+        for pin in pins.values():
+            self.assertRegex(pin, r'^[0-9]{10}$')
+            self.assertContains(response, pin)
+            self.assertNotContains(self.admin_client.get(url), pin)
+        return pins if shift == 'both' else pins[shift]
 
     def open_shift(self, client, action_id, **payload):
         return client.post(reverse('excavator_shift_action'), {
@@ -49,12 +59,12 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         }, content_type='application/json')
 
     def test_machine_login_open_load_close_without_personnel_assignment(self):
-        pin = self.issue(self.machine)
-        access = machine_access_queryset(self.machine).get()
+        pin = self.issue(self.machine, 'night')
+        access = machine_access_queryset(self.machine, 'night').get()
         crew = Client()
-        login = reverse('machine_excavator_login', args=['528'])
-        self.assertContains(crew.get(login), 'ТМС 528')
-        self.assertRedirects(crew.post(login, {'pin': pin}), reverse('excavator_work'))
+        self.assertContains(crew.get(self.login), 'Вход подрядчиков')
+        self.assertNotContains(crew.get(self.login), 'name="phone"')
+        self.assertRedirects(crew.post(self.login, {'pin': pin}), reverse('excavator_work'))
         self.assertNotEqual(access.access_code, pin)
         self.assertFalse(access.employee.phone)
         self.assertNotIn(access.employee_id, eligible_employee_ids_for_work_role('excavator_operator'))
@@ -62,9 +72,7 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         self.assertNotContains(self.admin_client.get(reverse('system_admin_employees')), 'ТМС 528')
 
         self.assertContains(crew.get(reverse('excavator_work')), 'ТМС 528')
-        with patch('users.excavator_machine_access.production_shift_context') as shift_context:
-            shift_context.return_value.shift_type = 'night'
-            opened = self.open_shift(crew, 'tms528-open', excavator_id=self.other_machine.pk, shift_type='day')
+        opened = self.open_shift(crew, 'tms528-open', excavator_id=self.other_machine.pk, shift_type='day')
         self.assertEqual(opened.status_code, 200, opened.content)
         shift = EmployeeShift.objects.get(pk=opened.json()['shift_id'])
         self.assertEqual((shift.equipment, shift.shift_type), (self.machine, 'night'))
@@ -98,34 +106,86 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         self.assertFalse(EquipmentAssignment.objects.filter(employee=access.employee).exists())
 
     def test_pin_isolated_by_machine_and_reset_revokes_active_session(self):
-        with patch('users.excavator_machine_access.secrets.randbelow', side_effect=[12983572, 72549831, 83492516]):
-            first_pin = self.issue(self.machine)
-            other_pin = self.issue(self.other_machine)
+        # The second random draw collides with another machine's PIN and is retried.
+        with patch('users.excavator_machine_access.secrets.randbelow', side_effect=[12983572, 12983572, 72549831, 83492516]):
+            first_pin = self.issue(self.machine, 'day')
+            other_pin = self.issue(self.other_machine, 'day')
+            self.assertNotEqual(first_pin, other_pin)
             first = Client()
             other = Client()
-            login = reverse('machine_excavator_login', args=['528'])
-            self.assertEqual(first.post(login, {'pin': other_pin}).status_code, 400)
-            self.assertRedirects(first.post(login, {'pin': first_pin}), reverse('excavator_work'))
+            self.assertRedirects(first.post(self.login, {'pin': first_pin}), reverse('excavator_work'))
             earlier_shift = self.open_shift(first, 'tms528-before-pin-reset').json()['shift_id']
-            self.assertRedirects(other.post(reverse('machine_excavator_login', args=['530']), {
+            self.assertRedirects(other.post(self.login, {
                 'pin': other_pin,
             }), reverse('excavator_work'))
-            new_pin = self.issue(self.machine)
+            new_pin = self.issue(self.machine, 'day')
         self.assertEqual(self.open_shift(first, 'stale-login').status_code, 409)
-        self.assertEqual(first.post(login, {'pin': first_pin}).status_code, 400)
-        self.assertRedirects(first.post(login, {'pin': new_pin}), reverse('excavator_work'))
+        self.assertEqual(first.post(self.login, {'pin': first_pin}).status_code, 400)
+        self.assertRedirects(first.post(self.login, {'pin': new_pin}), reverse('excavator_work'))
         self.assertEqual(first.get(reverse('excavator_work')).context['open_shift'].pk, earlier_shift)
         opened = self.open_shift(other, 'tms530-open')
         self.assertEqual(opened.status_code, 200, opened.content)
         self.assertEqual(opened.json()['equipment_id'], self.other_machine.pk)
 
     def test_guesses_are_limited_and_only_admin_can_issue(self):
-        pin = set_machine_access(self.machine, enabled=True)
+        pin = self.issue(self.machine, 'night')
         crew = Client()
-        url = reverse('machine_excavator_login', args=['528'])
         issue = reverse('machine_excavator_manage', args=[self.machine.pk])
-        self.assertEqual(crew.post(issue, {'action': 'issue'}).status_code, 404)
-        wrong = '12345678' if pin != '12345678' else '87654321'
-        for _ in range(5):
-            self.assertEqual(crew.post(url, {'pin': wrong}).status_code, 400)
-        self.assertEqual(Client().post(url, {'pin': pin}).status_code, 429)
+        self.assertEqual(crew.post(issue, {'action': 'issue:both'}).status_code, 404)
+        wrong = '1234567890' if pin != '1234567890' else '9876543210'
+        for _ in range(MAX_LOGIN_FAILURES):
+            self.assertEqual(crew.post(self.login, {'pin': wrong}).status_code, 400)
+        self.assertEqual(Client().post(self.login, {'pin': pin}).status_code, 429)
+
+    def test_new_contractor_machine_supports_both_shifts_without_a_new_route(self):
+        company = ContractorOrganization.objects.create(name='Другой подрядчик')
+        machine = self.create_machine('SANY SY750 №105', company)
+        card = reverse('system_admin_reference_detail', args=['equipment']) + f'?edit={machine.pk}'
+        self.assertContains(self.admin_client.get(card), 'PIN подрядной машины')
+        pins = self.issue(machine)
+        clients = {shift: Client() for shift in pins}
+        for kind, pin in pins.items():
+            self.assertRedirects(clients[kind].post(self.login, {'pin': pin}), reverse('excavator_work'))
+            self.assertContains(clients[kind].get(reverse('excavator_work')), machine.garage_number)
+        self.assertNotEqual(pins['day'], pins['night'])
+        opened = self.open_shift(clients['day'], 'new-machine-day', shift_type='night')
+        self.assertEqual(opened.status_code, 200, opened.content)
+        shift = EmployeeShift.objects.get(pk=opened.json()['shift_id'])
+        self.assertEqual((shift.equipment, shift.shift_type), (machine, 'day'))
+        self.assertEqual(self.open_shift(clients['night'], 'overlap').status_code, 409)
+        forged = clients['night'].post(reverse('excavator_shift_action'), {
+            'action': 'close', 'shift_id': shift.pk, 'client_action_id': 'night-closes-day',
+            'fuel': '460', 'engine_hours': '81',
+        }, content_type='application/json')
+        self.assertEqual(forged.status_code, 409)
+        shift.refresh_from_db()
+        self.assertIsNone(shift.closed_at)
+
+    def test_legacy_pin_stays_available_until_old_shift_is_closed_and_admin_disables_it(self):
+        employee = Employee.objects.create(
+            full_name=self.machine.garage_number,
+            personnel_number=machine_actor_key(self.machine.pk),
+            status=Employee.Status.ACTIVE,
+        )
+        old_access = EmployeeAccess.objects.create(
+            employee=employee, role=self.excavator_role, access_code=make_password('72493851'),
+            status=EmployeeAccess.Status.ACTIVATED,
+        )
+        old_login = reverse('machine_excavator_legacy_login', args=['528'])
+        crew = Client()
+        self.assertRedirects(crew.post(old_login, {'pin': '72493851'}), reverse('excavator_work'))
+        opened = self.open_shift(crew, 'legacy-open')
+        self.assertEqual(opened.status_code, 200, opened.content)
+        self.issue(self.machine)
+        manage = reverse('machine_excavator_manage', args=[self.machine.pk])
+        self.assertContains(
+            self.admin_client.post(manage, {'action': 'disable_legacy'}),
+            'Сначала закройте смену',
+        )
+        shift = EmployeeShift.objects.get(pk=opened.json()['shift_id'])
+        shift.closed_at = timezone.now()
+        shift.save(update_fields=['closed_at'])
+        self.assertEqual(self.admin_client.post(manage, {'action': 'disable_legacy'}).status_code, 200)
+        old_access.refresh_from_db()
+        self.assertFalse(old_access.is_active)
+        self.assertRedirects(crew.get(old_login), self.login)

@@ -89,7 +89,8 @@ from .views import (
 )
 
 urlpatterns = [
-    path('excavator/contractor/<slug:slot>/', machine_excavator_login, name='machine_excavator_login'),
+    path('excavator/contractor/', machine_excavator_login, name='machine_excavator_login'),
+    path('excavator/contractor/<slug:slot>/', machine_excavator_login, name='machine_excavator_legacy_login'),
     path('system-admin/contractor-excavator/<int:equipment_id>/', machine_excavator_manage, name='machine_excavator_manage'),
     path('session-heartbeat/', application_session_heartbeat_view, name='application_session_heartbeat'),
     path('push/key/', push_public_key_view, name='push_public_key'),

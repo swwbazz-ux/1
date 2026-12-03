@@ -5,14 +5,18 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from shifts.models import ShiftType
+
 from .excavator_machine_access import (
     MACHINE_ROLE,
+    SHIFT_PIN_LENGTH,
+    change_machine_pins,
     eligible_machine_queryset,
     machine_access_queryset,
     machine_for_slot,
-    machine_slot,
-    set_machine_access,
-    sign_in_to_machine,
+    machine_is_eligible,
+    sign_in_by_shift_pin,
+    sign_in_to_legacy_machine,
 )
 from .models import Role
 from .role_apps import get_role_app, get_role_app_for_request
@@ -20,27 +24,36 @@ from .role_apps import get_role_app, get_role_app_for_request
 
 @never_cache
 @require_http_methods(['GET', 'POST'])
-def machine_excavator_login(request, slot):
+def machine_excavator_login(request, slot=None):
     role_app = get_role_app_for_request(request)
     if role_app and role_app.role_code != MACHINE_ROLE:
         raise Http404
-    equipment = machine_for_slot(slot)
-    if not equipment:
-        raise Http404
+    equipment = machine_for_slot(slot) if slot else None
+    if slot and (
+        not equipment or not machine_access_queryset(equipment).filter(is_active=True).exists()
+    ):
+        return redirect('machine_excavator_login')
     error = ''
     status = 200
+    pin_length = 8 if equipment else SHIFT_PIN_LENGTH
     if request.method == 'POST':
-        result = sign_in_to_machine(request, equipment, request.POST.get('pin', '').strip())
+        pin = request.POST.get('pin', '').strip()
+        result = (
+            sign_in_to_legacy_machine(request, equipment, pin) if equipment else sign_in_by_shift_pin(request, pin)
+        )
         if result == 'ok':
             return redirect('excavator_work')
         if result == 'retry':
             error = 'Слишком много попыток. Попробуйте снова через несколько минут.'
             status = 429
         else:
-            error = 'PIN не подошёл или доступ к машине отключён.'
+            error = 'PIN не подошёл или доступ отключён.'
             status = 400
     return render(request, 'users/excavator_machine_login.html', {
         'equipment': equipment,
+        'pin_length': pin_length,
+        'pin_pattern': rf'[0-9]{{{pin_length}}}',
+        'pin_placeholder': '•' * pin_length,
         'error': error,
         'login_role_app': get_role_app(MACHINE_ROLE),
         'combined_mobile_login': True,
@@ -58,34 +71,54 @@ def machine_excavator_manage(request, equipment_id):
     if not access or not role_session_state(request, access)['is_active']:
         raise Http404
     equipment = eligible_machine_queryset().filter(pk=equipment_id).first()
-    slot = machine_slot(equipment) if equipment else None
-    if not slot or machine_for_slot(slot) != equipment:
+    if not equipment or not machine_is_eligible(equipment):
         raise Http404
-    pin = None
+    pins = {}
     error = ''
     if request.method == 'POST':
-        action = request.POST.get('action')
-        if action not in {'issue', 'disable'}:
+        action = request.POST.get('action', '')
+        operation, _, shift = action.partition(':')
+        if action == 'disable_legacy':
+            shift_types = ()
+        elif operation == 'issue' and shift == 'both':
+            shift_types = tuple(ShiftType.values)
+        elif operation in {'issue', 'disable'} and shift in ShiftType.values:
+            shift_types = (shift,)
+        else:
             raise Http404
         try:
-            pin = set_machine_access(equipment, enabled=action == 'issue')
-        except (ValidationError, Role.DoesNotExist):
-            error = 'Доступ не изменился. Проверьте карточку техники и активность роли Экскаваторщика.'
+            pins = change_machine_pins(equipment, action=operation, shift_types=shift_types)
+        except ValidationError as validation:
+            error = ' '.join(validation.messages)
+        except Role.DoesNotExist:
+            error = 'Проверьте, что роль Экскаваторщика активна.'
         else:
             log_admin_action(
                 access.employee,
-                'Выдан PIN подрядной машины' if pin else 'Отключён доступ подрядной машины',
+                'Выдан PIN смены подрядной машины' if pins else 'Отключён PIN подрядной машины',
                 equipment,
+                comment=', '.join(ShiftType(shift).label for shift in shift_types) or 'Старый вход по ссылке машины',
             )
-    login_path = reverse('machine_excavator_login', args=[slot])
+    login_path = reverse('machine_excavator_login')
+    pin_rows = [
+        {
+            'shift': shift,
+            'label': 'Дневная смена' if shift == ShiftType.DAY else 'Ночная смена',
+            'enabled': machine_access_queryset(equipment, shift).filter(is_active=True).exists(),
+            'pin': pins.get(shift),
+        }
+        for shift in ShiftType.values
+    ]
     return render(request, 'users/excavator_machine_manage.html', {
         'equipment': equipment,
-        'pin': pin,
+        'pin_rows': pin_rows,
+        'has_new_pins': bool(pins),
+        'no_pins_enabled': not any(row['enabled'] for row in pin_rows),
+        'legacy_enabled': machine_access_queryset(equipment).filter(is_active=True).exists(),
         'error': error,
         'login_url': (
             'https://excavator.driverform.ru' + login_path
             if request.get_host().split(':')[0].endswith('driverform.ru')
             else request.build_absolute_uri(login_path)
         ),
-        'enabled': machine_access_queryset(equipment).filter(is_active=True).exists(),
     })

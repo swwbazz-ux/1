@@ -5,20 +5,31 @@
     <section class="card">
         <h1>Доступ для {{ equipment.garage_number }}</h1>
         {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-        {% if pin %}
-            <p>Новый PIN <strong>{{ pin }}</strong></p>
-            <p>Скопируйте PIN сейчас. После ухода со страницы его можно только заменить.</p>
-        {% endif %}
-        {% if enabled %}
-            <p><a href="{{ login_url }}">Вход для бригады {{ equipment.garage_number }}</a></p>
-            <p>Новый PIN завершит предыдущий вход. Открытая смена сохранится.</p>
-        {% else %}
-            <p>Доступ отключён.</p>
+        <p><a href="{{ login_url }}">Единый вход для подрядчиков</a></p>
+        {% if has_new_pins %}
+            <p>Скопируйте выданные PIN сейчас. После ухода со страницы их можно будет только заменить.</p>
         {% endif %}
         <form method="post" class="form">
             {% csrf_token %}
-            <button type="submit" name="action" value="issue">{% if enabled %}Заменить PIN{% else %}Выдать PIN{% endif %}</button>
-            {% if enabled %}<button type="submit" name="action" value="disable">Отключить доступ</button>{% endif %}
+            {% if no_pins_enabled %}
+                <button type="submit" name="action" value="issue:both">Выдать оба PIN</button>
+            {% endif %}
+            {% for row in pin_rows %}
+                <section aria-labelledby="pin-{{ row.shift }}-heading">
+                    <h2 id="pin-{{ row.shift }}-heading">{{ row.label }}</h2>
+                    {% if row.pin %}<p>Новый PIN <strong>{{ row.pin }}</strong></p>{% endif %}
+                    <p>{% if row.enabled %}Доступ выдан{% else %}Доступ отключён{% endif %}</p>
+                    <button type="submit" name="action" value="issue:{{ row.shift }}">{% if row.enabled %}Заменить PIN{% else %}Выдать PIN{% endif %}</button>
+                    {% if row.enabled %}<button type="submit" name="action" value="disable:{{ row.shift }}">Отключить PIN</button>{% endif %}
+                </section>
+            {% endfor %}
+            {% if legacy_enabled %}
+                <section aria-labelledby="legacy-pin-heading">
+                    <h2 id="legacy-pin-heading">Старый PIN</h2>
+                    <p>Действует по старой ссылке машины. После выдачи обоих новых кодов и закрытия старой смены его можно отключить.</p>
+                    <button type="submit" name="action" value="disable_legacy">Отключить старый PIN</button>
+                </section>
+            {% endif %}
         </form>
         <p><a href="{% url 'system_admin_reference_detail' 'equipment' %}?edit={{ equipment.pk }}">Карточка техники</a></p>
     </section>
