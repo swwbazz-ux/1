@@ -230,7 +230,8 @@ final class TabletKioskController {
         String[] choices = {
             "Включить рабочий режим", "Приостановить защиту для обслуживания",
             "Настроить Wi-Fi", "Открыть настройки Android", "Сохранённые отчёты", "Изменить служебный PIN",
-            "Подключение служебного MAX", "Помощник подключения ТВ", "Снять управление этим планшетом"
+            "Подключение служебного MAX", "Получатель в MAX",
+            "Помощник подключения ТВ", "Снять управление этим планшетом"
         };
         dialog = new AlertDialog.Builder(activity).setTitle("Обслуживание планшета")
             .setMessage(status).setPositiveButton("Действия", (unused, which) -> {
@@ -243,7 +244,8 @@ final class TabletKioskController {
                         else if (index == 4) showReports();
                         else if (index == 5) { if (pauseKiosk()) showPinSetup(true); }
                         else if (index == 6) TabletMaxSetup.show(activity, TabletMaxBackground.get(activity));
-                        else if (index == 7) openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                        else if (index == 7) TabletMaxDestinationDialog.show(activity, TabletMaxBackground.get(activity));
+                        else if (index == 8) openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS);
                         else confirmDeprovision();
                     }).setNegativeButton("Закрыть", null).create();
                 showSecure(dialog);

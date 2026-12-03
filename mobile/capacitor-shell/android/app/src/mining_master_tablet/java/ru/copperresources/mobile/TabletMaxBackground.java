@@ -14,6 +14,11 @@ import android.widget.Toast;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,7 +27,9 @@ import org.json.JSONObject;
 
 /** Encrypted durable outbox. Networking never starts an Activity or controls another application's UI. */
 final class TabletMaxBackground {
-    interface Result { void done(JSONObject value); void failed(String message); }
+    interface Result<T> { void done(T value); void failed(String message); }
+    record DestinationChoices(long owner, TabletMaxDestination current, List<TabletMaxDestination> options) {}
+    private static final String SETUP_REQUIRED = "Сначала подключите служебный MAX в обслуживании планшета.";
     private static final int JOB = 84350;
     private static TabletMaxBackground instance;
     static synchronized TabletMaxBackground get(Context context) {
@@ -78,7 +85,7 @@ final class TabletMaxBackground {
     }
     private static boolean ready(JSONObject s) { return !s.optString("token").isEmpty() && !s.optBoolean("auth_required"); }
     void cancelPairing() { cancelPairing = true; }
-    void startPairing(Result result) {
+    void startPairing(Result<JSONObject> result) {
         cancelPairing = false;
         control.execute(() -> {
             try {
@@ -86,16 +93,11 @@ final class TabletMaxBackground {
                 try (TabletMaxWire wire = new TabletMaxWire(s.getString("device_id"))) {
                     if (!s.optString("token").isEmpty()) {
                         try {
-                            JSONObject login = wire.login(s.getString("token"));
-                            long self = login.getJSONObject("profile").getJSONObject("contact").getLong("id");
-                            if (self != s.getLong("self_id")) throw new IllegalStateException("max_session_owner");
-                            TabletMaxWire.Recipient recipient = wire.verifyRecipient(login, self);
-                            long chat = recipient.chat;
-                            store.change(state -> state.put("chat_id", chat).put("recipient_id", recipient.user).put("auth_required", false));
+                            checkedLogin(wire, s);
                             android.util.Log.i("MiningMasterTablet", "max_background event=paired");
                             main.post(() -> result.done(new JSONObject())); kick(); return;
                         } catch (TabletMaxWire.Rejected invalid) {
-                            store.change(state -> { state.remove("token"); state.put("auth_required", true); });
+                            // Only ask for a new QR authorization after MAX rejected the saved token.
                         }
                     }
                     long pairingDeadline = System.currentTimeMillis() + 15 * 60_000L;
@@ -114,14 +116,9 @@ final class TabletMaxBackground {
                             long self = contact.getLong("id");
                             if (!"Горный мастер".equalsIgnoreCase(TabletMaxWire.name(contact)) || (s.optLong("self_id") != 0 && s.getLong("self_id") != self))
                                 throw new IllegalStateException("max_service_account_identity");
-                            // Preserve the verified own-account authorization even if
-                            // recipient binding requires another compatibility check.
-                            store.change(state -> state.put("token", login.optString("token", token)).put("self_id", self).put("auth_required", true));
-                            TabletMaxWire.Recipient recipient = wire.verifyRecipient(login, self);
-                            long chat = recipient.chat;
                             if (cancelPairing) return;
                             store.change(state -> state.put("token", login.optString("token", token)).put("self_id", self)
-                                .put("chat_id", chat).put("recipient_id", recipient.user).put("auth_required", false));
+                                .put("auth_required", false));
                             android.util.Log.i("MiningMasterTablet", "max_background event=paired");
                             main.post(() -> result.done(new JSONObject())); kick(); return;
                         }
@@ -133,25 +130,112 @@ final class TabletMaxBackground {
             } catch (Exception failure) { diagnostic("pairing_failed", failure); if (!cancelPairing) main.post(() -> result.failed("Не удалось подтвердить служебный аккаунт MAX. Попробуйте новое подключение.")); }
         });
     }
+    private JSONObject checkedLogin(TabletMaxWire wire, JSONObject saved) throws Exception {
+        String token = saved.getString("token");
+        long owner = saved.getLong("self_id");
+        JSONObject login;
+        try {
+            login = wire.login(token);
+        } catch (TabletMaxWire.Rejected rejected) {
+            store.change(state -> {
+                if (state.optLong("self_id") == owner && token.equals(state.optString("token"))) {
+                    state.put("auth_required", true);
+                }
+            });
+            throw rejected;
+        }
+        if (owner == 0 || login.getJSONObject("profile").getJSONObject("contact").getLong("id") != owner) {
+            throw new IllegalStateException("max_session_owner");
+        }
+        String renewed = login.optString("token");
+        if ((!renewed.isEmpty() && !renewed.equals(token)) || saved.optBoolean("auth_required")) {
+            store.change(state -> {
+                if (state.optLong("self_id") == owner && token.equals(state.optString("token"))) {
+                    state.put("token", renewed.isEmpty() ? token : renewed).put("auth_required", false);
+                }
+            });
+        }
+        return login;
+    }
+
+    void loadDestinations(Result<DestinationChoices> result) {
+        control.execute(() -> {
+            try {
+                JSONObject state = store.read();
+                if (!ready(state)) {
+                    main.post(() -> result.failed(SETUP_REQUIRED));
+                    return;
+                }
+                TabletMaxDestination selected = TabletMaxDestination.current(state);
+                if (!internetAvailable()) {
+                    String message = "Подключите интернет, чтобы загрузить чаты MAX.";
+                    if (selected != null) message += "\n\nТекущий получатель — " + selected.label();
+                    String feedback = message;
+                    main.post(() -> result.failed(feedback));
+                    return;
+                }
+                long owner = state.getLong("self_id");
+                try (TabletMaxWire wire = new TabletMaxWire(state.getString("device_id"))) {
+                    JSONObject login;
+                    try {
+                        login = checkedLogin(wire, state);
+                    } catch (TabletMaxWire.Rejected rejected) {
+                        main.post(() -> result.failed(SETUP_REQUIRED));
+                        return;
+                    }
+                    List<TabletMaxDestination> options = wire.destinations(login, owner);
+                    TabletMaxDestination test = TabletMaxDestination.testDialog(state.optLong("recipient_id"));
+                    if (test != null && options.stream().noneMatch(test::sameRoute) && canSendTo(wire, login, owner, test)) {
+                        options.add(test);
+                    }
+                    main.post(() -> result.done(new DestinationChoices(owner, selected, options)));
+                }
+            } catch (Exception failure) {
+                diagnostic("destinations_failed", failure);
+                main.post(() -> result.failed("Не удалось загрузить чаты MAX. Повторите попытку."));
+            }
+        });
+    }
+
+    void saveDestination(long owner, TabletMaxDestination destination, Result<TabletMaxDestination> result) {
+        control.execute(() -> {
+            try {
+                store.change(state -> {
+                    if (!ready(state) || state.optLong("self_id") != owner) throw new IllegalStateException("max_session_owner");
+                    state.put("destination", destination.saved());
+                });
+                main.post(() -> result.done(destination));
+            } catch (Exception failure) {
+                diagnostic("destination_save_failed", failure);
+                main.post(() -> result.failed("Не удалось сохранить получателя MAX."));
+            }
+        });
+    }
+
     void share(Activity current, String raw) {
         String text = TabletMaxShare.preparedText(raw); activity = new WeakReference<>(current);
         control.execute(() -> {
             try {
-                if (!ready(store.read())) {
+                JSONObject currentState = store.read();
+                if (!ready(currentState)) {
                     main.post(() -> {
                         if (current.isFinishing() || !current.hasWindowFocus()) return;
                         try { TabletMaxSetup.show(current, this); }
                         catch (RuntimeException failure) { diagnostic("setup_failed", failure); notice("Не удалось открыть подключение MAX."); }
                     }); return;
                 }
+                if (TabletMaxDestination.current(currentState) == null) {
+                    notice("Выберите получателя в MAX через обслуживание планшета.");
+                    return;
+                }
                 final boolean[] added = {false}; final String[] id = {""}, feedbackState = {"QUEUED"};
                 store.change(s -> {
+                    TabletMaxDestination destination = TabletMaxDestination.current(s);
+                    long owner = s.getLong("self_id");
                     JSONArray jobs = s.getJSONArray("jobs"); long now = System.currentTimeMillis(); String hash = hash(text);
-                    for (int i = 0; i < jobs.length(); i++) {
-                        JSONObject old = jobs.getJSONObject(i); String status = old.optString("state");
-                        if (hash.equals(old.optString("hash")) && !"FAILED".equals(status) && (!"SENT".equals(status) || now - old.optLong("created") < 5_000)) {
-                            id[0] = old.getString("id"); feedbackState[0] = old.getString("state"); return;
-                        }
+                    JSONObject duplicate = findDuplicate(jobs, owner, destination, hash, now);
+                    if (duplicate != null) {
+                        id[0] = duplicate.getString("id"); feedbackState[0] = duplicate.getString("state"); return;
                     }
                     // Retain recent receipts but keep the encrypted journal bounded.
                     JSONArray kept = new JSONArray();
@@ -163,7 +247,7 @@ final class TabletMaxBackground {
                     long cid = Math.max(now, s.optLong("last_cid") + 1); s.put("last_cid", cid);
                     id[0] = UUID.randomUUID().toString();
                     kept.put(new JSONObject().put("id", id[0]).put("cid", cid).put("created", now).put("hash", hash)
-                        .put("text", text).put("owner", s.getLong("self_id")).put("recipient", s.getLong("recipient_id")).put("state", "QUEUED"));
+                        .put("text", text).put("owner", owner).put("destination", destination.saved()).put("state", "QUEUED"));
                     s.put("jobs", kept); added[0] = true;
                 });
                 android.util.Log.i("MiningMasterTablet", "max_background event=" + (added[0] ? "queued" : "existing") + " id=" + id[0]);
@@ -172,6 +256,20 @@ final class TabletMaxBackground {
             } catch (Exception failure) { diagnostic("enqueue_failed", failure); notice("Не удалось сохранить отправку в MAX. Расстановка осталась на планшете."); }
         });
     }
+    static JSONObject findDuplicate(JSONArray jobs, long owner, TabletMaxDestination destination,
+                                    String hash, long now) throws Exception {
+        for (int i = 0; i < jobs.length(); i++) {
+            JSONObject job = jobs.getJSONObject(i);
+            String status = job.optString("state");
+            if (owner == job.optLong("owner") && hash.equals(job.optString("hash")) && !"FAILED".equals(status)
+                    && (!"SENT".equals(status) || now - job.optLong("created") < 5_000)
+                    && destination.sameRoute(TabletMaxDestination.forJob(job))) {
+                return job;
+            }
+        }
+        return null;
+    }
+
     void kick() { network.execute(() -> flush(null)); }
     void runJob(Runnable finished) { network.execute(() -> flush(finished)); }
     private void schedule() {
@@ -200,32 +298,59 @@ final class TabletMaxBackground {
             JSONObject s = store.read(); if (!ready(s) || !pending(s)) return;
             try (TabletMaxWire wire = new TabletMaxWire(s.getString("device_id"))) {
                 JSONObject login;
-                try { login = wire.login(s.getString("token")); }
-                catch (TabletMaxWire.Rejected invalid) { store.change(state -> state.put("auth_required", true)); notice("Для отправки нужно переподключить служебный MAX."); return; }
-                long self = login.getJSONObject("profile").getJSONObject("contact").getLong("id");
-                if (self != s.getLong("self_id")) throw new IllegalStateException("max_session_owner");
-                if (!login.optString("token").isEmpty()) store.change(state -> state.put("token", login.getString("token")));
-                TabletMaxWire.Recipient recipient = wire.verifyRecipient(login, self);
-                long chat = recipient.chat;
-                if (chat != s.getLong("chat_id") || recipient.user != s.getLong("recipient_id")) throw new IllegalStateException("max_chat_changed");
+                try { login = checkedLogin(wire, s); }
+                catch (TabletMaxWire.Rejected invalid) { notice("Для отправки нужно переподключить служебный MAX."); return; }
+                long self = s.getLong("self_id");
+                Set<Long> blockedChats = new HashSet<>();
+                Map<Long, TabletMaxDestination> checkedChats = new HashMap<>();
                 JSONArray jobs = s.getJSONArray("jobs");
                 for (int i = 0; i < jobs.length(); i++) {
                     JSONObject job = jobs.getJSONObject(i); String state = job.getString("state"), id = job.getString("id");
                     if ("SENT".equals(state) || "FAILED".equals(state)) continue;
-                    if (job.getLong("owner") != self || job.getLong("recipient") != recipient.user) { update(id, "FAILED", null); continue; }
+                    TabletMaxDestination destination = TabletMaxDestination.forJob(job);
+                    if (job.getLong("owner") != self || destination == null) { update(id, "FAILED", null); continue; }
+                    long chat = destination.chat();
+                    if (blockedChats.contains(chat)) continue;
+                    TabletMaxDestination checked = checkedChats.get(chat);
+                    if (checked == null) {
+                        if (!canSendTo(wire, login, self, destination)) {
+                            blockedChats.add(chat);
+                            notice("Чат MAX недоступен. Расстановка сохранена.");
+                            continue;
+                        }
+                        checkedChats.put(chat, destination);
+                    } else if (!destination.sameRoute(checked)) {
+                        update(id, "FAILED", null);
+                        continue;
+                    }
                     if (!"QUEUED".equals(state)) {
-                        JSONObject receipt = findReceipt(wire.history(chat), job, chat, self);
+                        JSONObject receipt;
+                        try {
+                            receipt = findReceipt(wire.history(chat), job, chat, self);
+                        } catch (TabletMaxWire.Rejected unavailable) {
+                            blockedChats.add(chat);
+                            diagnostic("history_rejected", unavailable);
+                            notice("Проверяем подтверждение отправки в MAX.");
+                            continue;
+                        }
                         if (receipt != null) { update(id, "SENT", receipt); logReceipt(id, receipt, "reconciled"); jobNotice(id, "SENT", false); continue; }
                         // No blind resend after losing the acknowledgement. Query again on reconnect.
-                        update(id, "UNCERTAIN", null); notice("Проверяем подтверждение отправки в MAX."); return;
+                        update(id, "UNCERTAIN", null);
+                        blockedChats.add(chat);
+                        notice("Проверяем подтверждение отправки в MAX.");
+                        continue;
                     }
                     update(id, "INFLIGHT", null);
                     try {
                         JSONObject receipt = wire.send(chat, job.getLong("cid"), job.getString("text"));
                         if (!receiptMatches(receipt, job, chat, self)) throw new IllegalStateException("max_receipt_mismatch");
                         update(id, "SENT", receipt); logReceipt(id, receipt, "acknowledged"); jobNotice(id, "SENT", false);
-                    } catch (TabletMaxWire.Rejected rejected) { update(id, "QUEUED", null); throw rejected; }
-                    catch (Exception ambiguous) { update(id, "UNCERTAIN", null); throw ambiguous; }
+                    } catch (TabletMaxWire.Rejected rejected) {
+                        update(id, "QUEUED", null);
+                        blockedChats.add(chat);
+                        diagnostic("send_rejected", rejected);
+                        notice("MAX отклонил отправку в выбранный чат. Расстановка сохранена.");
+                    } catch (Exception ambiguous) { update(id, "UNCERTAIN", null); throw ambiguous; }
                 }
             }
         } catch (Exception failure) {
@@ -248,6 +373,15 @@ final class TabletMaxBackground {
             if (finished != null) main.post(finished);
         }
     }
+    private static boolean canSendTo(TabletMaxWire wire, JSONObject login, long self,
+                                     TabletMaxDestination destination) throws Exception {
+        try { return wire.verifyDestination(login, self, destination); }
+        catch (TabletMaxWire.Rejected unavailable) {
+            diagnostic("destination_check_failed", unavailable);
+            return false;
+        }
+    }
+
     static boolean receiptMatches(JSONObject receipt, JSONObject job, long chat, long self) {
         return !receipt.optString("id").isEmpty() && job.optString("text").equals(receipt.optString("text"))
             && (!receipt.has("cid") || receipt.optLong("cid") == job.optLong("cid"))
