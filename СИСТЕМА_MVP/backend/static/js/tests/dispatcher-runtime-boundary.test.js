@@ -239,7 +239,8 @@ test("карточка и desktop-доска физически отделены
     assert.match(DISPATCHER_BOARD_DND, /function createDispatcherBoardDnD\(options\)/);
     assert.match(DISPATCHER_BOARD_DND, /global\.createDispatcherBoardDnD = createDispatcherBoardDnD;/);
     assert.match(DISPATCHER_BOARD_DND, /function resetSession\(\)/);
-    assert.match(DISPATCHER_BOARD_DND, /function bindDispatcherComplexDrop\(zone\)/);
+    assert.match(DISPATCHER_BOARD_DND, /function bindDropTarget\(target\)/);
+    assert.match(DISPATCHER_BOARD_DND, /querySelectorAll\("\[data-dispatcher-drop='complex'\]"\)\.forEach\(bindDropTarget\)/);
     assert.doesNotMatch(DISPATCHER_BOARD_DND, /moveDesktopTruckToComplex|refreshDispatcherDesktopBoardFromServer/);
     assert.match(DISPATCHER_BOARD_ACTIONS, /function createDispatcherBoardActions\(options\)/);
     assert.match(DISPATCHER_BOARD_ACTIONS, /global\.createDispatcherBoardActions = createDispatcherBoardActions;/);
@@ -255,7 +256,7 @@ test("карточка и desktop-доска физически отделены
     assert.doesNotMatch(DISPATCHER_BOARD, /function normalizeComplexGrid\(\)/);
     assert.doesNotMatch(DISPATCHER_BOARD, /function sortDesktopEquipmentList\(/);
     assert.doesNotMatch(DISPATCHER_BOARD, /function bindEquipmentCardTrigger\(/);
-    assert.doesNotMatch(DISPATCHER_BOARD, /function bindDispatcherComplexDrop\(zone\)/);
+    assert.doesNotMatch(DISPATCHER_BOARD, /function (?:bindDispatcherComplexDrop|bindDropTarget)\(/);
     assert.doesNotMatch(DISPATCHER_BOARD, /function bindDispatcherTruckGarageDrop\(garage\)/);
     assert.doesNotMatch(DISPATCHER_BOARD, /function applyDesktopTruckAction\(/);
     assert.doesNotMatch(DISPATCHER_BOARD, /function refreshDesktopBoardAfterStructuralAction\(/);

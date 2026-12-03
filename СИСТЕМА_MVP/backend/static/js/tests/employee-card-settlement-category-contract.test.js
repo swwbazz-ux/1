@@ -74,20 +74,18 @@ test("employee-card-unified.js перерисовывает подпись по 
 test("карточка расселения показывает категорию", () => {
     assert.match(
         CLERK_JS,
-        /\["Категория для расселения", employee\.settlement_category_label \|\| "Не указана"\]/
+        /\["Категория для расселения", resident\.settlement_category_label \|\| "Не указана"\]/
     );
     // Строка стоит в списке сведений сотрудника рядом с должностью.
-    const positionIndex = CLERK_JS.indexOf('["Должность", employee.position]');
+    const positionIndex = CLERK_JS.indexOf('["Должность", resident.position]');
     const categoryIndex = CLERK_JS.indexOf('"Категория для расселения"');
     assert.ok(positionIndex > 0 && categoryIndex > positionIndex);
 });
 
-test("карта берёт новую версию скрипта", () => {
+test("карта подключает основной скрипт с версией кэша", () => {
     const mapTemplate = read("../../../templates/settlement/clerk_map.html");
-    assert.equal(mapTemplate.split("settlement-map-v39").length - 1, 4);
-    assert.equal(mapTemplate.split("settlement-map-v37").length - 1, 0);
     assert.match(
         mapTemplate,
-        /js\/settlement-clerk\.js[\s\S]{0,90}settlement-map-v39/
+        /<script src="{% static 'js\/settlement-clerk\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/
     );
 });

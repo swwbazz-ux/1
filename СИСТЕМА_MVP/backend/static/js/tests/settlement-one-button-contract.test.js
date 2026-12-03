@@ -167,9 +167,6 @@ test("new assets carry their own version token and load last", () => {
         TEMPLATE.indexOf("js/settlement-one-button-v1.js") > TEMPLATE.indexOf("js/settlement-external-residents.js"),
         "one-button script loads after the existing panel scripts"
     );
-    // T-036 frontend-10: карта перешла на v39 из-за категории рабочего/ИТР.
-    assert.equal(TEMPLATE.split("settlement-map-v39").length - 1, 4);
-    assert.equal(TEMPLATE.split("settlement-map-v37").length - 1, 0);
 });
 
 /* --- Исполнение в минимальной DOM-заглушке -------------------------------

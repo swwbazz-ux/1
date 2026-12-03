@@ -29,8 +29,6 @@ test("special-fund assets are linked with their own version and load last", () =
         TEMPLATE.indexOf("js/settlement-special-fund-v1.js") > TEMPLATE.indexOf("js/settlement-clerk.js"),
         "special-fund script loads after the map script"
     );
-    assert.equal(TEMPLATE.split("settlement-map-v39").length - 1, 4);
-    assert.equal(TEMPLATE.split("settlement-map-v37").length - 1, 0);
     assert.doesNotMatch(ROOM_CARD, /special-fund|specialFund/);
     assert.doesNotMatch(MAP_JS, /special-fund|specialFund/);
 });

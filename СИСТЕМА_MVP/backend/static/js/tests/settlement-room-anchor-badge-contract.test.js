@@ -75,11 +75,9 @@ test("badge styles are absolute and keep the room grid untouched", () => {
     assert.match(roomRule, /grid-template-rows:/);
 });
 
-test("the map still loads clerk CSS under settlement-map-v39", () => {
-    assert.equal(TEMPLATE.split("settlement-map-v39").length - 1, 4);
-    assert.equal(TEMPLATE.split("settlement-map-v37").length - 1, 0);
+test("the clerk layout loads versioned map CSS", () => {
     assert.match(
         read("../../../templates/clerk/base.html"),
-        /css\/settlement-clerk\.css[\s\S]{0,90}settlement-map-v39/
+        /<link rel="stylesheet" href="{% static 'css\/settlement-clerk\.css' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/
     );
 });

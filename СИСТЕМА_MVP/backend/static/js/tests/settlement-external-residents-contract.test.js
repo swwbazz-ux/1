@@ -113,14 +113,12 @@ test("urls come from data attributes of the settlement root", () => {
     assert.match(TEMPLATE, /data-external-resident-create-url="\{% url 'settlement_external_resident_create' %\}"/);
 });
 
-test("map assets moved to v39 and the new files are connected after the map script", () => {
-    assert.equal(TEMPLATE.split("settlement-map-v39").length - 1, 4);
-    assert.equal(TEMPLATE.split("settlement-map-v37").length - 1, 0);
+test("the versioned residents script loads after the map script", () => {
     assert.ok(
         TEMPLATE.indexOf("js/settlement-clerk.js") < TEMPLATE.indexOf("js/settlement-external-residents.js"),
         "new script loads after settlement-clerk.js"
     );
-    assert.match(TEMPLATE, /js\/settlement-external-residents\.js[\s\S]{0,90}settlement-map-v39/);
+    assert.match(TEMPLATE, /<script src="{% static 'js\/settlement-external-residents\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/);
 });
 
 test("styles exist for the dialog, narrow screen and scroll lock", () => {

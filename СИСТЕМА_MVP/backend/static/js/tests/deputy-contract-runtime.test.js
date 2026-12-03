@@ -464,6 +464,12 @@ function createDeputyRuntime(options = {}) {
             Array,
             Object,
             Error,
+            Event: class {
+                constructor(type, options = {}) {
+                    this.type = type;
+                    this.bubbles = Boolean(options.bubbles);
+                }
+            },
             decodeURIComponent,
         },
         {filename: deputyScriptPath}

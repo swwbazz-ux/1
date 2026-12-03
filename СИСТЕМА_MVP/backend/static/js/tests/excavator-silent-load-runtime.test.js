@@ -101,7 +101,7 @@ function fixture({withOutbox = true} = {}) {
     context.globalThis = context;
     vm.createContext(context);
     vm.runInContext(
-        extractBraceBlock(template, "    function postTruckLoaded(card, dumpTarget)", "postTruckLoaded"),
+        extractBraceBlock(template, "    function postTruckLoaded(", "postTruckLoaded"),
         context
     );
     return {

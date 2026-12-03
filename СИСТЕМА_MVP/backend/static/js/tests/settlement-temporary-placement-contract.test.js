@@ -326,15 +326,13 @@ test("new styles exist and the map geometry is not redefined", () => {
     assert.doesNotMatch(CSS, /zoom\s*:/i);
 });
 
-test("scripts are loaded in order with the v39 cache buster", () => {
-    assert.equal(TEMPLATE.split("settlement-map-v39").length - 1, 4);
-    assert.equal(TEMPLATE.split("settlement-map-v37").length - 1, 0);
+test("the versioned temporary placement script loads between the map and residents scripts", () => {
     const mapIndex = TEMPLATE.indexOf("js/settlement-clerk.js");
     const temporaryIndex = TEMPLATE.indexOf("js/settlement-temporary-placement.js");
     const externalIndex = TEMPLATE.indexOf("js/settlement-external-residents.js");
     assert.ok(mapIndex > 0 && temporaryIndex > mapIndex, "temporary placement loads after the map");
     assert.ok(externalIndex > temporaryIndex, "external residents stay last");
-    assert.match(TEMPLATE, /js\/settlement-temporary-placement\.js[\s\S]{0,90}settlement-map-v39/);
+    assert.match(TEMPLATE, /<script src="{% static 'js\/settlement-temporary-placement\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/);
 });
 
 /* T-036 frontend-7: подготовка места для ВИП-гостя (комната 38). */

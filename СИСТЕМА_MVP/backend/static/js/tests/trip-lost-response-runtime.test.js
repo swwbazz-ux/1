@@ -426,7 +426,7 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
             "window.applyOperationalStateRefresh = function (context)",
             "window.confirmExcavatorFieldEvent = function (event, result)",
             "function rememberTruckLoadProjection(card, eventId, snapshot)",
-            "function postTruckLoaded(card, dumpTarget)",
+            "function postTruckLoaded(",
         ].map(signature => extractBraceBlock(template, signature, signature)),
     ];
     vm.runInNewContext(declarations.join(";\n"), context);

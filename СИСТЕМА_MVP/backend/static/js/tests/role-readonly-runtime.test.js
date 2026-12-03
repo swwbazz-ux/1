@@ -472,6 +472,7 @@ test("ready confirmation is disarmed when the active role changes", () => {
     const windowListeners = new Map();
     const clearedIntervals = [];
     const confirmModal = new FakeElement("div");
+    const confirmDialog = new FakeElement("section", {"aria-modal": "true"});
     const confirmAccept = new FakeElement("button");
     const confirmCancel = new FakeElement("button");
     const confirmClose = new FakeElement("button");
@@ -495,6 +496,7 @@ test("ready confirmation is disarmed when the active role changes", () => {
     const document = {body};
     const retained = {
         confirmModal,
+        confirmDialog,
         confirmAccept,
         confirmCancel,
         confirmClose,
@@ -505,6 +507,7 @@ test("ready confirmation is disarmed when the active role changes", () => {
         `
         (function () {
             var confirmModal = context.confirmModal;
+            var confirmDialog = context.confirmDialog;
             var confirmAccept = context.confirmAccept;
             var confirmCancel = context.confirmCancel;
             var confirmClose = context.confirmClose;
@@ -534,6 +537,7 @@ test("ready confirmation is disarmed when the active role changes", () => {
     });
     const state = retained.readState();
     assert.equal(confirmModal.hidden, true);
+    assert.equal(confirmDialog.getAttribute("aria-modal"), null);
     assert.equal(state.action, null);
     assert.equal(state.timer, null);
     assert.deepEqual(clearedIntervals, [77]);
@@ -578,12 +582,14 @@ test("read-only ordinary logout uses the production link handler and mutation co
     runtime.window.clearInterval = function () {};
 
     const confirmModal = new FakeElement("div");
+    const confirmDialog = new FakeElement("section");
     const confirmMessage = new FakeElement("p");
     const confirmAccept = new FakeElement("button");
     const confirmCancel = new FakeElement("button");
     confirmModal.hidden = true;
     const retained = {
         confirmModal,
+        confirmDialog,
         confirmMessage,
         confirmAccept,
         confirmCancel,
@@ -594,6 +600,7 @@ test("read-only ordinary logout uses the production link handler and mutation co
         (function () {
             var logoutPath = "/logout/";
             var confirmModal = context.confirmModal;
+            var confirmDialog = context.confirmDialog;
             var confirmMessage = context.confirmMessage;
             var confirmAccept = context.confirmAccept;
             var confirmCancel = context.confirmCancel;
@@ -662,6 +669,7 @@ test("read-only ordinary logout uses the production link handler and mutation co
         "http://localhost/mining-master/assignments/"
     );
     assert.equal(confirmModal.hidden, false);
+    assert.equal(confirmDialog.getAttribute("aria-modal"), "true");
     assert.equal(typeof retained.readPendingAction(), "function");
 });
 

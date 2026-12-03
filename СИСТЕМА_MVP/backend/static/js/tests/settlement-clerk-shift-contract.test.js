@@ -129,6 +129,8 @@ test("check-in, map, preparation and clerk shift assets are versioned and load i
     const prepIndex = TEMPLATE.indexOf("js/settlement-temporary-placement.js");
     assert.ok(checkinIndex >= 0 && checkinIndex < mapIndex);
     assert.ok(mapIndex < prepIndex && prepIndex < shiftIndex);
+    const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
+    assert.equal(versionedScripts?.length, 7);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v7-project/);
     assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v49-project-checkin/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v40-project-preview/);

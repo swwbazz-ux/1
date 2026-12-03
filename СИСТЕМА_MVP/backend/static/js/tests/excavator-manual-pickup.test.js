@@ -359,13 +359,14 @@ test('mutation queues a higher-version fragment behind an invalidated in-flight 
 });
 
 test('truck loaded outbox event carries exact assignment state and immutable context', () => {
-    const start = template.indexOf('    function postTruckLoaded(card, dumpTarget)');
+    const start = template.indexOf('    function postTruckLoaded(');
     const end = template.indexOf('    function isFreeBucketCancelSwipe(', start);
     const source = template.slice(start, end);
     assert.match(source, /assignment_id:\s*isFreeBucketLoad \? "" : \(card\.dataset\.assignmentId/);
     assert.match(source, /event_type:\s*isFreeBucketLoad \? "excavator\.free_bucket\.loaded" : "excavator\.trip\.loaded"/);
     assert.match(source, /format_version:\s*1/);
-    assert.match(source, /occurred_at:\s*new Date\(\)\.toISOString\(\)/);
+    assert.match(source, /var markedAt = new Date\(\)\.toISOString\(\)/);
+    assert.match(source, /occurred_at:\s*markedAt/);
     assert.match(source, /local_trip_id:\s*localTripId/);
     assert.match(source, /depends_on:\s*\[[\s\S]*previous \? previous\.event_id : ""[\s\S]*\.filter/);
     assert.match(source, /fieldOutbox\.queue\(event\)\.then/);
