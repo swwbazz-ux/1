@@ -2,8 +2,14 @@ package ru.copperresources.mobile;
 
 import java.net.URI;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -18,12 +24,9 @@ import org.json.JSONObject;
  * No hidden windows, UI clicks, server relay, or access to the installed MAX application's credentials.
  */
 final class TabletMaxWire implements AutoCloseable {
-    // The published Android Direct Share ID identifies the approved DIALOG, not a contact.
-    static final long APPROVED_CHAT = 504342722L;
-    static final class Recipient {
-        final long chat, user;
-        Recipient(long chat, long user) { this.chat = chat; this.user = user; }
-    }
+    private static final int CONTACT_INFO = 32;
+    private static final int CHAT_INFO = 48;
+    private static final int CHATS_LIST = 53;
     static final class Rejected extends Exception {
         final String code;
         Rejected(String value) { super("max_operation_rejected"); code = value.matches("[A-Za-z][A-Za-z0-9_.-]{0,79}") ? value : "rejected"; }
@@ -118,20 +121,25 @@ final class TabletMaxWire implements AutoCloseable {
         String full = item.optString("name");
         return full.isEmpty() ? (item.optString("firstName") + " " + item.optString("lastName")).trim() : full;
     }
-    Recipient verifyRecipient(JSONObject login, long self) throws Exception {
-        JSONArray chats = login.optJSONArray("chats"); long peer = 0; int matches = 0;
+    private TabletMaxDestination verifyTestDialog(JSONObject login, long self) throws Exception {
+        JSONArray chats = login.optJSONArray("chats");
+        if (findChat(chats, TabletMaxDestination.TEST_CHAT) == null) {
+            chats = rpc(CHAT_INFO, new JSONObject().put("chatIds", new JSONArray().put(TabletMaxDestination.TEST_CHAT)))
+                .optJSONArray("chats");
+        }
+        long peer = 0; int matches = 0;
         if (chats != null) for (int i = 0; i < chats.length(); i++) {
             JSONObject chat = chats.getJSONObject(i), participants = chat.optJSONObject("participants");
-            if (chat.optLong("id") == APPROVED_CHAT && "DIALOG".equals(chat.optString("type")) && participants != null) {
+            if (TabletMaxDestination.chatId(chat) == TabletMaxDestination.TEST_CHAT && TabletMaxDestination.DIALOG.equals(chat.optString("type")) && participants != null) {
                 java.util.Iterator<String> keys = participants.keys(); int others = 0;
                 while (keys.hasNext()) { long id = Long.parseLong(keys.next()); if (id != self) { peer = id; others++; } }
-                if (others != 1 || participants.length() > 2) throw new IllegalStateException("max_dialog_members");
+                if (others != 1 || participants.length() > 2) return null;
                 matches++;
             }
         }
-        if (matches != 1 || peer == 0 || peer == self) throw new IllegalStateException("max_recipient_chat");
-        JSONArray contacts = rpc(32, new JSONObject().put("contactIds", new JSONArray().put(peer))).optJSONArray("contacts");
-        if (contacts == null) throw new IllegalStateException("max_recipient_identity");
+        if (matches != 1 || peer == 0 || peer == self) return null;
+        JSONArray contacts = rpc(CONTACT_INFO, new JSONObject().put("contactIds", new JSONArray().put(peer))).optJSONArray("contacts");
+        if (contacts == null) return null;
         JSONObject approved = null;
         for (int i = 0; i < contacts.length(); i++) if (contacts.getJSONObject(i).optLong("id") == peer) approved = contacts.getJSONObject(i);
         boolean named = false;
@@ -144,15 +152,117 @@ final class TabletMaxWire implements AutoCloseable {
                 java.util.List<String> words = java.util.Arrays.asList(value.split("[^а-яё]+"));
                 if (words.contains("василий") && words.contains("сергеев")) named = true;
             }
-            android.util.Log.i("MiningMasterTablet", "max_background approved_peer id=" + peer
-                + " name=" + name(approved).replaceAll("[^А-Яа-яЁёA-Za-z .-]", "") + " names_match=" + named);
         }
         String link = approved == null ? "" : approved.optString("link");
         String expected = TabletMaxShare.RECIPIENT_URL.substring(TabletMaxShare.RECIPIENT_URL.lastIndexOf('/') + 1);
-        if (approved == null || (!TabletMaxShare.RECIPIENT_URL.equals(link) && !expected.equals(link) && !named))
-            throw new IllegalStateException("max_recipient_identity");
-        android.util.Log.i("MiningMasterTablet", "max_background recipient_check chat_verified=true profile_verified=true");
-        return new Recipient(APPROVED_CHAT, peer);
+        if (approved == null || (!TabletMaxShare.RECIPIENT_URL.equals(link) && !expected.equals(link) && !named)) return null;
+        return TabletMaxDestination.testDialog(peer);
+    }
+
+    boolean verifyDestination(JSONObject login, long self, TabletMaxDestination destination) throws Exception {
+        if (destination.chat() == TabletMaxDestination.TEST_CHAT) {
+            return destination.sameRoute(verifyTestDialog(login, self));
+        }
+        JSONObject room = findChat(login.optJSONArray("chats"), destination.chat());
+        if (room == null) {
+            JSONArray result = rpc(CHAT_INFO, new JSONObject().put("chatIds", new JSONArray().put(destination.chat())))
+                .optJSONArray("chats");
+            room = findChat(result, destination.chat());
+        }
+        return destination.matches(room, self);
+    }
+
+    private static JSONObject findChat(JSONArray chats, long id) {
+        if (chats == null) return null;
+        JSONObject found = null;
+        for (int i = 0; i < chats.length(); i++) {
+            JSONObject room = chats.optJSONObject(i);
+            if (TabletMaxDestination.chatId(room) != id) continue;
+            if (found != null) return null;
+            found = room;
+        }
+        return found;
+    }
+
+    List<TabletMaxDestination> destinations(JSONObject login, long self) throws Exception {
+        Map<Long, JSONObject> chats = new LinkedHashMap<>();
+        JSONArray recent = login.optJSONArray("chats");
+        addChats(chats, recent);
+        if (recent == null || recent.length() >= 40) {
+            long marker = System.currentTimeMillis();
+            Set<Long> pageChats = new LinkedHashSet<>();
+            for (int page = 0; page < 5; page++) {
+                JSONObject response;
+                try {
+                    response = rpc(CHATS_LIST, new JSONObject().put("marker", marker));
+                } catch (Rejected unsupportedPage) {
+                    if (chats.isEmpty()) throw unsupportedPage;
+                    break;
+                }
+                JSONArray rooms = response.optJSONArray("chats");
+                if (rooms == null || rooms.length() == 0) break;
+                int previous = pageChats.size();
+                long oldest = marker;
+                for (int i = 0; i < rooms.length(); i++) {
+                    JSONObject room = rooms.optJSONObject(i);
+                    long id = TabletMaxDestination.chatId(room);
+                    if (id == 0) continue;
+                    pageChats.add(id);
+                    long last = room.optLong("lastEventTime");
+                    if (last > 0) oldest = Math.min(oldest, last);
+                }
+                addChats(chats, rooms);
+                long next = response.optLong("marker", oldest);
+                if (pageChats.size() == previous || next <= 0 || next >= marker) break;
+                marker = next;
+            }
+        }
+
+        Set<Long> peers = new LinkedHashSet<>();
+        for (JSONObject room : chats.values()) {
+            long peer = TabletMaxDestination.dialogPeer(room, self);
+            if (TabletMaxDestination.active(room) && peer != 0) peers.add(peer);
+        }
+        Map<Long, String> names = contactNames(peers);
+        List<TabletMaxDestination> options = new ArrayList<>();
+        for (JSONObject room : chats.values()) {
+            TabletMaxDestination destination = TabletMaxDestination.listed(room, self,
+                names.get(TabletMaxDestination.dialogPeer(room, self)));
+            if (destination != null) options.add(destination);
+        }
+        options.sort(Comparator.comparing((TabletMaxDestination target) -> !TabletMaxDestination.GROUP.equals(target.type()))
+            .thenComparing(TabletMaxDestination::title, String.CASE_INSENSITIVE_ORDER)
+            .thenComparingLong(TabletMaxDestination::chat));
+        return options;
+    }
+
+    private static void addChats(Map<Long, JSONObject> chats, JSONArray rooms) {
+        if (rooms == null) return;
+        for (int i = 0; i < rooms.length(); i++) {
+            JSONObject room = rooms.optJSONObject(i);
+            long id = TabletMaxDestination.chatId(room);
+            if (id != 0) chats.putIfAbsent(id, room);
+        }
+    }
+
+    private Map<Long, String> contactNames(Set<Long> peers) throws Exception {
+        Map<Long, String> names = new LinkedHashMap<>();
+        List<Long> ids = new ArrayList<>(peers);
+        for (int offset = 0; offset < ids.size(); offset += 40) {
+            List<Long> batch = ids.subList(offset, Math.min(offset + 40, ids.size()));
+            JSONArray contacts;
+            try {
+                contacts = rpc(CONTACT_INFO, new JSONObject().put("contactIds", new JSONArray(batch))).optJSONArray("contacts");
+            } catch (Rejected unavailableContacts) {
+                continue;
+            }
+            if (contacts == null) continue;
+            for (int i = 0; i < contacts.length(); i++) {
+                JSONObject contact = contacts.optJSONObject(i);
+                if (contact != null && peers.contains(contact.optLong("id"))) names.put(contact.optLong("id"), name(contact));
+            }
+        }
+        return names;
     }
     JSONObject send(long chat, long cid, String text) throws Exception {
         return message(rpc(64, new JSONObject().put("chatId", chat).put("notify", true).put("message", new JSONObject()

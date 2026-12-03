@@ -47,11 +47,11 @@ final class TabletMaxSetup {
             if (open == dialog) open = null;
             activity.revokeUriPermission(qrUri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION); exportedQr.delete();
         });
-        transport.startPairing(new TabletMaxBackground.Result() {
+        transport.startPairing(new TabletMaxBackground.Result<JSONObject>() {
             public void done(JSONObject value) {
                 if (!dialog.isShowing()) return;
                 if (!value.has("qrLink")) {
-                    dialog.dismiss(); Toast.makeText(activity, "MAX подключён. Расстановка отправляется без переключения экрана.", Toast.LENGTH_LONG).show(); return;
+                    dialog.dismiss(); Toast.makeText(activity, "Служебный MAX подключён. Чат можно выбрать в обслуживании планшета.", Toast.LENGTH_LONG).show(); return;
                 }
                 try {
                     BitMatrix matrix = new MultiFormatWriter().encode(value.getString("qrLink"), BarcodeFormat.QR_CODE, 600, 600,
