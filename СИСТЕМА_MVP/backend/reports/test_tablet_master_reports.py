@@ -159,6 +159,7 @@ class TabletMasterReportAccessTests(TestCase):
 
     def test_report_correction_requires_own_shift_and_keeps_master_actor(self):
         trip, day = self.completed_trip()
+        self.assertIsNone(trip.actual_dump_point_id)
         request = self.request(self.master, data=self.correction_data(trip))
         access = get_report_access(request)
         denied = update_shift_report_trip(request, access, day, 'day', 'trucks')
@@ -171,7 +172,10 @@ class TabletMasterReportAccessTests(TestCase):
         self.assertEqual(response.status_code, 302)
         trip.refresh_from_db()
         self.assertEqual(trip.volume_m3, Decimal('12.50'))
+        self.assertEqual(trip.transport_distance_km, Decimal('2.10'))
+        self.assertEqual(trip.tonnage, Decimal('32.50'))
         log = DispatcherActionLog.objects.get(action_type='report_source_correction')
+        self.assertEqual(log.trip_id, trip.pk)
         self.assertEqual(log.actor_id, self.master.employee_id)
 
     def test_report_pages_keep_shared_workplace_shell_for_master(self):
