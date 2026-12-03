@@ -344,7 +344,7 @@
         // the separate planning document should omit shift performance.
         if (!state.doc.documentElement.hasAttribute("data-cr-plan-copy")) return;
         const root=state.board;
-        root.querySelectorAll('.dispatcher-plan-strip,.dispatcher-plan-loop-badge,.dispatcher-tile-plan-percent,.dispatcher-tile-plan-label,.mm-mobile-plan-ring,.complex-kpi[data-kpi="plan"],.complex-kpi[data-kpi="volume"],.complex-downtime-status,[data-gd-downtime-timer]').forEach(node=>node.remove());
+        root.querySelectorAll('.dispatcher-plan-strip,.dispatcher-plan-loop-badge,.dispatcher-tile-plan-percent,.dispatcher-tile-plan-label,.mm-mobile-plan-ring,.complex-kpi[data-kpi="plan"],.complex-kpi[data-kpi="volume"],.complex-kpi[data-kpi="dispatched"],.complex-downtime-status,[data-gd-downtime-timer]').forEach(node=>node.remove());
         for(const tile of root.querySelectorAll(".dispatcher-complex-card,.dispatcher-truck-tile,.dispatcher-excavator-garage-tile")){
             if(tile.classList.contains("is-placeholder")||tile.classList.contains("status-empty"))continue;
             for(const attr of [...tile.attributes]){

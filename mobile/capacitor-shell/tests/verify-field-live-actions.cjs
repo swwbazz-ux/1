@@ -16,7 +16,8 @@ function card(id,trucks=""){
     return '<section class="dispatcher-complex-card" data-dispatcher-drag="complex" data-equipment-id="'+id+'" data-zone-id="z'+id+'" data-dispatcher-drop="complex">'+
         '<span class="complex-state-chip">Назначена</span><div class="dispatcher-plan-strip"><strong>0%</strong><span>0 / 7 000 м³</span></div>'+
         '<span class="complex-kpi is-zero" data-kpi="trucks"><b>0<small>/0</small></b></span>'+
-        '<span class="complex-kpi" data-kpi="plan"><b>0%</b></span><span class="complex-kpi" data-kpi="volume"><b>0<small>м³</small></b></span>'+
+        '<span class="complex-kpi" data-kpi="plan"><b>0%</b></span><span class="complex-kpi" data-kpi="volume"><strong>0<small>м³</small></strong></span>'+
+        '<span class="complex-kpi" data-kpi="dispatched"><b>0</b></span>'+
         '<div class="complex-assigned-trucks">'+trucks+'</div></section>';
 }
 function plan(fact,percent,loop=percent,loops=0){
@@ -25,9 +26,9 @@ function plan(fact,percent,loop=percent,loops=0){
         progress_loop_percent:loop,progress_completed_loops:loops,progress_phase:loops?"amber":"green",
         unit:"м³",fact_plan_label:fact+" / 7 000 м³"};
 }
-function snapshotCards(fact,percent){
+function snapshotCards(fact,percent,output={volume_m3:fact,dispatched_count:10}){
     return {
-        "complex:1":{card:{id:"complex-equipment-1",status_key:"green",status_label:"В работе",plan:plan(fact,percent)}},
+        "complex:1":{card:{id:"complex-equipment-1",status_key:"green",status_label:"В работе",plan:plan(fact,percent),shift_output:output}},
         "equipment:10":{card:{id:"10",status_key:"blue",status_label:"На погрузку",plan:plan("8 400",120,20,1),shift:{id:30}}}
     };
 }
@@ -71,8 +72,11 @@ const checks={},ok=(k,value)=>{assert(value,k);checks[k]=true;};
         // The signed snapshot works with the cached board and no browser session or event stream.
         await p.evaluate(c=>FieldLedger.ingest(c),{...snapshot,cards:snapshotCards("5 900",84)});
         await p.waitForFunction(()=>document.querySelector(".dispatcher-plan-strip span")?.textContent==="5 900 / 7 000 м³");
-        ok("snapshot_updates_complex_plan_at_same_version",await one.locator('[data-kpi="volume"] b').textContent()==="5 900м³"&&
+        ok("snapshot_updates_complex_plan_at_same_version",
             await one.getAttribute("data-plan-loop-percent")==="84"&&await one.evaluate(el=>el.style.getPropertyValue("--complex-progress"))==="84%");
+        ok("snapshot_updates_independent_complex_output",
+            await one.locator('[data-kpi="volume"] strong').textContent()==="5 900м³"&&
+            await one.locator('[data-kpi="dispatched"] b').textContent()==="10");
         ok("snapshot_updates_truck_without_replacing_draggable_node",await oldTruck.evaluate(el=>el.isConnected&&
             el.classList.contains("status-blue")&&!el.classList.contains("status-gray")&&el.querySelector("span").textContent==="На погрузку"&&
             el.querySelector(".dispatcher-plan-loop-badge")?.textContent==="×1"&&el.style.getPropertyValue("--tile-progress")==="20%"));
@@ -94,6 +98,24 @@ const checks={},ok=(k,value)=>{assert(value,k);checks[k]=true;};
         await p.locator("#dialog").evaluate(el=>el.hidden=true);
         await p.waitForFunction(()=>document.querySelector(".dispatcher-plan-strip span")?.textContent==="6 300 / 7 000 м³");
         ok("snapshot_refreshes_complex_after_dialog_closes",await one.locator('[data-kpi="plan"] b').textContent()==="90%");
+
+        const tonsPlan=snapshotCards("6 300",90,{volume_m3:"2 400",dispatched_count:31});
+        Object.assign(tonsPlan["complex:1"].card.plan,{
+            unit:"т",plan_calculation_mode:"tonnage",fact_plan_label:"6 300 / 7 000 т"
+        });
+        const withoutPlan=p.locator('.dispatcher-complex-card[data-equipment-id="2"]');
+        await withoutPlan.locator('[data-kpi="volume"]').evaluate(node=>{
+            node.innerHTML='<b>0<small>т</small></b>';
+        });
+        tonsPlan["complex:2"]={card:{id:"complex-equipment-2",shift_output:{volume_m3:"0",dispatched_count:1}}};
+        await p.evaluate(c=>FieldLedger.ingest(c),{...snapshot,cards:tonsPlan});
+        await p.waitForFunction(()=>document.querySelector(".dispatcher-plan-strip span")?.textContent==="6 300 / 7 000 т");
+        ok("snapshot_keeps_volume_in_cubic_metres_with_tonnage_plan",
+            await one.locator('[data-kpi="volume"] strong').textContent()==="2 400м³"&&
+            await one.locator('[data-kpi="dispatched"] b').textContent()==="31");
+        ok("snapshot_corrects_old_zero_volume_and_updates_dispatches_without_a_plan",
+            await withoutPlan.locator('[data-kpi="volume"] b').textContent()==="0м³"&&
+            await withoutPlan.locator('[data-kpi="dispatched"] b').textContent()==="1");
 
         await p.evaluate(async c=>{
             document.documentElement.removeAttribute("data-cr-field-local");
