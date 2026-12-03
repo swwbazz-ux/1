@@ -31,5 +31,9 @@
         Войти
         <svg class="mobile-role-login__submit-arrow" viewBox="0 0 32 24" fill="none" aria-hidden="true" focusable="false"><path d="M2 12h25M18 3l9 9-9 9" /></svg>
     </button>
+    {% if contractor_apk and not is_native_app and not is_ios %}
+    <a class="unified-login-change-phone" href="{{ contractor_apk.url }}" download>Скачать APK для Android</a>
+    {% endif %}
+    <a class="unified-login-change-phone" href="{% url 'login' %}">Войти как сотрудник</a>
 </form>
 {% endblock %}

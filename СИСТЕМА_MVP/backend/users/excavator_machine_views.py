@@ -7,6 +7,7 @@ from django.views.decorators.http import require_http_methods
 
 from shifts.models import ShiftType
 
+from .app_catalog import android_apk_for_role
 from .excavator_machine_access import (
     MACHINE_ROLE,
     SHIFT_PIN_LENGTH,
@@ -51,6 +52,7 @@ def machine_excavator_login(request, slot=None):
             status = 400
     return render(request, 'users/excavator_machine_login.html', {
         'equipment': equipment,
+        'contractor_apk': android_apk_for_role(MACHINE_ROLE),
         'pin_length': pin_length,
         'pin_pattern': rf'[0-9]{{{pin_length}}}',
         'pin_placeholder': '•' * pin_length,

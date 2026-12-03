@@ -678,6 +678,9 @@ _is_native_app в users/context_processors.py — метка в User-Agent).
         {% elif login_step != 'phone' and login_step and not login_role_app or combined_mobile_login and login_step != 'phone' %}
         <a class="unified-login-change-phone" href="/?form=1&amp;reset=1" data-login-retry data-login-clear-phone>Ввести другой номер</a>
         {% endif %}
+        {% if login_role_app.role_code == 'excavator_operator' and login_step == 'phone' %}
+        <a class="unified-login-change-phone" href="{% url 'machine_excavator_login' %}">Вход для подрядчиков</a>
+        {% endif %}
     </form>
     {% endblock %}
     {% if timekeeper_install_url %}

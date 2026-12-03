@@ -1,4 +1,6 @@
 from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth.hashers import make_password
@@ -62,6 +64,30 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
             'action': 'open', 'fuel': '480', 'engine_hours': '80',
             'client_action_id': action_id, **payload,
         }, content_type='application/json')
+
+    def test_android_apk_startup_can_open_the_contractor_login(self):
+        contractor_path = reverse('machine_excavator_login')
+        native = Client(HTTP_HOST='excavator.localhost', HTTP_USER_AGENT='Android CopperResourcesNative/excavator/0.1.37')
+        app_start = native.get(reverse('excavator_work'), follow=True)
+        self.assertContains(app_start, f'href="{contractor_path}">Вход для подрядчиков')
+
+        with TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
+            apk_dir = Path(media) / 'apk'
+            apk_dir.mkdir()
+            (apk_dir / 'excavator-0.1.37.apk').touch()
+            (apk_dir / 'excavator-update.json').write_text(
+                '{"schemaVersion":1,"profile":"excavator","versionCode":63,"versionName":"0.1.37"}',
+                encoding='utf-8',
+            )
+            android = Client(HTTP_HOST='excavator.localhost', HTTP_USER_AGENT='Android Chrome')
+            iphone = Client(HTTP_HOST='excavator.localhost', HTTP_USER_AGENT='iPhone Safari')
+            self.assertContains(android.get(contractor_path), 'href="/media/apk/excavator-0.1.37.apk" download')
+            self.assertNotContains(iphone.get(contractor_path), 'Скачать APK')
+            self.assertNotContains(native.get(contractor_path), 'Скачать APK')
+
+            pin = self.issue(self.machine, 'day')
+            self.assertRedirects(native.post(contractor_path, {'pin': pin}), reverse('excavator_work'))
+            self.assertContains(native.get(reverse('excavator_work')), self.machine.garage_number)
 
     def test_machine_login_open_load_close_without_personnel_assignment(self):
         pin = self.issue(self.machine, 'night')
