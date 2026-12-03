@@ -624,19 +624,7 @@
             paintLoopBadge(strip,loops);
         }
         const kpi=tile.querySelector('.complex-kpi[data-kpi="plan"]');
-        const kpiValue=kpi?.querySelector("b"),volume=tile.querySelector('.complex-kpi[data-kpi="volume"]');
-        const volumeValue=volume?.querySelector("b");
-        const hasVolume=plan.completed_value!==""&&!!plan.unit;
-        if(volumeValue && (hasVolume || (kpi && !kpi.classList.contains("is-muted")))){
-            const title=hasPlan?plan.fact_plan_label:"Погружено за смену";
-            if(volume.title!==title)volume.title=title;
-            const value=hasVolume?plan.completed_value:"—", unit=hasVolume?plan.unit:"";
-            if(volumeValue.textContent!==value+unit){
-                const unitNode=doc.createElement("small");
-                unitNode.textContent=unit;
-                volumeValue.replaceChildren(value,unitNode);
-            }
-        }
+        const kpiValue=kpi?.querySelector("b");
         if(kpi){
             if(kpi.title!==plan.fact_plan_label)kpi.title=plan.fact_plan_label;
             kpi.classList.toggle("is-muted",!hasPlan);
@@ -646,10 +634,12 @@
     }
     function paintComplexShiftOutput(tile,output){
         if(typeof output?.volume_m3!=="string" || !Number.isSafeInteger(output.dispatched_count))return;
-        const volume=tile.querySelector('.complex-kpi[data-kpi="volume"] strong');
+        // A saved board from an older server can use <b> for the same value.
+        const volume=tile.querySelector('.complex-kpi[data-kpi="volume"] :is(strong, b)');
         if(volume && volume.textContent!==output.volume_m3+"м³"){
             const unit=doc.createElement("small");
             unit.textContent="м³";
+            volume.parentElement.title="Погружено за производственную смену, м³";
             volume.replaceChildren(output.volume_m3,unit);
         }
         const dispatched=tile.querySelector('.complex-kpi[data-kpi="dispatched"] b');

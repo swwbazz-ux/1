@@ -103,15 +103,18 @@ const checks={},ok=(k,value)=>{assert(value,k);checks[k]=true;};
         Object.assign(tonsPlan["complex:1"].card.plan,{
             unit:"т",plan_calculation_mode:"tonnage",fact_plan_label:"6 300 / 7 000 т"
         });
-        tonsPlan["complex:2"]={card:{id:"complex-equipment-2",shift_output:{volume_m3:"57",dispatched_count:1}}};
+        const withoutPlan=p.locator('.dispatcher-complex-card[data-equipment-id="2"]');
+        await withoutPlan.locator('[data-kpi="volume"]').evaluate(node=>{
+            node.innerHTML='<b>0<small>т</small></b>';
+        });
+        tonsPlan["complex:2"]={card:{id:"complex-equipment-2",shift_output:{volume_m3:"0",dispatched_count:1}}};
         await p.evaluate(c=>FieldLedger.ingest(c),{...snapshot,cards:tonsPlan});
         await p.waitForFunction(()=>document.querySelector(".dispatcher-plan-strip span")?.textContent==="6 300 / 7 000 т");
         ok("snapshot_keeps_volume_in_cubic_metres_with_tonnage_plan",
             await one.locator('[data-kpi="volume"] strong').textContent()==="2 400м³"&&
             await one.locator('[data-kpi="dispatched"] b').textContent()==="31");
-        const withoutPlan=p.locator('.dispatcher-complex-card[data-equipment-id="2"]');
-        ok("snapshot_updates_volume_and_dispatches_without_a_plan",
-            await withoutPlan.locator('[data-kpi="volume"] strong').textContent()==="57м³"&&
+        ok("snapshot_corrects_old_zero_volume_and_updates_dispatches_without_a_plan",
+            await withoutPlan.locator('[data-kpi="volume"] b').textContent()==="0м³"&&
             await withoutPlan.locator('[data-kpi="dispatched"] b').textContent()==="1");
 
         await p.evaluate(async c=>{
