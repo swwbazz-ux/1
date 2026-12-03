@@ -4,4 +4,4 @@
 СИСТЕМА_MVP/backend/static/js/driver-shift-close-v1.js
 СИСТЕМА_MVP/backend/users/views.py
 СИСТЕМА_MVP/backend/users/role_apps.py
-СИСТЕМА_MVP/backend/deploy/data_updates/rewatch_schedule_catalog_2026.py
+СИСТЕМА_MVP/backend/deploy/data_updates/reconcile_master_watch_baseline_2026.py
