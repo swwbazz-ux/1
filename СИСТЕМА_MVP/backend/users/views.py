@@ -2783,7 +2783,7 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
     access = require_admin_access(request)
     if (pin_action is not None or archive_action) and (
         not access
-        or (archive_action and getattr(request, 'observer_mode', False))
+        or getattr(request, 'observer_mode', False)
         or not role_session_state(request, access)['is_active']
     ):
         raise Http404
@@ -2836,11 +2836,18 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
     if edit_id.isdigit():
         selected_record = get_object_or_404(build_reference_queryset(config), id=edit_id)
 
-    pins, pin_error = {}, ''
+    pin_error = ''
     if pin_action is not None:
         if reference_code != 'equipment' or not selected_record or not machine_is_eligible(selected_record):
             raise Http404
-        pins, pin_error = apply_machine_pin_action(access, selected_record, pin_action)
+        pins, pin_error = apply_machine_pin_action(
+            access, selected_record, pin_action, request.POST.get('machine_pin_revision', ''),
+        )
+        if not pin_error:
+            messages.success(request, 'Доступ по PIN обновлён.' if pins else 'Доступ по PIN отключён.')
+            response = redirect(reference_detail_redirect_url(selected_record.id) + '#contractor-machine-pin')
+            add_never_cache_headers(response)
+            return response
         form = form_class(instance=selected_record)
     elif request.method == 'POST':
         record_id = request.POST.get('record_id', '').strip()
@@ -3047,11 +3054,14 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
     inactive_total = count_queryset.filter(is_active=False).count() if hasattr(model, 'is_active') else 0
 
     pin_card = None
-    if reference_code == 'equipment' and selected_record and machine_is_eligible(selected_record):
-        pin_card = machine_pin_card_context(
-            request, selected_record, pins, pin_error,
-            submitted=pin_action is not None,
-        )
+    if (
+        reference_code == 'equipment'
+        and selected_record
+        and not getattr(request, 'observer_mode', False)
+        and role_session_state(request, access)['is_active']
+        and machine_is_eligible(selected_record)
+    ):
+        pin_card = machine_pin_card_context(request, selected_record, pin_error)
 
     show_equipment_delete = (
         reference_code == 'equipment'
@@ -3092,7 +3102,7 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
             ),
         },
     )
-    if pin_action is not None:
+    if pin_card or pin_action is not None:
         add_never_cache_headers(response)
     return response
 

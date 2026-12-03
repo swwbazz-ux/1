@@ -2,9 +2,13 @@
 
 import re
 import secrets
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from dataclasses import dataclass
 from datetime import timedelta
+from json import dumps
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.core.cache import cache
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.exceptions import ValidationError
@@ -12,7 +16,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.crypto import salted_hmac
+from django.utils.crypto import constant_time_compare, salted_hmac
 
 from core.production_time import production_shift_context, production_shift_label
 from references.models import Equipment
@@ -183,6 +187,43 @@ def _pin_digest(pin):
     return SHIFT_PIN_PREFIX + salted_hmac('excavator-machine-shift-pin-v2', pin, algorithm='sha256').hexdigest()
 
 
+def _pin_match(digest):
+    return Q(access_code=digest) | Q(access_code__startswith=f'{digest}$')
+
+
+def _shift_pin_cipher():
+    key = salted_hmac('excavator-machine-shift-pin-encryption', '', algorithm='sha256').digest()
+    return AESGCM(key)
+
+
+def _protected_shift_pin(pin, digest, actor_key):
+    nonce = secrets.token_bytes(12)
+    # Five bytes preserve all ten decimal digits and fit the existing 128-character field.
+    value = int(pin).to_bytes(5, 'big')
+    encrypted = _shift_pin_cipher().encrypt(nonce, value, actor_key.encode())
+    return f'{digest}${urlsafe_b64encode(nonce + encrypted).decode()}'
+
+
+def _read_shift_pin(code, actor_key):
+    digest, separator, encrypted = code.rpartition('$')
+    if not separator or not digest.startswith(SHIFT_PIN_PREFIX):
+        return None
+    try:
+        packed = urlsafe_b64decode(encrypted)
+        value = _shift_pin_cipher().decrypt(packed[:12], packed[12:], actor_key.encode())
+    except (ValueError, InvalidTag):
+        return None
+    pin = f'{int.from_bytes(value, "big"):0{SHIFT_PIN_LENGTH}d}'
+    return pin if constant_time_compare(_pin_digest(pin), digest) else None
+
+
+def shift_pin_state(equipment, shift_type):
+    access = machine_access_queryset(equipment, shift_type).filter(is_active=True).first()
+    if not access:
+        return False, None
+    return True, _read_shift_pin(access.access_code, shift_actor_key(equipment, shift_type))
+
+
 def _save_pin_state(access, *, code, enabled):
     access.access_code = code
     access.status = EmployeeAccess.Status.ACTIVATED if enabled else EmployeeAccess.Status.DEACTIVATED
@@ -206,8 +247,9 @@ def _issue_shift_pin(role, equipment, shift_type, employee):
     for _ in range(20):
         pin = f'{secrets.randbelow(10 ** SHIFT_PIN_LENGTH):0{SHIFT_PIN_LENGTH}d}'
         digest = _pin_digest(pin)
-        if not EmployeeAccess.objects.filter(access_code=digest).exists():
-            _save_pin_state(access, code=digest, enabled=True)
+        if not EmployeeAccess.objects.filter(_pin_match(digest)).exists():
+            code = _protected_shift_pin(pin, digest, employee.personnel_number)
+            _save_pin_state(access, code=code, enabled=True)
             return pin
     raise ValidationError('Не удалось выдать уникальный PIN. Повторите операцию.')
 
@@ -218,8 +260,17 @@ def lock_machine_pin_changes():
     lock_idempotency_key('contractor_machine_pin', 'global-v2')
 
 
+def machine_pin_revision(equipment):
+    actor_keys = [machine_actor_key(equipment.pk), *(shift_actor_key(equipment, shift) for shift in ShiftType.values)]
+    credentials = EmployeeAccess.objects.filter(
+        employee__personnel_number__in=actor_keys, role__code=MACHINE_ROLE,
+    ).order_by('pk').values_list('pk', 'access_code', 'status', 'is_active')
+    state = dumps([equipment.pk, equipment.contractor_organization_id, list(credentials)])
+    return salted_hmac('excavator-machine-pin-revision', state, algorithm='sha256').hexdigest()
+
+
 @transaction.atomic
-def change_machine_pins(equipment, *, action, shift_types=()):
+def change_machine_pins(equipment, *, action, shift_types=(), expected_revision=None):
     # PINs are unique across the shared login page. All issuance is serialized
     # before inspecting existing digests, even when admins edit different machines.
     lock_machine_pin_changes()
@@ -234,6 +285,8 @@ def change_machine_pins(equipment, *, action, shift_types=()):
     equipment.refresh_from_db()
     if original_contractor != equipment.contractor_organization_id or not machine_is_eligible(equipment):
         raise ValidationError('Карточка техники изменилась. Проверьте подрядчика и допуск машины.')
+    if expected_revision is not None and not constant_time_compare(expected_revision, machine_pin_revision(equipment)):
+        raise ValidationError('Карточка доступа обновилась. Проверьте текущие PIN перед повтором.')
 
     if action == 'disable_legacy':
         if not all(machine_access_queryset(equipment, shift).filter(is_active=True).exists() for shift in ShiftType.values):
@@ -287,7 +340,7 @@ def _authenticate_shift_pin(request, pin):
         return False
     digest = _pin_digest(pin)
     candidates = list(EmployeeAccess.objects.filter(
-        access_code=digest, role__code=MACHINE_ROLE,
+        _pin_match(digest), role__code=MACHINE_ROLE,
         employee__personnel_number__startswith=MACHINE_ACTOR_PREFIX,
     ).values('pk', 'employee_id')[:2])
     if len(candidates) != 1:
@@ -296,7 +349,8 @@ def _authenticate_shift_pin(request, pin):
     Employee.objects.select_for_update().get(pk=candidate['employee_id'])
     access = EmployeeAccess.objects.select_for_update(of=('self',)).select_related('employee', 'role').get(pk=candidate['pk'])
     actor = SHIFT_ACTOR_PATTERN.fullmatch(access.employee.personnel_number)
-    if not actor or access.access_code != digest or not _pin_access_is_active(access):
+    matches_digest = access.access_code == digest or access.access_code.startswith(f'{digest}$')
+    if not actor or not matches_digest or not _pin_access_is_active(access):
         return False
     equipment = machine_available_to_actor(int(actor[1]), access.employee)
     if not equipment:

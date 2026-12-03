@@ -16,6 +16,8 @@ from .excavator_machine_access import (
     machine_access_queryset,
     machine_for_slot,
     machine_is_eligible,
+    machine_pin_revision,
+    shift_pin_state,
     sign_in_by_shift_pin,
     sign_in_to_legacy_machine,
 )
@@ -83,7 +85,7 @@ def machine_excavator_manage(request, equipment_id):
     return redirect(f'{url}?edit={equipment_id}&pin=1#contractor-machine-pin')
 
 
-def apply_machine_pin_action(access, equipment, action):
+def apply_machine_pin_action(access, equipment, action, expected_revision):
     from .views import log_admin_action
 
     operation, _, shift = action.partition(':')
@@ -96,7 +98,9 @@ def apply_machine_pin_action(access, equipment, action):
     else:
         raise Http404
     try:
-        pins = change_machine_pins(equipment, action=operation, shift_types=shift_types)
+        pins = change_machine_pins(
+            equipment, action=operation, shift_types=shift_types, expected_revision=expected_revision,
+        )
     except ValidationError as validation:
         return {}, ' '.join(validation.messages)
     except Role.DoesNotExist:
@@ -110,25 +114,24 @@ def apply_machine_pin_action(access, equipment, action):
     return pins, ''
 
 
-def machine_pin_card_context(request, equipment, pins, error, *, submitted):
+def machine_pin_card_context(request, equipment, error):
     login_path = reverse('machine_excavator_login')
-    pin_rows = [
-        {
+    revision = machine_pin_revision(equipment)
+    pin_rows = []
+    for shift in ShiftType.values:
+        enabled, pin = shift_pin_state(equipment, shift)
+        pin_rows.append({
             'shift': shift,
             'label': 'Дневная смена' if shift == ShiftType.DAY else 'Ночная смена',
-            'enabled': machine_access_queryset(equipment, shift).filter(is_active=True).exists(),
-            'pin': pins.get(shift),
-        }
-        for shift in ShiftType.values
-    ]
+            'enabled': enabled,
+            'pin': pin,
+        })
     return {
         'pin_rows': pin_rows,
-        'has_new_pins': bool(pins),
+        'revision': revision,
         'no_pins_enabled': not any(row['enabled'] for row in pin_rows),
         'legacy_enabled': machine_access_queryset(equipment).filter(is_active=True).exists(),
         'error': error,
-        'expanded': submitted or request.GET.get('pin') == '1',
-        'submitted': submitted,
         'login_url': (
             'https://excavator.driverform.ru' + login_path
             if request.get_host().split(':')[0].endswith('driverform.ru')

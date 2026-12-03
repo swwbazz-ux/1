@@ -15,8 +15,8 @@ from references.models import DumpPoint, Equipment, RockType, TruckCapacityRule
 from shifts.models import EmployeeShift
 from trips.models import Trip
 
-from .excavator_machine_access import MAX_LOGIN_FAILURES, machine_access_queryset, machine_actor_key
-from .models import ContractorOrganization, Employee, EmployeeAccess, Role
+from .excavator_machine_access import MAX_LOGIN_FAILURES, _pin_digest, machine_access_queryset, machine_actor_key
+from .models import AdminActionLog, ContractorOrganization, Employee, EmployeeAccess, Role
 from .work_profiles import eligible_employee_ids_for_work_role
 
 
@@ -45,19 +45,31 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
     def machine_card_url(self, machine):
         return reverse('system_admin_reference_detail', args=['equipment']) + f'?edit={machine.pk}'
 
+    def pin_post(self, machine, action, *, legacy_url=None):
+        url = self.machine_card_url(machine)
+        revision = self.admin_client.get(url).context['machine_pin']['revision']
+        return self.admin_client.post(legacy_url or url, {
+            'action' if legacy_url else 'machine_pin_action': action,
+            'machine_pin_revision': revision,
+        })
+
     def issue(self, machine, shift='both'):
         url = self.machine_card_url(machine)
-        response = self.admin_client.post(url, {'machine_pin_action': f'issue:{shift}'})
-        self.assertEqual(response.status_code, 200)
-        self.assertTemplateUsed(response, 'users/system_admin_reference_detail.html')
+        response = self.pin_post(machine, f'issue:{shift}')
+        self.assertRedirects(response, url + '#contractor-machine-pin')
         self.assertIn('no-store', response['Cache-Control'])
-        pins = {row['shift']: row['pin'] for row in response.context['machine_pin']['pin_rows'] if row['pin']}
-        self.assertEqual(set(pins), {'day', 'night'} if shift == 'both' else {shift}, response.content)
+        card = self.admin_client.get(url)
+        self.assertTemplateUsed(card, 'users/system_admin_reference_detail.html')
+        self.assertIn('no-store', card['Cache-Control'])
+        pins = self.visible_pins(card)
         for pin in pins.values():
             self.assertRegex(pin, r'^[0-9]{10}$')
-            self.assertContains(response, pin)
-            self.assertNotContains(self.admin_client.get(url), pin)
+            self.assertContains(card, pin)
+        self.assertTrue({'day', 'night'}.issubset(pins) if shift == 'both' else shift in pins)
         return pins if shift == 'both' else pins[shift]
+
+    def visible_pins(self, card):
+        return {row['shift']: row['pin'] for row in card.context['machine_pin']['pin_rows'] if row['pin']}
 
     def open_shift(self, client, action_id, **payload):
         return client.post(reverse('excavator_shift_action'), {
@@ -163,12 +175,61 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         crew = Client()
         issue = self.machine_card_url(self.machine)
         self.assertEqual(crew.post(issue, {'machine_pin_action': 'issue:both'}).status_code, 404)
+        self.assertNotContains(crew.get(issue, follow=True), pin)
         old_manage = reverse('machine_excavator_manage', args=[self.machine.pk])
         self.assertEqual(crew.post(old_manage, {'action': 'issue:both'}).status_code, 404)
         wrong = '1234567890' if pin != '1234567890' else '9876543210'
         for _ in range(MAX_LOGIN_FAILURES):
             self.assertEqual(crew.post(self.login, {'pin': wrong}).status_code, 400)
         self.assertEqual(Client().post(self.login, {'pin': pin}).status_code, 429)
+
+    def test_both_pins_stay_visible_and_only_selected_shift_changes(self):
+        card = self.machine_card_url(self.machine)
+        issued = self.issue(self.machine)
+        old_day = issued['day']
+        machine_access_queryset(self.machine, 'day').update(access_code=_pin_digest(old_day))
+        previous_format = self.admin_client.get(card)
+        self.assertEqual(self.visible_pins(previous_format), {'night': issued['night']})
+        self.assertContains(previous_format, 'Сбросьте PIN один раз')
+        self.assertRedirects(Client().post(self.login, {'pin': old_day}), reverse('excavator_work'))
+
+        new_day = self.issue(self.machine, 'day')
+        self.assertEqual(self.visible_pins(self.admin_client.get(card)), {'day': new_day, 'night': issued['night']})
+        self.assertEqual(Client().post(self.login, {'pin': old_day}).status_code, 400)
+        self.assertRedirects(Client().post(self.login, {'pin': new_day}), reverse('excavator_work'))
+        self.assertRedirects(Client().post(self.login, {'pin': issued['night']}), reverse('excavator_work'))
+        self.assertRedirects(
+            self.pin_post(self.machine, 'disable:day'),
+            card + '#contractor-machine-pin',
+        )
+        self.assertEqual(self.visible_pins(self.admin_client.get(card)), {'night': issued['night']})
+        for pin in (new_day, issued['night']):
+            self.assertFalse(AdminActionLog.objects.filter(new_value__contains=pin).exists())
+
+    def test_replay_and_normal_login_cannot_replace_a_machine_pin(self):
+        url = self.machine_card_url(self.machine)
+        initial = self.issue(self.machine)
+        revision = self.admin_client.get(url).context['machine_pin']['revision']
+        payload = {'machine_pin_action': 'issue:day', 'machine_pin_revision': revision}
+        self.assertRedirects(self.admin_client.post(url, payload), url + '#contractor-machine-pin')
+        issued = self.visible_pins(self.admin_client.get(url))
+        self.assertNotEqual(issued['day'], initial['day'])
+        self.assertEqual(issued['night'], initial['night'])
+        event_count = AdminActionLog.objects.count()
+
+        with self.subTest('repeated POST'):
+            self.assertContains(self.admin_client.post(url, payload), 'Карточка доступа обновилась')
+            self.assertContains(
+                self.admin_client.post(url, {'machine_pin_action': 'issue:day'}),
+                'Карточка доступа обновилась',
+            )
+        with self.subTest('repeated login and card refresh'):
+            for _ in range(2):
+                self.assertRedirects(
+                    Client().post(self.login, {'pin': issued['day']}), reverse('excavator_work'),
+                )
+                self.assertEqual(self.visible_pins(self.admin_client.get(url)), issued)
+        self.assertEqual(AdminActionLog.objects.count(), event_count)
 
     def test_new_contractor_machine_supports_both_shifts_without_a_new_route(self):
         company = ContractorOrganization.objects.create(name='Другой подрядчик')
@@ -178,8 +239,8 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         self.assertNotContains(self.admin_client.get(self.machine_card_url(self.truck_1)), 'PIN подрядной машины')
         old_manage = reverse('machine_excavator_manage', args=[machine.pk])
         self.assertRedirects(self.admin_client.get(old_manage), card + '&pin=1#contractor-machine-pin')
-        legacy_post = self.admin_client.post(old_manage, {'action': 'disable:day'})
-        self.assertTemplateUsed(legacy_post, 'users/system_admin_reference_detail.html')
+        legacy_post = self.pin_post(machine, 'disable:day', legacy_url=old_manage)
+        self.assertRedirects(legacy_post, card + '#contractor-machine-pin')
         pins = self.issue(machine)
         clients = {shift: Client() for shift in pins}
         for kind, pin in pins.items():
@@ -217,13 +278,16 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         self.issue(self.machine)
         manage = self.machine_card_url(self.machine)
         self.assertContains(
-            self.admin_client.post(manage, {'machine_pin_action': 'disable_legacy'}),
+            self.pin_post(self.machine, 'disable_legacy'),
             'Сначала закройте смену',
         )
         shift = EmployeeShift.objects.get(pk=opened.json()['shift_id'])
         shift.closed_at = timezone.now()
         shift.save(update_fields=['closed_at'])
-        self.assertEqual(self.admin_client.post(manage, {'machine_pin_action': 'disable_legacy'}).status_code, 200)
+        self.assertRedirects(
+            self.pin_post(self.machine, 'disable_legacy'),
+            manage + '#contractor-machine-pin',
+        )
         old_access.refresh_from_db()
         self.assertFalse(old_access.is_active)
         self.assertRedirects(crew.get(old_login), self.login)

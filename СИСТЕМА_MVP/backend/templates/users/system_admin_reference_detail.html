@@ -346,16 +346,13 @@
                 {% endif %}
 
                 {% if machine_pin %}
-                    <details id="contractor-machine-pin" class="reference-machine-pin"{% if machine_pin.expanded %} open{% endif %}>
+                    <details id="contractor-machine-pin" class="reference-machine-pin" open>
                         <summary>PIN подрядной машины · {{ selected_record.garage_number }}</summary>
                         <form method="post" action="{{ machine_pin_action_url }}">
                             {% csrf_token %}
+                            <input type="hidden" name="machine_pin_revision" value="{{ machine_pin.revision }}">
                             {% if machine_pin.error %}
                                 <div class="reference-message reference-message-error" role="alert">{{ machine_pin.error }}</div>
-                            {% elif machine_pin.has_new_pins %}
-                                <p class="muted" role="status">Скопируйте выданные PIN. Каждый новый код показывается один раз.</p>
-                            {% elif machine_pin.submitted %}
-                                <p class="muted" role="status">Доступ отключён.</p>
                             {% endif %}
                             <a href="{{ machine_pin.login_url }}">Единый вход для подрядчиков</a>
                             {% if machine_pin.no_pins_enabled %}
@@ -367,13 +364,15 @@
                                 <div class="reference-machine-pin-row">
                                     <strong>{{ row.label }}</strong>
                                     {% if row.pin %}
-                                        <span>Новый PIN <strong><code>{{ row.pin }}</code></strong></span>
+                                        <span>PIN <strong><code>{{ row.pin }}</code></strong></span>
+                                    {% elif row.enabled %}
+                                        <span class="muted">Сбросьте PIN один раз, чтобы видеть новый код здесь.</span>
                                     {% else %}
-                                        <span class="muted">{% if row.enabled %}Доступ выдан{% else %}Доступ отключён{% endif %}</span>
+                                        <span class="muted">Доступ отключён</span>
                                     {% endif %}
                                     <div class="reference-machine-pin-actions">
                                         {% if row.enabled %}
-                                            <button class="button-link button-secondary" type="submit" name="machine_pin_action" value="issue:{{ row.shift }}" data-confirm="Заменить PIN для этой смены? Прежний код перестанет действовать.">Заменить PIN</button>
+                                            <button class="button-link button-secondary" type="submit" name="machine_pin_action" value="issue:{{ row.shift }}" aria-label="Сбросить PIN, {{ row.label|lower }}" data-confirm="{{ row.label }}. Сбросить PIN? Прежний код перестанет действовать.">Сбросить PIN</button>
                                             <button class="button-link button-warning" type="submit" name="machine_pin_action" value="disable:{{ row.shift }}" data-confirm="Отключить вход по PIN для этой смены?">Отключить PIN</button>
                                         {% else %}
                                             <button class="button-link" type="submit" name="machine_pin_action" value="issue:{{ row.shift }}">Выдать PIN</button>
