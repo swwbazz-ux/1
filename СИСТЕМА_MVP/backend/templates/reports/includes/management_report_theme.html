@@ -9,20 +9,35 @@
             return;
         }
 
-        var storedTheme = localStorage.getItem("dispatcher-theme") || localStorage.getItem("dispatcherTheme") || "night";
+        var deputy = shell.hasAttribute("data-deputy-history-theme");
+        var storedTheme = deputy ? "day" : "night";
+        try {
+            storedTheme = (deputy ? localStorage.getItem("admin-theme")
+                : localStorage.getItem("dispatcher-theme") || localStorage.getItem("dispatcherTheme")) || storedTheme;
+        } catch (error) {}
 
         function applyTheme(theme) {
             var isDay = theme === "day";
             shell.classList.toggle("dispatcher-day", isDay);
             shell.classList.toggle("dispatcher-night", !isDay);
+            if (deputy) {
+                shell.classList.toggle("admin-day", isDay);
+                shell.classList.toggle("admin-night", !isDay);
+            }
             toggles.forEach(function (toggle) {
                 toggle.textContent = "";
                 toggle.dataset.themeIcon = isDay ? "sun" : "moon";
                 toggle.title = isDay ? "Ночной режим" : "Дневной режим";
                 toggle.setAttribute("aria-label", isDay ? "Включить ночную тему" : "Включить дневную тему");
             });
-            localStorage.setItem("dispatcher-theme", isDay ? "day" : "night");
-            localStorage.setItem("dispatcherTheme", isDay ? "day" : "night");
+            try {
+                if (deputy) {
+                    localStorage.setItem("admin-theme", isDay ? "day" : "night");
+                } else {
+                    localStorage.setItem("dispatcher-theme", isDay ? "day" : "night");
+                    localStorage.setItem("dispatcherTheme", isDay ? "day" : "night");
+                }
+            } catch (error) {}
         }
 
         applyTheme(storedTheme);

@@ -1,4 +1,4 @@
-    <div class="gd-equipment-detail mm-equipment-detail" data-gd-equipment-detail hidden>
+    <div class="gd-equipment-detail mm-equipment-detail" data-gd-equipment-detail hidden{% if mining_master_tablet %} data-gd-tablet-equipment-detail{% endif %}>
         <div class="mm-equipment-detail-backdrop" data-gd-detail-close></div>
         <section class="mm-equipment-detail-panel" role="dialog" aria-modal="true" aria-labelledby="gd-detail-title">
             {% comment %}Карточка техники/комплекса на пульте. Разметка сгруппирована по областям сетки
@@ -39,6 +39,8 @@
                                 <span class="gd-detail-crew-presence" data-gd-detail-employee-presence>В смене</span>
                             </div>
                         </div>
+                        <details class="gd-detail-shift-controls" data-gd-detail-shift-controls open>
+                            <summary>Сведения и управление сменой</summary>
                         <p class="gd-detail-shift-alert" data-gd-detail-shift-alert hidden></p>
                         <dl class="gd-detail-crew-shift" data-gd-detail-shift hidden>
                             <dt>Смена</dt><dd data-gd-detail-shift-period></dd>
@@ -49,6 +51,7 @@
                             <dt>Автозакрытие</dt><dd data-gd-detail-shift-autoclose></dd>
                             <dt hidden>Вид</dt><dd data-gd-detail-shift-type hidden></dd>
                         </dl>
+{% if not deputy_dispatcher_viewer %}
                         <form class="gd-detail-shift-close" data-gd-detail-service-close method="post" action="" hidden>
                             {% csrf_token %}
                             <input type="hidden" name="close_kind" value="neglected" data-gd-detail-service-close-kind>
@@ -83,6 +86,8 @@
                                 </div>
                             </div>
                         </form>
+{% endif %}
+                        </details>
                     </section>
 
                     <section class="gd-detail-downtime" data-gd-detail-downtime hidden>
@@ -92,7 +97,9 @@
                             <small data-gd-detail-downtime-started></small>
                         </div>
                         <time data-gd-detail-downtime-timer data-gd-downtime-timer>00:00:00</time>
+{% if not deputy_dispatcher_viewer %}
                         <button type="button" data-gd-detail-downtime-close>Завершить простой</button>
+{% endif %}
                         <span class="gd-detail-downtime-result" data-gd-detail-downtime-result role="status" aria-live="polite"></span>
                     </section>
 
@@ -106,6 +113,62 @@
                 </div>
 
                 <div class="gd-detail-col gd-detail-col-work">
+                    <section class="gd-truck-shift" data-gd-truck-shift hidden>
+                        <header class="gd-truck-shift-heading">
+                            <h3>Текущая смена</h3>
+                            <span data-gd-truck-shift-period></span>
+                        </header>
+                        <div class="gd-truck-menu" aria-label="Показатели смены">
+                            <button type="button" data-truck-open="plan" aria-haspopup="dialog">
+                                <span>Выполнение плана</span><strong data-gd-truck-shift-percent></strong>
+                                <progress data-gd-truck-shift-progress max="100" aria-label="Выполнение плана"></progress>
+                                <small data-gd-truck-shift-plan-summary></small>
+                            </button>
+                            <button type="button" data-truck-open="trips" aria-haspopup="dialog">
+                                <span>Рейсы</span><strong data-gd-truck-shift-trip-total></strong>
+                                <small data-gd-truck-shift-transit></small>
+                            </button>
+                            <button type="button" data-truck-open="routes" aria-haspopup="dialog">
+                                <span>Куда разгружали</span><strong data-gd-truck-shift-route-total></strong>
+                                <span class="gd-truck-route-preview" data-gd-truck-shift-top-route></span>
+                            </button>
+                            <button type="button" data-truck-open="stops" aria-haspopup="dialog">
+                                <span>Простои</span><strong data-gd-truck-shift-downtime-total></strong>
+                                <small data-gd-truck-shift-top-stop></small>
+                            </button>
+                        </div>
+                        <section class="gd-truck-recent"><h4>Последние события</h4><ol data-gd-truck-shift-recent></ol></section>
+                        <dialog class="gd-truck-dialog" data-gd-truck-shift-dialog aria-labelledby="gd-truck-drill-title">
+                            <header><h3 id="gd-truck-drill-title"></h3><button type="button" data-truck-close>Закрыть</button></header>
+                            <section data-truck-pane="plan">
+                                <dl class="gd-truck-shift-metrics" data-gd-truck-shift-metrics></dl>
+                                <p data-gd-truck-shift-plan-gap></p>
+                            </section>
+                            <section data-truck-pane="routes">
+                                <p>Завершённые рейсы по точкам разгрузки</p>
+                                <div class="gd-truck-routes" data-gd-truck-shift-destinations></div>
+                            </section>
+                            <section data-truck-pane="trips">
+                                <p data-gd-truck-shift-filter></p>
+                                <button type="button" data-truck-reset hidden>Все рейсы смены</button>
+                                <p data-gd-truck-shift-trips-empty hidden>Рейсов за смену пока нет.</p>
+                                <div class="gd-truck-shift-scroll" data-gd-truck-shift-trip-table tabindex="0" role="region" aria-label="Рейсы текущей смены">
+                                    <table><thead><tr><th>Погрузка</th><th>Разгрузка</th><th>Маршрут и порода</th><th>Груз</th><th>В пути</th><th>Статус</th></tr></thead>
+                                        {% if mining_master_tablet %}<tbody data-gd-truck-shift-active-trips hidden></tbody>{% endif %}
+                                        <tbody data-gd-truck-shift-trips></tbody></table>
+                                </div>
+                            </section>
+                            <section data-truck-pane="stops">
+                                <p data-gd-truck-shift-stop-summary></p>
+                                <p data-gd-truck-shift-downtimes-empty hidden>Простоев за смену нет.</p>
+                                <div class="gd-truck-shift-scroll" data-gd-truck-shift-downtime-table tabindex="0" role="region" aria-label="Простои текущей смены">
+                                    <table><thead><tr><th>Интервал</th><th>Причина</th><th>Длительность</th></tr></thead>
+                                        <tbody data-gd-truck-shift-downtimes></tbody></table>
+                                </div>
+                            </section>
+                        </dialog>
+                    </section>
+{% if not deputy_dispatcher_viewer %}
                     <section class="gd-detail-settings" data-gd-detail-settings hidden>
                         <div class="gd-detail-settings-head">
                             <div>
@@ -146,17 +209,22 @@
                     <section class="gd-detail-manual-trip" data-gd-detail-manual-trip hidden>
                         <div class="gd-detail-settings-head">
                             <div>
-                                <strong>Ручной рейс</strong>
+                                <strong>Корректировка рейсов</strong>
                                 <span data-gd-detail-manual-trip-hint></span>
                             </div>
+                        </div>
+                        <div class="gd-detail-trip-actions">
+                            <button type="button" class="gd-detail-shift-close-toggle gd-detail-manual-trip-toggle" data-gd-detail-manual-trip-toggle hidden>+ Добавить рейс вручную</button>
+                            {% if dispatcher_can_cancel_trip %}
+                            <button type="button" class="gd-detail-shift-close-toggle" data-gd-cancel-trip-toggle aria-expanded="false" aria-controls="gd-trip-history" hidden>Отменить рейс</button>
+                            {% endif %}
                         </div>
                         <p class="gd-detail-manual-trip-blocked" data-gd-detail-manual-trip-blocked hidden></p>
                         <form class="gd-detail-shift-close gd-detail-manual-trip-form" data-gd-detail-manual-trip-form method="post" action="" hidden>
                             {% csrf_token %}
                             <input type="hidden" name="excavator_id" value="">
-                            <button type="button" class="gd-detail-shift-close-toggle gd-detail-manual-trip-toggle" data-gd-detail-manual-trip-toggle>+ Добавить рейс вручную</button>
                             <div class="gd-detail-shift-close-body" data-gd-detail-manual-trip-body hidden>
-                                <p>Рейс запишется выполненным водителю открытой смены и попадёт в план. Отменить его потом нельзя — проверьте точку и время.</p>
+                                <p>Рейс будет записан как завершённый в текущую смену водителя и попадёт в план.</p>
                                 <div class="gd-detail-shift-close-readings gd-detail-manual-trip-fields">
                                     <label>
                                         <span>Точка разгрузки</span>
@@ -186,7 +254,32 @@
                                 </div>
                             </div>
                         </form>
+                        {% if dispatcher_can_cancel_trip %}
+                        <div id="gd-trip-history" data-gd-trip-history hidden>
+                            <div class="gd-detail-section-title">Рейсы текущей смены</div>
+                            <p data-gd-trip-history-message role="status"></p>
+                            <ul class="gd-detail-trip-history-list" data-gd-trip-history-list></ul>
+                        </div>
+                        <form class="gd-detail-shift-close" data-gd-cancel-trip-form method="post" hidden>
+                            {% csrf_token %}
+                            <div class="gd-detail-shift-close-body">
+                                <input type="hidden" name="completed_marker">
+                                <p data-gd-cancel-trip-route></p>
+                                <small class="gd-detail-shift-close-hint">Рейс будет исключён из выработки смены.</small>
+                                <label>
+                                    <span>Причина отмены</span>
+                                    <input type="text" name="reason" maxlength="200" required>
+                                </label>
+                                <p data-gd-cancel-trip-message role="status"></p>
+                                <div class="gd-detail-shift-close-actions">
+                                    <button type="button" class="gd-detail-shift-close-cancel" data-gd-cancel-trip-back>Назад</button>
+                                    <button type="submit" class="gd-detail-shift-close-submit">Подтвердить отмену</button>
+                                </div>
+                            </div>
+                        </form>
+                        {% endif %}
                     </section>
+{% endif %}
 
                     <div class="gd-detail-load-state" data-gd-detail-load-state hidden>
                         <span data-gd-detail-load-message>Загружаю свежие данные…</span>

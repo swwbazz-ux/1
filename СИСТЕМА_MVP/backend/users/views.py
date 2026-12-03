@@ -13,7 +13,7 @@ from django import forms
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.forms import modelform_factory
 from django.forms.models import construct_instance
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -21,6 +21,7 @@ from django.shortcuts import redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from django.utils.dateparse import parse_datetime
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
@@ -47,6 +48,7 @@ from core.models import (
     OperationalStateVersion,
     bump_operational_state,
     lock_production_state,
+    rotate_operational_journal_epoch,
 )
 from core.operational_fragments import operational_fragment_response
 from downtimes.driver_workflow import (
@@ -93,6 +95,7 @@ from shifts.services import (
     DriverShiftCloseConfirmationRequired,
     DriverShiftCloseIdempotencyConflict,
     driver_close_request_signature,
+    driver_open_shift_queryset,
     ensure_driver_close_action_matches,
     find_other_role_open_shift,
     open_driver_shift,
@@ -114,8 +117,8 @@ from .access_auth import (
     find_unactivated_accesses_by_phone,
 )
 from .app_catalog import (
-    APP_CATALOG_ROLE_CODES,
-    APP_CATALOG_ROLES,
+    PUBLIC_APP_CATALOG_ROLE_CODES,
+    PUBLIC_APP_CATALOG_ROLES,
     app_catalog_public_url,
     app_catalog_items,
     role_app_qr_asset_path,
@@ -127,6 +130,7 @@ from .active_role import (
     activate_role_session,
     role_session_state,
 )
+from .excavator_machine_access import is_machine_actor, personnel_accesses_only, personnel_only
 from .protected_cards import (
     PROTECTED_WRITE_CODE,
     allow_protected_card_write,
@@ -169,8 +173,13 @@ from .models import (
     WatchComposition,
     WorkSchedule,
 )
-from .live_monitor import attach_application_presence, application_presence_by_employee_ids
+from .live_monitor import (
+    attach_application_presence,
+    application_presence_by_employee_ids,
+    force_end_access_sessions,
+)
 from .registration_dashboard import build_registration_dashboard
+from .redaction import redact_log_values
 from .oup_undo import (
     get_oup_action_undo_state,
     undo_oup_action,
@@ -245,7 +254,7 @@ INTERFACE_MAP = [
             {'title': 'Зам. начальника горного участка', 'url': '/deputy-mining-manager/', 'code': 'роль зам. начальника', 'note': 'Расстановка сотрудников по технике на две смены'},
             {'title': 'Отдел управления персоналом', 'url': '/oup/', 'code': '800000 / роль ОУП', 'note': 'Создание, ведение и увольнение сотрудников'},
             {'title': 'Табельщик', 'url': '/timekeeper/', 'code': '900000 / роль табельщика', 'note': 'Сбор данных перевахты, Excel и оформление одобренных продлений'},
-            {'title': 'Начальник участка', 'url': '/site-manager/extensions/', 'code': '910000 / роль начальника участка', 'note': 'Согласование заявок на продление вахты'},
+            {'title': 'Начальник участка', 'url': '/site-manager/', 'code': '910000 / роль начальника участка', 'note': 'Согласование заявок на продление вахты'},
             {'title': 'Ответ сотрудника по перевахте', 'url': '/my/rotation/', 'code': '920000 / любой активный доступ', 'note': 'Маршрут, даты, смена или запрос на продление'},
             {'title': 'Диспетчерский пульт', 'url': '/dispatcher/control/', 'code': '5000', 'note': 'Контроль активных рейсов и назначений'},
             {'title': 'Механическая служба', 'url': '/mechanic/downtimes/', 'code': '7000 / роль механика', 'note': 'Открытие и закрытие механических простоев по технике'},
@@ -283,7 +292,7 @@ DEMO_ACCESS_CODES = [
 ]
 
 
-DRIVER_SHELL_VERSION = 'driver-mobile-shell-v381'
+DRIVER_SHELL_VERSION = 'driver-mobile-shell-v386'
 
 DRIVER_MANIFEST = {
     'id': '/driver/',
@@ -808,12 +817,21 @@ self.addEventListener("message", (event) => {{
 """.strip()
 
 
+def _session_generation_is_stale(request, access):
+    """Поколение сессии не совпадает с текущим у доступа (сессия отозвана)."""
+    session_generation = request.session.get(ACTIVE_ROLE_GENERATION_SESSION_KEY)
+    if not access.last_login_at or not session_generation:
+        return False
+    parsed_generation = parse_datetime(str(session_generation))
+    return bool(parsed_generation and parsed_generation != access.last_login_at)
+
+
 def get_current_access(request):
     access_id = request.session.get('employee_access_id')
     if not access_id:
         return None
-    expire_due_temporary_work_transfers()
-    access_queryset = (
+    expired_transfers = expire_due_temporary_work_transfers()
+    access = (
         EmployeeAccess.objects
         .select_related('employee', 'role')
         .filter(
@@ -824,11 +842,26 @@ def get_current_access(request):
             employee__status=Employee.Status.ACTIVE,
             role__is_active=True,
         )
+        .first()
     )
+    if (
+        access
+        and expired_transfers
+        and any(
+            transfer.employee_id == access.employee_id
+            for transfer in expired_transfers
+        )
+    ):
+        # Истечение перевода только что пересобрало доступ этого сотрудника и
+        # отозвало его сессии. Текущую сессию закрываем, иначе ответ на этот
+        # запрос сохранит её заново со старым поколением.
+        request.session.flush()
+        return None
     role_app = get_role_app_for_request(request)
-    if role_app:
-        access_queryset = access_queryset.filter(role__code=role_app.role_code)
-    access = access_queryset.first()
+    if access and role_app and access.role.code != role_app.role_code:
+        access = None
+    if access and is_machine_actor(access.employee) and not role_session_state(request, access)['is_active']:
+        return None
     if access and not employee_has_effective_access_role(access.employee, access.role.code):
         return None
     return access
@@ -960,15 +993,22 @@ def _phone_accesses_have_duplicate_role(candidates):
     return False
 
 
-def _phone_access_conflict_response(request, candidates, *, role_app, allowed_role_codes, login_role_app, phone):
+def _phone_access_conflict_response(
+    request, candidates, *, role_app, allowed_role_codes, login_role_app, phone,
+    allow_same_employee_multiple_roles=False,
+):
     """Номер с несколькими записями доступа.
 
     Дубли одной роли — «нужна помощь администратора». Разные роли на общем
     входе driverform.ru — не ошибка, а сотрудник с несколькими ролями: вход
     продолжается как обычно (номер → PIN), а после PIN он выбирает приложение
-    на экране /apps/choose/. Возвращает None, когда конфликта нет."""
-    if not _phone_accesses_have_duplicate_role(candidates) and role_app is None and not allowed_role_codes:
-        return None
+    на экране /apps/choose/. Для целевого входа можно разрешить переход к PIN
+    при нескольких действующих ролях одной карточки сотрудника."""
+    if not _phone_accesses_have_duplicate_role(candidates):
+        if role_app is None and not allowed_role_codes:
+            return None
+        if allow_same_employee_multiple_roles and len({access.employee_id for access in candidates}) == 1:
+            return None
     return render(
         request,
         'users/login_phone_not_found.html',
@@ -982,9 +1022,8 @@ def _phone_access_conflict_response(request, candidates, *, role_app, allowed_ro
     )
 
 
-def _own_catalog_apps(employee):
-    """Активированные роли сотрудника, у которых есть приложение в каталоге,
-    в порядке каталога: [(app, access), ...]."""
+def _own_catalog_apps(employee, *, include_admin_clerk=True):
+    """Доступные приложения сотрудника и запись для входа в каждое из них."""
     accesses = {
         access.role.code: access
         for access in EmployeeAccess.objects
@@ -994,12 +1033,15 @@ def _own_catalog_apps(employee):
             is_active=True,
             status=EmployeeAccess.Status.ACTIVATED,
             role__is_active=True,
-            role__code__in=APP_CATALOG_ROLE_CODES,
+            role__code__in=PUBLIC_APP_CATALOG_ROLE_CODES,
         )
         if employee_has_effective_access_role(access.employee, access.role.code)
     }
+    # Администратор уже допущен к /clerk/ со своей записью доступа.
+    if include_admin_clerk and 'admin' in accesses:
+        accesses.setdefault('settlement_clerk', accesses['admin'])
     result = []
-    for role_code in APP_CATALOG_ROLE_CODES:
+    for role_code in PUBLIC_APP_CATALOG_ROLE_CODES:
         app = get_role_app(role_code)
         if app is not None and role_code in accesses:
             result.append((app, accesses[role_code]))
@@ -1020,10 +1062,15 @@ def app_choose_view(request):
     own_apps = _own_catalog_apps(access.employee)
     if request.method == 'POST':
         role_code = (request.POST.get('role_code') or '').strip()
-        target = next((item_access for app, item_access in own_apps if app.role_code == role_code), None)
-        if target is None:
+        selected = next((item for item in own_apps if item[0].role_code == role_code), None)
+        if selected is None:
             messages.error(request, 'Это приложение вам не назначено.')
             return redirect('app_choose')
+        app, target = selected
+        if app.role_code == 'settlement_clerk' and access.role.code == 'admin':
+            return redirect(app.start_url)
+        if app.role_code != target.role.code and target.pk == access.pk:
+            return redirect(app.start_url)
         try:
             with transaction.atomic():
                 activate_role_session(request, target)
@@ -1031,7 +1078,7 @@ def app_choose_view(request):
             messages.error(request, '; '.join(error.messages))
             return redirect('app_choose')
         request.session.cycle_key()
-        return redirect(_role_landing_url(target))
+        return redirect(app.start_url)
     if not own_apps:
         return redirect(_role_landing_url(access))
     response = render(
@@ -1043,7 +1090,7 @@ def app_choose_view(request):
             'own_apps': [
                 {
                     'role_code': app.role_code,
-                    'label': dict(APP_CATALOG_ROLES).get(app.role_code, app.short_name),
+                    'label': dict(PUBLIC_APP_CATALOG_ROLES).get(app.role_code, app.short_name),
                     'description': app.description,
                     'icon_url': app.icon_192_url,
                     'theme_color': app.theme_color,
@@ -1083,7 +1130,7 @@ def app_catalog_view(request):
 
 @require_GET
 def app_catalog_qr_view(request, role_code):
-    if role_code not in APP_CATALOG_ROLE_CODES:
+    if role_code not in PUBLIC_APP_CATALOG_ROLE_CODES:
         raise Http404
     response = redirect(static(role_app_qr_asset_path(role_code)))
     response['Cache-Control'] = 'public, max-age=86400'
@@ -1183,6 +1230,7 @@ def login_view(
     allowed_role_codes=None,
     target_role_app=None,
     forced_next_url='',
+    allow_same_employee_multiple_active_roles=False,
 ):
     if request.session.get('mining_master_tablet_device'):
         return redirect('mining_master_tablet_login')
@@ -1214,6 +1262,13 @@ def login_view(
         ),
     )
     current_access = get_current_access(request) if request.method == 'GET' else None
+    if (
+        current_access
+        and role_app
+        and role_app.role_code == 'deputy_mining_manager'
+        and not role_session_state(request, current_access)['is_active']
+    ):
+        current_access = None
     rating_tv_reauthentication_required = bool(
         current_access
         and next_url == reverse('driver_rating_tv')
@@ -1298,6 +1353,7 @@ def login_view(
                 request, activated,
                 role_app=role_app, allowed_role_codes=allowed_role_codes,
                 login_role_app=login_role_app, phone=phone,
+                allow_same_employee_multiple_roles=allow_same_employee_multiple_active_roles,
             )
             if conflict is not None:
                 return conflict
@@ -1431,6 +1487,7 @@ def login_view(
                 else None
             ),
             role_codes=allowed_role_codes,
+            preferred_role_code='admin' if target_role_app and target_role_app.role_code == 'settlement_clerk' else None,
         )
         if access and not employee_has_effective_access_role(
             access.employee,
@@ -1546,13 +1603,13 @@ def login_view(
             request.session.cycle_key()
             set_session_device_kind(request, selected_device_kind)
             landing_url = next_url or _role_landing_url(access)
-            # Единый вход, несколько ролей на одном номере и PIN: после PIN —
-            # выбор приложения одним нажатием, а не первая попавшаяся роль.
+            # Вход по телефону предлагает все рабочие места. Старый вход
+            # только по коду сохраняет стартовый экран своей назначенной роли.
             if (
                 not next_url
                 and role_app is None
                 and not allowed_role_codes
-                and len(_own_catalog_apps(locked_access.employee)) > 1
+                and len(_own_catalog_apps(locked_access.employee, include_admin_clerk=bool(phone))) > 1
             ):
                 landing_url = reverse('app_choose')
             response = _login_redirect_response(request, landing_url)
@@ -1847,8 +1904,13 @@ def activate_access_view(request):
 
 
 def logout_view(request):
+    from .excavator_machine_access import machine_login_path
+    from trips.dispatcher_duty import record_dispatcher_logout
+    record_dispatcher_logout(request)
+
+    destination = machine_login_path(request) or 'login'
     request.session.flush()
-    return redirect('login')
+    return redirect(destination)
 
 
 def role_home_view(request):
@@ -1867,7 +1929,7 @@ def role_home_view(request):
     if access.role.code == 'timekeeper':
         return redirect('rotation_timekeeper_dashboard')
     if access.role.code == 'site_manager':
-        return redirect('rotation_site_manager_queue')
+        return redirect('rotation_site_manager_home')
     if access.role.code == 'employee_portal':
         return redirect('rotation_employee_home')
     if access.role.code == 'excavator_operator':
@@ -1898,13 +1960,15 @@ def system_admin_dashboard_view(request):
     if not access:
         return redirect('role_home')
 
+    employees = personnel_only(Employee.objects.all())
+    accesses = personnel_accesses_only(EmployeeAccess.objects.all())
     employee_status_counts = {
         item['status']: item['total']
-        for item in Employee.objects.values('status').annotate(total=Count('id'))
+        for item in employees.values('status').annotate(total=Count('id'))
     }
     access_status_counts = {
         item['status']: item['total']
-        for item in EmployeeAccess.objects.values('status').annotate(total=Count('id'))
+        for item in accesses.values('status').annotate(total=Count('id'))
     }
     reference_counts = [
         ('Подразделения', PersonnelDepartment.objects.count(), '/system-admin/references/personnel-departments/'),
@@ -1926,20 +1990,20 @@ def system_admin_dashboard_view(request):
     ]
 
     recent_employees = attach_application_presence(
-        Employee.objects.order_by('-created_at')[:5]
+        employees.order_by('-created_at')[:5]
     )
     return render(
         request,
         'users/system_admin_dashboard.html',
         {
             'access': access,
-            'employee_total': Employee.objects.count(),
+            'employee_total': employees.count(),
             'active_total': employee_status_counts.get(Employee.Status.ACTIVE, 0),
             'not_activated_total': access_status_counts.get(EmployeeAccess.Status.NOT_ACTIVATED, 0),
             'blocked_total': access_status_counts.get(EmployeeAccess.Status.BLOCKED, 0),
             'deactivated_total': access_status_counts.get(EmployeeAccess.Status.DEACTIVATED, 0),
             'recent_employees': recent_employees,
-            'recent_accesses': EmployeeAccess.objects.select_related('employee', 'role').order_by('-last_login_at', '-created_at')[:5],
+            'recent_accesses': accesses.select_related('employee', 'role').order_by('-last_login_at', '-created_at')[:5],
             'recent_logs': AdminActionLog.objects.select_related('actor')[:8],
             'open_conflicts': AdminConflict.objects.select_related('employee', 'role').filter(status=AdminConflict.Status.OPEN)[:8],
             'reference_counts': reference_counts,
@@ -1980,6 +2044,7 @@ def system_admin_reset_shift_test_data_view(request):
         Trip.objects.all().delete()
         DowntimeEvent.objects.all().delete()
         OperationalStateEvent.objects.all().delete()
+        rotate_operational_journal_epoch()
         bump_operational_state(
             'SystemAdmin:test_shift_data_reset',
             event_type='test_shift_data_reset',
@@ -2202,9 +2267,9 @@ def get_system_admin_reference_configs():
             'model': PersonnelPosition,
             'form_class': PersonnelPositionReferenceForm,
             'description': 'Официальные должности из 1С. Одна должность действует у сотрудника одновременно; она определяет допустимые базовые специализации.',
-            'fields': ['name', 'code', 'requires_specialization', 'allowed_specializations', 'default_specialization', 'is_active'],
+            'fields': ['name', 'code', 'settlement_category', 'requires_equipment', 'requires_specialization', 'allowed_specializations', 'default_specialization', 'is_active'],
             'search_fields': ['name', 'code', 'allowed_specializations__name', 'default_specialization__name'],
-            'preview_fields': ['code', 'requires_specialization', 'allowed_specializations', 'default_specialization', 'is_active'],
+            'preview_fields': ['code', 'settlement_category', 'requires_equipment', 'requires_specialization', 'allowed_specializations', 'default_specialization', 'is_active'],
             'prefetch_related': ['allowed_specializations'],
             'select_related': ['default_specialization'],
             'initial': {'is_active': True},
@@ -2679,8 +2744,49 @@ def _rating_period_automation_context():
     }
 
 
-def system_admin_reference_detail_view(request, reference_code):
+@transaction.atomic
+def set_excavator_archived(record_id, actor, *, archived):
+    from .excavator_machine_access import lock_machine_pin_changes
+
+    lock_machine_pin_changes()
+    record = (
+        Equipment.objects.select_for_update(of=('self',))
+        .select_related('equipment_type')
+        .filter(pk=record_id)
+        .first()
+    )
+    if record is None or record.equipment_type.name != 'Экскаватор':
+        raise Http404
+    if archived == bool(record.archived_at):
+        return record.garage_number
+
+    record.archived_at = timezone.now() if archived else None
+    record.is_active = False
+    record.save(update_fields=['archived_at', 'is_active'])
+    action = 'Экскаватор переведён в архив' if archived else 'Экскаватор возвращён из архива'
+    log_admin_action(actor, action, record)
+    return record.garage_number
+
+
+def system_admin_reference_detail_view(request, reference_code, *, legacy_machine_pin_id=None):
+    from .excavator_machine_access import machine_is_eligible
+    from .excavator_machine_views import apply_machine_pin_action, machine_pin_card_context
+
+    pin_action = None
+    action = request.POST.get('action', 'save') if request.method == 'POST' else None
+    archive_action = action in {'delete_equipment', 'restore_equipment'}
+    if request.method == 'POST':
+        pin_action = request.POST.get('machine_pin_action')
+        if legacy_machine_pin_id is not None:
+            pin_action = request.POST.get('action', '')
+
     access = require_admin_access(request)
+    if (pin_action is not None or archive_action) and (
+        not access
+        or (archive_action and getattr(request, 'observer_mode', False))
+        or not role_session_state(request, access)['is_active']
+    ):
+        raise Http404
     if not access:
         return redirect('role_home')
 
@@ -2694,31 +2800,57 @@ def system_admin_reference_detail_view(request, reference_code):
     form_class = build_reference_form(model, config)
     query = request.GET.get('q', '').strip()
     status_filter = request.GET.get('status', '').strip()
-    edit_id = request.GET.get('edit', '').strip()
-    selected_record = None
-    rock_capacity_form = None
-    if edit_id.isdigit():
-        selected_record = get_object_or_404(build_reference_queryset(config), id=edit_id)
-
-    def reference_detail_redirect_url(record_id=None):
+    edit_id = str(legacy_machine_pin_id) if legacy_machine_pin_id is not None else request.GET.get('edit', '').strip()
+    def reference_detail_redirect_url(record_id=None, *, state=status_filter):
         params = []
         if query:
             params.append(('q', query))
-        if status_filter:
-            params.append(('status', status_filter))
+        if state:
+            params.append(('status', state))
         if record_id:
             params.append(('edit', record_id))
         query_string = urlencode(params)
         url = reverse('system_admin_reference_detail', kwargs={'reference_code': reference_code})
         return f'{url}?{query_string}' if query_string else url
 
-    if request.method == 'POST':
-        action = request.POST.get('action', 'save')
+    if archive_action:
+        record_id = request.POST.get('record_id', '').strip()
+        if (
+            reference_code != 'equipment'
+            or pin_action is not None
+            or not record_id.isascii()
+            or not record_id.isdecimal()
+            or len(record_id) > 19
+        ):
+            raise Http404
+        archived = action == 'delete_equipment'
+        number = set_excavator_archived(record_id, access.employee, archived=archived)
+        if archived:
+            messages.success(request, f'Экскаватор {number} убран из справочника. Карточка доступна в архиве.')
+            return redirect(reference_detail_redirect_url(state=''))
+        messages.success(request, f'Экскаватор {number} возвращён из архива со статусом «Отключён».')
+        return redirect(reference_detail_redirect_url(record_id, state=''))
+
+    selected_record = None
+    rock_capacity_form = None
+    if edit_id.isdigit():
+        selected_record = get_object_or_404(build_reference_queryset(config), id=edit_id)
+
+    pins, pin_error = {}, ''
+    if pin_action is not None:
+        if reference_code != 'equipment' or not selected_record or not machine_is_eligible(selected_record):
+            raise Http404
+        pins, pin_error = apply_machine_pin_action(access, selected_record, pin_action)
+        form = form_class(instance=selected_record)
+    elif request.method == 'POST':
         record_id = request.POST.get('record_id', '').strip()
         record = None
         if record_id.isdigit():
             record = get_object_or_404(model, id=record_id)
             selected_record = record
+            if reference_code == 'equipment' and record.archived_at:
+                messages.error(request, 'Сначала верните экскаватор из архива.')
+                return redirect(reference_detail_redirect_url(record.id, state='archived'))
 
         if action in {'disable', 'enable'} and record and hasattr(record, 'is_active'):
             try:
@@ -2750,11 +2882,18 @@ def system_admin_reference_detail_view(request, reference_code):
                     old_value = (
                         'Активен' if record.is_active else 'Отключен'
                     )
-                    record.is_active = action == 'enable'
-                    record.save(update_fields=['is_active'])
-                    new_value = (
-                        'Активен' if record.is_active else 'Отключен'
-                    )
+                    new_active = action == 'enable'
+                    if reference_code == 'equipment':
+                        updated = Equipment.objects.filter(pk=record.pk, archived_at__isnull=True).update(
+                            is_active=new_active,
+                        )
+                        if not updated:
+                            raise ValidationError('Сначала верните экскаватор из архива.')
+                        record.is_active = new_active
+                    else:
+                        record.is_active = new_active
+                        record.save(update_fields=['is_active'])
+                    new_value = 'Активен' if new_active else 'Отключен'
                     log_admin_action(
                         access.employee,
                         f'Справочник: {config["title"]}',
@@ -2853,8 +2992,13 @@ def system_admin_reference_detail_view(request, reference_code):
                             f'Сохранено; открытых смен пересчитано: {refreshed_open_shifts}',
                         )
                 else:
-                    saved_record.save()
-                    form.save_m2m()
+                    with transaction.atomic():
+                        if reference_code == 'equipment' and saved_record.pk:
+                            live_record = Equipment.objects.select_for_update().get(pk=saved_record.pk)
+                            if live_record.archived_at:
+                                raise ValidationError('Сначала верните экскаватор из архива.')
+                        saved_record.save()
+                        form.save_m2m()
                     log_admin_action(
                         access.employee,
                         f'Справочник: {config["title"]}',
@@ -2873,15 +3017,24 @@ def system_admin_reference_detail_view(request, reference_code):
         if reference_code == 'rocks':
             rock_capacity_form = build_rock_capacity_rules_form(selected_record)
 
-    records_queryset = build_reference_queryset(config)
+    equipment_archive = reference_code == 'equipment' and status_filter == 'archived'
+    selected_archived = bool(reference_code == 'equipment' and selected_record and selected_record.archived_at)
+    if selected_archived:
+        for field in form.fields.values():
+            field.disabled = True
+
+    count_queryset = build_reference_queryset(config)
+    if reference_code == 'equipment':
+        count_queryset = count_queryset.filter(archived_at__isnull=not equipment_archive)
+    records_queryset = count_queryset
     if query:
         records_queryset = records_queryset.filter(build_reference_search_filter(config.get('search_fields', []), query)).distinct()
-    if status_filter and hasattr(model, 'is_active'):
+    if status_filter and not equipment_archive and hasattr(model, 'is_active'):
         records_queryset = records_queryset.filter(is_active=status_filter == 'active')
 
     records = []
     for record in records_queryset[:300]:
-        status_label, status_class = get_reference_status(record)
+        status_label, status_class = ('В архиве', 'neutral') if equipment_archive else get_reference_status(record)
         records.append({
             'object': record,
             'title': str(record),
@@ -2890,11 +3043,23 @@ def system_admin_reference_detail_view(request, reference_code):
             'preview': get_reference_record_preview(record, config),
         })
 
-    count_queryset = build_reference_queryset(config)
     active_total = count_queryset.filter(is_active=True).count() if hasattr(model, 'is_active') else count_queryset.count()
     inactive_total = count_queryset.filter(is_active=False).count() if hasattr(model, 'is_active') else 0
 
-    return render(
+    pin_card = None
+    if reference_code == 'equipment' and selected_record and machine_is_eligible(selected_record):
+        pin_card = machine_pin_card_context(
+            request, selected_record, pins, pin_error,
+            submitted=pin_action is not None,
+        )
+
+    show_equipment_delete = (
+        reference_code == 'equipment'
+        and selected_record is not None
+        and selected_record.equipment_type.name == 'Экскаватор'
+        and not selected_archived
+    )
+    response = render(
         request,
         'users/system_admin_reference_detail.html',
         {
@@ -2903,6 +3068,13 @@ def system_admin_reference_detail_view(request, reference_code):
             'reference_config': config,
             'form': form,
             'selected_record': selected_record,
+            'machine_pin': pin_card,
+            'show_equipment_delete': show_equipment_delete,
+            'equipment_archive': equipment_archive,
+            'selected_archived': selected_archived,
+            'machine_pin_action_url': (
+                reference_detail_redirect_url(selected_record.id) + '#contractor-machine-pin' if pin_card else ''
+            ),
             'records': records,
             'records_total': count_queryset.count(),
             'active_total': active_total,
@@ -2920,6 +3092,9 @@ def system_admin_reference_detail_view(request, reference_code):
             ),
         },
     )
+    if pin_action is not None:
+        add_never_cache_headers(response)
+    return response
 
 
 def system_admin_conflicts_view(request):
@@ -3054,6 +3229,7 @@ def system_admin_logs_view(request):
     oup_total = AdminActionLog.objects.filter(action__startswith='ОУП:').count()
     logs = list(logs[:200])
     for log in logs:
+        redact_log_values(log)
         action_text = f'{log.action} {log.object_type}'.lower()
         if log.action.startswith('ОУП:'):
             log.type_label = 'ОУП'
@@ -3215,6 +3391,9 @@ def system_admin_exports_view(request):
 
 
 EMPLOYEES_WITHOUT_POSITION = 'none'
+ACTIVE_MINING_MASTERS = 'active_mining_masters'
+MINING_MASTER_POSITION = 'Горный мастер'
+SENIOR_MINING_MASTER_POSITION = 'Старший горный мастер'
 
 
 def system_admin_employees_view(request):
@@ -3223,7 +3402,7 @@ def system_admin_employees_view(request):
         return redirect('role_home')
 
     employees = (
-        Employee.objects
+        personnel_only(Employee.objects.all())
         .select_related('personnel_position', 'contractor_organization')
         .prefetch_related('accesses__role')
         .order_by('full_name')
@@ -3235,6 +3414,17 @@ def system_admin_employees_view(request):
     employment_type = request.GET.get('employment_type', '').strip()
     contractor_organization = request.GET.get('contractor_organization', '').strip()
     query = request.GET.get('q', '').strip()
+    if personnel_position.isdigit() and PersonnelPosition.objects.filter(
+        pk=int(personnel_position), name=MINING_MASTER_POSITION,
+    ).exists():
+        personnel_position = ACTIVE_MINING_MASTERS
+    show_active_mining_masters = personnel_position == ACTIVE_MINING_MASTERS
+    if show_active_mining_masters:
+        status = Employee.Status.ACTIVE
+        employees = employees.filter(
+            is_active=True,
+            personnel_position__name__in=(MINING_MASTER_POSITION, SENIOR_MINING_MASTER_POSITION),
+        )
     if status:
         employees = employees.filter(status=status)
     if access_status:
@@ -3265,15 +3455,19 @@ def system_admin_employees_view(request):
             'access_statuses': EmployeeAccess.Status.choices,
             'roles': Role.objects.filter(is_active=True).order_by('name'),
             'personnel_positions': (
-                PersonnelPosition.objects.filter(is_active=True).order_by('name')
+                PersonnelPosition.objects.filter(is_active=True)
+                .exclude(name=MINING_MASTER_POSITION)
+                .order_by('name')
             ),
             'employment_types': Employee.EmploymentType.choices,
             'contractor_organizations': ContractorOrganization.objects.filter(is_active=True).order_by('name'),
             # Отдельной строкой — те, у кого должность не проставлена: при разборе
             # выгрузки из отдела кадров их надо находить в первую очередь.
             'personnel_position_groups': [
+                (ACTIVE_MINING_MASTERS, 'Горные мастера'),
                 (EMPLOYEES_WITHOUT_POSITION, 'Без кадровой должности'),
             ],
+            'show_active_mining_masters': show_active_mining_masters,
             'selected_status': status,
             'selected_access_status': access_status,
             'selected_role': role_id,
@@ -3336,7 +3530,7 @@ def system_admin_employee_create_view(request):
                         employee,
                         new_value=(
                             f'Доступ: {role or "не требуется"}; '
-                            f'назначение: {assignment_label}; пинкод: {code}'
+                            f'назначение: {assignment_label}; пинкод выдан'
                         ),
                     )
                     messages.success(
@@ -3389,7 +3583,7 @@ def system_admin_employee_detail_view(request, employee_id):
     if not access:
         return redirect('role_home')
 
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     if request.method == 'POST':
         initial_status = employee.status
         old_photo_name = employee.photo.name if employee.photo else ''
@@ -3528,7 +3722,7 @@ def system_admin_generate_access_view(request, employee_id):
     access = require_admin_access(request)
     if not access:
         return redirect('role_home')
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     if request.method == 'POST':
         form = AdminAccessRoleForm(request.POST)
         if form.is_valid():
@@ -3571,7 +3765,7 @@ def system_admin_generate_access_view(request, employee_id):
                         'block_reason': '',
                     },
                 )
-                log_admin_action(access.employee, 'Выдан новый первичный пинкод', employee_access, new_value=code)
+                log_admin_action(access.employee, 'Выдан новый первичный пинкод', employee_access, new_value='PIN изменён')
             messages.success(request, f'Новый первичный пинкод: {code}')
     return redirect_after_admin_action(request, 'system_admin_employee_detail', employee_id=employee.id)
 
@@ -3584,7 +3778,7 @@ def system_admin_change_access_role_view(request, access_id):
 
     form = AdminAccessRoleForm(request.POST)
     employee_access = get_object_or_404(
-        EmployeeAccess.objects.select_related('employee', 'role'),
+        personnel_accesses_only(EmployeeAccess.objects.select_related('employee', 'role')),
         id=access_id,
     )
     employee_id = employee_access.employee_id
@@ -3643,6 +3837,8 @@ def system_admin_change_access_role_view(request, access_id):
         )
         employee_access.role = new_role
         employee_access.save(update_fields=['role'])
+        # Смена прав — новый вход: старые сессии этого доступа больше не действуют.
+        force_end_access_sessions(access=employee_access)
 
     log_admin_action(
         admin_access.employee,
@@ -3719,7 +3915,10 @@ def system_admin_access_action_view(request, access_id, action):
     admin_access = require_admin_access(request)
     if not admin_access:
         return redirect('role_home')
-    employee_access = get_object_or_404(EmployeeAccess.objects.select_related('employee'), id=access_id)
+    employee_access = get_object_or_404(
+        personnel_accesses_only(EmployeeAccess.objects.select_related('employee')),
+        id=access_id,
+    )
     if request.method == 'POST':
         with transaction.atomic():
             employee = Employee.objects.select_for_update().get(pk=employee_access.employee_id)
@@ -3745,6 +3944,7 @@ def system_admin_access_action_view(request, access_id, action):
                     employee_access.blocked_at = timezone.now()
                     employee_access.block_reason = form.cleaned_data['reason']
                     employee_access.save(update_fields=['status', 'is_active', 'blocked_at', 'block_reason'])
+                    force_end_access_sessions(access=employee_access)
                     log_admin_action(admin_access.employee, 'Заблокирован доступ', employee_access, comment=employee_access.block_reason)
                     messages.success(request, 'Доступ заблокирован.')
             elif action == 'unblock':
@@ -3764,6 +3964,9 @@ def system_admin_access_action_view(request, access_id, action):
                 employee_access.block_reason = ''
                 employee_access.deactivated_at = None
                 employee_access.save(update_fields=['status', 'is_active', 'blocked_at', 'block_reason', 'deactivated_at'])
+                # Исторические блокировки не удаляли строки сессий: не даём
+                # старой cookie ожить после разблокировки.
+                force_end_access_sessions(access=employee_access)
                 if employee.status in {
                     Employee.Status.NOT_ACTIVATED,
                     Employee.Status.DEACTIVATED,
@@ -3778,6 +3981,7 @@ def system_admin_access_action_view(request, access_id, action):
                 employee_access.is_active = False
                 employee_access.deactivated_at = timezone.now()
                 employee_access.save(update_fields=['status', 'is_active', 'deactivated_at'])
+                force_end_access_sessions(access=employee_access)
                 clear_active_equipment_assignment(
                     employee=employee,
                     assigned_by=admin_access.employee,
@@ -3849,6 +4053,8 @@ def restore_employee_access(employee, requested_access_id=None):
             'block_reason',
         ]
     )
+    # Восстановление старого доступа — тоже новый вход: снимаем прежние сессии.
+    force_end_access_sessions(access=employee_access)
     return employee_access, 'restored'
 
 
@@ -3856,7 +4062,7 @@ def system_admin_employee_status_action_view(request, employee_id, action):
     access = require_admin_access(request)
     if not access:
         return redirect('role_home')
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     # Деактивация и удаление защищённой карточки запрещены моделью. Без этой
     # проверки администратор получил бы вместо объяснения страницу с ошибкой.
     if (
@@ -3977,6 +4183,8 @@ def system_admin_employee_status_action_view(request, employee_id, action):
                 employee.status = Employee.Status.DEACTIVATED
                 employee.is_active = False
                 employee.accesses.update(status=EmployeeAccess.Status.DEACTIVATED, is_active=False, deactivated_at=timezone.now())
+                for employee_access in employee.accesses.select_related('role'):
+                    force_end_access_sessions(access=employee_access)
                 clear_active_equipment_assignment(employee=employee, assigned_by=access.employee)
                 messages.success(request, 'Сотрудник деактивирован.')
                 log_admin_action(access.employee, 'Сотрудник деактивирован', employee)
@@ -3984,6 +4192,8 @@ def system_admin_employee_status_action_view(request, employee_id, action):
                 employee.status = Employee.Status.ARCHIVED
                 employee.is_active = False
                 employee.accesses.update(status=EmployeeAccess.Status.DEACTIVATED, is_active=False, deactivated_at=timezone.now())
+                for employee_access in employee.accesses.select_related('role'):
+                    force_end_access_sessions(access=employee_access)
                 clear_active_equipment_assignment(employee=employee, assigned_by=access.employee)
                 messages.success(request, 'Сотрудник отправлен в архив.')
                 log_admin_action(access.employee, 'Сотрудник отправлен в архив', employee)
@@ -4022,7 +4232,7 @@ def system_admin_employee_export_view(request):
         'Дата приема', 'Дата увольнения', 'График работы', 'Бригада',
         'Утверждённый состав вахты', 'Место проживания',
     ])
-    for employee in Employee.objects.select_related(
+    for employee in personnel_only(Employee.objects.all()).select_related(
         'personnel_department',
         'work_schedule',
         'watch_composition',
@@ -4052,7 +4262,8 @@ def system_admin_access_export_view(request):
     sheet = workbook.active
     sheet.title = 'Доступы'
     sheet.append(['Сотрудник', 'Роль', 'Статус доступа', 'Дата выдачи', 'Дата активации', 'Последний вход'])
-    for employee_access in EmployeeAccess.objects.select_related('employee', 'role').order_by('employee__full_name'):
+    personnel_accesses = personnel_accesses_only(EmployeeAccess.objects.all())
+    for employee_access in personnel_accesses.select_related('employee', 'role').order_by('employee__full_name'):
         sheet.append([
             employee_access.employee.full_name,
             employee_access.role.name,
@@ -4607,17 +4818,6 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
         'selection': active_item,
     }
     return catalog, state, active_acceptance
-
-
-def driver_open_shift_queryset(employee):
-    return (
-        EmployeeShift.objects
-        .filter(employee=employee, closed_at__isnull=True)
-        .filter(
-            Q(workplace_code='driver')
-            | Q(workplace_code='', equipment__equipment_type__name='Самосвал')
-        )
-    )
 
 
 def driver_assignment_countdown_label(assignment):
@@ -5453,9 +5653,7 @@ def driver_shift_view(request):
         driver_dial_note = (
             'ПОГРУЖЕН'
             if driver_free_bucket_acceptance.status == 'used'
-            else 'ПРИНЯТ МАШИНИСТОМ'
-            if driver_free_bucket_acceptance.status == 'accepted'
-            else 'ОЖИДАНИЕ ПРИЁМА'
+            else 'ПОД СВОБОДНЫЙ КОВШ'
         )
     elif driver_loading_wait_active:
         # Во время ожидания сохраняем полезный ориентир погрузки в крупной
@@ -6144,6 +6342,10 @@ def driver_downtime_action_view(request):
 
     payload = driver_json_payload(request)
     action = (payload.get('action') or '').strip()
+    # Порядок блокировок: журнал производства, затем техника (как в
+    # завершении рейса, trips/views.py:6998). Обратный порядок давал дедлок с
+    # опросом состояния/reconciler (T-016, PostgreSQL).
+    lock_production_state()
     locked_equipment = Equipment.objects.select_for_update().get(pk=open_shift.equipment_id)
     open_shift.equipment = locked_equipment
     if action == 'close':

@@ -145,6 +145,32 @@ class WatchPeriod(models.Model):
         return self.name
 
 
+class EmployeeWatchShiftChange(models.Model):
+    """Dated shift bounded by a watch, a planned checkout, or continuous residence."""
+
+    employee = models.ForeignKey('users.Employee', on_delete=models.PROTECT, related_name='watch_shift_changes')
+    watch_period = models.ForeignKey(
+        WatchPeriod, on_delete=models.PROTECT, related_name='employee_shift_changes', null=True, blank=True,
+    )
+    checkout_at = models.DateTimeField('Плановый выезд', null=True, blank=True)
+    effective_on = models.DateField()
+    shift_type = models.CharField(max_length=8, choices=ShiftType.choices)
+    changed_by_access = models.ForeignKey('users.EmployeeAccess', on_delete=models.PROTECT)
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['employee', 'watch_period', 'effective_on'])]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(shift_type__in=ShiftType.values), name='employee_watch_shift_type_valid',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(watch_period__isnull=True) | models.Q(checkout_at__isnull=True),
+                name='employee_watch_shift_at_most_one_end',
+            ),
+        ]
+
+
 class BrigadePhaseImmutableQuerySet(models.QuerySet):
     WRITE_FORBIDDEN_MESSAGE = (
         'Календарь фаз бригад изменяется только закрытыми доменными командами.'
@@ -382,6 +408,7 @@ class EmployeeShift(models.Model):
     employee = models.ForeignKey('users.Employee', verbose_name='Сотрудник', on_delete=models.PROTECT)
     shift_type = models.CharField('Смена', max_length=16, choices=ShiftType.choices)
     workplace_code = models.CharField('Рабочий контур', max_length=32, blank=True, db_index=True)
+    parallel_role_slot = models.BooleanField(default=False, db_default=False, editable=False)
     watch_period = models.ForeignKey(WatchPeriod, verbose_name='Вахта', on_delete=models.PROTECT, null=True, blank=True)
     equipment = models.ForeignKey('references.Equipment', verbose_name='Техника', on_delete=models.PROTECT, null=True, blank=True)
     start_fuel = models.DecimalField('Топливо на начало', max_digits=10, decimal_places=2, null=True, blank=True)
@@ -438,8 +465,13 @@ class EmployeeShift(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=['employee'],
-                condition=models.Q(closed_at__isnull=True),
+                condition=models.Q(closed_at__isnull=True, parallel_role_slot=False),
                 name='unique_open_shift_per_employee',
+            ),
+            models.UniqueConstraint(
+                fields=['employee', 'workplace_code'],
+                condition=models.Q(closed_at__isnull=True),
+                name='unique_open_shift_per_employee_role',
             ),
             models.UniqueConstraint(
                 fields=['equipment'],

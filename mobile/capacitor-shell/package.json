@@ -18,17 +18,19 @@
     "android:install:driver": "node scripts/install-android.mjs driver debug",
     "android:release:driver": "node scripts/build-android.mjs driver release",
     "android:build:driver-qa": "node scripts/build-android.mjs driver_qa debug",
+    "android:build:driver-sse-pilot": "node scripts/build-android.mjs driver_sse_pilot debug",
+    "android:build:excavator-sse-pilot": "node scripts/build-android.mjs excavator_sse_pilot debug",
     "android:release:driver-qa": "node scripts/build-android.mjs driver_qa release",
     "android:release:driver-rustore-qa": "node scripts/build-android.mjs driver_rustore_qa release",
     "android:release:driver-rustore": "node scripts/build-android.mjs driver_rustore release",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "@capacitor/android": "8.5.0",
-    "@capacitor/core": "8.5.0"
+    "@capacitor/android": "8.5.1",
+    "@capacitor/core": "8.5.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.5.0"
+    "@capacitor/cli": "8.5.1"
   },
   "engines": {
     "node": ">=22.0.0"

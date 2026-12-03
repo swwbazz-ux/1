@@ -17,6 +17,7 @@ from .employee_access_locks import (
     build_employee_access_lock_plan,
     lock_employee_access_plan,
 )
+from .excavator_machine_access import personnel_accesses_only, personnel_only
 from .live_monitor import presence_by_employee_id
 from .models import (
     AdminActionLog,
@@ -27,6 +28,7 @@ from .models import (
     WorkSchedule,
 )
 from .live_monitor import attach_application_presence, application_presence_by_employee_ids
+from .redaction import looks_like_access_code, redact_log_values
 from .oup_forms import (
     OupAccessRoleForm,
     OupDismissEmployeeForm,
@@ -159,7 +161,7 @@ def _employee_history(employee):
 
 
 def _employees_queryset(scope):
-    queryset = Employee.objects.select_related(
+    queryset = personnel_only(Employee.objects.all()).select_related(
         'personnel_department',
         'work_schedule',
         'watch_composition',
@@ -334,7 +336,7 @@ def oup_employee_detail_view(request, employee_id):
     access = require_oup_access(request)
     if not access:
         return redirect('role_home')
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     is_dismissed = _employee_is_read_only(employee)
 
     if request.method == 'POST':
@@ -603,7 +605,7 @@ def oup_employee_access_issue_view(request, employee_id):
     access = require_oup_access(request)
     if not access:
         return redirect('role_home')
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     if not _require_open_shift(request, access):
         return redirect('oup_employee_detail', employee_id=employee.id)
     form = OupAccessRoleForm(request.POST)
@@ -700,7 +702,7 @@ def oup_employee_access_deactivate_view(request, access_id):
     if not access:
         return redirect('role_home')
     employee_access = get_object_or_404(
-        EmployeeAccess.objects.select_related('employee', 'role'),
+        personnel_accesses_only(EmployeeAccess.objects.select_related('employee', 'role')),
         id=access_id,
     )
     employee_id = employee_access.employee_id
@@ -725,7 +727,7 @@ def oup_employee_dismiss_view(request, employee_id):
     access = require_oup_access(request)
     if not access:
         return redirect('role_home')
-    employee = get_object_or_404(Employee, id=employee_id)
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     if employee.pk == access.employee_id:
         messages.error(request, 'Нельзя оформить собственное увольнение.')
         return redirect('oup_employee_detail', employee_id=employee.id)
@@ -776,13 +778,17 @@ def oup_logs_view(request):
     action = _oup_action_meta(requested_action)[0] if requested_action else ''
     logs = AdminActionLog.objects.filter(actor=access.employee, action__startswith='ОУП:').order_by('-created_at')
     if query:
-        logs = logs.filter(
+        filters = (
             Q(action__icontains=query)
             | Q(object_repr__icontains=query)
             | Q(comment__icontains=query)
             | Q(old_value__icontains=query)
-            | Q(new_value__icontains=query)
         )
+        if not looks_like_access_code(query):
+            # Значение PIN не должно быть оракулом поиска (T-021), но обычный
+            # текст «Результата» по-прежнему ищется.
+            filters |= Q(new_value__icontains=query)
+        logs = logs.filter(filters)
     if action:
         logs = logs.filter(action__in=_oup_action_values(action))
     paginator = Paginator(logs, 50)
@@ -801,6 +807,7 @@ def oup_logs_view(request):
 
     rendered_logs = list(page_obj.object_list)
     for log in rendered_logs:
+        redact_log_values(log)
         action_value, action_label = _oup_action_meta(log.action)
         log.display_action = action_label
         log.display_object_repr = (

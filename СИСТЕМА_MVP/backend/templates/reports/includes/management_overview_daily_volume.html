@@ -1,0 +1,9 @@
+<div hidden id="overview-hour-data">{{ overview_hours_json }}</div>
+<template id="overview-daily-volume-template" data-date="{{ selected_date|date:'Y-m-d' }}">
+    <details class="overview-daily-volume">
+        <summary><span><span data-hour-operation></span> за сутки {{ selected_date|date:"d.m" }} · <strong data-hour-total></strong></span><span>Объём по часам</span></summary>
+        <div class="overview-hour-meta"><span>Рейсов за сутки <strong data-hour-trips></strong></span><span>По данным на {{ overview_hours.as_of }} · время участка</span></div>
+        <div class="overview-hour-shifts" data-hour-shifts></div>
+        <div class="overview-hour-notes" data-hour-notes></div>
+    </details>
+</template>

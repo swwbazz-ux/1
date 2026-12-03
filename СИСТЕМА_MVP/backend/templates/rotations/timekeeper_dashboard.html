@@ -1,16 +1,16 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}Рабочее место Табельщика{% endblock %}
+{% block title %}Табельщик{% endblock %}
 {% block body_class %}rotation-workplace-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/role_app_pwa_head.html" with role_code="timekeeper" manifest_url="/timekeeper.webmanifest" service_worker_url="/timekeeper-sw.js" legacy_scope="/timekeeper/" theme_color="#176B73" apple_title="Табельщик" icon_180="img/pwa/timekeeper-180.png" %}
-<link rel="stylesheet" href="{% static 'css/rotation-workplace-v2.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'css/rotation-workplace-v2.css' %}?v=4">
 {% endblock %}
 
 {% block body %}
 <div class="admin-shell admin-exports-shell admin-day rotation-shell" data-admin-theme>
-    <header class="admin-console-header rotation-console-header" aria-label="Рабочая шапка табельщика">
+    <header class="admin-console-header rotation-console-header timekeeper-dashboard-header" aria-label="Рабочая шапка табельщика">
         <section class="admin-console-identity">
             <span class="admin-console-avatar" aria-hidden="true">{{ access.employee.full_name|default:"Т"|first }}</span>
             <span>
@@ -19,21 +19,20 @@
             </span>
         </section>
 
-        <section class="admin-console-main">
-            <div class="admin-console-title">
-                <span>Рабочее приложение</span>
-                <h1>Табельщик</h1>
-                <p>Официальный календарь фаз и будущие графики сотрудников.</p>
-            </div>
-            <nav class="admin-console-nav" aria-label="Разделы перевахты">
-                <a class="is-active" href="{% url 'rotation_timekeeper_dashboard' %}" aria-current="page">Сбор данных</a>
-                <a href="{% url 'arrival_roster_index' %}">Перевахта и состав заезда</a>
-                <a href="{% url 'timekeeper_brigade_phase_calendar' %}">Календарь фаз бригад</a>
-                <a href="{% url 'timekeeper_employee_watch_profiles' %}">Графики сотрудников</a>
-            </nav>
-        </section>
+        <div class="admin-console-title">
+            <h1>Табельщик</h1>
+        </div>
+        <nav class="admin-console-nav" aria-label="Разделы табельщика">
+            <a class="is-active" href="{% url 'rotation_timekeeper_dashboard' %}" aria-current="page">Рабочий стол</a>
+            <a href="{% url 'arrival_roster_index' %}">Состав заезда</a>
+            <a href="{% url 'timekeeper_brigade_phase_calendar' %}">Календарь бригад</a>
+            <a href="{% url 'timekeeper_employee_watch_profiles' %}">Графики сотрудников</a>
+        </nav>
 
-        <section class="admin-console-actions rotation-console-actions" aria-label="Тема и выход">
+        <section class="admin-console-actions rotation-console-actions" aria-label="Действия">
+            {% if timekeeper_install_url %}
+            <a class="admin-utility-link timekeeper-install-link" href="{{ timekeeper_install_url }}" target="_blank" rel="noopener">Установить приложение</a>
+            {% endif %}
             <button type="button"
                     class="admin-theme-button"
                     data-admin-theme-toggle
@@ -54,10 +53,57 @@
 
         <section class="rotation-page-heading" aria-labelledby="rotation-dashboard-title">
             <div>
-                <span class="rotation-eyebrow">Рабочее место</span>
-                <h2 id="rotation-dashboard-title">Выберите раздел</h2>
-                <p>Календарь задаёт официальные фазы бригад, а профили сотрудников — будущий график, бригаду и состав вахты.</p>
+                <h2 id="rotation-dashboard-title">{% if upcoming %}Ближайший заезд{% else %}Текущий заезд{% endif %}</h2>
             </div>
+        </section>
+
+        {% include 'shifts/_watch_shift_changes.html' %}
+        <section class="rotation-cycle-list" aria-labelledby="rotation-dashboard-title">
+            {% for card in arrival_cards %}
+            <article class="rotation-cycle-card {% if card.approved %}status-open{% endif %}">
+                <div class="rotation-cycle-card__header">
+                    <div>
+                        <h3>{{ card.period.name }}</h3>
+                        <p>{{ card.period.watch_composition.name }} · {{ card.period.starts_on|date:"d.m.Y" }} — {{ card.period.ends_on|date:"d.m.Y" }}</p>
+                    </div>
+                    {% if card.draft %}
+                        <a class="admin-button admin-button-primary" href="{% url 'arrival_roster_review' card.draft.pk %}">Продолжить проверку</a>
+                    {% elif card.approved %}
+                        <a class="admin-button admin-button-primary" href="{% url 'arrival_roster_review' card.approved.pk %}">Открыть утверждённый список</a>
+                    {% else %}
+                        <form method="post" action="{% url 'arrival_roster_pool_create' %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="watch_period" value="{{ card.period.pk }}">
+                            <button class="admin-button admin-button-primary" type="submit">Сформировать список</button>
+                        </form>
+                    {% endif %}
+                </div>
+                <div class="rotation-cycle-metrics">
+                    {% if card.draft %}
+                        <span>Версия {{ card.draft.version_number }} · На проверке</span>
+                        <span>Строк в списке <b>{{ card.counts.total }}</b></span>
+                        {% if card.counts.needs_decision %}<span class="is-warning">Уточнить, кто заезжает <b>{{ card.counts.needs_decision }}</b></span>{% endif %}
+                    {% endif %}
+                    {% if card.approved %}
+                        <span class="is-success">Версия {{ card.approved.version_number }} · Утверждена</span>
+                        {% if card.draft %}
+                            <a class="admin-button" href="{% url 'arrival_roster_review' card.approved.pk %}">Открыть действующую версию</a>
+                        {% else %}
+                            <span>Строк в списке <b>{{ card.counts.total }}</b></span>
+                        {% endif %}
+                        {% if card.handoff %}
+                            <span>Передано на расстановку <b>{{ card.handoff.counts.to_deputy }}</b></span>
+                            <span>Передано делопроизводителю напрямую <b>{{ card.handoff.counts.to_clerk }}</b></span>
+                            {% if card.handoff.counts.review_required %}<span class="is-warning">Передача требует сверки <b>{{ card.handoff.counts.review_required }}</b></span>{% endif %}
+                        {% else %}<span class="is-warning">Ожидает передачи</span>{% endif %}
+                    {% endif %}
+                    {% if not card.version %}<span>Список ещё не сформирован</span>{% endif %}
+                </div>
+            </article>
+            {% empty %}
+                <p>В календаре пока нет текущих или ближайших периодов вахты.</p>
+            {% endfor %}
+            <div><a class="admin-button" href="{% url 'arrival_roster_index' %}">Все списки заезда</a></div>
         </section>
 
         <section class="rotation-cycle-list" aria-label="Разделы рабочего места Табельщика">
@@ -65,7 +111,7 @@
                 <div class="rotation-cycle-card__header">
                     <div>
                         <h3>Календарь фаз бригад</h3>
-                        <p>Создание и утверждение официальных версий DAY, NIGHT и OFF для периода вахты.</p>
+                        <p>Утвердите, когда бригады работают в день, в ночь и когда отдыхают.</p>
                     </div>
                     <a class="admin-button admin-button-primary" href="{% url 'timekeeper_brigade_phase_calendar' %}">Открыть календарь</a>
                 </div>
@@ -74,7 +120,7 @@
                 <div class="rotation-cycle-card__header">
                     <div>
                         <h3>Графики и вахты сотрудников</h3>
-                        <p>Подготовка и применение future-effective изменений графика, бригады и состава вахты.</p>
+                        <p>Назначьте сотруднику новый график, бригаду или вахту с выбранной даты.</p>
                     </div>
                     <a class="admin-button admin-button-primary" href="{% url 'timekeeper_employee_watch_profiles' %}">Открыть профили</a>
                 </div>

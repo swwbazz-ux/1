@@ -1,0 +1,11 @@
+<button type="button" class="overview-kpi overview-measure" data-overview-source-button="{{ source.key }}"
+    aria-haspopup="dialog" aria-controls="overview-source-{{ source.key }}"
+    aria-labelledby="measure-{{ source.key }} volume-{{ source.key }}" aria-describedby="basis-{{ source.key }}">
+    <span class="overview-measure-title" id="measure-{{ source.key }}">{{ title }}</span>
+    <span class="overview-measure-note" id="basis-{{ source.key }}">({{ qualifier }})</span>
+    <span class="overview-kpi-body">
+        <span class="overview-number" id="volume-{{ source.key }}">{{ volume|floatformat:"-2g" }} <small>м³</small></span>
+        <span class="overview-basis">{{ count_label }} <strong>{{ count }}</strong></span>
+        <span class="overview-source-link">{{ source_label }} ({{ source.rows|length }})</span>
+    </span>
+</button>

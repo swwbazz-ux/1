@@ -9,9 +9,10 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 from django.contrib import messages
+from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.serializers.json import DjangoJSONEncoder
-from django.http import HttpRequest, QueryDict
+from django.http import HttpRequest, JsonResponse, QueryDict
 from django.db.models import Q
 from django.urls import get_urlconf, set_urlconf
 
@@ -40,7 +41,7 @@ COMMANDS = {
     "report.trip_correct",
     "report.template_save",
 }
-JSON_COMMANDS = {"live.move", "live.assign", "card.settings", "downtime.close"}
+JSON_COMMANDS = {"card.settings", "downtime.close"}
 CARD_FIELDS = ("loading_horizon", "loading_block", "rock_type_id", "destinations")
 REPORT_FIELDS = (
     "volume_m3",
@@ -122,35 +123,78 @@ def actual_cards(access, version):
             "card_key": key,
             "version": version,
             "operational_state_version": version,
-            "card": readonly(card),
+            "card": card,
         }
-    return cards
+    return readonly(cards)
+
+
+def render_board_fragment(access, shift_id, csrf_secret):
+    from trips.views import dispatcher_control_view
+    from .tablet_views import build_tablet_context, build_tablet_header
+
+    req = trusted_request(access)
+    req.GET = QueryDict("_operational_fragment=dispatcher")
+    req.user = AnonymousUser()
+    req.META.update(SERVER_NAME="localhost", SERVER_PORT="80")
+    if csrf_secret:
+        req.META["CSRF_COOKIE"] = csrf_secret
+    previous_urlconf = get_urlconf()
+    try:
+        set_urlconf(req.urlconf)
+        header = build_tablet_header(req, access)
+        if getattr(header["active_shift"], "pk", None) != shift_id:
+            return JsonResponse({"code": "shift_scope_changed"}, status=403)
+        return dispatcher_control_view(
+            req, access_override=access, enforce_dispatcher_access=False,
+            dispatcher_header_override=header, context_overrides=build_tablet_context(req, access),
+            signed_board_read=True,
+        )
+    finally:
+        set_urlconf(previous_urlconf)
+
+
+def _open_trips(equipment_filter):
+    return Trip.objects.filter(equipment_filter, status__in=OPEN_TRIP_STATUSES).order_by("pk")
 
 
 def worker_open_trips(shift):
-    if not shift.equipment_id:
+    equipment_id = shift.equipment_id
+    if not equipment_id:
         return []
-    return sorted(
-        Trip.objects.filter(status__in=OPEN_TRIP_STATUSES)
-        .filter(Q(truck_id=shift.equipment_id) | Q(excavator_id=shift.equipment_id))
+    return list(
+        _open_trips(Q(truck_id=equipment_id) | Q(excavator_id=equipment_id))
         .values_list("pk", flat=True)
     )
 
 
+def _worker_shift_refs():
+    shifts = list(
+        EmployeeShift.objects.filter(closed_at__isnull=True, equipment__isnull=False)
+        .values("id", "employee_id", "equipment_id", "opened_at")
+    )
+    trip_ids = {shift["equipment_id"]: [] for shift in shifts}
+    if trip_ids:
+        equipment_ids = tuple(trip_ids)
+        trips = _open_trips(Q(truck_id__in=equipment_ids) | Q(excavator_id__in=equipment_ids))
+        for trip_id, truck_id, excavator_id in trips.values_list("pk", "truck_id", "excavator_id"):
+            if truck_id in trip_ids:
+                trip_ids[truck_id].append(trip_id)
+            if excavator_id != truck_id and excavator_id in trip_ids:
+                trip_ids[excavator_id].append(trip_id)
+    return [
+        {
+            **shift,
+            "opened_at": shift["opened_at"].isoformat(),
+            "open_trip_ids": list(trip_ids[shift["equipment_id"]]),
+        }
+        for shift in shifts
+    ]
+
+
 def enrich_snapshot(access, snapshot):
     snapshot["cards"] = actual_cards(access, snapshot["server_version"])
-    shifts = EmployeeShift.objects.filter(closed_at__isnull=True, equipment__isnull=False)
     snapshot["refs"] = {
-        "worker_shifts": [
-            {
-                "id": shift.pk,
-                "employee_id": shift.employee_id,
-                "equipment_id": shift.equipment_id,
-                "opened_at": shift.opened_at.isoformat(),
-                "open_trip_ids": worker_open_trips(shift),
-            }
-            for shift in shifts
-        ],
+        "worker_shifts": _worker_shift_refs(),
         "rock_types": list(RockType.objects.filter(is_active=True).values("id", "name")),
         "dump_points": list(DumpPoint.objects.filter(is_active=True).values("id", "name")),
     }
@@ -314,15 +358,13 @@ def prepare(access, event, occurred):
         payload["client_action_id"] = event["id"]
         # Packet IDs are mandatory for legacy commands. Own pending predecessors
         # are resolved explicitly from earlier signed receipts, never guessed.
-        return (
-            (
-                views.dispatcher_move_excavator_view
-                if kind == "live.move"
-                else views.dispatcher_assign_truck_view
-            ),
-            (),
-            payload,
+        from trips.dispatcher_topology_commands import (
+            apply_dispatcher_assign_truck,
+            apply_dispatcher_move_excavator,
         )
+
+        command = apply_dispatcher_move_excavator if kind == "live.move" else apply_dispatcher_assign_truck
+        return command, (), payload
     if kind == "card.settings":
         equipment_id = require_target(payload, "equipment_id")
         category = payload.get("category", "complex")
@@ -450,29 +492,38 @@ def prepare(access, event, occurred):
     raise FieldProblem("unknown_command", "Эта операция планшета неизвестна.")
 
 
-def execute(access, event, occurred):
+def execute(access, event, occurred, *, shift):
     from .field_sync import FieldProblem
 
     fn, args, payload = prepare(access, event, occurred)
-    req = trusted_request(
-        access, payload=payload, as_json=event["type"] in JSON_COMMANDS, occurred=occurred
-    )
-    if event["type"] == "report.trip_correct":
-        req.GET = QueryDict(urlencode({k: payload.get(k, "") for k in ("date", "shift_type")}))
-    old = get_urlconf()
-    try:
-        set_urlconf(req.urlconf)
-        response = fn(req, *args)
-    finally:
-        set_urlconf(old)
+    req = None
+    if event["type"] in {"live.move", "live.assign"}:
+        from trips.views import equipment_short_name, log_dispatcher_action
+
+        response = fn(
+            access, payload, shift=shift, now=occurred, recorded_at=occurred,
+            action_logger=log_dispatcher_action, equipment_label=equipment_short_name,
+        )
+    else:
+        req = trusted_request(
+            access, payload=payload, as_json=event["type"] in JSON_COMMANDS, occurred=occurred
+        )
+        if event["type"] == "report.trip_correct":
+            req.GET = QueryDict(urlencode({k: payload.get(k, "") for k in ("date", "shift_type")}))
+        old = get_urlconf()
+        try:
+            set_urlconf(req.urlconf)
+            response = fn(req, *args)
+        finally:
+            set_urlconf(old)
     if response.get("Content-Type", "").startswith("application/json"):
         body = json.loads(response.content)
         if response.status_code != 200 or body.get("ok") is False:
             raise FieldProblem(
-                str(body.get("error") or "command_rejected"),
+                str(body.get("code") or body.get("error") or "command_rejected"),
                 str(body.get("message") or body.get("error") or "Система отклонила действие."),
             )
-    elif 300 <= response.status_code < 400:
+    elif req is not None and 300 <= response.status_code < 400:
         notices = list(messages.get_messages(req))
         if not any(n.level == messages.SUCCESS for n in notices) or any(
             n.level >= messages.ERROR for n in notices

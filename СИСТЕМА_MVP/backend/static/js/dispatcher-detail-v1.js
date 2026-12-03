@@ -71,6 +71,16 @@
         var detailManualTripToggle = document.querySelector("[data-gd-detail-manual-trip-toggle]");
         var detailManualTripBody = document.querySelector("[data-gd-detail-manual-trip-body]");
         var detailManualTripCancel = document.querySelector("[data-gd-detail-manual-trip-cancel]");
+        var cancelTripToggle = document.querySelector("[data-gd-cancel-trip-toggle]");
+        var cancelTripForm = document.querySelector("[data-gd-cancel-trip-form]");
+        var cancelTripBack = document.querySelector("[data-gd-cancel-trip-back]");
+        var cancelTripRoute = document.querySelector("[data-gd-cancel-trip-route]");
+        var cancelTripMessage = document.querySelector("[data-gd-cancel-trip-message]");
+        var tripHistory = document.querySelector("[data-gd-trip-history]");
+        var tripHistoryList = document.querySelector("[data-gd-trip-history-list]");
+        var tripHistoryMessage = document.querySelector("[data-gd-trip-history-message]");
+        var tripHistoryUrl = null;
+        var tripHistoryRequest = null;
         var detailManualTripDump = document.querySelector("[data-gd-detail-manual-trip-dump]");
         var detailManualTripRock = document.querySelector("[data-gd-detail-manual-trip-rock]");
         var detailManualTripTime = document.querySelector("[data-gd-detail-manual-trip-time]");
@@ -268,8 +278,238 @@
             escapeHtml: escapeHtml
         });
 
-        function renderDetailShiftReport(report) {
-            detailCharts.renderShiftReport(report);
+        var truckShiftPanel = document.querySelector("[data-gd-truck-shift]");
+        var detailShiftControls = document.querySelector("[data-gd-detail-shift-controls]");
+
+        var truckDialog = truckShiftPanel && truckShiftPanel.querySelector("dialog");
+        var truckPane = "plan";
+        var truckDestination = "";
+
+        function renderTruckShiftReport(report, plan) {
+            if (!truckShiftPanel) return false;
+            truckShiftPanel.hidden = !report;
+            detailLayer.classList.toggle("has-truck-shift-report", Boolean(report));
+            if (detailShiftControls) detailShiftControls.open = !report;
+            if (!report) {
+                if (truckDialog && truckDialog.open) truckDialog.close();
+                truckDestination = "";
+                return false;
+            }
+            if (detailPlanBox) detailPlanBox.hidden = true;
+
+            function field(name) {
+                return truckShiftPanel.querySelector("[data-gd-truck-shift-" + name + "]");
+            }
+            function renderRows(name, rows, statusClass, heading) {
+                var body = field(name);
+                body.replaceChildren();
+                if (heading && rows.length) {
+                    var header = document.createElement("tr");
+                    var title = document.createElement("th");
+                    title.scope = "rowgroup";
+                    title.colSpan = rows[0].length;
+                    title.textContent = heading;
+                    header.appendChild(title);
+                    body.appendChild(header);
+                }
+                rows.forEach(function (row, index) {
+                    var tr = document.createElement("tr");
+                    if (statusClass) tr.className = statusClass(index);
+                    row.forEach(function (value) {
+                        var td = document.createElement("td");
+                        td.textContent = value || "—";
+                        tr.appendChild(td);
+                    });
+                    body.appendChild(tr);
+                });
+                var empty = field(name + "-empty");
+                if (empty) empty.hidden = rows.length > 0;
+            }
+
+            var hasPlan = plan && plan.progress_percent != null;
+            var tripPlan = hasPlan && plan.plan_calculation_mode === "trips";
+            var tripPlural = new Intl.PluralRules("ru");
+            function tripValue(value) {
+                var form = tripPlural.select(Number(String(value).replace(/\s/g, "")));
+                var unit = {one: "рейс", few: "рейса", many: "рейсов", other: "рейса"};
+                return value + " " + unit[form];
+            }
+            function planValue(value) {
+                return tripPlan ? tripValue(value) : [value, plan.unit].filter(Boolean).join(" ");
+            }
+            var metrics = [
+                ["План", hasPlan ? planValue(plan.plan_value) : "Не назначен"],
+                [tripPlan && !report.has_driver_shift ? "Учтено погрузок" : "Факт",
+                    hasPlan ? planValue(plan.completed_value) : tripValue(report.completed_count)],
+                ["Выполнение", hasPlan ? plan.progress_percent + "%" : "—"]
+            ];
+            var metricList = field("metrics");
+            metricList.replaceChildren();
+            metrics.forEach(function (metric) {
+                var item = document.createElement("div");
+                var label = document.createElement("dt");
+                var value = document.createElement("dd");
+                label.textContent = metric[0];
+                value.textContent = metric[1];
+                item.append(label, value);
+                metricList.appendChild(item);
+            });
+            field("period").textContent = (report.master_period ? "Период мастера с "
+                : report.has_driver_shift ? "С " : "Производственная смена с ") + report.started;
+            var trips = report.trips;
+            var routes = report.destinations;
+            function isInTransit(row) { return row.status_code === "loaded_waiting_unload"; }
+            var inTransit = trips.filter(isInTransit);
+            field("percent").textContent = hasPlan ? plan.progress_percent + "%" : "Без плана";
+            field("progress").hidden = !hasPlan;
+            field("progress").value = hasPlan ? Math.min(100, plan.progress_percent) : 0;
+            field("plan-summary").textContent = metrics[1][0] + " " + metrics[1][1] + (hasPlan ? " · план " + metrics[0][1] : "");
+            field("trip-total").textContent = String(report.completed_count);
+            field("transit").textContent = "Завершено · в пути " + inTransit.length;
+            field("route-total").textContent = String(routes.length);
+            var routePreview = field("top-route");
+            routePreview.replaceChildren();
+            routes.slice(0, 2).forEach(function (route) {
+                var label = document.createElement("small");
+                label.textContent = route.label + " · " + route.count;
+                var share = document.createElement("progress");
+                share.max = report.completed_count;
+                share.value = route.count;
+                share.setAttribute("aria-label", route.label + " · " + tripValue(route.count));
+                routePreview.append(label, share);
+            });
+            if (!routes.length) routePreview.textContent = "Пока без разгрузок";
+            var difference = hasPlan ? Number(String(plan.completed_value).replace(/\s/g, "").replace(",", ".")) -
+                Number(String(plan.plan_value).replace(/\s/g, "").replace(",", ".")) : NaN;
+            field("plan-gap").textContent = !hasPlan ? "Сменный план не назначен." :
+                difference === 0 ? "План выполнен." : Number.isFinite(difference) ?
+                (difference < 0 ? "До плана осталось " : "Сверх плана ") + planValue(Math.abs(difference).toLocaleString("ru-RU")) : "";
+            var destinations = field("destinations");
+            destinations.replaceChildren();
+            routes.forEach(function (route) {
+                var button = document.createElement("button");
+                button.type = "button";
+                button.dataset.truckDestination = route.label;
+                var label = document.createElement("span");
+                label.textContent = route.label;
+                var count = document.createElement("strong");
+                count.textContent = tripValue(route.count);
+                var bar = document.createElement("progress");
+                bar.max = report.completed_count;
+                bar.value = route.count;
+                bar.setAttribute("aria-label", "Доля завершённых рейсов");
+                button.append(label, count, bar);
+                destinations.appendChild(button);
+            });
+            if (!routes.length) destinations.textContent = "Завершённых рейсов пока нет.";
+            function renderTrips() {
+                var selection = truckDestination ? trips.filter(function (row) {
+                    return row.status_code === "completed" && row.destination === truckDestination;
+                }) : trips;
+                field("filter").textContent = truckDestination ? truckDestination + " · " + tripValue(selection.length) :
+                    "Завершено " + report.completed_count + " · в пути " + inTransit.length;
+                truckDialog.querySelector("[data-truck-reset]").hidden = !truckDestination;
+                function tripColumns(row) {
+                    var route = row.excavator + " → " + row.destination;
+                    return [row.loaded, row.unloaded, route + (row.rock ? "\n" + row.rock : ""),
+                        row.tonnage == null ? "" : Number(row.tonnage).toLocaleString("ru-RU") + " т", row.duration, row.status];
+                }
+                var activeGroup = field("active-trips");
+                function isCompleted(row) { return row.status_code === "completed"; }
+                var activeRows = activeGroup && !truckDestination ? trips.filter(function (row) { return !isCompleted(row); }) : [];
+                if (activeGroup) {
+                    activeGroup.hidden = !activeRows.length;
+                    renderRows("active-trips", activeRows.map(tripColumns), function () { return "is-current"; },
+                        activeRows.every(isInTransit) ? "В пути" : "Текущие рейсы");
+                    selection = selection.filter(isCompleted);
+                }
+                renderRows("trips", selection.map(tripColumns), function (index) {
+                    return isInTransit(selection[index]) ? "is-current" : "";
+                }, activeRows.length ? "Завершённые" : "");
+                var hasRows = Boolean(selection.length || activeRows.length);
+                field("trips-empty").hidden = hasRows;
+                field("trip-table").hidden = !hasRows;
+            }
+            var downtime = report.downtimes;
+            field("downtime-total").textContent = downtime.total || "0 мин";
+            var longest = downtime.rows.reduce(function (best, row) {
+                return !best || row.seconds > best.seconds ? row : best;
+            }, null);
+            field("top-stop").textContent = longest ? longest.reason + " · " + longest.duration : "Простоев нет";
+            field("stop-summary").textContent = "В простое за смену " + downtime.total + " · интервалов " + downtime.rows.length;
+            renderRows("downtimes", downtime.rows.map(function (row) {
+                return [
+                    row.started + " — " + (row.ended || "сейчас"),
+                    row.reason + (row.carried_over ? " · с прошлой смены" : ""),
+                    row.duration
+                ];
+            }), function (index) {
+                return downtime.rows[index].ended ? "" : "is-current";
+            });
+            field("downtime-table").hidden = !downtime.rows.length;
+            var events = [];
+            function record(order, time, label, kind) {
+                if (order != null) events.push({order: order, time: time, label: label, kind: kind});
+            }
+            trips.forEach(function (row) {
+                record(row.load_order, row.loaded, "Погрузка · " + row.excavator + " → " + row.destination, "load");
+                record(row.unload_order, row.unloaded, "Разгрузка · " + row.destination, "unload");
+            });
+            downtime.rows.forEach(function (row) {
+                record(row.start_order, row.started, (row.carried_over ? "Продолжается простой · " : "Начало простоя · ") + row.reason, "stop");
+                if (row.ended) record(row.end_order, row.ended, "Окончен простой · " + row.reason, "stop");
+            });
+            var recent = field("recent");
+            recent.replaceChildren();
+            events.sort(function (a, b) { return b.order - a.order; }).slice(0, 3).forEach(function (event) {
+                var item = document.createElement("li");
+                item.dataset.kind = event.kind;
+                var time = document.createElement("strong");
+                time.textContent = event.time;
+                var label = document.createElement("span");
+                label.textContent = event.label;
+                item.append(time, label);
+                recent.appendChild(item);
+            });
+            if (!events.length) {
+                var empty = document.createElement("li");
+                empty.textContent = "Пока нет рейсов и простоев.";
+                recent.appendChild(empty);
+            }
+            var titles = {plan: "Сменный план", trips: "Рейсы смены", routes: "Точки разгрузки", stops: "Простои смены"};
+            function showPane(name) {
+                truckPane = name;
+                truckDialog.querySelector("h3").textContent = titles[name];
+                truckDialog.querySelectorAll("[data-truck-pane]").forEach(function (section) {
+                    section.hidden = section.dataset.truckPane !== name;
+                });
+                if (name === "trips") renderTrips();
+                if (!truckDialog.open) truckDialog.showModal();
+            }
+            truckShiftPanel.onclick = function (event) {
+                var button = event.target.closest("button");
+                if (!button) return;
+                if (button.hasAttribute("data-truck-close")) truckDialog.close();
+                if (button.dataset.truckOpen) {
+                    truckDestination = "";
+                    showPane(button.dataset.truckOpen);
+                }
+                if (button.hasAttribute("data-truck-destination") || button.hasAttribute("data-truck-reset")) {
+                    truckDestination = button.dataset.truckDestination || "";
+                    showPane("trips");
+                    truckDialog.querySelector("[data-truck-close]").focus();
+                }
+            };
+            if (truckDialog.open) showPane(truckPane);
+            return true;
+        }
+
+        function renderDetailShiftReport(report, plan) {
+            if (renderTruckShiftReport(report.truck_shift, plan)) {
+                if (detailShiftReport) detailShiftReport.hidden = true;
+            } else {
+                detailCharts.renderShiftReport(report);
+            }
         }
         function currentDispatcherBoardVersion() {
             var currentBoard = document.querySelector(".dispatcher-board");
@@ -304,6 +544,7 @@
             detailSettingsRuntime.reset();
             if (detailList) detailList.innerHTML = "";
             if (detailShiftReport) detailShiftReport.hidden = true;
+            renderTruckShiftReport(null);
             if (detailMeta) detailMeta.textContent = "";
             if (detailPlanBox) detailPlanBox.hidden = true;
             if (detailShiftBox) detailShiftBox.hidden = true;
@@ -312,6 +553,7 @@
             if (detailShiftVerdict) detailShiftVerdict.hidden = true;
             if (detailManualTrip) detailManualTrip.hidden = true;
             closeDetailManualTripForm();
+            renderTripHistoryControl(null);
             closeDetailServiceCloseForm();
             if (detailServiceClose) {
                 detailServiceClose.hidden = true;
@@ -445,6 +687,7 @@
         function closeDetailManualTripForm() {
             if (!detailManualTripForm) return;
             detailManualTripForm.classList.remove("is-open");
+            detailManualTripForm.hidden = true;
             if (detailManualTripBody) detailManualTripBody.hidden = true;
             var reason = detailManualTripForm.querySelector("[name=reason]");
             if (reason) reason.value = "";
@@ -458,12 +701,138 @@
         }
 
         function openDetailManualTripForm() {
-            if (!detailManualTripForm || detailManualTripForm.hidden) return;
+            if (!detailManualTripForm || !detailManualTripForm.getAttribute("action")) return;
+            closeCancelTripForm();
+            detailManualTripForm.hidden = false;
             detailManualTripForm.classList.add("is-open");
             if (detailManualTripBody) detailManualTripBody.hidden = false;
             if (detailManualTripTime) detailManualTripTime.max = detailLocalDateTimeValue(new Date());
             var reason = detailManualTripForm.querySelector("[name=reason]");
             if (reason) reason.focus();
+        }
+
+        function resetTripConfirmation() {
+            cancelTripForm.hidden = true;
+            cancelTripForm.reset();
+            cancelTripForm.removeAttribute("action");
+            cancelTripMessage.textContent = "";
+            cancelTripForm.querySelector('button[type="submit"]').disabled = false;
+        }
+
+        function closeCancelTripForm() {
+            if (!cancelTripForm) return;
+            if (tripHistoryRequest) tripHistoryRequest.abort();
+            tripHistoryRequest = null;
+            tripHistory.hidden = true;
+            tripHistoryList.replaceChildren();
+            tripHistoryMessage.textContent = "";
+            cancelTripToggle.setAttribute("aria-expanded", "false");
+            resetTripConfirmation();
+        }
+
+        function renderTripHistoryControl(url) {
+            if (!cancelTripForm) return;
+            closeCancelTripForm();
+            tripHistoryUrl = url;
+            cancelTripToggle.hidden = !url || dispatcherRoleIsReadonly() || !dispatcherShiftIsOpen();
+        }
+
+        function tripHistoryRow(trip) {
+            var row = document.createElement("li");
+            var time = document.createElement("strong");
+            var route = document.createElement("span");
+            var status = document.createElement("span");
+            time.textContent = trip.time;
+            route.textContent = trip.route + " · № " + trip.id;
+            status.textContent = trip.status;
+            row.append(time, route, status);
+            if (trip.cancel_url) {
+                var button = document.createElement("button");
+                button.type = "button";
+                button.className = "gd-detail-shift-close-cancel";
+                button.textContent = "Отменить этот рейс";
+                button.addEventListener("click", function () {
+                    resetTripConfirmation();
+                    cancelTripForm.setAttribute("action", trip.cancel_url);
+                    cancelTripForm.elements.completed_marker.value = trip.completed_marker;
+                    cancelTripRoute.textContent = trip.time + " · " + trip.route + " · № " + trip.id;
+                    cancelTripForm.hidden = false;
+                    cancelTripForm.elements.reason.focus();
+                });
+                row.append(button);
+            }
+            return row;
+        }
+
+        async function openTripHistory() {
+            closeDetailManualTripForm();
+            tripHistory.hidden = false;
+            cancelTripToggle.setAttribute("aria-expanded", "true");
+            tripHistoryMessage.textContent = "Загружаю рейсы…";
+            var request = new AbortController();
+            tripHistoryRequest = request;
+            try {
+                var response = await fetch(tripHistoryUrl, {
+                    credentials: "same-origin", cache: "no-store", signal: request.signal
+                });
+                if (!response.ok) throw new Error();
+                var result = await response.json();
+                if (request.signal.aborted) return;
+                tripHistoryList.replaceChildren(...result.trips.map(tripHistoryRow));
+                tripHistoryMessage.textContent = result.trips.length ? "" : "Рейсов в текущей смене пока нет.";
+            } catch (error) {
+                if (!request.signal.aborted) tripHistoryMessage.textContent = "Не удалось загрузить рейсы. Закройте список и откройте его снова.";
+            } finally {
+                if (tripHistoryRequest === request) tripHistoryRequest = null;
+            }
+        }
+
+        if (cancelTripForm) {
+            cancelTripToggle.addEventListener("click", function () {
+                if (tripHistory.hidden) {
+                    if (tripHistoryUrl) openTripHistory();
+                } else {
+                    closeCancelTripForm();
+                }
+            });
+            cancelTripBack.addEventListener("click", function () {
+                resetTripConfirmation();
+                cancelTripToggle.focus();
+            });
+            cancelTripForm.addEventListener("submit", async function (event) {
+                event.preventDefault();
+                var url = cancelTripForm.getAttribute("action");
+                var submit = cancelTripForm.querySelector('button[type="submit"]');
+                if (!url || submit.disabled) return;
+                var reason = cancelTripForm.elements.reason;
+                if (!reason.value.trim()) {
+                    cancelTripMessage.textContent = "Укажите причину отмены.";
+                    reason.focus();
+                    return;
+                }
+                var formData = new FormData(cancelTripForm);
+                submit.disabled = true;
+                cancelTripMessage.textContent = "Отменяю рейс…";
+                try {
+                    var response = await fetch(url, {
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: {"Accept": "application/json"},
+                        body: formData
+                    });
+                    var result = await response.json().catch(function () { return {}; });
+                    if (!response.ok || !result.ok) {
+                        throw new Error(result.error || "Не удалось отменить рейс. Откройте карточку снова.");
+                    }
+                    if (cancelTripForm.getAttribute("action") === url) closeEquipmentCard();
+                } catch (error) {
+                    if (cancelTripForm.getAttribute("action") === url) {
+                        cancelTripMessage.textContent = error.message || "Не удалось отменить рейс.";
+                    }
+                } finally {
+                    if (cancelTripForm.getAttribute("action") === url) submit.disabled = false;
+                }
+            });
         }
 
         function appendDetailOption(parent, value, label, selected) {
@@ -480,8 +849,12 @@
         function renderDetailManualTrip(manual) {
             if (!detailManualTrip) return;
             closeDetailManualTripForm();
+            if (detailManualTripToggle) detailManualTripToggle.hidden = true;
             if (!manual) {
-                detailManualTrip.hidden = true;
+                if (detailManualTripHint) detailManualTripHint.textContent = "";
+                if (detailManualTripBlocked) detailManualTripBlocked.hidden = true;
+                if (detailManualTripForm) detailManualTripForm.removeAttribute("action");
+                detailManualTrip.hidden = !cancelTripToggle || cancelTripToggle.hidden;
                 return;
             }
             detailManualTrip.hidden = false;
@@ -499,7 +872,7 @@
                 detailManualTripBlocked.hidden = !blocked;
             }
             if (detailManualTripForm) {
-                detailManualTripForm.hidden = !!blocked || !manual.url;
+                if (detailManualTripToggle) detailManualTripToggle.hidden = !!blocked || !manual.url;
                 if (manual.url) detailManualTripForm.setAttribute("action", manual.url);
                 else detailManualTripForm.removeAttribute("action");
                 var excavatorInput = detailManualTripForm.querySelector("[name=excavator_id]");
@@ -730,6 +1103,7 @@
             }
             renderDetailShift(data.shift || null, data.employee || null);
             renderDetailPlan(data.plan || null);
+            renderTripHistoryControl(data.trip_history_url);
             renderDetailManualTrip(data.manual_trip || null);
             window.setTimeout(syncDetailScrollHint, 0);
             renderDetailDowntime(data.downtime || null);
@@ -766,7 +1140,7 @@
                     detailList.appendChild(value);
                 });
             }
-            renderDetailShiftReport(data.shift_report || {});
+            renderDetailShiftReport(data.shift_report || {}, data.plan);
             detailLayer.hidden = false;
             return true;
         }
@@ -859,6 +1233,14 @@
                 }
                 equipmentCards[cardKey] = payload.card;
                 renderEquipmentCard(cardKey, payload.card);
+                if (detailLayer.hasAttribute("data-gd-tablet-equipment-detail") &&
+                    payload.card.type === "Самосвал" && !payload.card.shift_report?.truck_shift &&
+                    typeof global.FieldLiveActions?.readTruckReport === "function") {
+                    global.FieldLiveActions.readTruckReport(Number(trigger.dataset.equipmentId)).then(function (saved) {
+                        if (!saved || requestToken !== detailRequestToken || detailLayer.hidden) return;
+                        renderDetailShiftReport({truck_shift: saved.report}, saved.plan);
+                    }).catch(function () { /* Keep the current workplace card available. */ });
+                }
             }).catch(function (error) {
                 if (error && error.name === "AbortError") return;
                 if (requestToken !== detailRequestToken || detailLayer.hidden) return;
@@ -871,6 +1253,7 @@
         }
 
         function closeEquipmentCard() {
+            if (truckDialog && truckDialog.open) truckDialog.close();
             detailRequestToken += 1;
             if (detailRequestController) detailRequestController.abort();
             detailRequestController = null;
@@ -977,7 +1360,7 @@
         });
 
         document.addEventListener("keydown", function (event) {
-            if (event.key === "Escape") closeEquipmentCard();
+            if (event.key === "Escape" && !(truckDialog && truckDialog.open)) closeEquipmentCard();
         });
 
 

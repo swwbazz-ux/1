@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.utils import timezone
 
 
 class AssignmentStatus(models.TextChoices):
@@ -19,6 +20,30 @@ class CrewPlanStatus(models.TextChoices):
     SUPERSEDED = 'superseded', 'Заменен новой публикацией'
 
 
+class OffEquipmentStatus(models.TextChoices):
+    RESERVE = 'reserve', 'Резерв'
+    OTHER_WORK = 'other_work', 'Работа без техники'
+    SUSPENDED = 'suspended', 'Отстранён от управления техникой'
+    CLEARED = 'cleared', 'Отметка снята'
+
+
+class CrewOffEquipment(models.Model):
+    """Published operational status for a production day."""
+
+    work_date = models.DateField('Производственные сутки')
+    employee = models.ForeignKey('users.Employee', on_delete=models.CASCADE, related_name='+')
+    status = models.CharField(max_length=16, choices=OffEquipmentStatus.choices)
+    shift_type = models.CharField(max_length=16, choices=WorkShiftType.choices, blank=True)
+    location = models.CharField('Место и работа', max_length=180, blank=True)
+    updated_by = models.ForeignKey('users.Employee', null=True, on_delete=models.SET_NULL, related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['employee', 'work_date'], name='unique_off_equipment_employee_date'),
+        ]
+
+
 class HaulAssignmentAction(models.TextChoices):
     ASSIGN = 'assign', 'Назначить'
     RELEASE = 'release', 'Снять назначение'
@@ -35,7 +60,15 @@ class EquipmentAssignmentQuerySet(models.QuerySet):
         'source_kind',
         'source_crew_plan_slot',
         'source_crew_plan_slot_id',
+        'watch_period',
+        'watch_period_id',
+        'planned_ends_at',
     }
+
+    def within_watch(self, moment=None):
+        return self.filter(
+            models.Q(planned_ends_at__isnull=True) | models.Q(planned_ends_at__gt=moment or timezone.now()),
+        )
 
     def update(self, **kwargs):
         if self.PROVENANCE_FIELDS.intersection(kwargs):
@@ -97,6 +130,10 @@ class EquipmentAssignment(models.Model):
     assigned_at = models.DateTimeField('Назначено', auto_now_add=True)
     accepted_at = models.DateTimeField('Принято', null=True, blank=True)
     ended_at = models.DateTimeField('Завершено', null=True, blank=True)
+    watch_period = models.ForeignKey(
+        'shifts.WatchPeriod', on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+    )
+    planned_ends_at = models.DateTimeField('По графику до', null=True, blank=True)
     ended_by = models.ForeignKey(
         'users.Employee',
         verbose_name='Кто завершил',
@@ -160,6 +197,14 @@ class EquipmentAssignment(models.Model):
                 ),
                 name='assignment_source_shape_valid',
             ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(watch_period__isnull=True, planned_ends_at__isnull=True)
+                    | models.Q(watch_period__isnull=False, planned_ends_at__isnull=False,
+                               source_kind='deputy_published_plan')
+                ),
+                name='assignment_watch_period_shape_valid',
+            ),
         ]
 
     def clean(self):
@@ -207,12 +252,14 @@ class EquipmentAssignment(models.Model):
             if self.pk:
                 persisted = (
                     type(self)._base_manager.select_for_update()
-                    .only('source_kind', 'source_crew_plan_slot_id')
+                    .only('source_kind', 'source_crew_plan_slot_id', 'watch_period_id', 'planned_ends_at')
                     .get(pk=self.pk)
                 )
                 if (
                     persisted.source_kind != self.source_kind
                     or persisted.source_crew_plan_slot_id != self.source_crew_plan_slot_id
+                    or persisted.watch_period_id != self.watch_period_id
+                    or persisted.planned_ends_at != self.planned_ends_at
                 ):
                     raise ValidationError(
                         'Происхождение назначения после создания изменять нельзя.',
@@ -336,6 +383,14 @@ class CrewPlanSlot(models.Model):
         null=True,
         blank=True,
     )
+    reported_employee = models.ForeignKey(
+        'users.Employee', verbose_name='Фактический сотрудник на проверке',
+        on_delete=models.PROTECT, related_name='+', null=True, blank=True,
+    )
+    baseline_reported_employee = models.ForeignKey(
+        'users.Employee', verbose_name='Фактический сотрудник в базовой расстановке',
+        on_delete=models.PROTECT, related_name='+', null=True, blank=True,
+    )
     baseline_employee = models.ForeignKey(
         'users.Employee',
         verbose_name='Сотрудник в базовой расстановке',
@@ -361,6 +416,10 @@ class CrewPlanSlot(models.Model):
             models.UniqueConstraint(
                 fields=['plan', 'equipment', 'shift_type'],
                 name='unique_crew_plan_equipment_shift',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(employee__isnull=True) | models.Q(reported_employee__isnull=True),
+                name='crew_slot_one_primary_source',
             ),
             models.UniqueConstraint(
                 fields=['plan', 'employee'],

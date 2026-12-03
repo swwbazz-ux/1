@@ -1,0 +1,30 @@
+{% if floors %}
+<label class="settlement-vacancy-filter">Общежитие и этаж
+    <select data-vacancy-filter>
+        <option value="">Все этажи</option>
+        {% for floor in floors %}
+            <option value="{{ floor.dormitory }}-{{ floor.number }}">КИС-{{ floor.dormitory }} · {{ floor.number }} этаж ({{ floor.count }})</option>
+        {% endfor %}
+    </select>
+</label>
+<div class="settlement-vacancy-floors">
+{% for floor in floors %}
+<section data-vacancy-floor="{{ floor.dormitory }}-{{ floor.number }}">
+    <h3>КИС-{{ floor.dormitory }} · {{ floor.number }} этаж</h3>
+    {% for row in floor.rooms %}
+    <div class="settlement-vacancy-room">
+        <div>Комната {{ row.room.number }}{% if row.restriction %}<small>{{ row.restriction }}</small>{% endif %}</div>
+        <div class="settlement-vacancy-beds">
+            {% for bed in row.beds %}
+                <button type="button" data-vacancy-bed="{{ bed.stable_id }}"
+                        aria-label="КИС-{{ row.room.dormitory.number }}, этаж {{ row.room.floor }}, комната {{ row.room.number }}, блок {{ bed.get_block_display }}, место {{ bed.position }}">{{ bed.get_block_display }}{{ bed.position }}</button>
+            {% endfor %}
+        </div>
+    </div>
+    {% endfor %}
+</section>
+{% endfor %}
+</div>
+{% else %}
+    <p>В КИС-5 и КИС-6 сейчас нет свободных мест для заселения.</p>
+{% endif %}

@@ -8,8 +8,10 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.test import RequestFactory, TestCase
 from django.utils import timezone
+from django.utils.html import escape
 from openpyxl import load_workbook
 
+from core.models import bump_operational_state
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentType, RockType, TruckCapacityRule
 from shifts.models import EmployeeShift, EquipmentPlanGroup, ShiftPlan
@@ -1079,6 +1081,19 @@ class ShiftAnalyticsReportTests(TestCase):
         self.assertEqual(context['shift_analytics_totals']['volume_m3'], Decimal('78.00'))
         self.assertEqual(context['shift_analytics_shift_cards'][0]['totals']['loaded_trip_count'], 2)
 
+    def test_overview_counts_uncontrolled_loads_from_the_selected_day(self):
+        for shift in (self.operator_shift, None):
+            trip = Trip.objects.create(
+                loading_shift=shift, excavator=self.excavator, truck=self.truck,
+                rock_type=self.rock, dump_point=self.dump_point, status=TripStatus.UNCONTROLLED,
+            )
+            Trip.objects.filter(pk=trip.pk).update(created_at=self.operator_shift.opened_at - timedelta(days=2))
+
+        response = self.client.get(reverse('management_dashboard'), {'date': self.date.isoformat()})
+        outcomes = dict(response.context['overview_loading_outcomes'])
+        self.assertEqual(outcomes, {'Завершены': 1, 'Ожидают разгрузки': 1, 'Без контроля разгрузки': 1})
+        self.assertEqual(sum(outcomes.values()), response.context['shift_analytics_totals']['loaded_trip_count'])
+
     def test_management_dashboard_reuses_source_and_preserves_day_night_totals(self):
         night_at = timezone.make_aware(
             datetime.combine(self.date, time(20, 0)),
@@ -1209,5 +1224,79 @@ class ShiftAnalyticsReportTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Погрузка')
-        self.assertContains(response, 'Выгрузка')
-        self.assertContains(response, 'Поток смены')
+        self.assertContains(response, 'Завершённые рейсы')
+        self.assertContains(response, 'Работа по сменам')
+        self.assertContains(response, 'Завершённые рейсы за выбранные сутки')
+        self.assertEqual(len(response.context['overview_completed_rows']), 1)
+        self.assertEqual(response.context['overview_completed_rows'][0]['volume_m3'], Decimal('40.00'))
+
+    def test_management_overview_sources_reconcile_to_totals_and_link_to_history_for_manager(self):
+        url = reverse('management_dashboard')
+        params = {'date': self.date.isoformat()}
+        response = self.client.get(url, params)
+        loaded, completed = response.context['overview_sources']
+        self.assertEqual([(item['number'], item['count'], item['volume']) for item in loaded['rows']],
+                         [('4', 2, Decimal('78.00'))])
+        self.assertEqual([(item['number'], item['count'], item['volume']) for item in completed['rows']],
+                         [('25', 1, Decimal('40.00'))])
+        self.assertNotContains(response, 'data-overview-machine')
+        self.assertNotContains(response, 'id="overview-hour-data"')
+
+        manager = Role.objects.create(code='manager', name='Руководство')
+        employee = Employee.objects.create(full_name='Руководитель', status=Employee.Status.ACTIVE)
+        access = EmployeeAccess.objects.create(
+            employee=employee, role=manager, status=EmployeeAccess.Status.ACTIVATED, access_code='700001',
+        )
+        session = self.client.session
+        session['employee_access_id'] = access.id
+        session.save()
+        response = self.client.get(url, params)
+        hours = response.context['overview_hours']['equipment']
+        refreshed = self.client.get(url, {**params, '_operational_fragment': 'management-overview'})
+        refreshed_html = refreshed.json()['html']
+        self.assertIn('<div hidden id="overview-hour-data">', refreshed_html)
+        self.assertNotContains(response, 'id="overview-machine-hours"')
+        for source, equipment in zip(response.context['overview_sources'], (self.excavator, self.truck)):
+            row = source['rows'][0]
+            self.assertIn(escape(f'"{row["hours_key"]}":'), refreshed_html)
+            self.assertContains(response, f'data-overview-hours="{row["hours_key"]}"')
+            self.assertEqual(hours[row['hours_key']]['unknown'], {
+                'count': row['count'], 'volume': row['volume'], 'missing': 0,
+            })
+            card = reverse('management_shift_history_detail', args=[equipment.pk])
+            self.assertEqual(row['card_url'], f'{card}?date={self.date}&shift_type=day#history-card')
+            tile = f'<a class="overview-tile-hit" href="{escape(row["card_url"])}"'
+            self.assertContains(response, tile)
+            self.assertIn(tile, refreshed_html)
+            fragment = self.client.get(card, {**params, 'shift_type': 'day', '_fragment': 'card'})
+            self.assertContains(fragment, f'data-equipment-id="{equipment.pk}"')
+
+    def test_management_date_defaults_to_workday_and_prefers_explicit_filter(self):
+        workday = self.date + timedelta(days=14)
+        for route in ('management_dashboard', 'customer_daily_report'):
+            with self.subTest(route=route), patch('reports.views.production_work_date', return_value=workday):
+                response = self.client.get(reverse(route))
+                self.assertEqual(response.context['selected_date'], workday)
+                response = self.client.get(reverse(route), {
+                    'date': self.date.isoformat(), 'overview_date': workday.isoformat(),
+                })
+                self.assertEqual(response.context['selected_date'], self.date)
+                self.assertContains(response, f'data-management-overview-date>{self.date:%d.%m.%Y}</strong>')
+
+    def test_management_dashboard_refresh_serves_only_the_versioned_overview(self):
+        state = bump_operational_state('overview refresh test')
+        response = self.client.get(reverse('management_dashboard'), {
+            'date': self.date.isoformat(),
+            '_operational_fragment': 'management-overview',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('no-store', response['Cache-Control'])
+        fragment = response.json()
+        self.assertEqual(fragment['contract'], 'operational-fragment-v1')
+        self.assertEqual(fragment['screen'], 'management-overview')
+        self.assertEqual(fragment['version'], state.version)
+        self.assertIn('data-management-overview-live', fragment['html'])
+        self.assertIn('Работа по сменам', fragment['html'])
+        self.assertNotIn('data-management-workplace-header', fragment['html'])
+        self.assertNotIn('management-dashboard-filters', fragment['html'])

@@ -20,7 +20,11 @@ from openpyxl import load_workbook
 from PIL import Image
 
 from assignments.models import AssignmentStatus, EquipmentAssignment, ExcavatorDumpPointSetting, ExcavatorPlacement, HaulAssignment, WorkShiftType
-from core.models import OperationalStateEvent
+from core.models import (
+    OperationalStateEvent,
+    OperationalStateVersion,
+    bump_operational_state,
+)
 from core.production_time import production_work_date
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import (
@@ -510,19 +514,19 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, reverse('driver_manifest'))
         self.assertContains(response, 'rel="manifest"')
         self.assertContains(response, '/driver-sw.js')
-        self.assertContains(response, 'driver-mobile-shell-v381')
+        self.assertContains(response, 'driver-mobile-shell-v386')
         self.assertContains(response, '/static/js/mobile-operational-sounds-v1.js')
         self.assertContains(
             response,
-            '/static/js/driver-offline-outbox-v2.js?v=driver-mobile-shell-v381',
+            '/static/js/driver-offline-outbox-v2.js?v=driver-mobile-shell-v386',
         )
         self.assertContains(
             response,
-            '/static/css/mobile-shift-unified-v1.css?v=driver-mobile-shell-v381',
+            '/static/css/mobile-shift-unified-v1.css?v=driver-mobile-shell-v386',
         )
         self.assertContains(
             response,
-            '/static/js/mobile-shift-unified-v1.js?v=driver-mobile-shell-v381',
+            '/static/js/mobile-shift-unified-v1.js?v=driver-mobile-shell-v386',
         )
         self.assertContains(response, 'data-mobile-sound-profile="driver"')
         self.assertIn('playDriverSound("truck_assigned")', driver_script())
@@ -747,7 +751,7 @@ class AccessLoginTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Service-Worker-Allowed'], '/driver/')
-        self.assertIn('driver-mobile-shell-v381', script)
+        self.assertIn('driver-mobile-shell-v386', script)
         self.assertIn(
             'const PRIVACY_POLICY_URL = "/company/privacy/?from=role-login";',
             script,
@@ -920,13 +924,13 @@ class AccessLoginTests(TestCase):
             started_at=timezone.now() - timedelta(minutes=20),
             ended_at=timezone.now(),
         )
-        OperationalStateEvent.objects.create(
-            key='production',
-            version=1,
+        bump_operational_state(
+            'Trip:test_reset_fixture',
             event_type='trip_changed',
             object_type='Trip',
-            object_id=str(trip.id),
+            object_id=trip.id,
         )
+        old_journal_epoch = OperationalStateVersion.objects.get(key='production').journal_epoch
 
         session = self.client.session
         session['employee_access_id'] = admin_access.id
@@ -947,6 +951,10 @@ class AccessLoginTests(TestCase):
         self.assertTrue(EmployeeShift.objects.filter(id=shift.id).exists())
         self.assertTrue(ShiftPlan.objects.filter(id=plan.id).exists())
         self.assertTrue(OperationalStateEvent.objects.filter(event_type='test_shift_data_reset').exists())
+        self.assertNotEqual(
+            OperationalStateVersion.objects.get(key='production').journal_epoch,
+            old_journal_epoch,
+        )
         self.assertTrue(AdminActionLog.objects.filter(action='Сброшены тестовые показатели смены').exists())
 
     def test_admin_employee_list_can_filter_by_access_status(self):
@@ -1184,7 +1192,10 @@ class AccessLoginTests(TestCase):
         self.assertEqual(employee_access.access_code, '654321')
         self.assertEqual(employee_access.status, EmployeeAccess.Status.ACTIVATED)
         self.assertEqual(employee_access.activated_at, activated_at)
-        self.assertEqual(employee_access.last_login_at, last_login_at)
+        # T-021: смена прав отзывает прежний вход, поэтому поколение сессии
+        # (last_login_at) осознанно сдвигается вперёд, а не сохраняется.
+        self.assertIsNotNone(employee_access.last_login_at)
+        self.assertGreater(employee_access.last_login_at, last_login_at)
         self.assertTrue(employee_access.is_active)
         self.assertEqual(lock_order[:2], ['employee', 'access'])
         self.assertEqual(EmployeeAccess.objects.filter(employee=employee).count(), 1)
@@ -3300,12 +3311,12 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, 'Бл. 55')
         self.assertContains(response, 'data-driver-manual-result')
         self.assertNotContains(response, 'рейс не создан')
-        self.assertContains(response, '/static/js/excavator-dashboard-drag-v1.js?v=driver-mobile-shell-v381')
-        self.assertContains(response, '/static/js/excavator-dump-return-swipe-v1.js?v=driver-mobile-shell-v381')
-        self.assertContains(response, '/static/js/driver-manual-excavator-workspace-v1.js?v=driver-mobile-shell-v381')
-        self.assertContains(response, '/static/css/excavator-work-v55-shift.css?v=driver-mobile-shell-v381')
-        self.assertContains(response, '/static/css/excavator-manual-loading-v1.css?v=driver-mobile-shell-v381')
-        self.assertContains(response, '/static/css/excavator-free-bucket-v1.css?v=driver-mobile-shell-v381')
+        self.assertContains(response, '/static/js/excavator-dashboard-drag-v1.js?v=driver-mobile-shell-v386')
+        self.assertContains(response, '/static/js/excavator-dump-return-swipe-v1.js?v=driver-mobile-shell-v386')
+        self.assertContains(response, '/static/js/driver-manual-excavator-workspace-v1.js?v=driver-mobile-shell-v386')
+        self.assertContains(response, '/static/css/excavator-work-v55-shift.css?v=driver-mobile-shell-v386')
+        self.assertContains(response, '/static/css/excavator-manual-loading-v1.css?v=driver-mobile-shell-v386')
+        self.assertContains(response, '/static/css/excavator-free-bucket-v1.css?v=driver-mobile-shell-v386')
 
         active_trip = Trip.objects.create(
             truck=truck,
@@ -3934,7 +3945,7 @@ class AccessLoginTests(TestCase):
         self.assertContains(driver_shift_response, 'ККД')
         self.assertContains(driver_shift_response, 'window.applyOperationalStateRefresh')
         self.assertContains(driver_shift_response, 'data-realtime-mode="custom"')
-        self.assertContains(driver_shift_response, 'driver-mobile-shell-v381')
+        self.assertContains(driver_shift_response, 'driver-mobile-shell-v386')
 
     def test_driver_quick_reasons_render_stars_and_drum_subset(self):
         self.create_registered_driver_shift()
@@ -5900,7 +5911,7 @@ class AccessLoginTests(TestCase):
         self.assertEqual(trip.status, TripStatus.ACTIVE)
         self.assertIsNone(trip.completed_at)
 
-    def test_dispatcher_can_cancel_active_trip_from_control_panel(self):
+    def test_dispatcher_can_cancel_only_completed_trip_from_control_panel(self):
         truck_type = EquipmentType.objects.create(name='Самосвал')
         excavator_type = EquipmentType.objects.create(name='Экскаватор')
         truck = Equipment.objects.create(equipment_type=truck_type, garage_number='10')
@@ -5921,17 +5932,28 @@ class AccessLoginTests(TestCase):
         )
 
         self.client.post('/', {'access_code': '5000'}, follow=True, HTTP_HOST='localhost')
+        cancel_url = reverse('dispatcher_cancel_trip', args=[trip.pk])
+        payload = {'reason': 'Ошибочно созданный рейс'}
+        response = self.client.post(cancel_url, payload, HTTP_HOST='localhost', HTTP_ACCEPT='application/json')
+        self.assertEqual(response.status_code, 409)
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.ACTIVE)
+        self.assertFalse(DispatcherActionLog.objects.exists())
+
+        trip.status = TripStatus.COMPLETED
+        trip.completed_at = timezone.now()
+        trip.save(update_fields=['status', 'completed_at'])
         response = self.client.post(
-            f'/dispatcher/trips/{trip.id}/cancel/',
-            {'reason': 'Ошибочно созданный рейс'},
-            follow=True,
+            cancel_url,
+            {**payload, 'completed_marker': trip.completed_at.isoformat()},
             HTTP_HOST='localhost',
+            HTTP_ACCEPT='application/json',
         )
         trip.refresh_from_db()
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'ok': True})
         self.assertEqual(trip.status, TripStatus.CANCELLED)
-        self.assertContains(response, 'Активных рейсов сейчас нет.')
         action = DispatcherActionLog.objects.get()
         self.assertEqual(action.action_type, DispatcherActionType.CANCEL_TRIP)
         self.assertEqual(action.reason, 'Ошибочно созданный рейс')
@@ -6809,41 +6831,16 @@ class AccessLoginTests(TestCase):
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         )
         self.assertContains(dashboard_response, 'Витрина руководства')
-        self.assertContains(dashboard_response, 'Выгрузить витрину в Excel')
-        self.assertContains(dashboard_response, 'Чеклист пилотной проверки')
-        self.assertContains(dashboard_response, '/reports/pilot-checklist/')
-        self.assertContains(dashboard_response, 'Журнал замечаний пилота')
-        self.assertContains(dashboard_response, '/reports/pilot-feedback/')
-        self.assertContains(dashboard_response, 'Факт за сутки')
-        self.assertContains(dashboard_response, 'План за сутки')
-        self.assertContains(dashboard_response, 'Выполнение плана')
-        self.assertContains(dashboard_response, 'Отклонение за сутки')
-        self.assertContains(dashboard_response, 'Первая и вторая смены')
-        self.assertContains(dashboard_response, 'Первая смена')
-        self.assertContains(dashboard_response, 'Вторая смена')
-        self.assertContains(dashboard_response, 'Динамика за 7 дней')
-        self.assertContains(dashboard_response, 'Итог за 7 дней')
-        self.assertContains(dashboard_response, 'План за 7 дней')
-        self.assertContains(dashboard_response, 'Выполнение за неделю')
-        self.assertContains(dashboard_response, 'Лучший день')
-        self.assertContains(dashboard_response, 'Самая сильная просадка')
-        self.assertContains(dashboard_response, '16.06')
-        self.assertContains(dashboard_response, '17.06')
-        self.assertContains(dashboard_response, '57,00')
-        self.assertContains(dashboard_response, '60,00')
-        self.assertContains(dashboard_response, '95,0%')
-        self.assertContains(dashboard_response, '-3,00')
-        self.assertContains(dashboard_response, '22,00')
-        self.assertContains(dashboard_response, '110,0%')
-        self.assertContains(dashboard_response, 'Рейсы за сутки')
-        self.assertContains(dashboard_response, 'Экскаваторы за сутки')
-        self.assertContains(dashboard_response, 'Породы и грузы за сутки')
-        self.assertContains(dashboard_response, 'Общая накопленная картина')
-        self.assertContains(dashboard_response, '79 м3')
-        self.assertContains(dashboard_response, '80,00 м3')
-        self.assertContains(dashboard_response, '98,8%')
-        self.assertContains(dashboard_response, '57,00')
-        self.assertContains(dashboard_response, '142,50')
+        for label in (
+            'Погружено экскаваторами', '(по отметкам о погрузке в приложении)',
+            'Разгружено самосвалами', '(по завершённым рейсам в приложении)', 'Завершённые рейсы за выбранные сутки',
+            'План по завершённым рейсам', 'До плана', 'Работа по сменам', 'Первая смена', 'Вторая смена',
+            'Завершённые рейсы за 7 дней', 'План за 7 дней', 'Выполнение плана за 7 дней',
+            'Погрузка по экскаваторам', 'Открытые механические простои',
+            '/reports/pilot-checklist/', '/reports/pilot-feedback/', '/reports/management/export/?date=2026-06-17',
+            '16.06', '17.06', '95%', '98,8%', '142,5',
+        ):
+            self.assertContains(dashboard_response, label)
         workbook = load_workbook(BytesIO(export_response.content))
         self.assertIn('Сводка', workbook.sheetnames)
         self.assertIn('Динамика 7 дней', workbook.sheetnames)

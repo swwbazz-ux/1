@@ -8,6 +8,7 @@ from django.utils.dateparse import parse_datetime
 
 from shifts.models import EmployeeShift
 
+from .excavator_machine_access import is_machine_actor, machine_for_session
 from .models import Employee, EmployeeAccess
 
 
@@ -86,6 +87,13 @@ def role_session_state(request, access=None):
         or not access.employee.is_active
         or access.employee.status != Employee.Status.ACTIVE
         or not access.employee.contractor_access_is_valid()
+        or (
+            is_machine_actor(access.employee)
+            and (
+                not request.session.get(ACTIVE_ROLE_GENERATION_SESSION_KEY)
+                or not machine_for_session(request, access)
+            )
+        )
     ):
         return {
             'authenticated': False,

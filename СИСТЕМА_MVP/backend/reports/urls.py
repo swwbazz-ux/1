@@ -1,4 +1,6 @@
 from django.urls import path
+from .dispatcher_duty import management_dispatcher_duty, management_dispatcher_history
+from .dispatcher_duty_period import management_dispatcher_period
 
 from .views import (
     customer_daily_report_export_view,
@@ -37,6 +39,7 @@ from .views import (
     management_dashboard_view,
     management_dynamics_view,
     management_registration_dashboard_view,
+    management_shift_history_view,
     pilot_feedback_export_view,
     pilot_feedback_view,
     pilot_launch_scenario_view,
@@ -178,12 +181,29 @@ urlpatterns = [
     path('reports/downtimes/', downtime_report_view, name='downtime_report'),
     path('reports/downtimes/export/', downtime_report_export_view, name='downtime_report_export'),
     path('reports/management/', management_dashboard_view, name='management_dashboard'),
+    path('reports/management/dispatcher-shifts/', management_dispatcher_duty, name='management_dispatcher_duty'),
+    path('reports/management/dispatcher-shifts/history/', management_dispatcher_history, name='management_dispatcher_history'),
+    path('reports/management/dispatcher-shifts/period/', management_dispatcher_period, name='management_dispatcher_period'),
     path(
         'reports/management/registrations/',
         management_registration_dashboard_view,
         name='management_registration_dashboard',
     ),
     path('reports/management/dynamics/', management_dynamics_view, name='management_dynamics'),
+    path(
+        'deputy-mining-manager/shift-history/', management_shift_history_view,
+        {'deputy': True}, name='deputy_shift_history',
+    ),
+    path(
+        'deputy-mining-manager/shift-history/<int:equipment_id>/', management_shift_history_view,
+        {'deputy': True}, name='deputy_shift_history_detail',
+    ),
+    path('reports/management/shift-history/', management_shift_history_view, name='management_shift_history'),
+    path(
+        'reports/management/shift-history/<int:equipment_id>/',
+        management_shift_history_view,
+        name='management_shift_history_detail',
+    ),
     path('reports/management/export/', management_dashboard_export_view, name='management_dashboard_export'),
     path('reports/pilot-feedback/', pilot_feedback_view, name='pilot_feedback'),
     path('reports/pilot-feedback/export/', pilot_feedback_export_view, name='pilot_feedback_export'),

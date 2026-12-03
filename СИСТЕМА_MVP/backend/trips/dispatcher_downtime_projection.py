@@ -1,5 +1,7 @@
 """Read-model и подписи простоев для Диспетчерского пульта."""
 
+from collections import defaultdict
+
 from django.db.models import Q
 from django.utils import timezone
 
@@ -116,7 +118,31 @@ def dispatcher_downtime_count_label(count):
     return f'{count} {word}'
 
 
-def dispatcher_shift_downtime_rows(equipment, shift, *, now=None):
+def dispatcher_shift_downtime_events_by_equipment(shifts, *, now):
+    """Fetch all downtime intervals overlapping the selected equipment shifts."""
+    conditions = Q()
+    for shift in shifts:
+        if not shift.equipment_id or not shift.opened_at:
+            continue
+        period_end = min(shift.closed_at or now, now)
+        if period_end > shift.opened_at:
+            conditions |= (
+                Q(equipment_id=shift.equipment_id, started_at__lt=period_end)
+                & (Q(ended_at__isnull=True) | Q(ended_at__gt=shift.opened_at))
+            )
+    by_equipment = defaultdict(list)
+    if conditions:
+        events = (
+            DowntimeEvent.objects.filter(conditions)
+            .select_related('reason', 'reason__equipment_state')
+            .order_by('equipment_id', '-started_at', '-pk')
+        )
+        for event in events:
+            by_equipment[event.equipment_id].append(event)
+    return by_equipment
+
+
+def dispatcher_shift_downtime_rows(equipment, shift, *, now=None, events=None):
     """Простои техники за её текущую смену, сгруппированные по причине.
 
     Событие, начавшееся внутри смены, считается до его завершения, закрытия смены
@@ -129,13 +155,14 @@ def dispatcher_shift_downtime_rows(equipment, shift, *, now=None):
     period_end = min(shift.closed_at or now, now)
     if period_end <= shift.opened_at:
         return []
-    events = (
-        DowntimeEvent.objects
-        .filter(equipment=equipment, started_at__lt=period_end)
-        .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=shift.opened_at))
-        .select_related('reason', 'reason__equipment_state')
-        .order_by('-started_at')[:400]
-    )
+    if events is None:
+        events = (
+            DowntimeEvent.objects
+            .filter(equipment=equipment, started_at__lt=period_end)
+            .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=shift.opened_at))
+            .select_related('reason', 'reason__equipment_state')
+            .order_by('-started_at', '-pk')
+        )
     grouped = {}
     for event in events:
         is_inherited = event.started_at < shift.opened_at
@@ -187,7 +214,7 @@ def dispatcher_downtime_row_meta(row):
     return ' · '.join(parts)
 
 
-def dispatcher_downtime_report_extras(equipment, shift, *, now=None):
+def dispatcher_downtime_report_extras(equipment, shift, *, now=None, events=None):
     """Метрики и вкладка простоев текущей смены для карточки техники."""
     now = now or timezone.now()
     metrics = []
@@ -196,7 +223,7 @@ def dispatcher_downtime_report_extras(equipment, shift, *, now=None):
         return metrics, charts
     period_end = min(shift.closed_at or now, now)
     shift_elapsed_seconds = max(0, int((period_end - shift.opened_at).total_seconds()))
-    rows = dispatcher_shift_downtime_rows(equipment, shift, now=now)
+    rows = dispatcher_shift_downtime_rows(equipment, shift, now=now, events=events)
     total_seconds = sum(row['seconds'] for row in rows)
     if not total_seconds or not shift_elapsed_seconds:
         return metrics, charts
@@ -231,11 +258,12 @@ def dispatcher_downtime_report_extras(equipment, shift, *, now=None):
     return metrics, charts
 
 
-def dispatcher_report_with_downtimes(report, equipment, shift, *, now=None):
+def dispatcher_report_with_downtimes(report, equipment, shift, *, now=None, events=None):
     metrics, charts = dispatcher_downtime_report_extras(
         equipment,
         shift,
         now=now,
+        events=events,
     )
     if not metrics and not charts:
         return report
@@ -243,3 +271,41 @@ def dispatcher_report_with_downtimes(report, equipment, shift, *, now=None):
     merged['metrics'] = list(merged.get('metrics') or []) + metrics
     merged['charts'] = list(merged.get('charts') or []) + charts
     return merged
+
+
+def dispatcher_downtime_timeline(equipment, *, start, end, now, events=None):
+    if events is None:
+        events = (
+            DowntimeEvent.objects.filter(equipment=equipment, started_at__lt=end)
+            .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=start))
+            .select_related('reason')
+            .order_by('-started_at', '-pk')
+        )
+
+    rows = []
+    intervals = []
+    for event in events:
+        counted_from = max(event.started_at, start)
+        counted_until = min(event.ended_at or end, end)
+        if counted_until <= counted_from:
+            continue
+        intervals.append((counted_from, counted_until))
+        rows.append({
+            'started': format_dispatcher_datetime(counted_from),
+            'ended': '' if event.ended_at is None and end == now else format_dispatcher_datetime(counted_until),
+            'carried_over': event.started_at < start,
+            'start_order': counted_from.timestamp(),
+            'end_order': counted_until.timestamp(),
+            'seconds': (counted_until - counted_from).total_seconds(),
+            'reason': event.reason.button_label,
+            'duration': format_dispatcher_downtime_duration((counted_until - counted_from).total_seconds()),
+        })
+
+    # Overlapping events describe the same elapsed time on one truck.
+    total_seconds = 0
+    covered_until = start
+    for interval_start, interval_end in sorted(intervals):
+        if interval_end > covered_until:
+            total_seconds += (interval_end - max(interval_start, covered_until)).total_seconds()
+            covered_until = interval_end
+    return {'rows': rows, 'total': format_dispatcher_downtime_duration(total_seconds)}

@@ -1,0 +1,20 @@
+<section class="overview-panel overview-pace" aria-labelledby="overview-pace-title">
+    <div class="overview-section-head"><h2 id="overview-pace-title">Погрузка по часам</h2><span>м³</span></div>
+    {% if profile.peak %}
+        <ol class="overview-pace-bars" aria-label="Объём погрузки по времени действия">
+            {% for hour in profile.hours %}
+                <li{% if hour.index == profile.peak.index %} class="is-peak"{% endif %}
+                    title="{{ hour.label }}–{{ hour.end }} · {{ hour.volume|floatformat:'-2g' }} м³ с известным часом">
+                    <i aria-hidden="true" style="height: {% widthratio hour.volume profile.peak.volume 100 %}%"></i>
+                    <span class="overview-visually-hidden">{{ hour.label }} · {{ hour.volume|floatformat:"-2g" }} м³ с известным часом</span>
+                </li>
+            {% endfor %}
+        </ol>
+        <div class="overview-pace-axis" aria-hidden="true"><span>{{ profile.from_label }}</span><span>{{ profile.to_label }}</span></div>
+        <p>Пик{% if profile.unplaced or profile.missing_volume %} по известным данным{% endif %} <strong>{{ profile.peak.volume|floatformat:"-2g" }} м³</strong> · {{ profile.peak.label }}–{{ profile.peak.end }}{% if profile.peak.current %} (текущий час){% endif %}</p>
+    {% else %}
+        <p>Почасовой объём пока не определён.</p>
+    {% endif %}
+    {% if profile.unplaced %}<small>Рейсов вне почасового графика · {{ profile.unplaced }}</small>{% endif %}
+    {% if profile.missing_volume %}<small>Рейсов без указанного объёма · {{ profile.missing_volume }}</small>{% endif %}
+</section>

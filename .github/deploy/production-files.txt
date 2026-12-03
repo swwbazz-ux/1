@@ -1,6 +1,6 @@
-# Подсказка начальных показаний Водителя и обновление веб-экрана v381. 5 файлов.
-СИСТЕМА_MVP/backend/templates/includes/mobile_shift_screen.html
-СИСТЕМА_MVP/backend/static/css/driver-shift-v1.css
-СИСТЕМА_MVP/backend/static/js/driver-shift-close-v1.js
+СИСТЕМА_MVP/backend/references/models.py
+СИСТЕМА_MVP/backend/references/migrations/0012_equipment_catalog_archive.py
+СИСТЕМА_MVP/backend/shifts/services.py
+СИСТЕМА_MVP/backend/templates/users/system_admin_reference_detail.html
+СИСТЕМА_MVP/backend/users/excavator_machine_access.py
 СИСТЕМА_MVP/backend/users/views.py
-СИСТЕМА_MVP/backend/users/role_apps.py

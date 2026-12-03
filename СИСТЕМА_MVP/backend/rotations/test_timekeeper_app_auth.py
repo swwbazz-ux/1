@@ -187,6 +187,25 @@ class TimekeeperAppAuthTests(TestCase):
             original_last_login_at,
         )
 
+    def test_timekeeper_phone_step_opens_masked_pin_and_accepts_formatted_pin(self):
+        self.assertNotContains(self.client.get(self.login_url), 'id="login-pin"')
+        phone = '900-700-00-01'
+        response = self.client.post(self.login_url, {'action': 'continue', 'phone': phone})
+        self.assertContains(response, 'id="login-pin" name="access_code" type="password"')
+        self.assertContains(response, 'aria-controls="login-pin"')
+        self.assertNotIn(TIMEKEEPER_APP_ACCESS_SESSION_KEY, self.client.session)
+
+        credentials = {'action': 'login', 'phone': phone}
+        error = self.client.post(self.login_url, {**credentials, 'access_code': '00-00-00'})
+        self.assertContains(error, 'id="login-pin" name="access_code" type="password"')
+        self.assertNotIn(TIMEKEEPER_APP_ACCESS_SESSION_KEY, self.client.session)
+
+        code = self.timekeeper_access.access_code
+        formatted = '-'.join((code[:2], code[2:4], code[4:]))
+        response = self.client.post(self.login_url, {**credentials, 'access_code': formatted})
+        self.assertRedirects(response, self.dashboard_url, fetch_redirect_response=False)
+        self._assert_namespaced_session(self.client, self.timekeeper_access)
+
     def test_exact_admin_login_uses_actual_admin_access_and_label(self):
         original_last_login_at = self.admin_access.last_login_at
         response = self._login(self.admin_access)
@@ -528,6 +547,9 @@ class TimekeeperAppAuthTests(TestCase):
                     response = client.get(url)
                     self.assertEqual(response.status_code, 200)
                     self._assert_timekeeper_logout_form(response)
+                    self._assert_timekeeper_pwa_head(response)
+            archive = client.get(reverse('timekeeper_watch_arrivals'))
+            self._assert_timekeeper_pwa_head(archive)
             access.refresh_from_db()
             self.assertEqual(access.last_login_at, original_last_login_at)
 
@@ -599,6 +621,47 @@ class TimekeeperAppAuthTests(TestCase):
             for navigation_url in navigation_urls:
                 self.assertContains(response, f'href="{navigation_url}"')
             self._assert_timekeeper_logout_form(response)
+
+    def _assert_timekeeper_pwa_head(self, response):
+        self.assertContains(response, '<link rel="manifest" href="/timekeeper.webmanifest">', count=1)
+        self.assertContains(response, 'href="/static/img/pwa/timekeeper-192.png"')
+        self.assertContains(response, '<meta name="role-app-service-worker" content="/timekeeper-sw.js">')
+        self.assertNotContains(response, '<link rel="icon" href="/static/favicon.ico">')
+
+    @override_settings(ALLOWED_HOSTS=['driverform.ru', 'www.driverform.ru'])
+    def test_legacy_origin_offers_separate_timekeeper_installation(self):
+        bare = {'HTTP_HOST': 'driverform.ru', 'secure': True}
+        www = {'HTTP_HOST': 'www.driverform.ru', 'secure': True}
+        install = 'href="https://www.driverform.ru/timekeeper/" target="_blank" rel="noopener"'
+        bare_login = self.client.get(self.login_url, **bare)
+        self._assert_timekeeper_pwa_head(bare_login)
+        self.assertContains(bare_login, install)
+        self.assertRedirects(
+            self.client.get(self.dashboard_url, **www),
+            self.login_url,
+            fetch_redirect_response=False,
+        )
+        www_login = self.client.get(self.login_url, **www)
+        self._assert_timekeeper_pwa_head(www_login)
+        self.assertNotContains(www_login, install)
+        self.assertContains(www_login, '<meta name="role-app-scope" content="/timekeeper/">')
+
+        self._login(self.admin_access, **bare)
+        dashboard = self.client.get(self.dashboard_url, **bare)
+        self._assert_timekeeper_pwa_head(dashboard)
+        self.assertContains(dashboard, install)
+        self.assertNotContains(dashboard, 'future-effective')
+
+        manifest = self.client.get(reverse('timekeeper_manifest'), **www).json()
+        self.assertEqual(manifest['id'], '/timekeeper/')
+        self.assertEqual(manifest['name'], 'Табельщик')
+        self.assertEqual(manifest['start_url'], '/timekeeper/')
+        self.assertEqual(manifest['scope'], '/timekeeper/')
+        self.assertEqual(manifest['display'], 'standalone')
+        self.assertEqual(
+            self.client.get(reverse('timekeeper_service_worker'), **www)['Service-Worker-Allowed'],
+            '/timekeeper/',
+        )
 
     def test_manifest_keeps_existing_start_url_and_scope(self):
         response = self.client.get(

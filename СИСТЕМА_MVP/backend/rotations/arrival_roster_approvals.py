@@ -115,6 +115,7 @@ def _canonical_payload(*, version, period, actor_access, employees, residents,
 
     seen_employees = set()
     seen_residents = set()
+    excluded_dismissals = set()
     review_payload = []
     deferred_error = None
     for review in reviews:
@@ -143,11 +144,19 @@ def _canonical_payload(*, version, period, actor_access, employees, residents,
                     'arrival_roster.employee_resident_mismatch',
                     'Внутренний жилец не соответствует Employee строки.',
                 )
-            if (employee.status != Employee.Status.ACTIVE or not employee.is_active) and deferred_error is None:
+            excluded_dismissal = (
+                review.participation_status == ArrivalRosterRowReview.ParticipationStatus.NOT_ARRIVING
+                and employee.status == Employee.Status.DISMISSED
+                and employee.dismissed_at is not None
+                and employee.dismissed_at < period.starts_on
+            )
+            if excluded_dismissal:
+                excluded_dismissals.add(review.match_id)
+            if (employee.status != Employee.Status.ACTIVE or not employee.is_active) and not excluded_dismissal and deferred_error is None:
                 deferred_error = _error('arrival_roster.employee_inactive', 'Участник уволен или неактивен.')
             if (employee.hired_at is None or employee.hired_at > period.starts_on) and deferred_error is None:
                 deferred_error = _error('arrival_roster.employee_dates_invalid', 'Кадровые даты участника неполны или изменились.')
-            if employee.dismissed_at and employee.dismissed_at < period.starts_on and deferred_error is None:
+            if employee.dismissed_at and employee.dismissed_at < period.starts_on and not excluded_dismissal and deferred_error is None:
                 deferred_error = _error('arrival_roster.employee_dismissed', 'Участник уволен до начала периода.')
             pool_row = pool_by_employee.get(employee.pk)
             manually_added = bool(
@@ -199,7 +208,10 @@ def _canonical_payload(*, version, period, actor_access, employees, residents,
         resolution = resolution_map.get(issue.pk)
         policy = arrival_roster_issue_policy(issue.code, issue.severity)
         blocking = policy['blocks_confirmation']
-        if blocking:
+        excluded_issue = issue.match_id in excluded_dismissals and issue.code in {
+            'employee_inactive', 'employee_dismissed_before_period',
+        }
+        if blocking and not excluded_issue:
             raise _error('arrival_roster.blocking_issue', f'Утверждение блокирует вопрос: {issue.code}.')
         issue_payload.append({
             'issue_id': issue.pk, 'code': issue.code, 'severity': issue.severity,

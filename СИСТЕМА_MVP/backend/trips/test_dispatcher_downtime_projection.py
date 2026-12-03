@@ -204,6 +204,37 @@ class DispatcherDowntimeProjectionReadModelTests(TestCase):
         self.assertTrue(rows[1]['is_open'])
         self.assertEqual(rows[1]['accent'], 'yellow')
 
+    def test_batched_overlapping_downtimes_match_one_card_reads(self):
+        second = Equipment.objects.create(equipment_type=self.equipment_type, garage_number='Д-2')
+        author = Employee.objects.create(full_name='Машинист второй смены')
+        second_shift = EmployeeShift.objects.create(
+            employee=author, equipment=second, shift_type='day', workplace_code='truck_driver',
+            opened_at=self.now - timedelta(minutes=45),
+        )
+        DowntimeEvent.objects.create(
+            equipment=second, employee=author, subject_employee=author, recorded_by=author,
+            reason=self.repair_reason, started_at=self.now - timedelta(minutes=55),
+            ended_at=self.now - timedelta(minutes=35),
+        )
+        DowntimeEvent.objects.create(
+            equipment=second, employee=author, subject_employee=author, recorded_by=author,
+            reason=self.waiting_reason, started_at=self.now - timedelta(minutes=60),
+            ended_at=self.now - timedelta(minutes=45),
+        )
+        with self.assertNumQueries(1):
+            events = dispatcher_downtime_projection.dispatcher_shift_downtime_events_by_equipment(
+                [self.shift, second_shift], now=self.now,
+            )
+        for equipment, shift in ((self.equipment, self.shift), (second, second_shift)):
+            expected = dispatcher_downtime_projection.dispatcher_shift_downtime_rows(
+                equipment, shift, now=self.now,
+            )
+            with self.assertNumQueries(0):
+                batch = dispatcher_downtime_projection.dispatcher_shift_downtime_rows(
+                    equipment, shift, now=self.now, events=events[equipment.pk],
+                )
+            self.assertEqual(batch, expected)
+
     def test_report_extras_and_merge_keep_existing_card_contract(self):
         metrics, charts = (
             dispatcher_downtime_projection.dispatcher_downtime_report_extras(
@@ -244,3 +275,27 @@ class DispatcherDowntimeProjectionReadModelTests(TestCase):
         self.assertEqual(merged['metrics'][0], original['metrics'][0])
         self.assertEqual(merged['metrics'][1:], metrics)
         self.assertEqual(merged['charts'], charts)
+
+    def test_all_intervals_contribute_to_single_and_batched_shift_totals(self):
+        equipment = Equipment.objects.create(equipment_type=self.equipment_type, garage_number='Д-401')
+        shift = EmployeeShift.objects.create(
+            employee=self.employee, equipment=equipment, shift_type='day',
+            opened_at=self.now - timedelta(days=1), closed_at=self.now - timedelta(hours=12),
+        )
+        events = []
+        for index in range(401):
+            start = shift.opened_at + timedelta(minutes=index)
+            events.append(DowntimeEvent(
+                equipment=equipment, employee=self.employee, reason=self.waiting_reason,
+                started_at=start, ended_at=start + timedelta(seconds=30),
+            ))
+        DowntimeEvent.objects.bulk_create(events)
+        grouped = dispatcher_downtime_projection.dispatcher_shift_downtime_events_by_equipment(
+            [shift], now=self.now,
+        )
+        for source in (None, grouped[equipment.pk]):
+            with self.subTest(batched=source is not None):
+                rows = dispatcher_downtime_projection.dispatcher_shift_downtime_rows(
+                    equipment, shift, now=self.now, events=source,
+                )
+                self.assertEqual([(row['count'], row['seconds']) for row in rows], [(401, 12030)])

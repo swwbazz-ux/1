@@ -77,6 +77,7 @@ def build_dispatcher_control_read_model(
             'actual_dump_point',
             'excavator_operator',
             'loading_shift',
+            'driver_control_shift',
         )
         .order_by('created_at')
     )
@@ -151,7 +152,7 @@ def build_dispatcher_control_read_model(
         .order_by('-completed_at')
     )
     equipment_work_assignments = list(
-        EquipmentAssignment.objects
+        EquipmentAssignment.objects.within_watch()
         .filter(
             status=AssignmentStatus.ACCEPTED,
             ended_at__isnull=True,
@@ -280,6 +281,8 @@ def build_dispatcher_control_read_model(
         equipment_card_ids=equipment_card_ids,
         equipment_work_assignments=equipment_work_assignments,
         reporting_period=reporting_period,
+        stable_complex_order=access.role.code != 'mining_master',
+        tablet_master=bool(overrides.get('mining_master_tablet')),
     )
 
     return DispatcherControlReadModel(

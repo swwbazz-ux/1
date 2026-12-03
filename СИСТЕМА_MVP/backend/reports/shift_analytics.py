@@ -1,8 +1,9 @@
 import json
+from collections import defaultdict
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
 
 from core.production_time import (
@@ -49,6 +50,10 @@ DYNAMICS_CHART_X_AXIS_LABELS = {
     'day': 'дни',
     'month': 'месяцы',
 }
+
+
+def zero_decimal():
+    return Decimal('0')
 
 
 def as_decimal(value):
@@ -121,20 +126,24 @@ def trip_loading_reference_at(trip):
     return trip.created_at
 
 
-def calculated_trip_volume_and_tonnage(trip):
-    if trip.status == TripStatus.COMPLETED:
-        return as_decimal(trip.volume_m3), as_decimal(trip.tonnage)
-
+def trip_report_volume(trip):
     volume = trip.volume_m3
-    if volume is None and trip.truck_id and trip.truck and trip.truck.model_id:
-        rule = TruckCapacityRule.objects.filter(
-            equipment_model=trip.truck.model,
-            rock_type=trip.rock_type,
-        ).first()
-        if rule:
-            volume = rule.volume_m3
-        elif trip.truck.model and trip.truck.model.body_volume_m3:
+    if trip.status != TripStatus.COMPLETED and volume is None and trip.truck_id and trip.truck.model_id:
+        if hasattr(trip, 'capacity_rule_volume'):
+            volume = trip.capacity_rule_volume
+        else:
+            volume = TruckCapacityRule.objects.filter(
+                equipment_model_id=trip.truck.model_id, rock_type_id=trip.rock_type_id,
+            ).values_list('volume_m3', flat=True).first()
+        if volume is None and trip.truck.model.body_volume_m3:
             volume = trip.truck.model.body_volume_m3
+    return volume
+
+
+def calculated_trip_volume_and_tonnage(trip):
+    volume = trip_report_volume(trip)
+    if trip.status == TripStatus.COMPLETED:
+        return as_decimal(volume), as_decimal(trip.tonnage)
 
     tonnage = trip.tonnage
     if (
@@ -979,7 +988,7 @@ def group_trips(trips, key_getter, label_getter, *, role):
     for trip in trips:
         key = key_getter(trip) or 'not-set'
         if key not in grouped:
-            grouped[key] = new_trip_group(label_getter(trip))
+            grouped[key] = {**new_trip_group(label_getter(trip)), 'group_key': key}
         add_trip_to_group(grouped[key], trip, role=role)
     return finish_trip_group_rows(grouped)
 
@@ -1044,10 +1053,16 @@ def build_downtime_rows(events, now=None):
 
 
 def load_shift_analytics_data(selected_date):
+    capacity = TruckCapacityRule.objects.filter(
+        equipment_model_id=OuterRef('truck__model_id'), rock_type_id=OuterRef('rock_type_id'),
+    )
+    loading_trips = trip_queryset_for_loading(selected_date).annotate(
+        capacity_rule_volume=Subquery(capacity.values('volume_m3')[:1]),
+    )
     return {
         'loading_trips': [
             trip
-            for trip in trip_queryset_for_loading(selected_date)
+            for trip in loading_trips
             if trip_loading_date(trip) == selected_date
         ],
         'unloading_trips': [

@@ -319,12 +319,18 @@
             var dx = event.clientX - activeDrag.startX;
             var dy = event.clientY - activeDrag.startY;
             if (!activeDrag.started && !gestureStarted(dx, dy)) return;
+            if (activeDrag.pickup) {
+                if (call("deferPickup", false, event.pointerId)) return;
+                activeDrag.pickup();
+            }
             event.preventDefault();
             if (!activeDrag.started) {
                 activeDrag.started = true;
                 activeDrag.card.classList.add("is-dragging");
                 createPreview(activeDrag);
-                createComet(activeDrag, options.gradientId || "eo-drag-comet-light");
+                if (options.showComet !== false) {
+                    createComet(activeDrag, options.gradientId || "eo-drag-comet-light");
+                }
             }
             movePreview(activeDrag, dx, dy);
             var cancelling = specialCancel(activeDrag, dx, dy);
@@ -361,6 +367,7 @@
                 return;
             }
             if (!state.started) {
+                if (state.pickup && canDrag(state.card)) call("onSelect", undefined, state.card);
                 state.card.classList.remove("is-picked-up", "is-pickup-waiting");
                 return;
             }
@@ -447,6 +454,18 @@
                         if (holdPointerId !== event.pointerId || !activeDrag) return;
                         lift();
                         suppressClick();
+                    }, manualHoldMs);
+                } else if (call("deferPickup", false, event.pointerId)) {
+                    activeDrag.pickup = function () {
+                        activeDrag.pickup = null;
+                        lift();
+                        call("onSelect", undefined, card);
+                    };
+                    holdTimer = root.setTimeout(function () {
+                        if (activeDrag && activeDrag.pointerId === event.pointerId && activeDrag.pickup) {
+                            activeDrag.pickup();
+                            suppressClick();
+                        }
                     }, manualHoldMs);
                 } else {
                     lift();

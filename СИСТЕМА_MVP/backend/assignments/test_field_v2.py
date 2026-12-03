@@ -1,20 +1,25 @@
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
+from unittest.mock import patch
 from uuid import uuid4
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
-from django.test import TestCase
+from django.db import connection, transaction
+from django.test import Client, TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.utils import timezone
 
-from core.models import OfflineFieldEvent
+from core.models import OfflineFieldEvent, bump_operational_state, lock_production_state
 from references.models import Equipment, EquipmentType, DumpPoint, RockType
 from shifts.models import EmployeeShift
 from users.models import Employee, EmployeeAccess, Role
+from users.protected_cards import allow_protected_card_write
 from .field_signing import PROTOCOL, ENROLLMENT
-from .models import HaulAssignment, ExcavatorPlacement
+from .models import AssignmentStatus, HaulAssignment, ExcavatorPlacement
 from . import test_field_sync as legacy_tests
 
 
@@ -22,7 +27,7 @@ def enc(v):
     return base64.urlsafe_b64encode(v).decode().rstrip("=")
 
 
-class MasterFieldV2Tests(TestCase):
+class MasterFieldV2Fixture:
     login = legacy_tests.MasterFieldSyncTests.login
 
     def setUp(self):
@@ -106,6 +111,90 @@ class MasterFieldV2Tests(TestCase):
         r = self.post(e)
         self.assertEqual(r["status"], "applied", r.get("message"))
         return e
+
+class MasterFieldV2Tests(MasterFieldV2Fixture, TestCase):
+    def test_snapshot_batches_open_trip_references(self):
+        from unittest.mock import patch
+
+        from trips.models import Trip, TripStatus
+        from . import field_commands
+
+        with patch.object(field_commands, "actual_cards", return_value={}):
+            with self.assertNumQueries(3):
+                initial = field_commands.enrich_snapshot(self.access, {"server_version": 1})
+        self.assertEqual(initial["refs"]["worker_shifts"], [])
+
+        equipment = [self.exc, self.truck] + [
+            Equipment.objects.create(equipment_type=self.truck.equipment_type, garage_number=str(100 + index))
+            for index in range(10)
+        ]
+        for index, machine in enumerate(equipment):
+            worker = Employee.objects.create(full_name=f"Работник {index}", status=Employee.Status.ACTIVE)
+            EmployeeShift.objects.create(
+                employee=worker,
+                workplace_code="excavator" if machine == self.exc else "driver",
+                equipment=machine,
+                shift_type="day",
+                opened_at=self.now,
+            )
+        rock = RockType.objects.create(name="Руда для сверки")
+        point = DumpPoint.objects.create(name="Точка для сверки")
+
+        def trip(truck, status):
+            return Trip.objects.create(
+                truck=truck,
+                excavator=self.exc,
+                rock_type=rock,
+                dump_point=point,
+                loaded_at=self.now,
+                volume_m3="47",
+                tonnage="117.5",
+                status=status,
+            )
+
+        first = trip(self.truck, TripStatus.LOADED_WAITING_UNLOAD)
+        second = trip(equipment[2], TripStatus.ACTIVE)
+        trip(self.truck, TripStatus.COMPLETED)
+        with patch.object(field_commands, "actual_cards", return_value={}):
+            with self.assertNumQueries(4):
+                snapshot = field_commands.enrich_snapshot(self.access, {"server_version": 1})
+        expected = {machine.pk: [] for machine in equipment}
+        expected[self.exc.pk] = [first.pk, second.pk]
+        expected[self.truck.pk] = [first.pk]
+        expected[equipment[2].pk] = [second.pk]
+        self.assertEqual(
+            {ref["equipment_id"]: ref["open_trip_ids"] for ref in snapshot["refs"]["worker_shifts"]},
+            expected,
+        )
+
+    def test_owner_signed_open_and_close_ignore_different_role_history(self):
+        admin_role, _ = Role.objects.get_or_create(code="admin", defaults={"name": "Администратор"})
+        EmployeeAccess.objects.create(
+            employee=self.employee, role=admin_role, access_code="221133",
+            status=EmployeeAccess.Status.ACTIVATED,
+        )
+        with allow_protected_card_write():
+            Employee.objects.filter(pk=self.employee.pk).update(
+                is_protected=True, allow_parallel_role_shifts=True,
+            )
+        EmployeeShift.objects.create(
+            employee=self.employee, opened_by=self.employee, workplace_code="dispatcher",
+            shift_type="day", opened_at=self.now - timedelta(minutes=3),
+            closed_at=self.now + timedelta(seconds=3),
+        )
+        other = EmployeeShift.objects.create(
+            employee=self.employee, opened_by=self.employee, workplace_code="excavator_operator",
+            shift_type="day", opened_at=self.now + timedelta(seconds=4), equipment=self.exc,
+        )
+        opened = self.open()
+        self.assertTrue(self.post(opened)["deduplicated"])
+        close = self.post(self.event("shift.close", 2))
+        self.assertEqual(close["status"], "applied", close)
+        master = EmployeeShift.objects.get(employee=self.employee, workplace_code="mining_master")
+        self.assertTrue(master.parallel_role_slot)
+        self.assertIsNotNone(master.closed_at)
+        other.refresh_from_db()
+        self.assertIsNone(other.closed_at)
 
     def test_pinned_registration_and_no_unsigned_downgrade(self):
         self.assertEqual(self.grant["protocol"], PROTOCOL)
@@ -198,6 +287,68 @@ class MasterFieldV2Tests(TestCase):
         self.assertIn("signature", receipt.context_snapshot)
         self.assertLess(receipt.occurred_at, receipt.received_at)
 
+    def test_final_assignment_conflict_advances_delivery_but_not_its_business_dependency(self):
+        from .field_signing import registration
+        from .services import schedule_haul_assignment
+
+        self.assertEqual(self.grant["snapshot"]["queue_order_version"], 1)
+        opened = self.open()
+        shift_id = EmployeeShift.objects.get().pk
+        second_truck = Equipment.objects.create(
+            equipment_type=self.truck.equipment_type, garage_number="32"
+        )
+        other_excavator = Equipment.objects.create(
+            equipment_type=self.exc.equipment_type, garage_number="2"
+        )
+        first = {
+            **self.event("live.assign", 2, {
+                "action": "assign", "truck_id": self.truck.pk, "excavator_id": self.exc.pk,
+                "expected_assignment_state_id": 0,
+            }),
+            "previous_event_id": opened["id"],
+        }
+        independent = {
+            **self.event("live.assign", 3, {
+                "action": "assign", "truck_id": second_truck.pk, "excavator_id": self.exc.pk,
+                "expected_assignment_state_id": 0,
+            }),
+            "previous_event_id": first["id"],
+        }
+        dependent = {
+            **self.event("live.assign", 4, {
+                "action": "release", "truck_id": self.truck.pk, "expected_assignment_state_id": 0,
+            }, deps=[first["id"]]),
+            "previous_event_id": independent["id"],
+        }
+        schedule_haul_assignment(
+            truck=self.truck, excavator=other_excavator, assigned_by=self.employee,
+            now=self.now + timedelta(seconds=1), expected_state_id=0,
+        )
+        self.assertEqual(self.post(independent)["code"], "previous_event_required")
+        first_envelope = self.envelope(first)
+        rejected = self.client.post(self.url, first_envelope, content_type="application/json").json()
+        self.assertEqual((rejected["status"], rejected["code"], rejected["final"]),
+                         ("conflict", "state_conflict", True))
+        replay = self.client.post(self.url, first_envelope, content_type="application/json").json()
+        self.assertTrue(replay["deduplicated"])
+        self.assertEqual((replay["status"], replay["code"], replay["final"]),
+                         (rejected["status"], rejected["code"], rejected["final"]))
+        self.assertEqual(self.post(independent)["status"], "applied")
+        repeat = self.post(independent)
+        self.assertEqual(repeat["status"], "applied")
+        self.assertTrue(repeat["deduplicated"])
+        blocked = self.post(dependent)
+        self.assertEqual((blocked["code"], blocked["final"]), ("dependency_rejected", True))
+        self.assertEqual(registration(self.device).result_payload["contiguous_sequence"], 4)
+        self.assertEqual(HaulAssignment.objects.filter(truck=second_truck).count(), 1)
+        self.assertEqual(HaulAssignment.objects.get(truck=second_truck).assigned_at,
+                         self.now + timedelta(seconds=3))
+        self.assertEqual(HaulAssignment.objects.get(truck=self.truck).excavator_id, other_excavator.pk)
+        original = OfflineFieldEvent.objects.get(event_id=first["id"])
+        self.assertEqual(original.context_snapshot["signed_bytes"], first_envelope["signed_bytes"])
+        self.assertEqual(original.context_snapshot["signature"], first_envelope["signature"])
+        self.assertFalse(EmployeeShift.objects.filter(pk=shift_id, closed_at__isnull=False).exists())
+
     def test_card_changes_preserve_concurrent_fields(self):
         self.open()
         rock = RockType.objects.create(name="Руда")
@@ -222,6 +373,32 @@ class MasterFieldV2Tests(TestCase):
         r = self.post(self.event("card.settings", 3, {**p, "loading_block": "18"}, base))
         self.assertEqual(r["code"], "settings_changed")
         self.assertEqual(ExcavatorPlacement.objects.get(excavator=self.exc).loading_block, "17")
+
+    def test_rejected_offline_open_reports_the_occupied_master_shift(self):
+        other = Employee.objects.create(full_name="Другой мастер")
+        occupied = EmployeeShift.objects.create(
+            employee=other, opened_by=other, workplace_code="mining_master",
+            shift_type="day", opened_at=self.now - timedelta(minutes=10),
+        )
+        opening = self.event("shift.open", 1)
+        result = self.post(opening)
+        self.assertEqual(result["code"], "shift_occupied")
+        self.assertFalse(result["snapshot"]["shift"]["is_open"])
+        self.assertEqual(result["snapshot"]["blocking_shift"], {"server_id": occupied.pk})
+
+        gate = self.client.get(self.url, {"device_id": self.device, "protocol": PROTOCOL, "challenge": 1}).json()
+        request = self.event("snapshot.read", 2)
+        request.update(occurred_at=gate["server_time"], challenge=gate["challenge"])
+        snapshot = self.client.post(
+            self.url, {**self.envelope(request), "op": "snapshot"},
+            content_type="application/json",
+        ).json()["snapshot"]
+        self.assertEqual(snapshot["blocking_shift"], {"server_id": occupied.pk})
+        self.assertEqual(EmployeeShift.objects.filter(closed_at__isnull=True).count(), 1)
+        self.assertEqual(
+            OfflineFieldEvent.objects.get(event_id=opening["id"]).error_code,
+            "shift_occupied",
+        )
 
     def test_snapshot_and_ack_under_other_master_session(self):
         self.open()
@@ -556,6 +733,193 @@ class MasterFieldV2Tests(TestCase):
         self.assertNotIn("snapshot", again.json())
         self.assertEqual(OfflineFieldEvent.objects.exclude(event_type=ENROLLMENT).count(), 0)
 
+    def test_queue_receipts_only_reads_original_records_for_this_employee_and_device(self):
+        opened = self.open()
+        missing_id, foreign_id = str(uuid4()), str(uuid4())
+        original = OfflineFieldEvent.objects.get(event_id=opened["id"])
+        OfflineFieldEvent.objects.create(
+            event_id=foreign_id, event_type=original.event_type, actor=self.employee,
+            access=self.access, role_code="mining_master", device_id=str(uuid4()),
+            sequence=1, occurred_at=self.now, fingerprint="0" * 64,
+            status=original.status, shift=original.shift,
+        )
+
+        def read_receipts(ids):
+            gate = self.client.get(
+                self.url, {"device_id": self.device, "protocol": PROTOCOL, "challenge": "1"}
+            ).json()
+            event = {**self.event("queue_receipts.read", 2),
+                "occurred_at": gate["server_time"], "challenge": gate["challenge"], "event_ids": ids}
+            return self.client.post(
+                self.url, {**self.envelope(event), "op": "queue_receipts"},
+                content_type="application/json",
+            )
+
+        response = read_receipts([missing_id, opened["id"], foreign_id])
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["contiguous_sequence"], 1)
+        self.assertEqual(data["bound_shift"]["id"], original.shift_id)
+        self.assertIsNone(data["bound_shift"]["closed_at"])
+        self.assertEqual(
+            [(row["id"], row["fingerprint"]) for row in data["receipts"]],
+            [(opened["id"], original.fingerprint)],
+        )
+        self.assertEqual(OfflineFieldEvent.objects.exclude(event_type=ENROLLMENT).count(), 2)
+        self.assertIsNone(EmployeeShift.objects.get(pk=original.shift_id).closed_at)
+        repeated = read_receipts([opened["id"], opened["id"]])
+        self.assertEqual(repeated.status_code, 400)
+        self.assertEqual(repeated.json()["code"], "invalid_queue_receipts")
+
+    def test_archive_closed_queue_preserves_signed_records_without_replaying_them(self):
+        opened = self.event("shift.open", 1)
+        ack = self.post(opened)
+        shift = EmployeeShift.objects.get(pk=ack["server_shift_id"])
+        self.assertEqual(self.post(opened)["server_shift_id"], shift.pk)
+        first = self.event("draft.save", 2, {"historical": "original"}, deps=[opened["id"]])
+        second = self.event("live.assign", 3, {"truck_id": self.truck.pk}, deps=[first["id"]])
+
+        def archive(events):
+            originals = [
+                {key: value for key, value in self.envelope(e).items() if key != "ticket"}
+                for e in events
+            ]
+            gate = self.client.get(
+                self.url, {"device_id": self.device, "protocol": PROTOCOL, "challenge": "1"}
+            ).json()
+            e = {**self.event("archive_closed_queue.read", 4), "originals": originals,
+                 "challenge": gate["challenge"], "occurred_at": gate["server_time"]}
+            return self.client.post(
+                self.url, {**self.envelope(e), "op": "archive_closed_queue"},
+                content_type="application/json",
+            )
+
+        self.assertEqual(archive([first, second]).json()["code"], "archive_shift_active")
+        shift.closed_at = timezone.now()
+        shift.save(update_fields=["closed_at"])
+        rejected = self.post(first)
+        self.assertEqual(rejected["code"], "shift_closed")
+        other_shift = EmployeeShift.objects.create(
+            employee=self.employee, opened_by=self.employee, workplace_code="mining_master",
+            shift_type="day", opened_at=shift.closed_at,
+        )
+        self.assertEqual(archive([second]).json()["code"], "archive_sequence_gap")
+        foreign_shift = {**second, "local_shift_id": str(uuid4())}
+        self.assertEqual(archive([first, foreign_shift]).json()["code"], "archive_scope_mismatch")
+        self.assertEqual(OfflineFieldEvent.objects.exclude(event_type=ENROLLMENT).count(), 2)
+
+        response = archive([first, second])
+        self.assertEqual(response.status_code, 200, response.content)
+        receipts = response.json()["receipts"]
+        self.assertEqual([(r["id"], r["code"], r["resolved"]) for r in receipts], [
+            (first["id"], "shift_closed", True), (second["id"], "archived_closed_shift", True),
+        ])
+        repeated = archive([first, second])
+        self.assertEqual(repeated.json()["receipts"], receipts)
+        self.assertEqual(OfflineFieldEvent.objects.exclude(event_type=ENROLLMENT).count(), 3)
+        for source in (first, second):
+            row = OfflineFieldEvent.objects.get(event_id=source["id"])
+            self.assertEqual(row.payload, source["payload"])
+            self.assertEqual(row.depends_on, source["depends_on"])
+            self.assertEqual(row.context_snapshot["signed_bytes"], self.envelope(source)["signed_bytes"])
+        self.assertFalse(HaulAssignment.objects.exists())
+        self.assertIsNone(EmployeeShift.objects.get(pk=other_shift.pk).closed_at)
+        self.assertEqual(EmployeeShift.objects.get(pk=shift.pk).closed_at, shift.closed_at)
+        self.assertEqual(OfflineFieldEvent.objects.get(event_type=ENROLLMENT).result_payload["contiguous_sequence"], 3)
+
+        self.grant = self.enroll(self.signer).json()
+        self.local = self.grant["snapshot"]["shift"]["local_shift_id"]
+        self.now = timezone.now()
+        empty = {"excavators": []}
+        new = self.event("draft.save", 4, empty, base=empty, deps=[second["id"]])
+        self.assertEqual(self.post(new)["status"], "applied")
+        self.assertEqual(OfflineFieldEvent.objects.get(event_id=new["id"]).shift_id, other_shift.pk)
+
+    def test_late_local_close_requires_its_original_personal_grant_after_relogin(self):
+        opened = self.open()
+        shift = EmployeeShift.objects.get(pk=OfflineFieldEvent.objects.get(event_id=opened["id"]).shift_id)
+        first = self.event("draft.save", 2, deps=[opened["id"]])
+        shift.closed_at = timezone.now()
+        shift.save(update_fields=["closed_at"])
+        self.assertEqual(self.post(first)["code"], "shift_closed")
+        self.login(self.access)
+        middle = self.enroll(self.signer).json()
+        self.grant = middle
+        close = self.event("shift.close", 3, deps=[first["id"]])
+        self.login(self.access)
+        self.grant = self.enroll(self.signer).json()
+        self.assertEqual(len({first["actor_generation"], close["actor_generation"],
+                              self.grant["snapshot"]["actor"]["generation"]}), 3)
+        current = EmployeeShift.objects.create(employee=self.employee, opened_by=self.employee,
+            workplace_code="mining_master", shift_type="day", opened_at=shift.closed_at)
+        def archive(original_grant):
+            gate = self.client.get(self.url, {"device_id":self.device,"protocol":PROTOCOL,"challenge":"1"}).json()
+            parts = [{k:v for k,v in self.envelope(e).items() if k in ("signed_bytes","signature")}
+                     for e in (first, close)]
+            if original_grant:
+                parts[-1]["original_grant"] = original_grant
+            req = {**self.event("archive_closed_queue.read", 4),"originals":parts,
+                   "challenge":gate["challenge"],"occurred_at":gate["server_time"]}
+            return self.client.post(self.url,{**self.envelope(req),"op":"archive_closed_queue"},
+                content_type="application/json")
+        self.assertEqual(archive(None).json()["code"], "archive_grant_missing")
+        self.assertEqual(archive(self.grant["ticket"]).json()["code"], "generation_mismatch")
+        self.assertEqual(archive(middle["ticket"]+"x").json()["code"], "ticket_invalid")
+        self.assertFalse(OfflineFieldEvent.objects.filter(event_id=close["id"]).exists())
+        result = archive(middle["ticket"])
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertEqual(archive(middle["ticket"]).json()["receipts"], result.json()["receipts"])
+        self.assertTrue(result.json()["receipts"][-1]["resolved"])
+        self.assertEqual(OfflineFieldEvent.objects.get(event_id=close["id"]).shift_id, shift.pk)
+        self.assertIsNone(EmployeeShift.objects.get(pk=current.pk).closed_at)
+        self.assertEqual(EmployeeShift.objects.get(pk=shift.pk).closed_at, shift.closed_at)
+
+    def test_old_unbound_batch_with_terminal_close_and_new_assignment(self):
+        from .field_sync import _server_local_shift_id
+        old = self.local
+        current = EmployeeShift.objects.create(employee=self.employee, opened_by=self.employee,
+            workplace_code="mining_master", shift_type="day", opened_at=timezone.now())
+        self.grant = self.enroll(self.signer).json()
+        events = []
+        for i in range(31):
+            kind = "shift.close" if i == 30 else ("draft.save" if i < 9 else "live.assign")
+            raw = self.event(kind, i + 1, deps=[events[-1]["id"]] if events else [])
+            raw["occurred_at"] = (current.opened_at + timedelta(seconds=i-30)).isoformat()
+            events.append(raw)
+        head = events[0]
+        # Admit a real conflict through the normal receive path, with no shift bound.
+        self.assertEqual(self.post(head)["status"], "conflict")
+        self.assertIsNone(OfflineFieldEvent.objects.get(event_id=head["id"]).shift_id)
+        def archive(events, local=old):
+            gate = self.client.get(self.url, {"device_id": self.device, "protocol": PROTOCOL, "challenge": "1"}).json()
+            parts = [{k:v for k,v in self.envelope(e).items() if k in ("signed_bytes","signature")} for e in events]
+            req = {**self.event("archive_closed_queue.read", 32), "local_shift_id": local, "originals": parts,
+                "challenge": gate["challenge"], "occurred_at": gate["server_time"]}
+            return self.client.post(self.url, {**self.envelope(req), "op": "archive_closed_queue"},
+                content_type="application/json")
+        self.assertEqual(archive(events[:-1]).status_code, 400)
+        self.assertEqual(archive([*events[:10], *events[11:]]).status_code, 400)
+        wrong = {**events[-1], "depends_on": []}
+        self.assertEqual(archive([*events[:-1], wrong]).status_code, 400)
+        wrong = {**events[-1], "actor_id": self.employee.pk + 1}
+        self.assertEqual(archive([*events[:-1], wrong]).status_code, 400)
+        self.assertEqual(OfflineFieldEvent.objects.exclude(event_type=ENROLLMENT).count(), 1)
+        reply = archive(events)
+        self.assertEqual(reply.status_code, 200, reply.content)
+        receipts = reply.json()["receipts"]
+        self.assertEqual([(r["id"],r["sequence"]) for r in receipts], [(r["id"],r["sequence"]) for r in events])
+        self.assertTrue(all(r["resolved"] and r["shift_id"] is None for r in receipts))
+        self.assertEqual(archive(events).json()["receipts"], receipts)
+        self.assertEqual(OfflineFieldEvent.objects.exclude(event_type=ENROLLMENT).count(), 31)
+        self.assertFalse(HaulAssignment.objects.exists())
+        self.assertIsNone(EmployeeShift.objects.get(pk=current.pk).closed_at)
+        self.assertEqual(self.grant["snapshot"]["shift"]["local_shift_id"], _server_local_shift_id(self.device,current.pk))
+        self.local = self.grant["snapshot"]["shift"]["local_shift_id"]
+        self.now = timezone.now() - timedelta(seconds=31)
+        new = self.event("draft.save", 32, {"excavators":[]}, base={"excavators":[]}, deps=[events[-1]["id"]])
+        self.assertEqual(self.post(new)["status"], "applied")
+        self.assertEqual(OfflineFieldEvent.objects.get(event_id=new["id"]).shift_id, current.pk)
+
     def test_old_ticket_can_replay_past_record_but_cannot_read_new_state(self):
         from django.core import signing
         from .field_sync import SALT
@@ -595,6 +959,67 @@ class MasterFieldV2Tests(TestCase):
         )
         self.assertEqual(result.json()["code"], "actor_mismatch")
         self.assertNotIn("snapshot", result.json())
+
+    def test_signed_board_fragment_shows_free_bucket_and_keeps_the_primary_assignment(self):
+        from django.test import Client
+        from trips.models import FreeBucketAcceptance, FreeBucketAcceptanceStatus
+        from .models import AssignmentStatus
+
+        self.open()
+        master_shift = EmployeeShift.objects.get(employee=self.employee, workplace_code="mining_master")
+        source = Equipment.objects.create(equipment_type=self.exc.equipment_type, garage_number="8")
+        for excavator in (source, self.exc):
+            ExcavatorPlacement.objects.update_or_create(
+                excavator=excavator, defaults={"zone": ExcavatorPlacement.Zone.ACTIVE}
+            )
+        assignment = HaulAssignment.objects.create(
+            truck=self.truck, excavator=source, status=AssignmentStatus.ACCEPTED,
+        )
+        driver = Employee.objects.create(full_name="Водитель свободного ковша")
+        driver_shift = EmployeeShift.objects.create(
+            employee=driver, opened_by=driver, equipment=self.truck, workplace_code="driver",
+            shift_type=master_shift.shift_type, opened_at=master_shift.opened_at,
+        )
+        acceptance = FreeBucketAcceptance.objects.create(
+            client_acceptance_id=str(uuid4()), truck=self.truck, excavator=self.exc,
+            occurred_at=timezone.now(), requested_by=driver, requesting_shift=driver_shift,
+            primary_assignment=assignment,
+            status=FreeBucketAcceptanceStatus.REQUESTED,
+        )
+        client = Client(enforce_csrf_checks=True)
+
+        def read_board(shift_id):
+            gate = client.get(self.url, {"device_id": self.device, "protocol": PROTOCOL, "challenge": "1"}).json()
+            event = self.event("board.read", 2)
+            event.update(shift_id=shift_id, challenge=gate["challenge"], occurred_at=gate["server_time"])
+            return client.post(
+                self.url, {**self.envelope(event), "op": "board"},
+                content_type="application/json", HTTP_X_CSRFTOKEN=gate["csrf_token"],
+            )
+
+        signed = read_board(master_shift.pk)
+        self.assertEqual(signed.status_code, 200, signed.content[:500])
+        self.assertEqual(signed["X-Operational-Fragment"], "operational-fragment-v1")
+        self.assertEqual(signed.json()["screen"], "dispatcher")
+        html = signed.json()["html"]
+        self.assertIn("is-free-bucket-away", html)
+        self.assertIn("is-free-bucket-temporary", html)
+        self.assertIn("Ожидает приёма", html)
+        self.assertNotIn("sessionid", client.cookies)
+        self.assertEqual(read_board(master_shift.pk + 1).status_code, 403)
+        assignment.refresh_from_db()
+        self.assertEqual(assignment.excavator_id, source.pk)
+        self.assertIsNone(assignment.ended_at)
+
+        acceptance.status = FreeBucketAcceptanceStatus.CANCELLED
+        acceptance.cancelled_at = timezone.now()
+        acceptance.save(update_fields=["status", "cancelled_at"])
+        after = read_board(master_shift.pk)
+        self.assertEqual(after.status_code, 200, after.content[:500])
+        self.assertNotIn("is-free-bucket-temporary", after.json()["html"])
+        self.assertNotIn("is-free-bucket-away", after.json()["html"])
+        master_shift.refresh_from_db()
+        self.assertIsNone(master_shift.closed_at)
 
     def report_read(self, path, client=None, event_patch=None):
         client = client or self.client
@@ -877,6 +1302,85 @@ class MasterFieldV2Tests(TestCase):
         self.assertEqual(result.status_code, 413)
         self.assertEqual(result.json()["code"], "report_too_large")
 
+    def test_signed_truck_card_follows_master_period_across_complexes(self):
+        from downtimes.models import DowntimeEvent, DowntimeReason
+        from trips.models import Trip, TripStatus
+        from .field_commands import actual_cards
+
+        self.open()
+        shift = EmployeeShift.objects.get(employee=self.employee, closed_at__isnull=True)
+        other_excavator = Equipment.objects.create(
+            equipment_type=self.exc.equipment_type, garage_number="5",
+        )
+        assignment = HaulAssignment.objects.create(
+            truck=self.truck, excavator=self.exc, status=AssignmentStatus.ACCEPTED,
+        )
+        planned = DumpPoint.objects.create(name="Отвал 60")
+        actual = DumpPoint.objects.create(name="Северный склад")
+        rock = RockType.objects.create(name="Порода тест", density="2.6")
+
+        def loaded(excavator, minutes, **extra):
+            return Trip.objects.create(
+                truck=self.truck, excavator=excavator, dump_point=planned, assigned_dump_point=planned,
+                rock_type=rock, loaded_at=shift.opened_at + timedelta(minutes=minutes), **extra,
+            )
+
+        for excavator, minutes, destination in ((self.exc, 4, planned), (other_excavator, 5, actual)):
+            loaded(
+                excavator, minutes, status=TripStatus.COMPLETED, actual_dump_point=destination,
+                completed_at=shift.opened_at + timedelta(minutes=minutes + 2),
+            )
+        loaded(
+            other_excavator, -10, status=TripStatus.COMPLETED, actual_dump_point=actual,
+            completed_at=shift.opened_at - timedelta(minutes=5),
+        )
+        loaded(other_excavator, 7, status=TripStatus.LOADED_WAITING_UNLOAD)
+        reason = DowntimeReason.objects.create(name="Ремонт ходовой тестового самосвала")
+        for minutes_from, minutes_to in ((1, 21), (16, 61)):
+            DowntimeEvent.objects.create(
+                equipment=self.truck, reason=reason,
+                started_at=shift.opened_at + timedelta(minutes=minutes_from),
+                ended_at=shift.opened_at + timedelta(minutes=minutes_to),
+            )
+        with patch("trips.views.timezone.now", return_value=shift.opened_at + timedelta(minutes=70)):
+            client = Client(enforce_csrf_checks=True)
+            root = "/mining-master/tablet/dispatcher/control/card/"
+            path = f"{root}equipment/{self.truck.pk}/"
+            result, _, _ = self.report_read(path, client=client)
+            self.assertEqual(result.status_code, 200, result.content[:1200])
+            self.assertEqual(result["X-Copper-Report-Read"], "1")
+            report = result.json()["card"]["shift_report"]["truck_shift"]
+            self.assertTrue(report["master_period"])
+            self.assertEqual(report["completed_count"], 2)
+            self.assertCountEqual(report["destinations"], [
+                {"label": planned.name, "count": 1}, {"label": actual.name, "count": 1},
+            ])
+            self.assertEqual(report["trips"][0]["status_code"], TripStatus.LOADED_WAITING_UNLOAD)
+            self.assertEqual(len(report["trips"]), 3)
+            self.assertEqual(report["downtimes"]["total"], "1 ч")
+
+            assignment.excavator = other_excavator
+            assignment.save(update_fields=["excavator"])
+            moved, _, _ = self.report_read(path, client=client)
+            self.assertEqual(moved.status_code, 200)
+            self.assertEqual(moved.json()["card"]["shift_report"]["truck_shift"], report)
+
+            bulk = actual_cards(self.access, 1)[f"equipment:{self.truck.pk}"]["card"]
+            self.assertNotIn("truck_shift", bulk["shift_report"])
+            for denied in (
+                path + "?state_version=100",
+                f"{root}equipment/{self.exc.pk}/",
+                f"{root}complex/{self.exc.pk}/",
+            ):
+                with self.subTest(path=denied):
+                    result, _, _ = self.report_read(denied, client=client)
+                    self.assertEqual(result.json()["code"], "report_not_allowed")
+
+        shift.closed_at = timezone.now()
+        shift.save(update_fields=["closed_at"])
+        result, _, _ = self.report_read(path, client=client)
+        self.assertEqual(result.json()["code"], "report_not_allowed")
+
     def test_report_whitelist_matches_original_tablet_permissions(self):
         from django.urls import reverse
         from .tablet_urls import REPORT_NAMES
@@ -892,3 +1396,116 @@ class MasterFieldV2Tests(TestCase):
                 else:
                     self.assertEqual(signed.status_code, 403, signed.content[:200])
                     self.assertEqual(signed.json()["code"], "report_not_allowed")
+
+
+class MasterFieldSnapshotTransactionTests(MasterFieldV2Fixture, TransactionTestCase):
+    def read_signed_snapshot(self):
+        client = Client(enforce_csrf_checks=True)
+        gate = client.get(
+            self.url, {"device_id": self.device, "protocol": PROTOCOL, "challenge": "1"}
+        ).json()
+        event = self.event("snapshot.read", 2)
+        event.update(challenge=gate["challenge"], occurred_at=gate["server_time"])
+        return client.post(
+            self.url,
+            {**self.envelope(event), "op": "snapshot"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=gate["csrf_token"],
+        )
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_signed_snapshot_assignments_and_cards_match_its_version_during_transfer(self):
+        from . import field_sync
+
+        self.open()
+        destination = Equipment.objects.create(
+            equipment_type=self.exc.equipment_type, garage_number="2"
+        )
+        for excavator in (self.exc, destination):
+            ExcavatorPlacement.objects.create(excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE)
+        assignment = HaulAssignment.objects.create(
+            truck=self.truck, excavator=self.exc, status=AssignmentStatus.ACCEPTED
+        )
+        reached_transfer_boundary = Event()
+        transfer_committed = Event()
+        read_live_state = field_sync._live_state
+
+        def read_assignments():
+            rows = read_live_state()
+            reached_transfer_boundary.set()
+            self.assertTrue(transfer_committed.wait(10), "Сервер не завершил перенос.")
+            return rows
+
+        def request_production_lock():
+            reached_transfer_boundary.set()
+            return lock_production_state()
+
+        def request_snapshot():
+            try:
+                return self.read_signed_snapshot()
+            finally:
+                connection.close()
+
+        with (
+            patch.object(field_sync, "_live_state", side_effect=read_assignments),
+            patch.object(field_sync, "lock_production_state", side_effect=request_production_lock),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            try:
+                with transaction.atomic():
+                    previous_version = lock_production_state().version
+                    assignment.ended_at = timezone.now()
+                    assignment.save(update_fields=["ended_at"])
+                    HaulAssignment.objects.create(
+                        truck=self.truck, excavator=destination, status=AssignmentStatus.ACCEPTED
+                    )
+                    new_version = bump_operational_state("Перенос тестового самосвала").version
+                    reading = pool.submit(request_snapshot)
+                    self.assertTrue(
+                        reached_transfer_boundary.wait(10), "Планшет не начал чтение снимка."
+                    )
+            finally:
+                transfer_committed.set()
+            response = reading.result(timeout=10)
+
+        self.assertEqual(response.status_code, 200, response.content[:200])
+        snapshot = response.json()["snapshot"]
+        version = snapshot["server_version"]
+        self.assertIn(version, {previous_version, new_version})
+        expected = destination if version == new_version else self.exc
+        actual = snapshot["live_tokens"]["trucks"][str(self.truck.pk)]["target"]
+        self.assertEqual(actual, expected.pk)
+        for excavator in (self.exc, destination):
+            card = snapshot["cards"][f"complex:{excavator.pk}"]["card"]
+            trucks = card["shift_report"]["current_trucks"]
+            self.assertEqual(self.truck.garage_number in trucks, excavator == expected)
+
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_signed_read_uses_snapshot_without_taking_the_production_lock(self):
+        from . import field_sync
+
+        self.open()
+        with patch.object(field_sync, "lock_production_state", side_effect=AssertionError):
+            response = self.read_signed_snapshot()
+        self.assertEqual(response.status_code, 200, response.content[:200])
+        self.assertTrue(response.json()["snapshot"]["shift"]["is_open"])
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_signed_read_rechecks_access_after_consuming_the_nonce(self):
+        from . import field_sync
+
+        self.open()
+        consume = field_sync._consume_personal_read
+
+        def revoke_after_proof(*args):
+            result = consume(*args)
+            transaction.on_commit(
+                lambda: EmployeeAccess.objects.filter(pk=self.access.pk).update(is_active=False)
+            )
+            return result
+
+        with patch.object(field_sync, "_consume_personal_read", side_effect=revoke_after_proof):
+            response = self.read_signed_snapshot()
+        self.assertEqual(response.json()["code"], "access_revoked")
+        self.assertNotIn("snapshot", response.json())

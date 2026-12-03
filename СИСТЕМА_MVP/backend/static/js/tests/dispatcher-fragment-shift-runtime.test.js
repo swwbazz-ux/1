@@ -385,10 +385,10 @@ test("open to closed fragment blocks dispatcher drag-and-drop with fetch count z
 
 
 test("fallback расформирования сохраняет новые версии назначений до переноса плиток", async () => {
-    const bindDropSource = extractBraceBlock(
+    const placeTileSource = extractBraceBlock(
         RUNTIME_SOURCE,
-        "function bindDispatcherExcavatorGarageDrop(garage)",
-        "Dispatcher excavator garage drop bind"
+        "function placeTile(tile, target)",
+        "Dispatcher placement command"
     );
     const structuralRefreshSource = extractBraceBlock(
         RUNTIME_SOURCE,
@@ -400,7 +400,7 @@ test("fallback расформирования сохраняет новые ве
         "function createDispatcherHaulAssignmentState()",
         "Haul assignment state factory"
     );
-    const garage = new ElementStub();
+    const garage = new ElementStub({dataset: {dispatcherDrop: "excavator-garage"}});
     const truck = new ElementStub({
         dataset: {equipmentId: "17", haulAssignmentStateId: "41", complexTruck: "true"},
     });
@@ -413,7 +413,7 @@ test("fallback расформирования сохраняет новые ве
     const context = {
         Promise,
         dispatcherMoveExcavatorUrl: "/dispatcher/excavator/move/",
-        draggedTile: complexCard,
+        canPlaceTile() { return true; },
         dispatcherPost(url, payload, options) {
             posted.push({url, payload, options});
             return Promise.resolve({assignment_state_ids: {17: 99}});
@@ -438,14 +438,13 @@ test("fallback расформирования сохраняет новые ве
         var collectComplexAssignmentStates = dispatcherHaulAssignmentState.collectComplexStates;
         var applyHaulAssignmentStates = dispatcherHaulAssignmentState.applyStates;
         ${structuralRefreshSource}
-        ${bindDropSource}
+        ${placeTileSource}
         `,
         context,
         {filename: "dispatcher-board-v1.js#inactive-complex-fallback"}
     );
 
-    context.bindDispatcherExcavatorGarageDrop(garage);
-    garage.dispatch("drop");
+    assert.equal(context.placeTile(complexCard, garage), true);
     await new Promise((resolve) => setImmediate(resolve));
     await Promise.resolve();
 
@@ -649,7 +648,7 @@ test("fragment refresh synchronizes shift runtime before replacement and rebind"
     assert.ok(bindIndex > fallbackIndex);
     assert.match(
         TEMPLATE_SOURCE,
-        /data-dispatcher-shift-open="\{% if dispatcher_header\.active_shift %\}true/
+        /data-dispatcher-shift-open="\{% if dispatcher_header\.active_shift and not deputy_dispatcher_viewer %\}true/
     );
 });
 

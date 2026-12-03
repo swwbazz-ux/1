@@ -6,6 +6,7 @@
 """
 
 from io import StringIO
+from urllib.parse import urlsplit
 
 from django.http import HttpResponseRedirect
 from django.test import RequestFactory
@@ -53,7 +54,7 @@ def make_access(employee, role_code, code, *, logged_in=False):
     )
 
 
-@override_settings(ALLOWED_HOSTS=['testserver', '.testserver'])
+@override_settings(ALLOWED_HOSTS=['testserver', '.testserver', '.localhost'])
 class AdminEnterEmployeeTests(TestCase):
     def setUp(self):
         self.admin_employee = make_employee('Админов Админ Админович', '+79990000001')
@@ -104,6 +105,33 @@ class AdminEnterEmployeeTests(TestCase):
         )
         active = latest_active_role_access(self.admin_employee)
         self.assertEqual(active.pk, self.admin_access.pk)
+
+    def test_own_admin_session_opens_management_overview_and_watch_extensions(self):
+        make_access(self.admin_employee, 'site_manager', '100003')
+        make_access(self.admin_employee, 'manager', '100004')
+        apps = self.client.get(reverse('system_admin_enter_employee'), HTTP_HOST='admin.localhost')
+        self.assertEqual(apps.status_code, 200)
+        own_apps = {item['app'].role_code: item['url'] for item in apps.context['own_apps']}
+
+        for role_code, queue_path in (
+            ('site_manager', '/site-manager/extensions/'),
+            ('manager', '/reports/management/extensions/'),
+        ):
+            with self.subTest(role=role_code):
+                url = urlsplit(own_apps[role_code])
+                workplace = self.client.get(f'{url.path}?{url.query}', HTTP_HOST=url.netloc)
+                self.assertTemplateUsed(workplace, 'reports/management_dashboard.html')
+                self.assertContains(workplace, 'Витрина руководства')
+                self.assertContains(workplace, f'href="{queue_path}?overview_date=')
+
+                queue = self.client.get(f'{queue_path}?{url.query}', HTTP_HOST=url.netloc)
+                self.assertContains(queue, '<h1>Витрина руководства</h1>', html=True)
+                self.assertTrue(queue.context['observer_is_self'])
+                self.assertTrue(queue.context['observer_control'])
+                self.assertEqual(queue.context['access'].employee_id, self.admin_employee.pk)
+
+        self.assertEqual(latest_active_role_access(self.admin_employee).pk, self.admin_access.pk)
+        self.assertEqual(self.client.session['employee_access_id'], self.admin_access.pk)
 
 
 @override_settings(ALLOWED_HOSTS=['testserver', '.testserver'])
@@ -244,6 +272,32 @@ class EmployeePositionFilterTests(TestCase):
         names = self.names(response)
         self.assertIn('Бездолжностев Борис', names)
         self.assertNotIn('Сдолжностев Семён', names)
+
+    def test_mining_masters_list_includes_active_masters_and_senior_masters(self):
+        master_position, _ = PersonnelPosition.objects.get_or_create(name='Горный мастер')
+        senior_position, _ = PersonnelPosition.objects.get_or_create(name='Старший горный мастер')
+        master = Employee.objects.create(
+            full_name='Действующий мастер', personnel_position=master_position,
+            status=Employee.Status.ACTIVE,
+        )
+        senior = Employee.objects.create(
+            full_name='Действующий старший мастер', personnel_position=senior_position,
+            status=Employee.Status.ACTIVE,
+        )
+        former = Employee.objects.create(
+            full_name='Бывший мастер', personnel_position=master_position,
+            status=Employee.Status.DEACTIVATED, is_active=False,
+        )
+        url = reverse('system_admin_employees')
+        for selected in ('active_mining_masters', str(master_position.pk)):
+            with self.subTest(selected=selected):
+                response = self.client.get(url, {'personnel_position': selected})
+                self.assertEqual(self.names(response), {master.full_name, senior.full_name})
+                self.assertTrue(response.context['show_active_mining_masters'])
+                self.assertEqual(response.context['selected_status'], Employee.Status.ACTIVE)
+
+        response = self.client.get(url, {'status': Employee.Status.DEACTIVATED})
+        self.assertIn(former.full_name, self.names(response))
 
     def test_no_filter_shows_everyone(self):
         response = self.client.get(reverse('system_admin_employees'))

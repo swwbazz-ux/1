@@ -1,0 +1,26 @@
+{% load static %}
+{% if watch_shift_viewer == 'deputy' %}
+<div class="deputy-watch-shifts" data-deputy-watch-shifts {% if not watch_shift_changes %}hidden{% endif %}>
+    <details class="deputy-watch-conflicts" data-watch-shift-conflicts hidden>
+        <summary><span class="deputy-watch-conflict-dot" aria-hidden="true"></span>Конфликты смен <strong data-watch-conflict-count aria-live="polite"></strong></summary>
+        <p>Откройте назначение, измените смену на технике или снимите сотрудника с неё. Затем опубликуйте правку.</p>
+        <ul data-watch-conflict-rows></ul>
+    </details>
+    <details data-watch-shift-list {% if not watch_shift_changes %}hidden{% endif %}>
+        <summary>Изменения рабочих смен</summary>
+{% else %}
+<section class="rotation-cycle-card" data-watch-shift-list aria-label="Изменения рабочих смен" {% if not watch_shift_changes %}hidden{% endif %}>
+    <h3>Изменения рабочих смен</h3>
+{% endif %}
+    <ul data-watch-shift-rows>
+        {% for change in watch_shift_changes %}
+            <li>{{ change.employee }} · {{ change.shift_label }} · {{ change.effective_on }}{% if change.checkout_label %} до выезда {{ change.checkout_label }}{% elif change.ends_on %} — {{ change.ends_on }}{% else %} до фактического выселения{% endif %}{% if change.pending %} · запланировано{% endif %}</li>
+        {% endfor %}
+    </ul>
+{% if watch_shift_viewer == 'deputy' %}
+    </details>
+</div>
+{% else %}
+</section>
+{% endif %}
+<script src="{% static 'js/watch-shift-changes.js' %}?v=5" defer></script>

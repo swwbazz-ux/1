@@ -71,7 +71,7 @@ class DriverRatingProductionDataProvider:
     @staticmethod
     def _active_assignments(employee):
         return tuple(
-            EquipmentAssignment.objects
+            EquipmentAssignment.objects.within_watch()
             .select_related('equipment')
             .filter(
                 employee_id=employee.id,

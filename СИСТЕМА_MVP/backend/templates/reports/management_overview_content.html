@@ -1,0 +1,179 @@
+<div class="management-overview" data-management-overview-live>
+    <section class="overview-panel overview-ledger" aria-labelledby="overview-day-title">
+        <div class="overview-measures">
+            {% include "reports/includes/management_overview_measure.html" with source=overview_sources.0 title="Погружено экскаваторами" qualifier="по отметкам о погрузке в приложении" volume=shift_analytics_totals.volume_m3 count=shift_analytics_totals.loaded_trip_count count_label="Отгружено рейсов" source_label="По экскаваторам" only %}
+            {% include "reports/includes/management_overview_measure.html" with source=overview_sources.1 title="Разгружено самосвалами" qualifier="по завершённым рейсам в приложении" volume=daily_total_volume count=daily_trip_count count_label="Завершено рейсов" source_label="По самосвалам" only %}
+            <button type="button" class="overview-kpi overview-plan" data-overview-source-button="plan"
+                aria-haspopup="dialog" aria-controls="overview-source-plan" aria-labelledby="measure-plan">
+                <span class="overview-measure-title" id="measure-plan">План по завершённым рейсам</span>
+                <span class="overview-kpi-body">
+                    {% if daily_plan_completion_percent is not None %}
+                        <span class="overview-plan-reading"><strong>{{ daily_plan_completion_percent|floatformat:"-1g" }}%</strong><span>от {{ daily_plan_total|floatformat:"-2g" }} м³</span></span>
+                        <span class="overview-plan-track" aria-hidden="true"><i style="width: {{ daily_plan_completion_css }}%"></i></span>
+                        <span class="overview-basis">{% if daily_deviation < 0 %}До плана <strong>{{ overview_plan_difference|floatformat:"-2g" }} м³</strong>{% elif daily_deviation > 0 %}Сверх плана <strong>{{ overview_plan_difference|floatformat:"-2g" }} м³</strong>{% else %}План выполнен{% endif %}</span>
+                    {% else %}
+                        <span class="overview-no-plan">План не задан</span>
+                    {% endif %}
+                    <span class="overview-source-link">План и факт по сменам</span>
+                </span>
+            </button>
+        </div>
+    </section>
+
+    <div class="overview-insights">
+        <section class="overview-panel overview-outcomes" aria-labelledby="overview-outcome-title">
+            <div class="overview-section-head">
+                <h2 id="overview-outcome-title">Что стало с отгруженными рейсами</h2>
+                <span>Всего отгружено <strong>{{ shift_analytics_totals.loaded_trip_count }}</strong></span>
+            </div>
+            {% if shift_analytics_totals.loaded_trip_count %}
+                <div class="overview-flow-track" aria-hidden="true">{% for label, count in overview_loading_outcomes %}{% if count %}<i class="flow-{{ forloop.counter }}" style="flex-grow: {{ count }}"></i>{% endif %}{% endfor %}</div>
+                <dl>{% for label, count in overview_loading_outcomes %}
+                    <div class="flow-{{ forloop.counter }}"><dt>{{ label }}</dt><dd><strong>{{ count }}</strong></dd></div>
+                {% endfor %}</dl>
+            {% else %}
+                <p>Погрузок за эти сутки пока нет.</p>
+            {% endif %}
+        </section>
+        {% if overview_loading_profile %}{% include "reports/includes/management_overview_loading_profile.html" with profile=overview_loading_profile only %}{% endif %}
+    </div>
+
+    {% include "reports/includes/management_overview_fleet_dialog.html" with source=overview_sources.0 volume=shift_analytics_totals.volume_m3 trips=shift_analytics_totals.loaded_trip_count icon="img/equipment/excavator-gray.png" %}
+    {% include "reports/includes/management_overview_fleet_dialog.html" with source=overview_sources.1 volume=daily_total_volume trips=daily_trip_count icon="img/equipment/truck-gray.png" %}
+    {% include "reports/includes/management_overview_plan_dialog.html" %}
+    {% if overview_hours %}{% include "reports/includes/management_overview_daily_volume.html" %}{% endif %}
+
+    <div class="overview-operations">
+        <section class="overview-panel overview-shifts" aria-labelledby="overview-shift-title">
+            <div class="overview-section-head">
+                <h2 id="overview-shift-title">Работа по сменам</h2>
+                <a href="{% url 'shift_analytics_report' %}?date={{ selected_date|date:'Y-m-d' }}">Сменный отчёт</a>
+            </div>
+            <div class="overview-table-wrap" data-overview-shift-scroll>
+                <table class="overview-table">
+                    <thead><tr><th scope="col">Смена</th><th scope="col">Погрузка, м³</th><th scope="col">Погрузки</th><th scope="col">Разгрузки</th><th scope="col">В пути</th><th scope="col">Простои</th></tr></thead>
+                    <tbody>
+                        {% for item in shift_analytics_shift_cards %}
+                        <tr>
+                            <th scope="row"><a href="{{ item.url }}">{{ item.label }}</a></th>
+                            <td data-label="Погрузка, м³"><strong>{{ item.totals.volume_m3|floatformat:"-2g" }}</strong></td>
+                            <td data-label="Погрузки">{{ item.totals.loaded_trip_count }}</td>
+                            <td data-label="Разгрузки">{{ item.totals.unloaded_trip_count }}</td>
+                            <td data-label="В пути">{{ item.totals.open_trip_count }}</td>
+                            <td data-label="Простои">{{ item.totals.downtime_count }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <p class="overview-usage overview-shift-note">{% if shift_analytics_totals.downtime_count %}Суммарный простой за сутки <strong>{{ overview_downtime_duration }}</strong>{% else %}За сутки простоев не зарегистрировано.{% endif %}</p>
+        </section>
+
+        <section class="overview-panel overview-week" aria-labelledby="overview-week-title">
+            <div class="overview-section-head">
+                <h2 id="overview-week-title">Завершённые рейсы за 7 дней</h2>
+                <span>Объём, м³</span>
+            </div>
+            <ul class="overview-chart" aria-label="Объём завершённых рейсов по дням">
+                {% for item in daily_trend %}
+                <li{% if item.date == selected_date %} class="is-selected"{% endif %}>
+                    <span class="overview-chart-date">{{ item.date|date:"d.m" }}</span>
+                    <span class="overview-chart-track" aria-hidden="true"><i style="--volume: {% widthratio item.volume max_daily_trend_volume 100 %}%"></i></span>
+                    <strong>{{ item.volume|floatformat:"-2g" }}</strong>
+                </li>
+                {% endfor %}
+            </ul>
+            <details class="overview-week-details" data-overview-detail="week">
+                <summary>План и рейсы по дням</summary>
+                <div class="overview-table-wrap"><table class="overview-table">
+                    <thead><tr><th scope="col">Дата</th><th scope="col">Рейсы</th><th scope="col">Объём, м³</th><th scope="col">План, м³</th></tr></thead>
+                    <tbody>{% for item in daily_trend %}
+                        <tr><th scope="row">{{ item.date|date:"d.m" }}</th><td>{{ item.trip_count }}</td><td>{{ item.volume|floatformat:"-2g" }}</td><td>{% if item.has_plan %}{{ item.plan|floatformat:"-2g" }}{% else %}Не задан{% endif %}</td></tr>
+                    {% endfor %}</tbody>
+                    <tfoot><tr><th scope="row">Итого</th><td>{{ trend_trip_count }}</td><td>{{ trend_total_volume|floatformat:"-2g" }}</td><td>{% if trend_total_plan %}{{ trend_total_plan|floatformat:"-2g" }}{% else %}Не задан{% endif %}</td></tr></tfoot>
+                </table></div>
+            </details>
+        </section>
+    </div>
+
+    <section class="overview-panel overview-attention" aria-labelledby="overview-attention-title">
+        <div class="overview-section-head"><h2 id="overview-attention-title">Сейчас на участке</h2><span>{{ current_date }} · {{ current_time }}</span></div>
+        <dl class="overview-status">
+            <div><dt>Открытые рейсы</dt><dd>{{ active_trip_count }}</dd></div>
+            <div><dt>Из них переходящие</dt><dd{% if carryover_trip_count %} class="overview-attention-value"{% endif %}>{{ carryover_trip_count }}</dd></div>
+            <div><dt>Открытые механические простои</dt><dd{% if open_mechanic_downtime_count %} class="overview-attention-value"{% endif %}>{{ open_mechanic_downtime_count }}</dd></div>
+        </dl>
+    </section>
+
+    <section class="overview-disclosures" aria-labelledby="overview-details-title">
+        <h2 id="overview-details-title">Детализация</h2>
+        <details class="overview-panel" data-overview-detail="completed">
+            <summary><span>Завершённые рейсы за выбранные сутки</span> <small>{% if daily_trip_count > overview_completed_rows|length %}последние {{ overview_completed_rows|length }} из {% endif %}{{ daily_trip_count }}</small></summary>
+            {% if overview_completed_rows %}
+            <p class="overview-usage">Записанный тоннаж за сутки <strong>{% if overview_has_tonnage %}{{ daily_total_tonnage|floatformat:"-2g" }} т{% else %}Нет данных{% endif %}</strong></p>
+            <div class="overview-table-wrap">
+                <table class="overview-table">
+                    <thead><tr><th scope="col">Самосвал</th><th scope="col">Экскаватор</th><th scope="col">Порода</th><th scope="col">Фактическая разгрузка</th><th scope="col">Объём, м³</th><th scope="col">Тоннаж, т</th><th scope="col">Выполнен</th></tr></thead>
+                    <tbody>
+                        {% for trip in overview_completed_rows %}
+                        <tr>
+                            <td>№{{ trip.truck__garage_number }}</td><td>№{{ trip.excavator__garage_number }}</td>
+                            <td>{{ trip.rock_type__name }}</td><td>{{ trip.actual_dump_point__name|default:"Нет записи" }}</td>
+                            <td>{{ trip.volume_m3|floatformat:"-2g"|default:"—" }}</td><td>{{ trip.tonnage|floatformat:"-2g"|default:"—" }}</td>
+                            <td>{{ trip.completed_at|date:"d.m H:i"|default:"Нет записи" }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="overview-usage">За выбранные сутки завершённых рейсов пока нет.</p>
+            {% endif %}
+        </details>
+
+        <details class="overview-panel" data-overview-detail="unloading">
+            <summary><span>Самосвалы по смене разгрузки</span> <small>{{ shift_analytics_totals.unloaded_trip_count }}</small></summary>
+            <dl class="overview-status">
+                {% for item in shift_analytics.truck_rows %}<div><dt>{{ item.label }}</dt><dd>{{ item.unloaded_count }} рейс. · {{ item.volume_m3|floatformat:"-2g" }} м³</dd></div>
+                {% empty %}<div><dt>За выбранные сутки разгрузок пока нет.</dt><dd>—</dd></div>{% endfor %}
+            </dl>
+        </details>
+
+        <details class="overview-panel" data-overview-detail="downtimes">
+            <summary><span>Открытые механические простои</span> <small>{{ open_mechanic_downtime_count }}</small></summary>
+            {% if open_mechanic_downtimes %}
+            <div class="overview-table-wrap"><table class="overview-table">
+                <thead><tr><th scope="col">Начало</th><th scope="col">Техника</th><th scope="col">Причина</th><th scope="col">Кто зафиксировал</th><th scope="col">Комментарий</th></tr></thead>
+                <tbody>{% for downtime in open_mechanic_downtimes %}
+                    <tr><td>{{ downtime.started_at|date:"d.m.Y H:i" }}</td><td>{{ downtime.equipment }}</td><td>{{ downtime.reason }}</td><td>{{ downtime.employee|default:"—" }}</td><td>{{ downtime.comment|default:"—" }}</td></tr>
+                {% endfor %}</tbody>
+            </table></div>
+            {% else %}<p class="overview-usage">Открытых механических простоев сейчас нет.</p>{% endif %}
+        </details>
+
+        <details class="overview-panel" data-overview-detail="readings">
+            <summary><span>Расхождения начальных показаний</span> <small>{{ shift_reading_corrections|length }}</small></summary>
+            {% include "includes/shift_reading_corrections.html" %}
+        </details>
+
+        <details class="overview-panel" data-overview-detail="period">
+            <summary><span>Сравнение смен и итоги периода</span></summary>
+            <div class="overview-table-wrap"><table class="overview-table">
+                <thead><tr><th scope="col">Смена</th><th scope="col">Завершено рейсов</th><th scope="col">Объём, м³</th><th scope="col">План, м³</th><th scope="col">К плану, м³</th></tr></thead>
+                <tbody>{% for item in daily_shift_comparison %}
+                    <tr><th scope="row">{{ item.label }}</th><td>{{ item.trip_count }}</td><td>{{ item.volume|floatformat:"-2g" }}</td><td>{{ item.plan|floatformat:"-2g" }}</td><td>{{ item.deviation|floatformat:"-2g" }}</td></tr>
+                {% endfor %}</tbody>
+            </table></div>
+            <dl class="overview-status">
+                <div><dt>Завершено переходящих за выбранные сутки</dt><dd>{{ daily_carryover_trip_count }}</dd></div>
+                <div><dt>Механических простоев за выбранные сутки</dt><dd>{{ mechanic_downtime_count }}</dd></div>
+                <div><dt>План за 7 дней</dt><dd>{{ trend_total_plan|floatformat:"-2g" }} м³</dd></div>
+                <div><dt>Выполнение плана за 7 дней</dt><dd>{% if trend_completion_percent is not None %}{{ trend_completion_percent|floatformat:"-1g" }}%{% else %}Нет плана{% endif %}</dd></div>
+                <div><dt>Завершено рейсов за 7 дней</dt><dd>{{ trend_trip_count }}</dd></div>
+                {% if trend_best_day %}<div><dt>День с наибольшим объёмом</dt><dd>{{ trend_best_day.date|date:"d.m" }} · {{ trend_best_day.volume|floatformat:"-2g" }} м³</dd></div>{% endif %}
+                {% if trend_worst_day and trend_worst_day.deviation < 0 %}<div><dt>Наибольшее отставание от плана</dt><dd>{{ trend_worst_day.date|date:"d.m" }} · {{ trend_worst_day.deviation|floatformat:"-2g" }} м³</dd></div>{% endif %}
+                <div><dt>Завершено рейсов за всё время</dt><dd>{{ completed_trip_count|floatformat:"0g" }} рейс. · {{ total_volume|floatformat:"-2g" }} м³ · {{ total_tonnage|floatformat:"-2g" }} т</dd></div>
+            </dl>
+        </details>
+    </section>
+</div>

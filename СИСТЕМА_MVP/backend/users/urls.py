@@ -1,5 +1,7 @@
 from django.urls import path
 
+from core.snapshot import operational_snapshot_view
+
 from .pwa_views import (
     management_manifest_view,
     management_service_worker_view,
@@ -32,6 +34,7 @@ from .live_monitor_views import (
 )
 from .start_views import universal_start_view
 from .client_errors import client_error_report_view
+from .excavator_machine_views import machine_excavator_login, machine_excavator_manage
 from .field_test_views import system_admin_field_test_view
 from .enter_employee_views import system_admin_enter_employee_view
 from .push_views import (
@@ -86,6 +89,9 @@ from .views import (
 )
 
 urlpatterns = [
+    path('excavator/contractor/', machine_excavator_login, name='machine_excavator_login'),
+    path('excavator/contractor/<slug:slot>/', machine_excavator_login, name='machine_excavator_legacy_login'),
+    path('system-admin/contractor-excavator/<int:equipment_id>/', machine_excavator_manage, name='machine_excavator_manage'),
     path('session-heartbeat/', application_session_heartbeat_view, name='application_session_heartbeat'),
     path('push/key/', push_public_key_view, name='push_public_key'),
     path('push/subscribe/', push_subscribe_view, name='push_subscribe'),
@@ -128,9 +134,9 @@ urlpatterns = [
     path('system-admin-sw.js', system_admin_service_worker_view, name='system_admin_service_worker'),
     path('driver.webmanifest', driver_manifest_view, name='driver_manifest'),
     path('driver-sw.js', driver_service_worker_view, name='driver_service_worker'),
-    path('driver/', driver_shift_view, name='driver_work'),
+    path('driver/', operational_snapshot_view(driver_shift_view), name='driver_work'),
     path('driver/registration/', driver_registration_view, name='driver_registration'),
-    path('driver/shift/', driver_shift_view, name='driver_shift'),
+    path('driver/shift/', operational_snapshot_view(driver_shift_view), name='driver_shift'),
     path('driver/shift/close/', driver_close_shift_view, name='driver_close_shift'),
     path('driver/downtime/', driver_downtime_action_view, name='driver_downtime_action'),
     path('driver/quick-reasons/', driver_quick_reasons_view, name='driver_quick_reasons'),

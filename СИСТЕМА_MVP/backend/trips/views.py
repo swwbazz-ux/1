@@ -18,10 +18,13 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from assignments.models import (
     AssignmentStatus,
+    CrewPlanSlot,
+    CrewPlanStatus,
     EquipmentAssignment,
     ExcavatorDumpPointSetting,
     ExcavatorPlacement,
@@ -41,6 +44,7 @@ from core.db_locks import lock_idempotency_key
 from core.models import OperationalStateVersion, bump_operational_state, lock_production_state
 from core.operational_fragments import operational_fragment_response
 from core.production_time import (
+    assigned_shift_open_bounds,
     production_shift_bounds,
     production_shift_context,
     production_shift_type,
@@ -56,16 +60,16 @@ from downtimes.models import DowntimeEvent, DowntimeReason
 from references.equipment_states import DEFAULT_EQUIPMENT_STATES
 from references.models import DumpPoint, Equipment, EquipmentState, RockType, TruckCapacityRule
 from references.rock_catalog import CANONICAL_ROCK_NAMES
-from shifts.models import EmployeeShift, EquipmentPlanGroup, ShiftClientAction
-from shifts.models import PlanAssignmentStatus, PlanCalculationMode
+from shifts.models import EmployeeShift, ShiftClientAction
+from shifts.models import PlanAssignmentStatus, PlanCalculationMode, ShiftType
 from shifts.services import (
     ExcavatorShiftCloseConfirmationRequired,
     ExcavatorShiftError,
     aggregate_completed_trip_facts_by_shift,
     calculate_open_shift_progress,
-    calculate_plan_group_progress_from_facts,
+    calculate_unstaffed_truck_plans,
     calculate_progress_from_snapshot_facts,
-    calculate_truck_shift_progress,
+    calculate_truck_shift_progress_batch,
     close_excavator_shift,
     equipment_is_truck,
     excavator_fuel_capacity_l,
@@ -83,6 +87,7 @@ from shifts.services import (
 )
 from users.models import Employee, EmployeeAccess
 from .manual_loading import (
+    MANUAL_DUMP_CARD_VISIBILITY,
     manual_dump_card_expires_at,
     manual_dump_card_is_visible,
     manual_dump_card_visibility_filter,
@@ -93,14 +98,18 @@ from .manual_loading import (
     truck_driver_participation,
 )
 from .free_bucket import (
+    FREE_BUCKET_REQUEST_TTL,
     active_free_bucket_acceptance_filter,
     free_bucket_acceptance_expires_at,
     free_bucket_dump_card_expires_at,
     free_bucket_dump_card_is_visible,
     free_bucket_dump_card_visibility_filter,
+    free_bucket_reservation_filter,
     reconcile_expired_free_bucket_acceptances,
 )
 from users.active_role import role_session_state
+from users.app_catalog import role_app_public_url
+from users.excavator_machine_access import is_machine_actor, machine_login_path, machine_workplace
 from users.role_apps import (
     role_app_manifest_response,
     role_app_service_worker_response,
@@ -108,6 +117,7 @@ from users.role_apps import (
 from .excavator_hourly_report import build_excavator_hourly_report
 from .dispatcher_header import build_dispatcher_header_context, get_active_dispatcher_shift
 from .tablet_control import (
+    command_time,
     control_access_allowed,
     get_control_shift,
     is_tablet_control_request,
@@ -145,7 +155,9 @@ from .dispatcher_downtime_projection import (
     dispatcher_downtime_count_label,
     dispatcher_downtime_report_extras,
     dispatcher_downtime_row_meta,
+    dispatcher_downtime_timeline,
     dispatcher_report_with_downtimes,
+    dispatcher_shift_downtime_events_by_equipment,
     dispatcher_shift_downtime_rows,
     downtime_reason_color_group,
     format_dispatcher_datetime,
@@ -188,6 +200,7 @@ from .dispatcher_shift_commands import (
 )
 from .dispatcher_trip_commands import (
     DISPATCHER_MANUAL_TRIP_MAX_COUNT,
+    dispatcher_trip_history_payload,
     execute_dispatcher_cancel_trip as _execute_dispatcher_cancel_trip,
     execute_dispatcher_complete_trip as _execute_dispatcher_complete_trip,
     execute_dispatcher_manual_trip as _execute_dispatcher_manual_trip,
@@ -201,6 +214,7 @@ from .dispatcher_topology_commands import (
 )
 from .forms import TripCreateForm
 from .models import DispatcherActionLog, DispatcherActionType, OPEN_TRIP_STATUSES, Trip, TripClientAction, TripStatus
+from .dispatcher_duty import log_dispatcher_action
 from .trip_creation import (
     calculate_trip_volume_and_tonnage,
     create_loaded_waiting_unload_trip,
@@ -592,7 +606,7 @@ EXCAVATOR_SERVICE_WORKER_JS = r"""
 const APP_CONTRACT_VERSION = "pwa-contract-v1";
 const ROLE_CODE = "excavator_operator";
 const CACHE_PREFIX = "excavator-mobile-shell-";
-const CACHE_NAME = "excavator-mobile-shell-v264";
+const CACHE_NAME = "excavator-mobile-shell-v284";
 const APP_SHELL_URL = "/excavator/work/";
 const MANIFEST_URL = "/excavator.webmanifest";
 const PRIVACY_POLICY_PATH = "/company/privacy/";
@@ -606,26 +620,32 @@ const CORE_ASSETS = [
   "/static/js/role-readonly.js",
   "/static/css/app.css?v=__STATIC_ASSET_RELEASE__",
   "/static/css/excavator-manual-loading-v1.css?v=4",
-  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v264",
-  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v264",
-  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v264",
-  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v264",
-  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v264",
-  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v264",
-  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v264",
+  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v284",
+  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v284",
+  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v284",
+  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v284",
+  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v284",
+  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v284",
+  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v284",
   "/static/css/mobile-role-login-v1.css",
-  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v264",
-  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v264",
-  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v264",
-  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v264",
-  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v264",
-  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v264",
-  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v264",
-  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v264",
-  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v264",
-  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v264",
-  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v264",
-  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v264",
+  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v284",
+  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v284",
+  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v284",
   "/static/css/excavator-offline-v1.css?v=1",
   "/static/css/native-app-update-v1.css",
   "/static/favicon.ico",
@@ -1701,6 +1721,7 @@ def build_dispatcher_equipment_card(
     downtime=None,
     shift=None,
     manual_trip=None,
+    trip_history_url=None,
     include_equipment_metadata=True,
 ):
     card_details = []
@@ -1736,6 +1757,7 @@ def build_dispatcher_equipment_card(
         'downtime': dispatcher_downtime_card_payload(downtime),
         'shift': dispatcher_shift_card_payload(shift),
         'manual_trip': manual_trip,
+        'trip_history_url': trip_history_url,
     }
 
 
@@ -1754,6 +1776,8 @@ def build_dispatcher_dashboard_context(
     equipment_card_ids=None,
     equipment_work_assignments=(),
     reporting_period=None,
+    stable_complex_order=True,
+    tablet_master=False,
 ):
     active_trips_list = list(active_trips)
     pending_assignments_list = list(pending_assignments)
@@ -1790,30 +1814,47 @@ def build_dispatcher_dashboard_context(
         list(excavators),
         key=dispatcher_equipment_sort_key,
     )
-    # The dispatcher keeps a truck in its primary complex.  This separate
-    # annotation explains a temporary free-bucket operation without turning it
-    # into a dispatcher reassignment.
-    from trips.models import FreeBucketAcceptance
+    # Keep the assignment rows for placement and analytics. The operational
+    # board projects the temporary move independently.
+    from trips.models import FreeBucketAcceptance, FreeBucketAcceptanceStatus
     free_bucket_marker_by_truck_id = {}
+    free_bucket_trips = {}
     free_bucket_marker_now = timezone.now()
     for acceptance in (
         FreeBucketAcceptance.objects
         .filter(
             truck_id__in=[truck.id for truck in trucks_list],
         )
-        .filter(active_free_bucket_acceptance_filter(now=free_bucket_marker_now))
-        .select_related('excavator', 'used_trip')
+        .filter(
+            free_bucket_reservation_filter(now=free_bucket_marker_now)
+            | Q(status=FreeBucketAcceptanceStatus.USED, used_trip__status__in=OPEN_TRIP_STATUSES)
+        )
+        .select_related(
+            'excavator', 'used_trip__dump_point', 'used_trip__assigned_dump_point',
+            'used_trip__driver_control_shift',
+        )
         .order_by('-occurred_at', '-id')
     ):
+        if acceptance.status == FreeBucketAcceptanceStatus.USED:
+            free_bucket_trips[acceptance.truck_id] = acceptance.used_trip
+            continue
         free_bucket_marker_by_truck_id.setdefault(
             acceptance.truck_id,
             {
                 'label': 'Свободный ковш · ' + equipment_short_name(acceptance.excavator),
                 'expires_at': free_bucket_acceptance_expires_at(acceptance),
+                'excavator_id': acceptance.excavator_id,
+                'destination': dispatcher_complex_label(acceptance.excavator),
+                'state': acceptance.status,
+                'refresh_at': (
+                    free_bucket_acceptance_expires_at(acceptance)
+                    or acceptance.occurred_at + FREE_BUCKET_REQUEST_TTL
+                ),
             },
         )
     shift_trip_queryset = Trip.objects.none()
     shift_trip_attribution = None
+    active_volume = Decimal('0')
     production_shift_start = None
     production_shift_end = None
     dispatcher_plan_date = None
@@ -1859,8 +1900,13 @@ def build_dispatcher_dashboard_context(
             dispatcher_plan_date,
             dispatcher_plan_shift_type,
         )
+        assigned_start, assigned_end = assigned_shift_open_bounds(dispatcher_plan_date, dispatcher_plan_shift_type)
         shift_trip_attribution = (
-            Q(loading_shift=dispatcher_shift)
+            Q(
+                loading_shift__shift_type=dispatcher_plan_shift_type,
+                loading_shift__opened_at__gte=assigned_start,
+                loading_shift__opened_at__lt=assigned_end,
+            )
             | Q(
                 loading_shift__isnull=True,
                 created_at__gte=production_shift_start,
@@ -1880,9 +1926,24 @@ def build_dispatcher_dashboard_context(
             )
             .order_by('-created_at')
         )
-    if not is_mining_master_reporting_period and dispatcher_plan_date is None:
-        # Даже без открытой смены диспетчера плановый период не
-        # исчезает: день 07:00–19:00, ночь 19:00–07:00.
+        active_volume = sum(
+            (
+                trip.tonnage or trip.volume_m3 or Decimal('0')
+                for trip in active_trips_list
+                if (
+                    trip.loading_shift_id
+                    and trip.loading_shift.shift_type == dispatcher_plan_shift_type
+                    and assigned_start <= trip.loading_shift.opened_at < assigned_end
+                ) or (
+                    not trip.loading_shift_id
+                    and production_shift_start <= trip.created_at < production_shift_end
+                )
+            ),
+            Decimal('0'),
+        )
+    if dispatcher_plan_date is None:
+        # Без диспетчерской смены план техники относится к текущему
+        # производственному периоду: день 07:00–19:00, ночь 19:00–07:00.
         current_production_context = production_shift_context()
         dispatcher_plan_date = current_production_context.production_date
         dispatcher_plan_shift_type = current_production_context.shift_type
@@ -1891,62 +1952,6 @@ def build_dispatcher_dashboard_context(
             dispatcher_plan_shift_type,
         )
     shift_trips = list(shift_trip_queryset[:500])
-    period_plan_facts = {
-        'truck': {},
-        'excavator': {},
-    }
-    if is_mining_master_reporting_period or dispatcher_plan_date is not None:
-        # Для техники без собственной открытой смены факт всё равно относится
-        # к текущему периоду пульта. Это позволяет назначенному самосвалу без
-        # смены водителя выполнять план по реально завершённым рейсам.
-        if is_mining_master_reporting_period:
-            period_plan_trip_queryset = shift_trip_queryset
-        else:
-            period_plan_trip_queryset = Trip.objects.filter(
-                Q(
-                    status=TripStatus.COMPLETED,
-                    completed_at__gte=production_shift_start,
-                    completed_at__lt=production_shift_end,
-                )
-                | Q(
-                    status=TripStatus.COMPLETED,
-                    completed_at__isnull=True,
-                    created_at__gte=production_shift_start,
-                    created_at__lt=production_shift_end,
-                )
-            )
-
-        def period_plan_facts_by_equipment(equipment_field):
-            equipment_key = f'{equipment_field}_id'
-            rows = (
-                period_plan_trip_queryset
-                .filter(status=TripStatus.COMPLETED)
-                .order_by()
-                .values(equipment_key)
-                .annotate(
-                    trip_count=Count('id'),
-                    volume_m3=Sum('volume_m3'),
-                    tonnage=Sum('tonnage'),
-                )
-            )
-            return {
-                row[equipment_key]: {
-                    'trip_count': row['trip_count'],
-                    'volume_m3': row['volume_m3'],
-                    'tonnage': row['tonnage'],
-                }
-                for row in rows
-                if row[equipment_key]
-            }
-
-        period_plan_facts = {
-            'truck': period_plan_facts_by_equipment('truck'),
-            'excavator': (
-                period_plan_facts_by_equipment('excavator')
-                if is_mining_master_reporting_period
-                else {}
-            ),
-        }
     first_open_shift_by_equipment_id = {}
     latest_open_shift_by_equipment_id = {}
     for shift in open_shifts:
@@ -1974,6 +1979,30 @@ def build_dispatcher_dashboard_context(
         # Горного мастера и его периоду ответственности.
         open_shift_by_equipment_id = first_open_shift_by_equipment_id
         stale_equipment_shifts = []
+    trip_display_deadlines = []
+    expired_trip_ids = set()
+    operational_trips = {trip.pk: trip for trip in active_trips_list}
+    operational_trips.update((trip.pk, trip) for trip in free_bucket_trips.values())
+    for trip in operational_trips.values():
+        deadline = manual_dump_card_expires_at(trip)
+        if deadline is None and trip.truck_id not in open_shift_by_equipment_id:
+            shift_closed_at = trip.driver_control_shift.closed_at if trip.driver_control_shift_id else None
+            anchor = trip.loaded_at or trip.created_at
+            if shift_closed_at:
+                anchor = max(anchor, shift_closed_at)
+            deadline = anchor + MANUAL_DUMP_CARD_VISIBILITY
+        if deadline is None:
+            continue
+        if deadline <= dashboard_now:
+            expired_trip_ids.add(trip.pk)
+        else:
+            trip_display_deadlines.append(deadline)
+
+    active_trips_list = [trip for trip in active_trips_list if trip.pk not in expired_trip_ids]
+    free_bucket_trips = {
+        truck_id: trip for truck_id, trip in free_bucket_trips.items()
+        if trip.pk not in expired_trip_ids
+    }
     work_assignment_by_equipment_id = {
         assignment.equipment_id: assignment
         for assignment in equipment_work_assignments
@@ -1982,60 +2011,35 @@ def build_dispatcher_dashboard_context(
 
     truck_equipment_ids = {truck.id for truck in trucks_list}
     excavator_equipment_ids = {excavator.id for excavator in excavators_list}
-    plan_group_by_equipment_id = {}
-    if not is_mining_master_reporting_period:
-        plan_groups = (
-            EquipmentPlanGroup.objects
-            .filter(equipment__id__in=truck_equipment_ids)
-            .prefetch_related('equipment')
-            .order_by('-is_active', '-active_from', 'name')
-            .distinct()
-        )
-        for plan_group in plan_groups:
-            for planned_equipment in plan_group.equipment.all():
-                if planned_equipment.id in truck_equipment_ids:
-                    plan_group_by_equipment_id.setdefault(planned_equipment.id, plan_group)
-    selected_equipment_shifts = list(open_shift_by_equipment_id.values())
-    snapshot_trip_facts = (
-        {'unloading': {}, 'loading': {}}
-        if is_mining_master_reporting_period
-        else aggregate_completed_trip_facts_by_shift(
-            unloading_shift_ids=(
-                shift.id
-                for shift in selected_equipment_shifts
-                if shift.equipment_id in truck_equipment_ids
-            ),
-            loading_shift_ids=(
-                shift.id
-                for shift in selected_equipment_shifts
-                if shift.equipment_id in excavator_equipment_ids and shift.plan_status
-            ),
-        )
+    inactive_truck_ids = truck_equipment_ids.difference(open_shift_by_equipment_id)
+    # Без смены водителя учитываем погрузки по самосвалу за весь производственный
+    # период. Переназначение и смена экскаватора не влияют на этот факт.
+    loaded_in_production_shift = (
+        Q(loaded_at__gte=production_shift_start, loaded_at__lt=production_shift_end)
+        | Q(loaded_at__isnull=True, created_at__gte=production_shift_start, created_at__lt=production_shift_end)
     )
-
-    def assigned_complex_progress_for_truck(truck_id):
-        """Use the working complex plan when an assigned truck has no shift."""
-        assignment = assignment_by_truck.get(truck_id)
-        if (
-            not assignment
-            or assignment.status != AssignmentStatus.ACCEPTED
-            or assignment.action == HaulAssignmentAction.RELEASE
-            or not assignment.excavator_id
-        ):
-            return None
-        excavator_shift = open_shift_by_equipment_id.get(assignment.excavator_id)
-        if not excavator_shift or not excavator_shift.plan_status:
-            return None
-        progress = calculate_progress_from_snapshot_facts(
-            excavator_shift,
-            snapshot_trip_facts['loading'].get(excavator_shift.id),
-        )
-        if (
-            progress.get('plan_status') != PlanAssignmentStatus.ASSIGNED
-            or progress.get('progress_percent') is None
-        ):
-            return None
-        return progress
+    inactive_truck_plans = calculate_unstaffed_truck_plans(
+        (truck for truck in trucks_list if truck.pk in inactive_truck_ids),
+        dispatcher_plan_date, dispatcher_plan_shift_type,
+        Trip.objects.filter(loaded_in_production_shift),
+    )
+    selected_equipment_shifts = list(open_shift_by_equipment_id.values())
+    snapshot_trip_facts = aggregate_completed_trip_facts_by_shift(
+        # Личный план самосвала на обоих пультах учитывает рейсы,
+        # зачтённые смене водителя за весь её срок.
+        unloading_shift_ids=(
+            shift.id
+            for shift in selected_equipment_shifts
+            if shift.equipment_id in truck_equipment_ids
+        ),
+        # План экскаватора общий для машиниста, диспетчера и мастера.
+        # Погрузки относятся к смене экскаватора и учитываются до подтверждения разгрузки.
+        loading_shift_ids=(
+            shift.id
+            for shift in selected_equipment_shifts
+            if shift.equipment_id in excavator_equipment_ids and shift.plan_status
+        ),
+    )
 
     plan_by_equipment_id = {}
     def dispatcher_plan_for_equipment(equipment):
@@ -2044,13 +2048,7 @@ def build_dispatcher_dashboard_context(
             return plan_progress_display_context(None)
         if equipment_id not in plan_by_equipment_id:
             shift = open_shift_by_equipment_id.get(equipment_id)
-            if shift and is_mining_master_reporting_period:
-                equipment_kind = 'truck' if equipment_id in truck_equipment_ids else 'excavator'
-                progress = calculate_progress_from_snapshot_facts(
-                    shift,
-                    period_plan_facts[equipment_kind].get(equipment_id),
-                )
-            elif shift and equipment_id in truck_equipment_ids:
+            if shift and equipment_id in truck_equipment_ids:
                 progress = calculate_progress_from_snapshot_facts(
                     shift,
                     snapshot_trip_facts['unloading'].get(shift.id),
@@ -2060,32 +2058,8 @@ def build_dispatcher_dashboard_context(
                     shift,
                     snapshot_trip_facts['loading'].get(shift.id),
                 )
-            elif (
-                not shift
-                and not is_mining_master_reporting_period
-                and equipment_id in truck_equipment_ids
-                and (complex_progress := assigned_complex_progress_for_truck(equipment_id))
-            ):
-                # Без смены водителя рейсы не могут попасть в личный
-                # snapshot самосвала. Назначенная машина показывает
-                # авторитетный прогресс работающего комплекса, а UI окрашивает
-                # его серым как неактивную технику.
-                progress = complex_progress
-            elif (
-                not shift
-                and not is_mining_master_reporting_period
-                and dispatcher_plan_date is not None
-                and dispatcher_plan_shift_type is not None
-                and equipment_id in truck_equipment_ids
-                and equipment_id in plan_group_by_equipment_id
-            ):
-                progress = calculate_plan_group_progress_from_facts(
-                    equipment,
-                    plan_group_by_equipment_id[equipment_id],
-                    dispatcher_plan_date,
-                    dispatcher_plan_shift_type,
-                    period_plan_facts['truck'].get(equipment_id),
-                )
+            elif equipment_id in inactive_truck_plans:
+                progress = inactive_truck_plans[equipment_id]
             else:
                 progress = calculate_dispatcher_snapshot_progress(shift, equipment=equipment)
             plan_by_equipment_id[equipment_id] = plan_progress_display_context(progress)
@@ -2098,7 +2072,9 @@ def build_dispatcher_dashboard_context(
     active_trip_by_excavator_id = {}
     for trip in active_trips_list:
         active_trip_by_truck_id.setdefault(trip.truck_id, trip)
-        active_trip_by_excavator_id.setdefault(trip.excavator_id, trip)
+        loading_shift = open_shift_by_equipment_id.get(trip.excavator_id)
+        if loading_shift and trip.loading_shift_id == loading_shift.pk and loading_shift.closed_at is None:
+            active_trip_by_excavator_id.setdefault(trip.excavator_id, trip)
     latest_trip_by_equipment_id = {}
     for trip in recent_completed_trips_list:
         latest_trip_by_equipment_id.setdefault(trip.truck_id, trip)
@@ -2112,22 +2088,117 @@ def build_dispatcher_dashboard_context(
         if equipment_card_ids is None
         else {str(card_id) for card_id in equipment_card_ids}
     )
-
-    def dispatcher_card_shift_report(equipment, equipment_kind):
-        """Отчёт карточки: рейсы и простои текущей смены самой техники."""
-        report = dispatcher_shift_report_for_equipment(
-            equipment,
-            equipment_kind=equipment_kind,
-            shift_trips=dispatcher_card_shift_trips(equipment),
-        )
-        return dispatcher_report_with_downtimes(
-            report,
-            equipment,
-            open_shift_by_equipment_id.get(getattr(equipment, 'id', None)),
+    shifts_downtime_events = None
+    if requested_equipment_card_ids is None:
+        equipment_ids = truck_equipment_ids | excavator_equipment_ids
+        shifts_downtime_events = dispatcher_shift_downtime_events_by_equipment(
+            (shift for shift in selected_equipment_shifts if shift.equipment_id in equipment_ids),
             now=dashboard_now,
         )
 
-    def dispatcher_card_shift_trips(equipment):
+    reported_crew = {}
+    if not is_mining_master_reporting_period:
+        equipment_without_employee = (truck_equipment_ids | excavator_equipment_ids).difference(
+            open_shift_by_equipment_id, work_assignment_by_equipment_id,
+        )
+        if requested_equipment_card_ids is not None:
+            equipment_without_employee = {
+                equipment_id for equipment_id in equipment_without_employee
+                if str(equipment_id) in requested_equipment_card_ids
+                or f'complex-equipment-{equipment_id}' in requested_equipment_card_ids
+            }
+        if equipment_without_employee:
+            current_shift = production_shift_context(dashboard_now)
+            for slot in CrewPlanSlot.objects.filter(
+                plan__status=CrewPlanStatus.PUBLISHED,
+                plan__role__code__in={'driver', 'excavator_operator'},
+                plan__work_date=current_shift.production_date,
+                shift_type=current_shift.shift_type,
+                equipment_id__in=equipment_without_employee,
+                reported_employee__isnull=False,
+            ).select_related('reported_employee').order_by('-plan__revision', '-pk'):
+                reported_crew.setdefault(slot.equipment_id, slot)
+
+    def employee_for_equipment(equipment_id):
+        return dispatcher_employee_for_equipment(
+            equipment_id, open_shift_by_equipment_id, work_assignment_by_equipment_id, reported_crew,
+        )
+
+    def card_report_with_downtimes(report, equipment):
+        equipment_id = getattr(equipment, 'id', None)
+        return dispatcher_report_with_downtimes(
+            report,
+            equipment,
+            open_shift_by_equipment_id.get(equipment_id),
+            now=dashboard_now,
+            events=shifts_downtime_events[equipment_id] if shifts_downtime_events is not None else None,
+        )
+
+    def dispatcher_card_shift_report(equipment, equipment_kind):
+        """Отчёт карточки: рейсы и простои текущей смены самой техники."""
+        compact_truck = (
+            equipment and equipment_kind == 'Самосвал'
+            and requested_equipment_card_ids is not None
+            and (tablet_master or not is_mining_master_reporting_period)
+        )
+        trips = dispatcher_card_shift_trips(equipment, full_timeline=compact_truck)
+        if compact_truck:
+            shift = open_shift_by_equipment_id.get(equipment.id)
+            if is_mining_master_reporting_period:
+                start = reporting_starts_at
+                end = min(reporting_ends_at or dashboard_now, dashboard_now)
+            else:
+                start = shift.opened_at if shift else production_shift_start
+                end = dashboard_now if shift else min(dashboard_now, production_shift_end)
+            destinations = {}
+            rows = []
+            completed_count = 0
+            for trip in trips:
+                completed = trip.status == TripStatus.COMPLETED
+                destination = trip.actual_dump_point or (
+                    trip.dump_point if completed and is_mining_master_reporting_period
+                    else trip.assigned_dump_point or trip.dump_point
+                )
+                if completed:
+                    completed_count += 1
+                    label = str(destination) if destination else 'Точка не указана'
+                    destinations[label] = destinations.get(label, 0) + 1
+                travel_end = trip.completed_at if completed else (
+                    end if is_mining_master_reporting_period and trip.status == TripStatus.LOADED_WAITING_UNLOAD else None
+                )
+                rows.append({
+                    'loaded': format_dispatcher_datetime(trip.loaded_at),
+                    'unloaded': format_dispatcher_datetime(trip.completed_at) if completed else '',
+                    'load_order': trip.loaded_at.timestamp() if trip.loaded_at else None,
+                    'unload_order': trip.completed_at.timestamp() if completed and trip.completed_at else None,
+                    'excavator': dispatcher_complex_label(trip.excavator),
+                    'destination': str(destination) if destination else 'Точка не указана',
+                    'rock': str(trip.rock_type) if trip.rock_type else '',
+                    'tonnage': trip.tonnage,
+                    'duration': format_dispatcher_downtime_duration((travel_end - trip.loaded_at).total_seconds())
+                    if travel_end and trip.loaded_at and travel_end >= trip.loaded_at else '',
+                    'status': 'В пути' if trip.status == TripStatus.LOADED_WAITING_UNLOAD else trip.get_status_display(),
+                    'status_code': trip.status,
+                })
+            return {'truck_shift': {
+                'started': format_dispatcher_datetime(start),
+                'has_driver_shift': bool(shift),
+                'master_period': is_mining_master_reporting_period,
+                'completed_count': completed_count,
+                'trips': rows,
+                'destinations': [
+                    {'label': label, 'count': count}
+                    for label, count in sorted(destinations.items(), key=lambda item: (-item[1], item[0]))
+                ],
+                'downtimes': dispatcher_downtime_timeline(
+                    equipment, start=start, end=end, now=dashboard_now,
+                    events=shifts_downtime_events[equipment.id] if shift and shifts_downtime_events is not None else None,
+                ),
+            }}
+        report = dispatcher_shift_report_for_equipment(equipment, equipment_kind=equipment_kind, shift_trips=trips)
+        return card_report_with_downtimes(report, equipment)
+
+    def dispatcher_card_shift_trips(equipment, *, full_timeline=False):
         """Рейсы для блока «смена на текущий момент» в карточке техники.
 
         Сводки доски привязаны к смене диспетчера, и это правильно: доска —
@@ -2141,28 +2212,42 @@ def build_dispatcher_dashboard_context(
         """
         if is_mining_master_reporting_period:
             # У мастера карточка обязана совпадать с его отчётным периодом.
+            if full_timeline:
+                return sorted(
+                    shift_trip_queryset.filter(truck_id=equipment.id),
+                    key=lambda trip: (trip.completed_at or trip.loaded_at or trip.created_at, trip.pk),
+                    reverse=True,
+                )
             return shift_trips
         if equipment is None:
             return shift_trips
         equipment_shift = open_shift_by_equipment_id.get(equipment.id)
-        if equipment_shift is None or not equipment_shift.id:
-            return shift_trips
-        if equipment_is_truck(equipment):
+        has_equipment_shift = bool(equipment_shift and equipment_shift.pk)
+        if not has_equipment_shift:
+            if not equipment_is_truck(equipment):
+                return shift_trips
+            scope = Q(truck_id=equipment.id) & loaded_in_production_shift
+        elif equipment_is_truck(equipment):
             # Рейс попадает в смену водителя по выгрузке — так же считает план.
-            scope = Q(unloading_shift_id=equipment_shift.id) | Q(
-                truck_id=equipment.id, status__in=OPEN_TRIP_STATUSES
+            scope = Q(truck_id=equipment.id) & (
+                Q(unloading_shift_id=equipment_shift.id) | Q(status__in=OPEN_TRIP_STATUSES)
             )
         else:
             scope = Q(loading_shift_id=equipment_shift.id) | Q(
                 excavator_id=equipment.id, status__in=OPEN_TRIP_STATUSES
             )
-        return list(
+        trips = (
             Trip.objects
             .filter(scope)
             .exclude(status=TripStatus.CANCELLED)
-            .select_related('truck', 'excavator', 'rock_type', 'dump_point', 'actual_dump_point')
-            .order_by('-created_at', '-id')[:200]
+            .select_related('truck', 'excavator', 'rock_type', 'dump_point', 'actual_dump_point', 'assigned_dump_point')
         )
+        if full_timeline:
+            return sorted(
+                trips, key=lambda trip: (trip.completed_at or trip.loaded_at or trip.created_at, trip.pk), reverse=True,
+            )
+        trips = trips.order_by('-created_at', '-id')
+        return list(trips[:200] if has_equipment_shift else trips)
     equipment_state_map = get_equipment_state_ui_map()
 
     completed_tons = Decimal('0')
@@ -2202,25 +2287,6 @@ def build_dispatcher_dashboard_context(
         active_volume = sum(
             (trip.tonnage or trip.volume_m3 or Decimal('0'))
             for trip in active_shift_trips
-        )
-    else:
-        active_volume = (
-            sum(
-                (trip.tonnage or trip.volume_m3 or Decimal('0'))
-                for trip in active_trips_list
-                if (
-                    (
-                        trip.loading_shift_id
-                        and production_shift_start <= trip.loading_shift.opened_at < production_shift_end
-                    )
-                    or (
-                        not trip.loading_shift_id
-                        and production_shift_start <= trip.created_at < production_shift_end
-                    )
-                )
-            )
-            if dispatcher_shift
-            else Decimal('0')
         )
     fact_tons = completed_tons + active_volume
     display_fact_tons = fact_tons
@@ -2292,6 +2358,9 @@ def build_dispatcher_dashboard_context(
         if assignment.excavator_id and assignment.action != HaulAssignmentAction.RELEASE
     )
     active_excavator_ids.update(trip.excavator_id for trip in active_trips_list if trip.excavator_id)
+    active_excavator_ids.update(
+        marker['excavator_id'] for marker in free_bucket_marker_by_truck_id.values()
+    )
 
     downtime_state_code_by_equipment_id = {
         equipment_id: downtime_equipment_state_code(downtime)
@@ -2300,7 +2369,7 @@ def build_dispatcher_dashboard_context(
     truck_state_code_by_id = {}
     truck_state_by_id = {}
     for truck in trucks_list:
-        active_trip = active_trip_by_truck_id.get(truck.id)
+        active_trip = free_bucket_trips.get(truck.id) or active_trip_by_truck_id.get(truck.id)
         assignment = assignment_by_truck_id.get(truck.id)
         state_code = dispatcher_truck_state_code(
             is_active=getattr(truck, 'is_active', True),
@@ -2360,6 +2429,7 @@ def build_dispatcher_dashboard_context(
             trips_by_excavator_id[trip.excavator_id].append(trip)
 
     complex_cards = []
+    truck_by_id = {truck.id: truck for truck in trucks_list}
     for excavator in shown_excavators:
         # Техника с гаражным номером «ТЕСТ...» — заглушка, а не настоящий
         # экскаватор, даже если она активна в справочнике. Номер комплекса
@@ -2385,7 +2455,7 @@ def build_dispatcher_dashboard_context(
                 downtime_state_code_by_equipment_id.get(excavator.id) or ''
             ),
             has_pending=bool(row.get('pending')),
-            has_active_trips=bool(row.get('active_trips')),
+            has_active_trips=excavator.id in active_trip_by_excavator_id,
             has_accepted=bool(row.get('accepted')),
             is_in_active_zone=excavator.id in active_excavator_ids,
         )
@@ -2435,7 +2505,6 @@ def build_dispatcher_dashboard_context(
                 target_by_truck[trip.truck_id] = str(trip.dump_point)
             if trip.rock_type:
                 rock_by_truck[trip.truck_id] = str(trip.rock_type)
-        truck_by_id = {truck.id: truck for truck in trucks_list}
         for truck_id in sorted(current_truck_ids, key=lambda item: dispatcher_garage_number_int(truck_by_id.get(item)) if item in truck_by_id else 9999):
             truck = truck_by_id.get(truck_id)
             if not truck:
@@ -2662,6 +2731,7 @@ def build_dispatcher_dashboard_context(
             row_state_code = row.get('equipment_state_code') or ''
             row_state = equipment_state_ui(equipment_state_map, row_state_code) if row_state_code else None
             row_plan = row.get('plan') or plan_progress_display_context(None)
+            outbound_trip = free_bucket_trips.get(row.get('truck_id'))
             truck_tiles.append({
                 'name': row.get('truck'),
                 'status': status,
@@ -2686,6 +2756,7 @@ def build_dispatcher_dashboard_context(
                 'assignment_state_id': row.get('assignment_state_id') or 0,
                 'transfer_pending': bool(row.get('transfer_pending')),
                 'transfer_source_label': row.get('transfer_source_label') or '',
+                'free_bucket_outbound': bool(outbound_trip),
                 'free_bucket_label': row.get('free_bucket_label') or '',
                 'free_bucket_expires_at': row.get('free_bucket_expires_at'),
                 'has_current_shift': bool(row.get('has_current_shift')),
@@ -2708,8 +2779,6 @@ def build_dispatcher_dashboard_context(
                 'name': target,
                 'percent': int((tons * Decimal('100') / total_unload_tons).quantize(Decimal('1'))),
             })
-        rock_values = [row.get('rock') for row in current_truck_rows if row.get('rock')]
-        current_rock = rock_values[0] if rock_values else (card.get('material') or '')
         if card['status_key'] == 'red':
             attention_label = 'Комплекс остановлен, состав под контролем'
         elif card['status_key'] == 'orange':
@@ -2741,7 +2810,6 @@ def build_dispatcher_dashboard_context(
             'current_face': dispatcher_complex_face_label(card),
             'current_horizon': current_horizon,
             'current_block': current_block,
-            'current_rock': current_rock,
             'unload_points': unload_points,
             'attention_label': attention_label,
         })
@@ -2765,14 +2833,17 @@ def build_dispatcher_dashboard_context(
         'normal': 4,
         'gray': 5,
     }
-    complex_zones = sorted(
-        complex_cards,
-        key=lambda card: (
-            status_order.get(card['status_key'], 3),
+    def complex_number_order(card):
+        return (
             dispatcher_complex_number_int(card),
             card.get('id') or '',
-        ),
-    )
+            card['equipment_card_id'],
+        )
+
+    def complex_priority_order(card):
+        return (status_order.get(card['status_key'], 3), *complex_number_order(card))
+
+    complex_zones = sorted(complex_cards, key=complex_number_order if stable_complex_order else complex_priority_order)
     while len(complex_zones) < 9:
         index = len(complex_zones) + 1
         complex_zones.append({
@@ -2810,11 +2881,7 @@ def build_dispatcher_dashboard_context(
             'unload_points': [],
             'attention_label': '',
         })
-    mobile_complex_zones = [
-        zone
-        for zone in complex_zones
-        if not zone.get('is_empty')
-    ]
+    mobile_complex_zones = sorted(complex_cards, key=complex_priority_order)
     mobile_empty_complex_zones = [
         zone
         for zone in complex_zones
@@ -2966,6 +3033,54 @@ def build_dispatcher_dashboard_context(
             ),
         })
 
+    # Only the operational pult uses these tiles. "Расстановка" continues to
+    # use the permanent assignment snapshot, including its draggable sources.
+    complexes_by_id = {card['excavator'].id: card for card in complex_cards}
+    primary_truck_slots = {}
+    for card in complex_cards:
+        card['board_truck_tiles'] = list(card['active_truck_tiles'])
+        for index, tile in enumerate(card['active_truck_tiles']):
+            primary_truck_slots[tile['card_id']] = (card, index, tile)
+    garage_tiles_by_id = {tile['card_id']: tile for tile in truck_garage_tiles}
+    displayed_bucket_truck_ids = set()
+    free_bucket_board_deadlines = trip_display_deadlines.copy()
+    for truck_id, marker in free_bucket_marker_by_truck_id.items():
+        destination = complexes_by_id.get(marker['excavator_id'])
+        if not destination:
+            continue
+        card_id = str(truck_id)
+        primary, slot_index, original = primary_truck_slots.get(card_id, (None, None, None))
+        original = original or garage_tiles_by_id.get(card_id) or {}
+        truck = truck_by_id[truck_id]
+        status, status_label, state_code = truck_state_by_id[truck_id]
+        if truck_id not in active_trip_truck_ids and truck_id not in active_downtime_ids:
+            status_label = (
+                'Ожидает приёма' if marker['state'] == FreeBucketAcceptanceStatus.REQUESTED
+                else 'Под погрузку'
+            )
+        temporary = {
+            **original,
+            'card_id': card_id,
+            'name': dispatcher_truck_garage_number(truck, 0) or equipment_short_name(truck),
+            'status': status,
+            'label': status_label,
+            'equipment_state_code': state_code,
+            'free_bucket_label': marker['label'],
+            'free_bucket_expires_at': marker['refresh_at'],
+            'free_bucket_temporary': True,
+        }
+        if primary is destination:
+            primary['board_truck_tiles'][slot_index] = temporary
+        else:
+            if primary:
+                primary['board_truck_tiles'][slot_index] = {
+                    **original,
+                    'free_bucket_away_to': marker['destination'],
+                }
+            destination['board_truck_tiles'].append(temporary)
+        displayed_bucket_truck_ids.add(card_id)
+        free_bucket_board_deadlines.append(marker['refresh_at'])
+
     completed_shift_percent = (
         int((completed_tons / DISPATCHER_PLAN_TOTAL_TONS) * 100)
         if DISPATCHER_PLAN_TOTAL_TONS
@@ -3060,11 +3175,7 @@ def build_dispatcher_dashboard_context(
                 {'label': 'Простой', 'value': downtime.reason},
                 {'label': 'С начала', 'value': format_dispatcher_datetime(downtime.started_at)},
             ])
-        equipment_employee, employee_presence_label = dispatcher_employee_for_equipment(
-            equipment.id,
-            open_shift_by_equipment_id,
-            work_assignment_by_equipment_id,
-        )
+        equipment_employee, employee_presence_label = employee_for_equipment(equipment.id)
         equipment_cards[str(tile['card_id'])] = build_dispatcher_equipment_card(
             card_id=tile['card_id'],
             equipment=equipment,
@@ -3116,11 +3227,7 @@ def build_dispatcher_dashboard_context(
             details.append({'label': 'Требует внимания', 'value': card.get('status_label') or 'Комплекс остановлен'})
         elif card.get('status_key') == 'blue':
             details.append({'label': 'Требует внимания', 'value': 'Комплекс назначен без активной операции'})
-        equipment_employee, employee_presence_label = dispatcher_employee_for_equipment(
-            complex_excavator.id,
-            open_shift_by_equipment_id,
-            work_assignment_by_equipment_id,
-        )
+        equipment_employee, employee_presence_label = employee_for_equipment(complex_excavator.id)
         equipment_cards[str(card['card_id'])] = build_dispatcher_equipment_card(
             card_id=card['card_id'],
             equipment=complex_excavator,
@@ -3132,12 +3239,7 @@ def build_dispatcher_dashboard_context(
             zone=card.get('material'),
             percent=card.get('percent', 0),
             details=details,
-            shift_report=dispatcher_report_with_downtimes(
-                complex_report,
-                complex_excavator,
-                open_shift_by_equipment_id.get(complex_excavator.id),
-                now=dashboard_now,
-            ),
+            shift_report=card_report_with_downtimes(complex_report, complex_excavator),
             category='complex',
             plan=card.get('plan'),
             employee=equipment_employee,
@@ -3152,6 +3254,17 @@ def build_dispatcher_dashboard_context(
             downtime=downtime_by_equipment_id.get(complex_excavator.id),
             include_equipment_metadata=False,
         )
+
+    free_bucket_trip_details = {
+        truck_id: [
+            {'label': 'Загрузил', 'value': dispatcher_complex_label(excavator_by_id.get(trip.excavator_id))},
+            {'label': 'Точка разгрузки', 'value': str(trip.assigned_dump_point or trip.dump_point or '—')},
+        ]
+        for truck_id, trip in free_bucket_trips.items()
+    }
+
+    def trip_history_url(truck):
+        return reverse('dispatcher_trip_history', args=[truck.pk]) if truck else None
 
     for complex_card in complex_cards:
         for tile in complex_card.get('active_truck_tiles', []):
@@ -3168,13 +3281,7 @@ def build_dispatcher_dashboard_context(
             equipment = truck_by_id.get(int(card_id)) if card_id.isdigit() else None
             downtime = downtime_by_equipment_id.get(equipment.id) if equipment else None
             if equipment:
-                equipment_employee, employee_presence_label = (
-                    dispatcher_employee_for_equipment(
-                        equipment.id,
-                        open_shift_by_equipment_id,
-                        work_assignment_by_equipment_id,
-                    )
-                )
+                equipment_employee, employee_presence_label = employee_for_equipment(equipment.id)
             else:
                 equipment_employee = None
                 employee_presence_label = 'Сотрудник не назначен'
@@ -3190,6 +3297,7 @@ def build_dispatcher_dashboard_context(
                 {'label': 'Порода', 'value': complex_card.get('current_rock')},
                 {'label': 'Разгрузки', 'value': ', '.join(point.get('name') for point in complex_card.get('unload_points', []) if point.get('name'))},
             ]
+            details.extend(free_bucket_trip_details.get(int(card_id), []))
             if tile.get('free_bucket_label'):
                 details.append({'label': 'Временная работа', 'value': tile['free_bucket_label']})
             details.extend(dispatcher_plan_details(tile.get('plan')))
@@ -3205,6 +3313,7 @@ def build_dispatcher_dashboard_context(
                 percent=tile.get('percent', 0),
                 employee=equipment_employee,
                 shift=open_shift_by_equipment_id.get(equipment.id) if equipment else None,
+                trip_history_url=trip_history_url(equipment),
                 manual_trip=dispatcher_manual_trip_payload(
                     equipment,
                     excavator=complex_card.get('excavator'),
@@ -3248,6 +3357,7 @@ def build_dispatcher_dashboard_context(
                     {'label': 'Экскаватор', 'value': equipment_short_name(assignment.excavator)},
                     {'label': 'Назначен', 'value': format_dispatcher_datetime(assignment.assigned_at)},
                 ])
+            details.extend(free_bucket_trip_details.get(equipment.id, []))
             if tile.get('free_bucket_label'):
                 details.append({'label': 'Временная работа', 'value': tile['free_bucket_label']})
             if active_trip:
@@ -3264,11 +3374,7 @@ def build_dispatcher_dashboard_context(
                     {'label': 'Простой', 'value': downtime.reason},
                     {'label': 'С начала', 'value': format_dispatcher_datetime(downtime.started_at)},
                 ])
-            equipment_employee, employee_presence_label = dispatcher_employee_for_equipment(
-                equipment.id,
-                open_shift_by_equipment_id,
-                work_assignment_by_equipment_id,
-            )
+            equipment_employee, employee_presence_label = employee_for_equipment(equipment.id)
             card = build_dispatcher_equipment_card(
                 card_id=tile['card_id'],
                 equipment=equipment,
@@ -3281,6 +3387,7 @@ def build_dispatcher_dashboard_context(
                 employee=equipment_employee,
                 employee_presence_label=employee_presence_label,
                 shift=open_shift_by_equipment_id.get(equipment.id),
+                trip_history_url=trip_history_url(equipment),
                 manual_trip=dispatcher_manual_trip_payload(
                     equipment,
                     excavator=getattr(assignment, 'excavator', None),
@@ -3380,8 +3487,13 @@ def build_dispatcher_dashboard_context(
         'mobile_excavator_garage_row_count': mobile_excavator_garage_row_count,
         'complex_cards': complex_cards,
         'complex_zones': complex_zones,
+        'stable_complex_order': stable_complex_order,
         'mobile_complex_zones': mobile_complex_zones,
         'truck_garage_tiles': truck_garage_tiles,
+        'board_truck_garage_tiles': [
+            tile for tile in truck_garage_tiles if tile['card_id'] not in displayed_bucket_truck_ids
+        ],
+        'free_bucket_board_refresh_at': min(free_bucket_board_deadlines, default=None),
         'mobile_truck_garage_tiles': mobile_truck_garage_tiles,
         'equipment_cards': equipment_cards,
         'equipment_state_ui': {
@@ -3413,18 +3525,6 @@ def build_dispatcher_dashboard_context(
         'current_time': production_context.local_datetime.strftime('%H:%M'),
         'current_date': production_context.production_date.strftime('%d.%m.%Y'),
     }
-
-
-def log_dispatcher_action(*, actor, action_type, target_summary, trip=None, shift=None, haul_assignment=None, reason=''):
-    DispatcherActionLog.objects.create(
-        actor=actor,
-        action_type=action_type,
-        trip=trip,
-        shift=shift,
-        haul_assignment=haul_assignment,
-        target_summary=target_summary,
-        reason=str(reason or '').strip(),
-    )
 
 
 def lock_dispatcher_mutation_access(request, access):
@@ -3472,12 +3572,20 @@ def excavator_access_from_request(request, *, require_active_role=True):
         not access
         or access.role.code != 'excavator_operator'
         or (
-            require_active_role
+            (require_active_role or is_machine_actor(access.employee))
             and not role_session_state(request, access)['is_active']
         )
     ):
         return None
     return access
+
+
+def excavator_workplace_from_request(request, access):
+    if is_machine_actor(access.employee):
+        workplace = machine_workplace(request, access)
+        return workplace, 'assigned' if workplace else 'no_active_assignment'
+    assignment = get_active_equipment_assignment(access.employee, 'excavator_operator')
+    return assignment, work_assignment_state(access.employee, assignment)
 
 
 def lock_excavator_mutation_access(request, access):
@@ -3578,29 +3686,23 @@ def excavator_truck_load_block_payload(code):
     }
 
 
-def excavator_truck_has_driver_assignment(truck):
-    if not truck:
-        return False
-    return (
-        EquipmentAssignment.objects
-        .filter(
-            equipment=truck,
-            ended_at__isnull=True,
-            status__in=(AssignmentStatus.PENDING, AssignmentStatus.ACCEPTED),
-            employee__is_active=True,
-            employee_id__in=(
-                EmployeeAccess.objects
-                .filter(role__code='driver', is_active=True)
-                .exclude(status=EmployeeAccess.Status.DEACTIVATED)
-                .values('employee_id')
-            ),
-        )
-        .filter(
-            Q(role__code='driver')
-            | Q(role__isnull=True)
-        )
-        .exists()
+def excavator_driver_assignments():
+    return EquipmentAssignment.objects.within_watch().filter(
+        Q(role__code='driver') | Q(role__isnull=True),
+        ended_at__isnull=True,
+        status__in=(AssignmentStatus.PENDING, AssignmentStatus.ACCEPTED),
+        employee__is_active=True,
+        employee_id__in=(
+            EmployeeAccess.objects
+            .filter(role__code='driver', is_active=True)
+            .exclude(status=EmployeeAccess.Status.DEACTIVATED)
+            .values('employee_id')
+        ),
     )
+
+
+def excavator_truck_has_driver_assignment(truck):
+    return bool(truck and excavator_driver_assignments().filter(equipment=truck).exists())
 
 
 def excavator_truck_load_block(
@@ -3613,6 +3715,7 @@ def excavator_truck_load_block(
     has_driver_assignment=None,
     manual_control=False,
     participation=None,
+    allow_missing_driver_shift=False,
 ):
     if not assignment or not assignment.truck_id:
         return excavator_truck_load_block_payload('missing_truck')
@@ -3649,7 +3752,7 @@ def excavator_truck_load_block(
             equipment=truck,
             closed_at__isnull=True,
         ).exists()
-    if not has_open_truck_shift and not manual_control:
+    if not has_open_truck_shift and not manual_control and not allow_missing_driver_shift:
         if has_driver_assignment is None:
             has_driver_assignment = excavator_truck_has_driver_assignment(truck)
         if has_driver_assignment:
@@ -3793,14 +3896,11 @@ def close_excavator_open_downtimes(excavator):
 def excavator_assigned_truck_counts(excavator):
     """Сколько самосвалов назначено экскаватору и сколько из них можно грузить.
 
-    Возвращает (всего назначено, доступно для погрузки, есть выключенный).
-    Выключенной считается только неактивная единица техники. Рейс на
-    разгрузке сюда не относится: это штатное состояние, при котором
-    ожидание самосвалов как раз должно включаться после отправки всех
-    рабочих машин.
+    Возвращает (всего назначено, доступно для погрузки, есть выключенный,
+    у всех активных назначенных самосвалов открыта смена водителя).
     """
     if not excavator:
-        return 0, 0, False
+        return 0, 0, False, False
     assignments = list(
         HaulAssignment.objects
         .filter(
@@ -3810,16 +3910,49 @@ def excavator_assigned_truck_counts(excavator):
         )
         .select_related('truck', 'truck__equipment_type')
     )
-    has_inactive_assigned_truck = any(
-        not getattr(assignment.truck, 'is_active', True)
-        for assignment in assignments
-    )
+    active_assignments = [assignment for assignment in assignments if assignment.truck.is_active]
+    has_inactive_assigned_truck = len(active_assignments) != len(assignments)
+    truck_ids = {assignment.truck_id for assignment in active_assignments}
+    if not truck_ids:
+        return len(assignments), 0, has_inactive_assigned_truck, False
+
+    active_trips = {}
+    for trip in Trip.objects.filter(
+        truck_id__in=truck_ids, status__in=OPEN_TRIP_STATUSES,
+    ).order_by('-created_at'):
+        active_trips.setdefault(trip.truck_id, trip)
+    active_downtimes = {}
+    for downtime in DowntimeEvent.objects.filter(
+        equipment_id__in=truck_ids, ended_at__isnull=True,
+    ).select_related('reason', 'reason__equipment_state').order_by('-started_at', '-id'):
+        active_downtimes.setdefault(downtime.equipment_id, downtime)
+    driver_participation = truck_driver_participation(truck_ids)
+    open_shift_truck_ids = set(EmployeeShift.objects.filter(
+        equipment_id__in=truck_ids, closed_at__isnull=True,
+    ).values_list('equipment_id', flat=True))
+    driver_assignment_truck_ids = set(excavator_driver_assignments().filter(
+        equipment_id__in=truck_ids - open_shift_truck_ids,
+    ).values_list('equipment_id', flat=True).distinct())
+
+    # False передаёт проверенное отсутствие записи, None запускает запрос в правиле погрузки.
     loadable = sum(
         1
-        for assignment in assignments
-        if not excavator_truck_load_block(assignment, current_excavator=excavator, manual_control=True)
+        for assignment in active_assignments
+        if not excavator_truck_load_block(
+            assignment,
+            current_excavator=excavator,
+            manual_control=True,
+            active_trip=active_trips.get(assignment.truck_id, False),
+            active_downtime=active_downtimes.get(assignment.truck_id, False),
+            has_open_truck_shift=assignment.truck_id in open_shift_truck_ids,
+            has_driver_assignment=assignment.truck_id in driver_assignment_truck_ids,
+            participation=driver_participation[assignment.truck_id],
+        )
     )
-    return len(assignments), loadable, has_inactive_assigned_truck
+    all_driver_shifts_open = all(
+        driver_participation[truck_id]['shift'] is not None for truck_id in truck_ids
+    )
+    return len(assignments), loadable, has_inactive_assigned_truck, all_driver_shifts_open
 
 
 def reconcile_excavator_waiting_for_trucks(excavator, employee=None, *, start_when_empty=False):
@@ -3827,20 +3960,10 @@ def reconcile_excavator_waiting_for_trucks(excavator, employee=None, *, start_wh
         return None
     with transaction.atomic():
         excavator = Equipment.objects.select_for_update().get(pk=excavator.pk)
-        assigned_total, loadable, has_inactive_assigned_truck = excavator_assigned_truck_counts(excavator)
-        if loadable:
-            close_excavator_auto_downtime(excavator, EXCAVATOR_AUTO_DOWNTIME_WAITING_TRUCKS)
-            return None
-        # Ждать самосвалы можно только тогда, когда они назначены и все уже
-        # отгружены. Если экскаватору не назначено ни одного самосвала, ждать
-        # ему нечего — это не простой по ожиданию, и открывать его нельзя.
-        if assigned_total == 0:
-            close_excavator_auto_downtime(excavator, EXCAVATOR_AUTO_DOWNTIME_WAITING_TRUCKS)
-            return None
-        # Автоматическое «Ожидание самосвалов» отражает только ситуацию,
-        # когда весь назначенный парк включён, но уже находится в рейсах.
-        # Выключенный самосвал не должен сам запускать этот простой.
-        if has_inactive_assigned_truck:
+        assigned_total, loadable, has_inactive, all_driver_shifts_open = excavator_assigned_truck_counts(excavator)
+        # Ручная погрузка доступна и без смены водителя. Для учёта
+        # автоматического ожидания у всей назначенной техники нужна смена.
+        if loadable or not assigned_total or has_inactive or not all_driver_shifts_open:
             close_excavator_auto_downtime(excavator, EXCAVATOR_AUTO_DOWNTIME_WAITING_TRUCKS)
             return None
         if start_when_empty:
@@ -4434,7 +4557,7 @@ def excavator_truck_loaded_view(request):
                 status=409,
             )
         from trips.free_bucket import active_free_bucket_acceptance_for_truck
-        if active_free_bucket_acceptance_for_truck(locked_truck, for_update=True):
+        if active_free_bucket_acceptance_for_truck(locked_truck, for_update=True, reservation_only=True):
             return JsonResponse({
                 'ok': False,
                 'error': 'Самосвал принят под свободный ковш; погрузка возможна только через этот временный приём.',
@@ -4461,7 +4584,8 @@ def excavator_truck_loaded_view(request):
             .first()
         )
         participation = truck_driver_participation([locked_truck.pk])[locked_truck.pk]
-        manual_control = payload.get('manual_control') is True
+        without_driver_shift = participation['shift'] is None
+        manual_control = payload.get('manual_control') is True or without_driver_shift
         if open_trip and may_replace_open_trip(open_trip, participation):
             if str(payload.get('expected_open_trip_id') or '') != str(open_trip.pk):
                 return JsonResponse({'ok': False, 'error': 'Рейс изменился. Обновите экран.', 'code': 'trip_changed'}, status=409)
@@ -4471,6 +4595,7 @@ def excavator_truck_loaded_view(request):
             active_trip=open_trip or False,
             manual_control=manual_control,
             participation=participation,
+            allow_missing_driver_shift=without_driver_shift,
         )
         if load_block:
             return JsonResponse({
@@ -4518,6 +4643,7 @@ def excavator_truck_loaded_view(request):
                 downtime_text=payload.get('downtime_text'),
                 note=payload.get('note'),
                 participation=participation,
+                driver_participation_recorded=True if without_driver_shift else None,
                 supersede_trip=open_trip,
             )
         except ValidationError as error:
@@ -5012,8 +5138,7 @@ def excavator_shift_action_view(request):
             )
             return JsonResponse(response_payload)
 
-        work_assignment = get_active_equipment_assignment(access.employee, 'excavator_operator')
-        assignment_state = work_assignment_state(access.employee, work_assignment)
+        work_assignment, assignment_state = excavator_workplace_from_request(request, access)
         if assignment_state not in {'assigned', 'assignment_conflict'}:
             return JsonResponse({'ok': False, 'error': work_assignment_error_message(assignment_state), 'assignment_state': assignment_state}, status=409)
         fuel_value = payload.get('fuel')
@@ -5103,6 +5228,10 @@ def excavator_work_view(request):
     # /excavator/work/ -> /home/ -> /excavator/work/ redirect loop.
     access = excavator_access_from_request(request, require_active_role=False)
     if not access:
+        if requested_fragment == 'excavator' and machine_login_path(request):
+            return JsonResponse({'authenticated': False}, status=401)
+        if machine_login_path(request):
+            return redirect(machine_login_path(request))
         return redirect('role_home')
 
     reconcile_due_haul_assignments()
@@ -5110,8 +5239,7 @@ def excavator_work_view(request):
     reconcile_expired_manual_trips()
 
     open_shift = get_excavator_open_shift(access.employee)
-    work_assignment = get_active_equipment_assignment(access.employee, 'excavator_operator')
-    assignment_state = work_assignment_state(access.employee, work_assignment)
+    work_assignment, assignment_state = excavator_workplace_from_request(request, access)
     current_excavator = open_shift.equipment if open_shift else None
     reconcile_excavator_waiting_for_trucks(
         current_excavator,
@@ -5620,29 +5748,9 @@ def excavator_work_view(request):
                 open_truck_shift_by_equipment_id[truck_shift.equipment_id] = truck_shift
         open_truck_shift_equipment_ids = set(open_truck_shift_by_equipment_id.keys())
 
-    driver_assignment_truck_ids = set()
-    if assignment_truck_ids:
-        driver_assignment_truck_ids = set(
-            EquipmentAssignment.objects
-            .filter(
-                equipment_id__in=assignment_truck_ids,
-                ended_at__isnull=True,
-                status__in=(AssignmentStatus.PENDING, AssignmentStatus.ACCEPTED),
-                employee__is_active=True,
-                employee_id__in=(
-                    EmployeeAccess.objects
-                    .filter(role__code='driver', is_active=True)
-                    .exclude(status=EmployeeAccess.Status.DEACTIVATED)
-                    .values('employee_id')
-                ),
-            )
-            .filter(
-                Q(role__code='driver')
-                | Q(role__isnull=True)
-            )
-            .values_list('equipment_id', flat=True)
-            .distinct()
-        )
+    driver_assignment_truck_ids = set(excavator_driver_assignments().filter(
+        equipment_id__in=assignment_truck_ids,
+    ).values_list('equipment_id', flat=True).distinct())
 
     driver_participation = truck_driver_participation(assignment_truck_ids)
 
@@ -5656,7 +5764,7 @@ def excavator_work_view(request):
             participation=driver_participation[assignment.truck_id],
             manual_control=manual_control,
             active_trip=known_active_trip,
-            active_downtime=truck_downtime_by_equipment_id.get(assignment.truck_id),
+            active_downtime=truck_downtime_by_equipment_id.get(assignment.truck_id, False),
             has_open_truck_shift=assignment.truck_id in open_truck_shift_equipment_ids,
             has_driver_assignment=assignment.truck_id in driver_assignment_truck_ids,
         )
@@ -5728,6 +5836,8 @@ def excavator_work_view(request):
     # assignment, so the primary excavator keeps its normal card.  It must
     # nevertheless see why that card is temporarily unavailable.
     from trips.models import FreeBucketAcceptance, FreeBucketAcceptanceStatus
+    free_bucket_snapshot_at = timezone.now()
+    free_bucket_deadlines = []
     foreign_free_bucket_by_truck_id = {}
     if current_excavator:
         for acceptance in (
@@ -5735,16 +5845,22 @@ def excavator_work_view(request):
             .filter(
                 truck_id__in=[assignment.truck_id for assignment in available_assignments],
             )
-            .filter(active_free_bucket_acceptance_filter(now=timezone.now()))
+            .filter(active_free_bucket_acceptance_filter(now=free_bucket_snapshot_at))
+            .exclude(
+                Q(status=FreeBucketAcceptanceStatus.USED)
+                & ~Q(used_trip__status__in=OPEN_TRIP_STATUSES)
+            )
             .exclude(excavator=current_excavator)
             .select_related('excavator', 'used_trip')
             .order_by('-occurred_at', '-id')
         ):
+            free_bucket_deadlines.append(
+                free_bucket_acceptance_expires_at(acceptance) or acceptance.occurred_at + FREE_BUCKET_REQUEST_TTL
+            )
             foreign_free_bucket_by_truck_id.setdefault(
                 acceptance.truck_id,
                 {
-                    'label': str(acceptance.excavator.garage_number or acceptance.excavator),
-                    'is_loaded': acceptance.status == FreeBucketAcceptanceStatus.USED,
+                    'label': dispatcher_complex_label(acceptance.excavator),
                 },
             )
 
@@ -5761,12 +5877,12 @@ def excavator_work_view(request):
         if foreign_free_bucket:
             load_block = {
                 'code': 'free_bucket_reserved_elsewhere',
-                'label': 'Самосвал временно обслуживается другим экскаватором.',
+                'label': f'Самосвал временно в {foreign_free_bucket["label"]}.',
             }
         block_reason = load_block['label'] if load_block else ''
         load_block_reason_code = load_block['code'] if load_block else ''
         participation = driver_participation[assignment.truck_id]
-        manual_available = bool(manual_loading_enabled() and participation['passive']
+        manual_available = bool(not foreign_free_bucket and manual_loading_enabled() and participation['passive']
                                 and not assignment_load_block(assignment, active_trip, manual_control=True))
         unowned_previous = bool(active_trip and active_trip.driver_participation_recorded
                                 and not active_trip.driver_control_shift_id and not participation['passive']
@@ -5797,11 +5913,7 @@ def excavator_work_view(request):
             'equipment_state_code': equipment_state_code,
             'status_key': status_key,
             'status_label': (
-                (
-                    'На разгрузку под свободным ковшом'
-                    if foreign_free_bucket and foreign_free_bucket['is_loaded']
-                    else 'Под свободным ковшом'
-                )
+                f'В {foreign_free_bucket["label"]}'
                 if foreign_free_bucket
                 else active_truck_downtime.reason.button_label
                 if active_truck_downtime
@@ -5812,7 +5924,7 @@ def excavator_work_view(request):
                 )
             ),
             'target_label': target_label,
-            'is_selected': assignment.id == first_ready_assignment_id,
+            'is_selected': not foreign_free_bucket and assignment.id == first_ready_assignment_id,
             'is_locked': is_locked,
             'is_inactive': is_inactive,
             'is_load_blocked': bool(load_block and soft_driver_block),
@@ -5906,7 +6018,7 @@ def excavator_work_view(request):
             'Неактивен' if not truck.is_active
             else 'На разгрузку' if active_trip
             else str(downtime.reason.button_label or downtime.reason) if downtime
-            else 'Запрошен водителем' if requested_for_current_excavator
+            else 'Под свободным ковшом здесь' if requested_for_current_excavator
             else 'Под свободным ковшом' if acceptance
             else 'Доступен'
         )
@@ -5919,27 +6031,30 @@ def excavator_work_view(request):
             'can_accept_free_bucket': bool(
                 truck.is_active
                 and not active_trip
-                and (not acceptance or requested_for_current_excavator)
+                and not acceptance
             ),
             'primary_assignment_label': free_bucket_primary_by_truck_id.get(truck.id, ''),
             'availability_label': availability_label,
         })
     free_bucket_cards = []
-    if current_excavator:
+    if current_excavator and open_shift:
         for acceptance in (
             FreeBucketAcceptance.objects
             .filter(
                 excavator=current_excavator,
-                status=FreeBucketAcceptanceStatus.ACCEPTED,
             )
+            .filter(free_bucket_reservation_filter(now=free_bucket_snapshot_at))
+            .filter(Q(status=FreeBucketAcceptanceStatus.REQUESTED) | Q(loading_shift=open_shift))
             .select_related('truck', 'primary_assignment__excavator')
             .order_by('occurred_at', 'id')
         ):
+            free_bucket_deadlines.append(acceptance.occurred_at + FREE_BUCKET_REQUEST_TTL)
             free_bucket_cards.append({
                 'id': acceptance.id,
                 'client_acceptance_id': acceptance.client_acceptance_id,
                 'truck_id': acceptance.truck_id,
                 'number': equipment_number(acceptance.truck),
+                'driver_selected': acceptance.status == FreeBucketAcceptanceStatus.REQUESTED,
                 'primary_assignment_label': (
                     excavator_operator_label(acceptance.primary_assignment.excavator)
                     if acceptance.primary_assignment_id else ''
@@ -6029,10 +6144,13 @@ def excavator_work_view(request):
     shift_plan_percent = shift_plan['percent']
     shift_plan_visual = progress_cycle_visual_context(shift_plan_percent if shift_plan['has_plan'] else 0)
 
+    truck_progress_by_id = {}
+    if open_shift:
+        truck_progress_by_id = calculate_truck_shift_progress_batch(
+            (card['assignment'].truck for card in truck_cards), open_truck_shift_by_equipment_id, open_shift,
+        )
     for card in truck_cards:
-        truck_progress = None
-        if open_shift:
-            truck_progress = calculate_truck_shift_progress(card['assignment'].truck, reference_shift=open_shift)
+        truck_progress = truck_progress_by_id.get(card['assignment'].truck_id)
         truck_plan = plan_progress_display_context(truck_progress)
         plan_percent = truck_plan['percent']
         card['plan_percent'] = plan_percent
@@ -6245,6 +6363,7 @@ def excavator_work_view(request):
             'truck_cards': truck_cards,
             'free_bucket_truck_directory': free_bucket_truck_directory,
             'free_bucket_cards': free_bucket_cards,
+            'free_bucket_refresh_at': min(free_bucket_deadlines, default=None),
             'assignment_snapshot_cards': assignment_snapshot_cards,
             'first_ready_assignment_id': first_ready_assignment_id,
             'legacy_trip_client_action_id': legacy_trip_client_action_id,
@@ -6383,6 +6502,12 @@ def excavator_downtime_action_view(request):
 
     payload = excavator_json_payload(request)
     action = (payload.get('action') or '').strip()
+    # Порядок блокировок: сначала строка журнала производства, затем техника —
+    # как в отправке и завершении рейса (trips/views.py:6998). Иначе экран
+    # простоя держит технику и ждёт журнал, а опрос состояния
+    # (reconcile_due_haul_assignments_throttled) держит журнал и ждёт ту же
+    # технику: PostgreSQL фиксирует deadlock и отдаёт 500 (T-016).
+    lock_production_state()
     current_excavator = Equipment.objects.select_for_update(of=('self',)).get(pk=current_excavator.pk)
     active_event = (
         DowntimeEvent.objects
@@ -6482,7 +6607,9 @@ def dispatcher_close_downtime_view(request, event_id):
 
 
 @require_http_methods(['GET', 'POST'])
-def dispatcher_equipment_detail_view(request, category, equipment_id):
+def dispatcher_equipment_detail_view(request, category, equipment_id, *, deputy_viewer=False):
+    if deputy_viewer and request.method != 'GET':
+        return dispatcher_equipment_detail_error('forbidden', status=403)
     access_id = request.session.get('employee_access_id')
     access = (
         EmployeeAccess.objects
@@ -6500,9 +6627,13 @@ def dispatcher_equipment_detail_view(request, category, equipment_id):
     )
     if not access:
         return dispatcher_equipment_detail_error('authentication_required', status=401)
-    if not control_access_allowed(
-        request, access, role_codes={'dispatcher', 'admin', 'manager'},
-    ):
+    if deputy_viewer:
+        allowed = access.role.code == 'deputy_mining_manager'
+        if allowed and not role_session_state(request, access)['is_active']:
+            return dispatcher_equipment_detail_error('authentication_required', status=401)
+    else:
+        allowed = control_access_allowed(request, access, role_codes={'dispatcher', 'admin', 'manager'})
+    if not allowed:
         return dispatcher_equipment_detail_error('forbidden', status=403)
     if category not in {'equipment', 'complex'}:
         return dispatcher_equipment_detail_error('card_not_found', status=404)
@@ -6568,10 +6699,31 @@ def dispatcher_equipment_detail_view(request, category, equipment_id):
         request,
         access_override=access,
         **tablet_overrides,
+        deputy_viewer=deputy_viewer,
+        signed_board_read=getattr(request, 'field_verified_truck_card_read', False),
         equipment_detail={
             'card_key': card_key,
             'state_version': state_version,
         },
+    )
+
+
+@require_GET
+@never_cache
+def deputy_dispatcher_control_view(request):
+    state = role_session_state(request)
+    access = state['access']
+    if access and access.role.code != 'deputy_mining_manager':
+        return JsonResponse({'authenticated': False}, status=403)
+    if not access or not state['is_active']:
+        if request.GET.get('_operational_fragment') == 'dispatcher':
+            return JsonResponse({'authenticated': False}, status=401)
+        return redirect(role_app_public_url(request, 'deputy_mining_manager'))
+    return dispatcher_control_view(
+        request,
+        access_override=access,
+        deputy_viewer=True,
+        context_overrides={'deputy_dispatcher_login_url': role_app_public_url(request, 'deputy_mining_manager')},
     )
 
 
@@ -6583,11 +6735,14 @@ def dispatcher_control_view(
     dispatcher_header_override=None,
     context_overrides=None,
     equipment_detail=None,
+    deputy_viewer=False,
+    signed_board_read=False,
 ):
     requested_fragment = request.GET.get('_operational_fragment', '').strip()
-    reconcile_due_haul_assignments()
-    reconcile_expired_free_bucket_acceptances()
-    reconcile_expired_manual_trips()
+    if not (deputy_viewer or signed_board_read):
+        reconcile_due_haul_assignments()
+        reconcile_expired_free_bucket_acceptances()
+        reconcile_expired_manual_trips()
     # Просроченные смены закрывает сервер по таймеру (close_expired_shifts),
     # а не загрузка пульта: момент закрытия не должен зависеть от того, открыл
     # ли кто-то браузер.
@@ -6606,7 +6761,8 @@ def dispatcher_control_view(
         if equipment_detail:
             return dispatcher_equipment_detail_error('authentication_required', status=401)
         return redirect('role_home')
-    if enforce_dispatcher_access and access.role.code not in {'dispatcher', 'admin', 'manager'}:
+    role_codes = {'deputy_mining_manager'} if deputy_viewer else {'dispatcher', 'admin', 'manager'}
+    if enforce_dispatcher_access and access.role.code not in role_codes:
         if equipment_detail:
             return dispatcher_equipment_detail_error('forbidden', status=403)
         return redirect('role_home')
@@ -6658,6 +6814,7 @@ def dispatcher_control_view(
         return protect_dispatcher_equipment_detail_response(response)
     context = {
             'access': access,
+            'deputy_dispatcher_viewer': deputy_viewer,
             'dispatcher_header': dispatcher_header,
             'dispatcher_dashboard': dispatcher_dashboard,
             'dispatcher_page_title': 'Горный диспетчер',
@@ -6688,7 +6845,11 @@ def dispatcher_control_view(
     if context_overrides:
         context.update(context_overrides)
 
-    response = render(request, 'trips/dispatcher_control.html', context)
+    context['dispatcher_can_cancel_trip'] = (
+        access.role.code in {'dispatcher', 'admin'} and not is_tablet_control_request(request)
+    )
+    template = 'trips/includes/dispatcher_board.html' if signed_board_read else 'trips/dispatcher_control.html'
+    response = render(request, template, context)
     if requested_fragment in {'dispatcher', 'mining_master'}:
         selector = '.dispatcher-board' if requested_fragment == 'dispatcher' else '.mm-mobile-shell'
         fragment_extra = {}
@@ -6734,6 +6895,22 @@ def dispatcher_cancel_assignment_view(request, assignment_id):
         lock_mutation_access=lock_dispatcher_mutation_access,
         action_logger=log_dispatcher_action,
     )
+
+
+@require_GET
+def dispatcher_trip_history_view(request, equipment_id):
+    access = (
+        EmployeeAccess.objects.select_related('employee', 'role')
+        .filter(pk=request.session.get('employee_access_id'), is_active=True).first()
+    )
+    if is_tablet_control_request(request) or not control_access_allowed(
+        request, access, role_codes={'dispatcher', 'admin'},
+    ):
+        return JsonResponse({'error': 'Доступ к рейсам ограничен.'}, status=403)
+    equipment = Equipment.objects.select_related('equipment_type').filter(pk=equipment_id).first()
+    if not equipment or not equipment_is_truck(equipment):
+        return JsonResponse({'error': 'Самосвал не найден.'}, status=404)
+    return JsonResponse({'trips': dispatcher_trip_history_payload(equipment_id, now=command_time(request))})
 
 
 @transaction.atomic
@@ -6785,8 +6962,8 @@ WORKPLACE_SHIFT_SCHEDULE = {
 def workplace_shift_period_end(shift):
     """Конец смены роли со своим расписанием (диспетчер, горный мастер).
 
-    Окно определяем по времени открытия: смена, начатая днём, кончается вечером,
-    начатая вечером — утром следующего дня, начатая ночью — этим же утром.
+    Для диспетчера период выбирается так же, как при открытии пульта.
+    Для горного мастера он определяется по часам его рабочего графика.
     Для техники вернётся None: у неё производственные часы.
     """
     from datetime import datetime as _datetime, time as _time, timedelta as _timedelta
@@ -6797,6 +6974,14 @@ def workplace_shift_period_end(shift):
         return None
     day_hour, night_hour = schedule
     local = business_localtime(shift.opened_at)
+    if shift.workplace_code == 'dispatcher':
+        # Диспетчер может принять смену с 07:00 или 19:00. Отсечка сдачи
+        # предыдущей смены не должна закрывать принятую сменщиком.
+        context = production_shift_context(local)
+        if context.shift_type == ShiftType.DAY:
+            return _datetime.combine(context.production_date, _time(night_hour), tzinfo=BUSINESS_TIME_ZONE)
+        return _datetime.combine(context.production_date + _timedelta(days=1), _time(day_hour), tzinfo=BUSINESS_TIME_ZONE)
+
     opened_time = local.time().replace(tzinfo=None)
     day_start = _time(day_hour, 0)
     night_start = _time(night_hour, 0)
@@ -6828,6 +7013,14 @@ def shift_auto_close_at(shift):
         # первой смены это двадцать часов, у второй — восемь утра. Сменщика,
         # заступившего в восемь, отсечка этого же утра не касается.
         close_at = next_shift_auto_close_cutoff(period_end)
+        # Открытие после отсечки своей назначенной смены не должно получать
+        # дедлайн в прошлом (например, вторая смена, открытая после 08:00).
+        # Номер и производственная дата остаются прежними; выбираем только
+        # ближайшую штатную отсечку строго после фактического открытия.
+        if close_at <= shift.opened_at:
+            close_at = next_shift_auto_close_cutoff(
+                shift.opened_at + timedelta(microseconds=1)
+            )
     # Страховку по времени здесь не применяем: она обрубала бы смену раньше её
     # законной отсечки (смена второй смены, открытая днём, закрывалась ночью).
     return close_at
@@ -6838,11 +7031,11 @@ equipment_shift_auto_close_at = shift_auto_close_at
 
 
 def auto_close_expired_equipment_shifts(now=None):
-    """13 часов с открытия — смена техники закрывается сама как незакрытая сотрудником.
+    """Закрыть незавершённые смены после их расчётной производственной отсечки.
 
-    Смена длится 12 часов; лишний час — запас, чтобы сотрудник без связи успел
-    попросить диспетчера закрыть смену по согласованию. Вызывается таймером
-    (close_expired_shifts) и при каждой загрузке пульта.
+    Расчётная отсечка новой смены всегда позже её открытия. Дополнительно
+    сохраняется минимальный возраст в 30 минут. Вызывается серверным таймером
+    (close_expired_shifts); функция сама не зависит от присутствия клиента.
     """
     now = now or timezone.now()
     closed = []

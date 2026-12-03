@@ -1,6 +1,6 @@
 import json
 import mimetypes
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden, JsonResponse
@@ -38,6 +39,8 @@ from shifts.services import (
     shift_plan_totals_for_dates,
 )
 from trips.dispatcher_header import build_dispatcher_header_context
+from trips.dispatcher_downtime_projection import format_dispatcher_downtime_duration
+from trips.dispatcher_duty import log_dispatcher_action
 from trips.tablet_control import get_control_shift, is_tablet_master_request
 from trips.models import (
     DispatcherActionLog,
@@ -83,6 +86,8 @@ from .driver_rating_scope_membership import (
     discover_driver_rating_current_scope,
 )
 from .forms import PilotFeedbackForm
+from .management_shift_history import build_shift_history
+from .management_overview_hours import equipment_hour_breakdown
 from .hourly_grid import build_hourly_grid, hourly_grid_payload
 from .dispatcher_shift_forms import (
     build_dispatcher_shift_report,
@@ -118,6 +123,7 @@ from .shift_analytics import (
     build_excavator_dynamics,
     build_shift_analytics,
     load_shift_analytics_data,
+    trip_loading_shift_type,
 )
 
 
@@ -3569,7 +3575,10 @@ def update_shift_report_trip(request, access, selected_date, shift_type, report_
             return barrier_response
         trip = (
             Trip.objects
-            .select_for_update()
+            # `actual_dump_point` необязательная связь: PostgreSQL не даёт взять
+            # FOR UPDATE на nullable стороне outer join, поэтому блокируем только
+            # строку рейса (of=('self',)), а связанные таблицы читаем как обычно.
+            .select_for_update(of=('self',))
             .select_related('rock_type', 'actual_dump_point', 'dump_point', 'truck', 'excavator')
             .get(pk=trip_id, status=TripStatus.COMPLETED)
         )
@@ -3584,6 +3593,7 @@ def update_shift_report_trip(request, access, selected_date, shift_type, report_
             'downtime_text': trip.downtime_text,
             'note': trip.note,
         }
+        before_names = {'rock_type_id': trip.rock_type, 'actual_dump_point_id': trip.actual_dump_point}
         try:
             trip.volume_m3 = parse_report_decimal(
                 request.POST.get('volume_m3'), 'Объём', Decimal('99999999.99'),
@@ -3635,12 +3645,24 @@ def update_shift_report_trip(request, access, selected_date, shift_type, report_
         }
         changed = [field for field in before if before[field] != after[field]]
         if changed:
-            DispatcherActionLog.objects.create(
-                actor=access.employee,
+            labels = {'volume_m3': 'Объём, м³', 'tonnage': 'Масса, т', 'transport_distance_km': 'Плечо, км',
+                      'loading_horizon': 'Горизонт', 'loading_block': 'Блок', 'rock_type_id': 'Порода',
+                      'actual_dump_point_id': 'Точка разгрузки', 'downtime_text': 'Простой', 'note': 'Примечание'}
+            after_names = {'rock_type_id': trip.rock_type, 'actual_dump_point_id': trip.actual_dump_point}
+            def display(value):
+                return '—' if value is None or value == '' else str(value)
+
+            changes = [
+                f'{labels[key]}: {display(before_names.get(key, before[key]))} → {display(after_names.get(key, after[key]))}'
+                for key in changed
+            ]
+            log_dispatcher_action(
+                actor=access.employee, access=access, request=request,
                 action_type='report_source_correction',
                 trip=trip,
                 shift=trip.loading_shift or trip.unloading_shift,
                 target_summary=f'Коррекция рейса №{trip.id}: {", ".join(changed)}'[:255],
+                duty_detail=' · '.join(changes),
                 reason=reason[:255],
             )
         messages.success(request, f'Данные рейса №{trip.id} обновлены. Отчёт пересчитан.')
@@ -4338,8 +4360,8 @@ def volume_report_view(request):
     access_id = request.session.get('employee_access_id')
     if not access_id:
         return redirect('login')
-    access = get_report_access(request)
-    if not access or (access.role.code not in {'dispatcher', 'admin', 'manager'} and not is_tablet_master_request(request, access)):
+    access = get_reports_access(request, {'dispatcher', 'admin', 'manager', 'site_manager'})
+    if not access:
         return redirect('role_home')
 
     trips = Trip.objects.filter(status=TripStatus.COMPLETED).select_related(
@@ -4391,8 +4413,8 @@ def volume_report_export_view(request):
     access_id = request.session.get('employee_access_id')
     if not access_id:
         return redirect('login')
-    access = get_report_access(request)
-    if not access or (access.role.code not in {'dispatcher', 'admin', 'manager'} and not is_tablet_master_request(request, access)):
+    access = get_reports_access(request, {'dispatcher', 'admin', 'manager', 'site_manager'})
+    if not access:
         return redirect('role_home')
 
     trips = Trip.objects.filter(status=TripStatus.COMPLETED).select_related(
@@ -4446,7 +4468,7 @@ def shift_analytics_report_context(request):
 
 
 def shift_analytics_report_view(request):
-    access = get_reports_access(request, {'dispatcher', 'admin', 'manager'})
+    access = get_reports_access(request, {'dispatcher', 'admin', 'manager', 'site_manager'})
     if not access:
         return redirect('login' if not request.session.get('employee_access_id') else 'role_home')
     return render(
@@ -4511,10 +4533,11 @@ def management_dynamics_report_context(request):
 
 
 MANAGEMENT_REPORT_ROLE_CODES = frozenset({'admin', 'manager'})
+MANAGEMENT_OVERVIEW_ROLE_CODES = MANAGEMENT_REPORT_ROLE_CODES | {'site_manager'}
 
 
 def management_dynamics_view(request):
-    access = get_reports_access(request, MANAGEMENT_REPORT_ROLE_CODES)
+    access = get_reports_access(request, MANAGEMENT_OVERVIEW_ROLE_CODES)
     if not access:
         return redirect('login' if not request.session.get('employee_access_id') else 'role_home')
     return render(
@@ -4543,7 +4566,7 @@ def append_shift_analytics_rows(sheet, title, rows, headers, getters):
 
 
 def shift_analytics_report_export_view(request):
-    access = get_reports_access(request, {'dispatcher', 'admin', 'manager'})
+    access = get_reports_access(request, {'dispatcher', 'admin', 'manager', 'site_manager'})
     if not access:
         return redirect('login' if not request.session.get('employee_access_id') else 'role_home')
     context = shift_analytics_report_context(request)
@@ -4682,7 +4705,7 @@ def downtime_report_context(request):
 
 
 def downtime_report_view(request):
-    access = get_reports_access(request, {'admin', 'dispatcher', 'manager', 'mechanic'})
+    access = get_reports_access(request, {'admin', 'dispatcher', 'manager', 'mechanic', 'site_manager'})
     if not access:
         return redirect('login' if not request.session.get('employee_access_id') else 'role_home')
     return render(
@@ -4702,7 +4725,7 @@ def downtime_report_view(request):
 
 
 def downtime_report_export_view(request):
-    access = get_reports_access(request, {'admin', 'dispatcher', 'manager', 'mechanic'})
+    access = get_reports_access(request, {'admin', 'dispatcher', 'manager', 'mechanic', 'site_manager'})
     if not access:
         return redirect('login' if not request.session.get('employee_access_id') else 'role_home')
     context = downtime_report_context(request)
@@ -4851,6 +4874,10 @@ def get_reports_access(request, allowed_roles):
         'dispatcher' in allowed_roles and is_tablet_master_request(request, access)
     ):
         return None
+    if access.role.code == 'site_manager':
+        from users.views import get_current_access
+
+        return get_current_access(request)
     return access
 
 
@@ -5820,8 +5847,19 @@ def build_customer_daily_report(selected_date):
     }
 
 
-def customer_daily_report_context(request):
-    selected_date = parse_customer_report_date(request)
+def management_report_date(request):
+    return (
+        parse_filter_date(request.GET.get('date'))
+        or parse_filter_date(request.GET.get('overview_date'))
+        or production_work_date()
+    )
+
+
+def customer_daily_report_context(request, access):
+    if access.role.code in MANAGEMENT_OVERVIEW_ROLE_CODES and not getattr(request, 'mining_master_tablet_control', False):
+        selected_date = management_report_date(request)
+    else:
+        selected_date = parse_customer_report_date(request)
     report = build_customer_daily_report(selected_date)
     return {
         **report,
@@ -5832,11 +5870,11 @@ def customer_daily_report_context(request):
 
 
 def customer_daily_report_view(request):
-    access = get_reports_access(request, {'dispatcher', 'admin', 'manager'})
+    access = get_reports_access(request, {'dispatcher', 'admin', 'manager', 'site_manager'})
     if not access:
         return redirect('login' if not request.session.get('employee_access_id') else 'role_home')
 
-    report_context = customer_daily_report_context(request)
+    report_context = customer_daily_report_context(request, access)
     return render(
         request,
         'reports/customer_daily_report.html',
@@ -5926,11 +5964,11 @@ def append_customer_reconciliation_sheet(workbook, reconciliation_rows):
 
 
 def customer_daily_report_export_view(request):
-    access = get_reports_access(request, {'dispatcher', 'admin', 'manager'})
+    access = get_reports_access(request, {'dispatcher', 'admin', 'manager', 'site_manager'})
     if not access:
         return redirect('login' if not request.session.get('employee_access_id') else 'role_home')
 
-    context = customer_daily_report_context(request)
+    context = customer_daily_report_context(request, access)
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = 'Суточный отчет'
@@ -6013,7 +6051,52 @@ def customer_daily_report_export_view(request):
     return response
 
 
-def management_dashboard_context(request, access):
+def management_overview_sources(daily_trips, loading_trips, excavator_rows, date, *, can_open_history):
+    def card_link(equipment_id, work_date, shift_type):
+        if not can_open_history:
+            return ''
+        query = urlencode({'date': work_date.isoformat(), 'shift_type': shift_type})
+        return f"{reverse('management_shift_history_detail', args=[equipment_id])}?{query}#history-card"
+
+    excavators = {}
+    for trip in loading_trips:
+        shift_type = trip_loading_shift_type(trip)
+        if trip.excavator_id not in excavators or shift_type == 'night':
+            excavators[trip.excavator_id] = (trip.excavator.garage_number, shift_type)
+    loaded = []
+    for item in excavator_rows:
+        key = item['group_key']
+        number, shift_type = excavators[key]
+        loaded.append({
+            'equipment_id': key, 'number': number, 'count': item['loaded_count'], 'volume': item['volume_m3'],
+            'card_url': card_link(key, date, shift_type),
+        })
+
+    trucks = {}
+    for trip in daily_trips:
+        key = trip['truck_id']
+        if key not in trucks:
+            opened = trip['unloading_shift__opened_at']
+            if opened:
+                shift_type = trip['unloading_shift__shift_type']
+                card_date = production_work_date_for_shift(opened, shift_type)
+            else:
+                shift = production_shift_context(trip['completed_at'] or trip['created_at'])
+                card_date, shift_type = shift.production_date, shift.shift_type
+            trucks[key] = {
+                'equipment_id': key, 'number': trip['truck__garage_number'], 'count': 0, 'volume': Decimal('0'),
+                'card_url': card_link(key, card_date, shift_type),
+            }
+        trucks[key]['count'] += 1
+        trucks[key]['volume'] += trip['volume_m3'] or 0
+    completed = sorted(trucks.values(), key=lambda row: (-row['volume'], -row['count'], row['number']))
+    return (
+        {'key': 'loaded', 'title': 'Погрузка по экскаваторам', 'label': 'Экскаватор', 'rows': loaded},
+        {'key': 'completed', 'title': 'Завершённые рейсы по самосвалам', 'label': 'Самосвал', 'rows': completed},
+    )
+
+
+def management_dashboard_context(request, access, *, include_equipment_hours=False):
     completed_trips = Trip.objects.filter(status=TripStatus.COMPLETED).select_related(
         'truck',
         'truck__equipment_type',
@@ -6031,7 +6114,9 @@ def management_dashboard_context(request, access):
         .select_related('equipment', 'equipment__equipment_type', 'reason', 'employee')
         .order_by('started_at')
     )
-    selected_date = parse_customer_report_date(request)
+    selected_date = management_report_date(request)
+    as_of = timezone.now()
+    overview_start, overview_end = production_day_bounds(selected_date)
     shift_analytics_source = load_shift_analytics_data(selected_date)
     shift_analytics = build_shift_analytics(
         selected_date,
@@ -6086,6 +6171,7 @@ def management_dashboard_context(request, access):
         )
         .order_by('completed_at', 'created_at')
         .values(
+            'id',
             'volume_m3',
             'tonnage',
             'planned_volume_m3',
@@ -6095,8 +6181,12 @@ def management_dashboard_context(request, access):
             'loading_shift__opened_at',
             'loading_shift__shift_type',
             'unloading_shift__shift_type',
+            'unloading_shift__opened_at',
             'excavator__garage_number',
+            'truck_id',
+            'truck__garage_number',
             'rock_type__name',
+            'actual_dump_point__name',
         )
     )
     daily_trip_rows = [
@@ -6106,6 +6196,30 @@ def management_dashboard_context(request, access):
     ]
     daily_total_volume = sum((trip['volume_m3'] or 0) for trip in daily_trip_rows)
     daily_total_tonnage = sum((trip['tonnage'] or 0) for trip in daily_trip_rows)
+    overview_completed_trips = sorted(
+        daily_trip_rows, key=lambda trip: trip['completed_at'] or trip['created_at'], reverse=True,
+    )
+    overview_can_open_history = (
+        access.role.code == 'manager'
+        and not getattr(request, 'observer_mode', False)
+        and role_session_state(request, access)['is_active']
+    )
+    employee_scope = None
+    if overview_can_open_history and settings.PORTAL_EMPLOYEE_SCOPE_PROVIDER:
+        site_employees = active_employees()
+        overview_can_open_history = site_employees.filter(pk=access.employee_id).exists()
+        employee_scope = site_employees.order_by().values('pk')
+    overview_sources = management_overview_sources(
+        overview_completed_trips, shift_analytics_source['loading_trips'], shift_analytics['excavator_rows'],
+        selected_date, can_open_history=overview_can_open_history,
+    )
+    overview_hours = loading_profile = None
+    if include_equipment_hours and overview_can_open_history:
+        overview_hours, loading_profile = equipment_hour_breakdown(
+            selected_date, as_of, overview_sources, shift_analytics['loading_trips'], overview_completed_trips,
+            employee_scope=employee_scope,
+        )
+    loading_statuses = Counter(trip.status for trip in shift_analytics['loading_trips'])
     trend_dates = [
         trend_start + timedelta(days=day_offset)
         for day_offset in range(7)
@@ -6168,7 +6282,7 @@ def management_dashboard_context(request, access):
     max_daily_shift_plan = max((item['plan'] for item in daily_shift_totals.values()), default=Decimal('0'))
     for key in ('day', 'night', 'unknown'):
         item = daily_shift_totals[key]
-        if key == 'unknown' and item['trip_count'] == 0:
+        if key == 'unknown' and not item['trip_count'] and not item['plan']:
             continue
         daily_shift_comparison.append({
             **item,
@@ -6256,11 +6370,32 @@ def management_dashboard_context(request, access):
             {'label': 'Пилот', 'href': reverse('pilot_report_checklist')},
         ],
         'selected_date': selected_date,
+        'overview_start': overview_start,
+        'overview_end': overview_end,
+        'overview_completed_rows': overview_completed_trips[:8],
+        'overview_has_tonnage': any(trip['tonnage'] is not None for trip in daily_trip_rows),
+        'overview_sources': overview_sources,
+        'overview_hours': overview_hours,
+        'overview_hours_json': (
+            json.dumps(overview_hours, cls=DjangoJSONEncoder, ensure_ascii=False, separators=(',', ':'))
+            if overview_hours else ''
+        ),
+        'overview_loading_profile': loading_profile,
+        'overview_downtime_duration': format_dispatcher_downtime_duration(
+            round(shift_analytics['totals']['downtime_hours'] * 60) * 60,
+        ),
+        'overview_loading_outcomes': (
+            ('Завершены', loading_statuses[TripStatus.COMPLETED]),
+            ('Ожидают разгрузки', loading_statuses[TripStatus.LOADED_WAITING_UNLOAD]),
+            ('Без контроля разгрузки', loading_statuses[TripStatus.UNCONTROLLED]),
+        ),
+        'overview_can_open_history': overview_can_open_history,
         'daily_plan_total': daily_plan_total,
         'daily_plan_source': daily_plan_source,
         'daily_total_volume': daily_total_volume,
         'daily_deviation': daily_deviation,
         'daily_plan_completion_percent': daily_plan_completion_percent,
+        'overview_plan_difference': abs(daily_deviation),
         'daily_plan_completion_css': str(daily_plan_completion_percent or 0),
         'daily_plan_completion_class': daily_plan_completion_class,
         'daily_total_tonnage': daily_total_tonnage,
@@ -6269,8 +6404,6 @@ def management_dashboard_context(request, access):
         'daily_top_rocks': daily_top_rocks,
         'shift_analytics': shift_analytics,
         'shift_analytics_totals': shift_analytics['totals'],
-        'shift_analytics_excavator_rows': shift_analytics['excavator_rows'][:4],
-        'shift_analytics_truck_rows': shift_analytics['truck_rows'][:4],
         'shift_analytics_downtime_reason_rows': shift_analytics['downtime_reason_rows'][:4],
         'shift_analytics_shift_cards': shift_analytics_shift_cards,
         'daily_max_excavator_volume': daily_max_excavator_volume,
@@ -6311,10 +6444,91 @@ def management_dashboard_context(request, access):
 
 
 def management_dashboard_view(request):
-    access = get_reports_access(request, MANAGEMENT_REPORT_ROLE_CODES)
+    access = get_reports_access(request, MANAGEMENT_OVERVIEW_ROLE_CODES)
     if not access:
         return redirect('login' if not request.session.get('employee_access_id') else 'role_home')
-    return render(request, 'reports/management_dashboard.html', management_dashboard_context(request, access))
+    version = (
+        OperationalStateVersion.objects.filter(key='production').values_list('version', flat=True).first()
+        or 0
+    )
+    context = management_dashboard_context(request, access, include_equipment_hours=True)
+    if request.GET.get('_operational_fragment') == 'management-overview':
+        return operational_fragment_response(
+            render(request, 'reports/management_overview_content.html', context),
+            screen='management-overview',
+            selector='[data-management-overview-live]',
+            version=version,
+        )
+    context['operational_state_version'] = version
+    return render(request, 'reports/management_dashboard.html', context)
+
+
+@never_cache
+@require_GET
+def management_shift_history_view(request, equipment_id=None, *, deputy=False):
+    access = get_reports_access(request, {'deputy_mining_manager' if deputy else 'manager'})
+    if not access and not request.session.get('employee_access_id'):
+        return redirect('login')
+    if (
+        not access or getattr(request, 'observer_mode', False)
+        or not role_session_state(request, access)['is_active']
+    ):
+        return HttpResponseForbidden('Раздел доступен руководству участка.')
+
+    # DriverForm has one site per installation. Where an employee scope is
+    # configured, require membership and include only records attributable to it.
+    employee_scope = None
+    if settings.PORTAL_EMPLOYEE_SCOPE_PROVIDER:
+        site_employees = active_employees()
+        if not site_employees.filter(pk=access.employee_id).exists():
+            return HttpResponseForbidden('Раздел доступен руководству участка.')
+        employee_scope = site_employees.order_by().values('pk')
+
+    now = timezone.now()
+    current = production_shift_context(now)
+    date = parse_filter_date(request.GET.get('date'))
+    if not date or date.year in (1, 9999):
+        date = current.production_date
+    shift_type = request.GET.get('shift_type')
+    if shift_type not in ShiftType.values:
+        shift_type = current.shift_type
+    card_fragment = equipment_id is not None and request.GET.get('_fragment') == 'card'
+    context = build_shift_history(
+        date, shift_type, equipment_id, employee_scope, now=now, include_fleet_status=not card_fragment,
+    )
+    if equipment_id is not None and context['equipment'] is None:
+        raise Http404('Техника недоступна для выбранной смены.')
+
+    filter_labels = {
+        'all': 'Все события', 'shift': 'Смена', 'trip': 'Рейсы', 'downtime': 'Простои',
+    }
+    if context['equipment_kind'] == 'truck':
+        filter_labels.update(trip='Погрузки', unload='Разгрузки')
+    event_filter = request.GET.get('event')
+    if event_filter not in filter_labels:
+        event_filter = 'all'
+    events = context.get('events', [])
+    visible_events = [event for event in events if event_filter in ('all', event.kind)]
+    query = {'date': date.isoformat(), 'shift_type': shift_type}
+    template = 'reports/management_shift_history.html'
+    if card_fragment:
+        template = 'reports/includes/management_shift_history_card.html'
+    return render(request, template, {
+        **context,
+        'access': access,
+        'history_is_deputy': deputy,
+        'history_list_route': 'deputy_shift_history' if deputy else 'management_shift_history',
+        'history_detail_route': 'deputy_shift_history_detail' if deputy else 'management_shift_history_detail',
+        'date_value': query['date'],
+        'shift_type': shift_type,
+        'shift_query': urlencode(query),
+        'visible_events': visible_events,
+        'event_filter': event_filter,
+        'event_filters': [
+            (label, urlencode({**query, 'event': kind}), kind == event_filter)
+            for kind, label in filter_labels.items()
+        ],
+    })
 
 
 @require_GET
@@ -6357,7 +6571,7 @@ def style_management_export_sheet(sheet):
 
 
 def management_dashboard_export_view(request):
-    access = get_reports_access(request, MANAGEMENT_REPORT_ROLE_CODES)
+    access = get_reports_access(request, MANAGEMENT_OVERVIEW_ROLE_CODES)
     if not access:
         return redirect('login' if not request.session.get('employee_access_id') else 'role_home')
 

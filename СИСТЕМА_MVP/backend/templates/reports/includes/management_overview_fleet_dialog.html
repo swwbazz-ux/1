@@ -1,0 +1,31 @@
+{% load static l10n %}
+<dialog class="overview-dialog" id="overview-source-{{ source.key }}" data-overview-source="{{ source.key }}" aria-labelledby="fleet-title-{{ source.key }}">
+    <header class="overview-dialog-head">
+        <div><p>Производственные сутки · {{ selected_date|date:"d.m.Y" }}</p><h2 id="fleet-title-{{ source.key }}">{{ source.title }}</h2></div>
+        <form method="dialog"><button class="overview-close" aria-label="Закрыть список техники">Закрыть</button></form>
+    </header>
+    {% if source.rows %}
+        <div class="overview-fleet-total"><strong>{{ volume|floatformat:"-2g" }} м³</strong><span>Рейсов <b>{{ trips }}</b></span></div>
+        <ul class="overview-fleet">
+            {% for item in source.rows %}
+                <li class="overview-machine-tile">
+                    <div class="overview-tile-head"><div><span>{{ source.label }}</span><strong>№{{ item.number }}</strong></div><img src="{% static icon %}" alt="" width="68" height="46"></div>
+                    <div class="overview-tile-amount"><strong>{% if item.volume_unknown %}Объём не указан{% else %}{{ item.volume|floatformat:"-2g" }} м³{% endif %}</strong><span>Рейсов <b>{{ item.count }}</b></span></div>
+                    {% if volume and not item.volume_unknown %}
+                        <div class="overview-tile-share"><span>Доля объёма</span><strong>{% widthratio item.volume volume 100 %}%</strong></div>
+                        <div class="overview-share-track" aria-hidden="true"><i style="width: {% widthratio item.volume volume 100 %}%"></i></div>
+                    {% endif %}
+                    {% if item.card_url %}
+                        <span class="overview-source-link">История смены</span>
+                        <a class="overview-tile-hit" href="{{ item.card_url }}" aria-label="{{ source.label }} №{{ item.number }}"
+                            aria-haspopup="dialog" data-overview-machine data-overview-hours="{{ item.hours_key }}"
+                            data-operation="{% if source.key == 'loaded' %}Погружено{% else %}Разгружено{% endif %}"
+                            data-volume="{% if not item.volume_unknown %}{{ item.volume|unlocalize }}{% endif %}" data-trips="{{ item.count|unlocalize }}"></a>
+                    {% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="overview-dialog-empty">Записей за выбранные сутки пока нет.</p>
+    {% endif %}
+</dialog>

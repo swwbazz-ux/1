@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from django.core import signing
 from django.core.exceptions import ValidationError
 from . import field_commands, field_portrait, field_reports, field_signing
-from django.db import transaction, IntegrityError
+from django.db import connection, transaction, IntegrityError
 from django.db.models import Q
 from django.http import JsonResponse, Http404
 from django.middleware.csrf import get_token
@@ -23,12 +23,14 @@ from core.models import (
     OfflineFieldEvent,
     OfflineFieldEventConflict,
     OfflineFieldEventStatus,
+    OperationalStateVersion,
     lock_production_state,
     bump_operational_state,
 )
+from core.snapshot import operational_snapshot_transaction
 from references.models import Equipment
 from shifts.models import EmployeeShift
-from shifts.services import lock_active_employee_for_shift
+from shifts.services import can_work_parallel_roles, employee_shift_scope, lock_active_employee_for_shift
 from users.active_role import role_session_state
 from users.forms import is_valid_russian_mobile_phone, normalize_phone
 from users.mining_master_tablet_auth import _eligible, _version
@@ -45,6 +47,12 @@ PROTOCOL = "master-field/1"
 SALT = "mining-master-field-ticket-v1"
 EVENT_PREFIX = "master.field."
 EVENT_TYPES = {"shift.open", "shift.close", "draft.save", "live.save", "draft.apply"}
+QUEUE_ORDER_VERSION = 1
+FINAL_CONFLICT_CODES = {
+    "assignment_changed", "dependency_rejected", "downtime_changed", "report_changed",
+    "settings_changed", "shift_closed", "state_conflict", "target_changed",
+    "template_changed", "trip_changed", "worker_shift_changed", "zone_changed",
+}
 TICKET_AGE = 7 * 24 * 60 * 60
 IDENTITY_FIELDS = (
     "id",
@@ -119,7 +127,15 @@ def _shared_draft(live):
     return {"revision": 0, "payload": live}
 
 
-def _snapshot(access, device, *, live=None, v2=False):
+def _server_local_shift_id(device, shift_id):
+    digest = hashlib.sha256(f"{device}:master-shift:{shift_id}".encode()).hexdigest()
+    return str(UUID(hex=digest[:32], version=4))
+
+
+def _snapshot(access, device, *, live=None, v2=False, version=None):
+    if version is None:
+        # Legacy callers and write acknowledgements share the production lock.
+        version = lock_production_state().version
     current = live or _live_state()
     shift = _own_shift(access)
     local_id = None
@@ -138,13 +154,7 @@ def _snapshot(access, device, *, live=None, v2=False):
             .first()
         )
         local_id = binding.context_snapshot.get("local_shift_id") if binding else None
-        local_id = local_id or str(
-            UUID(
-                hex=hashlib.sha256(f"{device}:master-shift:{shift.pk}".encode()).hexdigest()[:32],
-                version=4,
-            )
-        )
-    version = lock_production_state().version
+        local_id = local_id or _server_local_shift_id(device, shift.pk)
     snapshot = {
         "actor": _actor(access),
         "server_version": version,
@@ -160,7 +170,17 @@ def _snapshot(access, device, *, live=None, v2=False):
     }
 
     if v2:
+        blocking_id = None
+        if not shift:
+            blocking_id = (
+                mining_master_shift_queryset().exclude(employee_id=access.employee_id)
+                .values_list("pk", flat=True).first()
+            )
+        snapshot["blocking_shift"] = {"server_id": blocking_id} if blocking_id else None
         snapshot["portrait_revision"] = field_portrait.revision(access.employee)
+        snapshot["can_archive_duplicate_shift"] = True
+        snapshot["queue_archive_version"] = 2
+        snapshot["queue_order_version"] = QUEUE_ORDER_VERSION
         snapshot["live_tokens"] = {"trucks": current[0]["trucks"], "zones": current[0]["zones"]}
         return field_commands.enrich_snapshot(access, snapshot)
     return snapshot
@@ -204,6 +224,12 @@ def _validate_event(raw, *, v2=False):
         )
     if v2:
         _v2_dependencies(raw)
+        if "previous_event_id" in raw:
+            previous = raw["previous_event_id"]
+            if (raw["sequence"] == 1 and previous is not None) or (
+                raw["sequence"] > 1 and (not _uuid(previous) or previous == raw["id"])
+            ):
+                raise FieldProblem("invalid_predecessor", "Не подтверждён предыдущий номер журнала планшета.")
     identity = {key: raw.get(key) for key in IDENTITY_FIELDS}
     fingerprint = hashlib.sha256(
         json.dumps(identity, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
@@ -503,10 +529,12 @@ def _process(access, proof, event, occurred):
             raise FieldProblem(
                 "shift_mismatch", "Открытие смены должно сохранить свой исходный номер."
             )
-        lock_active_employee_for_shift(access.employee, role_code=ROLE)
+        employee = lock_active_employee_for_shift(access.employee, role_code=ROLE)
+        parallel_roles = can_work_parallel_roles(employee)
+        scope = employee_shift_scope(ROLE, parallel_roles=parallel_roles)
         if (
             EmployeeShift.objects.filter(
-                employee_id=access.employee_id, closed_at__isnull=True
+                scope, employee=employee, closed_at__isnull=True
             ).exists()
             or mining_master_shift_queryset().exists()
         ):
@@ -518,23 +546,26 @@ def _process(access, proof, event, occurred):
             .filter(Q(opened_at__gt=occurred) | Q(closed_at__gt=occurred))
             .exists()
             or EmployeeShift.objects.filter(
-                employee_id=access.employee_id, closed_at__gt=occurred
+                scope, employee=employee, closed_at__gt=occurred
             ).exists()
         ):
             raise FieldProblem(
                 "late_shift", "После этой смены уже началась другая. История сохранена для сверки."
             )
         shift = EmployeeShift.objects.create(
-            employee=access.employee,
-            opened_by=access.employee,
+            employee=employee,
+            opened_by=employee,
             workplace_code=ROLE,
+            parallel_role_slot=parallel_roles,
             shift_type=get_shift_type_for_now(occurred),
             opened_at=occurred,
         )
         return shift, {}
+    if event["type"] == "shift.close" and _is_archived_duplicate_close(access, event):
+        return None, {"reconciliation": "unbound_duplicate_close"}
     shift = _shift_for_event(access, proof, event, occurred)
     if event["type"] in field_commands.COMMANDS:
-        return shift, field_commands.execute(access, event, occurred)
+        return shift, field_commands.execute(access, event, occurred, shift=shift)
     if event["type"] == "shift.close":
         if OfflineFieldEvent.objects.filter(
             shift=shift, status=OfflineFieldEventStatus.ACCEPTED, occurred_at__gt=occurred
@@ -593,6 +624,18 @@ def _accepted_or_resolved(row):
     )
 
 
+def _final_conflict(row):
+    return row.status == OfflineFieldEventStatus.CONFLICT and row.result_payload.get("final") is True
+
+
+def _delivered(row):
+    return _accepted_or_resolved(row) or _final_conflict(row)
+
+
+def _settles_conflict(event, status, code):
+    return "previous_event_id" in event and status == "conflict" and code in FINAL_CONFLICT_CODES
+
+
 def _check_order(event):
     if event["type"] == "conflict.resolve":
         return
@@ -606,17 +649,26 @@ def _check_order(event):
     previous = OfflineFieldEvent.objects.filter(
         role_code=ROLE, device_id=event["device_id"], sequence=event["sequence"] - 1
     ).first()
-    if not previous or not _accepted_or_resolved(previous):
+    scoped = "previous_event_id" in event
+    if not previous or not (_delivered(previous) if scoped else _accepted_or_resolved(previous)):
         raise FieldProblem(
             "previous_event_required",
             "Сначала нужно доставить или сверить предыдущее действие планшета.",
             status="retry",
         )
+    if scoped:
+        previous_id = None if previous.event_type == field_signing.ENROLLMENT else previous.event_id
+        if event["previous_event_id"] != previous_id:
+            raise FieldProblem("invalid_predecessor", "Предыдущее действие в подписанном журнале не совпало.")
 
     for key in event["depends_on"]:
         prior = OfflineFieldEvent.objects.filter(
             event_id=key, role_code=ROLE, device_id=event["device_id"]
         ).first()
+        if scoped and prior and prior.sequence < event["sequence"] and _final_conflict(prior):
+            raise FieldProblem(
+                "dependency_rejected", "Связанное действие отклонено. Повторите операцию по актуальным данным."
+            )
         if not prior or prior.sequence >= event["sequence"] or not _accepted_or_resolved(prior):
             raise FieldProblem(
                 "dependency_required",
@@ -634,13 +686,13 @@ def _check_order(event):
 
 
 def _advance_sequence(key):
-    # A resolution can arrive ahead of its sequence. Advance only the confirmed
-    # contiguous prefix. The per-device advisory lock is held until commit.
+    # A final receipt consumes the sequence even when its effect was rejected.
+    # Semantic dependencies are checked separately. The device lock is held until commit.
     position = key.result_payload.get("contiguous_sequence", 0)
     for row in OfflineFieldEvent.objects.filter(
         device_id=key.device_id, role_code=ROLE, sequence__gt=position
     ).order_by("sequence"):
-        if row.sequence != position + 1 or not _accepted_or_resolved(row):
+        if row.sequence != position + 1 or not _delivered(row):
             break
         position = row.sequence
     if key.result_payload.get("contiguous_sequence", 0) != position:
@@ -648,9 +700,43 @@ def _advance_sequence(key):
         key.save(update_fields=["result_payload", "updated_at"])
 
 
+def _is_archived_duplicate_close(access, event):
+    deps = event.get("depends_on", [])
+    if event.get("format_version") != 2:
+        return False
+    prior = OfflineFieldEvent.objects.filter(
+        actor=access.employee,
+        access=access,
+        role_code=ROLE,
+        device_id=event["device_id"],
+        sequence=event["sequence"] - 1,
+        event_type=EVENT_PREFIX + "shift.open",
+        status=OfflineFieldEventStatus.CONFLICT,
+        error_code="shift_occupied",
+        shift__isnull=True,
+        result_payload__archive_close_event_id__isnull=False,
+    ).first()
+    if not prior:
+        return False
+    if not (
+        deps == [prior.event_id]
+        and not event.get("server_shift_id")
+        and not event["payload"]
+        and prior.result_payload.get("archive_close_event_id") == event["id"]
+        and prior.result_payload.get("resolved_by")
+        and prior.context_snapshot.get("local_shift_id") == event["local_shift_id"]
+        and prior.context_snapshot.get("actor_key") == event["actor_key"]
+        and prior.context_snapshot.get("actor_generation") == event["actor_generation"]
+    ):
+        raise FieldProblem("resolution_scope", "Завершение не соответствует отклонённой локальной смене.")
+    return True
+
+
 def _resolve(access, event):
     data = event["payload"]
-    if not _uuid(data.get("event_id")) or data.get("decision") != "accept_server":
+    decision = data.get("decision")
+    archival = decision == "archive_duplicate_shift"
+    if not _uuid(data.get("event_id")) or decision not in ("accept_server", "archive_duplicate_shift"):
         raise FieldProblem("invalid_resolution", "Не выбран конфликт и способ сверки.")
     prior = (
         OfflineFieldEvent.objects.select_for_update()
@@ -667,6 +753,22 @@ def _resolve(access, event):
     )
     if not prior:
         raise FieldProblem("resolution_target", "Указанное действие не находится на сверке.")
+    if archival:
+        close_id = data.get("close_event_id")
+        if (
+            event.get("format_version") != 2
+            or set(data) != {"event_id", "decision", "close_event_id"}
+            or not _uuid(close_id)
+            or close_id in {event["id"], prior.event_id}
+            or prior.sequence != event["sequence"] - 2
+            or prior.event_type != EVENT_PREFIX + "shift.open"
+            or prior.error_code != "shift_occupied"
+            or prior.shift_id is not None
+            or prior.context_snapshot.get("local_shift_id") != event["local_shift_id"]
+            or prior.result_payload.get("resolved_by")
+        ):
+            raise FieldProblem("resolution_scope", "Указанная пара не относится к отклонённой локальной смене.")
+        prior.result_payload = {**prior.result_payload, "archive_close_event_id": close_id}
     if not prior.result_payload.get("resolved_by"):
         prior.result_payload = {**prior.result_payload, "resolved_by": event["id"]}
         prior.save(update_fields=["result_payload", "updated_at"])
@@ -699,6 +801,16 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
                 message="Номер действия уже использован с другими данными.",
             )
         if existing.status != OfflineFieldEventStatus.RETRY:
+            # A rollback may have recorded this signed event using the former
+            # receipt rules. The original conflict can be settled without re-execution.
+            if (
+                v2 and not _accepted_or_resolved(existing) and not _final_conflict(existing)
+                and _settles_conflict(event, existing.result_payload.get("status"), existing.error_code)
+            ):
+                _check_order(event)
+                existing.result_payload = {**existing.result_payload, "final": True}
+                existing.save(update_fields=["result_payload", "updated_at"])
+                _advance_sequence(field_signing.registration(event["device_id"]))
             reply = {**existing.result_payload, "deduplicated": True}
             if v2 and _read_grant(access, proof):
                 reply["snapshot"] = _snapshot(access, event["device_id"], v2=True)
@@ -804,6 +916,8 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
                     key: val for key, val in after.items() if before.get(key) != val
                 }
             result = _reply(event, "applied")
+            if v2 and shift is not None:
+                result["server_shift_id"] = shift.pk
             receipt.shift = shift
             receipt.status = OfflineFieldEventStatus.ACCEPTED
             receipt.retryable = False
@@ -836,6 +950,7 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
                 if (
                     lock_production_state().version == state_version
                     and event["type"] != "conflict.resolve"
+                    and extra.get("reconciliation") != "unbound_duplicate_close"
                 ):
                     bump_operational_state(
                         "MasterField:" + event["type"],
@@ -869,6 +984,9 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
             else str(error)
         )
         result = _reply(event, status, code=code, message=message)
+        final = v2 and _settles_conflict(event, status, code)
+        if final:
+            result["final"] = True
         if v2 and _read_grant(access, proof):
             result["snapshot"] = _snapshot(access, event["device_id"], v2=True)
         receipt.status = (
@@ -887,6 +1005,8 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
                 "updated_at",
             ]
         )
+        if final:
+            _advance_sequence(field_signing.registration(event["device_id"]))
     return result
 
 
@@ -1020,21 +1140,324 @@ def _consume_personal_read(ticket, event, key, op):
     fresh[nonce] = now.timestamp()
     key.context_snapshot = {**key.context_snapshot, "used_read_challenges": fresh}
     key.save(update_fields=["context_snapshot", "updated_at"])
-    return access
+    return access, proof
+
+
+def authorize_tablet_stream(body):
+    """Consume a one-time device proof for one open shift."""
+    if not isinstance(body, dict) or body.get("protocol") != field_signing.PROTOCOL:
+        raise ValueError("invalid field protocol")
+    event, key, _ = field_signing.checked_event(body)
+    with transaction.atomic():
+        access, proof = _consume_personal_read(body.get("ticket"), event, key, "stream")
+        shift = _own_shift(access)
+        if (
+            not shift
+            or type(event.get("shift_id")) is not int
+            or event["shift_id"] != shift.pk
+            or event.get("actor_id") != access.employee_id
+            or event.get("actor_access_id") != access.pk
+        ):
+            raise FieldProblem("shift_scope_changed", "Смена мастера изменилась.", status="auth")
+    return {
+        "shift_id": shift.pk,
+        "employee_id": access.employee_id,
+        "access_id": access.pk,
+        "access_version": proof["access_version"],
+        "generation": proof["generation"],
+        "grant_until": proof["grant_until"],
+        "device_id": event["device_id"],
+        "fingerprint": key.fingerprint,
+    }
+
+
+def _current_tablet_read_access(grant):
+    access = (
+        EmployeeAccess.objects.select_related("employee", "role", "employee__contractor_organization")
+        .filter(pk=grant["access_id"], employee_id=grant["employee_id"])
+        .first()
+    )
+    if (
+        not _eligible(access)
+        or _version(access) != grant["access_version"]
+        or not _read_grant(access, grant)
+    ):
+        return None
+    key = field_signing.registration(grant["device_id"])
+    return access if key and key.fingerprint == grant["fingerprint"] else None
+
+
+def tablet_stream_grant_is_current(grant):
+    access = _current_tablet_read_access(grant)
+    return bool(
+        access
+        and mining_master_shift_queryset().filter(pk=grant["shift_id"], employee_id=access.employee_id).exists()
+    )
+
+
+def _queue_scope(access, device):
+    return OfflineFieldEvent.objects.filter(
+        device_id=device, role_code=ROLE, actor_id=access.employee_id, access_id=access.pk,
+        sequence__gt=0,
+    )
+
+
+def _queue_binding(scope, local_shift):
+    return (
+        scope.filter(
+            context_snapshot__local_shift_id=local_shift,
+            status=OfflineFieldEventStatus.ACCEPTED,
+            shift__isnull=False,
+        )
+        .order_by("sequence")
+        .first()
+    )
+
+
+def _queue_receipt(row):
+    return {
+        "id": row.event_id,
+        "sequence": row.sequence,
+        "type": row.event_type,
+        "status": row.status,
+        "code": row.error_code,
+        "shift_id": row.shift_id,
+        "local_shift_id": row.context_snapshot.get("local_shift_id"),
+        "occurred_at": row.occurred_at.isoformat(),
+        "fingerprint": row.fingerprint,
+        "resolved": bool(row.result_payload.get("resolved_by")),
+        "final": _final_conflict(row),
+    }
+
+
+def _queue_receipts(access, event, key):
+    event_ids = event.get("event_ids")
+    local_shift = event.get("local_shift_id")
+    if (
+        not _uuid(local_shift)
+        or not isinstance(event_ids, list)
+        or not 1 <= len(event_ids) <= 64
+        or any(not _uuid(event_id) for event_id in event_ids)
+        or len(set(event_ids)) != len(event_ids)
+    ):
+        raise FieldProblem("invalid_queue_receipts", "Передайте от 1 до 64 исходных номеров записей.")
+    scope = _queue_scope(access, event["device_id"])
+    binding = _queue_binding(scope, local_shift)
+    shift = binding.shift if binding else None
+    return JsonResponse({
+        "protocol": field_signing.PROTOCOL,
+        "contiguous_sequence": key.result_payload.get("contiguous_sequence", 0),
+        "bound_shift": (
+            {"id": shift.pk, "opened_at": shift.opened_at, "closed_at": shift.closed_at}
+            if shift else None
+        ),
+        "receipts": [
+            _queue_receipt(row) for row in scope.filter(event_id__in=event_ids).order_by("sequence")
+        ],
+    })
+
+
+def _archive_closed_queue(access, event, key):
+    """Record original signed commands for a closed shift without executing them."""
+    local_shift, originals = event.get("local_shift_id"), event.get("originals")
+    if not _uuid(local_shift) or not isinstance(originals, list) or not 1 <= len(originals) <= 64:
+        raise FieldProblem("invalid_archive", "Неверный состав архива очереди.")
+    key.refresh_from_db(fields=["result_payload"])
+    device = event["device_id"]
+    scope = _queue_scope(access, device)
+    binding = _queue_binding(scope, local_shift)
+    shift = EmployeeShift.objects.select_for_update().get(pk=binding.shift_id) if binding else None
+    if shift and (shift.closed_at is None or scope.filter(
+        context_snapshot__local_shift_id=local_shift, status=OfflineFieldEventStatus.ACCEPTED,
+        shift__isnull=False,
+    ).exclude(shift_id=shift.pk).exists()):
+        raise FieldProblem("archive_shift_active", "Сервер не подтвердил единственную закрытую смену.")
+    # Legacy tablets sometimes had no accepted shift binding. Never guess an
+    # EmployeeShift from timestamps. Store these originals with a null shift.
+    current = None if shift else _own_shift(access)
+    closed_id = shift.pk if shift else None
+
+    contiguous = key.result_payload.get("contiguous_sequence", 0)
+    verified = []
+    ids = set()
+    for envelope in originals:
+        if not isinstance(envelope, dict):
+            raise FieldProblem("invalid_archive", "Не удалось прочитать исходную запись.")
+        if "event" not in envelope:
+            content = field_signing.unpack(envelope.get("signed_bytes"), limit=field_signing.MAX_BYTES)
+            envelope = {**envelope, "event": json.loads(content)}
+        raw, original_key, fingerprint = field_signing.checked_event(envelope)
+        occurred, _ = _validate_event(raw, v2=True)
+        if (
+            original_key.pk != key.pk
+            or raw["local_shift_id"] != local_shift
+            or raw["type"] not in {"live.assign", "live.move", "draft.save", "shift.close"}
+            or raw["actor_id"] != access.employee_id
+            or raw["actor_access_id"] != access.pk
+            or raw["actor_key"] != event["actor_key"]
+            or raw.get("server_shift_id") not in (None, closed_id)
+            or (shift and occurred < shift.opened_at)
+            or raw["id"] in ids
+        ):
+            raise FieldProblem("archive_scope_mismatch", "Запись относится к другому сотруднику или смене.")
+        ids.add(raw["id"])
+        verified.append((raw, occurred, fingerprint, envelope))
+
+    verified.sort(key=lambda item: item[0]["sequence"])
+    sequences = [raw["sequence"] for raw, *_ in verified]
+    if (binding and sequences[0] <= binding.sequence) or sequences[0] > contiguous + 1 or any(
+        following != previous + 1 for previous, following in zip(sequences, sequences[1:])
+    ):
+        raise FieldProblem("archive_sequence_gap", "Перед архивом нужна сверка предыдущих записей.")
+    existing = OfflineFieldEvent.objects.filter(
+        Q(event_id__in=ids)
+        | Q(device_id=device, role_code=ROLE, sequence__in=sequences)
+    ).select_for_update()
+    by_id = {}
+    fingerprints = {raw["id"]: fingerprint for raw, _, fingerprint, _ in verified}
+    expected_sequences = {raw["id"]: raw["sequence"] for raw, *_ in verified}
+    for row in existing:
+        if (
+            row.event_id not in fingerprints or row.fingerprint != fingerprints[row.event_id]
+            or row.device_id != device or row.role_code != ROLE
+            or row.actor_id != access.employee_id or row.access_id != access.pk
+            or row.sequence != expected_sequences[row.event_id]
+            or row.shift_id not in (None, closed_id)
+            or row.status not in {OfflineFieldEventStatus.ACCEPTED, OfflineFieldEventStatus.CONFLICT,
+                                  OfflineFieldEventStatus.RETRY}
+        ):
+            raise FieldProblem("archive_receipt_mismatch", "Квитанция не совпала с оригинальной записью.")
+        by_id[row.event_id] = row
+
+    first = verified[0][0]
+    head = by_id.get(first["id"])
+    generations = {event["actor_generation"]}
+    if head:
+        generations.add(head.context_snapshot.get("actor_generation"))
+    # Closing a retained offline shift after signing in again can legitimately
+    # use a third generation. Its original server grant must attest that exact
+    # author, key and timestamp. It is never used to read or execute a command.
+    grants = {raw["actor_generation"]: envelope["original_grant"]
+              for raw, _, _, envelope in verified if isinstance(envelope.get("original_grant"), str)}
+    for raw, _, _, _ in verified:
+        generation = raw["actor_generation"]
+        if generation in generations:
+            continue
+        if not shift or raw["type"] != "shift.close" or not grants.get(generation):
+            raise FieldProblem("archive_grant_missing", "Нет подтверждения ранее подписанного входа.")
+        original_access, _ = _ticket_access(grants[generation], raw, key=key)
+        if original_access.pk != access.pk or original_access.employee_id != access.employee_id:
+            raise FieldProblem("archive_scope_mismatch", "Исходный допуск выдан другому сотруднику.")
+    if any(raw["type"] == "shift.close" for raw, *_ in verified[:-1]):
+        raise FieldProblem("archive_scope_mismatch", "Завершение должно быть последней записью смены.")
+    if not shift:
+        if (not current or not head or head.status != OfflineFieldEventStatus.CONFLICT
+            or head.context_snapshot.get("local_shift_id") != local_shift
+            or head.context_snapshot.get("key_sha256") != key.fingerprint
+            or head.context_snapshot.get("actor_key") != first["actor_key"]
+            or first["type"] not in {"live.assign", "live.move", "draft.save"}
+            or verified[-1][0]["type"] != "shift.close"
+            or any(occurred >= current.opened_at for _, occurred, _, _ in verified[:-1])
+            or local_shift == _server_local_shift_id(device, current.pk)):
+            raise FieldProblem("archive_shift_unbound", "Принадлежность закрытой локальной очереди не подтверждена.")
+    for previous, following in zip(verified, verified[1:]):
+        predecessor = previous[0]["id"]
+        linked = (
+            following[0]["previous_event_id"] == predecessor if "previous_event_id" in following[0]
+            else predecessor in following[0]["depends_on"]
+        )
+        if not linked or following[1] < previous[1]:
+            raise FieldProblem("archive_sequence_gap", "Нарушена подписанная цепочка очереди.")
+
+    results = []
+    for raw, occurred, fingerprint, envelope in verified:
+        row = by_id.get(raw["id"])
+        if raw["sequence"] <= contiguous and (not row or not _delivered(row)):
+            raise FieldProblem("archive_receipt_mismatch", "Оригинал ранее подтверждённой записи не найден.")
+        if row and _delivered(row):
+            results.append(_queue_receipt(row))
+            continue
+        if row is None:
+            row = OfflineFieldEvent(
+                event_id=raw["id"], event_type=EVENT_PREFIX + raw["type"], format_version=2,
+                actor=access.employee, access=access, role_code=ROLE, device_id=device,
+                sequence=raw["sequence"], depends_on=raw["depends_on"], occurred_at=occurred,
+                shift=shift, fingerprint=fingerprint, payload=raw["payload"],
+                context_snapshot={
+                    "local_shift_id": local_shift, "actor_key": raw["actor_key"],
+                    "actor_generation": raw["actor_generation"], "base_payload": raw.get("base_payload"),
+                    "signed_bytes": envelope["signed_bytes"], "signature": envelope["signature"],
+                    "key_sha256": key.fingerprint,
+                },
+            )
+        if row.status != OfflineFieldEventStatus.CONFLICT:
+            row.error_code = "archived_closed_shift" if shift else "archived_local_history"
+            row.error_message = "Сохранено в истории закрытой смены без применения к текущей расстановке."
+        row.status = OfflineFieldEventStatus.CONFLICT
+        row.retryable = False
+        row.result_payload = {
+            **_reply(raw, "conflict", code=row.error_code, message=row.error_message),
+            "resolved_by": event["id"], "resolution": "archived_closed_shift" if shift else "archived_local_history",
+        }
+        row.save()
+        results.append(_queue_receipt(row))
+    _advance_sequence(key)
+    return JsonResponse({"protocol": field_signing.PROTOCOL, "receipts": results})
+
+
+
+def _field_state_response(access, event, op, csrf_secret, *, version=None):
+    if op == "board":
+        shift_id = event.get("shift_id")
+        if (
+            type(shift_id) is not int or shift_id <= 0
+            or event.get("actor_id") != access.employee_id or event.get("actor_access_id") != access.pk
+        ):
+            raise FieldProblem("shift_scope_changed", "Смена мастера изменилась.", status="auth")
+        return field_commands.render_board_fragment(access, shift_id, csrf_secret)
+    return JsonResponse(
+        {
+            "protocol": field_signing.PROTOCOL,
+            "snapshot": _snapshot(access, event["device_id"], v2=True, version=version),
+        },
+        json_dumps_params={"ensure_ascii": False, "separators": (",", ":")},
+    )
+
+
+def _read_field_state(ticket, event, key, op, csrf_secret):
+    # Commit the one-time proof before running the long read. An authorized read
+    # then has its own consistent view of the access, version and equipment.
+    with transaction.atomic():
+        access, proof = _consume_personal_read(ticket, event, key, op)
+    grant = {**proof, "employee_id": access.employee_id, "fingerprint": key.fingerprint}
+    with operational_snapshot_transaction(read_only=True):
+        access = _current_tablet_read_access(grant)
+        if access is None:
+            raise FieldProblem("access_revoked", "Доступ сотрудника изменён. Нужна проверка входа.", status="auth")
+        version = None
+        if op == "snapshot":
+            version = (
+                OperationalStateVersion.objects.filter(key="production")
+                .values_list("version", flat=True).first() or 0
+            )
+        return _field_state_response(access, event, op, csrf_secret, version=version)
 
 
 def _pull(ticket, event, key, op, csrf_secret):
+    if op in {"snapshot", "board"} and connection.vendor == "postgresql" and not connection.in_atomic_block:
+        return _read_field_state(ticket, event, key, op, csrf_secret)
     with transaction.atomic():
-        access = _consume_personal_read(ticket, event, key, op)
+        if op == "archive_closed_queue":
+            lock_idempotency_key("master-device-sequence", event["device_id"])
+        access, _ = _consume_personal_read(ticket, event, key, op)
+        if op == "queue_receipts":
+            return _queue_receipts(access, event, key)
+        if op == "archive_closed_queue":
+            return _archive_closed_queue(access, event, key)
+        if op in {"snapshot", "board"}:
+            return _field_state_response(access, event, op, csrf_secret)
         if op == "report":
             return field_reports.render_report(access, event.get("path"), csrf_secret)
-        if op == "snapshot":
-            return JsonResponse(
-                {
-                    "protocol": field_signing.PROTOCOL,
-                    "snapshot": _snapshot(access, event["device_id"], v2=True),
-                }
-            )
         # A portrait has no destination, employee selector or resource URL.
         if (
             set(event)
@@ -1088,7 +1511,7 @@ def field_sync_view(request):
                     request, data.get("device_id", ""), v2=True, enroll_key=data["public_key"]
                 )
             event, key, digest = field_signing.checked_event(data)
-            if data.get("op") in {"snapshot", "report", "portrait"}:
+            if data.get("op") in {"snapshot", "board", "report", "portrait", "queue_receipts", "archive_closed_queue"}:
                 return _pull(
                     data.get("ticket"), event, key, data["op"], request.META.get("CSRF_COOKIE")
                 )

@@ -1,0 +1,355 @@
+"""Machine credentials backed by a non-person actor for the existing shift journal."""
+
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import timedelta
+
+from django.core.cache import cache
+from django.contrib.auth.hashers import check_password, make_password
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Q
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.crypto import salted_hmac
+
+from core.production_time import production_shift_context, production_shift_label
+from references.models import Equipment
+from shifts.models import EmployeeShift, ShiftType
+
+from .models import Employee, EmployeeAccess, Role
+
+
+MACHINE_ACTOR_PREFIX = '@excavator:'
+MACHINE_SESSION_KEY = 'contractor_excavator_id'
+MACHINE_NUMBERS = {'528', '530'}
+MACHINE_ROLE = 'excavator_operator'
+PIN_PATTERN = re.compile(r'[0-9]{8}')
+SHIFT_PIN_LENGTH = 10
+SHIFT_PIN_PATTERN = re.compile(r'[0-9]{10}')
+SHIFT_PIN_PREFIX = 'contractor-pin-v2$'
+SHIFT_ACTOR_PATTERN = re.compile(r'@excavator:([1-9][0-9]*):([1-9][0-9]*):(day|night)')
+MAX_LOGIN_FAILURES = 10
+LOGIN_WINDOW_SECONDS = 300
+
+
+def machine_actor_key(equipment_id):
+    return f'{MACHINE_ACTOR_PREFIX}{equipment_id}'
+
+
+def shift_actor_key(equipment, shift_type):
+    return f'{machine_actor_key(equipment.pk)}:{equipment.contractor_organization_id}:{shift_type}'
+
+
+def is_machine_actor(employee):
+    return employee.personnel_number.startswith(MACHINE_ACTOR_PREFIX)
+
+
+def personnel_only(queryset):
+    return queryset.exclude(personnel_number__startswith=MACHINE_ACTOR_PREFIX)
+
+
+def personnel_accesses_only(queryset):
+    return queryset.exclude(employee__personnel_number__startswith=MACHINE_ACTOR_PREFIX)
+
+
+def machine_is_eligible(equipment):
+    return bool(
+        equipment.equipment_type.name == 'Экскаватор'
+        and equipment.equipment_type.is_active
+        and equipment.is_active
+        and equipment.archived_at is None
+        and not equipment.is_own
+        and equipment.contractor_organization_id
+        and equipment.contractor_organization.is_valid_on(timezone.localdate())
+    )
+
+
+def machine_slot(equipment):
+    """Resolve the two previously distributed machine-specific links."""
+    number = re.sub(r'[\s\-‑–]+', '', equipment.garage_number).upper()
+    match = re.fullmatch(r'(?:ТМС|TMS)(528|530)', number)
+    return match[1] if match else None
+
+
+def contractor_excavator_queryset():
+    return Equipment.objects.select_related('equipment_type', 'contractor_organization').filter(
+        is_own=False,
+        equipment_type__name='Экскаватор',
+        equipment_type__is_active=True,
+        contractor_organization__is_active=True,
+    )
+
+
+def eligible_machine_queryset():
+    return contractor_excavator_queryset().filter(is_active=True, archived_at__isnull=True)
+
+
+def archived_machine_open_shifts(equipment):
+    return EmployeeShift.objects.filter(equipment=equipment, closed_at__isnull=True).filter(
+        Q(workplace_code=MACHINE_ROLE) | Q(workplace_code=''),
+    )
+
+
+def machine_for_slot(slot):
+    if slot not in MACHINE_NUMBERS:
+        return None
+    candidates = contractor_excavator_queryset().filter(
+        Q(is_active=True) | Q(archived_at__isnull=False),
+    )
+    matches = [
+        equipment for equipment in candidates
+        if machine_slot(equipment) == slot
+        and equipment.contractor_organization.is_valid_on(timezone.localdate())
+        and (
+            machine_is_eligible(equipment)
+            or (equipment.archived_at and archived_machine_open_shifts(equipment).filter(
+                employee__personnel_number=machine_actor_key(equipment.pk),
+            ).exists())
+        )
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def machine_available_to_actor(equipment_id, employee):
+    equipment = contractor_excavator_queryset().filter(pk=equipment_id).first()
+    if not equipment or not equipment.contractor_organization.is_valid_on(timezone.localdate()):
+        return None
+
+    actor_key = employee.personnel_number
+    shift_actor = SHIFT_ACTOR_PATTERN.fullmatch(actor_key)
+    if shift_actor:
+        if actor_key != shift_actor_key(equipment, shift_actor[3]):
+            return None
+    elif actor_key != machine_actor_key(equipment.pk) or not machine_slot(equipment):
+        return None
+
+    if machine_is_eligible(equipment):
+        return equipment
+    if equipment.archived_at:
+        open_shifts = archived_machine_open_shifts(equipment).filter(employee=employee)
+        if shift_actor:
+            open_shifts = open_shifts.filter(shift_type=shift_actor[3])
+        if open_shifts.exists():
+            return equipment
+    return None
+
+
+def machine_for_session(request, access):
+    equipment_id = request.session.get(MACHINE_SESSION_KEY)
+    if access.role.code != MACHINE_ROLE or not equipment_id or not is_machine_actor(access.employee):
+        return None
+    return machine_available_to_actor(equipment_id, access.employee)
+
+
+@dataclass(frozen=True)
+class MachineWorkplace:
+    equipment: Equipment
+    shift_type: str
+
+    @property
+    def work_shift_label(self):
+        return production_shift_label(self.shift_type)
+
+
+def machine_workplace(request, access):
+    equipment = machine_for_session(request, access)
+    if equipment:
+        shift_actor = SHIFT_ACTOR_PATTERN.fullmatch(access.employee.personnel_number)
+        shift_type = shift_actor[3] if shift_actor else production_shift_context().shift_type
+        return MachineWorkplace(equipment, shift_type)
+    return None
+
+
+def machine_login_path(request):
+    if request.session.get(MACHINE_SESSION_KEY):
+        slot = request.session.get('contractor_excavator_slot')
+        if slot in MACHINE_NUMBERS:
+            return reverse('machine_excavator_legacy_login', args=[slot])
+        return reverse('machine_excavator_login')
+    return None
+
+
+def machine_access_queryset(equipment, shift_type=None):
+    key = shift_actor_key(equipment, shift_type) if shift_type else machine_actor_key(equipment.pk)
+    return EmployeeAccess.objects.filter(
+        employee__personnel_number=key,
+        role__code=MACHINE_ROLE,
+    )
+
+
+def _pin_digest(pin):
+    return SHIFT_PIN_PREFIX + salted_hmac('excavator-machine-shift-pin-v2', pin, algorithm='sha256').hexdigest()
+
+
+def _save_pin_state(access, *, code, enabled):
+    access.access_code = code
+    access.status = EmployeeAccess.Status.ACTIVATED if enabled else EmployeeAccess.Status.DEACTIVATED
+    access.is_active = enabled
+    access.last_login_at = timezone.now()
+    access.activated_at = access.last_login_at if enabled else access.activated_at
+    access.deactivated_at = None if enabled else access.last_login_at
+    access.blocked_at = None
+    access.block_reason = ''
+    access.save()
+
+
+def _issue_shift_pin(role, equipment, shift_type, employee):
+    if not employee:
+        employee = Employee.objects.create(
+            full_name=equipment.garage_number,
+            personnel_number=shift_actor_key(equipment, shift_type),
+            status=Employee.Status.ACTIVE,
+        )
+    access, _ = EmployeeAccess.objects.select_for_update().get_or_create(employee=employee, role=role)
+    for _ in range(20):
+        pin = f'{secrets.randbelow(10 ** SHIFT_PIN_LENGTH):0{SHIFT_PIN_LENGTH}d}'
+        digest = _pin_digest(pin)
+        if not EmployeeAccess.objects.filter(access_code=digest).exists():
+            _save_pin_state(access, code=digest, enabled=True)
+            return pin
+    raise ValidationError('Не удалось выдать уникальный PIN. Повторите операцию.')
+
+
+def lock_machine_pin_changes():
+    from core.db_locks import lock_idempotency_key
+
+    lock_idempotency_key('contractor_machine_pin', 'global-v2')
+
+
+@transaction.atomic
+def change_machine_pins(equipment, *, action, shift_types=()):
+    # PINs are unique across the shared login page. All issuance is serialized
+    # before inspecting existing digests, even when admins edit different machines.
+    lock_machine_pin_changes()
+    keys = [machine_actor_key(equipment.pk), *(shift_actor_key(equipment, s) for s in ShiftType.values)]
+    employees = {
+        item.personnel_number: item
+        for item in Employee.objects.select_for_update().filter(personnel_number__in=keys).order_by('pk')
+    }
+    if not Equipment.objects.select_for_update(of=('self',)).filter(pk=equipment.pk).exists():
+        raise ValidationError('Карточка экскаватора удалена.')
+    original_contractor = equipment.contractor_organization_id
+    equipment.refresh_from_db()
+    if original_contractor != equipment.contractor_organization_id or not machine_is_eligible(equipment):
+        raise ValidationError('Карточка техники изменилась. Проверьте подрядчика и допуск машины.')
+
+    if action == 'disable_legacy':
+        if not all(machine_access_queryset(equipment, shift).filter(is_active=True).exists() for shift in ShiftType.values):
+            raise ValidationError('Сначала выдайте оба новых PIN.')
+        employee = employees.get(machine_actor_key(equipment.pk))
+        if employee and EmployeeShift.objects.filter(employee=employee, closed_at__isnull=True).exists():
+            raise ValidationError('Сначала закройте смену, открытую по старому PIN.')
+        for access in machine_access_queryset(equipment).select_for_update(of=('self',)):
+            _save_pin_state(access, code=make_password(None), enabled=False)
+        return {}
+
+    if action == 'issue':
+        if len(shift_types) > 1 and any(
+            machine_access_queryset(equipment, shift).filter(is_active=True).exists()
+            for shift in shift_types
+        ):
+            raise ValidationError('Один из PIN уже выдан. Управляйте доступом каждой смены отдельно.')
+        role = Role.objects.get(code=MACHINE_ROLE, is_active=True)
+        return {
+            shift: _issue_shift_pin(role, equipment, shift, employees.get(shift_actor_key(equipment, shift)))
+            for shift in shift_types
+        }
+    for shift in shift_types:
+        employee = employees.get(shift_actor_key(equipment, shift))
+        if employee and EmployeeShift.objects.filter(employee=employee, closed_at__isnull=True).exists():
+            raise ValidationError('Сначала закройте смену, открытую с этим PIN.')
+        for access in machine_access_queryset(equipment, shift).select_for_update(of=('self',)):
+            _save_pin_state(access, code=make_password(None), enabled=False)
+    return {}
+
+
+def _start_machine_session(request, access, equipment):
+    from .active_role import activate_role_session
+
+    request.session.flush()
+    activate_role_session(request, access)
+    request.session[MACHINE_SESSION_KEY] = equipment.pk
+    request.session.set_expiry(int(timedelta(hours=24).total_seconds()))
+
+
+def _pin_access_is_active(access):
+    return bool(
+        access.is_active and access.status == EmployeeAccess.Status.ACTIVATED
+        and access.role.is_active and access.employee.is_active and access.employee.status == Employee.Status.ACTIVE
+    )
+
+
+@transaction.atomic
+def _authenticate_shift_pin(request, pin):
+    if not SHIFT_PIN_PATTERN.fullmatch(pin):
+        return False
+    digest = _pin_digest(pin)
+    candidates = list(EmployeeAccess.objects.filter(
+        access_code=digest, role__code=MACHINE_ROLE,
+        employee__personnel_number__startswith=MACHINE_ACTOR_PREFIX,
+    ).values('pk', 'employee_id')[:2])
+    if len(candidates) != 1:
+        return False
+    candidate = candidates[0]
+    Employee.objects.select_for_update().get(pk=candidate['employee_id'])
+    access = EmployeeAccess.objects.select_for_update(of=('self',)).select_related('employee', 'role').get(pk=candidate['pk'])
+    actor = SHIFT_ACTOR_PATTERN.fullmatch(access.employee.personnel_number)
+    if not actor or access.access_code != digest or not _pin_access_is_active(access):
+        return False
+    equipment = machine_available_to_actor(int(actor[1]), access.employee)
+    if not equipment:
+        return False
+    _start_machine_session(request, access, equipment)
+    return True
+
+
+def sign_in_by_shift_pin(request, pin):
+    address = str(request.META.get('REMOTE_ADDR') or 'unknown')[:128]
+    key = 'contractor-pin-failures:' + salted_hmac('contractor-pin-login-ip', address).hexdigest()
+    if cache.get(key, 0) >= MAX_LOGIN_FAILURES:
+        return 'retry'
+    if _authenticate_shift_pin(request, pin):
+        return 'ok'
+    if not cache.add(key, 1, timeout=LOGIN_WINDOW_SECONDS):
+        try:
+            cache.incr(key)
+        except ValueError:
+            cache.add(key, 1, timeout=LOGIN_WINDOW_SECONDS)
+    return 'invalid'
+
+
+@transaction.atomic
+def sign_in_to_legacy_machine(request, equipment, pin):
+    candidates = list(machine_access_queryset(equipment).values('pk', 'employee_id')[:2])
+    if len(candidates) != 1:
+        return 'invalid'
+    candidate = candidates[0]
+    Employee.objects.select_for_update().get(pk=candidate['employee_id'])
+    access = (
+        EmployeeAccess.objects.select_for_update(of=('self',))
+        .select_related('employee', 'role')
+        .get(pk=candidate['pk'])
+    )
+    if not _pin_access_is_active(access):
+        return 'invalid'
+    equipment = machine_available_to_actor(equipment.pk, access.employee)
+    if not equipment:
+        return 'invalid'
+    now = timezone.now()
+    if access.blocked_at and now < access.blocked_at + timedelta(minutes=10):
+        return 'retry'
+    if not PIN_PATTERN.fullmatch(pin) or not check_password(pin, access.access_code):
+        # Store the cooldown in the database so parallel workers share one limit.
+        failures = int(access.block_reason) if access.block_reason.isdecimal() and not access.blocked_at else 0
+        access.block_reason = str(failures + 1)
+        access.blocked_at = now if failures >= 4 else None
+        access.save(update_fields=['blocked_at', 'block_reason'])
+        return 'invalid'
+    access.blocked_at = None
+    access.block_reason = ''
+    access.save(update_fields=['blocked_at', 'block_reason'])
+    _start_machine_session(request, access, equipment)
+    request.session['contractor_excavator_slot'] = machine_slot(equipment)
+    return 'ok'

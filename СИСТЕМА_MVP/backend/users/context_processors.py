@@ -121,6 +121,12 @@ def role_app(request):
             request.session.get('pending_activation_target_app_code', '')
         )
     path_app = pending_activation_app or get_role_app_for_path(request.path)
+    # The mechanics report belongs to the management PWA on its dedicated host.
+    if (
+        host_app and host_app.role_code == 'manager'
+        and resolver_match and resolver_match.url_name == 'mechanic_dashboard'
+    ):
+        path_app = host_app
     app = host_app
     if (
         host_app
@@ -129,14 +135,24 @@ def role_app(request):
     ):
         app = None
     metadata_app = path_app or host_app
+    timekeeper_install_url = ''
+    if (
+        path_app and path_app.role_code == 'timekeeper'
+        and request.get_host().lower().rstrip('.') == 'driverform.ru'
+    ):
+        # The old Driver Form PWA covers the entire bare host. Use the same
+        # separate installation origin already used for the clerk.
+        timekeeper_install_url = f'https://www.driverform.ru{path_app.start_url}'
     metadata_scope = (
         role_app_scope(request, metadata_app.role_code)
         if metadata_app
         else ''
     )
     state = getattr(request, 'role_session_state', None) or role_session_state(request)
+    from trips.dispatcher_duty_offline import recorder_context
     is_yandex_android = _is_yandex_android(request)
     return {
+        'dispatcher_duty_recorder': recorder_context(request, state),
         'role_app': app,
         'role_app_isolated': app is not None,
         'role_app_pwa_scope': metadata_scope if app else '',
@@ -145,6 +161,7 @@ def role_app(request):
         'active_role_code': state.get('active_role_code', ''),
         'active_role_changed_at': state.get('active_role_changed_at'),
         'app_contract_version': APP_CONTRACT_VERSION,
+        'timekeeper_install_url': timekeeper_install_url,
         'entry_screen_browser_bar': ENTRY_SCREEN_BROWSER_BAR,
         'static_asset_release': STATIC_ASSET_RELEASE,
         'app_shell_version': metadata_app.shell_version if metadata_app else '',
@@ -173,4 +190,5 @@ def role_app(request):
         'current_absolute_url': request.build_absolute_uri() if is_yandex_android else '',
         'qa_environment_enabled': getattr(settings, 'EXCAVATOR_QA_ENABLED', False),
         'qa_environment_label': getattr(settings, 'EXCAVATOR_QA_LABEL', ''),
+        'sse_pilot_enabled': bool(getattr(settings, 'SSE_PILOT_ENABLED', False)),
     }

@@ -19,10 +19,9 @@
             <div class="admin-console-title">
                 <span>Рабочее место табельщика</span>
                 <h1>Перевахта и состав заезда</h1>
-                <p>Здесь подготавливается состав заезда. Остальные функции учёта рабочего времени будут добавляться позже.</p>
             </div>
             <nav class="admin-console-nav" aria-label="Разделы перевахты">
-                <a href="{% url 'rotation_timekeeper_dashboard' %}">Сбор данных</a>
+                <a href="{% url 'rotation_timekeeper_dashboard' %}">Рабочий стол</a>
                 <a class="is-active" href="{% url 'arrival_roster_index' %}" aria-current="page">Перевахта и состав заезда</a>
             </nav>
         </section>
@@ -35,6 +34,7 @@
     </header>
 
     <main class="admin-console-page rotation-page">
+        <a class="admin-button admin-button-secondary" href="{% url 'timekeeper_watch_arrivals' %}">Архив вахт и проекты заезда</a>
         {% for message in messages %}<div class="message {{ message.tags }}" role="status">{{ message }}</div>{% endfor %}
         <section class="rotation-page-heading">
             <div>

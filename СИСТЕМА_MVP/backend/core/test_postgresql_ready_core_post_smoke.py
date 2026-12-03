@@ -832,11 +832,14 @@ class PostgreSQLReadyCorePostSmokeTests(TestCase):
             dump_point=dump_point,
             loading_shift=None,
         )
+        trip.status = TripStatus.COMPLETED
+        trip.completed_at = timezone.now()
+        trip.save(update_fields=['status', 'completed_at'])
         client = self.active_client(access)
 
         response = client.post(
             reverse('dispatcher_cancel_trip', args=[trip.id]),
-            {'reason': 'PG smoke отмены рейса'},
+            {'reason': 'PG smoke отмены рейса', 'completed_marker': trip.completed_at.isoformat()},
             HTTP_HOST='localhost',
         )
 

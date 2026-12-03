@@ -706,8 +706,10 @@
     width: 100%;
 }
 
-.rotation-manager-metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+.rotation-queue-heading {
+    margin: 0;
+    color: var(--admin-ink);
+    font-size: 19px;
 }
 
 .rotation-extension-card__header {
@@ -764,6 +766,7 @@
 
 .rotation-decision-form {
     display: grid;
+    align-content: start;
     gap: 9px;
     min-width: 0;
     padding: 13px;
@@ -783,6 +786,10 @@
 
 .rotation-decision-form.is-reject {
     border-color: color-mix(in srgb, var(--admin-red) 34%, var(--admin-line));
+}
+
+.rotation-decision-form .admin-button {
+    min-height: 44px;
 }
 
 .rotation-approve-button {
@@ -1312,8 +1319,7 @@
         width: 100%;
     }
 
-    .rotation-metrics,
-    .rotation-manager-metrics {
+    .rotation-metrics {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
@@ -1376,7 +1382,6 @@
 
     .rotation-summary-strip,
     .rotation-metrics,
-    .rotation-manager-metrics,
     .rotation-filter-bar,
     .rotation-response-row,
     .rotation-extension-details,
@@ -1490,5 +1495,89 @@
         transition-duration: .01ms !important;
         animation-duration: .01ms !important;
         animation-iteration-count: 1 !important;
+    }
+}
+
+.admin-exports-shell .timekeeper-dashboard-header {
+    grid-template-columns: minmax(180px, 1fr) max-content minmax(0, max-content) max-content;
+    grid-template-areas: "identity title nav actions";
+    align-items: center;
+    gap: 8px 16px;
+    height: auto;
+    min-height: 64px;
+    max-height: none;
+    padding: 8px 12px;
+}
+
+.timekeeper-dashboard-header .admin-console-identity {
+    grid-area: identity;
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 8px;
+    padding: 0 12px 0 0;
+}
+
+.timekeeper-dashboard-header .admin-console-avatar {
+    width: 40px;
+    height: 40px;
+}
+
+.timekeeper-dashboard-header .admin-console-identity :is(strong, em) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.timekeeper-dashboard-header .admin-console-title {
+    grid-area: title;
+}
+
+.timekeeper-dashboard-header .admin-console-title h1 {
+    margin: 0;
+    font-size: clamp(19px, 2vw, 26px);
+    line-height: 1.1;
+}
+
+.timekeeper-dashboard-header .admin-console-nav {
+    grid-area: nav;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+}
+
+.timekeeper-dashboard-header .admin-console-nav a {
+    padding: 6px 9px;
+    line-height: 1.2;
+    white-space: normal;
+}
+
+.timekeeper-dashboard-header .rotation-console-actions {
+    grid-area: actions;
+    display: flex;
+    flex-wrap: wrap;
+    padding: 0;
+}
+
+.timekeeper-dashboard-header .rotation-console-actions :is(.admin-utility-link, .admin-theme-button) {
+    width: auto;
+    min-width: 40px;
+}
+
+.timekeeper-dashboard-header .timekeeper-install-link {
+    text-transform: none;
+}
+
+@media (max-width: 1380px) {
+    .admin-exports-shell .timekeeper-dashboard-header {
+        grid-template-columns: minmax(0, 1fr) max-content max-content;
+        grid-template-areas: "identity title actions" "nav nav nav";
+    }
+}
+
+@media (max-width: 640px) {
+    .admin-exports-shell .timekeeper-dashboard-header {
+        grid-template-columns: minmax(0, 1fr) max-content;
+        grid-template-areas: "identity actions" "title title" "nav nav";
+    }
+
+    .timekeeper-dashboard-header .rotation-console-actions {
+        max-width: 140px;
     }
 }

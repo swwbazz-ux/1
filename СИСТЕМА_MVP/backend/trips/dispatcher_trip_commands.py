@@ -4,7 +4,12 @@ from datetime import datetime, timedelta
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db.models import Q
+from django.db.models.functions import Coalesce
+from django.http import JsonResponse
 from django.shortcuts import redirect
+from django.urls import reverse
+from django.utils import timezone
 from .tablet_control import command_time
 
 from assignments.models import (
@@ -14,7 +19,7 @@ from assignments.models import (
     HaulAssignment,
 )
 from core.models import bump_operational_state, lock_production_state
-from core.production_time import BUSINESS_TIME_ZONE
+from core.production_time import BUSINESS_TIME_ZONE, production_shift_bounds, production_shift_context
 from references.models import DumpPoint, Equipment, RockType
 from shifts.models import EmployeeShift
 from shifts.services import equipment_is_truck
@@ -52,6 +57,47 @@ def parse_dispatcher_manual_trip_time(raw_value, *, now):
     return parsed.replace(tzinfo=BUSINESS_TIME_ZONE)
 
 
+def dispatcher_truck_shift_trips(truck_id, *, now):
+    shift = (
+        EmployeeShift.objects.filter(equipment_id=truck_id, closed_at__isnull=True)
+        .order_by('opened_at', 'pk').first()
+    )
+    trips = Trip.objects.filter(truck_id=truck_id).alias(
+        shift_trip_time=Coalesce('completed_at', 'loaded_at', 'created_at'),
+    )
+    if shift:
+        return trips.filter(
+            Q(unloading_shift_id=shift.pk)
+            | Q(unloading_shift__isnull=True, shift_trip_time__gte=shift.opened_at),
+        )
+    period = production_shift_context(now)
+    start, end = production_shift_bounds(period.production_date, period.shift_type)
+    return trips.filter(shift_trip_time__gte=start, shift_trip_time__lt=end)
+
+
+def dispatcher_trip_history_payload(truck_id, *, now):
+    shift_trips = dispatcher_truck_shift_trips(truck_id, now=now)
+    trips = shift_trips | Trip.objects.filter(truck_id=truck_id, status__in=OPEN_TRIP_STATUSES)
+    trips = trips.select_related('excavator', 'dump_point', 'actual_dump_point', 'assigned_dump_point')
+    rows = []
+    for trip in trips.order_by('-shift_trip_time', '-pk'):
+        timestamp = trip.completed_at or trip.loaded_at or trip.created_at
+        destination = trip.actual_dump_point or trip.assigned_dump_point or trip.dump_point
+        row = {
+            'id': trip.pk,
+            'time': timezone.localtime(timestamp, BUSINESS_TIME_ZONE).strftime('%d.%m %H:%M'),
+            'route': f'{trip.excavator.garage_number} → {destination}',
+            'status': 'В пути' if trip.status == TripStatus.LOADED_WAITING_UNLOAD else trip.get_status_display(),
+        }
+        if trip.status == TripStatus.COMPLETED:
+            row.update(
+                cancel_url=reverse('dispatcher_cancel_trip', args=[trip.pk]),
+                completed_marker=timestamp.isoformat(),
+            )
+        rows.append(row)
+    return rows
+
+
 def execute_dispatcher_cancel_trip(
     request,
     trip_id,
@@ -78,8 +124,12 @@ def execute_dispatcher_cancel_trip(
     shift_error = dispatcher_shift_required_redirect(request, access, redirect_url)
     if shift_error:
         return shift_error
+    wants_json = request.headers.get('Accept') == 'application/json'
+    completed_marker = request.POST.get('completed_marker', '')
     reason = request.POST.get('reason', '').strip()
-    if not reason:
+    if not reason or len(reason) > 200:
+        if wants_json:
+            return JsonResponse({'error': 'Укажите причину отмены (до 200 символов).'}, status=400)
         messages.error(request, 'Укажите причину отмены рейса.')
         return redirect(redirect_url)
 
@@ -90,26 +140,43 @@ def execute_dispatcher_cancel_trip(
     # Driver unload locks the production state before the trip. Keep the same
     # order here so concurrent terminal actions cannot deadlock each other.
     lock_production_state()
+    tablet_service = is_tablet_control_request(request)
+    eligible_statuses = OPEN_TRIP_STATUSES if tablet_service else (TripStatus.COMPLETED,)
     trip = (
         Trip.objects
         .select_for_update(of=('self',))
         .select_related('truck', 'excavator')
-        .filter(id=trip_id, status__in=OPEN_TRIP_STATUSES)
+        .filter(id=trip_id, status__in=eligible_statuses)
         .first()
     )
-    if not trip:
-        messages.error(request, 'Активный рейс для отмены не найден.')
+    now = command_time(request)
+    if tablet_service:
+        valid_trip = trip is not None
+        error = 'Активный рейс для отмены не найден.'
+    else:
+        valid_trip = (
+            trip
+            and completed_marker == (trip.completed_at or trip.loaded_at or trip.created_at).isoformat()
+            and dispatcher_truck_shift_trips(trip.truck_id, now=now).filter(pk=trip_id).exists()
+        )
+        error = 'Выберите завершённый рейс из списка рейсов текущей смены.'
+    if not valid_trip:
+        if wants_json:
+            return JsonResponse({'error': error}, status=409)
+        messages.error(request, error)
         return redirect(redirect_url)
 
     trip.status = TripStatus.CANCELLED
-    trip.cancelled_at = command_time(request)
+    trip.cancelled_at = now
     trip.save(update_fields=['status', 'cancelled_at'])
-    close_free_bucket_acceptance_for_trip(trip, closed_at=trip.cancelled_at)
-    reconcile_excavator(trip.excavator)
+    if tablet_service:
+        close_free_bucket_acceptance_for_trip(trip, closed_at=now)
+        reconcile_excavator(trip.excavator)
     action_logger(
-        actor=access.employee,
+        actor=access.employee, access=access, request=request,
         action_type=DispatcherActionType.CANCEL_TRIP,
         trip=trip,
+        duty_detail=f'Рейс № {trip.pk} отменён',
         target_summary=f'{trip.truck} -> {trip.dump_point}',
         reason=reason,
     )
@@ -126,6 +193,8 @@ def execute_dispatcher_cancel_trip(
             'status': TripStatus.CANCELLED,
         },
     )
+    if wants_json:
+        return JsonResponse({'ok': True})
     messages.success(request, f'Рейс {trip.truck} -> {trip.dump_point} отменен.')
     return redirect(redirect_url)
 
@@ -244,9 +313,10 @@ def execute_dispatcher_complete_trip(
         **({'occurred_at': request.field_verified_occurred_at} if getattr(request, 'field_verified_occurred_at', None) else {}),
     )
     action_logger(
-        actor=access.employee,
+        actor=access.employee, access=access, request=request,
         action_type=DispatcherActionType.COMPLETE_TRIP,
         trip=trip,
+        duty_detail=f'Рейс № {trip.pk} завершён',
         target_summary=f'{trip.truck} -> {trip.dump_point}',
         reason=reason,
     )
@@ -463,9 +533,10 @@ def execute_dispatcher_manual_trip(
             ),
         )
         action_logger(
-            actor=access.employee,
+            actor=access.employee, access=access, request=request,
             action_type=DispatcherActionType.MANUAL_TRIP,
             trip=trip,
+            duty_detail=f'Рейс № {trip.pk} · {excavator} · {rock_type} · {volume_m3} м³',
             target_summary=f'{truck} -> {dump_point}',
             reason=reason,
         )
