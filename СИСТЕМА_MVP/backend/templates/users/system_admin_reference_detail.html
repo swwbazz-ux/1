@@ -5,6 +5,47 @@
 
 {% block body %}
 <style>
+.reference-machine-pin {
+    flex: 0 0 auto;
+    margin-block: 0 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--admin-line, #c7d9e3);
+    border-radius: 8px;
+    background: var(--admin-panel-soft, #f3f8fa);
+}
+.reference-machine-pin[open] {
+    max-height: min(46vh, 24rem);
+    overflow: auto;
+}
+.reference-machine-pin summary {
+    cursor: pointer;
+    font-weight: 800;
+}
+.reference-machine-pin form,
+.reference-machine-pin-row {
+    display: grid;
+    gap: 6px;
+}
+.reference-machine-pin form {
+    margin-top: 8px;
+}
+.reference-machine-pin-row {
+    padding-block: 6px;
+    border-top: 1px solid var(--admin-line, #c7d9e3);
+}
+.reference-machine-pin-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.reference-machine-pin-actions .button-link {
+    width: auto;
+    min-height: 34px;
+    margin: 0;
+    padding: 5px 9px;
+    font-size: 12px;
+}
+
 [data-rating-period-automation] .reference-message {
     display: grid;
     gap: 4px;
@@ -294,8 +335,52 @@
                     </div>
                 {% endif %}
 
-                {% if supports_machine_pin %}
-                    <p><a class="admin-button admin-button-secondary" href="{% url 'machine_excavator_manage' selected_record.pk %}">PIN подрядной машины</a></p>
+                {% if machine_pin %}
+                    <details id="contractor-machine-pin" class="reference-machine-pin"{% if machine_pin.expanded %} open{% endif %}>
+                        <summary>PIN подрядной машины · {{ selected_record.garage_number }}</summary>
+                        <form method="post" action="{{ machine_pin_action_url }}">
+                            {% csrf_token %}
+                            {% if machine_pin.error %}
+                                <div class="reference-message reference-message-error" role="alert">{{ machine_pin.error }}</div>
+                            {% elif machine_pin.has_new_pins %}
+                                <p class="muted" role="status">Скопируйте выданные PIN. Каждый новый код показывается один раз.</p>
+                            {% elif machine_pin.submitted %}
+                                <p class="muted" role="status">Доступ отключён.</p>
+                            {% endif %}
+                            <a href="{{ machine_pin.login_url }}">Единый вход для подрядчиков</a>
+                            {% if machine_pin.no_pins_enabled %}
+                                <div class="reference-machine-pin-actions">
+                                    <button class="button-link" type="submit" name="machine_pin_action" value="issue:both">Выдать оба PIN</button>
+                                </div>
+                            {% endif %}
+                            {% for row in machine_pin.pin_rows %}
+                                <div class="reference-machine-pin-row">
+                                    <strong>{{ row.label }}</strong>
+                                    {% if row.pin %}
+                                        <span>Новый PIN <strong><code>{{ row.pin }}</code></strong></span>
+                                    {% else %}
+                                        <span class="muted">{% if row.enabled %}Доступ выдан{% else %}Доступ отключён{% endif %}</span>
+                                    {% endif %}
+                                    <div class="reference-machine-pin-actions">
+                                        {% if row.enabled %}
+                                            <button class="button-link button-secondary" type="submit" name="machine_pin_action" value="issue:{{ row.shift }}" data-confirm="Заменить PIN для этой смены? Прежний код перестанет действовать.">Заменить PIN</button>
+                                            <button class="button-link button-warning" type="submit" name="machine_pin_action" value="disable:{{ row.shift }}" data-confirm="Отключить вход по PIN для этой смены?">Отключить PIN</button>
+                                        {% else %}
+                                            <button class="button-link" type="submit" name="machine_pin_action" value="issue:{{ row.shift }}">Выдать PIN</button>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            {% endfor %}
+                            {% if machine_pin.legacy_enabled %}
+                                <div class="reference-machine-pin-row">
+                                    <strong>Старый вход по ссылке машины</strong>
+                                    <div class="reference-machine-pin-actions">
+                                        <button class="button-link button-warning" type="submit" name="machine_pin_action" value="disable_legacy" data-confirm="Отключить старый PIN по индивидуальной ссылке машины?">Отключить старый PIN</button>
+                                    </div>
+                                </div>
+                            {% endif %}
+                        </form>
+                    </details>
                 {% endif %}
                 <form class="reference-editor-form" method="post" enctype="multipart/form-data">
                     {% csrf_token %}

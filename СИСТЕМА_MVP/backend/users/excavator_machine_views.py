@@ -65,7 +65,7 @@ def machine_excavator_login(request, slot=None):
 @require_http_methods(['GET', 'POST'])
 def machine_excavator_manage(request, equipment_id):
     from .active_role import role_session_state
-    from .views import log_admin_action, require_admin_access
+    from .views import require_admin_access, system_admin_reference_detail_view
 
     access = require_admin_access(request)
     if not access or not role_session_state(request, access)['is_active']:
@@ -73,32 +73,42 @@ def machine_excavator_manage(request, equipment_id):
     equipment = eligible_machine_queryset().filter(pk=equipment_id).first()
     if not equipment or not machine_is_eligible(equipment):
         raise Http404
-    pins = {}
-    error = ''
     if request.method == 'POST':
-        action = request.POST.get('action', '')
-        operation, _, shift = action.partition(':')
-        if action == 'disable_legacy':
-            shift_types = ()
-        elif operation == 'issue' and shift == 'both':
-            shift_types = tuple(ShiftType.values)
-        elif operation in {'issue', 'disable'} and shift in ShiftType.values:
-            shift_types = (shift,)
-        else:
-            raise Http404
-        try:
-            pins = change_machine_pins(equipment, action=operation, shift_types=shift_types)
-        except ValidationError as validation:
-            error = ' '.join(validation.messages)
-        except Role.DoesNotExist:
-            error = 'Проверьте, что роль Экскаваторщика активна.'
-        else:
-            log_admin_action(
-                access.employee,
-                'Выдан PIN смены подрядной машины' if pins else 'Отключён PIN подрядной машины',
-                equipment,
-                comment=', '.join(ShiftType(shift).label for shift in shift_types) or 'Старый вход по ссылке машины',
-            )
+        return system_admin_reference_detail_view(
+            request, 'equipment', legacy_machine_pin_id=equipment_id,
+        )
+    url = reverse('system_admin_reference_detail', args=['equipment'])
+    return redirect(f'{url}?edit={equipment_id}&pin=1#contractor-machine-pin')
+
+
+def apply_machine_pin_action(access, equipment, action):
+    from .views import log_admin_action
+
+    operation, _, shift = action.partition(':')
+    if action == 'disable_legacy':
+        shift_types = ()
+    elif operation == 'issue' and shift == 'both':
+        shift_types = tuple(ShiftType.values)
+    elif operation in {'issue', 'disable'} and shift in ShiftType.values:
+        shift_types = (shift,)
+    else:
+        raise Http404
+    try:
+        pins = change_machine_pins(equipment, action=operation, shift_types=shift_types)
+    except ValidationError as validation:
+        return {}, ' '.join(validation.messages)
+    except Role.DoesNotExist:
+        return {}, 'Проверьте, что роль Экскаваторщика активна.'
+    log_admin_action(
+        access.employee,
+        'Выдан PIN смены подрядной машины' if pins else 'Отключён PIN подрядной машины',
+        equipment,
+        comment=', '.join(ShiftType(shift).label for shift in shift_types) or 'Старый вход по ссылке машины',
+    )
+    return pins, ''
+
+
+def machine_pin_card_context(request, equipment, pins, error, *, submitted):
     login_path = reverse('machine_excavator_login')
     pin_rows = [
         {
@@ -109,16 +119,17 @@ def machine_excavator_manage(request, equipment_id):
         }
         for shift in ShiftType.values
     ]
-    return render(request, 'users/excavator_machine_manage.html', {
-        'equipment': equipment,
+    return {
         'pin_rows': pin_rows,
         'has_new_pins': bool(pins),
         'no_pins_enabled': not any(row['enabled'] for row in pin_rows),
         'legacy_enabled': machine_access_queryset(equipment).filter(is_active=True).exists(),
         'error': error,
+        'expanded': submitted or request.GET.get('pin') == '1',
+        'submitted': submitted,
         'login_url': (
             'https://excavator.driverform.ru' + login_path
             if request.get_host().split(':')[0].endswith('driverform.ru')
             else request.build_absolute_uri(login_path)
         ),
-    })
+    }

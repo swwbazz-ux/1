@@ -40,11 +40,16 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
             is_own=False, contractor_organization=company,
         )
 
+    def machine_card_url(self, machine):
+        return reverse('system_admin_reference_detail', args=['equipment']) + f'?edit={machine.pk}'
+
     def issue(self, machine, shift='both'):
-        url = reverse('machine_excavator_manage', args=[machine.pk])
-        response = self.admin_client.post(url, {'action': f'issue:{shift}'})
+        url = self.machine_card_url(machine)
+        response = self.admin_client.post(url, {'machine_pin_action': f'issue:{shift}'})
         self.assertEqual(response.status_code, 200)
-        pins = {row['shift']: row['pin'] for row in response.context['pin_rows'] if row['pin']}
+        self.assertTemplateUsed(response, 'users/system_admin_reference_detail.html')
+        self.assertIn('no-store', response['Cache-Control'])
+        pins = {row['shift']: row['pin'] for row in response.context['machine_pin']['pin_rows'] if row['pin']}
         self.assertEqual(set(pins), {'day', 'night'} if shift == 'both' else {shift}, response.content)
         for pin in pins.values():
             self.assertRegex(pin, r'^[0-9]{10}$')
@@ -130,8 +135,10 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
     def test_guesses_are_limited_and_only_admin_can_issue(self):
         pin = self.issue(self.machine, 'night')
         crew = Client()
-        issue = reverse('machine_excavator_manage', args=[self.machine.pk])
-        self.assertEqual(crew.post(issue, {'action': 'issue:both'}).status_code, 404)
+        issue = self.machine_card_url(self.machine)
+        self.assertEqual(crew.post(issue, {'machine_pin_action': 'issue:both'}).status_code, 404)
+        old_manage = reverse('machine_excavator_manage', args=[self.machine.pk])
+        self.assertEqual(crew.post(old_manage, {'action': 'issue:both'}).status_code, 404)
         wrong = '1234567890' if pin != '1234567890' else '9876543210'
         for _ in range(MAX_LOGIN_FAILURES):
             self.assertEqual(crew.post(self.login, {'pin': wrong}).status_code, 400)
@@ -140,8 +147,13 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
     def test_new_contractor_machine_supports_both_shifts_without_a_new_route(self):
         company = ContractorOrganization.objects.create(name='Другой подрядчик')
         machine = self.create_machine('SANY SY750 №105', company)
-        card = reverse('system_admin_reference_detail', args=['equipment']) + f'?edit={machine.pk}'
+        card = self.machine_card_url(machine)
         self.assertContains(self.admin_client.get(card), 'PIN подрядной машины')
+        self.assertNotContains(self.admin_client.get(self.machine_card_url(self.truck_1)), 'PIN подрядной машины')
+        old_manage = reverse('machine_excavator_manage', args=[machine.pk])
+        self.assertRedirects(self.admin_client.get(old_manage), card + '&pin=1#contractor-machine-pin')
+        legacy_post = self.admin_client.post(old_manage, {'action': 'disable:day'})
+        self.assertTemplateUsed(legacy_post, 'users/system_admin_reference_detail.html')
         pins = self.issue(machine)
         clients = {shift: Client() for shift in pins}
         for kind, pin in pins.items():
@@ -177,15 +189,15 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         opened = self.open_shift(crew, 'legacy-open')
         self.assertEqual(opened.status_code, 200, opened.content)
         self.issue(self.machine)
-        manage = reverse('machine_excavator_manage', args=[self.machine.pk])
+        manage = self.machine_card_url(self.machine)
         self.assertContains(
-            self.admin_client.post(manage, {'action': 'disable_legacy'}),
+            self.admin_client.post(manage, {'machine_pin_action': 'disable_legacy'}),
             'Сначала закройте смену',
         )
         shift = EmployeeShift.objects.get(pk=opened.json()['shift_id'])
         shift.closed_at = timezone.now()
         shift.save(update_fields=['closed_at'])
-        self.assertEqual(self.admin_client.post(manage, {'action': 'disable_legacy'}).status_code, 200)
+        self.assertEqual(self.admin_client.post(manage, {'machine_pin_action': 'disable_legacy'}).status_code, 200)
         old_access.refresh_from_db()
         self.assertFalse(old_access.is_active)
         self.assertRedirects(crew.get(old_login), self.login)

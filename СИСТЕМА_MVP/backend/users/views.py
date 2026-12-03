@@ -21,6 +21,7 @@ from django.shortcuts import redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from django.utils.dateparse import parse_datetime
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
@@ -2743,10 +2744,19 @@ def _rating_period_automation_context():
     }
 
 
-def system_admin_reference_detail_view(request, reference_code):
+def system_admin_reference_detail_view(request, reference_code, *, legacy_machine_pin_id=None):
     from .excavator_machine_access import machine_is_eligible
+    from .excavator_machine_views import apply_machine_pin_action, machine_pin_card_context
+
+    pin_action = None
+    if request.method == 'POST':
+        pin_action = request.POST.get('machine_pin_action')
+        if legacy_machine_pin_id is not None:
+            pin_action = request.POST.get('action', '')
 
     access = require_admin_access(request)
+    if pin_action is not None and (not access or not role_session_state(request, access)['is_active']):
+        raise Http404
     if not access:
         return redirect('role_home')
 
@@ -2760,7 +2770,7 @@ def system_admin_reference_detail_view(request, reference_code):
     form_class = build_reference_form(model, config)
     query = request.GET.get('q', '').strip()
     status_filter = request.GET.get('status', '').strip()
-    edit_id = request.GET.get('edit', '').strip()
+    edit_id = str(legacy_machine_pin_id) if legacy_machine_pin_id is not None else request.GET.get('edit', '').strip()
     selected_record = None
     rock_capacity_form = None
     if edit_id.isdigit():
@@ -2778,7 +2788,13 @@ def system_admin_reference_detail_view(request, reference_code):
         url = reverse('system_admin_reference_detail', kwargs={'reference_code': reference_code})
         return f'{url}?{query_string}' if query_string else url
 
-    if request.method == 'POST':
+    pins, pin_error = {}, ''
+    if pin_action is not None:
+        if reference_code != 'equipment' or not selected_record or not machine_is_eligible(selected_record):
+            raise Http404
+        pins, pin_error = apply_machine_pin_action(access, selected_record, pin_action)
+        form = form_class(instance=selected_record)
+    elif request.method == 'POST':
         action = request.POST.get('action', 'save')
         record_id = request.POST.get('record_id', '').strip()
         record = None
@@ -2960,7 +2976,14 @@ def system_admin_reference_detail_view(request, reference_code):
     active_total = count_queryset.filter(is_active=True).count() if hasattr(model, 'is_active') else count_queryset.count()
     inactive_total = count_queryset.filter(is_active=False).count() if hasattr(model, 'is_active') else 0
 
-    return render(
+    pin_card = None
+    if reference_code == 'equipment' and selected_record and machine_is_eligible(selected_record):
+        pin_card = machine_pin_card_context(
+            request, selected_record, pins, pin_error,
+            submitted=pin_action is not None,
+        )
+
+    response = render(
         request,
         'users/system_admin_reference_detail.html',
         {
@@ -2969,8 +2992,9 @@ def system_admin_reference_detail_view(request, reference_code):
             'reference_config': config,
             'form': form,
             'selected_record': selected_record,
-            'supports_machine_pin': bool(
-                reference_code == 'equipment' and selected_record and machine_is_eligible(selected_record)
+            'machine_pin': pin_card,
+            'machine_pin_action_url': (
+                reference_detail_redirect_url(selected_record.id) + '#contractor-machine-pin' if pin_card else ''
             ),
             'records': records,
             'records_total': count_queryset.count(),
@@ -2989,6 +3013,9 @@ def system_admin_reference_detail_view(request, reference_code):
             ),
         },
     )
+    if pin_action is not None:
+        add_never_cache_headers(response)
+    return response
 
 
 def system_admin_conflicts_view(request):
