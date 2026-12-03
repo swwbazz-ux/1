@@ -644,6 +644,18 @@
         const value=hasPlan?percent+"%":"—";
         if(kpiValue && kpiValue.textContent!==value)kpiValue.textContent=value;
     }
+    function paintComplexShiftOutput(tile,output){
+        if(typeof output?.volume_m3!=="string" || !Number.isSafeInteger(output.dispatched_count))return;
+        const volume=tile.querySelector('.complex-kpi[data-kpi="volume"] strong');
+        if(volume && volume.textContent!==output.volume_m3+"м³"){
+            const unit=doc.createElement("small");
+            unit.textContent="м³";
+            volume.replaceChildren(output.volume_m3,unit);
+        }
+        const dispatched=tile.querySelector('.complex-kpi[data-kpi="dispatched"] b');
+        const count=String(output.dispatched_count);
+        if(dispatched && dispatched.textContent!==count)dispatched.textContent=count;
+    }
     function paintSnapshotCards(state,remoteCards=null,refreshRemoteStatus=false){
         // Use exact card keys. A complex and its excavator can have different presentation states.
         const pendingTrucks=new Set(state.sync.protected_trucks);
@@ -660,6 +672,7 @@
                 const label=tile.querySelector(kind==="complex"?".complex-state-chip":":scope > span");
                 if(label&&card.status_label&&label.textContent!==card.status_label)label.textContent=card.status_label;
             }
+            if(kind==="complex")paintComplexShiftOutput(tile,card.shift_output);
             const plan=card.plan;
             if(!plan?.plan_status || (plan.progress_percent!==null &&
                 (!Number.isFinite(plan.progress_percent)||!Number.isFinite(plan.progress_loop_percent))))continue;
