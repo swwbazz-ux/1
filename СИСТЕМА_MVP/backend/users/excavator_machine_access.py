@@ -173,19 +173,24 @@ def _issue_shift_pin(role, equipment, shift_type, employee):
     raise ValidationError('Не удалось выдать уникальный PIN. Повторите операцию.')
 
 
-@transaction.atomic
-def change_machine_pins(equipment, *, action, shift_types=()):
+def lock_machine_pin_changes():
     from core.db_locks import lock_idempotency_key
 
+    lock_idempotency_key('contractor_machine_pin', 'global-v2')
+
+
+@transaction.atomic
+def change_machine_pins(equipment, *, action, shift_types=()):
     # PINs are unique across the shared login page. All issuance is serialized
     # before inspecting existing digests, even when admins edit different machines.
-    lock_idempotency_key('contractor_machine_pin', 'global-v2')
+    lock_machine_pin_changes()
     keys = [machine_actor_key(equipment.pk), *(shift_actor_key(equipment, s) for s in ShiftType.values)]
     employees = {
         item.personnel_number: item
         for item in Employee.objects.select_for_update().filter(personnel_number__in=keys).order_by('pk')
     }
-    Equipment.objects.select_for_update(of=('self',)).get(pk=equipment.pk)
+    if not Equipment.objects.select_for_update(of=('self',)).filter(pk=equipment.pk).exists():
+        raise ValidationError('Карточка экскаватора удалена.')
     original_contractor = equipment.contractor_organization_id
     equipment.refresh_from_db()
     if original_contractor != equipment.contractor_organization_id or not machine_is_eligible(equipment):

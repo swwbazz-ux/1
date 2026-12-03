@@ -447,6 +447,14 @@
                                 </form>
                             {% endif %}
                         {% endif %}
+                        {% if show_equipment_delete %}
+                            <form method="post" data-confirm="Удалить экскаватор {{ selected_record.garage_number }} из справочника? Восстановить карточку через интерфейс нельзя.">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="delete_equipment">
+                                <input type="hidden" name="record_id" value="{{ selected_record.id }}">
+                                <button class="button-link button-danger-soft" type="submit">Удалить</button>
+                            </form>
+                        {% endif %}
                         <a class="button-link button-secondary" href="{{ reference_config.admin_url }}">Техническая админка</a>
                     </div>
                 </section>
