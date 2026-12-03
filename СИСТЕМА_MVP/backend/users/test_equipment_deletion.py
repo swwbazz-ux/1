@@ -23,79 +23,96 @@ class ExcavatorDeletionTests(WorkAssignmentFixtureMixin, TestCase):
     def card(self, machine):
         return f'{self.catalog}?edit={machine.pk}'
 
-    def delete(self, machine, *, client=None, url=None, follow=False):
+    def action(self, machine, action='delete_equipment', *, client=None, url=None, follow=False):
         return (client or self.admin_client).post(
             url or self.card(machine),
-            {'action': 'delete_equipment', 'record_id': str(machine.pk)},
+            {'action': action, 'record_id': str(machine.pk)},
             follow=follow,
         )
 
-    def test_unused_excavator_can_be_removed_and_audited(self):
+    def test_machine_moves_to_archive_and_can_be_restored(self):
         machine = self.machine
-        machine.is_active = False
-        machine.save(update_fields=['is_active'])
-
         self.assertContains(self.admin_client.get(self.card(machine)), 'value="delete_equipment"')
-        self.assertTrue(Equipment.objects.filter(pk=machine.pk).exists())
 
-        card_url = self.card(machine) + '&q=Э-01&status=inactive'
-        response = self.delete(machine, url=card_url, follow=True)
-        self.assertEqual(response.redirect_chain[0], (self.catalog + '?q=%D0%AD-01&status=inactive', 302))
-        self.assertContains(response, 'Экскаватор Э-01 удалён из справочника.')
-        self.assertFalse(Equipment.objects.filter(pk=machine.pk).exists())
+        response = self.action(machine, url=self.card(machine) + '&status=active', follow=True)
+        self.assertEqual(response.redirect_chain[0], (self.catalog, 302))
+        self.assertContains(response, 'Экскаватор Э-01 убран из справочника.')
+        self.assertNotContains(response, 'Экскаватор Э-01</h')
+        machine.refresh_from_db()
+        self.assertIsNotNone(machine.archived_at)
+        self.assertFalse(machine.is_active)
 
-        log = AdminActionLog.objects.get(action='Экскаватор удалён из справочника')
+        archived = self.admin_client.get(self.catalog + '?status=archived')
+        self.assertContains(archived, f'id="reference-record-{machine.pk}"')
+        self.assertNotContains(self.admin_client.get(self.catalog + '?status=inactive'), f'id="reference-record-{machine.pk}"')
+        self.assertNotContains(response, f'id="reference-record-{machine.pk}"')
+        log = AdminActionLog.objects.get(action='Экскаватор переведён в архив')
         self.assertEqual((log.actor, log.object_id, log.object_repr), (self.admin, str(machine.pk), str(machine)))
-
-        self.assertRedirects(self.delete(machine), self.catalog)
+        self.assertRedirects(self.action(machine), self.catalog)
         self.assertEqual(AdminActionLog.objects.filter(action=log.action).count(), 1)
 
-    def test_shift_history_blocks_deletion_even_after_machine_is_disabled(self):
+        self.assertRedirects(self.action(machine, 'enable'), self.card(machine) + '&status=archived')
+        machine.refresh_from_db()
+        self.assertFalse(machine.is_active)
+        self.assertRedirects(self.action(machine, 'restore_equipment'), self.card(machine))
+        machine.refresh_from_db()
+        self.assertIsNone(machine.archived_at)
+        self.assertFalse(machine.is_active)
+        self.assertContains(self.admin_client.get(self.catalog), f'id="reference-record-{machine.pk}"')
+
+    def test_linked_shifts_and_placement_survive_archival(self):
         machine = self.machine
         shift = EmployeeShift.objects.create(
             employee=self.operator, equipment=machine, opened_at=timezone.now(), closed_at=timezone.now(),
             shift_type='day', workplace_code='excavator_operator',
         )
-        machine.is_active = False
-        machine.save(update_fields=['is_active'])
+        placement = ExcavatorPlacement.objects.create(excavator=machine, zone=ExcavatorPlacement.Zone.ACTIVE)
 
-        card = self.admin_client.get(self.card(machine))
-        blocker = f'Есть связанные записи — {EmployeeShift._meta.verbose_name_plural.lower()}'
-        self.assertContains(card, blocker)
-        self.assertContains(card, 'disabled aria-describedby="equipment-delete-blocker"')
-        self.assertNotContains(card, 'value="delete_equipment"')
-        result = self.delete(machine, follow=True)
-        self.assertContains(result, blocker)
-        self.assertEqual(result.redirect_chain[0], (self.card(machine) + '#equipment-actions', 302))
+        self.assertContains(self.admin_client.get(self.card(machine)), 'value="delete_equipment"')
+        self.assertRedirects(self.action(machine), self.catalog)
         self.assertEqual(EmployeeShift.objects.get(pk=shift.pk).equipment_id, machine.pk)
-        self.assertTrue(Equipment.objects.filter(pk=machine.pk).exists())
+        self.assertTrue(ExcavatorPlacement.objects.filter(pk=placement.pk, excavator=machine).exists())
 
-    def test_placement_that_would_cascade_blocks_deletion(self):
-        placement = ExcavatorPlacement.objects.create(excavator=self.machine, zone=ExcavatorPlacement.Zone.ACTIVE)
-        blocker = f'Есть связанные записи — {ExcavatorPlacement._meta.verbose_name_plural.lower()}'
-        self.assertContains(self.admin_client.get(self.card(self.machine)), blocker)
-        self.assertContains(self.delete(self.machine, follow=True), blocker)
-        self.assertTrue(ExcavatorPlacement.objects.filter(pk=placement.pk).exists())
-
-    def test_contractor_with_active_pin_must_disable_it_before_deletion(self):
+    def test_archived_contractor_can_finish_current_shift_but_cannot_start_another(self):
         company = ContractorOrganization.objects.create(name='Испытания')
         machine = Equipment.objects.create(
-            garage_number='ТМС-001', equipment_type=self.excavator_type, is_own=False, contractor_organization=company,
+            garage_number='ТМС-001', equipment_type=self.excavator_type, model=self.excavator_model,
+            is_own=False, contractor_organization=company,
         )
-        change_machine_pins(machine, action='issue', shift_types=('day',))
-        self.assertContains(self.admin_client.get(self.card(machine)), 'Для удаления сначала отключите действующие PIN')
-        self.assertContains(self.delete(machine, follow=True), 'Для удаления сначала отключите действующие PIN')
-        self.assertTrue(Equipment.objects.filter(pk=machine.pk).exists())
+        pins = change_machine_pins(machine, action='issue', shift_types=('day', 'night'))
+        day_crew = Client()
+        login_url = reverse('machine_excavator_login')
+        work_url = reverse('excavator_work')
+        action_url = reverse('excavator_shift_action')
+        self.assertRedirects(day_crew.post(login_url, {'pin': pins['day']}), work_url)
+        opened = day_crew.post(action_url, {
+            'action': 'open', 'fuel': '480', 'engine_hours': '80', 'client_action_id': 'archive-open',
+        }, content_type='application/json')
+        self.assertEqual(opened.status_code, 200, opened.content)
+        shift_id = opened.json()['shift_id']
 
-        change_machine_pins(machine, action='disable', shift_types=('day',))
-        self.assertRedirects(self.delete(machine), self.catalog)
-        self.assertFalse(Equipment.objects.filter(pk=machine.pk).exists())
+        self.assertRedirects(self.action(machine), self.catalog)
+        self.assertEqual(Client().post(login_url, {'pin': pins['night']}).status_code, 400)
+        new_day_session = Client()
+        self.assertRedirects(new_day_session.post(login_url, {'pin': pins['day']}), work_url)
+        rejected = new_day_session.post(action_url, {
+            'action': 'open', 'fuel': '480', 'engine_hours': '80', 'client_action_id': 'archive-reopen',
+        }, content_type='application/json')
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(rejected.json()['code'], 'equipment_inactive')
+        closed = new_day_session.post(action_url, {
+            'action': 'close', 'shift_id': shift_id, 'fuel': '460', 'engine_hours': '81',
+            'client_action_id': 'archive-close',
+        }, content_type='application/json')
+        self.assertEqual(closed.status_code, 200, closed.content)
+        self.assertIsNotNone(EmployeeShift.objects.get(pk=shift_id).closed_at)
+        self.assertEqual(Client().post(login_url, {'pin': pins['day']}).status_code, 400)
 
-    def test_deletion_is_restricted_to_excavators_and_active_administrators(self):
+    def test_archival_is_restricted_to_excavators_and_active_administrators(self):
         self.assertNotContains(self.admin_client.get(self.card(self.truck_1)), 'value="delete_equipment"')
-        self.assertEqual(self.delete(self.truck_1).status_code, 404)
-        self.assertEqual(self.delete(self.machine, client=Client()).status_code, 404)
+        self.assertEqual(self.action(self.truck_1).status_code, 404)
+        self.assertEqual(self.action(self.machine, client=Client()).status_code, 404)
         operator = self.authenticated_client(self.operator, self.excavator_role)
-        self.assertEqual(self.delete(self.machine, client=operator).status_code, 404)
-        self.assertTrue(Equipment.objects.filter(pk=self.machine.pk).exists())
-        self.assertTrue(Equipment.objects.filter(pk=self.truck_1.pk).exists())
+        self.assertEqual(self.action(self.machine, client=operator).status_code, 404)
+        self.assertIsNone(Equipment.objects.get(pk=self.machine.pk).archived_at)
+        self.assertIsNone(Equipment.objects.get(pk=self.truck_1.pk).archived_at)

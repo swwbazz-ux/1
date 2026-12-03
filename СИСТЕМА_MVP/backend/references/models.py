@@ -52,11 +52,18 @@ class Equipment(models.Model):
         blank=True,
     )
     is_active = models.BooleanField('Активна', default=True)
+    archived_at = models.DateTimeField('Дата архивации', null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name = 'Техника'
         verbose_name_plural = 'Техника'
         ordering = ['equipment_type__name', 'garage_number']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(archived_at__isnull=True) | models.Q(is_active=False),
+                name='equipment_archive_inactive',
+            ),
+        ]
 
     def __str__(self):
         return f'{self.equipment_type} {self.garage_number}'

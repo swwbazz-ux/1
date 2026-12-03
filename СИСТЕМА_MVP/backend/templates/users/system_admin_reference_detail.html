@@ -199,7 +199,15 @@
                         <h2>Поиск и редактирование</h2>
                         <p>{% if reference_config.description %}{{ reference_config.description }}{% else %}Список записей и форма изменения в одном рабочем экране.{% endif %}</p>
                     </div>
-                    <span class="badge">{{ records_total }} записей</span>
+                    {% if reference_code == 'equipment' %}
+                        {% if equipment_archive %}
+                            <a class="button-link button-secondary" href="{% url 'system_admin_reference_detail' 'equipment' %}">Рабочий список</a>
+                        {% else %}
+                            <a class="button-link button-secondary" href="{% url 'system_admin_reference_detail' 'equipment' %}?status=archived">Архив техники</a>
+                        {% endif %}
+                    {% else %}
+                        <span class="badge">{{ records_total }} записей</span>
+                    {% endif %}
                 </div>
                 {% if rating_period_automation %}
                     <div class="reference-messages" data-rating-period-automation>
@@ -245,7 +253,7 @@
                         <label for="reference-detail-search">Поиск</label>
                         <input id="reference-detail-search" name="q" type="search" value="{{ query }}" placeholder="Название, номер или связанный объект" data-reference-detail-search>
                     </div>
-                    {% if has_active_status %}
+                    {% if has_active_status and not equipment_archive %}
                         <div class="field select-field">
                             <label for="reference-detail-status">Состояние</label>
                             <select id="reference-detail-status" name="status" data-reference-detail-status>
@@ -255,7 +263,7 @@
                             </select>
                         </div>
                     {% endif %}
-                    <a class="filter-reset-link" href="{% url 'system_admin_reference_detail' reference_code %}">Сбросить</a>
+                    <a class="filter-reset-link" href="{% url 'system_admin_reference_detail' reference_code %}{% if equipment_archive %}?status=archived{% endif %}">Сбросить</a>
                 </form>
             </section>
 
@@ -274,7 +282,7 @@
 
             <div class="reference-record-list">
                 {% for record in records %}
-                    <article id="reference-record-{{ record.object.id }}" class="reference-record-row reference-record-row-{{ record.status_class }} {% if selected_record and selected_record.id == record.object.id %}is-selected{% endif %}" data-reference-record-url="{% url 'system_admin_reference_detail' reference_code %}?edit={{ record.object.id }}" data-reference-record-id="{{ record.object.id }}" data-record-name="{{ record.title }}" data-record-status="{% if record.status_class == 'ok' %}active{% else %}inactive{% endif %}">
+                    <article id="reference-record-{{ record.object.id }}" class="reference-record-row reference-record-row-{{ record.status_class }} {% if selected_record and selected_record.id == record.object.id %}is-selected{% endif %}" data-reference-record-url="{% url 'system_admin_reference_detail' reference_code %}?edit={{ record.object.id }}{% if equipment_archive %}&amp;status=archived{% endif %}" data-reference-record-id="{{ record.object.id }}" data-record-name="{{ record.title }}" data-record-status="{% if record.status_class == 'ok' %}active{% else %}inactive{% endif %}">
                         <div class="reference-record-main">
                             <strong>{{ record.title }}</strong>
                             <span>{{ reference_config.section }}</span>
@@ -302,7 +310,7 @@
                                 </div>
                             {% endif %}
                             <strong class="reference-state reference-state-{{ record.status_class }}">{{ record.status_label }}</strong>
-                            <a class="reference-open" href="{% url 'system_admin_reference_detail' reference_code %}?edit={{ record.object.id }}">Править</a>
+                            <a class="reference-open" href="{% url 'system_admin_reference_detail' reference_code %}?edit={{ record.object.id }}{% if equipment_archive %}&amp;status=archived{% endif %}">Править</a>
                         </div>
                     </article>
                 {% empty %}
@@ -417,7 +425,11 @@
                     </div>
 
                     <div class="reference-editor-form-actions">
-                        <button class="button-link reference-save-button" type="submit">Сохранить запись</button>
+                        {% if selected_archived %}
+                            <p class="muted">Карточка в архиве</p>
+                        {% else %}
+                            <button class="button-link reference-save-button" type="submit">Сохранить запись</button>
+                        {% endif %}
                     </div>
                 </form>
             </section>
@@ -430,17 +442,9 @@
                             <p class="muted">Отключение не удаляет запись из истории.</p>
                         </div>
                     </div>
-                    {% if equipment_delete_blocker %}
-                        <p id="equipment-delete-blocker" class="muted">{{ equipment_delete_blocker }}</p>
-                    {% endif %}
-                    {% for message in messages %}
-                        {% if message.extra_tags == 'equipment-delete' and not equipment_delete_blocker %}
-                            <div class="reference-message reference-message-error" role="alert">{{ message }}</div>
-                        {% endif %}
-                    {% endfor %}
                     <div class="references-actions">
                         <a class="button-link button-secondary" href="{% url 'system_admin_reference_detail' reference_code %}">Новая запись</a>
-                        {% if selected_record and has_active_status %}
+                        {% if selected_record and has_active_status and not selected_archived %}
                             {% if selected_record.is_active %}
                                 <form method="post" data-confirm="Отключить запись справочника? Существующая история сохранится.">
                                     {% csrf_token %}
@@ -457,10 +461,15 @@
                                 </form>
                             {% endif %}
                         {% endif %}
-                        {% if equipment_delete_blocker %}
-                            <button class="button-link button-danger-soft" type="button" disabled aria-describedby="equipment-delete-blocker">Удалить</button>
+                        {% if selected_archived %}
+                            <form method="post">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="restore_equipment">
+                                <input type="hidden" name="record_id" value="{{ selected_record.id }}">
+                                <button class="button-link" type="submit">Вернуть из архива</button>
+                            </form>
                         {% elif show_equipment_delete %}
-                            <form method="post" data-confirm="Удалить экскаватор {{ selected_record.garage_number }} из справочника? Восстановить карточку через интерфейс нельзя.">
+                            <form method="post" data-confirm="Убрать экскаватор {{ selected_record.garage_number }} из справочника? Его карточку можно вернуть из архива.">
                                 {% csrf_token %}
                                 <input type="hidden" name="action" value="delete_equipment">
                                 <input type="hidden" name="record_id" value="{{ selected_record.id }}">

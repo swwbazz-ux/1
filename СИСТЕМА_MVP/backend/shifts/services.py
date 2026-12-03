@@ -2127,6 +2127,9 @@ def _open_excavator_shift_atomic(
     if existing:
         return existing
 
+    if equipment.archived_at:
+        raise ExcavatorShiftError('Экскаватор в архиве.', status=409, code='equipment_inactive')
+
     try:
         resolve_other_role_shift(
             employee,

@@ -21,6 +21,12 @@ on:
           - update_receiver
           - verify_fcm
           - configure_fcm
+          - verify_sse_production
+          - enable_sse_production
+          - rollback_sse_production
+          - verify_master_sse_production
+          - enable_master_sse_production
+          - rollback_master_sse_production
           - verify_sse_qa
           - prepare_sse_qa_host_key
           - install_sse_qa
@@ -41,6 +47,10 @@ on:
         description: "Full 40-character commit SHA selected for this run"
         required: true
         type: string
+      source_commit:
+        description: "Optional full release SHA from this repository; canonical verify/deploy only"
+        required: false
+        type: string
       confirmation:
         description: "Exact confirmation word for the selected mode"
         required: true
@@ -54,12 +64,13 @@ on:
           - none
           - driver
           - excavator
+          - mining_master_tablet
       data_operation:
         description: "Target path deploy/data_updates/name.py for data modes"
         required: false
         type: string
       rollback_id:
-        description: "Exact github-... rollback directory for rollback mode"
+        description: "Rollback backup or release SHA, or the reviewed plan fingerprint for enable_master_sse_production"
         required: false
         type: string
       sse_qa_allow_cidr:
@@ -75,6 +86,9 @@ on:
           - none
           - trip_accounting_incident_v1
           - infra_capacity_v1
+          - excavator_fuel_reference_v1
+          - settlement_current_reconciliation_v1
+          - sse_production_preflight_v1
           - sse_qa_http_503_v1
           - sse_qa_http_403_v1
       diagnostic_equipment:
@@ -126,6 +140,7 @@ jobs:
           MODE: ${{ inputs.mode }}
           CONFIRMATION: ${{ inputs.confirmation }}
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
           APK_PROFILE: ${{ inputs.apk_profile }}
           DATA_OPERATION: ${{ inputs.data_operation }}
           ROLLBACK_ID: ${{ inputs.rollback_id }}
@@ -134,7 +149,12 @@ jobs:
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
-          if [[ "$MODE" == "update_receiver" || "$MODE" == "diagnose" || "$MODE" == *fcm || "$MODE" == *sse_qa* ]]; then
+          if [[ -n "$SOURCE_COMMIT" ]]; then
+            test "$GITHUB_REF_NAME" = "codex/github-production-deploy-20260916"
+            [[ "$MODE" == "verify" || "$MODE" == "deploy" ]]
+            [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          if [[ "$MODE" == "update_receiver" || "$MODE" == "diagnose" || "$MODE" == *fcm || "$MODE" == *sse_qa* || "$MODE" == *sse_production ]]; then
             test "$GITHUB_REF_NAME" = "codex/github-production-deploy-20260916"
           fi
           case "$MODE" in
@@ -150,6 +170,12 @@ jobs:
             update_receiver) expected=UPDATE_RECEIVER ;;
             verify_fcm) expected=VERIFY_FCM ;;
             configure_fcm) expected=CONFIGURE_FCM ;;
+            verify_sse_production) expected=VERIFY_SSE_PRODUCTION ;;
+            enable_sse_production) expected=ENABLE_SSE_PRODUCTION ;;
+            rollback_sse_production) expected=ROLLBACK_SSE_PRODUCTION ;;
+            verify_master_sse_production) expected=VERIFY_MASTER_SSE_PRODUCTION ;;
+            enable_master_sse_production) expected=ENABLE_MASTER_SSE_PRODUCTION ;;
+            rollback_master_sse_production) expected=ROLLBACK_MASTER_SSE_PRODUCTION ;;
             verify_sse_qa) expected=VERIFY_SSE_QA ;;
             prepare_sse_qa_host_key) expected=PREPARE_SSE_QA_HOST_KEY ;;
             install_sse_qa) expected=INSTALL_SSE_QA ;;
@@ -170,7 +196,10 @@ jobs:
           esac
           test "$CONFIRMATION" = "$expected"
           if [[ "$MODE" == *apk ]]; then
-            [[ "$APK_PROFILE" == "driver" || "$APK_PROFILE" == "excavator" ]]
+            [[ "$APK_PROFILE" == "driver" || "$APK_PROFILE" == "excavator" || "$APK_PROFILE" == "mining_master_tablet" ]]
+          fi
+          if [[ "$APK_PROFILE" == "mining_master_tablet" ]]; then
+            test "$GITHUB_REF_NAME" = "codex/github-production-deploy-20260916"
           fi
           if [[ "$MODE" == *data ]]; then
             [[ "$DATA_OPERATION" =~ ^deploy/data_updates/[A-Za-z0-9._-]+\.py$ ]]
@@ -371,10 +400,18 @@ jobs:
           actual_cert="$($apksigner verify --print-certs "$apk" | sed -n 's/.*SHA-256 digest: //p' | head -1 | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
           current_manifest="$RUNNER_TEMP/$APK_PROFILE-current-update.json"
           current_apk="$RUNNER_TEMP/$APK_PROFILE-current.apk"
-          curl --fail --silent --show-error "https://driverform.ru/media/apk/$APK_PROFILE-update.json" -o "$current_manifest"
-          current_url="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["apkUrl"])' "$current_manifest")"
-          curl --fail --silent --show-error --location "$current_url" -o "$current_apk"
-          expected_cert="$($apksigner verify --print-certs "$current_apk" | sed -n 's/.*SHA-256 digest: //p' | head -1 | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          if [[ "$APK_PROFILE" == "mining_master_tablet" ]]; then
+            # Public signing fingerprint of the installed device-owner APK.
+            expected_cert=15CB7E9EDF500212939178D220AC26BDCDF39E8094E41A9203AB69D0343008CB
+            aapt="$(dirname "$apksigner")/aapt"
+            "$aapt" dump badging "$apk" > "$RUNNER_TEMP/tablet-apk-badging.txt"
+            grep -F "package: name='ru.copperresources.miningmaster.tablet'" "$RUNNER_TEMP/tablet-apk-badging.txt"
+          else
+            curl --fail --silent --show-error "https://driverform.ru/media/apk/$APK_PROFILE-update.json" -o "$current_manifest"
+            current_url="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["apkUrl"])' "$current_manifest")"
+            curl --fail --silent --show-error --location "$current_url" -o "$current_apk"
+            expected_cert="$($apksigner verify --print-certs "$current_apk" | sed -n 's/.*SHA-256 digest: //p' | head -1 | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          fi
           echo "Built certificate: $actual_cert"
           echo "Production certificate: $expected_cert"
           test -n "$actual_cert"
@@ -388,20 +425,35 @@ jobs:
           APK_PROFILE: ${{ inputs.apk_profile }}
         run: |
           python - <<'PY'
-          import json, os, urllib.request
+          import json, os, urllib.error, urllib.request
           profile = os.environ["APK_PROFILE"]
           new = json.load(open(f"dist/{profile}-update.json", encoding="utf-8"))
-          with urllib.request.urlopen(f"https://driverform.ru/media/apk/{profile}-update.json") as response:
-              current = json.load(response)
+          try:
+              with urllib.request.urlopen(f"https://driverform.ru/media/apk/{profile}-update.json", timeout=20) as response:
+                  current = json.load(response)
+          except urllib.error.HTTPError as error:
+              if profile != "mining_master_tablet" or error.code != 404:
+                  raise
+              current = {"versionCode": 68}  # Initial USB enrollment.
           if int(new["versionCode"]) <= int(current["versionCode"]):
               raise SystemExit(
                   f"versionCode must increase: current={current['versionCode']} new={new['versionCode']}"
               )
           PY
 
+      - name: Checkout pinned release source without running its code
+        if: ${{ inputs.source_commit != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ inputs.source_commit }}
+          path: release-source
+          persist-credentials: false
+
       - name: Build deterministic release package
         env:
           MODE: ${{ inputs.mode }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
           APK_PROFILE: ${{ inputs.apk_profile }}
           DATA_OPERATION: ${{ inputs.data_operation }}
           ROLLBACK_ID: ${{ inputs.rollback_id }}
@@ -421,11 +473,19 @@ jobs:
           python .github/deploy/test_sse_qa_seed_fix_db.py
           python .github/deploy/test_sse_qa_seed_fix_control.py
           python .github/deploy/test_sse_qa_seed_fix_protocol.py
+          python .github/deploy/test_release_source.py
+          release_root=.
+          release_commit="${{ github.sha }}"
+          if [[ -n "$SOURCE_COMMIT" ]]; then
+            test "$(git -C release-source rev-parse HEAD)" = "$SOURCE_COMMIT"
+            release_root=release-source
+            release_commit="$SOURCE_COMMIT"
+          fi
           args=(
-            --root .
-            --files .github/deploy/production-files.txt
+            --root "$release_root"
+            --files "$release_root/.github/deploy/production-files.txt"
             --output "$RUNNER_TEMP/accounting-release.tar.gz"
-            --commit "${{ github.sha }}"
+            --commit "$release_commit"
             --mode "$MODE"
           )
           if [[ "$MODE" == *apk ]]; then
@@ -445,6 +505,25 @@ jobs:
             args+=(--event-file "$GITHUB_EVENT_PATH")
           elif [[ "$MODE" == "repair_sse_qa_seed" ]]; then
             :
+          elif [[ "$MODE" == "verify_sse_production" || "$MODE" == "enable_sse_production" ]]; then
+            wheelhouse="$RUNNER_TEMP/sse-production-wheels"
+            python -m pip download --require-hashes --no-deps --only-binary=:all: \
+              -r deployment/sse-production/requirements.lock -d "$wheelhouse"
+            args+=(--sse-production-wheels "$wheelhouse")
+          elif [[ "$MODE" == "rollback_sse_production" ]]; then
+            args+=(--rollback-id "$ROLLBACK_ID")
+          elif [[ "$MODE" == "rollback_master_sse_production" ]]; then
+            args+=(--rollback-id "$ROLLBACK_ID")
+          elif [[ "$MODE" == *master_sse_production ]]; then
+            master_sse_source=ce1068bbd5f08ddcc84bd61c528147cc438b48fa
+            master_sse_root="$RUNNER_TEMP/master-sse-production"
+            mkdir -p "$master_sse_root"
+            git fetch --no-tags --depth=1 origin "$master_sse_source"
+            test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$master_sse_source"
+            git archive --format=tar "$master_sse_source" -- deployment/sse-production/stream.py \
+              'СИСТЕМА_MVP/backend/assignments/field_sync.py' 'СИСТЕМА_MVP/backend/users/middleware.py' | \
+              tar -xf - -C "$master_sse_root"
+            args+=(--master-sse-source "$master_sse_root" --rollback-id "$ROLLBACK_ID")
           elif [[ "$MODE" == *sse_qa* ]]; then
             qa_candidate_root="$RUNNER_TEMP/sse-qa-candidate"
             mkdir -p "$qa_candidate_root"
@@ -610,7 +689,12 @@ jobs:
           if report.get("kind") != "production_diagnostic_ciphertext":
               raise SystemExit("invalid diagnostic envelope kind")
           summary = report.get("summary") or {}
-          if operation not in {"trip_accounting_incident_v1", "infra_capacity_v1", "sse_qa_http_503_v1", "sse_qa_http_403_v1"}:
+          if operation not in {
+              "trip_accounting_incident_v1", "infra_capacity_v1", "sse_production_preflight_v1",
+              "excavator_fuel_reference_v1",
+              "settlement_current_reconciliation_v1",
+              "sse_qa_http_503_v1", "sse_qa_http_403_v1",
+          }:
               raise SystemExit("unexpected diagnostic operation")
           if report.get("ciphertext_format") != "CMS-DER":
               raise SystemExit("unexpected diagnostic ciphertext format")
@@ -625,8 +709,13 @@ jobs:
           truncated = summary.get("truncated")
           if set(summary) != {"row_count", "truncated"}:
               raise SystemExit("invalid diagnostic summary")
-          if isinstance(rows, bool) or not isinstance(rows, int) or rows < 0 or rows > 500 or not isinstance(truncated, bool):
+          max_rows = 3100 if operation == "settlement_current_reconciliation_v1" else 500
+          if type(rows) is not int or not 0 <= rows <= max_rows or not isinstance(truncated, bool):
               raise SystemExit("invalid diagnostic summary")
+          if operation == "settlement_current_reconciliation_v1" and truncated:
+              raise SystemExit("settlement diagnostic must contain a complete snapshot")
+          if operation == "excavator_fuel_reference_v1" and truncated:
+              raise SystemExit("excavator fuel diagnostic must contain a complete snapshot")
           try:
               ciphertext = base64.b64decode(report.get("ciphertext_base64", ""), validate=True)
           except (ValueError, TypeError):

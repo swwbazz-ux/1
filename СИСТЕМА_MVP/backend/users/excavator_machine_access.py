@@ -9,6 +9,7 @@ from django.core.cache import cache
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -58,6 +59,7 @@ def machine_is_eligible(equipment):
         equipment.equipment_type.name == 'Экскаватор'
         and equipment.equipment_type.is_active
         and equipment.is_active
+        and equipment.archived_at is None
         and not equipment.is_own
         and equipment.contractor_organization_id
         and equipment.contractor_organization.is_valid_on(timezone.localdate())
@@ -68,12 +70,11 @@ def machine_slot(equipment):
     """Resolve the two previously distributed machine-specific links."""
     number = re.sub(r'[\s\-‑–]+', '', equipment.garage_number).upper()
     match = re.fullmatch(r'(?:ТМС|TMS)(528|530)', number)
-    return match[1] if match and machine_is_eligible(equipment) else None
+    return match[1] if match else None
 
 
-def eligible_machine_queryset():
+def contractor_excavator_queryset():
     return Equipment.objects.select_related('equipment_type', 'contractor_organization').filter(
-        is_active=True,
         is_own=False,
         equipment_type__name='Экскаватор',
         equipment_type__is_active=True,
@@ -81,27 +82,65 @@ def eligible_machine_queryset():
     )
 
 
+def eligible_machine_queryset():
+    return contractor_excavator_queryset().filter(is_active=True, archived_at__isnull=True)
+
+
+def archived_machine_open_shifts(equipment):
+    return EmployeeShift.objects.filter(equipment=equipment, closed_at__isnull=True).filter(
+        Q(workplace_code=MACHINE_ROLE) | Q(workplace_code=''),
+    )
+
+
 def machine_for_slot(slot):
     if slot not in MACHINE_NUMBERS:
         return None
-    matches = [equipment for equipment in eligible_machine_queryset() if machine_slot(equipment) == slot]
+    candidates = contractor_excavator_queryset().filter(
+        Q(is_active=True) | Q(archived_at__isnull=False),
+    )
+    matches = [
+        equipment for equipment in candidates
+        if machine_slot(equipment) == slot
+        and equipment.contractor_organization.is_valid_on(timezone.localdate())
+        and (
+            machine_is_eligible(equipment)
+            or (equipment.archived_at and archived_machine_open_shifts(equipment).filter(
+                employee__personnel_number=machine_actor_key(equipment.pk),
+            ).exists())
+        )
+    ]
     return matches[0] if len(matches) == 1 else None
 
 
-def machine_for_session(request, access):
-    if not is_machine_actor(access.employee) or access.role.code != MACHINE_ROLE:
+def machine_available_to_actor(equipment_id, employee):
+    equipment = contractor_excavator_queryset().filter(pk=equipment_id).first()
+    if not equipment or not equipment.contractor_organization.is_valid_on(timezone.localdate()):
         return None
-    equipment_id = request.session.get(MACHINE_SESSION_KEY)
-    if not equipment_id:
-        return None
-    equipment = eligible_machine_queryset().filter(pk=equipment_id).first()
-    if not equipment or not machine_is_eligible(equipment):
-        return None
-    actor_key = access.employee.personnel_number
+
+    actor_key = employee.personnel_number
     shift_actor = SHIFT_ACTOR_PATTERN.fullmatch(actor_key)
     if shift_actor:
-        return equipment if actor_key == shift_actor_key(equipment, shift_actor[3]) else None
-    return equipment if actor_key == machine_actor_key(equipment_id) and machine_slot(equipment) else None
+        if actor_key != shift_actor_key(equipment, shift_actor[3]):
+            return None
+    elif actor_key != machine_actor_key(equipment.pk) or not machine_slot(equipment):
+        return None
+
+    if machine_is_eligible(equipment):
+        return equipment
+    if equipment.archived_at:
+        open_shifts = archived_machine_open_shifts(equipment).filter(employee=employee)
+        if shift_actor:
+            open_shifts = open_shifts.filter(shift_type=shift_actor[3])
+        if open_shifts.exists():
+            return equipment
+    return None
+
+
+def machine_for_session(request, access):
+    equipment_id = request.session.get(MACHINE_SESSION_KEY)
+    if access.role.code != MACHINE_ROLE or not equipment_id or not is_machine_actor(access.employee):
+        return None
+    return machine_available_to_actor(equipment_id, access.employee)
 
 
 @dataclass(frozen=True)
@@ -259,8 +298,8 @@ def _authenticate_shift_pin(request, pin):
     actor = SHIFT_ACTOR_PATTERN.fullmatch(access.employee.personnel_number)
     if not actor or access.access_code != digest or not _pin_access_is_active(access):
         return False
-    equipment = eligible_machine_queryset().filter(pk=int(actor[1]), contractor_organization_id=int(actor[2])).first()
-    if not equipment or not machine_is_eligible(equipment):
+    equipment = machine_available_to_actor(int(actor[1]), access.employee)
+    if not equipment:
         return False
     _start_machine_session(request, access, equipment)
     return True
@@ -295,8 +334,8 @@ def sign_in_to_legacy_machine(request, equipment, pin):
     )
     if not _pin_access_is_active(access):
         return 'invalid'
-    equipment = eligible_machine_queryset().filter(pk=equipment.pk).first()
-    if not equipment or not machine_slot(equipment):
+    equipment = machine_available_to_actor(equipment.pk, access.employee)
+    if not equipment:
         return 'invalid'
     now = timezone.now()
     if access.blocked_at and now < access.blocked_at + timedelta(minutes=10):

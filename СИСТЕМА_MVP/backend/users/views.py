@@ -2744,33 +2744,8 @@ def _rating_period_automation_context():
     }
 
 
-def excavator_deletion_blocker(record):
-    from .excavator_machine_access import machine_actor_key
-
-    # An explicit relation can hold work history or settings even when Django
-    # would cascade the delete. Auto-created join rows only list plan membership.
-    for relation in record._meta.get_fields(include_hidden=True):
-        if (
-            relation.auto_created
-            and (relation.one_to_many or relation.one_to_one)
-            and not relation.related_model._meta.auto_created
-            and relation.related_model._base_manager.filter(**{relation.field.name: record}).exists()
-        ):
-            kind = str(relation.related_model._meta.verbose_name_plural).lower()
-            return f'Есть связанные записи — {kind}. Для вывода машины из работы используйте «Отключить».'
-
-    actor_key = machine_actor_key(record.pk)
-    if EmployeeAccess.objects.filter(
-        Q(employee__personnel_number=actor_key) | Q(employee__personnel_number__startswith=f'{actor_key}:'),
-        is_active=True,
-        status=EmployeeAccess.Status.ACTIVATED,
-    ).exists():
-        return 'Для удаления сначала отключите действующие PIN экскаватора.'
-    return ''
-
-
 @transaction.atomic
-def delete_unused_excavator(record_id, actor):
+def set_excavator_archived(record_id, actor, *, archived):
     from .excavator_machine_access import lock_machine_pin_changes
 
     lock_machine_pin_changes()
@@ -2780,19 +2755,17 @@ def delete_unused_excavator(record_id, actor):
         .filter(pk=record_id)
         .first()
     )
-    if record is None:
-        return None
-    if record.equipment_type.name != 'Экскаватор':
+    if record is None or record.equipment_type.name != 'Экскаватор':
         raise Http404
+    if archived == bool(record.archived_at):
+        return record.garage_number
 
-    blocker = excavator_deletion_blocker(record)
-    if blocker:
-        raise ValidationError(blocker)
-
-    number = record.garage_number
-    log_admin_action(actor, 'Экскаватор удалён из справочника', record)
-    record.delete()
-    return number
+    record.archived_at = timezone.now() if archived else None
+    record.is_active = False
+    record.save(update_fields=['archived_at', 'is_active'])
+    action = 'Экскаватор переведён в архив' if archived else 'Экскаватор возвращён из архива'
+    log_admin_action(actor, action, record)
+    return record.garage_number
 
 
 def system_admin_reference_detail_view(request, reference_code, *, legacy_machine_pin_id=None):
@@ -2800,16 +2773,17 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
     from .excavator_machine_views import apply_machine_pin_action, machine_pin_card_context
 
     pin_action = None
-    delete_equipment = request.method == 'POST' and request.POST.get('action') == 'delete_equipment'
+    action = request.POST.get('action', 'save') if request.method == 'POST' else None
+    archive_action = action in {'delete_equipment', 'restore_equipment'}
     if request.method == 'POST':
         pin_action = request.POST.get('machine_pin_action')
         if legacy_machine_pin_id is not None:
             pin_action = request.POST.get('action', '')
 
     access = require_admin_access(request)
-    if (pin_action is not None or delete_equipment) and (
+    if (pin_action is not None or archive_action) and (
         not access
-        or (delete_equipment and getattr(request, 'observer_mode', False))
+        or (archive_action and getattr(request, 'observer_mode', False))
         or not role_session_state(request, access)['is_active']
     ):
         raise Http404
@@ -2827,19 +2801,19 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
     query = request.GET.get('q', '').strip()
     status_filter = request.GET.get('status', '').strip()
     edit_id = str(legacy_machine_pin_id) if legacy_machine_pin_id is not None else request.GET.get('edit', '').strip()
-    def reference_detail_redirect_url(record_id=None):
+    def reference_detail_redirect_url(record_id=None, *, state=status_filter):
         params = []
         if query:
             params.append(('q', query))
-        if status_filter:
-            params.append(('status', status_filter))
+        if state:
+            params.append(('status', state))
         if record_id:
             params.append(('edit', record_id))
         query_string = urlencode(params)
         url = reverse('system_admin_reference_detail', kwargs={'reference_code': reference_code})
         return f'{url}?{query_string}' if query_string else url
 
-    if delete_equipment:
+    if archive_action:
         record_id = request.POST.get('record_id', '').strip()
         if (
             reference_code != 'equipment'
@@ -2849,23 +2823,13 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
             or len(record_id) > 19
         ):
             raise Http404
-        try:
-            deleted_number = delete_unused_excavator(record_id, access.employee)
-        except ValidationError as error:
-            messages.error(request, ' '.join(error.messages), extra_tags='equipment-delete')
-            return redirect(reference_detail_redirect_url(record_id) + '#equipment-actions')
-        except IntegrityError:
-            messages.error(
-                request,
-                'Удаление не выполнено. Проверьте связанные записи и обновите карточку.',
-                extra_tags='equipment-delete',
-            )
-            return redirect(reference_detail_redirect_url(record_id) + '#equipment-actions')
-        if deleted_number is None:
-            messages.info(request, 'Карточка экскаватора уже удалена.')
-        else:
-            messages.success(request, f'Экскаватор {deleted_number} удалён из справочника.')
-        return redirect(reference_detail_redirect_url())
+        archived = action == 'delete_equipment'
+        number = set_excavator_archived(record_id, access.employee, archived=archived)
+        if archived:
+            messages.success(request, f'Экскаватор {number} убран из справочника. Карточка доступна в архиве.')
+            return redirect(reference_detail_redirect_url(state=''))
+        messages.success(request, f'Экскаватор {number} возвращён из архива со статусом «Отключён».')
+        return redirect(reference_detail_redirect_url(record_id, state=''))
 
     selected_record = None
     rock_capacity_form = None
@@ -2879,12 +2843,14 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
         pins, pin_error = apply_machine_pin_action(access, selected_record, pin_action)
         form = form_class(instance=selected_record)
     elif request.method == 'POST':
-        action = request.POST.get('action', 'save')
         record_id = request.POST.get('record_id', '').strip()
         record = None
         if record_id.isdigit():
             record = get_object_or_404(model, id=record_id)
             selected_record = record
+            if reference_code == 'equipment' and record.archived_at:
+                messages.error(request, 'Сначала верните экскаватор из архива.')
+                return redirect(reference_detail_redirect_url(record.id, state='archived'))
 
         if action in {'disable', 'enable'} and record and hasattr(record, 'is_active'):
             try:
@@ -2916,11 +2882,18 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
                     old_value = (
                         'Активен' if record.is_active else 'Отключен'
                     )
-                    record.is_active = action == 'enable'
-                    record.save(update_fields=['is_active'])
-                    new_value = (
-                        'Активен' if record.is_active else 'Отключен'
-                    )
+                    new_active = action == 'enable'
+                    if reference_code == 'equipment':
+                        updated = Equipment.objects.filter(pk=record.pk, archived_at__isnull=True).update(
+                            is_active=new_active,
+                        )
+                        if not updated:
+                            raise ValidationError('Сначала верните экскаватор из архива.')
+                        record.is_active = new_active
+                    else:
+                        record.is_active = new_active
+                        record.save(update_fields=['is_active'])
+                    new_value = 'Активен' if new_active else 'Отключен'
                     log_admin_action(
                         access.employee,
                         f'Справочник: {config["title"]}',
@@ -3019,8 +2992,13 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
                             f'Сохранено; открытых смен пересчитано: {refreshed_open_shifts}',
                         )
                 else:
-                    saved_record.save()
-                    form.save_m2m()
+                    with transaction.atomic():
+                        if reference_code == 'equipment' and saved_record.pk:
+                            live_record = Equipment.objects.select_for_update().get(pk=saved_record.pk)
+                            if live_record.archived_at:
+                                raise ValidationError('Сначала верните экскаватор из архива.')
+                        saved_record.save()
+                        form.save_m2m()
                     log_admin_action(
                         access.employee,
                         f'Справочник: {config["title"]}',
@@ -3039,15 +3017,24 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
         if reference_code == 'rocks':
             rock_capacity_form = build_rock_capacity_rules_form(selected_record)
 
-    records_queryset = build_reference_queryset(config)
+    equipment_archive = reference_code == 'equipment' and status_filter == 'archived'
+    selected_archived = bool(reference_code == 'equipment' and selected_record and selected_record.archived_at)
+    if selected_archived:
+        for field in form.fields.values():
+            field.disabled = True
+
+    count_queryset = build_reference_queryset(config)
+    if reference_code == 'equipment':
+        count_queryset = count_queryset.filter(archived_at__isnull=not equipment_archive)
+    records_queryset = count_queryset
     if query:
         records_queryset = records_queryset.filter(build_reference_search_filter(config.get('search_fields', []), query)).distinct()
-    if status_filter and hasattr(model, 'is_active'):
+    if status_filter and not equipment_archive and hasattr(model, 'is_active'):
         records_queryset = records_queryset.filter(is_active=status_filter == 'active')
 
     records = []
     for record in records_queryset[:300]:
-        status_label, status_class = get_reference_status(record)
+        status_label, status_class = ('В архиве', 'neutral') if equipment_archive else get_reference_status(record)
         records.append({
             'object': record,
             'title': str(record),
@@ -3056,7 +3043,6 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
             'preview': get_reference_record_preview(record, config),
         })
 
-    count_queryset = build_reference_queryset(config)
     active_total = count_queryset.filter(is_active=True).count() if hasattr(model, 'is_active') else count_queryset.count()
     inactive_total = count_queryset.filter(is_active=False).count() if hasattr(model, 'is_active') else 0
 
@@ -3071,6 +3057,7 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
         reference_code == 'equipment'
         and selected_record is not None
         and selected_record.equipment_type.name == 'Экскаватор'
+        and not selected_archived
     )
     response = render(
         request,
@@ -3083,9 +3070,8 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
             'selected_record': selected_record,
             'machine_pin': pin_card,
             'show_equipment_delete': show_equipment_delete,
-            'equipment_delete_blocker': (
-                excavator_deletion_blocker(selected_record) if show_equipment_delete else ''
-            ),
+            'equipment_archive': equipment_archive,
+            'selected_archived': selected_archived,
             'machine_pin_action_url': (
                 reference_detail_redirect_url(selected_record.id) + '#contractor-machine-pin' if pin_card else ''
             ),
