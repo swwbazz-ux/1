@@ -452,6 +452,14 @@ public final class MiningMasterTabletActivity extends MainActivity {
                         }
                         return;
                     }
+                    if ("pending_board_painted".equals(obj.optString("op"))) {
+                        long version = obj.optLong("version", -1);
+                        if (version >= 0 && version <= 9007199254740991L) {
+                            android.util.Log.i("MiningMasterTablet", "pending_board_painted version=" + version
+                                + " placements=" + obj.optBoolean("placements"));
+                        }
+                        return;
+                    }
                     if ("snapshot_received".equals(obj.optString("op"))) {
                         String via = obj.optString("via");
                         if ("master-field/2".equals(obj.optString("protocol")) && ("cookie".equals(via) || "device_ticket".equals(via))) {

@@ -207,7 +207,7 @@
                     await ledger().selectActor(v.actor);
                     const archived=await ledger().archiveDuplicateShift(opening.id,closing.id);
                     if(archived.outbox.some(e=>e.type==="conflict.resolve" && e.payload.event_id===opening.id)){
-                        await win.FieldTransport.refresh();
+                        await win.FieldTransport.reconcileQueue();
                         v=await verifiedState(result.page,phoneKey);
                     }
                 }
@@ -215,7 +215,7 @@
                     v.actor.key===key && v.actor.role===ROLE && v.actor.verified){
                     // Personal login can restore access and let the existing queue finish.
                     // Submit a start only after the entire queue has been acknowledged.
-                    await win.FieldTransport.refresh?.();
+                    await win.FieldTransport.reconcileQueue();
                     if(!(await ledger().read()).outbox.length){
                         result=await onlineLogin(phone,pin,null,true);raw=result.raw;
                         v=await verifiedState(result.page,phoneKey);
@@ -498,15 +498,20 @@
         const text={unknown:"Проверяем связь…",ok:"Связь с сервером есть",weak:"Обмен с сервером ограничен",lost:"Связь с сервером потеряна"};
         const colors={unknown:"#8b9da3",ok:"#58df52",weak:"#ffd45b",lost:"#ff5a50"};
         const state=Object.hasOwn(text,status.link)?status.link:"unknown";
-        const {blocked_count:blocked,pending_count:pending}=lastQueue;
+        const {blocked_count:blocked,pending_count:pending,rejections=[]}=lastQueue;
+        const applied=doc.querySelector(".dispatcher-board")?.dataset.fieldAppliedAt;
+        const lastApplied=applied ? "Пульт обновлён "+new Date(applied).toLocaleTimeString("ru") : "";
         const queue=blocked?"Нужна сверка: "+blocked:pending?"Ожидают подтверждения: "+pending:"";
-        const label=queue?text[state]+". "+queue:text[state];
+        const rejected=rejections.length ? "Отклонено в этой смене: "+rejections.length : "";
+        const label=[text[state],lastApplied,queue,rejected].filter(Boolean).join(". ");
         badge.style.setProperty("--app-connection-color",colors[state]);
         badge.title=label;
         badge.setAttribute("aria-label",label);
         badge.dataset.stateLabel=label;
         if(queue)badge.dataset.fieldPending="true";
         else delete badge.dataset.fieldPending;
+        if(rejected)badge.dataset.fieldRejected="true";
+        else delete badge.dataset.fieldRejected;
     }
     async function reportQueuedAction(state){
         const head=state.outbox?.[0];
@@ -555,14 +560,22 @@
         return win.FieldTransport.archiveClosedQueue(state,originals,closed.id);
     }
     async function queueDialog(){
-        const state=await ledger().read();if(!state.outbox.length||doc.querySelector("[data-field-queue]"))return;
+        const state=await ledger().read();if(doc.querySelector("[data-field-queue]"))return;
         const modal=doc.createElement("dialog");modal.dataset.fieldQueue="";modal.className="app-confirm-dialog";
         modal.style.cssText="max-width:min(560px,94vw);max-height:78vh;overflow:auto;background:#142127;color:#f2f6f8";
-        const title=doc.createElement("h2");title.textContent="Действия на планшете";modal.append(title);
-        for(const e of state.outbox){
+        const title=doc.createElement("h2");title.textContent="Обмен с сервером";modal.append(title);
+        const connection=doc.createElement("p");
+        connection.textContent=doc.querySelector(".app-connection-dot[data-connection-indicator]")?.title||"";
+        modal.append(connection);
+        for(const e of [...state.outbox,...(state.rejections||[])]){
             const row=doc.createElement("p"),description=doc.createElement("strong");
-            description.textContent=new Date(e.occurred_at).toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"})+" · "+(actionTitles[e.type]||"Изменение смены");
-            row.append(description,doc.createElement("br"),doc.createTextNode(e.message||(e.status==="conflict"?"Требуется сверка.":e.status==="auth"?"Ожидает личного допуска.":"Ожидает подтверждения.")));
+            const truck=state.inventory.trucks.find(item=>item.id===(e.truck_id||e.payload?.truck_id));
+            description.textContent=new Date(e.occurred_at).toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"})+
+                " · "+(actionTitles[e.type]||"Изменение смены")+(truck?" · Самосвал №"+truck.number:"");
+            const detail=e.status==="rejected"?"Отклонено сервером. "+(e.message||"Изменение осталось в журнале."):
+                e.last_error||e.message||(e.status==="conflict"?"Требуется сверка.":e.status==="auth"?
+                    "Ожидает личного допуска.":"Ожидает подтверждения.");
+            row.append(description,doc.createElement("br"),doc.createTextNode(detail));
             if(e.status==="conflict" && e.actor_key===state.actor?.key && !state.locked){
                 const button=doc.createElement("button");button.type="button";button.className="secondary";button.textContent="Сверить";
                 button.onclick=()=>{
@@ -579,11 +592,12 @@
         modal.append(close);modal.onclose=()=>modal.remove();doc.body.append(modal);modal.showModal();
     }
     doc.addEventListener("click",event=>{
-        if(!event.target.closest?.(".app-connection-dot[data-field-pending]"))return;
+        if(!event.target.closest?.(".app-connection-dot[data-connection-indicator]")||!lastQueue?.actor?.verified)return;
         event.preventDefault();event.stopImmediatePropagation();
         queueDialog().catch(e=>notice(e.message));
     },true);
     win.FieldIdentity={queueOriginals,confirmScope,enrolledGrantUntil,notice,signIn,finish,recover,attach,paint,reserveUpdate,releaseUpdate};
+    win.addEventListener("fieldboardpaint",paintConnection);
     win.addEventListener("fieldledgerchange",()=>paint().catch(()=>{}));
     win.addEventListener("fieldtransportchange",event=>{
         void paint().catch(()=>{});

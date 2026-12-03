@@ -287,6 +287,21 @@
             schedulePaint();
         }
     }
+    function placementDependencies(state,placement,base){
+        const trucks=new Set(placement.truck_id?[placement.truck_id]:
+            (base.excavators.find(row=>row.excavator_id===placement.excavator_id)?.truck_ids||[]));
+        return state.outbox.filter(event=>{
+            if(event.actor_key!==actorScope(state) || event.local_shift_id!==state.shift.local_shift_id)return false;
+            if(event.type==="draft.apply" || event.type==="live.save")return true;
+            if(event.type!=="live.assign" && event.type!=="live.move")return false;
+            const prior=event.payload;
+            if(placement.truck_id && prior.truck_id)return prior.truck_id===placement.truck_id;
+            return (placement.excavator_id && prior.excavator_id===placement.excavator_id &&
+                (!placement.truck_id || event.type==="live.move")) || trucks.has(prior.truck_id) ||
+                event.base_payload?.excavators?.some(row=>row.excavator_id===prior.excavator_id &&
+                    row.truck_ids.some(id=>trucks.has(id)));
+        }).map(event=>event.id);
+    }
     async function apply(cmd,raw,form,undoId=null){
         if(!L())fail("Локальный журнал не готов. Действие не отправлено.");
         writes++;
@@ -298,13 +313,9 @@
             if(doc.body?.dataset.observerMode==="true" || (pageActor&&pageActor!==key))fail("Сотрудник сменился. Откройте пульт под своим именем.");
             if(!pageActor && s.actor?.verified)pageActor=key;
             const base=baseFor(s,cmd.type,p,form);
-            const touched=cmd.type.startsWith("live.") ? new Set(p.truck_id?[p.truck_id]:
-                (base.excavators.find(r=>r.excavator_id===p.excavator_id)?.truck_ids||[])):new Set();
-            const predecessors=s.outbox.filter(ev=> ev.actor_key===key && ev.local_shift_id===s.shift?.local_shift_id &&
-                ev.type.startsWith("live.") && (touched.has(ev.payload.truck_id)||ev.payload.excavator_id===p.excavator_id||
-                ev.base_payload?.excavators?.some(r=>r.excavator_id===ev.payload.excavator_id&&r.truck_ids.some(id=>touched.has(id)))));
+            const predecessors=cmd.type.startsWith("live.")?placementDependencies(s,p,base):[];
             const written=await L().command(cmd.type,p,{actor_key:key,local_shift_id:s.shift?.local_shift_id,
-                depends_on:[...predecessors.map(ev=>ev.id),undoId].filter(Boolean),base_payload:base,reduce(state,e){
+                depends_on:[...predecessors,undoId].filter(Boolean),base_payload:base,reduce(state,e){
                 if(actorScope(state)!==key||e.actor_generation!==s.actor?.generation||e.local_shift_id!==s.shift?.local_shift_id)fail("Смена изменилась. Откройте действие заново.");
                 if(cmd.type.startsWith("live.")){
                     if(!same(state.live,base))fail("Состав поля изменился. Повторите действие на актуальной карточке.");
@@ -350,23 +361,36 @@
         const remote=await L().remoteSnapshot(), actor=remote?.actor;
         if(!actor?.verified || actor.key!==state.actor.key || actor.id!==state.actor.id ||
             actor.generation!==state.actor.generation || actor.access_id!==state.actor.access_id ||
-            remote.server_version<state.server_version || !remote.cards)return null;
+            !Number.isSafeInteger(remote.server_version) ||
+            remote.server_version<state.sync.observed_version || !remote.cards)return null;
         return remote;
     }
-    function planOnlySnapshot(state,remote){
-        const opening=state.outbox[0];
-        return state.outbox.length===1 && opening.type==="shift.open" && opening.status==="conflict" &&
-            opening.actor_key===state.actor.key ? remote : null;
+    function pendingFacts(state,remote){
+        if(!remote || remote.blocking_shift)return null;
+        const [head]=state.outbox;
+        if(state.outbox.length===1 && head.type==="shift.open" && head.status==="conflict" &&
+            head.actor_key===state.actor.key)return remote;
+        return state.shift.server_id && remote.shift?.is_open===true &&
+            remote.shift.server_id===state.shift.server_id ? remote : null;
+    }
+    function cardEditedLocally(state,id,card){
+        return state.outbox.some(e=>e.actor_key===actorScope(state) && e.local_shift_id===state.shift.local_shift_id && (
+            e.type==="card.settings" && e.payload.equipment_id===id ||
+            e.type==="downtime.close" && e.base_payload?.equipment_id===id ||
+            e.type==="worker_shift.close" && (e.base_payload?.equipment_id===id || e.payload.shift_id===card?.shift?.id)
+        ));
     }
     async function localDetail(state,cmd,url){
         if(!state.actor?.verified||state.locked||state.server_shift_closed||(pageActor&&pageActor!==actorScope(state)))
             return json({error:"authentication_required"},403);
         const {category,equipment_id}=cmd.ids;
-        const card=clone(detail(state,category,equipment_id));
+        const remote=pendingFacts(state,await pendingSnapshot(state));
+        const candidate=remote?.cards[cardKey(category,equipment_id)]?.card;
+        const fresh=candidate?.id===rowKey(category,equipment_id)?candidate:null;
+        const saved=detail(state,category,equipment_id);
+        const card=clone(fresh && !cardEditedLocally(state,equipment_id,fresh)?fresh:saved||fresh);
         if(!card)return json({error:"card_not_cached",message:"Нет подтверждённого снимка этой карточки."},503);
-        const remote=planOnlySnapshot(state,await pendingSnapshot(state));
-        const fresh=remote?.cards[cardKey(category,equipment_id)]?.card;
-        if(fresh?.plan && fresh.id===card.id){
+        if(fresh?.plan){
             card.plan=fresh.plan;
             if(fresh.shift_report)card.shift_report=fresh.shift_report;
         }
@@ -384,7 +408,8 @@
         // The legacy dialog compares the version it requested with the displayed board.
         const version=Number(url.searchParams.get("state_version")??board()?.dataset.operationalStateVersion??state.server_version);
         return json({ok:true,contract:"dispatcher-equipment-detail-v1",card_key:rowKey(category,equipment_id),
-            operational_state_version:version,source_server_version:state.server_version,source:"device",card});
+            operational_state_version:version,source_server_version:fresh?remote.server_version:state.server_version,
+            source:"device",card});
     }
     async function readCard(cmd,url,input,opts){
         const state=await L().read(), actor=actorScope(state);
@@ -434,13 +459,15 @@
     async function readBoardFragment(input,opts){
         const state=await L().read();
         if(!state.actor?.verified || state.locked || (pageActor&&actorScope(state)!==pageActor) ||
-            state.outbox.length || unsafe())return json({error:"board_busy"},409);
+            (state.outbox.length && !L().projectionReady(state)) || unsafe())return json({error:"board_busy"},409);
         try{
             const signed=await win.FieldTransport?.readBoardFragment(state);
             if(signed)return signed;
         }catch(error){
             if(error.code==="board_scope_changed")return json({error:error.code},409);
         }
+        // The usual cookie fragment cannot check the version of a pending projection.
+        if(state.outbox.length)return json({error:"board_unavailable"},503);
         // Older servers still support the normal fragment while this master's browser session is valid.
         try{
             if(await win.FieldIdentity?.confirmScope(state.actor)){
@@ -554,7 +581,8 @@
     function unsafe(){return pointer || dragging || !!doc.querySelector("[data-cr-mm-placement-pending]") || [...doc.querySelectorAll('[aria-modal=true],[data-gd-equipment-detail]')]
         .some(node=>!node.closest("[hidden]") && node.getClientRects().length>0 && getComputedStyle(node).visibility!=="hidden") ||
         ["INPUT","TEXTAREA","SELECT"].includes(doc.activeElement?.tagName);}
-    function ioBusy(){return unsafe() || writes>0 || !!last?.outbox?.length;}
+    function queueBlocksFragments(){return !!last?.outbox?.length && !L().projectionReady(last);}
+    function ioBusy(){return unsafe() || writes>0 || queueBlocksFragments();}
     const statusColors=["green","yellow","blue","orange","red","gray"];
     const shortPlanLabels={no_plan_group:"Нет группы",no_active_plan:"Нет плана",plan_not_assigned:"Не назначен"};
     function paintData(node,values){
@@ -616,14 +644,18 @@
         const value=hasPlan?percent+"%":"—";
         if(kpiValue && kpiValue.textContent!==value)kpiValue.textContent=value;
     }
-    function paintSnapshotCards(state,remoteCards=null){
+    function paintSnapshotCards(state,remoteCards=null,refreshRemoteStatus=false){
         // Use exact card keys. A complex and its excavator can have different presentation states.
+        const pendingTrucks=new Set(state.sync.protected_trucks);
+        const pendingExcavators=new Set(state.sync.protected_excavators);
         for(const tile of board().querySelectorAll('[data-dispatcher-drag][data-equipment-id]:not(.is-placeholder)')){
             const kind=tile.dataset.dispatcherDrag, id=pos(tile.dataset.equipmentId);
             const key=kind==="complex"?"complex":"equipment";
             const card=remoteCards ? remoteCards[cardKey(key,id)]?.card : state.details?.[cardKey(key,id)];
             if(!id||card?.id!==rowKey(key,id))continue;
-            if(!remoteCards && statusColors.includes(card.status_key)){
+            const protectedPlacement=(kind==="truck"?pendingTrucks:pendingExcavators).has(id);
+            const refreshStatus=!remoteCards || refreshRemoteStatus && !protectedPlacement && !cardEditedLocally(state,id,card);
+            if(refreshStatus && statusColors.includes(card.status_key)){
                 for(const color of statusColors)tile.classList.toggle("status-"+color,color===card.status_key);
                 const label=tile.querySelector(kind==="complex"?".complex-state-chip":":scope > span");
                 if(label&&card.status_label&&label.textContent!==card.status_label)label.textContent=card.status_label;
@@ -674,9 +706,13 @@
         // A cached original board may be older than the signed snapshot. Restore the
         // server's real assignment IDs for the next drag, without inventing IDs for
         // moves that have only been recorded on this tablet.
-        if((!state.outbox.length || state.historical_queue_only) && !state.sync.needs_reconcile &&
-            state.server_version>=Number(board().dataset.operationalStateVersion||0)){
+        const boardVersion=Number(board().dataset.operationalStateVersion||0);
+        const projected=L().projectionReady(state) && state.sync.projected_version>=boardVersion;
+        if(projected || ((!state.outbox.length || state.historical_queue_only) && !state.sync.needs_reconcile &&
+            state.server_version>=boardVersion)){
+            const pendingTrucks=new Set(projected?state.sync.protected_trucks:[]);
             for(const tile of board().querySelectorAll('[data-dispatcher-drag="truck"][data-equipment-id]')){
+                if(pendingTrucks.has(pos(tile.dataset.equipmentId)))continue;
                 const token=state.live_tokens?.trucks?.[tile.dataset.equipmentId];
                 const target=pos(tile.closest(".dispatcher-complex-card")?.dataset.equipmentId)||null;
                 if(token && token.target===target && Number.isSafeInteger(token.id) && token.id>=0)
@@ -735,16 +771,19 @@
         finally{hydrating=false;}
     }
     let paintTimer,readSequence=0,hadPending=false,fragmentRequest=null;
-    async function canonicalFragment(state){
-        const version=state.server_version,element=board();
+    async function canonicalFragment(state,version=state.server_version){
+        const element=board();
         if(!element || !win.FieldIdentity || !win.applyOperationalStateRefresh || !win.FieldTransport?.status.connected ||
            win.FieldTransport.status.protocol!==win.FieldTransport.protocol || version<=Number(element.dataset.operationalStateVersion||0))return;
         const key=actorScope(state)+":"+version;
         if(fragmentRequest?.key===key && Date.now()-fragmentRequest.at<30000)return;
         fragmentRequest={key,at:Date.now()};
         try{
-            await win.applyOperationalStateRefresh({version,events:[],eventsTruncated:true});
-            if(last===state)win.CopperTabletPlanning?.sync?.(state);
+            const result=await win.applyOperationalStateRefresh({version,events:[],eventsTruncated:true});
+            if(last===state && !unsafe()){
+                if(result?.applied && state.outbox.length)updateProjection(state);
+                win.CopperTabletPlanning?.sync?.(state);
+            }
         }catch(_){/* A failed fragment leaves the signed local snapshot visible. */}
     }
     function schedulePaint(){
@@ -773,12 +812,21 @@
                     updateProjection(state);
                     win.CopperTabletPlanning?.sync?.(state);
                 }
-                const planOnly=planOnlySnapshot(state,remote);
-                if(element && planOnly)paintSnapshotCards(state,planOnly.cards);
+                const facts=pendingFacts(state,remote);
+                if(element && facts && facts.server_version>=boardVersion){
+                    const refreshStatus=L().projectionReady(state) && state.sync.projected_version===facts.server_version;
+                    paintSnapshotCards(state,facts.cards,refreshStatus);
+                    markBoardApplied(element,facts.server_version);
+                    reportBoardSnapshot(facts.server_version,refreshStatus);
+                    if(refreshStatus && facts.server_version>boardVersion)void canonicalFragment(state,facts.server_version);
+                }
                 if(canonical){
                     const source=win.FieldTransport?.status.snapshot_source;
                     const usesSnapshot=activeLocal() || source==="device_ticket" || source==="cookie";
-                    if(usesSnapshot && board() && state.snapshot_ready && state.shift?.is_open && !writes)paintSnapshotCards(state);
+                    if(usesSnapshot && element && state.snapshot_ready && state.shift?.is_open && !writes){
+                        paintSnapshotCards(state);
+                        markBoardApplied(element,state.server_version);
+                    }
                     hadPending=false;
                     if(state.server_version>boardVersion)void canonicalFragment(state);
                 }
@@ -786,6 +834,19 @@
                 if(maySeedMissingCard(state))void hydrateCards();
             }catch(err){notice(err.message);}
         },30);
+    }
+    let reportedBoardVersion=-1;
+    function markBoardApplied(element,version){
+        if(element.dataset.fieldAppliedVersion===String(version))return;
+        element.dataset.fieldAppliedVersion=String(version);
+        element.dataset.fieldAppliedAt=new Date().toISOString();
+        win.dispatchEvent(new Event("fieldboardpaint"));
+    }
+    function reportBoardSnapshot(version,placements){
+        if(version===reportedBoardVersion)return;
+        reportedBoardVersion=version;
+        try{win.CopperFieldPage?.postMessage(JSON.stringify({op:"pending_board_painted",version,placements}));}
+        catch{/* Rendering does not depend on diagnostics. */}
     }
     function wrap(name,factory){
         const original=win[name];if(typeof original!=="function"||original.fieldWrapped)return;
@@ -830,7 +891,7 @@
                 if(cmd.type==="live.move" || cmd.type==="live.assign")placementReceipt?.(command);
                 return command;
             };
-            api.getQueueState=()=>{const q=stock();return {...q,length:0,pendingCount:(last?.outbox.length||0)+writes+(unsafe()?1:0)};};
+            api.getQueueState=()=>{const q=stock();return {...q,length:0,pendingCount:(queueBlocksFragments()?last.outbox.length:0)+writes+(unsafe()?1:0)};};
             return api;
         });
         wrap("createDispatcherRealtime",api=>{

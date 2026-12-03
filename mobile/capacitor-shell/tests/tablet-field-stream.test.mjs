@@ -36,13 +36,16 @@ function tablet(t, { streamEnabled = true } = {}) {
     window.ReadableStream = ReadableStream;
     window.CopperFieldPage = { postMessage: (message) => trace.push(JSON.parse(message)) };
     window.FieldLedger = {
-        read: async () => projection,
+        read: async () => structuredClone(projection),
         deviceIdentity: async () => ({ device_id: projection.device_id }),
         getTicket: async () => "device-admission",
         signSnapshotRead: async () => ({ event: { type: "snapshot.read" } }),
         signStreamRead: async (_, challenge, __, shiftId) => ({ event: { challenge, shiftId, type: "stream.read" } }),
         signBoardRead: async (_, challenge, __, shiftId) => ({ event: { challenge, shift_id: shiftId, type: "board.read" } }),
-        ingest: async (snapshot) => { projection.server_version = snapshot.server_version; },
+        ingest: async (snapshot,{receiptEpoch}) => {
+            if(receiptEpoch!==(projection.sync.receipt_epoch??0))return null;
+            projection.server_version = snapshot.server_version;
+        },
         flush: async () => {},
         retry: async () => {},
         reconcile: async () => projection,
@@ -167,6 +170,21 @@ test("coalesces events arriving during a read and skips cookie checks for an act
     assert.ok(!a.trace.some(row => row.phase === "applied" && row.version === 82));
 });
 
+test("a receipt arriving during fallback polling keeps the authenticated shift", async (t) => {
+    const a = tablet(t, {streamEnabled: false});
+    await a.transport.refresh();
+    a.state().sync.needs_reconcile=true;
+    const paused=a.pauseNextSnapshot();
+    const request=a.transport.personalRealtime(statePath);
+    await paused.started;
+    a.state().sync.receipt_epoch=1;
+    paused.resume();
+    assert.equal((await request).status,503);
+    const retry=await a.transport.personalRealtime(statePath);
+    assert.equal(retry.status,200);
+    assert.equal((await retry.json()).authenticated,true);
+});
+
 test("a disconnected stream leaves signed snapshots on the established fallback", async (t) => {
     const a = tablet(t);
     await a.transport.refresh();
@@ -204,8 +222,9 @@ test("a partial event receipt remains subject to the request deadline", async ()
     const window = new EventTarget();
     const document = Object.assign(new EventTarget(), { hidden: true, cookie: "csrftoken=local" });
     const event = { id: "event-1", actor_key: "master", actor_generation: "shift", actor_id: 1, actor_access_id: 2 };
-    let deadline, requestSignal, receipt, bodyStarted;
+    let deadline, requestSignal, receiptReady, bodyStarted;
     const readingBody = new Promise(resolve => { bodyStarted = resolve; });
+    const completed = new Promise(resolve => { receiptReady = resolve; });
     window.fetch = async (_, init) => {
         requestSignal = init.signal;
         return {
@@ -223,7 +242,7 @@ test("a partial event receipt remains subject to the request deadline", async ()
     window.FieldLedger = {
         read: async () => ({ outbox: [event], locked: true }),
         getTicket: async () => "local-ticket",
-        flush: async send => { receipt = await send(event, {}); },
+        flush: async send => { receiptReady(await send(event, {})); },
         deviceIdentity: async () => { throw Error("end of fixture"); }
     };
     vm.runInNewContext(source, {
@@ -235,9 +254,10 @@ test("a partial event receipt remains subject to the request deadline", async ()
     });
     const refresh = window.FieldTransport.refresh();
     await readingBody;
+    await refresh;
     assert.equal(deadline?.ms, 7500);
     deadline.fn();
-    await refresh;
+    const receipt = await completed;
     assert.equal(requestSignal.aborted, true);
     assert.equal(receipt.status, "retry");
     assert.equal(receipt.id, event.id);
