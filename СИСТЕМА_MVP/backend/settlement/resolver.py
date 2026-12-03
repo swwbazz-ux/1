@@ -439,7 +439,7 @@ def _effective_equipment_assignments(*, employee_ids, effective_date):
     """Mirror the accepted production criterion used by legacy preview."""
 
     return list(
-        EquipmentAssignment.objects.filter(
+        EquipmentAssignment.objects.within_watch(effective_date).filter(
             employee_id__in=employee_ids,
             status=AssignmentStatus.ACCEPTED,
             role__isnull=False,
@@ -447,7 +447,10 @@ def _effective_equipment_assignments(*, employee_ids, effective_date):
             assigned_at__lte=effective_date,
             source_kind=EquipmentAssignment.SourceKind.DEPUTY_PUBLISHED_PLAN,
             source_crew_plan_slot__isnull=False,
-            source_crew_plan_slot__plan__work_date=effective_date.date(),
+        )
+        .filter(
+            Q(watch_period__isnull=True, source_crew_plan_slot__plan__work_date=effective_date.date())
+            | Q(watch_period__isnull=False)
         )
         .filter(Q(accepted_at__isnull=True) | Q(accepted_at__lte=effective_date))
         .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=effective_date))

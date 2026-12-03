@@ -61,7 +61,13 @@ from .views import (
 )
 
 
+from .watch_arrival_views import watch_arrival_workspace
+
+
 urlpatterns = [
+    path('clerk/watch-arrivals/', watch_arrival_workspace, {'workspace': 'clerk'}, name='clerk_watch_arrivals'),
+    path('timekeeper/watch-arrivals/', watch_arrival_workspace, {'workspace': 'timekeeper'}, name='timekeeper_watch_arrivals'),
+    path('deputy-mining-manager/watch-arrivals/', watch_arrival_workspace, {'workspace': 'deputy'}, name='deputy_watch_arrivals'),
     path('clerk/settlement/check-in/people/', settlement_bed_checkin_people_view, name='settlement_bed_checkin_people'),
     path('clerk/settlement/check-in/preview/', settlement_bed_checkin_preview_view, name='settlement_bed_checkin_preview'),
     path('clerk/settlement/check-in/', settlement_bed_checkin_view, name='settlement_bed_checkin'),

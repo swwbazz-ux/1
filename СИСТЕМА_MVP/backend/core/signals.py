@@ -63,7 +63,7 @@ def active_employee_equipment_ids(employee_id):
         ).values_list('equipment_id', flat=True)
     )
     equipment_ids.update(
-        EquipmentAssignment.objects.filter(
+        EquipmentAssignment.objects.within_watch().filter(
             employee_id=employee_id,
             status=AssignmentStatus.ACCEPTED,
             ended_at__isnull=True,

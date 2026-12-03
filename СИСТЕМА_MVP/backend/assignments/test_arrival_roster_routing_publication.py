@@ -7,6 +7,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from references.models import Equipment, EquipmentModel, EquipmentType
+from settlement.models import SettlementResident
+from shifts.models import WatchPeriod
 from rotations.arrival_roster_routing import _record_published_crew_plan_routing
 from rotations.models import (
     ArrivalRosterMatch,
@@ -111,6 +113,30 @@ class ArrivalRosterRoutingPublicationTests(_DeputyArrivalRosterRoutingQueueTests
         self.assertEqual(assignment.shift_type, WorkShiftType.SHIFT_1)
         response = self._login().get(self._url())
         self.assertNotContains(response, employee.full_name)
+
+    def test_returning_worker_publication_preserves_the_previous_watch_routing(self):
+        employee = self._production_employee('Возвращается на текущую вахту')
+        self._driver_access(employee)
+        row = self._routing_row(employee=employee)
+        past = WatchPeriod.objects.create(
+            name='Предыдущая вахта', watch_composition=self.period.watch_composition,
+            starts_on=date(2026, 8, 1), ends_on=date(2026, 8, 31),
+        )
+        _version, previous_batch = self._confirmed_batch(past)
+        insert = self._insert
+
+        def reuse_resident(obj):
+            return row.resident if isinstance(obj, SettlementResident) else insert(obj)
+
+        with patch.object(self, '_insert', side_effect=reuse_resident):
+            previous = self._routing_row(employee=employee, batch=previous_batch)
+        previous_events = list(previous.events.values())
+        plan, _slot = self._plan_with_slot(employee)
+        self._publish(plan)
+        self.assertTrue(row.events.filter(
+            event_type=ArrivalRosterRoutingEvent.EventType.OFFICIAL_ASSIGNMENT_PUBLISHED,
+        ).exists())
+        self.assertEqual(list(previous.events.values()), previous_events)
 
     def test_view_uses_session_access_and_ignores_forged_post_access_fields(self):
         employee = self._production_employee('Поддельный access T2.5')

@@ -92,7 +92,7 @@ def _assignment_group_rows(
             brigade_number=int(brigade_number),
         )
     return tuple(
-        EquipmentAssignment.objects
+        EquipmentAssignment.objects.within_watch()
         .filter(
             employee_id__in=scoped_employees.values('id'),
             role__code='driver',

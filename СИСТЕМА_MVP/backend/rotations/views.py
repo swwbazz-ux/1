@@ -16,6 +16,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from core.production_time import production_work_date
 from settlement.models import SettlementResident
 from shifts.brigade_phase_calendar import (
+    ERROR_SCHEDULE_DESIGNATION_MISMATCH,
     BrigadePhaseCalendarError,
     confirm_watch_period_brigade_phase_version,
     create_watch_period_brigade_phase_draft,
@@ -615,7 +616,15 @@ def timekeeper_brigade_phase_calendar_confirm_view(request, version_id):
             version_id=version_id,
             actor_access_id=access.pk,
         )
-    except BrigadePhaseCalendarError:
+    except BrigadePhaseCalendarError as error:
+        if getattr(error, 'code', None) == ERROR_SCHEDULE_DESIGNATION_MISMATCH:
+            selection = (
+                WatchPeriodBrigadePhaseVersion._base_manager.filter(pk=version_id)
+                .values('watch_period_id', 'work_schedule_id')
+                .first()
+            )
+            messages.error(request, error.message)
+            return redirect(_brigade_phase_calendar_url(**(selection or {})))
         messages.error(
             request,
             'Не удалось подтвердить версию календаря. Проверьте её состояние и данные.',

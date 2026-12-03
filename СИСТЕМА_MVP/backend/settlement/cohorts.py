@@ -89,7 +89,7 @@ def _watch_period_start(period):
 def eligible_official_assignments(*, employee_ids, period, using=None):
     effective_at = _watch_period_start(period)
     return (
-        EquipmentAssignment.objects.using(using)
+        EquipmentAssignment.objects.using(using).within_watch(effective_at)
         .filter(
             employee_id__in=employee_ids,
             status=AssignmentStatus.ACCEPTED,

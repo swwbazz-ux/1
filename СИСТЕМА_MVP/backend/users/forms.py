@@ -627,7 +627,7 @@ class AdminEmployeeForm(EmployeeCardForm):
         )
         self.fields['assignment_equipment'].queryset = equipment_queryset
         occupied_assignments = (
-            EquipmentAssignment.objects
+            EquipmentAssignment.objects.within_watch()
             .filter(
                 equipment_id__in=equipment_queryset.values_list('id', flat=True),
                 status=AssignmentStatus.ACCEPTED,
@@ -688,7 +688,7 @@ class AdminEmployeeForm(EmployeeCardForm):
         if not equipment_queryset_for_work_role(role.code).filter(id=equipment.id).exists():
             self.add_error('assignment_equipment', 'Выбранная техника не соответствует рабочей роли или неактивна.')
             return cleaned_data
-        if shift_type in WorkShiftType.values and EquipmentAssignment.objects.filter(
+        if shift_type in WorkShiftType.values and EquipmentAssignment.objects.within_watch().filter(
             equipment=equipment,
             shift_type=shift_type,
             status=AssignmentStatus.ACCEPTED,
@@ -802,7 +802,7 @@ class AdminEmployeeEditForm(EmployeeCardForm):
             ).select_related('equipment_type', 'model').order_by('garage_number')
         self.fields['assignment_equipment'].queryset = equipment_queryset
         occupied_assignments = (
-            EquipmentAssignment.objects
+            EquipmentAssignment.objects.within_watch()
             .filter(
                 equipment_id__in=equipment_queryset.values_list('id', flat=True),
                 status=AssignmentStatus.ACCEPTED,

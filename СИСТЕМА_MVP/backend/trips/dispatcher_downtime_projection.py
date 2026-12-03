@@ -2,8 +2,7 @@
 
 from collections import defaultdict
 
-from django.db.models import F, Q, Window
-from django.db.models.functions import RowNumber
+from django.db.models import Q
 from django.utils import timezone
 
 from downtimes.models import DowntimeEvent
@@ -120,7 +119,7 @@ def dispatcher_downtime_count_label(count):
 
 
 def dispatcher_shift_downtime_events_by_equipment(shifts, *, now):
-    """Fetch the same bounded overlap window for each selected equipment shift."""
+    """Fetch all downtime intervals overlapping the selected equipment shifts."""
     conditions = Q()
     for shift in shifts:
         if not shift.equipment_id or not shift.opened_at:
@@ -136,12 +135,6 @@ def dispatcher_shift_downtime_events_by_equipment(shifts, *, now):
         events = (
             DowntimeEvent.objects.filter(conditions)
             .select_related('reason', 'reason__equipment_state')
-            .annotate(shift_row=Window(
-                expression=RowNumber(),
-                partition_by=[F('equipment_id')],
-                order_by=[F('started_at').desc(), F('pk').desc()],
-            ))
-            .filter(shift_row__lte=400)
             .order_by('equipment_id', '-started_at', '-pk')
         )
         for event in events:
@@ -168,7 +161,7 @@ def dispatcher_shift_downtime_rows(equipment, shift, *, now=None, events=None):
             .filter(equipment=equipment, started_at__lt=period_end)
             .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=shift.opened_at))
             .select_related('reason', 'reason__equipment_state')
-            .order_by('-started_at', '-pk')[:400]
+            .order_by('-started_at', '-pk')
         )
     grouped = {}
     for event in events:

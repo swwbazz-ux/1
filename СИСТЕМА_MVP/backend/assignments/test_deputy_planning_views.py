@@ -127,7 +127,8 @@ class DeputyPlanningViewTests(TestCase):
 
         from settlement.views import _employee_profiles, _resident_work_display
 
-        day = production_work_date()
+        moment = timezone.now()
+        day = production_work_date(moment)
         person = Employee.objects.create(
             full_name='Проверкин Тестовый Водитель', status=Employee.Status.ACTIVE,
             work_category=Employee.WorkCategory.DRIVER,
@@ -145,7 +146,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertTrue(off_equipment_on(day + timedelta(days=1), employee_ids=[person.pk]).exists())
 
         resident = SimpleNamespace(organization='')
-        profile = _employee_profiles([person], settlement_date=day)[person.pk]
+        profile = _employee_profiles([person], moment=moment, settlement_date=day)[person.pk]
         display = _resident_work_display(resident, None, profile, from_excel=True)
         self.assertIn('Площадка сборки', display['work_label'])
         self.assertEqual(display['assignment_warning'], '')

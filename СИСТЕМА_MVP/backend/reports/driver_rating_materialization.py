@@ -609,7 +609,7 @@ def _current_participant_group_snapshots(member_employee_ids, *, shift_type):
             + '.'
         )
     assignment_rows = list(
-        EquipmentAssignment.objects.filter(
+        EquipmentAssignment.objects.within_watch().filter(
             employee_id__in=employee_ids,
             role__code='driver',
             status=AssignmentStatus.ACCEPTED,

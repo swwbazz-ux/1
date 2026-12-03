@@ -837,6 +837,48 @@ def _carry_published_assignments(rows, previous_version_id, transfers):
     _trusted_insert_routing_events(retained)
 
 
+def revised_watch_assignment_employee_ids(assignments):
+    """Select published assignments whose current corrected dates await the deputy."""
+    prior = {
+        assignment.pk: (assignment.watch_period_id, assignment.employee_id)
+        for assignment in assignments if assignment.watch_period_id
+    }
+    if not prior:
+        return set()
+    # Serialize the read of confirmed dates with roster correction/approval.
+    list(WatchPeriod.objects.select_for_update().filter(
+        pk__in={period for period, _ in prior.values()},
+    ).order_by('pk').values_list('pk', flat=True))
+    published_dates = {}
+    events = ArrivalRosterRoutingEvent.objects.filter(
+        equipment_assignment_id__in=prior,
+        event_type=ArrivalRosterRoutingEvent.EventType.OFFICIAL_ASSIGNMENT_PUBLISHED,
+    ).order_by('pk').values_list(
+        'equipment_assignment_id', 'routing_row__batch__watch_period_id',
+        'routing_row__employee_id', 'routing_row__dates_snapshot',
+    )
+    for assignment_id, period_id, employee_id, dates in events:
+        if prior[assignment_id] == (period_id, employee_id):
+            published_dates[period_id, employee_id] = dates
+    if not published_dates:
+        return set()
+    pending = ArrivalRosterRoutingEvent.objects.filter(routing_row_id=models.OuterRef('pk')).order_by('-created_at', '-pk')
+    current = ArrivalRosterRoutingRow.objects.filter(
+        batch__watch_period_id__in={period for period, _ in published_dates},
+        employee_id__in={employee for _, employee in published_dates},
+        route_state=ArrivalRosterRoutingRow.RouteState.TO_DEPUTY,
+        batch__arrival_roster_version__status=ArrivalRosterVersion.Status.CONFIRMED,
+        batch__arrival_roster_version__superseded_at__isnull=True,
+        batch__arrival_roster_version__based_on_version__isnull=False,
+    ).annotate(latest_event=models.Subquery(pending.values('event_type')[:1])).filter(
+        latest_event=ArrivalRosterRoutingEvent.EventType.SENT_TO_DEPUTY,
+    ).values_list('batch__watch_period_id', 'employee_id', 'dates_snapshot')
+    return {
+        employee_id for period_id, employee_id, dates in current
+        if (period_id, employee_id) in published_dates and dates != published_dates[period_id, employee_id]
+    }
+
+
 def _clerk_queue_production_reason(*, row, event, transfers):
     """Compatibility projection for the existing T2.6 human queue."""
     from assignments.models import WorkShiftType
@@ -1359,6 +1401,8 @@ def _record_crew_plan_role_review(*, plan, actor_access):
         .filter(
             employee_id__in=employee_ids,
             route_state=ArrivalRosterRoutingRow.RouteState.TO_DEPUTY,
+            batch__arrival_roster_version__watch_period__starts_on__lte=slots[0].plan.work_date,
+            batch__arrival_roster_version__watch_period__ends_on__gte=slots[0].plan.work_date,
             batch__arrival_roster_version__status=ArrivalRosterVersion.Status.CONFIRMED,
             batch__arrival_roster_version__superseded_at__isnull=True,
         )
@@ -1443,6 +1487,8 @@ def _record_published_crew_plan_routing(*, plan, slots, actor_access):
         .filter(
             employee_id__in=employee_ids,
             route_state=ArrivalRosterRoutingRow.RouteState.TO_DEPUTY,
+            batch__arrival_roster_version__watch_period__starts_on__lte=plan.work_date,
+            batch__arrival_roster_version__watch_period__ends_on__gte=plan.work_date,
             batch__arrival_roster_version__status=ArrivalRosterVersion.Status.CONFIRMED,
             batch__arrival_roster_version__superseded_at__isnull=True,
         )
@@ -1473,6 +1519,8 @@ def _record_published_crew_plan_routing(*, plan, slots, actor_access):
         )
         for row in rows:
             period = row.batch.arrival_roster_version.watch_period
+            if assignment and assignment.watch_period_id and assignment.watch_period_id != period.pk:
+                continue
             if period.pk not in transfers_by_period:
                 transfers_by_period[period.pk] = _locked_active_transfers(
                     employee_ids=[

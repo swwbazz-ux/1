@@ -119,22 +119,18 @@ test("new styles are additive and the map geometry is untouched", () => {
     assert.doesNotMatch(CSS, /--settlement-bed-card-min-height:\s*\d+px/);
 });
 
-/* T-036: после «одной кнопки» и спецфонда подключаются свои файлы со своими
-   версиями (-settlement-one-button-v1, -settlement-special-fund-v1), поэтому
-   v39-скриптов по-прежнему четыре, а всего скриптов шесть. */
-test("assets stay on v39 with four versioned scripts in load order", () => {
-    assert.equal(TEMPLATE.split("settlement-map-v39").length - 1, 4);
-    assert.equal(TEMPLATE.split("settlement-map-v37").length - 1, 0);
+test("check-in, map, preparation and clerk shift assets are versioned and load in order", () => {
     const mapIndex = TEMPLATE.indexOf("js/settlement-clerk.js");
     const shiftIndex = TEMPLATE.indexOf("js/settlement-clerk-shift.js");
     const externalIndex = TEMPLATE.indexOf("js/settlement-external-residents.js");
     assert.ok(mapIndex > 0 && shiftIndex > mapIndex, "shift panel loads after the map");
     assert.ok(externalIndex > shiftIndex, "external residents stay last");
-    assert.ok(TEMPLATE.indexOf("js/settlement-bed-checkin.js") < mapIndex);
-    assert.equal((TEMPLATE.match(/<script src=/g) || []).length, 7);
-    assert.equal(
-        (TEMPLATE.match(/<script src="[^"]*-settlement-map-v39/g) || []).length,
-        4
-    );
+    const checkinIndex = TEMPLATE.indexOf("js/settlement-bed-checkin.js");
+    const prepIndex = TEMPLATE.indexOf("js/settlement-temporary-placement.js");
+    assert.ok(checkinIndex >= 0 && checkinIndex < mapIndex);
+    assert.ok(mapIndex < prepIndex && prepIndex < shiftIndex);
+    assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v7-project/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v49-project-checkin/);
+    assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v40-project-preview/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v39/);
 });

@@ -562,7 +562,7 @@ def _role_from_request(request):
     return get_object_or_404(Role, code=role_code, is_active=True)
 
 
-def _work_date_from_request(request):
+def _work_date_from_request(request, *, allow_future=False):
     current_date = production_work_date()
     raw_value = request.GET.get('date', '').strip()
     if not raw_value:
@@ -571,7 +571,7 @@ def _work_date_from_request(request):
         selected_date = date.fromisoformat(raw_value)
     except ValueError:
         return current_date
-    return min(selected_date, current_date)
+    return selected_date if allow_future else min(selected_date, current_date)
 
 
 def _slot_employee_issue(
@@ -643,6 +643,8 @@ def _crew_category_navigation(work_date):
 
 
 def build_crew_plan_payload(plan, *, deputy=None):
+    from settlement.watch_arrival_transfer import watch_publication_context
+
     brigades = _deputy_brigades(deputy)
     if not plan:
         return {
@@ -698,7 +700,14 @@ def build_crew_plan_payload(plan, *, deputy=None):
     secondary_position_label = 'Стажёр' if plan.role.code == 'driver' else 'Помощник или стажёр'
     other_bookings = {} if plan.status == CrewPlanStatus.SUPERSEDED else crew_bookings_on_other_equipment(plan)
     other_role_assignment_employee_ids = set(other_bookings)
-    editable = plan.status == CrewPlanStatus.DRAFT and plan.work_date == production_work_date()
+    today = production_work_date()
+    watch_publication = watch_publication_context(plan)
+    editable = plan.status == CrewPlanStatus.DRAFT and (
+        plan.work_date >= today or watch_publication and today.isoformat() <= watch_publication['ends_on']
+    )
+    can_publish = plan.work_date == today if not watch_publication else (
+        watch_publication['starts_on'] <= today.isoformat() <= watch_publication['ends_on']
+    )
     eligible_employees = []
     transfer_candidates = []
     factual_candidates = []
@@ -1009,7 +1018,8 @@ def build_crew_plan_payload(plan, *, deputy=None):
             'id': plan.id,
             'version': plan.version,
             'revision': plan.revision,
-            'editable': editable,
+            'editable': bool(editable),
+            'watch_publication': watch_publication,
             'status': plan.status,
             'work_date': plan.work_date.isoformat(),
             'work_date_label': plan.work_date.strftime('%d.%m.%Y'),
@@ -1026,8 +1036,8 @@ def build_crew_plan_payload(plan, *, deputy=None):
         'categories': _crew_category_navigation(plan.work_date),
         'endpoints': {
             'slot': reverse('deputy_mining_manager_slot'),
-            'publish': reverse('deputy_mining_manager_publish'),
-            'off_equipment_transfer': reverse('deputy_off_equipment_transfer'),
+            'publish': reverse('deputy_mining_manager_publish') if can_publish else '',
+            'off_equipment_transfer': reverse('deputy_off_equipment_transfer') if plan.work_date == production_work_date() else '',
             'export': reverse('deputy_mining_manager_export', args=[plan.id]),
             'temporary_transfer_request': reverse('deputy_mining_manager_temporary_transfer_request'),
         },
@@ -1125,7 +1135,7 @@ def deputy_placement_people(request):
         return JsonResponse({'error': 'Требуется вход в расстановку.'}, status=403)
     brigades = _deputy_brigades(access.employee)
     people = placement_people_index(
-        _work_date_from_request(request),
+        _work_date_from_request(request, allow_future=True),
         visible_free=lambda employee, extensions: (
             _in_deputy_roster(employee, brigades, extensions) or _employee_brigade_code(employee) in ALL_BRIGADES
         ),
@@ -1396,6 +1406,8 @@ def _deputy_crew_plan_filename(plan):
 @gzip_page
 @require_safe
 def deputy_mining_manager_placement_view(request, *, data_only=False):
+    from settlement.watch_arrival_transfer import transferred_project
+
     access = deputy_access_from_request(request)
     if not access:
         if data_only:
@@ -1404,7 +1416,7 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
     brigades = _deputy_brigades(access.employee)
     watch_scope = None if brigades == ALL_BRIGADES else brigades
     today = production_work_date()
-    selected_date = _work_date_from_request(request)
+    selected_date = _work_date_from_request(request, allow_future=True)
     requested_plan_id = request.GET.get('plan', '').strip()
     if request.GET.get('watch_shift_changes') == '1':
         rows = watch_shift_changes_for_display(today, brigades=watch_scope)
@@ -1420,8 +1432,10 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             id=requested_plan_id,
         )
         selected_date = plan.work_date
-    elif selected_date == production_work_date():
+    elif selected_date == today:
         plan, _ = get_or_create_crew_draft(work_date=selected_date, role=role, actor=access.employee)
+    elif selected_date > today:
+        plan = CrewPlan.objects.filter(work_date=selected_date, role=role, status=CrewPlanStatus.DRAFT).first()
     else:
         plan = (
             CrewPlan.objects
@@ -1429,6 +1443,9 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             .order_by('-revision')
             .first()
         )
+        transferred = CrewPlan.objects.filter(work_date=selected_date, role=role, status=CrewPlanStatus.DRAFT).first()
+        if transferred and transferred_project(transferred):
+            plan = transferred
     payload = build_crew_plan_payload(plan, deputy=access.employee)
     if not plan:
         payload['categories'] = _crew_category_navigation(selected_date)
@@ -1569,6 +1586,8 @@ def _validation_response(error):
 @require_POST
 @gzip_page
 def deputy_mining_manager_slot_view(request):
+    from settlement.watch_arrival_transfer import transferred_project
+
     access = deputy_access_from_request(request)
     if not access:
         return JsonResponse({'ok': False, 'error': 'Недостаточно прав.'}, status=403)
@@ -1580,6 +1599,9 @@ def deputy_mining_manager_slot_view(request):
         employee = get_object_or_404(Employee, id=employee_id) if employee_id else None
         specialization_id = payload.get('specialization_id')
         brigades = _deputy_brigades(access.employee)
+        watch = transferred_project(plan)
+        if watch and str(watch.brigade_number) not in brigades:
+            raise ValidationError('Нет доступа к проекту этой бригады.')
 
         def validate_new_employee(candidate, work_date):
             if _employee_brigade_code(candidate) in brigades:
@@ -1602,6 +1624,7 @@ def deputy_mining_manager_slot_view(request):
                 int(payload.get('source_equipment_id')), payload.get('source_shift_type')
             ) if employee and payload.get('move_reported') is True else None,
             specialization_id=int(specialization_id) if specialization_id is not None else None,
+            watch_edit_until=watch.target.ends_on if watch else None,
         )
     except (TypeError, ValueError, ValidationError) as error:
         if isinstance(error, ValidationError):
@@ -1612,20 +1635,28 @@ def deputy_mining_manager_slot_view(request):
 
 @require_POST
 def deputy_mining_manager_publish_view(request):
+    from settlement.watch_arrival_transfer import publish_transferred_watch, transferred_project
+
     access = deputy_access_from_request(request)
     if not access:
         return JsonResponse({'ok': False, 'error': 'Недостаточно прав.'}, status=403)
     try:
         payload = _json_payload(request)
         plan = get_object_or_404(CrewPlan, id=payload.get('plan_id'))
-        published_plan = publish_crew_plan(
-            plan=plan,
-            expected_version=int(payload.get('expected_version')),
-            actor=access.employee,
-            actor_access=access,
-        )
+        expected_version = int(payload.get('expected_version'))
+        watch = transferred_project(plan)
+        if watch:
+            publish_transferred_watch(
+                draft=watch, plan=plan, expected_version=expected_version, versions=payload.get('watch_versions'),
+                access=access, brigades=_deputy_brigades(access.employee),
+            )
+            published_plan = plan
+        else:
+            published_plan = publish_crew_plan(
+                plan=plan, expected_version=expected_version, actor=access.employee, actor_access=access,
+            )
         next_draft, _ = get_or_create_crew_draft(
-            work_date=published_plan.work_date,
+            work_date=production_work_date(),
             role=published_plan.role,
             actor=access.employee,
         )

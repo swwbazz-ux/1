@@ -14,6 +14,9 @@ window.createSettlementBedCheckin = function (form, applied) {
     const period = form.querySelector("[data-checkin-period]");
     const submit = form.querySelector('[type="submit"]');
     const override = form.querySelector("[data-checkin-override]");
+    const projectHint = form.querySelector("[data-checkin-project-hint]");
+    let project = null;
+    let projectCanSave = false;
     let target = null;
     let subject = "";
     let timer;
@@ -26,9 +29,9 @@ window.createSettlementBedCheckin = function (form, applied) {
 
     function updateActions() {
         submit.hidden = Boolean(categoryException);
-        submit.disabled = saving || checking || Boolean(categoryException);
+        submit.disabled = saving || checking || Boolean(categoryException) || Boolean(project && !projectCanSave);
         override.hidden = !categoryException;
-        override.disabled = saving || checking;
+        override.disabled = saving || checking || Boolean(project && !projectCanSave);
     }
 
     function resetCheck() {
@@ -50,9 +53,11 @@ window.createSettlementBedCheckin = function (form, applied) {
     function checkRoom(delay = 0) {
         resetCheck();
         if (!target || !subject.startsWith("employee:") || saving) return;
+        if (project && (!fields.arrival.value || !fields.departure.value || fields.arrival.value > project.today)) return;
         const version = checkVersion;
         const payload = {
             subject, bed_stable_id: target.dataset.bedId,
+            ...(project ? {arrival_project: project.token} : {}),
             arrival: fields.arrival.value, departure: fields.departure.value,
             basis: fields.basis.disabled ? "" : fields.basis.value,
             confirm_itr: !fields.confirm_itr.disabled && fields.confirm_itr.checked
@@ -108,7 +113,9 @@ window.createSettlementBedCheckin = function (form, applied) {
     function updatePeriod() {
         const arrival = fields.arrival.value;
         const departure = fields.departure.value;
-        const start = !arrival || arrival === fields.arrival.max ? "Сегодня" : arrival.split("-").reverse().join(".");
+        const today = project ? project.today : fields.arrival.max;
+        const start = !arrival && project ? "Выберите дату" :
+            !arrival || arrival === today ? "Сегодня" : arrival.split("-").reverse().join(".");
         period.textContent = [start, departure && "до " + departure.split("-").reverse().join(".")].filter(Boolean).join(" · ");
     }
 
@@ -202,7 +209,7 @@ window.createSettlementBedCheckin = function (form, applied) {
         (name.value.trim() ? type : name).focus();
     });
     async function save(confirmed = false) {
-        if (!target || saving || checking || form.hidden || (!confirmed && categoryException)) return;
+        if (!target || saving || checking || form.hidden || (project && !projectCanSave) || (!confirmed && categoryException)) return;
         if (!subject) {
             notify("Нажмите на ФИО в результатах поиска. Если человека нет в справочнике, выберите «Новый жилец».", true);
             name.focus();
@@ -216,6 +223,7 @@ window.createSettlementBedCheckin = function (form, applied) {
         payload.bed_stable_id = bed.dataset.bedId;
         payload.confirm_itr = fields.confirm_itr.checked && !fields.confirm_itr.disabled;
         if (confirmed) payload.category_exception = categoryException;
+        if (project) payload.arrival_project = project.token;
         saving = true;
         updateActions();
         notify("Сохраняем заселение…");
@@ -247,14 +255,31 @@ window.createSettlementBedCheckin = function (form, applied) {
         if (categoryException && form.reportValidity()) save(true);
     });
     return {
-        select(bed) {
-            if (target === bed) return;
+        select(bed, proposal = null, controlHeld = true) {
+            const previousCanSave = projectCanSave;
+            projectCanSave = Boolean(proposal && controlHeld && (!proposal.arrival || proposal.arrival <= proposal.today));
+            updateActions();
+            if (target === bed && project === proposal) {
+                if (project && projectCanSave && !previousCanSave) checkRoom();
+                return;
+            }
             target = bed;
+            project = proposal;
             form.reset();
             dates.open = false;
             toggleCard(false);
             form.dataset.targetBed = bed ? bed.dataset.bedId : "";
+            form.toggleAttribute("data-from-arrival-project", Boolean(project));
             form.hidden = !bed;
+            projectHint.hidden = !project;
+            name.readOnly = Boolean(project);
+            findButton.parentElement.hidden = Boolean(project);
+            findButton.disabled = newButton.disabled = Boolean(project);
+            fields.arrival.readOnly = Boolean(project?.arrival);
+            fields.departure.readOnly = Boolean(project?.departure);
+            fields.arrival.required = fields.departure.required = Boolean(project);
+            fields.arrival.min = project?.min_arrival || "";
+            fields.departure.max = project?.max_departure || "";
             if (!bed) return;
             form.querySelector("[data-checkin-place]").textContent = bed.dataset.bedNumber;
             const room = bed.closest("[data-room-card]");
@@ -273,6 +298,23 @@ window.createSettlementBedCheckin = function (form, applied) {
             fields.confirm_itr.disabled = form.querySelector("[data-checkin-itr]").hidden = !itr;
             const today = new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Vladivostok"}).format(new Date());
             fields.arrival.max = fields.arrival.value = fields.departure.min = today;
+            if (project) {
+                subject = project.subject;
+                name.value = project.name;
+                selection.replaceChildren(window.settlementPersonnelNumber(project.personnel_number));
+                selection.hidden = false;
+                dates.open = true;
+                fields.arrival.max = project.arrival > project.today ? project.arrival : project.today;
+                fields.arrival.value = project.arrival;
+                fields.departure.value = project.departure;
+                fields.departure.min = project.arrival || project.min_arrival;
+                projectHint.textContent = project.arrival > project.today
+                    ? "Данные из проекта заезда. Подтвердите заселение в день приезда."
+                    : !project.arrival || !project.departure
+                        ? "Укажите недостающие даты проживания из списка заезда."
+                        : "Жилец и даты из утверждённого проекта заезда.";
+                checkRoom();
+            }
             updatePeriod();
         }
     };

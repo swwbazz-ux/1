@@ -426,6 +426,11 @@ class WatchHousingTemplateTests(TemporaryPlacementBase):
         )
         self.worker_position.requires_equipment = True
         self.worker_position.save(update_fields=['requires_equipment'])
+        self.female_candidate.personnel_position = PersonnelPosition.objects.create(
+            code='watch-template-itr', name='ИТР для проверки снимка',
+            settlement_category=PersonnelPosition.SettlementCategory.ITR,
+        )
+        self.female_candidate.save(update_fields=['personnel_position'])
         beds = list(self.beds[0].room.beds.filter(block=self.beds[0].block).order_by('position'))
         residents = [self.candidate_resident, self.second_candidate_resident, self.female_candidate_resident]
         now = timezone.now()

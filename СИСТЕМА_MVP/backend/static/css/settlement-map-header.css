@@ -409,6 +409,11 @@
 
 .is-focusing-vacancies #settlement-map-list .settlement-room-number { text-decoration: none; }
 
+#settlement-map-list .settlement-bed.is-proposed-bed {
+    outline: 3px solid var(--settlement-accent);
+    outline-offset: -3px;
+}
+
 .is-focusing-vacancies #settlement-map-list :is(.settlement-bed.shift-just-changed, .settlement-bed .settlement-bed-warning) {
     animation: none;
 }

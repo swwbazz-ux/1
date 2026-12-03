@@ -26,11 +26,11 @@
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "@capacitor/android": "8.5.0",
-    "@capacitor/core": "8.5.0"
+    "@capacitor/android": "8.5.1",
+    "@capacitor/core": "8.5.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.5.0"
+    "@capacitor/cli": "8.5.1"
   },
   "engines": {
     "node": ">=22.0.0"

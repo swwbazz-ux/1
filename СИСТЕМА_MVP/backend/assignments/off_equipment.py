@@ -67,7 +67,7 @@ def booked_on_equipment_ids(work_date, *, include_drafts=False, employee_id=None
     if include_drafts:
         slot_statuses.append(CrewPlanStatus.DRAFT)
     slots = CrewPlanSlot.objects.filter(plan__work_date=work_date, plan__status__in=slot_statuses)
-    assignments = EquipmentAssignment.objects.filter(
+    assignments = EquipmentAssignment.objects.within_watch().filter(
         status__in=[AssignmentStatus.PENDING, AssignmentStatus.ACCEPTED], ended_at__isnull=True,
     )
     shifts = EmployeeShift.objects.filter(closed_at__isnull=True, equipment__isnull=False)

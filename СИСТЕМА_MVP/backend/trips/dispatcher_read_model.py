@@ -152,7 +152,7 @@ def build_dispatcher_control_read_model(
         .order_by('-completed_at')
     )
     equipment_work_assignments = list(
-        EquipmentAssignment.objects
+        EquipmentAssignment.objects.within_watch()
         .filter(
             status=AssignmentStatus.ACCEPTED,
             ended_at__isnull=True,

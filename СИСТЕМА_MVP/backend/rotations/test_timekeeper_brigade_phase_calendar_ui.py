@@ -411,6 +411,21 @@ class TimekeeperBrigadePhaseCalendarUiTests(TestCase):
         self.assertEqual(draft.status, WatchPeriodBrigadePhaseVersion.Status.CONFIRMED)
         self.assertEqual(draft.confirmed_by_access_id, self.access.pk)
 
+    def test_invalid_schedule_designation_keeps_selected_calendar_and_draft(self):
+        draft = self._create_draft(schedule_designation='График № 11/1')
+        confirm_url = reverse('timekeeper_brigade_phase_calendar_confirm', args=[draft.pk])
+
+        response = self.client.post(confirm_url, follow=True)
+
+        self.assertRedirects(response, self._selection_url())
+        self.assertContains(response, 'Обозначение источника не соответствует выбранному официальному графику.')
+        self.assertContains(response, 'График № 11/1')
+        self.assertContains(response, confirm_url)
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, WatchPeriodBrigadePhaseVersion.Status.DRAFT)
+        self.assertIsNone(draft.confirmed_at)
+        self.assertEqual(draft.rows.count(), 4)
+
     def test_confirm_ignores_client_actor_status_and_time(self):
         draft = self._create_draft()
         with patch('rotations.views.confirm_watch_period_brigade_phase_version') as command:

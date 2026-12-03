@@ -1,0 +1,43 @@
+.watch-arrival {
+    display: grid;
+    gap: 12px;
+    width: min(100%, 1160px);
+    margin-inline: auto;
+    padding: 14px;
+    color: var(--admin-ink);
+}
+.admin-console-page.watch-arrival {
+    height: auto;
+    grid-template-rows: none;
+    overflow: visible;
+}
+.watch-arrival section {
+    min-width: 0;
+    padding: 14px;
+    background: var(--admin-panel);
+    border: 1px solid var(--admin-line);
+    border-radius: 8px;
+}
+.watch-arrival :is(h1, h2, h3) { margin: 0 0 8px; }
+.watch-arrival a { color: var(--admin-green); }
+.watch-arrival-form { display: grid; gap: 8px; max-width: 36rem; }
+.watch-arrival-form :is(label, select, input) { display: block; width: 100%; }
+.watch-arrival-form :is(select, input) {
+    min-height: 40px;
+    padding: 5px 8px;
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    background: var(--admin-panel-soft);
+    color: inherit;
+}
+.watch-arrival-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+.watch-arrival-table { overflow-x: auto; margin-block: 8px; }
+.watch-arrival-table table { width: 100%; border-collapse: collapse; }
+.watch-arrival-table :is(th, td) { padding: 8px; text-align: start; border-bottom: 1px solid var(--admin-line); }
+.watch-arrival-table thead { background: var(--admin-panel-soft); }
+.watch-arrival [role="alert"] { color: var(--admin-danger, #a12621); }
+.watch-arrival-context { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.watch-arrival-context dt { font-weight: 650; }
+.watch-arrival-context dd { margin: 0; }
+.watch-arrival details > summary { cursor: pointer; font-weight: 650; }
+.watch-arrival details[open] > summary { margin-bottom: 10px; }

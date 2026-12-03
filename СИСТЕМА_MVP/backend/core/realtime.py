@@ -107,7 +107,7 @@ def selected_equipment_ids_for_access(access):
         ).values_list('equipment_id', flat=True)
     )
     equipment_ids.update(
-        EquipmentAssignment.objects.filter(
+        EquipmentAssignment.objects.within_watch().filter(
             employee_id=access.employee_id,
             role_id=access.role_id,
             status=AssignmentStatus.ACCEPTED,

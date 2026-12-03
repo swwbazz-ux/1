@@ -703,8 +703,9 @@ class DispatcherGarageCurrentStateTests(TestCase):
             is_critical=True,
         )
 
-    def build_dashboard(self, *, reporting_period=None, equipment_card_ids=None):
-        active_trips = Trip.objects.filter(status__in=(TripStatus.ACTIVE, TripStatus.LOADED_WAITING_UNLOAD))
+    def build_dashboard(self, *, reporting_period=None, equipment_card_ids=None, active_trips=None):
+        if active_trips is None:
+            active_trips = Trip.objects.filter(status__in=(TripStatus.ACTIVE, TripStatus.LOADED_WAITING_UNLOAD))
         return build_dispatcher_dashboard_context(
             dispatcher_shift=self.shift,
             active_trips=active_trips,
@@ -933,6 +934,10 @@ class DispatcherGarageCurrentStateTests(TestCase):
             opened_at=self.shift.opened_at - timedelta(hours=8),
             closed_at=self.shift.opened_at,
         )
+        driver_shift = EmployeeShift.objects.create(
+            employee=Employee.objects.create(full_name='Водитель переходящего рейса'),
+            shift_type='day', equipment=self.active_truck, opened_at=self.shift.opened_at,
+        )
         trip = Trip.objects.create(
             excavator=self.excavator,
             truck=self.active_truck,
@@ -941,6 +946,7 @@ class DispatcherGarageCurrentStateTests(TestCase):
             volume_m3='47.00',
             tonnage='127.37',
             status=TripStatus.LOADED_WAITING_UNLOAD,
+            driver_control_shift=driver_shift,
             loading_shift=old_loading_shift,
         )
         Trip.objects.filter(pk=trip.pk).update(
@@ -995,6 +1001,44 @@ class DispatcherGarageCurrentStateTests(TestCase):
         dashboard = self.build_dashboard()
 
         self.assertEqual(dashboard['dispatcher_kpis']['fact_tons'], '127')
+        filtered = self.build_dashboard(active_trips=Trip.objects.none())
+        self.assertEqual(filtered['dispatcher_kpis']['fact_tons'], '0')
+
+    def test_completed_load_contributes_to_dispatcher_period_of_its_operator_shift(self):
+        self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT
+        operator = Employee.objects.create(full_name='Машинист завершённого рейса')
+        operator_shift = EmployeeShift.objects.create(
+            employee=operator, equipment=self.excavator, shift_type='day',
+            opened_at=self.shift.opened_at + timedelta(minutes=1),
+        )
+        Trip.objects.create(
+            excavator=self.excavator, truck=self.active_truck, loading_shift=operator_shift,
+            rock_type=self.rock, dump_point=self.dump_point,
+            status=TripStatus.COMPLETED, tonnage='127.37', volume_m3='47.00',
+            loaded_at=self.shift.opened_at + timedelta(minutes=5),
+            completed_at=self.shift.opened_at + timedelta(minutes=15),
+        )
+        self.assertEqual(self.build_dashboard()['dispatcher_kpis']['fact_tons'], '127')
+
+    def test_night_shift_counts_completed_load_across_midnight_once(self):
+        self.shift.shift_type = 'night'
+        self.shift.opened_at = self.FIXED_DAY_SHIFT_OPENED_AT.replace(hour=19)
+        operator = Employee.objects.create(full_name='Машинист ночной смены')
+        loading_shift = EmployeeShift.objects.create(
+            employee=operator, equipment=self.excavator, shift_type='night',
+            opened_at=self.shift.opened_at + timedelta(hours=5, minutes=10),
+        )
+        Trip.objects.create(
+            excavator=self.excavator, truck=self.active_truck, loading_shift=loading_shift,
+            rock_type=self.rock, dump_point=self.dump_point,
+            status=TripStatus.COMPLETED, tonnage='127.37', volume_m3='47.00',
+            loaded_at=self.shift.opened_at + timedelta(hours=6),
+            completed_at=self.shift.opened_at + timedelta(hours=13),
+        )
+        self.assertEqual(self.build_dashboard()['dispatcher_kpis']['fact_tons'], '127')
+        self.shift.shift_type = 'day'
+        self.shift.opened_at += timedelta(hours=12)
+        self.assertEqual(self.build_dashboard()['dispatcher_kpis']['fact_tons'], '0')
 
     def test_complex_cards_use_standard_equipment_state_colors(self):
         blue_excavator = Equipment.objects.create(equipment_type=self.excavator_type, garage_number='3')

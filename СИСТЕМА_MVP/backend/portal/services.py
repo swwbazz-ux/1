@@ -187,7 +187,7 @@ def current_equipment(employee):
     if shift and shift.equipment_id:
         return shift.equipment
     assignment = (
-        EquipmentAssignment.objects
+        EquipmentAssignment.objects.within_watch()
         .select_related('equipment')
         .filter(
             employee=employee,

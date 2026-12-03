@@ -883,6 +883,9 @@ class ArrivalRosterT11Tests(TestCase):
     def test_t12_participation_mode_dates_and_notes_are_validated(self):
         version, _created = self._upload()
         match = version.matches.get()
+        self._login(self.client)
+        page = self.client.get(reverse('arrival_roster_review', args=[version.pk]))
+        self.assertContains(page, '<option value="" selected>Выберите участие</option>', html=True)
         review = set_arrival_roster_participation(
             match_id=match.pk,
             participation_status='arriving',
@@ -907,6 +910,9 @@ class ArrivalRosterT11Tests(TestCase):
         self.assertEqual(review.revision, 3)
         self.assertEqual(review.arrival_mode, 'transfer')
         self.assertEqual(review.arrival_on, date(2026, 8, 14))
+        page = self.client.get(reverse('arrival_roster_review', args=[version.pk]))
+        self.assertContains(page, 'type="date" name="arrival_on" value="2026-08-14"')
+        self.assertContains(page, 'type="date" name="departure_on" value="2026-09-13"')
         with self.assertRaises(ValidationError):
             set_arrival_roster_participation(
                 match_id=match.pk,
@@ -2257,6 +2263,31 @@ class ArrivalRosterT14aApprovalTests(TestCase):
                 actor_access_id=self.access.pk,
             )
         self.assertEqual(source_stale.exception.code, 'arrival_roster.stale_confirmation_sha256')
+
+    def test_dismissed_employee_can_be_explicitly_excluded_without_blocking_the_roster(self):
+        dismissed = Employee.objects.create(
+            full_name='Уволен до заезда T1.4a',
+            status=Employee.Status.DISMISSED, is_active=False, hired_at=date(2025, 1, 1),
+            dismissed_at=self.period.starts_on - timedelta(days=1),
+            watch_composition=self.period.watch_composition,
+        )
+        SettlementResident.objects.create(employee=dismissed, resident_type=SettlementResident.ResidentType.EMPLOYEE)
+        version = self._ready_version()
+        match = version.matches.get(row_review__selected_resident__employee=dismissed)
+        with self.assertRaisesMessage(ValidationError, 'employee_inactive'):
+            self._proposal(version)
+        set_arrival_roster_participation(
+            match_id=match.pk, participation_status='not_arriving', arrival_mode='',
+            expected_revision=match.row_review.revision, actor_access_id=self.access.pk,
+        )
+        client = self._login()
+        _response, token = self._approval_token(client, version)
+        response = client.post(reverse('arrival_roster_approval_confirm', args=[version.pk]),
+                               {'expected_sha256': token}, follow=True)
+        self.assertContains(response, 'Реестр передан')
+        self.assertEqual(version.routing_batch.rows.get(employee=dismissed).route_state, 'not_participating')
+        dismissed.refresh_from_db()
+        self.assertEqual(dismissed.status, Employee.Status.DISMISSED)
 
     def test_t14a_inactive_and_wrong_resident_duplicates_and_invalid_interval(self):
         version = self._ready_version()
