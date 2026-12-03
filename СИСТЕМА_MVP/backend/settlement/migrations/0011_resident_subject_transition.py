@@ -79,6 +79,10 @@ def forward_resident_subjects(apps, schema_editor):
                 f'{mismatched_ids}.',
             )
 
+    # PostgreSQL must check the backfill before the following foreign-key DDL.
+    if schema_editor.connection.vendor == 'postgresql':
+        schema_editor.execute('SET CONSTRAINTS ALL IMMEDIATE')
+
 
 def reverse_employee_subjects(apps, schema_editor):
     Binding = apps.get_model('settlement', 'EmployeeAccommodationBinding')
@@ -122,6 +126,9 @@ def reverse_employee_subjects(apps, schema_editor):
             raise RuntimeError(
                 f'settlement.0011 reverse: {model.__name__} без Employee: {missing_ids}.',
             )
+
+    if schema_editor.connection.vendor == 'postgresql':
+        schema_editor.execute('SET CONSTRAINTS ALL IMMEDIATE')
 
 
 class Migration(migrations.Migration):

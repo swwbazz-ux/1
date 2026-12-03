@@ -106,6 +106,10 @@ def forwards(apps, schema_editor):
     _assert_no_interval_conflicts(rows, key_name='resident_id')
     _assert_no_interval_conflicts(rows, key_name='physical_bed_id')
 
+    # PostgreSQL must check the backfill before the following foreign-key DDL.
+    if schema_editor.connection.vendor == 'postgresql':
+        schema_editor.execute('SET CONSTRAINTS ALL IMMEDIATE')
+
 
 def backwards(apps, schema_editor):
     using = schema_editor.connection.alias
@@ -133,6 +137,9 @@ def backwards(apps, schema_editor):
     ):
         occupancy.employee_id = occupancy.resident.employee_id
         occupancy.save(update_fields=['employee'])
+
+    if schema_editor.connection.vendor == 'postgresql':
+        schema_editor.execute('SET CONSTRAINTS ALL IMMEDIATE')
 
 
 class Migration(migrations.Migration):
