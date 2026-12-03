@@ -14,6 +14,11 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="{{ login_role_app.short_name }}">
     <link rel="apple-touch-icon" href="{{ login_role_app.icon_180_url }}">
+    {% if login_role_app.role_code == 'timekeeper' %}
+    <meta name="role-app-service-worker" content="{{ app_service_worker_url }}">
+    <meta name="role-app-scope" content="{{ app_service_worker_scope }}">
+    <script src="{% static 'js/role-app-pwa-v1.js' %}" defer></script>
+    {% endif %}
     {# Без этих тегов мессенджер сам скребёт текст со страницы: в превью #}
     {# оказывались подписи полей вместо описания, а вместо картинки — мелкий значок. #}
     {% with share_image='img/share/'|add:login_role_app.icon_slug|add:'-share.png' %}
@@ -673,6 +678,9 @@ _is_native_app в users/context_processors.py — метка в User-Agent).
         <a class="unified-login-change-phone" href="/?form=1&amp;reset=1" data-login-retry data-login-clear-phone>Ввести другой номер</a>
         {% endif %}
     </form>
+    {% if timekeeper_install_url %}
+    <a class="unified-login-change-phone" href="{{ timekeeper_install_url }}" target="_blank" rel="noopener">Установить «Табельщик»</a>
+    {% endif %}
     {% if not login_role_app %}
     <p class="login-v2__footer">Нет доступа или сменился номер? Напишите администратору — он поправит карточку сотрудника.</p>
     </div>

@@ -135,6 +135,14 @@ def role_app(request):
     ):
         app = None
     metadata_app = path_app or host_app
+    timekeeper_install_url = ''
+    if (
+        path_app and path_app.role_code == 'timekeeper'
+        and request.get_host().lower().rstrip('.') == 'driverform.ru'
+    ):
+        # The old Driver Form PWA covers the entire bare host. Use the same
+        # separate installation origin already used for the clerk.
+        timekeeper_install_url = f'https://www.driverform.ru{path_app.start_url}'
     metadata_scope = (
         role_app_scope(request, metadata_app.role_code)
         if metadata_app
@@ -153,6 +161,7 @@ def role_app(request):
         'active_role_code': state.get('active_role_code', ''),
         'active_role_changed_at': state.get('active_role_changed_at'),
         'app_contract_version': APP_CONTRACT_VERSION,
+        'timekeeper_install_url': timekeeper_install_url,
         'entry_screen_browser_bar': ENTRY_SCREEN_BROWSER_BAR,
         'static_asset_release': STATIC_ASSET_RELEASE,
         'app_shell_version': metadata_app.shell_version if metadata_app else '',
