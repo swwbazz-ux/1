@@ -32,6 +32,7 @@ from .off_equipment import clear_assigned_reserves, validate_off_equipment_assig
 
 from .models import (
     AssignmentStatus,
+    CrewOffEquipment,
     CrewPlan,
     CrewPlanSlot,
     CrewPlanStatus,
@@ -40,6 +41,7 @@ from .models import (
     HaulAssignmentAction,
     HaulAssignmentHandoff,
     HaulAssignmentHandoffStatus,
+    OffEquipmentStatus,
     WorkShiftType,
 )
 
@@ -1211,6 +1213,29 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         if slot.employee_id
         and (slot.equipment_id, slot.shift_type, slot.employee_id) not in unchanged_triples
     ]
+    if (
+        actor_access is not None
+        and watch_scope is None
+        and preserve_unchanged
+        and current_published_plan
+        and not assignments_to_close
+        and not new_assignments
+    ):
+        # Repeating a watch publication must also preserve the published plan
+        # revision when every position and report is unchanged.
+        published_crew = set(current_published_plan.slots.values_list(
+            'equipment_id', 'shift_type', 'employee_id', 'secondary_employee_id', 'reported_employee_id',
+        ))
+        draft_crew = {
+            (slot.equipment_id, slot.shift_type, slot.employee_id, slot.secondary_employee_id, slot.reported_employee_id)
+            for slot in slots
+        }
+        if published_crew == draft_crew and not CrewOffEquipment.objects.filter(
+            work_date=work_date, employee_id__in=active_targets if occupied_ids else set(),
+            status=OffEquipmentStatus.RESERVE,
+        ).exists():
+            return current_published_plan
+
     # Replacing a legacy/manual row with an equivalent published-plan row changes
     # provenance, not the employee's visible assignment. Keep realtime scope tied
     # to the semantic before/after difference so unchanged workers do not refresh.

@@ -602,12 +602,19 @@ class WatchArrivalTests(TestCase):
         moment = start + timedelta(minutes=10)
         with patch('django.utils.timezone.now', return_value=moment):
             deputy = self.login(self.deputy_access)
-            for _ in range(2):
+            publication_counts = []
+            for published in (True, False):
                 plan = deputy.get(placement_url).context['planning_payload']['plan']
                 response = deputy.post(publish_url, {
                     'plan_id': plan['id'], 'expected_version': plan['version'],
                 }, content_type='application/json')
                 self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(response.json()['published'], published)
+                publication_counts.append(CrewPlan.objects.filter(
+                    work_date=self.target.starts_on, role=self.driver_role,
+                    status__in=[CrewPlanStatus.PUBLISHED, CrewPlanStatus.SUPERSEDED],
+                ).count())
+            self.assertEqual(publication_counts, [2, 2])
             updated = get_active_equipment_assignment(self.newcomer)
         changed.refresh_from_db()
         self.assertEqual(changed.ended_at, moment)
