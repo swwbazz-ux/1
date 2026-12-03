@@ -36,6 +36,7 @@
 .reference-machine-pin-actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
 }
 .reference-machine-pin-actions .button-link {
@@ -44,6 +45,10 @@
     margin: 0;
     padding: 5px 9px;
     font-size: 12px;
+}
+
+.reference-machine-pin-copy-status:empty {
+    display: none;
 }
 
 [data-rating-period-automation] .reference-message {
@@ -364,7 +369,11 @@
                                 <div class="reference-machine-pin-row">
                                     <strong>{{ row.label }}</strong>
                                     {% if row.pin %}
-                                        <span>PIN <strong><code>{{ row.pin }}</code></strong></span>
+                                        <div class="reference-machine-pin-actions">
+                                            <span>PIN <strong><code class="allow-text-selection" data-machine-pin-value>{{ row.pin }}</code></strong></span>
+                                            <button class="button-link button-secondary" type="button" data-machine-pin-copy aria-label="Скопировать PIN, {{ row.label|lower }}" hidden>Копировать</button>
+                                        </div>
+                                        <small class="muted reference-machine-pin-copy-status" data-machine-pin-copy-status role="status"></small>
                                     {% elif row.enabled %}
                                         <span class="muted">Сбросьте PIN один раз, чтобы видеть новый код здесь.</span>
                                     {% else %}
@@ -496,6 +505,26 @@ document.addEventListener('DOMContentLoaded', function () {
     var themeToggle = document.querySelector('[data-admin-theme-toggle]');
     var reorderButtons = Array.from(document.querySelectorAll('[data-reorder-button]'));
     var reorderNote = document.querySelector('[data-reference-reorder-note]');
+
+    document.querySelectorAll('[data-machine-pin-copy]').forEach(function (button) {
+        var row = button.closest('.reference-machine-pin-row');
+        var code = row.querySelector('[data-machine-pin-value]');
+        var feedback = row.querySelector('[data-machine-pin-copy-status]');
+        button.hidden = false;
+        button.addEventListener('click', async function () {
+            try {
+                await navigator.clipboard.writeText(code.textContent.trim());
+                feedback.textContent = 'PIN скопирован.';
+            } catch (error) {
+                var range = document.createRange();
+                range.selectNodeContents(code);
+                var selection = window.getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+                feedback.textContent = 'PIN выделен. Скопируйте его вручную.';
+            }
+        });
+    });
 
     function normalize(value) {
         return (value || '').toString().trim().toLowerCase();
