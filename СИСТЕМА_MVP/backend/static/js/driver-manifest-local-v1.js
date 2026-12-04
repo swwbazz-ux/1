@@ -13,7 +13,9 @@
    Показ — сведение журнала с данными сервера (driver-manifest-data во
    фрагменте экрана, users/views.py driver_manifest_payload): одна строка на
     рейс или простой, сопоставление по серверному ID или по ID события
-    телефона. Закрытые простои используют подтверждённые серверные границы.
+    телефона. В итог рейсов входят только завершённые на сервере рейсы.
+    Местные завершения видны в журнале и показываются отдельно до сверки.
+    Закрытые простои используют подтверждённые серверные границы.
     Время местного рейса — время нажатия на телефоне; серверное — только
    если сервер доказанно поправил часы телефона (device_clock_adjusted), и
    тогда строка помечена «время сервера». */
@@ -450,10 +452,11 @@
             var mine = tripGroups[index];
             var loaded = firstWith(mine, "loaded_at");
             var completed = lastWith(mine, "completed_at");
-            var cancelledHere = !completed && mine.some(function (row) { return row.cancelled; });
-            var pointChange = mine.filter(function (row) { return row.point_changed && row.dump_point_label; }).pop();
+            var confirmed = item.status === "completed";
             var serverCancelled = item.status === "cancelled";
-            var isCompleted = completed ? true : item.status === "completed";
+            var cancelledHere = !confirmed && !completed && mine.some(function (row) { return row.cancelled; });
+            var pointChange = !confirmed && mine.filter(function (row) { return row.point_changed && row.dump_point_label; }).pop();
+            var isCompleted = confirmed || (!serverCancelled && !!completed);
             return {
                 trip_id: item.id,
                 local_ids: allIds(item.local_ids, mine),
@@ -463,8 +466,9 @@
                 completed_at: isCompleted ? (completed ? completed.completed_at : item.completed_at) : null,
                 loaded_server_time: loaded ? !!loaded.loaded_server_time : item.load_time_source === "server_receipt",
                 completed_server_time: completed ? !!completed.completed_server_time : item.unload_time_source === "server_receipt",
-                cancelled: cancelledHere || (serverCancelled && !completed),
+                cancelled: serverCancelled || cancelledHere,
                 completed: isCompleted,
+                confirmed: confirmed,
                 rejected: mine.some(function (row) { return row.rejected; }),
                 reject: (mine.find(function (row) { return row.reject; }) || {}).reject || null,
                 source: mine.length ? "both" : "server"
@@ -639,8 +643,10 @@
         var openedAt = stamp(window_.opened_at);
         var endAt = stamp(window_.closed_at) || window_.now;
         var groups = [];
-        var completed = rows.trips.filter(function (trip) { return trip.completed; });
-        completed.forEach(function (trip) {
+        var confirmed = rows.trips.filter(function (trip) { return trip.confirmed; });
+        var unconfirmed = rows.trips.filter(function (trip) { return trip.completed && !trip.confirmed; });
+        var rejectedCount = unconfirmed.filter(function (trip) { return trip.rejected; }).length;
+        confirmed.forEach(function (trip) {
             var group = groups.find(function (item) { return item.excavator === trip.excavator && item.dump_point === trip.dump_point; });
             if (!group) {
                 group = {excavator: trip.excavator, dump_point: trip.dump_point, count: 0};
@@ -695,6 +701,7 @@
             var marks = [];
             if (trip.cancelled) marks.push("отменён");
             if (trip.rejected) marks.push("не принято сервером");
+            if (trip.completed && !trip.confirmed && !trip.rejected) marks.push("ожидает сверки");
             if (trip.loaded_server_time || trip.completed_server_time) marks.push("время сервера");
             var started = trip.loaded_at ? clock(trip.loaded_at, offsetMinutes) : "—";
             var finished = trip.completed_at ? clock(trip.completed_at, offsetMinutes) : "...";
@@ -711,8 +718,9 @@
         timeline.sort(function (a, b) { return a.at - b.at; });
         return {
             groups: groups,
-            tripTotal: completed.length,
-            tripRejected: completed.filter(function (trip) { return trip.rejected; }).length,
+            tripTotal: confirmed.length,
+            tripPending: unconfirmed.length - rejectedCount,
+            tripRejected: rejectedCount,
             downtimes: reasonTotals.map(function (item) {
                 return {reason: item.reason, seconds: item.seconds, duration: reportDuration(item.seconds, false)};
             }),
@@ -729,18 +737,20 @@
     }
 
     function tripsHtml(report) {
-        var html = report.groups.map(function (group) {
+        var html = '<div class="driver-report-row"><span>Подтверждено рейсов</span><strong>' + report.tripTotal + "</strong></div>";
+        if (report.tripPending) {
+            html += '<div class="driver-report-row"><span>Ожидают сверки</span><strong>'
+                + report.tripPending + "</strong></div>";
+        }
+        if (report.tripRejected) {
+            html += '<div class="driver-report-row" data-driver-report-rejected="trips"><span>Не принято сервером</span><strong>'
+                + report.tripRejected + "</strong></div>";
+        }
+        return html + report.groups.map(function (group) {
             return '<div class="driver-report-row" data-driver-report-trip data-excavator="' + escapeHtml(group.excavator)
                 + '" data-dump-point="' + escapeHtml(group.dump_point) + '" data-count="' + group.count + '"><span>'
                 + escapeHtml(group.excavator) + " " + escapeHtml(group.dump_point) + "</span><strong>" + group.count + "</strong></div>";
         }).join("");
-        if (!report.groups.length) html = '<div class="driver-report-row"><span>Завершённых рейсов нет</span><strong>0</strong></div>';
-        html += '<div class="driver-report-row"><span>Всего рейсов</span><strong>' + report.tripTotal + "</strong></div>";
-        if (report.tripRejected) {
-            html += '<div class="driver-report-row" data-driver-report-rejected="trips"><span>Из них не принято сервером</span><strong>'
-                + report.tripRejected + "</strong></div>";
-        }
-        return html;
     }
 
     function downtimesHtml(report) {
@@ -1049,6 +1059,8 @@
             setHtml(panel.querySelector("[data-driver-report-downtime-scroll]"), downtimesHtml(report));
             setHtml(panel.querySelector("[data-driver-timeline]"), timelineHtml(report));
             panel.dataset.driverReportTripTotal = String(report.tripTotal);
+            panel.dataset.driverReportTripPending = String(report.tripPending);
+            panel.dataset.driverReportTripRejected = String(report.tripRejected);
             panel.dataset.driverReportDowntimeTotal = report.downtimeTotalLabel;
             var serverShift = current.server && current.server.shift;
             var isServerShift = !!serverShift && current.shift.aliases.indexOf(shiftAlias(serverShift.id)) >= 0;

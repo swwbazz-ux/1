@@ -1142,10 +1142,14 @@ window.bindDriverMobileShell = function () {
             tripRows.forEach(function (row) {
                 lines.push(row.dataset.excavator + " " + row.dataset.dumpPoint + " - " + row.dataset.count + " " + tripWord(row.dataset.count) + ".");
             });
-        } else {
-            lines.push("Завершённых рейсов нет");
         }
-        lines.push("Всего: " + manifestPanel.dataset.driverReportTripTotal + " " + tripWord(manifestPanel.dataset.driverReportTripTotal) + ".", "", "ПРОСТОИ");
+        var confirmedTrips = manifestPanel.dataset.driverReportTripTotal;
+        var pendingTrips = Number(manifestPanel.dataset.driverReportTripPending) || 0;
+        var rejectedTrips = Number(manifestPanel.dataset.driverReportTripRejected) || 0;
+        lines.push("Подтверждено: " + confirmedTrips + " " + tripWord(confirmedTrips) + ".");
+        if (pendingTrips) lines.push("Ожидают сверки: " + pendingTrips + ".");
+        if (rejectedTrips) lines.push("Не принято сервером: " + rejectedTrips + ".");
+        lines.push("", "ПРОСТОИ");
         var downtimeRows = manifestPanel.querySelectorAll("[data-driver-report-downtime]");
         if (downtimeRows.length) {
             downtimeRows.forEach(function (row) {

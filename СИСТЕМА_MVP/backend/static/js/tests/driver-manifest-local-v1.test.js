@@ -136,10 +136,15 @@ test("two trips and a downtime recorded offline fill the manifest, survive a res
     first.observe(s.all);
     const offline = shellFor();
     first.render(offline.shell);
-    assert.deepEqual(tripRows(offline), ["ЭКС-1|ККД|1", "ЭКС-1|Отвал|1"]);
-    assert.equal(offline.panel.dataset.driverReportTripTotal, "2");
+    assert.deepEqual(tripRows(offline), []);
+    assert.deepEqual(timelineRows(offline).filter((title) => title.startsWith("Рейс")), [
+        "Рейс 01 · ЭКС-1 → ККД",
+        "Рейс 02 · ЭКС-1 → Отвал",
+    ]);
+    assert.equal(offline.panel.dataset.driverReportTripTotal, "0");
+    assert.equal(offline.panel.dataset.driverReportTripPending, "2");
     assert.match(offline.downtimes.innerHTML, /data-reason="Заправка" data-duration="10 мин\."/);
-    assert.equal(offline.fact.textContent, "2 шт.");
+    assert.equal(offline.fact.textContent, "0 шт.");
 
     // Перезапуск без сети: новый экземпляр, страница из кэша без данных этой смены.
     const restarted = controller(storage, 61);
@@ -147,6 +152,7 @@ test("two trips and a downtime recorded offline fill the manifest, survive a res
     restarted.render(afterRestart.shell);
     assert.deepEqual(tripRows(afterRestart), tripRows(offline));
     assert.equal(afterRestart.timeline.innerHTML, offline.timeline.innerHTML);
+    assert.equal(afterRestart.panel.dataset.driverReportTripPending, "2");
 
     // Сервер вернулся: подтверждения с серверными номерами...
     const back = controller(storage, 70);
@@ -172,6 +178,7 @@ test("two trips and a downtime recorded offline fill the manifest, survive a res
     back.render(online.shell);
     assert.deepEqual(tripRows(online), ["1|ККД|1", "1|Отвал|1"], "same rows, server labels, no duplicates");
     assert.equal(online.panel.dataset.driverReportTripTotal, "2");
+    assert.equal(online.panel.dataset.driverReportTripPending, "0");
     assert.deepEqual(timelineIds(online, "trip"), [501, 502]);
     assert.deepEqual(timelineIds(online, "downtime"), [91, 91]);
     assert.equal(timelineRows(online).length, 4, "two trips + downtime start/end, nothing twice");
@@ -189,9 +196,39 @@ test("a row the server rejected stays in the manifest with a mark and is not pur
     const later = controller(storage, 20 + 2 * 24 * 60);
     const view = shellFor();
     later.render(view.shell);
-    assert.deepEqual(tripRows(view), ["ЭКС-1|ККД|1"]);
-    assert.match(view.trips.innerHTML, /data-driver-report-rejected="trips"[^>]*><span>Из них не принято сервером<\/span><strong>1</);
+    assert.deepEqual(tripRows(view), []);
+    assert.equal(view.panel.dataset.driverReportTripTotal, "0");
+    assert.equal(view.panel.dataset.driverReportTripRejected, "1");
+    assert.match(view.trips.innerHTML, /data-driver-report-rejected="trips"[^>]*><span>Не принято сервером<\/span><strong>1</);
     assert.match(view.timeline.innerHTML, /is-rejected[\s\S]*не принято сервером/);
+});
+
+test("three confirmed trips and four rejected TMS-530 records are displayed separately", () => {
+    const c = controller(memoryStorage(), 90);
+    sequence = 0;
+    for (let minutes = 5; minutes < 45; minutes += 10) {
+        const load = manualLoad(minutes, 1, "ККД");
+        load.context_snapshot.excavator_label = "ТМС-530";
+        c.observe([load, manualComplete(load, minutes + 5)]);
+        c.review(load, {status: "conflict", code: "stale_driver_manual_load"});
+    }
+    const page = {
+        shift: {id: 31, local_id: LOCAL_SHIFT, opened_at: at(0)},
+        utc_offset_minutes: 600,
+        trips: ["ТМС-530", "Cat-9", "Cat-9"].map((excavator, index) => ({
+            id: 500 + index, local_ids: [], status: "completed", excavator,
+            dump_point: "ККД", loaded_at: at(index * 10 + 45), completed_at: at(index * 10 + 52),
+        })),
+        downtimes: [],
+    };
+    const view = shellFor({shiftId: "31", page});
+    c.render(view.shell);
+    assert.equal(view.panel.dataset.driverReportTripTotal, "3");
+    assert.equal(view.panel.dataset.driverReportTripRejected, "4");
+    assert.equal(view.panel.dataset.driverReportTripPending, "0");
+    assert.deepEqual(tripRows(view), ["ТМС-530|ККД|1", "Cat-9|ККД|2"]);
+    assert.match(view.trips.innerHTML, /Подтверждено рейсов<\/span><strong>3<.*Не принято сервером<\/span><strong>4</);
+    assert.equal(timelineRows(view).length, 7);
 });
 
 test("row time is the press time; the server time only when the server proved the phone clock wrong", () => {
@@ -205,7 +242,7 @@ test("row time is the press time; the server time only when the server proved th
     c.confirmed(done, {server_ids: {trip_id: 7}, device_clock_adjusted: true, effective_occurred_at: at(16)});
     const view = shellFor({page: {shift: {id: 1, local_id: LOCAL_SHIFT, opened_at: at(0)}, utc_offset_minutes: 600, trips: [], downtimes: [], labels: {}}});
     c.render(view.shell);
-    assert.match(view.timeline.innerHTML, /<time>10:05<\/time><strong>Рейс 01 · ЭКС-1 → ККД<\/strong><span>10:05–10:16 · время сервера<\/span>/);
+    assert.match(view.timeline.innerHTML, /<time>10:05<\/time><strong>Рейс 01 · ЭКС-1 → ККД<\/strong><span>10:05–10:16 · ожидает сверки · время сервера<\/span>/);
 });
 
 test("events of another shift never enter this shift's manifest", () => {
@@ -223,7 +260,8 @@ test("events of another shift never enter this shift's manifest", () => {
     c.observe([mine, mineDone, other, otherDone]);
     const view = shellFor();
     c.render(view.shell);
-    assert.deepEqual(tripRows(view), ["ЭКС-1|ККД|1"]);
+    assert.equal(view.panel.dataset.driverReportTripPending, "1");
+    assert.deepEqual(timelineRows(view), ["Рейс 01 · ЭКС-1 → ККД"]);
 });
 
 test("a running downtime counts up to now and the next reason closes the previous one", () => {
@@ -240,7 +278,7 @@ test("a running downtime counts up to now and the next reason closes the previou
     assert.match(view.downtimes.innerHTML, /Всего простоев<\/span><strong>40 мин\.</);
 });
 
-test("an excavator trip unloaded offline is counted once, before and after the server confirms it", () => {
+test("an excavator trip unloaded offline moves from pending into the confirmed total", () => {
     const storage = memoryStorage();
     sequence = 0;
     const page = {
@@ -255,14 +293,25 @@ test("an excavator trip unloaded offline is counted once, before and after the s
     c.observe([unload]);
     const offline = shellFor({shiftId: "31", page});
     c.render(offline.shell);
-    assert.deepEqual(tripRows(offline), ["1|ККД|1"]);
+    assert.equal(offline.panel.dataset.driverReportTripTotal, "0");
+    assert.equal(offline.panel.dataset.driverReportTripPending, "1");
 
     c.confirmed(unload, {server_ids: {trip_id: 700}});
     const confirmedPage = Object.assign({}, page, {trips: [Object.assign({}, page.trips[0], {status: "completed", completed_at: at(30), local_ids: [unload.event_id]})]});
     const online = shellFor({shiftId: "31", page: confirmedPage});
     c.render(online.shell);
     assert.deepEqual(tripRows(online), ["1|ККД|1"]);
+    assert.equal(online.panel.dataset.driverReportTripPending, "0");
     assert.equal(timelineRows(online).length, 1);
+
+    const cancelledPage = Object.assign({}, confirmedPage, {
+        trips: [Object.assign({}, confirmedPage.trips[0], {status: "cancelled", completed_at: null})],
+    });
+    const cancelled = shellFor({shiftId: "31", page: cancelledPage});
+    c.render(cancelled.shell);
+    assert.equal(cancelled.panel.dataset.driverReportTripTotal, "0");
+    assert.equal(cancelled.panel.dataset.driverReportTripPending, "0");
+    assert.match(cancelled.timeline.innerHTML, /отменён/);
 });
 
 test("the journal of a shift closed more than 7 days ago is dropped", () => {
@@ -295,7 +344,8 @@ test("a carryover trip loaded in the previous shift and unloaded in this one kee
     c.observe([unload]);
     const view = shellFor({page: previousShiftPage});
     c.render(view.shell);
-    assert.deepEqual(tripRows(view), ["1|ККД|1"]);
+    assert.equal(view.panel.dataset.driverReportTripPending, "1");
+    assert.deepEqual(timelineRows(view), ["Рейс 01 · 1 → ККД"]);
 });
 
 test("a load that left without a point name gets it from the free-bucket catalog", () => {
@@ -311,5 +361,6 @@ test("a load that left without a point name gets it from the free-bucket catalog
     const view = shellFor();
     c.render(view.shell);
     delete globalThis.DriverFreeBucket;
-    assert.deepEqual(tripRows(view), ["ЭКС-2|СКДР|1"]);
+    assert.equal(view.panel.dataset.driverReportTripPending, "1");
+    assert.deepEqual(timelineRows(view), ["Рейс 01 · ЭКС-2 → СКДР"]);
 });

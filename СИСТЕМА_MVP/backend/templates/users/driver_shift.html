@@ -332,10 +332,10 @@
                 <section class="driver-report-section driver-report-section--scrollable">
                     <h4>Рейсы</h4>
                     <div class="driver-report-section-scroll" data-driver-report-trip-scroll>
-                    {% for row in driver_shift_report_trip_rows %}
+                        <div class="driver-report-row"><span>Подтверждено рейсов</span><strong>{{ shift_trip_count }}</strong></div>
+                        {% for row in driver_shift_report_trip_rows %}
                         <div class="driver-report-row" data-driver-report-trip data-excavator="{{ row.excavator }}" data-dump-point="{{ row.dump_point }}" data-count="{{ row.count }}"><span>{{ row.excavator }} {{ row.dump_point }}</span><strong>{{ row.count }}</strong></div>
-                    {% empty %}<div class="driver-report-row"><span>Завершённых рейсов нет</span><strong>0</strong></div>{% endfor %}
-                    <div class="driver-report-row"><span>Всего рейсов</span><strong>{{ shift_trip_count }}</strong></div>
+                        {% endfor %}
                     </div>
                 </section>
                 <section class="driver-report-section driver-report-section--scrollable">
