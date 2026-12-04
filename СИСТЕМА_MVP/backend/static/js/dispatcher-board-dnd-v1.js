@@ -85,12 +85,56 @@
                 resetSession();
             });
         }
+        function postComplexTransfer(payload) {
+            return dispatcherPost(dispatcherAssignTruckUrl, payload, { queueOnNetworkFailure: false })
+                .then(function (response) { return refreshDesktopBoardAfterStructuralAction(response); })
+                .catch(handleDesktopOptimisticBoardError);
+        }
+
+        function bindRestore(button) {
+            if (button.dataset.transferBound) return;
+            button.dataset.transferBound = "true";
+            button.addEventListener("keydown", function (event) { event.stopPropagation(); });
+            button.addEventListener("dragstart", function (event) {
+                event.preventDefault();
+                event.stopPropagation();
+            });
+            button.addEventListener("click", function (event) {
+                event.stopPropagation();
+                if (!dispatcherShiftIsOpen() || button.disabled) return;
+                button.disabled = true;
+                var source = button.closest("[data-dispatcher-drop='complex']");
+                postComplexTransfer({
+                    action: "restore_complex",
+                    excavator_id: source.dataset.equipmentId,
+                    transfer_id: button.dataset.truckTransferReturn
+                }).finally(function () { button.disabled = false; });
+            });
+        }
+
+        function updateTransferState(card, truckId, stateId) {
+            if (!card || !card.dataset.truckTransferStates) return;
+            var states = JSON.parse(card.dataset.truckTransferStates);
+            if (stateId) {
+                states[truckId] = stateId;
+                var restore = card.querySelector("[data-truck-transfer-return]");
+                if (restore) restore.remove();
+            } else {
+                delete states[truckId];
+            }
+            card.dataset.truckTransferStates = JSON.stringify(states);
+        }
+
         function canPlaceTile(tile, target) {
             if (!dispatcherShiftIsOpen() || !tile || !target ||
                 tile.classList.contains("is-assigned") || tile.classList.contains("is-placeholder")) return false;
             var kind = tile.dataset.dispatcherDrag;
             var destination = target.dataset.dispatcherDrop;
             if (destination === "complex") {
+                if (kind === "complex") {
+                    return Boolean(target.dataset.truckTransferStates && tile.dataset.equipmentId !== target.dataset.equipmentId &&
+                        tile.dataset.truckTransferStates && tile.dataset.truckTransferStates !== "{}");
+                }
                 return kind === "excavator" || (kind === "truck" && Boolean(target.dataset.equipmentId));
             }
             if (destination === "excavator-garage") return kind === "complex";
@@ -102,7 +146,23 @@
             var kind = tile.dataset.dispatcherDrag;
             var destination = target.dataset.dispatcherDrop;
             if (destination === "complex") {
-                if (kind === "excavator") {
+                if (kind === "complex") {
+                    var states = JSON.parse(tile.dataset.truckTransferStates);
+                    var count = Object.keys(states).length;
+                    requestDispatcherDesktopDangerConfirmation({
+                        title: "Перевести самосвалы?",
+                        message: tile.dataset.zoneLabel + " → " + target.dataset.zoneLabel + " · машин: " + count,
+                        acceptLabel: "Перевести самосвалы",
+                        action: function () {
+                            postComplexTransfer({
+                                action: "transfer_complex",
+                                excavator_id: tile.dataset.equipmentId,
+                                target_excavator_id: target.dataset.equipmentId,
+                                expected_assignment_states: states
+                            });
+                        }
+                    });
+                } else if (kind === "excavator") {
                     dispatcherPost(dispatcherMoveExcavatorUrl, {
                         excavator_id: tile.dataset.equipmentId,
                         zone: "active",
@@ -113,12 +173,17 @@
                         });
                     }).catch(handleDesktopOptimisticBoardError);
                 } else {
+                    var previousComplex = tile.dataset.complexTruck === "true" && tile.closest("[data-dispatcher-drop='complex']");
                     dispatcherPost(dispatcherAssignTruckUrl, {
                         action: "assign",
                         truck_id: tile.dataset.equipmentId,
                         excavator_id: target.dataset.equipmentId,
                         expected_assignment_state_id: getAssignmentStateId(tile)
                     }).then(function (response) {
+                        if (response && !response.queued) {
+                            updateTransferState(previousComplex, tile.dataset.equipmentId);
+                            updateTransferState(target, tile.dataset.equipmentId, response.assignment_state_id);
+                        }
                         return applyDesktopTruckAction(response, {
                             type: "assign", truckTile: tile, complexCard: target
                         });
@@ -127,11 +192,13 @@
                 return true;
             }
             if (kind !== "complex") {
+                var releasedFrom = tile.dataset.complexTruck === "true" && tile.closest("[data-dispatcher-drop='complex']");
                 dispatcherPost(dispatcherAssignTruckUrl, {
                     action: "release",
                     truck_id: tile.dataset.equipmentId,
                     expected_assignment_state_id: getAssignmentStateId(tile)
                 }).then(function (response) {
+                    if (response && !response.queued) updateTransferState(releasedFrom, tile.dataset.equipmentId);
                     return applyDesktopTruckAction(response, { type: "release", truckTile: tile });
                 }).catch(showDispatcherDnDError);
                 return true;
@@ -170,6 +237,9 @@
                             excavator_id: tile.dataset.equipmentId,
                             expected_assignment_states: collectComplexAssignmentStates(tile)
                         }, { queueOnNetworkFailure: false }).then(function (response) {
+                            if (response && !response.queued && tile.dataset.truckTransferStates) {
+                                tile.dataset.truckTransferStates = "{}";
+                            }
                             return applyDesktopTruckAction(response, { type: "release_complex", complexCard: tile });
                         }).catch(showDispatcherDnDError);
                     }
@@ -198,6 +268,7 @@
         function bind() {
             rootDocument.querySelectorAll("[data-dispatcher-drag]").forEach(bindDragTile);
             if (!dispatcherShiftIsOpen()) return;
+            rootDocument.querySelectorAll("[data-truck-transfer-return]").forEach(bindRestore);
             rootDocument.querySelectorAll("[data-dispatcher-drop='complex']").forEach(bindDropTarget);
             rootDocument.querySelectorAll("[data-dispatcher-drop='excavator-garage']").forEach(bindDropTarget);
             rootDocument.querySelectorAll("[data-dispatcher-drop='truck-garage']").forEach(bindDropTarget);

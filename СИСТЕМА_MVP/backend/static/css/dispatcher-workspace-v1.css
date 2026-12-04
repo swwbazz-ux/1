@@ -6042,3 +6042,33 @@ body.mining-master-screen .dispatcher-complex-card .complex-truck-tile {
     transform: translateY(0) scale(.985);
     filter: saturate(1.05);
 }
+
+.complex-assigned-trucks:has(.dispatcher-complex-restore) .complex-truck-empty {
+    display: none;
+}
+
+.dispatcher-complex-restore {
+    grid-column: 1 / -1;
+    align-self: start;
+    justify-self: start;
+    padding: 6px 10px;
+    color: var(--gd-text, #edf5f8);
+    background: var(--gd-panel, #142530);
+    border: 1px solid var(--gd-accent, #32b6d6);
+    border-radius: 6px;
+    font: inherit;
+    font-size: 15px;
+    line-height: 1.2;
+    text-align: left;
+    cursor: pointer;
+}
+
+.dispatcher-complex-restore:is(:hover, :focus-visible) {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.dispatcher-complex-restore:disabled {
+    opacity: .6;
+    cursor: default;
+}

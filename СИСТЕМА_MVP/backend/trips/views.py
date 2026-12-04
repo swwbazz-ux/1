@@ -21,6 +21,7 @@ from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from assignments.complex_transfer import TRANSFER_STATE_KEY, open_complex_transfers, remaining_transfer_assignments
 from assignments.models import (
     AssignmentStatus,
     CrewPlanSlot,
@@ -3050,6 +3051,20 @@ def build_dispatcher_dashboard_context(
     # Only the operational pult uses these tiles. "Расстановка" continues to
     # use the permanent assignment snapshot, including its draggable sources.
     complexes_by_id = {card['excavator'].id: card for card in complex_cards}
+    if not tablet_master and not requested_equipment_card_ids:
+        states_by_complex = defaultdict(dict)
+        for assignment in assignment_by_truck_id.values():
+            states_by_complex[assignment.excavator_id][str(assignment.truck_id)] = assignment.id
+        for equipment_id, card in complexes_by_id.items():
+            card['transfer_assignment_states'] = json.dumps(states_by_complex[equipment_id], separators=(',', ':'))
+        empty_complexes = [key for key, states in states_by_complex.items() if not states]
+        for receipt in open_complex_transfers(empty_complexes):
+            source_id = receipt.response_payload[TRANSFER_STATE_KEY]['source_id']
+            remaining = remaining_transfer_assignments(receipt, assignment_by_truck_id)
+            if remaining:
+                complexes_by_id[source_id]['truck_transfer_return'] = {
+                    'id': receipt.pk, 'count': len(remaining),
+                }
     primary_truck_slots = {}
     for card in complex_cards:
         card['board_truck_tiles'] = list(card['active_truck_tiles'])

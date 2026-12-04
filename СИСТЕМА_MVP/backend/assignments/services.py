@@ -30,6 +30,7 @@ from users.work_profiles import (
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS
 from .off_equipment import clear_assigned_reserves, validate_off_equipment_assignment
 
+from .complex_transfer import invalidate_complex_transfer
 from .models import (
     AssignmentStatus,
     CrewOffEquipment,
@@ -1586,6 +1587,9 @@ def _notify_driver_assignment_changed(truck_id, state_version):
 def _emit_assignment_changed(
         *, action, truck_id, excavator_ids, assignment_id=None,
         target_excavator_id=None, source_excavator_id=None, effective_at=None):
+    if target_excavator_id and action in {'assignment_pending', 'pending_cancelled'}:
+        invalidate_complex_transfer(target_excavator_id)
+
     related_equipment_ids = {
         value for value in [
             truck_id,

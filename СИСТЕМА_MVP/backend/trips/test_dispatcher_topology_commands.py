@@ -13,13 +13,15 @@ from assignments.models import (
     HaulAssignment,
     HaulAssignmentAction,
 )
-from references.models import Equipment, EquipmentType
+from assignments.complex_transfer import open_complex_transfers
+from assignments.services import projected_haul_assignments
+from references.models import DumpPoint, Equipment, EquipmentType, RockType
 from shifts.models import EmployeeShift, ShiftClientAction
 from users.models import Employee, EmployeeAccess, Role
 
 from . import dispatcher_topology_commands
 from . import views as trips_views
-from .models import DispatcherActionLog
+from .models import DispatcherActionLog, Trip, TripStatus
 
 
 class DispatcherTopologyCommandBoundaryTests(SimpleTestCase):
@@ -202,3 +204,84 @@ class DispatcherMoveExcavatorCommandTests(TestCase):
             ).count(),
             1,
         )
+
+    def post_assignment(self, action, **payload):
+        return self.client.post(
+            reverse('dispatcher_assign_truck'),
+            data=json.dumps({'action': action, 'client_action_id': action, **payload}),
+            content_type='application/json',
+        )
+
+    def make_target(self, number):
+        target = Equipment.objects.create(equipment_type=self.excavator.equipment_type, garage_number=number)
+        ExcavatorPlacement.objects.create(excavator=target, zone=ExcavatorPlacement.Zone.ACTIVE)
+        return target
+
+    def transfer_to(self, target, assignments):
+        return self.post_assignment(
+            'transfer_complex', excavator_id=self.excavator.id, target_excavator_id=target.id,
+            expected_assignment_states={str(item.truck_id): item.pk for item in assignments},
+        )
+
+    def test_transfer_and_restore_leave_active_trip_and_later_assignments_intact(self):
+        target = self.make_target('2')
+        other = self.make_target('3')
+        second_truck = Equipment.objects.create(equipment_type=self.truck.equipment_type, garage_number='TRUCK-2')
+        second_assignment = HaulAssignment.objects.create(
+            truck=second_truck, excavator=self.excavator, status=AssignmentStatus.ACCEPTED,
+        )
+        dump = DumpPoint.objects.create(name='Отвал')
+        rock = RockType.objects.create(name='Скальная', density='2.6')
+        trip = Trip.objects.create(
+            truck=self.truck, excavator=self.excavator, dump_point=dump, rock_type=rock,
+            status=TripStatus.LOADED_WAITING_UNLOAD, loaded_at=timezone.now(),
+        )
+        response = self.transfer_to(target, [self.assignment, second_assignment])
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['moved'], 2)
+        repeated = self.transfer_to(target, [self.assignment, second_assignment])
+        self.assertTrue(repeated.json()['deduplicated'])
+        before = projected_haul_assignments()
+        self.assertEqual({item.excavator_id for item in before.values()}, {target.pk})
+        snapshot = open_complex_transfers([self.excavator.pk]).get()
+        response = self.post_assignment(
+            'assign', truck_id=second_truck.id, excavator_id=other.id,
+            expected_assignment_state_id=before[second_truck.id].id,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        response = self.post_assignment('restore_complex', excavator_id=self.excavator.id, transfer_id=snapshot.id)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['moved'], 1)
+        self.assertFalse(open_complex_transfers([self.excavator.pk]).exists())
+        after = projected_haul_assignments()
+        self.assertEqual(after[self.truck.pk].excavator_id, self.excavator.pk)
+        self.assertEqual(after[second_truck.pk].excavator_id, other.pk)
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.LOADED_WAITING_UNLOAD)
+        self.assertEqual(trip.excavator_id, self.excavator.pk)
+        self.assertEqual(trip.dump_point_id, dump.pk)
+
+    def test_new_assignment_permanently_invalidates_restore(self):
+        target = self.make_target('2')
+        stale = self.transfer_to(target, [])
+        self.assertEqual(stale.status_code, 409)
+        response = self.post_assignment(
+            'transfer_complex', excavator_id=self.excavator.pk, target_excavator_id=target.pk,
+            expected_assignment_states={str(self.truck.pk): self.assignment.pk}, client_action_id='retry-fresh',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        snapshot = open_complex_transfers([self.excavator.pk]).get()
+        new_truck = Equipment.objects.create(equipment_type=self.truck.equipment_type, garage_number='TRUCK-2')
+        response = self.post_assignment(
+            'assign', truck_id=new_truck.id, excavator_id=self.excavator.id,
+            expected_assignment_state_id=0,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        response = self.post_assignment(
+            'release', truck_id=new_truck.id, expected_assignment_state_id=response.json()['assignment_state_id'],
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(open_complex_transfers([self.excavator.pk]).exists())
+        response = self.post_assignment('restore_complex', excavator_id=self.excavator.id, transfer_id=snapshot.id)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(projected_haul_assignments()[self.truck.pk].excavator_id, target.pk)

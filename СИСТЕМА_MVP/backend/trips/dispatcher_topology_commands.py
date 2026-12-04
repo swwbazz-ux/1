@@ -2,6 +2,7 @@
 
 from functools import partial
 
+from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from .tablet_control import command_time
@@ -12,10 +13,15 @@ from assignments.command_guards import (
     begin_client_action,
     complete_client_action,
 )
+from assignments.complex_transfer import (
+    RESTORE_ACTION, TRANSFER_ACTION, TRANSFER_STATE_KEY, deactivate_complex_transfer,
+    open_complex_transfers, remaining_transfer_assignments,
+)
 from assignments.models import ExcavatorPlacement, HaulAssignment, HaulAssignmentAction
 from .dispatcher_dashboard_projection import dispatcher_complex_label
 from assignments.services import (
     HaulAssignmentStateConflict,
+    projected_haul_assignments,
     projected_haul_assignments_for_excavator,
     schedule_haul_assignment,
     schedule_haul_release,
@@ -205,6 +211,62 @@ def apply_dispatcher_move_excavator(access, payload, *, shift, now, recorded_at,
     return JsonResponse(response_payload)
 
 
+@transaction.atomic
+def change_complex_truck_assignments(payload, *, employee, now, action_logger, equipment_label):
+    active_excavators = Equipment.objects.select_for_update(of=('self',)).filter(
+        equipment_type__name__icontains='Экскаватор', is_active=True,
+        excavator_placement__zone=ExcavatorPlacement.Zone.ACTIVE,
+    )
+    source = get_object_or_404(active_excavators, pk=payload['excavator_id'])
+    projected = projected_haul_assignments(for_update=True)
+    source_assignments = [
+        item for item in projected.values()
+        if item.excavator_id == source.id and item.action == HaulAssignmentAction.ASSIGN
+    ]
+    snapshots = open_complex_transfers([source.pk])
+    returning = payload['action'] == 'restore_complex'
+    if returning:
+        snapshot = snapshots.first()
+        if source_assignments or not snapshot or str(snapshot.pk) != str(payload['transfer_id']):
+            raise ClientActionRequired('Расстановка изменилась. Массовый возврат больше недоступен.')
+        assignments = remaining_transfer_assignments(snapshot, projected)
+        if not assignments:
+            raise ClientActionRequired('Самосвалы уже переназначены. Возвращать нечего.')
+        origin = Equipment.objects.get(pk=snapshot.response_payload[TRANSFER_STATE_KEY]['target_id'])
+        destination = source
+        deactivate_complex_transfer(snapshot)
+    else:
+        origin = source
+        destination = get_object_or_404(active_excavators.exclude(pk=source.pk), pk=payload['target_excavator_id'])
+        validate_projected_excavator_state(source_assignments, required_projected_assignment_states(payload))
+        if not source_assignments:
+            raise ClientActionRequired('В комплексе нет назначенных самосвалов.')
+        assignments = source_assignments
+
+    new_assignments = []
+    for assignment in assignments:
+        result, _ = schedule_haul_assignment(
+            truck=assignment.truck, excavator=destination, assigned_by=employee,
+            now=now, expected_state_id=assignment.id,
+        )
+        new_assignments.append(result)
+    state = None
+    if not returning:
+        for previous in snapshots:
+            deactivate_complex_transfer(previous)
+        state = {
+            'source_id': source.id, 'target_id': destination.id,
+            'assignment_ids': [item.pk for item in new_assignments], 'available': True,
+        }
+    verb = 'возвращены' if returning else 'переведены'
+    action_logger(
+        actor=employee,
+        action_type=DispatcherActionType.CANCEL_ASSIGNMENT,
+        target_summary=f'{equipment_label(origin)} → {equipment_label(destination)}: {verb} самосвалы ({len(new_assignments)})',
+    )
+    return len(new_assignments), state
+
+
 def execute_dispatcher_assign_truck(
     request,
     *,
@@ -241,17 +303,46 @@ def execute_dispatcher_assign_truck(
 
 def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, action_logger, equipment_label):
     action = payload.get('action')
+    action_type = 'dispatcher_assign_truck'
+    if action == 'transfer_complex':
+        action_type = TRANSFER_ACTION
+    elif action == 'restore_complex':
+        action_type = RESTORE_ACTION
     try:
         client_action_id, signature, repeated_response = begin_client_action(
             employee=access.employee,
-            action_type='dispatcher_assign_truck',
+            action_type=action_type,
             payload=payload,
         )
     except (ClientActionRequired, ClientActionPayloadConflict) as error:
         return dispatcher_client_action_error(payload, error)
     if repeated_response is not None:
+        repeated_response.pop(TRANSFER_STATE_KEY, None)
         return JsonResponse(repeated_response)
     lock_production_state()
+
+    if action_type in {TRANSFER_ACTION, RESTORE_ACTION}:
+        if access.role.code not in {'dispatcher', 'admin', 'manager'}:
+            return JsonResponse({'ok': False, 'error': 'Действие доступно на пульте диспетчера.'}, status=403)
+        if any(not str(payload.get(key, '')).isdecimal() for key in (
+            'excavator_id', 'transfer_id' if action == 'restore_complex' else 'target_excavator_id',
+        )):
+            return JsonResponse({'ok': False, 'error': 'Выберите действующий комплекс.'}, status=400)
+        try:
+            count, state = change_complex_truck_assignments(
+                payload, employee=access.employee, now=now,
+                action_logger=action_logger, equipment_label=equipment_label,
+            )
+        except (ClientActionRequired, HaulAssignmentStateConflict) as error:
+            return dispatcher_client_action_error(payload, error, code='state_conflict')
+        response_payload = {'ok': True, 'moved': count, 'client_action_id': client_action_id}
+        stored_response = {**response_payload, TRANSFER_STATE_KEY: state} if state else response_payload
+        complete_client_action(
+            employee=access.employee, shift=shift,
+            action_type=action_type, client_action_id=client_action_id,
+            signature=signature, response_payload=stored_response,
+        )
+        return JsonResponse(response_payload)
 
     if action == 'release_complex':
         excavator = get_object_or_404(
