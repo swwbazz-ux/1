@@ -79,6 +79,7 @@ function fixture({withOutbox = true} = {}) {
         shell, card, dumpTarget, freeBucketController: null,
         downtimeInput: {value: ""}, transportDistanceInput: {value: "3.5"},
         fieldOutbox: withOutbox ? createOutbox(queued) : null,
+        needsFaceConfirmation: () => false,
         canTruckLoad: () => true,
         truckLoadBlockReason: () => "",
         snapshotTruckCard: () => ({className: card.className}),

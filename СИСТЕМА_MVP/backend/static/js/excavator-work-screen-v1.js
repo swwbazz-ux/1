@@ -13,6 +13,8 @@ var newExcavatorFieldId = window.ExcavatorWorkRuntime.newExcavatorFieldId;
 var legacyExcavatorFieldSequence = window.ExcavatorWorkRuntime.legacyExcavatorFieldSequence;
 var renderExcavatorOfflineStatus = window.ExcavatorWorkRuntime.renderExcavatorOfflineStatus;
 var ensureExcavatorFieldOutbox = window.ExcavatorWorkRuntime.ensureExcavatorFieldOutbox;
+var lastBoundShift = "";
+var confirmedFaceOnPage = null;
 
 window.initExcavatorWorkShell = function () {
     var shell = document.querySelector("[data-eo-shell]");
@@ -61,6 +63,20 @@ window.initExcavatorWorkShell = function () {
     var shiftConfirmationAccept = shell.querySelector("[data-eo-reading-confirmation-accept]");
     var faceScreen = shell.querySelector('[data-eo-screen="face"]');
     var faceContent = shell.querySelector("[data-eo-face-settings-available]");
+    var faceStartHint = shell.querySelector("[data-eo-face-start-hint]");
+    var shiftId = shell.dataset.nativeShiftId || "";
+    var faceStorageKey = "excavator-confirmed-start:" + String(shell.dataset.eoAccessId || "");
+    var faceShiftKey = faceStorageKey + ":" + shiftId;
+    var firstBindingForShift = lastBoundShift !== faceShiftKey;
+    lastBoundShift = faceShiftKey;
+    var storedConfirmation = confirmedFaceOnPage;
+    try {
+        storedConfirmation = JSON.parse(window.localStorage.getItem(faceStorageKey)) || storedConfirmation;
+    } catch (error) {
+        /* Confirmation still survives fragment updates in this page. */
+    }
+    var faceConfirmed = !!(storedConfirmation && storedConfirmation.shiftKey === faceShiftKey
+        && Number(shell.dataset.eoWorkVersion || 0) >= storedConfirmation.workVersion);
     var syncBadge = shell.querySelector("[data-eo-offline-sync]");
     var syncBadgeHome = shell.querySelector("[data-eo-offline-sync-home]");
     var badgeAnchors = {
@@ -523,7 +539,44 @@ window.initExcavatorWorkShell = function () {
         return known;
     }
 
+    function hasOpenShift() {
+        return !!shiftId && shell.dataset.eoOfflineShiftClosed !== "true";
+    }
+
+    function needsFaceConfirmation() {
+        return hasOpenShift() && shell.dataset.eoConfirmFaceOnStart === "true" && !faceConfirmed;
+    }
+
+    function availableExcavatorTab(name) {
+        if (!hasOpenShift()) return "shift";
+        if (name === "trucks" && needsFaceConfirmation()) return "face";
+        return name;
+    }
+
+    function updateShiftStartNavigation() {
+        var awaitingConfirmation = needsFaceConfirmation();
+        shell.dataset.eoFaceConfirmationPending = String(awaitingConfirmation);
+        if (faceStartHint) faceStartHint.hidden = !awaitingConfirmation;
+        tabs.forEach(function (tab) {
+            if (availableExcavatorTab(tab.dataset.eoTab) !== tab.dataset.eoTab) {
+                tab.setAttribute("aria-disabled", "true");
+            } else {
+                tab.removeAttribute("aria-disabled");
+            }
+        });
+    }
+
+    function recordFaceConfirmation(workVersion) {
+        confirmedFaceOnPage = { shiftKey: faceShiftKey, workVersion: Number(workVersion || 0) };
+        try {
+            window.localStorage.setItem(faceStorageKey, JSON.stringify(confirmedFaceOnPage));
+        } catch (error) {
+            /* The current page can continue even when storage is disabled. */
+        }
+    }
+
     function restoredExcavatorTab(fallback) {
+        if (firstBindingForShift && needsFaceConfirmation()) return "face";
         var requested = "";
         try {
             requested = new URL(window.location.href).searchParams.get("tab") || "";
@@ -560,13 +613,16 @@ window.initExcavatorWorkShell = function () {
         if (!isKnownExcavatorTab(name)) {
             name = "trucks";
         }
+        name = availableExcavatorTab(name);
+        updateShiftStartNavigation();
         var badgeAnchor = badgeAnchors[name] || syncBadgeHome;
         if (downtimeEdge) downtimeEdge.reset();
         if (syncBadge && syncBadgeHome && badgeAnchor && syncBadge.nextElementSibling !== badgeAnchor) {
             badgeAnchor.before(syncBadge);
         }
         screens.forEach(function (screen) {
-            screen.hidden = screen.dataset.eoScreen !== name && !(screen === workScreen && name === "events");
+            var behindDowntime = screen === workScreen && name === "events" && !needsFaceConfirmation();
+            screen.hidden = screen.dataset.eoScreen !== name && !behindDowntime;
         });
         if (workScreen) workScreen.toggleAttribute("inert", name === "events");
         tabs.forEach(function (tab) {
@@ -1367,18 +1423,19 @@ window.initExcavatorWorkShell = function () {
         : null;
     renderDumpChoiceStates();
 
-    function setFaceSettingsPending(isPending) {
+    function setFaceSettingsPending(isPending, keepControlsLocked) {
         faceSettingsPending = !!isPending;
         if (faceScreen) {
             faceScreen.dataset.eoFacePending = faceSettingsPending ? "true" : "false";
         }
-        var isAvailable = !!(faceContent && faceContent.dataset.eoFaceSettingsAvailable === "true");
+        var controlsLocked = faceSettingsPending || keepControlsLocked
+            || !(faceContent && faceContent.dataset.eoFaceSettingsAvailable === "true");
         dumpChoiceButtons.forEach(function (button) {
-            button.disabled = faceSettingsPending || !isAvailable;
+            button.disabled = controlsLocked;
             button.setAttribute("aria-disabled", button.disabled ? "true" : "false");
         });
         shell.querySelectorAll("[data-eo-face-horizon], [data-eo-face-block], [data-eo-rock-select]").forEach(function (control) {
-            control.disabled = faceSettingsPending || !isAvailable;
+            control.disabled = controlsLocked;
             control.setAttribute("aria-disabled", control.disabled ? "true" : "false");
         });
     }
@@ -1394,13 +1451,18 @@ window.initExcavatorWorkShell = function () {
         if (faceScreen) {
             faceScreen.dataset.eoFaceDirty = faceDraftTouched && isDirty ? "true" : "false";
         }
-        var isDisabled = !isAvailable || !isDirty;
+        var guidedStart = needsFaceConfirmation();
+        var label = guidedStart ? "Подтвердить забой и начать работу" : "Применить настройки";
+        var labelNode = button.querySelector("[data-mobile-shift-label]");
+        if (labelNode) labelNode.textContent = label;
+        else button.textContent = label;
+        var isDisabled = !isAvailable || (!isDirty && !guidedStart);
         button.disabled = isDisabled;
         button.classList.toggle("is-disabled", isDisabled);
         button.setAttribute("aria-disabled", isDisabled ? "true" : "false");
         button.setAttribute(
             "aria-label",
-            !isAvailable ? "Настройки недоступны: сначала начните смену" : isDirty ? "Применить настройки" : "Настройки уже применены"
+            !isAvailable ? "Настройки недоступны: сначала начните смену" : isDisabled ? "Настройки уже применены" : label
         );
     }
 
@@ -1544,6 +1606,10 @@ window.initExcavatorWorkShell = function () {
 
     function postTruckLoaded(card, dumpTarget, confirmedPrevious) {
         if (typeof window.isAppRoleReadonly === "function" && window.isAppRoleReadonly()) {
+            return;
+        }
+        if (needsFaceConfirmation()) {
+            activateTab("face");
             return;
         }
         // Погрузка не должна «тихо» пропадать: без карточки, точки разгрузки или
@@ -1919,13 +1985,13 @@ window.initExcavatorWorkShell = function () {
         tab.addEventListener("click", function () {
             var tabName = tab.dataset.eoTab;
             activateTab(tabName);
-            scheduleExcavatorTabSettle(tabName);
+            scheduleExcavatorTabSettle(shell.dataset.eoActiveTab);
         });
     });
 
     var downtimeEdge = window.ExcavatorDowntimeEdge && window.ExcavatorDowntimeEdge.bind(shell, eventsScreen, function (name) {
         activateTab(name || "events");
-        scheduleExcavatorTabSettle(name || "events");
+        scheduleExcavatorTabSettle(shell.dataset.eoActiveTab);
     }, function (pointerId) {
         if (excavatorDashboardDrag) excavatorDashboardDrag.cancel(pointerId);
     });
@@ -2189,8 +2255,9 @@ window.initExcavatorWorkShell = function () {
 
     var applySettings = shell.querySelector("[data-eo-apply-settings]");
     if (applySettings) {
-        function markFaceDraftChanged() {
+        function markFaceDraftChanged(event) {
             if (faceSettingsPending) return;
+            event.target.removeAttribute("aria-invalid");
             faceDraftTouched = true;
             updateApplySettingsState();
         }
@@ -2214,15 +2281,106 @@ window.initExcavatorWorkShell = function () {
             }
         }
 
+        var guidedSettingsSaved = null;
+
+        function openWorkWithSavedSettings(data) {
+            if (guidedSettingsSaved) {
+                setFaceSettingsPending(true);
+                applySettings.disabled = true;
+                applySettings.classList.add("is-pending");
+                applySettings.setAttribute("aria-disabled", "true");
+                setApplySettingsLabel("Открываем работу");
+            }
+            var nextTab = !guidedSettingsSaved && data.work_context_changed && data.active_downtime_reason
+                ? "events"
+                : "trucks";
+            shell.dataset.eoActiveTab = nextTab;
+            rememberExcavatorTab(nextTab);
+            return refreshExcavatorWorkFromServer({
+                preserveTab: true,
+                pendingOwner: "face",
+                version: data.version
+            }).then(function (applied) {
+                if (!applied) {
+                    activateTab("face");
+                    setFaceSettingsPending(false, Boolean(guidedSettingsSaved));
+                    applySettings.classList.remove("is-pending");
+                    updateApplySettingsState();
+                    if (guidedSettingsSaved) {
+                        setApplySettingsLabel("Открыть работу");
+                        applySettings.setAttribute("aria-label", "Открыть работу");
+                    }
+                    showExcavatorNotice("Настройки сохранены. Экран обновится автоматически.");
+                }
+                if (window.AppRealtime && typeof window.AppRealtime.wake === "function") {
+                    try {
+                        window.AppRealtime.wake("excavator_settings_saved");
+                    } catch (error) {
+                        /* Realtime only speeds up the refresh after the settings are saved. */
+                    }
+                }
+            });
+        }
+
+        var facePressStarted = false;
+        applySettings.addEventListener("pointerdown", function () { facePressStarted = true; });
+        applySettings.addEventListener("pointercancel", function () { facePressStarted = false; });
         applySettings.addEventListener("click", function (event) {
             event.preventDefault();
-            if (applySettings.disabled || applySettings.classList.contains("is-pending")) {
+            // The shift hold can complete while a finger is still on the same spot.
+            var freshPress = facePressStarted || event.detail === 0;
+            facePressStarted = false;
+            if ((needsFaceConfirmation() && !freshPress)
+                || applySettings.disabled || applySettings.classList.contains("is-pending")) {
+                return;
+            }
+            if (typeof window.isAppRoleReadonly === "function" && window.isAppRoleReadonly()) return;
+            if (guidedSettingsSaved) {
+                openWorkWithSavedSettings(guidedSettingsSaved);
                 return;
             }
             var ids = syncDumpPointInputs();
             var rockSelect = shell.querySelector("[data-eo-rock-select]");
             var horizonInput = shell.querySelector("[data-eo-face-horizon]");
             var blockInput = shell.querySelector("[data-eo-face-block]");
+            var guidedStart = needsFaceConfirmation();
+            if (guidedStart) {
+                var fields = [
+                    [horizonInput, "Укажите горизонт", function (value) { return /^[0-9]+$/.test(value); }],
+                    [blockInput, "Укажите блок", function (value) { return /^[0-9]+$/.test(value); }],
+                    [rockSelect, "Выберите породу", Boolean]
+                ];
+                var firstInvalid = null;
+                fields.forEach(function (field) {
+                    var control = field[0];
+                    if (control && !field[2](control.value)) {
+                        control.setAttribute("aria-invalid", "true");
+                        if (!firstInvalid) firstInvalid = field;
+                    }
+                });
+                if (firstInvalid) {
+                    firstInvalid[0].focus();
+                    showExcavatorNotice(firstInvalid[1]);
+                    return;
+                }
+                if (!ids.length) {
+                    if (dumpChoiceButtons.length) dumpChoiceButtons[0].focus();
+                    showExcavatorNotice("Выберите хотя бы одну точку разгрузки");
+                    return;
+                }
+                if (appliedExcavatorSettingsSnapshot === currentExcavatorSettingsSnapshot()
+                    && ids.every(function (id) { return persistedDumpPointIds[id]; })) {
+                    recordFaceConfirmation();
+                    faceConfirmed = true;
+                    updateApplySettingsState();
+                    activateTab("trucks");
+                    return;
+                }
+                if (navigator.onLine === false) {
+                    showExcavatorNotice("Для сохранения изменений забоя нужна связь с сервером");
+                    return;
+                }
+            }
             if (!settingsUrl || !rockSelect || !ids.length) {
                 playExcavatorSound("action_error");
                 showExcavatorNotice("Выберите породу и хотя бы одну точку разгрузки");
@@ -2231,6 +2389,7 @@ window.initExcavatorWorkShell = function () {
             }
             var payload = {
                 client_action_id: generateClientActionId("excavator-settings"),
+                shift_id: shiftId,
                 rock_type_id: rockSelect.value || "",
                 dump_point_ids: ids,
                 loading_horizon: horizonInput ? horizonInput.value : "",
@@ -2268,35 +2427,20 @@ window.initExcavatorWorkShell = function () {
                 faceDraftTouched = false;
                 appliedExcavatorSettingsSnapshot = currentExcavatorSettingsSnapshot();
                 if (faceScreen) faceScreen.dataset.eoFaceDirty = "false";
-                var nextTab = data.work_context_changed && data.active_downtime_reason
-                    ? "events"
-                    : "trucks";
-                shell.dataset.eoActiveTab = nextTab;
-                return refreshExcavatorWorkFromServer({ preserveTab: true, pendingOwner: "face" }).then(function (applied) {
-                    if (!applied) {
-                        shell.dataset.eoActiveTab = "face";
-                        activateTab("face");
-                        setFaceSettingsPending(false);
-                        applySettings.classList.remove("is-pending");
-                        setApplySettingsLabel("Применить настройки");
-                        updateApplySettingsState();
-                        showExcavatorNotice("Настройки сохранены. Экран обновится автоматически.");
-                    }
-                    if (window.AppRealtime && typeof window.AppRealtime.wake === "function") {
-                        try {
-                            window.AppRealtime.wake("excavator_settings_saved");
-                        } catch (error) {
-                            /* Сервер уже подтвердил сохранение; realtime только ускоряет синхронизацию. */
-                        }
-                    }
-                });
+                if (guidedStart) {
+                    recordFaceConfirmation(data.version);
+                    guidedSettingsSaved = data;
+                }
+                return openWorkWithSavedSettings(data);
             }, function (error) {
                 playExcavatorVoice("action_error", "voice_action_failed");
                 setFaceSettingsPending(false);
                 applySettings.classList.remove("is-pending");
                 setApplySettingsLabel("Применить настройки");
                 updateApplySettingsState();
-                showExcavatorNotice(error.message || "Настройки не сохранены");
+                showExcavatorNotice(guidedStart && error instanceof TypeError
+                    ? "Для сохранения изменений забоя нужна связь с сервером"
+                    : error.message || "Настройки не сохранены");
             });
         });
     }
@@ -2526,6 +2670,7 @@ window.initExcavatorWorkShell = function () {
         }
         var payload = {
             action: action,
+            confirm_face_on_start: action === "open",
             client_action_id: shiftPendingActionId,
             shift_id: shell.dataset.nativeShiftId || "",
             excavator_id: shell.dataset.eoShiftExcavatorId || shell.dataset.eoCurrentExcavatorId || "",
@@ -2598,7 +2743,11 @@ window.initExcavatorWorkShell = function () {
                     : "Закрытие смены сохранено. Отправляем на сервер...");
                 return true;
             }
-            if (action === "open") activateTab("trucks");
+            if (action === "open") {
+                var nextTab = result.confirm_face_on_start ? "face" : "trucks";
+                shell.dataset.eoActiveTab = nextTab;
+                rememberExcavatorTab(nextTab);
+            }
             if (window.AppRealtime && typeof window.AppRealtime.wake === "function") {
                 try {
                     window.AppRealtime.wake("excavator_shift_saved");

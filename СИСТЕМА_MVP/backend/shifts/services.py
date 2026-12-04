@@ -2101,6 +2101,7 @@ def _open_excavator_shift_atomic(
     client_action_id,
     fuel_limit_override=None,
     close_other_role_shift=False,
+    confirm_face_on_start=False,
 ):
     from references.models import Equipment
 
@@ -2250,6 +2251,8 @@ def _open_excavator_shift_atomic(
         'plan_value': str(shift_progress.get('plan_value') or ''),
         'calculation_mode': shift_progress.get('calculation_mode') or '',
     }
+    if confirm_face_on_start:
+        response['confirm_face_on_start'] = True
     client_action = ShiftClientAction.objects.create(
         action_type=action_type,
         client_action_id=client_action_id,
@@ -2281,6 +2284,7 @@ def open_excavator_shift(
     client_action_id,
     fuel_limit_override=None,
     close_other_role_shift=False,
+    confirm_face_on_start=False,
 ):
     try:
         return _open_excavator_shift_atomic(
@@ -2292,6 +2296,7 @@ def open_excavator_shift(
             client_action_id=client_action_id,
             fuel_limit_override=fuel_limit_override,
             close_other_role_shift=close_other_role_shift,
+            confirm_face_on_start=confirm_face_on_start,
         )
     except IntegrityError as error:
         existing = existing_shift_action_payload(

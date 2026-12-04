@@ -4002,6 +4002,42 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(payload['calculation_mode'], 'volume_m3')
         self.assertEqual(payload['plan_value'], '4200.00')
 
+    def test_excavator_guided_start_is_bound_to_the_new_shift_and_survives_reload(self):
+        old_shift = EmployeeShift.objects.get(employee=self.operator, closed_at__isnull=True)
+        self.assertContains(self.client.get(reverse('excavator_work')), 'data-eo-confirm-face-on-start="false"')
+        old_shift.closed_at = timezone.now()
+        old_shift.save(update_fields=['closed_at'])
+        self.assertContains(self.client.get(reverse('excavator_work')), 'data-eo-active-tab="shift"')
+
+        request_data = {
+            'action': 'open',
+            'client_action_id': 'excavator-guided-start',
+            'confirm_face_on_start': True,
+            'fuel': '90',
+            'engine_hours': '1210',
+        }
+        url = reverse('excavator_shift_action')
+        response = self.client.post(url, data=request_data, content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        shift_id = response.json()['shift_id']
+        self.assertTrue(response.json()['confirm_face_on_start'])
+
+        retry = self.client.post(url, data=request_data, content_type='application/json')
+        self.assertEqual(retry.json()['shift_id'], shift_id)
+        self.assertTrue(retry.json()['confirm_face_on_start'])
+
+        page = self.client.get(reverse('excavator_work'))
+        self.assertContains(page, 'data-eo-active-tab="face"')
+        self.assertContains(page, 'data-eo-confirm-face-on-start="true"')
+        self.assertContains(page, 'data-eo-downtime-available="true"')
+
+        stale = self.client.post(
+            reverse('excavator_work_settings'),
+            data={'shift_id': old_shift.id},
+            content_type='application/json',
+        )
+        self.assertEqual(stale.status_code, 409)
+
     def test_excavator_shift_open_inherits_previous_equipment_meter_values_when_blank(self):
         previous_shift = EmployeeShift.objects.get(employee=self.operator, closed_at__isnull=True)
         previous_shift.end_fuel = '6160.00'

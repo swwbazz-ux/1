@@ -534,7 +534,7 @@ test("concurrent Excavator refresh triggers share one in-flight request", async 
 });
 
 
-test("successful Excavator shift start opens Work before refreshing the saved shift", async () => {
+test("successful Excavator guided shift start restores Face when refreshing the saved shift", async () => {
     const refreshCalls = [];
     const tabs = [];
     let clearCalls = 0;
@@ -552,9 +552,10 @@ test("successful Excavator shift start opens Work before refreshing the saved sh
             return Promise.resolve(true);
         },
         action: "open",
-        activateTab(name) { tabs.push(name); },
+        shell: {dataset: {}},
+        rememberExcavatorTab(name) { tabs.push(name); },
         refreshExcavatorWorkFromServer(options) {
-            assert.deepEqual(tabs, ["trucks"]);
+            assert.deepEqual(tabs, ["face"]);
             refreshCalls.push(options);
             return Promise.resolve(true);
         },
@@ -573,8 +574,9 @@ test("successful Excavator shift start opens Work before refreshing the saved sh
         {filename: "templates/trips/excavator_work.html#shift-save-success"}
     );
 
-    await sandbox.success();
+    await sandbox.success({confirm_face_on_start: true});
 
+    assert.equal(sandbox.shell.dataset.eoActiveTab, "face");
     assert.equal(shiftScreen.dataset.eoShiftDirty, "false");
     assert.equal(clearCalls, 1);
     assert.equal(refreshCalls.length, 1);

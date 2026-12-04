@@ -169,6 +169,7 @@ function createRuntime({refreshResult = true} = {}) {
             eoSettingsAvailable: "true",
         },
     });
+    applySettings.querySelector = () => null;
     const rockSelect = new FakeElement({value: "7"});
     const horizonInput = new FakeElement({value: "75"});
     const blockInput = new FakeElement({value: "52"});
@@ -201,6 +202,10 @@ function createRuntime({refreshResult = true} = {}) {
     const refreshCalls = [];
     const sandbox = {
         context: {},
+        guidedStart: false,
+        guidedSettingsSaved: null,
+        needsFaceConfirmation: () => false,
+        rememberExcavatorTab() {},
         shell,
         faceScreen,
         faceContent,
@@ -226,6 +231,7 @@ function createRuntime({refreshResult = true} = {}) {
             return Promise.resolve(refreshResult);
         },
         activateTab(tab) {
+            shell.dataset.eoActiveTab = tab;
             activatedTabs.push(tab);
         },
     };
@@ -238,6 +244,7 @@ function createRuntime({refreshResult = true} = {}) {
         context.selectedIds = selectedDumpPointIds;
         context.persistedIds = function () { return Object.keys(persistedDumpPointIds).sort(); };
         context.setPending = setFaceSettingsPending;
+        ${extractBraceBlock(TEMPLATE_SOURCE, "function openWorkWithSavedSettings(data)", "openWorkWithSavedSettings")}
         context.success = ${extractSettingsSuccessHandler()};
         `,
         sandbox,

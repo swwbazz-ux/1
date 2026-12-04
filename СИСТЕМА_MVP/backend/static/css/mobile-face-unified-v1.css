@@ -67,6 +67,27 @@ body.excavator-operator-screen .eo-shell .eo-screen.mobile-work-screen.mobile-fa
     overflow: hidden;
 }
 
+.eo-shell[data-eo-face-confirmation-pending="true"] .mobile-face__content {
+    grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.eo-face-start-hint {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: var(--mobile-shift-text);
+    font-size: clamp(13px, 3.6vw, 16px);
+    line-height: 1.25;
+}
+
+.eo-shell .mm-mobile-nav-item[aria-disabled="true"] {
+    opacity: .56;
+}
+
+.mobile-face__setting:has([aria-invalid="true"]) {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
 .mobile-face .mobile-face__titlebar {
     block-size: auto;
     min-block-size: var(--mobile-face-title-min);
@@ -273,6 +294,14 @@ body.excavator-operator-screen .eo-shell .eo-screen.mobile-work-screen.mobile-fa
     touch-action: manipulation;
 }
 
+.eo-shell[data-eo-face-confirmation-pending="true"] .mobile-face__apply > [data-mobile-shift-label] {
+    max-inline-size: 100%;
+    font-size: clamp(14px, 4.4vw, 20px);
+    line-height: 1.15;
+    text-align: center;
+    white-space: normal;
+}
+
 body.excavator-operator-screen .eo-shell[data-eo-ime-open="true"] .eo-screen.mobile-face[data-eo-screen="face"] {
     max-block-size: calc(var(--eo-visible-height) - env(safe-area-inset-top, 0px) - var(--mobile-shift-role-header-h)) !important;
 }
@@ -284,6 +313,10 @@ body.excavator-operator-screen .eo-shell[data-eo-ime-open="true"] .eo-screen.mob
         align-content: start;
         overflow-y: auto;
         overscroll-behavior-y: contain;
+    }
+
+    .eo-shell[data-eo-face-confirmation-pending="true"] .mobile-face__content {
+        grid-template-rows: auto auto auto;
     }
 
     .mobile-face__destinations {
@@ -302,6 +335,10 @@ body.excavator-operator-screen .eo-shell[data-eo-ime-open="true"] .eo-screen.mob
     .mobile-face__content {
         grid-template-columns: minmax(0, .42fr) minmax(0, .58fr);
         grid-template-rows: minmax(0, 1fr);
+    }
+
+    .eo-shell[data-eo-face-confirmation-pending="true"] .mobile-face__content {
+        grid-template-rows: auto minmax(0, 1fr);
     }
 
     .mobile-face__settings {
