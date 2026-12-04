@@ -1,8 +1,3 @@
-СИСТЕМА_MVP/backend/assignments/complex_transfer.py
-СИСТЕМА_MVP/backend/assignments/services.py
-СИСТЕМА_MVP/backend/static/css/dispatcher-workspace-v1.css
-СИСТЕМА_MVP/backend/static/js/dispatcher-board-dnd-v1.js
-СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
-СИСТЕМА_MVP/backend/templates/trips/includes/dispatcher_board.html
-СИСТЕМА_MVP/backend/trips/dispatcher_topology_commands.py
-СИСТЕМА_MVP/backend/trips/views.py
+СИСТЕМА_MVP/backend/static/js/driver-shift-v1.js
+СИСТЕМА_MVP/backend/users/role_apps.py
+СИСТЕМА_MVP/backend/users/views.py

@@ -2636,7 +2636,7 @@ window.bindDriverMobileShell = function () {
         generateActionId: function () {
             return generateClientActionId("trip-unloaded");
         },
-        onRecover: function () {
+        onRecover: function (event) {
             unloadSubmissionPending = false;
             if (holdForm) {
                 delete holdForm.dataset.driverUnloadSubmitting;
@@ -2644,7 +2644,9 @@ window.bindDriverMobileShell = function () {
             if (unloadHoldGuard) {
                 unloadHoldGuard.cancel();
             }
-            if (holdButton && !driverRoleIsReadonly()) {
+            var savedCurrentTrip = event && event.type === "queued"
+                && event.tripId === holdForm.dataset.driverTripId;
+            if (holdButton && !savedCurrentTrip && !driverRoleIsReadonly()) {
                 holdButton.disabled = false;
             }
         }
@@ -2728,7 +2730,7 @@ window.bindDriverMobileShell = function () {
                     payload: {trip_id: Number(unloadTripId)}
                 });
             }).then(function (savedEvent) {
-                unloadRecovery.recover({type: "queued"});
+                unloadRecovery.recover({type: "queued", tripId: unloadTripId});
                 /* Разгрузка записана на телефоне — это и есть факт (телефон решает
                    сам). Круг сначала показывает «засчитано», и только потом
                    проекция переводит его в следующее состояние: проекция ниже
