@@ -8,13 +8,14 @@
    очереди отправки (driver-offline-outbox-v2.js) записывается сюда в момент
    нажатия и хранится в localStorage, пока смена не закрыта больше 7 дней
    назад. Подтверждение сервера добавляет к записи серверные ID, отказ —
-   пометку «не принято сервером» (такие строки не удаляются сами).
+   статус отказа в журнале событий (записи хранятся для диагностики).
 
    Показ — сведение журнала с данными сервера (driver-manifest-data во
    фрагменте экрана, users/views.py driver_manifest_payload): одна строка на
     рейс или простой, сопоставление по серверному ID или по ID события
     телефона. В итог рейсов входят только завершённые на сервере рейсы.
-    Местные завершения видны в журнале и показываются отдельно до сверки.
+    Местные завершения видны до сверки. Отказ сервера скрывает местную
+    запись в путёвке. Соответствующий серверный рейс виден по данным сервера.
     Закрытые простои используют подтверждённые серверные границы.
     Время местного рейса — время нажатия на телефоне; серверное — только
    если сервер доказанно поправил часы телефона (device_clock_adjusted), и
@@ -450,12 +451,13 @@
 
         var trips = serverTrips.map(function (item, index) {
             var mine = tripGroups[index];
-            var loaded = firstWith(mine, "loaded_at");
-            var completed = lastWith(mine, "completed_at");
+            var usable = mine.filter(function (row) { return !row.rejected; });
+            var loaded = firstWith(usable, "loaded_at");
+            var completed = lastWith(usable, "completed_at");
             var confirmed = item.status === "completed";
             var serverCancelled = item.status === "cancelled";
-            var cancelledHere = !confirmed && !completed && mine.some(function (row) { return row.cancelled; });
-            var pointChange = !confirmed && mine.filter(function (row) { return row.point_changed && row.dump_point_label; }).pop();
+            var cancelledHere = !confirmed && !completed && usable.some(function (row) { return row.cancelled; });
+            var pointChange = !confirmed && usable.filter(function (row) { return row.point_changed && row.dump_point_label; }).pop();
             var isCompleted = confirmed || (!serverCancelled && !!completed);
             return {
                 trip_id: item.id,
@@ -643,9 +645,9 @@
         var openedAt = stamp(window_.opened_at);
         var endAt = stamp(window_.closed_at) || window_.now;
         var groups = [];
-        var confirmed = rows.trips.filter(function (trip) { return trip.confirmed; });
-        var unconfirmed = rows.trips.filter(function (trip) { return trip.completed && !trip.confirmed; });
-        var rejectedCount = unconfirmed.filter(function (trip) { return trip.rejected; }).length;
+        var trips = rows.trips.filter(function (trip) { return trip.source !== "phone" || !trip.rejected; });
+        var confirmed = trips.filter(function (trip) { return trip.confirmed; });
+        var pendingCount = trips.filter(function (trip) { return trip.completed && !trip.confirmed; }).length;
         confirmed.forEach(function (trip) {
             var group = groups.find(function (item) { return item.excavator === trip.excavator && item.dump_point === trip.dump_point; });
             if (!group) {
@@ -697,11 +699,10 @@
                 });
             }
         });
-        rows.trips.forEach(function (trip, index) {
+        trips.forEach(function (trip, index) {
             var marks = [];
             if (trip.cancelled) marks.push("отменён");
-            if (trip.rejected) marks.push("не принято сервером");
-            if (trip.completed && !trip.confirmed && !trip.rejected) marks.push("ожидает сверки");
+            if (trip.completed && !trip.confirmed) marks.push("ожидает сверки");
             if (trip.loaded_server_time || trip.completed_server_time) marks.push("время сервера");
             var started = trip.loaded_at ? clock(trip.loaded_at, offsetMinutes) : "—";
             var finished = trip.completed_at ? clock(trip.completed_at, offsetMinutes) : "...";
@@ -711,7 +712,6 @@
                 time: trip.loaded_at ? started : clock(trip.completed_at, offsetMinutes),
                 title: "Рейс " + pad(index + 1) + " · " + trip.excavator + " → " + trip.dump_point,
                 meta: [started + "–" + finished].concat(marks).join(" · "),
-                rejected: trip.rejected,
                 id: trip.trip_id
             });
         });
@@ -719,8 +719,7 @@
         return {
             groups: groups,
             tripTotal: confirmed.length,
-            tripPending: unconfirmed.length - rejectedCount,
-            tripRejected: rejectedCount,
+            tripPending: pendingCount,
             downtimes: reasonTotals.map(function (item) {
                 return {reason: item.reason, seconds: item.seconds, duration: reportDuration(item.seconds, false)};
             }),
@@ -741,10 +740,6 @@
         if (report.tripPending) {
             html += '<div class="driver-report-row"><span>Ожидают сверки</span><strong>'
                 + report.tripPending + "</strong></div>";
-        }
-        if (report.tripRejected) {
-            html += '<div class="driver-report-row" data-driver-report-rejected="trips"><span>Не принято сервером</span><strong>'
-                + report.tripRejected + "</strong></div>";
         }
         return html + report.groups.map(function (group) {
             return '<div class="driver-report-row" data-driver-report-trip data-excavator="' + escapeHtml(group.excavator)
@@ -1060,7 +1055,6 @@
             setHtml(panel.querySelector("[data-driver-timeline]"), timelineHtml(report));
             panel.dataset.driverReportTripTotal = String(report.tripTotal);
             panel.dataset.driverReportTripPending = String(report.tripPending);
-            panel.dataset.driverReportTripRejected = String(report.tripRejected);
             panel.dataset.driverReportDowntimeTotal = report.downtimeTotalLabel;
             var serverShift = current.server && current.server.shift;
             var isServerShift = !!serverShift && current.shift.aliases.indexOf(shiftAlias(serverShift.id)) >= 0;

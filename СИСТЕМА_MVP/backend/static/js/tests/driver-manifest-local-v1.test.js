@@ -3,8 +3,8 @@
    наполняться рейсами и простоями независимо от интернета и сервера»).
    Сценарий приёмки координатора: два рейса и простой без сети → перезапуск
    приложения без сети → путёвка та же → сервер вернулся → те же строки, без
-   дублей, с серверными номерами. Плюс отклонённые строки с пометкой (не
-   удаляются сами), время сервера только при доказанной поправке часов,
+   дублей, с серверными номерами. Отклонённые рейсы остаются в журнале
+   событий для диагностики, время сервера только при доказанной поправке часов,
    граница смены, идущий простой, разгрузка рейса машиниста без сети. */
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -184,7 +184,7 @@ test("two trips and a downtime recorded offline fill the manifest, survive a res
     assert.equal(timelineRows(online).length, 4, "two trips + downtime start/end, nothing twice");
 });
 
-test("a row the server rejected stays in the manifest with a mark and is not purged after a day", () => {
+test("a rejected trip is hidden from the manifest and remains in the local event log after a day", () => {
     const storage = memoryStorage();
     sequence = 0;
     const load = manualLoad(5, 1, "ККД");
@@ -198,12 +198,13 @@ test("a row the server rejected stays in the manifest with a mark and is not pur
     later.render(view.shell);
     assert.deepEqual(tripRows(view), []);
     assert.equal(view.panel.dataset.driverReportTripTotal, "0");
-    assert.equal(view.panel.dataset.driverReportTripRejected, "1");
-    assert.match(view.trips.innerHTML, /data-driver-report-rejected="trips"[^>]*><span>Не принято сервером<\/span><strong>1</);
-    assert.match(view.timeline.innerHTML, /is-rejected[\s\S]*не принято сервером/);
+    assert.equal(view.panel.dataset.driverReportTripPending, "0");
+    assert.doesNotMatch(view.trips.innerHTML, /Не принято сервером/);
+    assert.deepEqual(timelineRows(view), []);
+    assert.equal(later.journal(ACCESS).shifts[0].log.find(entry => entry.event_id === load.event_id).status, "rejected");
 });
 
-test("three confirmed trips and four rejected TMS-530 records are displayed separately", () => {
+test("four rejected TMS-530 records never appear beside the three confirmed trips", () => {
     const c = controller(memoryStorage(), 90);
     sequence = 0;
     for (let minutes = 5; minutes < 45; minutes += 10) {
@@ -224,11 +225,11 @@ test("three confirmed trips and four rejected TMS-530 records are displayed sepa
     const view = shellFor({shiftId: "31", page});
     c.render(view.shell);
     assert.equal(view.panel.dataset.driverReportTripTotal, "3");
-    assert.equal(view.panel.dataset.driverReportTripRejected, "4");
     assert.equal(view.panel.dataset.driverReportTripPending, "0");
     assert.deepEqual(tripRows(view), ["ТМС-530|ККД|1", "Cat-9|ККД|2"]);
-    assert.match(view.trips.innerHTML, /Подтверждено рейсов<\/span><strong>3<.*Не принято сервером<\/span><strong>4</);
-    assert.equal(timelineRows(view).length, 7);
+    assert.match(view.trips.innerHTML, /Подтверждено рейсов<\/span><strong>3</);
+    assert.doesNotMatch(view.trips.innerHTML, /Не принято сервером/);
+    assert.equal(timelineRows(view).length, 3);
 });
 
 test("row time is the press time; the server time only when the server proved the phone clock wrong", () => {
@@ -295,6 +296,15 @@ test("an excavator trip unloaded offline moves from pending into the confirmed t
     c.render(offline.shell);
     assert.equal(offline.panel.dataset.driverReportTripTotal, "0");
     assert.equal(offline.panel.dataset.driverReportTripPending, "1");
+
+    // A local rejection hides the unload, while the actual server trip stays visible.
+    c.review(unload, {status: "conflict", code: "test_rejected_unload"});
+    const afterRejection = shellFor({shiftId: "31", page});
+    c.render(afterRejection.shell);
+    assert.equal(afterRejection.panel.dataset.driverReportTripPending, "0");
+    assert.deepEqual(timelineIds(afterRejection, "trip"), [700]);
+    assert.match(afterRejection.timeline.innerHTML, /10:10–\.\.\./);
+    assert.doesNotMatch(afterRejection.timeline.innerHTML, /не принято сервером/);
 
     c.confirmed(unload, {server_ids: {trip_id: 700}});
     const confirmedPage = Object.assign({}, page, {trips: [Object.assign({}, page.trips[0], {status: "completed", completed_at: at(30), local_ids: [unload.event_id]})]});

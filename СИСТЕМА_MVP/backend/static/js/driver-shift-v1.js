@@ -1145,10 +1145,8 @@ window.bindDriverMobileShell = function () {
         }
         var confirmedTrips = manifestPanel.dataset.driverReportTripTotal;
         var pendingTrips = Number(manifestPanel.dataset.driverReportTripPending) || 0;
-        var rejectedTrips = Number(manifestPanel.dataset.driverReportTripRejected) || 0;
         lines.push("Подтверждено: " + confirmedTrips + " " + tripWord(confirmedTrips) + ".");
         if (pendingTrips) lines.push("Ожидают сверки: " + pendingTrips + ".");
-        if (rejectedTrips) lines.push("Не принято сервером: " + rejectedTrips + ".");
         lines.push("", "ПРОСТОИ");
         var downtimeRows = manifestPanel.querySelectorAll("[data-driver-report-downtime]");
         if (downtimeRows.length) {
