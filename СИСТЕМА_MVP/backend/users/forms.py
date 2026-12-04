@@ -1012,6 +1012,8 @@ def is_valid_russian_mobile_phone(value):
 
 
 class AccessActivationForm(forms.Form):
+    reject_weak_pin = True
+
     new_access_code = forms.CharField(
         label='Новый PIN',
         min_length=6,
@@ -1057,7 +1059,7 @@ class AccessActivationForm(forms.Form):
             '012345', '123456', '234567', '345678', '456789',
             '987654', '876543', '765432', '654321', '543210',
         }
-        if len(set(code)) == 1 or code in weak_codes:
+        if self.reject_weak_pin and (len(set(code)) == 1 or code in weak_codes):
             raise ValidationError('Этот PIN слишком простой. Выберите другую комбинацию.')
         if self.access and EmployeeAccess.objects.filter(
             employee=self.access.employee,

@@ -39,7 +39,7 @@
                 {% include "includes/credential_visibility_button.html" with field_id=form.confirm_access_code.id_for_label credential_label="повторный PIN" only %}
             </div>
         </div>
-        <p class="tablet-auth-hint" id="activation-new-pin-hint">6 цифр, без простых последовательностей.</p>
+        <p class="tablet-auth-hint" id="activation-new-pin-hint">6 цифр.</p>
         <span id="activation-confirm-pin-hint" class="tablet-auth-sr">Введите тот же PIN ещё раз.</span>
         <div class="tablet-auth-actions">
             <button class="tablet-auth-primary" type="submit">{% if shift_start_intent %}Готово{% else %}Сохранить PIN{% endif %}</button>

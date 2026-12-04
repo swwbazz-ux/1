@@ -200,9 +200,20 @@ class MiningMasterTabletAuthTests(TestCase):
         self.access.refresh_from_db()
         self.assertEqual(self.access.status, EmployeeAccess.Status.NOT_ACTIVATED)
 
-    def test_weak_same_and_mismatched_pin_are_not_saved_or_echoed(self):
+    def test_repeated_digits_are_accepted_as_personal_pin(self):
         self.login()
-        for code, confirm in [('123456', '123456'), ('246824', '246824'), ('864286', '864287'), ('٨٦٤٢٨٦', '٨٦٤٢٨٦')]:
+        self.assertRedirects(self.activate('000000'), self.CONTROL, fetch_redirect_response=False)
+        self.access.refresh_from_db()
+        self.assertEqual(self.access.access_code, '000000')
+        self.assertEqual(self.access.status, EmployeeAccess.Status.ACTIVATED)
+        self.assertRedirects(
+            Client().post(self.LOGIN, {'phone': self.employee.phone, 'access_code': '000000'}),
+            self.CONTROL, fetch_redirect_response=False,
+        )
+
+    def test_temporary_mismatched_and_non_ascii_pin_are_not_saved_or_echoed(self):
+        self.login()
+        for code, confirm in [('246824', '246824'), ('864286', '864287'), ('٨٦٤٢٨٦', '٨٦٤٢٨٦')]:
             with self.subTest(code=code):
                 response = self.activate(code, confirm)
                 self.assertEqual(response.status_code, 200)

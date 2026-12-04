@@ -34,9 +34,13 @@ OBSERVER_START_ERROR = 'Начать личную смену в режиме н�
 
 
 class TabletAccessActivationForm(AccessActivationForm):
+    reject_weak_pin = False
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['new_access_code'].widget.attrs['enterkeyhint'] = 'next'
+        self.fields['new_access_code'].widget.attrs.update({
+            'enterkeyhint': 'next', 'data-hint': '6 цифр.',
+        })
         self.fields['confirm_access_code'].widget.attrs['enterkeyhint'] = 'done'
 
     def clean_new_access_code(self):
