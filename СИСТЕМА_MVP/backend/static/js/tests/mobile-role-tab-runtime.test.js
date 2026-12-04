@@ -941,7 +941,7 @@ test("Excavator click paints first and defers the Events request", () => {
         tabsBinding
     );
     const activateIndex = clickHandler.indexOf("activateTab(tabName)");
-    const scheduleIndex = clickHandler.indexOf("scheduleExcavatorTabSettle(tabName)");
+    const scheduleIndex = clickHandler.indexOf("scheduleExcavatorTabSettle(shell.dataset.eoActiveTab)");
     assert.notEqual(activateIndex, -1, "The selected tab must be activated immediately.");
     assert.notEqual(scheduleIndex, -1, "The settle scheduler must run after activation.");
     assert.ok(activateIndex < scheduleIndex, "Activation must happen before deferred work is queued.");
