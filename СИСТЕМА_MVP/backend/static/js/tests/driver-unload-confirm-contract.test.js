@@ -64,7 +64,7 @@ test("a saved unload shows the confirmation layer with voice, for the hold and t
     assert.match(layer, /pathLength="100"/);
     assert.match(layer, /РАЗГРУЖЕНО/);
     // Показ — только после записи на телефоне, и для обычной, и для ручной разгрузки.
-    assert.match(SHIFT, /unloadRecovery\.recover\(\{type: "queued"\}\);[\s\S]*?showDriverDialConfirmed\(\);\s*applyDriverOfflineProjection\(shell, driverOfflineEvents\);/);
+    assert.match(SHIFT, /unloadRecovery\.recover\(\{type: "queued", tripId: unloadTripId\}\);[\s\S]*?showDriverDialConfirmed\(\);\s*applyDriverOfflineProjection\(shell, driverOfflineEvents\);/);
     assert.match(SHIFT, /completeFromDial\(showDriverDialConfirmed\)/);
     assert.match(DRUM, /if \(!saved\) \{[^\n]*return; \}\s*if \(typeof onSaved === "function"\) onSaved\(\);/);
 });
