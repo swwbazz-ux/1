@@ -1143,10 +1143,10 @@ window.bindDriverMobileShell = function () {
                 lines.push(row.dataset.excavator + " " + row.dataset.dumpPoint + " - " + row.dataset.count + " " + tripWord(row.dataset.count) + ".");
             });
         }
-        var confirmedTrips = manifestPanel.dataset.driverReportTripTotal;
+        var totalTrips = manifestPanel.dataset.driverReportTripTotal;
         var pendingTrips = Number(manifestPanel.dataset.driverReportTripPending) || 0;
-        lines.push("Подтверждено: " + confirmedTrips + " " + tripWord(confirmedTrips) + ".");
         if (pendingTrips) lines.push("Ожидают сверки: " + pendingTrips + ".");
+        lines.push("Итого рейсов: " + totalTrips + ".");
         lines.push("", "ПРОСТОИ");
         var downtimeRows = manifestPanel.querySelectorAll("[data-driver-report-downtime]");
         if (downtimeRows.length) {

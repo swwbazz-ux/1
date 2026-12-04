@@ -736,16 +736,16 @@
     }
 
     function tripsHtml(report) {
-        var html = '<div class="driver-report-row"><span>Подтверждено рейсов</span><strong>' + report.tripTotal + "</strong></div>";
-        if (report.tripPending) {
-            html += '<div class="driver-report-row"><span>Ожидают сверки</span><strong>'
-                + report.tripPending + "</strong></div>";
-        }
-        return html + report.groups.map(function (group) {
+        var html = report.groups.map(function (group) {
             return '<div class="driver-report-row" data-driver-report-trip data-excavator="' + escapeHtml(group.excavator)
                 + '" data-dump-point="' + escapeHtml(group.dump_point) + '" data-count="' + group.count + '"><span>'
                 + escapeHtml(group.excavator) + " " + escapeHtml(group.dump_point) + "</span><strong>" + group.count + "</strong></div>";
         }).join("");
+        if (report.tripPending) {
+            html += '<div class="driver-report-row"><span>Ожидают сверки</span><strong>'
+                + report.tripPending + "</strong></div>";
+        }
+        return html + '<div class="driver-report-row"><span>Итого рейсов</span><strong>' + report.tripTotal + "</strong></div>";
     }
 
     function downtimesHtml(report) {

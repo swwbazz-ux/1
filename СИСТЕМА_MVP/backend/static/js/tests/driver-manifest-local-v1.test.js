@@ -143,6 +143,7 @@ test("two trips and a downtime recorded offline fill the manifest, survive a res
     ]);
     assert.equal(offline.panel.dataset.driverReportTripTotal, "0");
     assert.equal(offline.panel.dataset.driverReportTripPending, "2");
+    assert.match(offline.trips.innerHTML, /Ожидают сверки<\/span><strong>2<\/strong><\/div>.*Итого рейсов<\/span><strong>0<\/strong><\/div>$/);
     assert.match(offline.downtimes.innerHTML, /data-reason="Заправка" data-duration="10 мин\."/);
     assert.equal(offline.fact.textContent, "0 шт.");
 
@@ -227,7 +228,7 @@ test("four rejected TMS-530 records never appear beside the three confirmed trip
     assert.equal(view.panel.dataset.driverReportTripTotal, "3");
     assert.equal(view.panel.dataset.driverReportTripPending, "0");
     assert.deepEqual(tripRows(view), ["ТМС-530|ККД|1", "Cat-9|ККД|2"]);
-    assert.match(view.trips.innerHTML, /Подтверждено рейсов<\/span><strong>3</);
+    assert.match(view.trips.innerHTML, /ТМС-530 ККД<\/span><strong>1<\/strong><\/div>.*Cat-9 ККД<\/span><strong>2<\/strong><\/div>.*Итого рейсов<\/span><strong>3<\/strong><\/div>$/);
     assert.doesNotMatch(view.trips.innerHTML, /Не принято сервером/);
     assert.equal(timelineRows(view).length, 3);
 });
