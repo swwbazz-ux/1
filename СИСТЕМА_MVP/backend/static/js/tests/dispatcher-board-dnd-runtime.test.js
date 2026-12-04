@@ -296,6 +296,11 @@ test("самосвал из комплекса возвращается в га�
             haulAssignmentStateId: "53",
         },
     });
+    const source = new ElementStub({dataset: {truckTransferStates: '{"11":53,"12":52}'}});
+    truck.closest = (selector) => {
+        assert.equal(selector, "[data-dispatcher-drop='complex']");
+        return source;
+    };
     const garage = new ElementStub({dataset: {dispatcherDrop: "truck-garage"}});
     const harness = createHarness({postResult: {assignment_state_id: 54}});
 
@@ -313,6 +318,7 @@ test("самосвал из комплекса возвращается в га�
     });
     assert.equal(harness.truckActions[0].action.type, "release");
     assert.equal(harness.truckActions[0].action.truckTile, truck);
+    assert.deepEqual(JSON.parse(source.dataset.truckTransferStates), {"12": 52});
 });
 
 
