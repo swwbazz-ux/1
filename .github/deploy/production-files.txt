@@ -1,5 +1,4 @@
-СИСТЕМА_MVP/backend/static/js/driver-manifest-local-v1.js
-СИСТЕМА_MVP/backend/static/js/driver-shift-v1.js
-СИСТЕМА_MVP/backend/templates/users/driver_shift.html
-СИСТЕМА_MVP/backend/users/role_apps.py
-СИСТЕМА_MVP/backend/users/views.py
+СИСТЕМА_MVP/backend/static/css/mining-master-tablet-auth-v1.css
+СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
+СИСТЕМА_MVP/backend/templates/users/mining_master_tablet_activate.html
+СИСТЕМА_MVP/backend/templates/users/mining_master_tablet_login.html

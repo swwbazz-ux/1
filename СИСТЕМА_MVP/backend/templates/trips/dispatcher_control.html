@@ -16,6 +16,9 @@
 {% endblock %}
 {% block viewport_extra %}{% if mining_master_mobile_enabled %}, viewport-fit=cover{% endif %}{% endblock %}
 {% block extra_head %}
+    {% if request.mining_master_tablet_control %}
+        <link rel="stylesheet" href="{% static 'css/mining-master-tablet-auth-v1.css' %}?v=tablet-entry-cancel-1">
+    {% endif %}
     <link rel="stylesheet" href="{% static 'css/dispatcher-free-bucket-v1.css' %}?v=2">
     <script src="{% static 'js/dispatcher-free-bucket-v1.js' %}?v=1" defer></script>
     {% if mining_master_mobile_enabled %}

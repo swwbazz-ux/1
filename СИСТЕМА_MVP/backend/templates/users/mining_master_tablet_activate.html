@@ -3,11 +3,16 @@
 {% block title %}Личный PIN · Горный мастер{% endblock %}
 {% block viewport_extra %}, viewport-fit=cover{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{% static 'css/mining-master-tablet-auth-v1.css' %}?v=tablet-shift-start-1">
+<link rel="stylesheet" href="{% static 'css/mining-master-tablet-auth-v1.css' %}?v=tablet-entry-cancel-1">
 {% endblock %}
 {% block body_class %}tablet-auth login-page login-fullscreen{% endblock %}
 {% block body %}
 <main class="tablet-auth-panel">
+    <form method="post" action="{% url 'mining_master_tablet_activate' %}">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="cancel">
+        <button class="tablet-auth-close" type="submit" aria-label="Отменить создание PIN" title="Отменить создание PIN">×</button>
+    </form>
     <p class="tablet-auth-role">Горный мастер</p>
     <h1>Создайте личный PIN</h1>
     <p class="tablet-auth-person">{{ access.employee.full_name }}</p>
@@ -38,7 +43,6 @@
         <span id="activation-confirm-pin-hint" class="tablet-auth-sr">Введите тот же PIN ещё раз.</span>
         <div class="tablet-auth-actions">
             <button class="tablet-auth-primary" type="submit">{% if shift_start_intent %}Готово{% else %}Сохранить PIN{% endif %}</button>
-            <button class="tablet-auth-secondary" name="action" value="cancel" formnovalidate type="submit">Это не я</button>
         </div>
     </form>
 </main>

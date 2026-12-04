@@ -3,12 +3,13 @@
 {% block title %}Вход · Горный мастер{% endblock %}
 {% block viewport_extra %}, viewport-fit=cover{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{% static 'css/mining-master-tablet-auth-v1.css' %}?v=tablet-shift-start-1">
+<link rel="stylesheet" href="{% static 'css/mining-master-tablet-auth-v1.css' %}?v=tablet-entry-cancel-1">
 {% endblock %}
 {% block body_class %}tablet-auth login-page login-fullscreen{% endblock %}
 {% block body %}
 {% if show_credentials %}
 <main class="tablet-auth-panel">
+    <a class="tablet-auth-close" href="{% url 'mining_master_tablet_login' %}" aria-label="Отменить вход" title="Отменить вход">×</a>
     <p class="tablet-auth-role">Горный мастер</p>
     <h1>{% if shift_start_intent %}Начало смены{% else %}Вход сотрудника{% endif %}</h1>
     {% if error %}<p class="tablet-auth-error" role="alert">{{ error }}</p>{% endif %}
@@ -37,7 +38,6 @@
         </div>
         <p class="tablet-auth-hint" id="tablet-pin-hint">PIN состоит из 6 цифр. При первом входе введите PIN из карточки сотрудника.</p>
         <div class="tablet-auth-actions">
-            <a class="tablet-auth-secondary" href="{% url 'mining_master_tablet_login' %}">Отмена</a>
             <button class="tablet-auth-primary" type="submit">Готово</button>
         </div>
     </form>
