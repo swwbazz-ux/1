@@ -33,7 +33,7 @@
         >
             <header class="mobile-shift__section-head">
                 <span>Показатели техники</span>
-                <b>{% if mobile_shift_state == "open" %}Конец смены{% elif mobile_shift_previous %}Предыдущая смена{% else %}Начало смены{% endif %}</b>
+                <b{% if mobile_shift_role == "excavator" %} data-eo-readings-stage{% endif %}>{% if mobile_shift_state == "open" %}Конец смены{% elif mobile_shift_previous %}Предыдущая смена{% else %}Начало смены{% endif %}</b>
             </header>
 
             {% if mobile_shift_role == "driver" %}
@@ -68,7 +68,7 @@
                     {% endif %}
                 {% else %}
                     <label class="mobile-shift__field" data-mobile-shift-field="fuel" data-eo-shift-field="fuel">
-                        <span class="mobile-shift__field-label"><span>Топливо</span>{% if open_shift %}<small>Начало <strong>{{ shift_start_fuel_percent_display }}</strong>% · {{ shift_start_fuel_display }} л</small>{% else %}<small>По показанию на мониторе</small>{% endif %}</span>
+                        <span class="mobile-shift__field-label"><span>Топливо</span><small data-eo-start-reading{% if not open_shift %} hidden{% endif %}>Начало <strong data-eo-opening-fuel-percent>{{ shift_start_fuel_percent_display }}</strong>% · <span data-eo-opening-fuel-liters>{{ shift_start_fuel_display }}</span> л</small><small data-eo-fuel-monitor-hint{% if open_shift %} hidden{% endif %}>По показанию на мониторе</small></span>
                         <span class="mobile-shift__metric-value"><input type="number" inputmode="numeric" step="1" pattern="[0-9]*" min="0" {% if mobile_shift_state != "open" %}max="100" {% endif %}name="shift_fuel" value="{{ shift_fuel_display }}" placeholder="—" data-eo-shift-fuel data-eo-fuel-capacity="{{ shift_fuel_limit|floatformat:'0' }}" {% if equipment_open_shift and not offline_start_prepared %}disabled{% endif %}><em>%</em></span>
                         <small class="mobile-shift__field-error" data-eo-shift-field-error="fuel"></small>
                     </label>
@@ -77,7 +77,7 @@
                         <span class="mobile-shift__metric-value"><strong data-eo-shift-fuel-liters>0</strong><em>л</em></span>
                     </div>
                     <label class="mobile-shift__field" data-mobile-shift-field="engine_hours" data-eo-shift-field="engine_hours">
-                        <span class="mobile-shift__field-label"><span>Моточасы</span>{% if open_shift %}<small>Начало <strong>{{ shift_start_engine_hours_display }}</strong> м/ч</small>{% endif %}</span>
+                        <span class="mobile-shift__field-label"><span>Моточасы</span><small data-eo-start-reading{% if not open_shift %} hidden{% endif %}>Начало <strong data-eo-opening-engine-hours>{{ shift_start_engine_hours_display }}</strong> м/ч</small></span>
                         <span class="mobile-shift__metric-value"><input type="number" inputmode="numeric" step="1" pattern="[0-9]*" min="0" name="shift_engine_hours" value="{{ shift_engine_hours_display }}" placeholder="—" data-eo-shift-engine-hours data-eo-start-engine-hours="{{ shift_start_engine_hours_display }}" {% if equipment_open_shift and not offline_start_prepared %}disabled{% endif %}><em>м/ч</em></span>
                         <small class="mobile-shift__field-error" data-eo-shift-field-error="engine_hours"></small>
                     </label>
@@ -95,7 +95,7 @@
                 <div class="mobile-shift__cell"><span>План</span><strong>{% if shift_plan_has_plan %}{{ shift_plan_percent }}%{% else %}Нет плана{% endif %}</strong></div>
                 <div class="mobile-shift__cell"><span>Факт</span><strong{% if mobile_shift_role == "driver" %} data-driver-shift-fact{% elif mobile_shift_role == "excavator" %} data-eo-local-shift-fact{% endif %}>{% if mobile_shift_role == "driver" %}{{ shift_trip_count }} шт.{% else %}{{ shift_fact_value }}{% endif %}</strong>{% if mobile_shift_role == "excavator" and shift_fact_meta %}<em data-eo-local-shift-fact-meta>{{ shift_fact_meta }}</em>{% endif %}</div>
                 <div class="mobile-shift__cell"><span>Техника</span><strong>{% if mobile_shift_role == "driver" %}{% if mobile_shift_state == "blocked" %}—{% elif current_truck %}{{ current_truck.garage_number }}{% elif work_assignment_equipment %}{{ work_assignment_equipment.garage_number }}{% else %}—{% endif %}{% else %}{{ shift_start_excavator.garage_number|default:"—" }}{% endif %}</strong></div>
-                <div class="mobile-shift__cell"><span>Состояние</span><strong>{% if mobile_shift_role == "driver" %}{% if mobile_shift_state == "open" %}{% if active_trip %}В пути{% else %}Свободен{% endif %}{% elif mobile_shift_state == "blocked" %}Недоступен{% else %}Смена закрыта{% endif %}{% else %}{% if open_shift %}{% if active_trips_count %}В работе{% else %}Свободен{% endif %}{% elif equipment_open_shift %}Занят{% elif work_assignment_state == "assigned" %}Смена закрыта{% else %}Недоступен{% endif %}{% endif %}</strong></div>
+                <div class="mobile-shift__cell"><span>Состояние</span><strong{% if mobile_shift_role == "excavator" %} data-eo-local-shift-status{% endif %}>{% if mobile_shift_role == "driver" %}{% if mobile_shift_state == "open" %}{% if active_trip %}В пути{% else %}Свободен{% endif %}{% elif mobile_shift_state == "blocked" %}Недоступен{% else %}Смена закрыта{% endif %}{% else %}{% if open_shift %}{% if active_trips_count %}В работе{% else %}Свободен{% endif %}{% elif equipment_open_shift %}Занят{% elif work_assignment_state == "assigned" %}Смена закрыта{% else %}Недоступен{% endif %}{% endif %}</strong></div>
             </div>
         </section>
         {% if mobile_shift_role == "driver" and mobile_shift_state == "closed" %}

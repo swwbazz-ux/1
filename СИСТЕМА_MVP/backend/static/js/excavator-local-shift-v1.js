@@ -214,13 +214,18 @@
         return tripIds;
     }
 
-    function mergeHourlyDowntime(hour, shift) {
-        var start = Date.parse(hour.period.start);
-        var end = Date.parse(hour.period.end);
-        var intervals = new Map((hour.downtime_intervals || []).map(function (row) {
+    function mergeDowntimeIntervals(serverIntervals, shift) {
+        var intervals = new Map((serverIntervals || []).map(function (row) {
             return [String(row.id), clone(row)];
         }));
-        var active = "";
+        var localKeys = new Map();
+        function closeOpenIntervals(time, except) {
+            intervals.forEach(function (item, key) {
+                if (key !== except && !item.ended_at && Date.parse(item.started_at) <= Date.parse(time)) {
+                    item.ended_at = time;
+                }
+            });
+        }
         (shift && shift.events || []).forEach(function (entry) {
             var event = entry.event;
             if (!event) return;
@@ -229,32 +234,48 @@
             var serverId = entry.server_ids && entry.server_ids.downtime_event_id;
             if (event.event_type === "excavator.downtime.started"
                 || (event.event_type === "excavator.work_context.changed" && payload.automatic_downtime_reason_id)) {
-                if (active && intervals.has(active) && !intervals.get(active).ended_at) intervals.get(active).ended_at = time;
-                active = String(serverId || event.event_id);
-                if (!intervals.has(active)) {
-                    intervals.set(active, {
+                var key = String(serverId || event.event_id);
+                localKeys.set(event.event_id, key);
+                if (event.local_downtime_id) localKeys.set(event.local_downtime_id, key);
+                closeOpenIntervals(time, key);
+                if (!intervals.has(key)) {
+                    intervals.set(key, {
+                        id: key,
                         reason_id: payload.reason_id || payload.automatic_downtime_reason_id,
                         reason: payload.reason_name || payload.automatic_downtime_reason_name || "Простой",
                         started_at: time
                     });
                 }
-            } else if (event.event_type === "excavator.downtime.ended" || event.event_type === "excavator.shift.closed") {
-                var key = String(serverId || payload.downtime_id || event.local_downtime_id || payload.local_downtime_id || active);
-                if (intervals.has(key) && !intervals.get(key).ended_at) intervals.get(key).ended_at = time;
-                active = "";
+            } else if (event.event_type === "excavator.downtime.ended") {
+                var reference = event.local_downtime_id || payload.local_downtime_id || payload.active_downtime_id;
+                var interval = intervals.get(String(serverId || payload.downtime_id || localKeys.get(reference) || reference));
+                if (interval && !interval.ended_at) interval.ended_at = time;
+            } else if (event.event_type === "excavator.shift.closed" || LOAD_TYPES.indexOf(event.event_type) >= 0) {
+                closeOpenIntervals(time);
             }
         });
+        return intervals;
+    }
+
+    function downtimeSeconds(item, start, end) {
+        return Math.max(0, Math.floor((
+            Math.min(end, item.ended_at ? Date.parse(item.ended_at) : end)
+            - Math.max(start, Date.parse(item.started_at))
+        ) / 1000));
+    }
+
+    function mergeHourlyDowntime(hour, intervals) {
         if (!intervals.size && hour.downtimes) return;
+        var start = Date.parse(hour.period.start);
+        var end = Date.parse(hour.period.end);
         var rows = new Map();
         intervals.forEach(function (item) {
-            var seconds = Math.max(0, Math.floor((
-                Math.min(end, item.ended_at ? Date.parse(item.ended_at) : end)
-                - Math.max(start, Date.parse(item.started_at))
-            ) / 1000));
+            var seconds = downtimeSeconds(item, start, end);
             if (!seconds) return;
-            var row = rows.get(item.reason_id) || {reason: item.reason, duration_seconds: 0};
+            var key = String(item.reason_id || item.reason);
+            var row = rows.get(key) || {reason: item.reason, duration_seconds: 0};
             row.duration_seconds += seconds;
-            rows.set(item.reason_id, row);
+            rows.set(key, row);
         });
         var label = function (seconds) { return seconds < 60 && seconds > 0 ? "<1 мин" : Math.floor(seconds / 60) + " мин"; };
         var duration = 0;
@@ -410,7 +431,11 @@
             });
             if (hour) mergeFact(hour, fact, 1);
         });
-        payload.hours.forEach(function (hour) { mergeHourlyDowntime(hour, shift); });
+        var serverIntervals = (serverPayload && serverPayload.hours || []).flatMap(function (hour) {
+            return hour.downtime_intervals || [];
+        });
+        var intervals = mergeDowntimeIntervals(serverIntervals, shift);
+        payload.hours.forEach(function (hour) { mergeHourlyDowntime(hour, intervals); });
         payload.local_projection = {
             local_shift_id: shift ? shift.local_shift_id : "",
             retained_event_count: facts ? facts.length : 0,
@@ -777,6 +802,37 @@
             });
         }
 
+        function downtimeSummary(serverIntervals, capturedAt, pendingEvents) {
+            return ready().then(function () {
+                var shift = currentShift();
+                var captured = capturedAt || Date.now();
+                var started = shift ? Date.parse(shift.opened_at) : captured;
+                var ended = shift && shift.closed_at ? Math.min(captured, Date.parse(shift.closed_at)) : captured;
+                var totals = {};
+                var total = 0;
+                var active = null;
+                var timeline = shift && Object.assign({}, shift, {
+                    events: shift.events.concat((pendingEvents || []).filter(function (event) {
+                        return !eventLocalShiftId(event) && shift.server_shift_id
+                            && Number(event.shift_id) === Number(shift.server_shift_id)
+                            && ["pending", "syncing"].indexOf(event.sync_state) >= 0;
+                    }).map(function (event) {
+                        return {event: event};
+                    })).sort(function (left, right) { return left.event.sequence - right.event.sequence; })
+                });
+                mergeDowntimeIntervals(serverIntervals, timeline).forEach(function (item) {
+                    var itemStarted = Date.parse(item.started_at);
+                    if (itemStarted < started || itemStarted > ended) return;
+                    var seconds = downtimeSeconds(item, started, ended);
+                    totals[item.reason_id] = (totals[item.reason_id] || 0) + seconds;
+                    total += seconds;
+                    if (shift && shift.status === "open" && !item.ended_at
+                        && (!active || itemStarted >= Date.parse(active.started_at))) active = item;
+                });
+                return {active: active, shift_total_seconds: total, reason_totals: totals};
+            });
+        }
+
         return {
             ready: ready,
             currentShift: function () { return currentShift() ? clone(currentShift()) : null; },
@@ -791,6 +847,7 @@
             getEvent: getEvent,
             hourlyReport: hourlyReport,
             shiftSummary: shiftSummary,
+            downtimeSummary: downtimeSummary,
             storageKind: storageKind
         };
     }

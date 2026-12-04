@@ -389,6 +389,77 @@ test('a cancellation of a previously confirmed trip updates both cached reports 
     assert.ok(Math.abs(summary.volume_m3 - 40) < 1e-9);
 });
 
+test('named downtime replaces the cached active reason and survives restart across an hour boundary', async () => {
+    const adapter = memoryAdapter();
+    const ledger = create({adapter});
+    const open = opening();
+    await ledger.recordAndQueue(open);
+    const capturedAt = Date.parse('2026-09-29T01:06:00.000Z');
+    const cachedAt = Date.parse('2026-09-29T00:50:00.000Z');
+    const cached = await ledger.hourlyReport(null, cachedAt);
+    const cachedInterval = {id: 55, reason_id: 3, reason: 'Ожидание самосвалов', started_at: '2026-09-29T00:40:00.000Z'};
+    cached.hours[0].downtime_intervals = [cachedInterval];
+
+    const start = {...open,
+        event_id: 'start-fuel', event_type: 'excavator.downtime.started', sequence: 2,
+        occurred_at: '2026-09-29T00:58:00.000Z', payload: {
+            local_shift_id: open.local_shift_id, reason_id: 4, reason_name: 'Заправка',
+        },
+    };
+    const finish = {...start,
+        event_id: 'end-fuel', event_type: 'excavator.downtime.ended', sequence: 3,
+        occurred_at: '2026-09-29T01:03:00.000Z', local_downtime_id: start.event_id,
+    };
+    await ledger.recordAndQueue(start);
+    await ledger.recordAndQueue(finish);
+
+    const restarted = create({adapter});
+    const summary = await restarted.downtimeSummary([cachedInterval], capturedAt);
+    assert.equal(summary.active, null);
+    assert.deepEqual(summary.reason_totals, {3: 1080, 4: 300});
+    assert.equal(summary.shift_total_seconds, 1380);
+    const report = await restarted.hourlyReport(cached, capturedAt);
+    assert.deepEqual(report.hours.map(hour => hour.downtimes.total_seconds), [180, 1200]);
+    assert.equal(report.hours[0].downtimes.rows[0].reason, 'Заправка');
+});
+
+test('existing pending downtime contributes to the imported shift without changing its envelope', async () => {
+    const ledger = create();
+    await ledger.ensureImportedServerShift({id: 81, equipment_id: 7, opened_at: '2026-09-29T00:05:00.000Z'});
+    const pending = [{
+        event_id: 'prior-app-downtime', sequence: 10, shift_id: 81, sync_state: 'pending',
+        event_type: 'excavator.downtime.started', occurred_at: '2026-09-29T00:11:00.000Z',
+        payload: {reason_id: 4, reason_name: 'Заправка'},
+    }];
+    const original = clone(pending);
+    const totals = await ledger.downtimeSummary([], Date.parse('2026-09-29T00:13:00.000Z'), pending);
+    assert.equal(totals.shift_total_seconds, 120);
+    assert.equal(totals.active.id, pending[0].event_id);
+    assert.deepEqual(pending, original);
+    assert.deepEqual(await ledger.events(), []);
+});
+
+test('a confirmed automatic transfer uses the same interval as the server report', async () => {
+    const ledger = create();
+    const open = opening();
+    await ledger.recordAndQueue(open);
+    const transfer = {...open,
+        event_id: 'changed-face-transfer', event_type: 'excavator.work_context.changed', sequence: 2,
+        occurred_at: '2026-09-29T00:12:00.000Z', payload: {
+            local_shift_id: open.local_shift_id, automatic_downtime_reason_id: 7,
+            automatic_downtime_reason_name: 'Перегон',
+        },
+    };
+    await ledger.recordAndQueue(transfer);
+    await ledger.confirm(transfer, {server_ids: {shift_id: 81, downtime_event_id: 91}});
+    const until = Date.parse('2026-09-29T00:14:00.000Z');
+    const summary = await ledger.downtimeSummary([
+        {id: 91, reason_id: 7, started_at: transfer.occurred_at},
+    ], until);
+    assert.equal(summary.shift_total_seconds, 120);
+    assert.equal(summary.active.id, 91);
+});
+
 test('OFF-09: successful IndexedDB writes are mirrored for a later fallback-only restart', async () => {
     const values = new Map();
     const storage = {

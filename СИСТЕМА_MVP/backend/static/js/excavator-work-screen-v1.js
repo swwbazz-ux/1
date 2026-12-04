@@ -128,6 +128,10 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
     var logoutButton = shell.querySelector("[data-eo-logout-button]");
     var logoutLabel = shell.querySelector("[data-eo-logout-label]");
     var logoutHoldMs = 2000;
+    var shiftProjectionNode = shell.querySelector("#eo-offline-shift-projection");
+    var shiftProjection = shiftProjectionNode ? JSON.parse(shiftProjectionNode.textContent) : null;
+    var serverDowntimeIntervals = shiftProjection && shiftProjection.downtime_intervals || [];
+    var localDowntimeRender = 0;
 
     function saveExcavatorEvent(event) {
         var active = ledger && ledger.currentShift();
@@ -147,6 +151,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         if (opening) event.shift_id = null;
         return ledger.recordAndQueue(event).then(function (stored) {
             refreshLocalShiftFact();
+            if (event.event_type.endsWith(".loaded")) refreshLocalDowntime();
             return stored;
         });
     }
@@ -586,6 +591,38 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         });
     }
 
+    function refreshLocalDowntime() {
+        var shift = ledger && ledger.currentShift();
+        if (!shift || !downtimeCard || typeof ledger.downtimeSummary !== "function") return;
+        var basis = String(shift.server_shift_id || "") === shell.dataset.eoServerShiftId
+            ? serverDowntimeIntervals : [];
+        var generation = ++localDowntimeRender;
+        return fieldOutbox.pending().catch(function () { return []; }).then(function (events) {
+            return ledger.downtimeSummary(basis, null, events);
+        }).then(function (summary) {
+            if (!shell.isConnected || generation !== localDowntimeRender) return;
+            var active = summary.active;
+            if (!active) {
+                if (!downtimeCard.dataset.eoActiveDowntimeId
+                    || downtimeCard.dataset.eoActiveCountsTowardsShift === "true"
+                    || shift.status === "closed") clearActiveDowntime(summary);
+                return;
+            }
+            var reason = Array.from(downtimeReasonButtons).find(function (button) {
+                return button.dataset.eoDowntimeReasonId === String(active.reason_id);
+            });
+            var status = reason && reason.className.match(/status-([a-z]+)/);
+            applyActiveDowntime(Object.assign(summary, {
+                active: true,
+                event_id: active.id,
+                reason_id: active.reason_id,
+                started_at: active.started_at,
+                status_key: status ? status[1] : "yellow",
+                equipment_state_code: reason ? reason.dataset.eoEquipmentState : "waiting"
+            }));
+        }).catch(function () {});
+    }
+
     function pickFirstActiveTruck() {
         var firstCard = shell.querySelector('[data-eo-truck-card][data-eo-can-load="1"]:not([data-eo-truck-inactive="1"])');
         if (firstCard) {
@@ -609,6 +646,25 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
     function hasOpenShift() {
         var active = ledger && ledger.currentShift();
         return active ? active.status === "open" : !!shiftId && shell.dataset.eoOfflineShiftClosed !== "true";
+    }
+
+    function renderLocalShiftReadings(active, open) {
+        var readings = active.readings || {};
+        [["[data-eo-opening-fuel-percent]", readings.fuel_percent],
+            ["[data-eo-opening-fuel-liters]", readings.fuel],
+            ["[data-eo-opening-engine-hours]", readings.engine_hours]].forEach(function (item) {
+            var node = shiftScreen.querySelector(item[0]);
+            if (node && item[1] !== undefined && item[1] !== "") node.textContent = item[1];
+        });
+        shiftScreen.querySelectorAll("[data-eo-start-reading]").forEach(function (node) { node.hidden = !open; });
+        var monitorHint = shiftScreen.querySelector("[data-eo-fuel-monitor-hint]");
+        if (monitorHint) monitorHint.hidden = open;
+        var stage = shiftScreen.querySelector("[data-eo-readings-stage]");
+        if (stage) stage.textContent = open ? "Конец смены" : "Предыдущая смена";
+        var status = shiftScreen.querySelector("[data-eo-local-shift-status]");
+        if (status && (!open || !shell.dataset.eoServerShiftId)) {
+            status.textContent = open ? "Смена открыта" : "Смена закрыта";
+        }
     }
 
     function projectLocalShift() {
@@ -641,6 +697,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         shiftLabel.textContent = open ? "Закрыть смену" : "Начать смену";
         shiftScreen.dataset.eoShiftState = state;
         shiftScreen.dataset.mobileShiftState = state;
+        renderLocalShiftReadings(active, open);
         if (shiftHoursInput && open && active.readings && active.readings.engine_hours) {
             shiftHoursInput.dataset.eoStartEngineHours = active.readings.engine_hours;
         }
@@ -666,6 +723,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             }
         });
         refreshLocalShiftFact();
+        refreshLocalDowntime();
         if (settingsApplyButton) settingsApplyButton.dataset.eoSettingsAvailable = String(open);
         setFaceSettingsPending(false);
         updateApplySettingsState();
@@ -676,9 +734,8 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         var fact = shell.querySelector("[data-eo-local-shift-fact]");
         var meta = shell.querySelector("[data-eo-local-shift-fact-meta]");
         if (!active || !fact) return;
-        var basisNode = shell.querySelector("#eo-offline-shift-projection");
         var sameShift = active.server_shift_id && String(active.server_shift_id) === shell.dataset.eoServerShiftId;
-        var basis = sameShift && basisNode ? JSON.parse(basisNode.textContent) : null;
+        var basis = sameShift ? shiftProjection : null;
         return ledger.shiftSummary(basis).then(function (summary) {
             if (!shell.isConnected || summary.local_shift_id !== ledger.currentShift()?.local_shift_id) return;
             fact.textContent = Number(summary.volume_m3).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " м³";
@@ -2044,7 +2101,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
                 confirmTruckLoaded(card, {trip_id: "", status_label: "Сохранено на телефоне"});
             }
         });
-        currentEvents.filter(function (event) {
+        if (!ledger) currentEvents.filter(function (event) {
             return event.event_type === "excavator.downtime.started" || event.event_type === "excavator.downtime.ended"
                 || event.event_type === "excavator.work_context.changed";
         }).forEach(function (event) {
@@ -2347,8 +2404,12 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         var activeDowntimeReference = downtimeCard ? String(downtimeCard.dataset.eoActiveDowntimeId || "") : "";
         var serverDowntimeId = /^\d+$/.test(activeDowntimeReference) ? Number(activeDowntimeReference) : null;
         var localDowntimeId = action === "close" && !serverDowntimeId ? activeDowntimeReference : "";
+        var reasonButton = action === "start" ? shell.querySelector(
+            '[data-eo-downtime-reason-id="' + String(payload.reason_id || "") + '"]'
+        ) : null;
         return queueExcavatorFieldEvent(eventType, {
             reason_id: payload && payload.reason_id ? Number(payload.reason_id) : null,
+            reason_name: reasonButton ? reasonButton.dataset.eoReasonName : "",
             comment: String(payload && payload.comment || ""),
             downtime_id: serverDowntimeId,
             local_downtime_id: localDowntimeId || null
@@ -2367,7 +2428,6 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
                     local_saved: true
                 };
             }
-            var reasonButton = shell.querySelector('[data-eo-downtime-reason-id="' + String(payload.reason_id || "") + '"]');
             var reasonStatusMatch = reasonButton ? reasonButton.className.match(/status-([a-z]+)/) : null;
             return {
                 ok: true,
@@ -2408,11 +2468,13 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             if (
                 generation !== downtimeStatusSyncGeneration
                 || downtimeActionPending
+                || shell.dataset.eoHasPendingFieldEvents === "true"
                 || !shell.isConnected
                 || document.querySelector("[data-eo-shell]") !== shell
             ) {
                 return null;
             }
+            if (Array.isArray(payload.downtime_intervals)) serverDowntimeIntervals = payload.downtime_intervals;
             if (payload.active) {
                 applyActiveDowntime(payload);
             } else {
@@ -2452,6 +2514,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
                 }).then(function (payload) {
                     playExcavatorVoice("action_ok", "voice_downtime_started");
                     applyActiveDowntime(payload);
+                    refreshLocalDowntime();
                     if (window.AppRealtime && typeof window.AppRealtime.wake === "function") {
                         try {
                             window.AppRealtime.wake("excavator_downtime_saved");
@@ -2595,7 +2658,10 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             }).then(function (event) {
                 playExcavatorVoice("action_ok", "voice_face_settings_saved");
                 applyLocalFaceContext(payload);
-                if (transfer) projectAutomaticTransfer(event);
+                if (transfer) {
+                    projectAutomaticTransfer(event);
+                    refreshLocalDowntime();
+                }
                 if (guidedStart) {
                     recordFaceConfirmation();
                     faceConfirmed = true;
@@ -3033,6 +3099,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             }).then(function (payload) {
                 playExcavatorVoice("action_ok", "voice_downtime_finished");
                 clearActiveDowntime(payload);
+                refreshLocalDowntime();
                 if (window.AppRealtime && typeof window.AppRealtime.wake === "function") {
                     try {
                         window.AppRealtime.wake("excavator_downtime_closed");

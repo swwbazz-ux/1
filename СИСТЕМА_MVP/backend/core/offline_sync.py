@@ -1312,6 +1312,7 @@ def _process_excavator_work_context_changed(access, normalized):
             'shift_id': shift.id,
             'equipment_id': shift.equipment_id,
             'rock_type_id': result['rock_type_id'],
+            'downtime_event_id': result['active_downtime'].id if result['active_downtime'] else None,
         },
         'version': result['version'],
         'dump_point_ids': result['dump_point_ids'],

@@ -459,26 +459,33 @@ def downtime_event_payload(event, *, action='', closed=False):
     }
 
 
-def equipment_shift_downtime_seconds_by_reason(equipment, shift, *, until=None):
+def equipment_shift_downtime_intervals(equipment, shift, calculation_end):
     if not equipment or not shift or not shift.opened_at:
-        return {}
-    calculation_end = until or timezone.now()
+        return []
     source_period_end = shift.closed_at or calculation_end
     if source_period_end <= shift.opened_at:
-        return {}
-    events = (
+        return []
+    return list(
         DowntimeEvent.objects
         .filter(
             equipment=equipment,
             started_at__gte=shift.opened_at,
             started_at__lt=source_period_end,
         )
+        .values('id', 'reason_id', 'started_at', 'ended_at')
     )
+
+
+def equipment_shift_downtime_seconds_by_reason(equipment, shift, *, until=None, intervals=None):
+    calculation_end = until or timezone.now()
+    if intervals is None:
+        intervals = equipment_shift_downtime_intervals(equipment, shift, calculation_end)
     totals = {}
-    for event in events.only('reason_id', 'started_at', 'ended_at'):
-        event_end = min(event.ended_at or calculation_end, calculation_end)
-        elapsed_seconds = max(0, int((event_end - event.started_at).total_seconds()))
-        totals[event.reason_id] = totals.get(event.reason_id, 0) + elapsed_seconds
+    for event in intervals:
+        event_end = min(event['ended_at'] or calculation_end, calculation_end)
+        elapsed_seconds = max(0, int((event_end - event['started_at']).total_seconds()))
+        reason_id = event['reason_id']
+        totals[reason_id] = totals.get(reason_id, 0) + elapsed_seconds
     return totals
 
 
@@ -496,10 +503,12 @@ def downtime_event_counts_towards_shift(event, shift):
 
 def excavator_downtime_totals_payload(excavator, shift, *, calculated_at=None):
     calculated_at = calculated_at or timezone.now()
+    intervals = equipment_shift_downtime_intervals(excavator, shift, calculated_at)
     reason_totals = equipment_shift_downtime_seconds_by_reason(
         excavator,
         shift,
         until=calculated_at,
+        intervals=intervals,
     )
     shift_total_seconds = sum(reason_totals.values())
     return {
@@ -507,6 +516,7 @@ def excavator_downtime_totals_payload(excavator, shift, *, calculated_at=None):
         'shift_total_seconds': shift_total_seconds,
         'shift_total_label': format_duration_label(shift_total_seconds),
         'reason_totals': reason_totals,
+        'downtime_intervals': intervals,
     }
 
 
@@ -6278,10 +6288,14 @@ def excavator_work_view(request):
         )
 
     downtime_calculated_at = timezone.now()
+    shift_downtime_intervals = equipment_shift_downtime_intervals(
+        current_excavator, open_shift, downtime_calculated_at,
+    )
     downtime_reason_totals = equipment_shift_downtime_seconds_by_reason(
         current_excavator,
         open_shift,
         until=downtime_calculated_at,
+        intervals=shift_downtime_intervals,
     )
 
     def downtime_reason_card(reason):
@@ -6622,6 +6636,7 @@ def excavator_work_view(request):
                 'source_event_ids': list(TripClientAction.objects.filter(
                     trip__in=shift_trip_queryset, action_type__in=('truck_loaded', 'free_bucket_loaded'),
                 ).values_list('client_action_id', flat=True)),
+                'downtime_intervals': shift_downtime_intervals,
             },
             'shift_fuel_display': excavator_fuel_percent_from_liters(
                 open_shift.end_fuel if open_shift else getattr(previous_equipment_shift, 'end_fuel', None),
