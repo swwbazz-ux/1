@@ -2245,7 +2245,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
             excavator_screen_script('excavator-work-screen-v1.js'),
         )
         self.assertIn(
-            'data.work_context_changed && data.active_downtime_reason',
+            'projectAutomaticTransfer(event)',
             excavator_screen_script('excavator-work-screen-v1.js'),
         )
         self.assertIn('? "events"', excavator_screen_script('excavator-work-screen-v1.js'))
@@ -2491,7 +2491,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertContains(response, '<em>м/ч</em>')
         self.assertContains(response, 'Факт')
         self.assertContains(response, '0 м³')
-        self.assertContains(response, '<em>0 маш.</em>')
+        self.assertContains(response, '<em data-eo-local-shift-fact-meta>0 маш.</em>')
         self.assertNotContains(response, 'Факт</span><strong>0 рейс.</strong>')
         self.assertNotContains(response, 'data-eo-open-face-settings')
         self.assertNotContains(response, '+ Добавить')
@@ -4975,7 +4975,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertIn('button.classList.toggle("is-dump-applied", state === "applied");', screen)
         self.assertIn('button.classList.toggle("is-dump-pending", state === "pending-add");', screen)
         self.assertIn('button.classList.toggle("is-dump-pending-remove", state === "pending-remove");', screen)
-        self.assertIn('replacePersistedDumpPointIds(savedIds);', screen)
+        self.assertIn('replacePersistedDumpPointIds(ids);', screen)
 
         css_path = (
             Path(__file__).resolve().parents[1]

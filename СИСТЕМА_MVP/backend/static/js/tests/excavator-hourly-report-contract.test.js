@@ -63,7 +63,7 @@ test('offline cache is explicit and unresolved local loads are not claimed', () 
     assert.match(source, /label \+ " · " \+ cachedAt/);
     assert.match(source, /Promise\.race\(\[responsePayload, responseDeadline\]\)/);
     assert.match(source, /scheduleReportRefresh\(retryDelayMs, true\)/);
-    assert.match(source, /Локально сохранённые, но ещё не синхронизированные погрузки/);
+    assert.match(source, /Учёт на телефоне/);
     assert.match(source, /Сохранённого отчёта пока нет/);
 });
 

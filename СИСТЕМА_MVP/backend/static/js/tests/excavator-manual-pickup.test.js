@@ -369,7 +369,7 @@ test('truck loaded outbox event carries exact assignment state and immutable con
     assert.match(source, /occurred_at:\s*markedAt/);
     assert.match(source, /local_trip_id:\s*localTripId/);
     assert.match(source, /depends_on:\s*\[[\s\S]*previous \? previous\.event_id : ""[\s\S]*\.filter/);
-    assert.match(source, /fieldOutbox\.queue\(event\)\.then/);
+    assert.match(source, /saveExcavatorEvent\(event\)\.then/);
     assert.match(source, /fieldOutbox\.allocateSequence\(legacyExcavatorFieldSequence/);
     assert.match(source, /rock_type_id:/);
     assert.match(source, /invalidateExcavatorWorkRefresh\(\)/);
@@ -386,7 +386,7 @@ test('successful outgoing load removes only the source card and keeps exact trip
     const badgeStart = template.indexOf('    function removePendingTruckBadge');
     const badgeEnd = template.indexOf('    function updatePendingTruckBadgeTrip', badgeStart);
     const badgeSource = template.slice(badgeStart, badgeEnd);
-    assert.match(badgeSource, /tripId \? sameTrip : sameTruck/);
+    assert.match(badgeSource, /tripId \|\| localTripId \? sameTrip \|\| sameLocalTrip : sameTruck/);
     assert.doesNotMatch(badgeSource, /sameTruck \|\| sameTrip/);
     assert.match(template, /data-eo-transfer-preview-deadline/);
 });
@@ -429,7 +429,7 @@ test('downtime end keeps the active server id and depends on a local start', () 
     assert.match(source, /downtime_id:\s*serverDowntimeId/);
     assert.match(source, /local_downtime_id:\s*localDowntimeId \|\| null/);
     assert.match(source, /localDowntimeIdFromEvent:\s*action !== "close"/);
-    assert.match(source, /dependencyTypes:\s*\["excavator\.downtime\.started", "excavator\.downtime\.ended"\]/);
+    assert.match(source, /dependencyTypes:\s*\["excavator\.downtime\.started", "excavator\.downtime\.ended", "excavator\.work_context\.changed"\]/);
     assert.match(template, /local_downtime_id:\s*options\.localDowntimeIdFromEvent[\s\S]*?\? eventId/);
     const confirmStart = template.indexOf('    window.confirmExcavatorFieldEvent');
     const confirmEnd = template.indexOf('    window.attendExcavatorFieldEvent', confirmStart);

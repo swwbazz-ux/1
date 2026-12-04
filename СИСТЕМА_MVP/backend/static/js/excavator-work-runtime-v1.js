@@ -587,9 +587,14 @@ function ensureExcavatorFieldOutbox(shell) {
             }
         },
         onConfirmed: function (event, result) {
-            if (typeof window.confirmExcavatorFieldEvent === "function") {
-                return window.confirmExcavatorFieldEvent(event, result);
-            }
+            var stored = window.eoExcavatorLocalShiftLedger
+                ? window.eoExcavatorLocalShiftLedger.confirm(event, result)
+                : Promise.resolve();
+            return stored.catch(function () {}).then(function () {
+                if (typeof window.confirmExcavatorFieldEvent === "function") {
+                    return window.confirmExcavatorFieldEvent(event, result);
+                }
+            });
         },
         onAttention: function (event, result) {
             if (typeof window.attendExcavatorFieldEvent === "function") {

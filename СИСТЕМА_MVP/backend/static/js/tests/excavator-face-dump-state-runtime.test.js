@@ -85,20 +85,6 @@ function extractDumpStateSource() {
 }
 
 
-function extractSettingsSuccessHandler() {
-    const successMarker =
-        '}).then(function (data) {\n                playExcavatorVoice("action_ok", "voice_face_settings_saved");\n                var savedIds = normalizeDumpPointIds(data.dump_point_ids || ids);';
-    const successStart = TEMPLATE_SOURCE.indexOf(successMarker);
-    assert.notEqual(successStart, -1, "Production Face-settings success handler was not found.");
-    return extractBraceBlock(
-        TEMPLATE_SOURCE,
-        "function (data)",
-        "Production Face-settings success handler",
-        successStart
-    );
-}
-
-
 class FakeClassList {
     constructor(names = []) {
         this.names = new Set(names);
@@ -244,8 +230,7 @@ function createRuntime({refreshResult = true} = {}) {
         context.selectedIds = selectedDumpPointIds;
         context.persistedIds = function () { return Object.keys(persistedDumpPointIds).sort(); };
         context.setPending = setFaceSettingsPending;
-        ${extractBraceBlock(TEMPLATE_SOURCE, "function openWorkWithSavedSettings(data)", "openWorkWithSavedSettings")}
-        context.success = ${extractSettingsSuccessHandler()};
+        context.success = applyLocalFaceContext;
         `,
         sandbox,
         {filename: "templates/trips/excavator_work.html#face-dump-state"}
@@ -313,7 +298,7 @@ test("Face dump choices distinguish applied, pending-add and pending-remove stat
 });
 
 
-test("A successful save canonicalizes numeric server IDs into the persisted green set", async () => {
+test("Saving Face on the phone canonicalizes destination IDs into the persisted green set", async () => {
     const runtime = createRuntime();
 
     await runtime.success({
@@ -344,29 +329,7 @@ test("A successful save canonicalizes numeric server IDs into the persisted gree
     assert.equal(runtime.points[0].dataset.eoDumpPersisted, "false");
     assert.equal(runtime.dumpPointsInput.value, "2,3");
     assert.equal(runtime.dumpInput.value, "2");
-    assert.equal(runtime.refreshCalls.length, 1);
-    assert.equal(runtime.refreshCalls[0].pendingOwner, "face");
-});
-
-
-test("A failed post-save fragment refresh keeps Face visible and safely unlocks the confirmed draft", async () => {
-    const runtime = createRuntime({refreshResult: false});
-    runtime.setPending(true);
-    runtime.applySettings.classList.add("is-pending");
-
-    await runtime.success({
-        dump_point_ids: [1, 2],
-        work_context_changed: false,
-        active_downtime_reason: "",
-    });
-
-    assert.equal(runtime.refreshCalls.length, 1);
-    assert.equal(runtime.refreshCalls[0].pendingOwner, "face");
-    assert.equal(runtime.shell.dataset.eoActiveTab, "face");
-    assert.deepEqual(runtime.activatedTabs, ["face"]);
-    assert.equal(runtime.applySettings.classList.contains("is-pending"), false);
-    assert.equal(runtime.points.every((button) => !button.disabled), true);
-    assert.match(runtime.notices.at(-1), /Настройки сохранены/);
+    assert.equal(runtime.refreshCalls.length, 0);
 });
 
 

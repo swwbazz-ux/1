@@ -495,6 +495,9 @@
         card.dataset.eoFreeBucketAcceptanceLocalId = text(event && event.event_id);
         card.dataset.truckId = truckId;
         card.dataset.eoTruckNumber = number;
+        card.dataset.eoFleetCode = text(item.fleet_code);
+        card.dataset.eoModelVolume = text(item.body_volume_m3);
+        card.dataset.eoVolumeForRock = JSON.stringify(item.volume_for_rock || {});
         card.dataset.eoTruckDetailId = truckId;
         card.dataset.eoEquipmentState = text(item.state_code || "assigned");
         card.dataset.eoCanLoad = conflict ? "0" : "1";

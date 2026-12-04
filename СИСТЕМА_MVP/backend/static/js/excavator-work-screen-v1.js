@@ -20,7 +20,39 @@ window.initExcavatorWorkShell = function () {
     var shell = document.querySelector("[data-eo-shell]");
     if (!shell) return;
     bindExcavatorTransferCountdowns(shell);
-    if (shell.dataset.eoInitialized === "1") return;
+    if (shell.dataset.eoInitialized === "1" || shell.dataset.eoInitializing === "1") return;
+    var fieldOutbox = ensureExcavatorFieldOutbox(shell);
+    var ledgerKey = window.eoExcavatorFieldOutboxKey;
+    if (fieldOutbox && window.createExcavatorLocalShiftLedger && window.eoExcavatorLedgerKey !== ledgerKey) {
+        window.eoExcavatorLedgerKey = ledgerKey;
+        window.eoExcavatorLocalShiftLedger = window.createExcavatorLocalShiftLedger({
+            indexedDB: window.indexedDB,
+            localStorage: window.localStorage,
+            accessId: shell.dataset.eoAccessId,
+            actorId: shell.dataset.eoEmployeeId,
+            roleCode: "excavator_operator",
+            deviceId: excavatorInstallDeviceId(),
+            outbox: fieldOutbox,
+            onChange: function () { window.dispatchEvent(new Event("excavator-local-shift-changed")); }
+        });
+    }
+    var ledger = fieldOutbox && window.eoExcavatorLedgerKey === ledgerKey ? window.eoExcavatorLocalShiftLedger : null;
+    shell.dataset.eoInitializing = "1";
+    var prepare = ledger ? ledger.ensureImportedServerShift({
+        id: Number(shell.dataset.eoServerShiftId || 0),
+        equipment_id: Number(shell.dataset.eoCurrentExcavatorId || 0),
+        opened_at: shell.dataset.eoShiftOpenedAt || ""
+    }).then(function () { return ledger.workContext(); }).catch(function () {
+        renderExcavatorOfflineStatus({storage_failed: true, total: 0});
+        ledger = null;
+        return null;
+    }) : Promise.resolve(null);
+    return prepare.then(function (context) {
+        if (shell.isConnected) bindExcavatorWorkShell(shell, fieldOutbox, ledger, context);
+    });
+};
+
+function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext) {
     shell.dataset.eoInitialized = "1";
 
     var screens = shell.querySelectorAll("[data-eo-screen]");
@@ -44,7 +76,6 @@ window.initExcavatorWorkShell = function () {
     var truckLoadedUrl = shell.dataset.eoTruckLoadedUrl || "";
     var truckLoadedCancelUrl = shell.dataset.eoTruckLoadedCancelUrl || "";
     var truckGreenIcon = shell.dataset.eoTruckGreenIcon || "";
-    var fieldOutbox = ensureExcavatorFieldOutbox(shell);
     var freeBucketController = null;
     var activeQueueDrag = null;
     var shiftButton = shell.querySelector("[data-eo-shift-button]");
@@ -64,7 +95,8 @@ window.initExcavatorWorkShell = function () {
     var faceScreen = shell.querySelector('[data-eo-screen="face"]');
     var faceContent = shell.querySelector("[data-eo-face-settings-available]");
     var faceStartHint = shell.querySelector("[data-eo-face-start-hint]");
-    var shiftId = shell.dataset.nativeShiftId || "";
+    var localShift = ledger && ledger.currentShift();
+    var shiftId = localShift ? localShift.local_shift_id : (shell.dataset.nativeShiftId || "");
     var faceStorageKey = "excavator-confirmed-start:" + String(shell.dataset.eoAccessId || "");
     var faceShiftKey = faceStorageKey + ":" + shiftId;
     var firstBindingForShift = lastBoundShift !== faceShiftKey;
@@ -88,6 +120,7 @@ window.initExcavatorWorkShell = function () {
     var shiftServerBlocked = !!(
         shiftButton
         && shiftButton.dataset.eoShiftServerBlocked === "true"
+        && !(ledger && shell.dataset.eoOfflineStartPrepared === "true")
     );
     var shiftBlockMessage = shiftButton ? shiftButton.dataset.eoShiftBlockMessage || "" : "";
     var shiftHoldMs = 1000;
@@ -96,6 +129,35 @@ window.initExcavatorWorkShell = function () {
     var logoutLabel = shell.querySelector("[data-eo-logout-label]");
     var logoutHoldMs = 2000;
 
+    function saveExcavatorEvent(event) {
+        var active = ledger && ledger.currentShift();
+        if (!ledger || (!active && event.event_type !== "excavator.shift.opened")) return fieldOutbox.queue(event);
+        var opening = event.event_type === "excavator.shift.opened";
+        var localId = opening ? event.event_id : active.local_shift_id;
+        var dependencies = event.depends_on || [];
+        var previousClose = opening && active && active.status === "closed" ? active.close_event_id : "";
+        if (previousClose) dependencies = dependencies.concat(previousClose);
+        if (!opening && active.open_event_id && !active.server_shift_id) dependencies = dependencies.concat(active.open_event_id);
+        if (!opening && active.context_event_id && (event.event_type.endsWith(".loaded") || event.event_type === "excavator.shift.closed")) {
+            dependencies = dependencies.concat(active.context_event_id);
+        }
+        event.depends_on = Array.from(new Set(dependencies));
+        event.local_shift_id = localId;
+        event.payload = Object.assign({}, event.payload, {local_shift_id: localId});
+        if (opening) event.shift_id = null;
+        return ledger.recordAndQueue(event).then(function (stored) {
+            refreshLocalShiftFact();
+            return stored;
+        });
+    }
+
+    function belongsToWorkingShift(event) {
+        var active = ledger && ledger.currentShift();
+        var localId = event.local_shift_id || (event.payload || {}).local_shift_id;
+        if (active && localId) return localId === active.local_shift_id;
+        return Boolean(event.shift_id) && String(event.shift_id) === String(shell.dataset.nativeShiftId || "");
+    }
+
     function queueExcavatorFieldEvent(eventType, payload, options) {
         options = options || {};
         if (!fieldOutbox) return Promise.reject(new Error("Локальное сохранение недоступно."));
@@ -103,7 +165,7 @@ window.initExcavatorWorkShell = function () {
             var dependencyTypes = options.dependencyTypes || [];
             var predecessors = events.filter(function (event) {
                 return (!dependencyTypes.length || dependencyTypes.indexOf(event.event_type) >= 0)
-                    && String(event.shift_id || "") === String(shell.dataset.nativeShiftId || "")
+                    && belongsToWorkingShift(event)
                     && ["conflict", "invalid", "auth_required"].indexOf(event.sync_state) < 0;
             }).sort(function (left, right) { return Number(right.sequence || 0) - Number(left.sequence || 0); });
             var dependencies = Array.isArray(options.dependsOn)
@@ -136,7 +198,7 @@ window.initExcavatorWorkShell = function () {
                 depends_on: dependencies,
                 payload: payload || {}
                 };
-                return fieldOutbox.queue(event).then(function () {
+                return saveExcavatorEvent(event).then(function () {
                     if (navigator.onLine !== false) fieldOutbox.flush();
                     return event;
                 });
@@ -145,6 +207,11 @@ window.initExcavatorWorkShell = function () {
     }
 
     function applyLocalShiftClose() {
+        if (ledger && ledger.currentShift() && ledger.currentShift().status === "closed") {
+            projectLocalShift();
+            activateTab("shift");
+            return;
+        }
         shell.dataset.eoOfflineShiftClosed = "true";
         if (workScreen) workScreen.dataset.eoWorkAvailable = "false";
         if (eventsScreen) eventsScreen.dataset.eoDowntimeAvailable = "false";
@@ -540,7 +607,85 @@ window.initExcavatorWorkShell = function () {
     }
 
     function hasOpenShift() {
-        return !!shiftId && shell.dataset.eoOfflineShiftClosed !== "true";
+        var active = ledger && ledger.currentShift();
+        return active ? active.status === "open" : !!shiftId && shell.dataset.eoOfflineShiftClosed !== "true";
+    }
+
+    function projectLocalShift() {
+        var active = ledger && ledger.currentShift();
+        if (!active) return;
+        var open = active.status === "open";
+        var changesShift = shiftId !== active.local_shift_id;
+        var serverId = String(active.server_shift_id || "");
+        shell.dataset.eoLocalShiftId = active.local_shift_id;
+        shell.dataset.nativeShiftId = open ? serverId : "";
+        shell.dataset.eoOfflineShiftClosed = String(!open);
+        if (open && active.open_event_id) shell.dataset.eoConfirmFaceOnStart = "true";
+        if (changesShift) {
+            shiftId = active.local_shift_id;
+            faceShiftKey = faceStorageKey + ":" + shiftId;
+            faceConfirmed = false;
+        }
+        if (open) {
+            shell.dataset.eoCurrentExcavatorId = String(active.equipment_id);
+        }
+        var state = open ? "open" : "closed";
+        var prepared = open || !shiftServerBlocked;
+        shiftButton.dataset.eoShiftAction = open ? "close" : "open";
+        shiftButton.classList.remove("is-pending");
+        shiftButton.classList.toggle("is-disabled", !prepared);
+        shiftButton.classList.toggle("mobile-shift__action--danger", open);
+        shiftButton.classList.toggle("mobile-shift__action--primary", !open);
+        shiftButton.disabled = !prepared;
+        shiftButton.setAttribute("aria-disabled", String(!prepared));
+        shiftLabel.textContent = open ? "Закрыть смену" : "Начать смену";
+        shiftScreen.dataset.eoShiftState = state;
+        shiftScreen.dataset.mobileShiftState = state;
+        if (shiftHoursInput && open && active.readings && active.readings.engine_hours) {
+            shiftHoursInput.dataset.eoStartEngineHours = active.readings.engine_hours;
+        }
+        [[workScreen, "eoWorkAvailable"], [faceContent, "eoFaceSettingsAvailable"],
+            [eventsScreen, "eoDowntimeAvailable"]].forEach(function (item) {
+            if (!item[0]) return;
+            item[0].dataset[item[1]] = String(open);
+            item[0].classList.toggle("is-shift-inactive", !open);
+            item[0].toggleAttribute("aria-disabled", !open);
+        });
+        if (faceScreen) faceScreen.classList.toggle("is-shift-inactive", !open);
+        shell.querySelectorAll("[data-eo-dump-target], [data-eo-downtime-reason-id], [data-eo-free-bucket-open]").forEach(function (control) {
+            control.disabled = !open;
+            control.setAttribute("aria-disabled", String(!open));
+        });
+        shell.querySelectorAll("[data-eo-truck-card]").forEach(function (card) {
+            card.disabled = !open || card.dataset.eoPreparedDisabled === "1";
+            card.setAttribute("aria-disabled", String(card.disabled));
+            if (card.dataset.eoPreparedCanLoad !== undefined) {
+                card.dataset.eoCanLoad = open ? card.dataset.eoPreparedCanLoad : "0";
+                card.dataset.eoManualAvailable = open ? card.dataset.eoPreparedManualAvailable : "0";
+                card.draggable = open && card.dataset.eoCanLoad === "1";
+            }
+        });
+        refreshLocalShiftFact();
+        if (settingsApplyButton) settingsApplyButton.dataset.eoSettingsAvailable = String(open);
+        setFaceSettingsPending(false);
+        updateApplySettingsState();
+    }
+
+    function refreshLocalShiftFact() {
+        var active = ledger && ledger.currentShift();
+        var fact = shell.querySelector("[data-eo-local-shift-fact]");
+        var meta = shell.querySelector("[data-eo-local-shift-fact-meta]");
+        if (!active || !fact) return;
+        var basisNode = shell.querySelector("#eo-offline-shift-projection");
+        var sameShift = active.server_shift_id && String(active.server_shift_id) === shell.dataset.eoServerShiftId;
+        var basis = sameShift && basisNode ? JSON.parse(basisNode.textContent) : null;
+        return ledger.shiftSummary(basis).then(function (summary) {
+            if (!shell.isConnected || summary.local_shift_id !== ledger.currentShift()?.local_shift_id) return;
+            fact.textContent = Number(summary.volume_m3).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " м³";
+            if (meta) meta.textContent = summary.trip_count + " маш." + (
+                summary.unknown_volume_trip_count ? " · объём " + summary.unknown_volume_trip_count + " не определён" : ""
+            );
+        });
     }
 
     function needsFaceConfirmation() {
@@ -780,14 +925,15 @@ window.initExcavatorWorkShell = function () {
         return badge;
     }
 
-    function removePendingTruckBadge(dumpTarget, truckId, tripId) {
+    function removePendingTruckBadge(dumpTarget, truckId, tripId, localTripId) {
         var list = pendingBadgeList(dumpTarget);
         if (!list) return;
         var selector = "[data-eo-queue-truck]";
         list.querySelectorAll(selector).forEach(function (item) {
             var sameTruck = truckId && item.dataset.truckId === String(truckId);
             var sameTrip = tripId && item.dataset.tripId === String(tripId);
-            if (tripId ? sameTrip : sameTruck) item.remove();
+            var sameLocalTrip = localTripId && item.dataset.eoLocalTripId === String(localTripId);
+            if (tripId || localTripId ? sameTrip || sameLocalTrip : sameTruck) item.remove();
         });
         markLatestPendingTruckBadge(list);
         ensureMutedPendingBadge(list);
@@ -1144,36 +1290,27 @@ window.initExcavatorWorkShell = function () {
             var loadEventId = item.dataset.eoOfflineEventId;
             var saveCancellation;
             if (loadEventId) {
-                saveCancellation = fieldOutbox.discardUnsent(loadEventId).then(function (discarded) {
-                    if (discarded) return {discarded: true};
-                    return fieldOutbox.pending().then(function (events) {
-                        var source = events.find(function (event) { return event.event_id === loadEventId; });
-                        if (!source) throw new Error("Сохранённая погрузка уже подтверждена. Обновите экран.");
-                        var deviceId = excavatorInstallDeviceId();
-                        return fieldOutbox.allocateSequence(legacyExcavatorFieldSequence(shell.dataset.eoAccessId || "", deviceId)).then(function (sequence) {
-                            var cancelEvent = {
-                            event_id: newExcavatorFieldId("excavator-load-cancel"),
-                            event_type: "excavator.trip.loaded.cancelled",
-                            format_version: 1,
-                            actor_id: Number(shell.dataset.eoEmployeeId || 0),
-                            access_id: Number(shell.dataset.eoAccessId || 0),
-                            role_code: shell.dataset.eoRoleCode || "excavator_operator",
-                            device_id: deviceId,
-                            shift_id: Number(source.shift_id || shell.dataset.nativeShiftId || 0),
-                            equipment_id: Number(source.equipment_id || shell.dataset.eoCurrentExcavatorId || 0),
-                            trip_id: null,
-                            local_trip_id: source.local_trip_id,
-                            occurred_at: new Date().toISOString(),
-                            sequence: sequence,
-                            depends_on: [source.event_id],
-                            payload: {
-                                truck_id: source.payload && source.payload.truck_id,
-                                dump_point_id: source.payload && source.payload.dump_point_id,
-                                local_trip_id: source.local_trip_id
-                            }
-                            };
-                            return fieldOutbox.queue(cancelEvent).then(function () { return {discarded: false}; });
-                        });
+                // Keep both facts in the ledger, including a load that has never been sent.
+                // An acknowledgement can remove the original from the outbox at any instant.
+                saveCancellation = Promise.all([
+                    ledger ? ledger.getEvent(loadEventId) : null,
+                    fieldOutbox.pending(),
+                    fieldOutbox.getServerMapping(loadEventId)
+                ]).then(function (stored) {
+                    var source = stored[0] || stored[1].find(function (event) { return event.event_id === loadEventId; });
+                    var localTripId = source && source.local_trip_id || item.dataset.eoLocalTripId;
+                    var tripId = Number(item.dataset.tripId || (stored[2] || {}).trip_id || 0);
+                    if (!localTripId && !tripId) throw new Error("Не удалось определить сохранённую погрузку.");
+                    return queueExcavatorFieldEvent("excavator.trip.loaded.cancelled", {
+                        truck_id: Number(item.dataset.truckId || 0),
+                        dump_point_id: Number(item.dataset.dumpPointId || 0),
+                        source_load_event_id: loadEventId,
+                        local_trip_id: localTripId
+                    }, {
+                        idPrefix: "excavator-load-cancel",
+                        tripId: tripId,
+                        localTripId: localTripId,
+                        dependsOn: [loadEventId]
                     });
                 });
             } else {
@@ -1417,6 +1554,50 @@ window.initExcavatorWorkShell = function () {
         });
     }
 
+    function applyLocalFaceContext(context) {
+        var ids = normalizeDumpPointIds(context.dump_point_ids);
+        var horizon = shell.querySelector("[data-eo-face-horizon]");
+        var block = shell.querySelector("[data-eo-face-block]");
+        var rock = shell.querySelector("[data-eo-rock-select]");
+        if (horizon) horizon.value = context.loading_horizon;
+        if (block) block.value = context.loading_block;
+        if (rock && context.rock_type_id) rock.value = context.rock_type_id;
+        var grid = shell.querySelector(".eo-dashboard-unload-grid");
+        if (grid) {
+            dumpChoiceButtons.forEach(function (choice) {
+                var id = choice.dataset.eoDumpSelect;
+                var target = grid.querySelector('[data-eo-dump-target="' + id + '"]');
+                var enabled = ids.indexOf(id) >= 0;
+                if (!target && enabled) {
+                    var template = shell.querySelector("[data-eo-local-dump-template]");
+                    target = template && template.content.firstElementChild.cloneNode(true);
+                    if (!target) return;
+                    target.dataset.eoDumpTarget = id;
+                    target.dataset.eoDumpName = choice.dataset.eoDumpName;
+                    target.dataset.eoDumpDistance = choice.dataset.eoDumpDistance || "";
+                    if (choice.dataset.eoDumpStatus) target.classList.add("status-" + choice.dataset.eoDumpStatus);
+                    target.querySelector("strong").textContent = choice.dataset.eoDumpName;
+                    grid.appendChild(target);
+                    bindDumpTarget(target);
+                }
+                if (!target) return;
+                target.dataset.eoDumpInactive = String(!enabled);
+                target.hidden = !enabled && !target.querySelector("[data-eo-queue-truck]");
+            });
+            var visible = grid.querySelectorAll("[data-eo-dump-target]:not([hidden])").length;
+            Array.from(grid.classList).filter(function (name) { return /^is-count-/.test(name); }).forEach(function (name) {
+                grid.classList.remove(name);
+            });
+            grid.classList.add("is-count-" + visible);
+            grid.classList.toggle("is-single", visible === 1);
+        }
+        replaceDraftDumpPointIds(ids);
+        replacePersistedDumpPointIds(ids);
+        syncDumpPointInputs();
+        appliedExcavatorSettingsSnapshot = currentExcavatorSettingsSnapshot();
+        faceDraftTouched = false;
+    }
+
     var settingsApplyButton = shell.querySelector("[data-eo-apply-settings]");
     var appliedExcavatorSettingsSnapshot = settingsApplyButton && settingsApplyButton.dataset.eoSettingsApplied === "true"
         ? currentExcavatorSettingsSnapshot()
@@ -1612,6 +1793,10 @@ window.initExcavatorWorkShell = function () {
             activateTab("face");
             return;
         }
+        if (dumpTarget && dumpTarget.dataset.eoDumpInactive === "true") {
+            showExcavatorNotice("Выберите действующую точку разгрузки");
+            return;
+        }
         // Погрузка не должна «тихо» пропадать: без карточки, точки разгрузки или
         // локальной очереди работник видит причину и может повторить действие.
         if (!card || !dumpTarget) {
@@ -1666,13 +1851,17 @@ window.initExcavatorWorkShell = function () {
             downtime_text: downtimeInput ? downtimeInput.value : "",
             note: shell.querySelector("input[name='note']") ? shell.querySelector("input[name='note']").value : ""
         };
-        if (isFreeBucketLoad) payload.truck_number = truckNumber;
+        payload.truck_number = truckNumber;
+        payload.dump_point_name = dumpPointName;
+        payload.local_fleet_code = card.dataset.eoFleetCode || "unknown";
+        var volumes = card.dataset.eoVolumeForRock ? JSON.parse(card.dataset.eoVolumeForRock) : {};
+        payload.local_volume_m3 = volumes[payload.rock_type_id] || card.dataset.eoModelVolume || null;
         card.classList.add("is-pending");
         fieldOutbox.pending().then(function (events) {
             var previous = events.filter(function (event) {
                 return (event.event_type === "excavator.trip.loaded" || event.event_type === "excavator.free_bucket.loaded")
                     && (isFreeBucketLoad || (event.event_type === "excavator.trip.loaded"
-                        && String(event.shift_id) === shell.dataset.nativeShiftId
+                        && belongsToWorkingShift(event)
                         && String(event.equipment_id) === shell.dataset.eoCurrentExcavatorId))
                     && String(event.payload && event.payload.truck_id || "") === String(truckId)
                     && ["conflict", "invalid", "auth_required"].indexOf(event.sync_state) < 0;
@@ -1736,7 +1925,7 @@ window.initExcavatorWorkShell = function () {
                 }),
                 payload: payload
                 };
-                return fieldOutbox.queue(event).then(function () { return event; });
+                return saveExcavatorEvent(event).then(function () { return event; });
             });
         }).then(function (event) {
             if (!event) return;
@@ -1787,7 +1976,7 @@ window.initExcavatorWorkShell = function () {
 
     window.applyExcavatorPendingFieldEvents = function (events) {
         var allCurrentEvents = (events || []).filter(function (event) {
-            return String(event.shift_id || "") === String(shell.dataset.nativeShiftId || "")
+            return belongsToWorkingShift(event)
                 && String(event.equipment_id || "") === String(shell.dataset.eoCurrentExcavatorId || "");
         });
         if (freeBucketController) freeBucketController.reconcileEvents(allCurrentEvents);
@@ -1797,12 +1986,27 @@ window.initExcavatorWorkShell = function () {
             return Number(left.sequence || 0) - Number(right.sequence || 0);
         });
         currentEvents.filter(function (event) {
-            return (event.event_type === "excavator.trip.loaded" || event.event_type === "excavator.free_bucket.loaded")
-                && ["pending", "syncing"].indexOf(event.sync_state) >= 0
+            return event.event_type === "excavator.trip.loaded"
+                || event.event_type === "excavator.free_bucket.loaded"
+                || event.event_type === "excavator.trip.loaded.cancelled";
         }).forEach(function (event) {
             var payload = event.payload || {};
             var card = cardByTruckId(payload.truck_id);
             var dumpTarget = shell.querySelector('[data-eo-dump-target="' + String(payload.dump_point_id || "") + '"]');
+            if (event.event_type === "excavator.trip.loaded.cancelled") {
+                var tripId = String(event.trip_id || payload.trip_id || "");
+                var localTripId = String(event.local_trip_id || payload.local_trip_id || "");
+                if (dumpTarget) removePendingTruckBadge(dumpTarget, payload.truck_id, tripId, localTripId);
+                if (card && (
+                    (localTripId && card.dataset.eoLocalOpenTripId === localTripId)
+                    || (tripId && card.dataset.eoOpenTripId === tripId)
+                )) {
+                    restoreTruckAfterLoadedCancel(card, {
+                        equipment_state: "assigned", status_label: "Назначен", status_key: "yellow"
+                    });
+                }
+                return;
+            }
             if (!dumpTarget) return;
             var badgeSource = card;
             if (!badgeSource && event.event_type === "excavator.free_bucket.loaded") {
@@ -1841,8 +2045,13 @@ window.initExcavatorWorkShell = function () {
             }
         });
         currentEvents.filter(function (event) {
-            return event.event_type === "excavator.downtime.started" || event.event_type === "excavator.downtime.ended";
+            return event.event_type === "excavator.downtime.started" || event.event_type === "excavator.downtime.ended"
+                || event.event_type === "excavator.work_context.changed";
         }).forEach(function (event) {
+            if (event.event_type === "excavator.work_context.changed") {
+                if (event.payload.automatic_downtime_reason_id) projectAutomaticTransfer(event);
+                return;
+            }
             if (event.event_type === "excavator.downtime.ended") {
                 clearActiveDowntime({active: false, shift_total_seconds: downtimeCard ? downtimeCard.dataset.eoShiftDowntimeSeconds || 0 : 0});
                 return;
@@ -1862,16 +2071,6 @@ window.initExcavatorWorkShell = function () {
                 equipment_state_code: reasonButton ? reasonButton.dataset.eoEquipmentState || "waiting" : "waiting"
             });
         });
-        currentEvents.filter(function (event) {
-            return event.event_type === "excavator.trip.loaded.cancelled";
-        }).forEach(function (event) {
-            var payload = event.payload || {};
-            var dumpTarget = shell.querySelector('[data-eo-dump-target="' + String(payload.dump_point_id || "") + '"]');
-            if (dumpTarget) removePendingTruckBadge(dumpTarget, payload.truck_id, "");
-            restoreTruckAfterLoadedCancel(cardByTruckId(payload.truck_id), {
-                equipment_state: "assigned", status_label: "Назначен", status_key: "yellow"
-            });
-        });
         if (currentEvents.some(function (event) { return event.event_type === "excavator.shift.closed"; })) {
             applyLocalShiftClose();
         }
@@ -1880,6 +2079,12 @@ window.initExcavatorWorkShell = function () {
     window.confirmExcavatorFieldEvent = function (event, result) {
         if (!event) return Promise.resolve();
         if (freeBucketController) freeBucketController.handleConfirmed(event, result || {});
+        if (event.event_type === "excavator.shift.opened" && belongsToWorkingShift(event)) {
+            var active = ledger && ledger.currentShift();
+            if (active && active.status === "open" && active.server_shift_id) {
+                shell.dataset.nativeShiftId = String(active.server_shift_id);
+            }
+        }
         if (event.event_type === "excavator.trip.loaded" || event.event_type === "excavator.free_bucket.loaded") {
             var tripId = result && result.server_ids ? result.server_ids.trip_id : "";
             var badge = document.querySelector('[data-eo-offline-event-id="' + event.event_id + '"]');
@@ -2075,7 +2280,9 @@ window.initExcavatorWorkShell = function () {
         });
     }
 
-    shell.querySelectorAll("[data-eo-dump-target]").forEach(function (target) {
+    function bindDumpTarget(target) {
+        if (target.dataset.eoDumpBound) return;
+        target.dataset.eoDumpBound = "true";
         target.addEventListener("dragover", function (event) {
             event.preventDefault();
             target.classList.add("is-drop-ready");
@@ -2098,7 +2305,8 @@ window.initExcavatorWorkShell = function () {
                 return;
             }
         });
-    });
+    }
+    shell.querySelectorAll("[data-eo-dump-target]").forEach(bindDumpTarget);
 
     if (window.ExcavatorDumpReturnSwipe) {
         shell.__eoDumpReturnSwipeController = window.ExcavatorDumpReturnSwipe.attach({
@@ -2113,6 +2321,22 @@ window.initExcavatorWorkShell = function () {
     shell.querySelectorAll("[data-eo-dump-queue-close]").forEach(function (button) {
         button.addEventListener("click", closeDumpQueueModal);
     });
+
+    function projectAutomaticTransfer(event) {
+        var payload = event.payload || {};
+        var reason = Array.from(downtimeReasonButtons).find(function (button) {
+            return button.dataset.eoDowntimeReasonId === String(payload.automatic_downtime_reason_id);
+        });
+        if (!reason) return;
+        applyActiveDowntime({
+            active: true,
+            event_id: event.event_id,
+            reason_id: reason.dataset.eoDowntimeReasonId,
+            started_at: event.occurred_at,
+            active_counts_towards_shift: true,
+            equipment_state_code: reason.dataset.eoEquipmentState || "transfer"
+        });
+    }
 
     function postDowntimeAction(payload) {
         if (typeof window.isAppRoleReadonly === "function" && window.isAppRoleReadonly()) {
@@ -2130,7 +2354,7 @@ window.initExcavatorWorkShell = function () {
             local_downtime_id: localDowntimeId || null
         }, {
             idPrefix: action === "close" ? "excavator-downtime-end" : "excavator-downtime-start",
-            dependencyTypes: ["excavator.downtime.started", "excavator.downtime.ended"],
+            dependencyTypes: ["excavator.downtime.started", "excavator.downtime.ended", "excavator.work_context.changed"],
             localDowntimeIdFromEvent: action !== "close",
             localDowntimeId: localDowntimeId || null
         }).then(function (event) {
@@ -2281,47 +2505,6 @@ window.initExcavatorWorkShell = function () {
             }
         }
 
-        var guidedSettingsSaved = null;
-
-        function openWorkWithSavedSettings(data) {
-            if (guidedSettingsSaved) {
-                setFaceSettingsPending(true);
-                applySettings.disabled = true;
-                applySettings.classList.add("is-pending");
-                applySettings.setAttribute("aria-disabled", "true");
-                setApplySettingsLabel("Открываем работу");
-            }
-            var nextTab = !guidedSettingsSaved && data.work_context_changed && data.active_downtime_reason
-                ? "events"
-                : "trucks";
-            shell.dataset.eoActiveTab = nextTab;
-            rememberExcavatorTab(nextTab);
-            return refreshExcavatorWorkFromServer({
-                preserveTab: true,
-                pendingOwner: "face",
-                version: data.version
-            }).then(function (applied) {
-                if (!applied) {
-                    activateTab("face");
-                    setFaceSettingsPending(false, Boolean(guidedSettingsSaved));
-                    applySettings.classList.remove("is-pending");
-                    updateApplySettingsState();
-                    if (guidedSettingsSaved) {
-                        setApplySettingsLabel("Открыть работу");
-                        applySettings.setAttribute("aria-label", "Открыть работу");
-                    }
-                    showExcavatorNotice("Настройки сохранены. Экран обновится автоматически.");
-                }
-                if (window.AppRealtime && typeof window.AppRealtime.wake === "function") {
-                    try {
-                        window.AppRealtime.wake("excavator_settings_saved");
-                    } catch (error) {
-                        /* Realtime only speeds up the refresh after the settings are saved. */
-                    }
-                }
-            });
-        }
-
         var facePressStarted = false;
         applySettings.addEventListener("pointerdown", function () { facePressStarted = true; });
         applySettings.addEventListener("pointercancel", function () { facePressStarted = false; });
@@ -2335,10 +2518,6 @@ window.initExcavatorWorkShell = function () {
                 return;
             }
             if (typeof window.isAppRoleReadonly === "function" && window.isAppRoleReadonly()) return;
-            if (guidedSettingsSaved) {
-                openWorkWithSavedSettings(guidedSettingsSaved);
-                return;
-            }
             var ids = syncDumpPointInputs();
             var rockSelect = shell.querySelector("[data-eo-rock-select]");
             var horizonInput = shell.querySelector("[data-eo-face-horizon]");
@@ -2376,10 +2555,6 @@ window.initExcavatorWorkShell = function () {
                     activateTab("trucks");
                     return;
                 }
-                if (navigator.onLine === false) {
-                    showExcavatorNotice("Для сохранения изменений забоя нужна связь с сервером");
-                    return;
-                }
             }
             if (!settingsUrl || !rockSelect || !ids.length) {
                 playExcavatorSound("action_error");
@@ -2401,46 +2576,40 @@ window.initExcavatorWorkShell = function () {
             applySettings.classList.add("is-pending");
             applySettings.setAttribute("aria-disabled", "true");
             setApplySettingsLabel("Сохраняю");
-            fetch(settingsUrl, {
-                method: "POST",
-                credentials: "same-origin",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "X-CSRFToken": csrfToken,
-                    "X-Requested-With": "XMLHttpRequest"
-                },
-                body: JSON.stringify(payload)
-            }).then(function (response) {
-                return response.json().catch(function () { return {}; }).then(function (data) {
-                    if (!response.ok || !data.ok) {
-                        throw new Error(data.error || "Настройки не сохранены");
-                    }
-                    return data;
-                });
-            }).then(function (data) {
+            var previousFace = JSON.parse(appliedExcavatorSettingsSnapshot || "{}");
+            var movesFace = (previousFace.loadingHorizon && payload.loading_horizon
+                && previousFace.loadingHorizon !== normalizeFaceSetting(payload.loading_horizon))
+                || (previousFace.loadingBlock && payload.loading_block
+                    && previousFace.loadingBlock !== normalizeFaceSetting(payload.loading_block));
+            var transfer = movesFace && Array.from(downtimeReasonButtons).find(function (button) {
+                return button.dataset.eoReasonName === "Перегон экскаватора";
+            });
+            if (transfer) {
+                payload.automatic_downtime_reason_id = transfer.dataset.eoDowntimeReasonId;
+                payload.automatic_downtime_reason_name = transfer.dataset.eoReasonName;
+            }
+            queueExcavatorFieldEvent("excavator.work_context.changed", payload, {
+                idPrefix: "excavator-settings",
+                localDowntimeIdFromEvent: Boolean(transfer),
+                dependencyTypes: ["excavator.work_context.changed"]
+            }).then(function (event) {
                 playExcavatorVoice("action_ok", "voice_face_settings_saved");
-                var savedIds = normalizeDumpPointIds(data.dump_point_ids || ids);
-                replaceDraftDumpPointIds(savedIds);
-                replacePersistedDumpPointIds(savedIds);
-                syncDumpPointInputs();
-                faceDraftTouched = false;
-                appliedExcavatorSettingsSnapshot = currentExcavatorSettingsSnapshot();
-                if (faceScreen) faceScreen.dataset.eoFaceDirty = "false";
+                applyLocalFaceContext(payload);
+                if (transfer) projectAutomaticTransfer(event);
                 if (guidedStart) {
-                    recordFaceConfirmation(data.version);
-                    guidedSettingsSaved = data;
+                    recordFaceConfirmation();
+                    faceConfirmed = true;
                 }
-                return openWorkWithSavedSettings(data);
+                setFaceSettingsPending(false);
+                applySettings.classList.remove("is-pending");
+                updateApplySettingsState();
+                activateTab(transfer && !guidedStart ? "events" : "trucks");
             }, function (error) {
                 playExcavatorVoice("action_error", "voice_action_failed");
                 setFaceSettingsPending(false);
                 applySettings.classList.remove("is-pending");
-                setApplySettingsLabel("Применить настройки");
                 updateApplySettingsState();
-                showExcavatorNotice(guidedStart && error instanceof TypeError
-                    ? "Для сохранения изменений забоя нужна связь с сервером"
-                    : error.message || "Настройки не сохранены");
+                showExcavatorNotice(error.message || "Настройки не сохранены");
             });
         });
     }
@@ -2627,6 +2796,10 @@ window.initExcavatorWorkShell = function () {
         if (!shiftButton) {
             return Promise.resolve(false);
         }
+        if (!ledger || !fieldOutbox) {
+            showExcavatorNotice("Локальное хранилище недоступно");
+            return Promise.resolve(false);
+        }
         if (
             !shiftUrl
             || shiftButton.disabled
@@ -2708,24 +2881,10 @@ window.initExcavatorWorkShell = function () {
                     "excavator.shift.closed"
                 ]
             }).then(function (event) { return {ok: true, local_saved: true, event_id: event.event_id}; })
-            : fetch(shiftUrl, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "X-CSRFToken": csrfToken,
-                "X-Requested-With": "XMLHttpRequest"
-            },
-            body: JSON.stringify(payload)
-        }).then(function (response) {
-            return response.json().catch(function () { return {}; }).then(function (data) {
-                if (!response.ok || !data.ok) {
-                    throw data;
-                }
-                return data;
-            });
-        });
+            : queueExcavatorFieldEvent("excavator.shift.opened", Object.assign({}, payload, {
+                shift_type: shell.dataset.eoAssignmentShiftType
+            }), {idPrefix: "excavator-shift-open", noDependency: true})
+                .then(function (event) { return {ok: true, local_saved: true, event_id: event.event_id}; });
         return shiftRequest.then(function (result) {
             hideShiftConfirmation();
             playExcavatorVoice(
@@ -2737,10 +2896,12 @@ window.initExcavatorWorkShell = function () {
             if (shiftScreen) shiftScreen.dataset.eoShiftDirty = "false";
             clearShiftErrors();
             if (result && result.local_saved) {
-                applyLocalShiftClose();
-                showExcavatorNotice(navigator.onLine === false
-                    ? "Закрытие смены сохранено на телефоне"
-                    : "Закрытие смены сохранено. Отправляем на сервер...");
+                if (action === "close") {
+                    applyLocalShiftClose();
+                } else {
+                    projectLocalShift();
+                    activateTab("face");
+                }
                 return true;
             }
             if (action === "open") {
@@ -2822,7 +2983,9 @@ window.initExcavatorWorkShell = function () {
     if (shiftButton) {
         shiftHoldController = window.MobileShiftHold.bind(shiftButton, {
             holdMs: currentShiftHoldMs,
-            readyLabel: isShiftCloseAction() ? "Закрыть смену" : "Начать смену",
+            readyLabel: function () {
+                return isShiftCloseAction() ? "Закрыть смену" : "Начать смену";
+            },
             canStart: function () {
                 return !shiftServerBlocked && validateShiftReadings(false).valid;
             },
@@ -2937,6 +3100,14 @@ window.initExcavatorWorkShell = function () {
         }
     }
     pickFirstActiveTruck();
+    projectLocalShift();
+    if (restoredFaceContext) {
+        applyLocalFaceContext(restoredFaceContext);
+        if (needsFaceConfirmation()) {
+            faceConfirmed = true;
+        }
+        updateApplySettingsState();
+    }
     activateTab(restoredExcavatorTab(shell.dataset.eoActiveTab || "trucks"));
-};
+}
 })();

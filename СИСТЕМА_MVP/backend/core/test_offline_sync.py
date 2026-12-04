@@ -100,6 +100,70 @@ class OfflineEventSyncTests(TestCase):
             content_type='application/json',
         )
 
+    def test_autonomous_excavator_shift_reconciles_face_load_and_downtime_once(self):
+        from downtimes.models import DowntimeEvent
+        from shifts.models import EmployeeShift
+
+        began = timezone.now() - timedelta(minutes=5)
+        self.shift.opened_at = began - timedelta(hours=12)
+        self.shift.closed_at = began - timedelta(minutes=1)
+        self.shift.end_fuel = 100
+        self.shift.end_engine_hours = 1200
+        self.shift.save()
+        transfer = DowntimeReason.objects.filter(name='Перегон экскаватора').first()
+        self.assertIsNotNone(transfer)
+        ExcavatorPlacement.objects.update_or_create(
+            excavator=self.excavator,
+            defaults={'loading_horizon': '75', 'loading_block': '52', 'work_rock_type': self.rock,
+                      'work_dump_point': self.dump_point}
+        )
+
+        def event(event_id, event_type, seq, payload, dependencies):
+            return {
+                'event_id': event_id, 'event_type': 'excavator.' + event_type, 'format_version': 1,
+                'occurred_at': (began + timedelta(seconds=seq)).isoformat(),
+                'sequence': seq, 'shift_id': None, 'equipment_id': self.excavator.id,
+                'depends_on': dependencies,
+                'payload': {'local_shift_id': 'local-exc-shift', **payload},
+            }
+
+        opened = event('local-exc-shift', 'shift.opened', 1, {'fuel_percent': 2, 'engine_hours': 1200}, [])
+        context = event('local-face', 'work_context.changed', 2, {
+            'rock_type_id': self.rock.id, 'dump_point_ids': [self.dump_point.id],
+            'loading_horizon': '75', 'loading_block': '53'
+        }, ['local-exc-shift'])
+        load = event('local-load', 'trip.loaded', 3, {
+            'assignment_id': self.assignment.id, 'truck_id': self.truck.id,
+            'dump_point_id': self.dump_point.id, 'rock_type_id': self.rock.id,
+            'loading_horizon': '75', 'loading_block': '53',
+        }, ['local-exc-shift', 'local-face'])
+        load['local_trip_id'] = 'client-trip'
+        started = event('local-downtime', 'downtime.started', 4, {
+            'reason_id': self.reason.id
+        }, ['local-exc-shift'])
+        started['local_downtime_id'] = 'local-downtime'
+        ended = event('local-downtime-end', 'downtime.ended', 5, {}, ['local-downtime'])
+        ended['local_downtime_id'] = 'local-downtime'
+        closed = event('local-exc-close', 'shift.closed', 6, {
+            'fuel_percent': 2, 'engine_hours': 1201
+        }, ['local-exc-shift', 'local-load', 'local-downtime-end'])
+        batch = [opened, context, load, started, ended, closed]
+
+        response = self.sync(batch)
+        self.assertEqual(response.status_code, 200)
+        results = response.json()['results']
+        self.assertEqual([x['status'] for x in results], ['accepted'] * len(batch), results)
+        self.assertEqual(Trip.objects.count(), 1)
+        self.assertEqual(Trip.objects.get().loaded_at, began + timedelta(seconds=3))
+        self.assertEqual(Trip.objects.get().loading_block, '53')
+        downtime = DowntimeEvent.objects.get(equipment=self.excavator, reason=self.reason)
+        self.assertEqual(downtime.started_at, began + timedelta(seconds=4))
+        self.assertEqual(downtime.ended_at, began + timedelta(seconds=5))
+        self.assertTrue(EmployeeShift.objects.filter(employee=self.operator, closed_at=began + timedelta(seconds=6)).exists())
+        after = self.sync(batch).json()['results']
+        self.assertEqual([x['status'] for x in after], ['deduplicated'] * len(batch), after)
+        self.assertEqual(Trip.objects.count(), 1)
+
     def driver_client(self):
         client = Client()
         session = client.session

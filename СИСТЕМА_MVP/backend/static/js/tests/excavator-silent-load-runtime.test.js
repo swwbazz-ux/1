@@ -80,6 +80,8 @@ function fixture({withOutbox = true} = {}) {
         downtimeInput: {value: ""}, transportDistanceInput: {value: "3.5"},
         fieldOutbox: withOutbox ? createOutbox(queued) : null,
         needsFaceConfirmation: () => false,
+        saveExcavatorEvent: event => context.fieldOutbox.queue(event),
+        belongsToWorkingShift: event => String(event.shift_id) === shell.dataset.nativeShiftId,
         canTruckLoad: () => true,
         truckLoadBlockReason: () => "",
         snapshotTruckCard: () => ({className: card.className}),

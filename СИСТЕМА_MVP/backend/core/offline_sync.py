@@ -47,6 +47,8 @@ def _log_discrepancy(*, access, code, process, description):
 
 
 SUPPORTED_EVENT_ROLES = {
+    'excavator.shift.opened': 'excavator_operator',
+    'excavator.work_context.changed': 'excavator_operator',
     'excavator.free_bucket.accepted': 'excavator_operator',
     'excavator.free_bucket.cancelled': 'excavator_operator',
     'excavator.free_bucket.loaded': 'excavator_operator',
@@ -843,7 +845,9 @@ def _process_free_bucket_loaded(access, normalized):
         ])
     TripClientAction.objects.create(action_type='free_bucket_loaded', client_action_id=normalized['event_id'], trip=trip, actor=access.employee)
     close_truck_waiting_loading_downtimes(truck, ended_at=normalized['occurred_at'])
-    reconcile_excavator_waiting_for_trucks(excavator, access.employee, start_when_empty=True)
+    reconcile_excavator_waiting_for_trucks(
+        excavator, access.employee, start_when_empty=True, occurred_at=normalized["occurred_at"],
+    )
     state = bump_operational_state(
         'OfflineFieldEvent:free_bucket_loaded', event_type='trip_changed', object_type='Trip', object_id=trip.id,
         payload={'action': 'free_bucket_loaded', 'trip_id': trip.id, 'truck_id': trip.truck_id,
@@ -1043,6 +1047,8 @@ def normalize_offline_event(raw_event, *, role_code, device_id, received_at=None
             or clock_unreliable
         )
     )
+    if event_type in {'excavator.shift.opened', 'excavator.work_context.changed'}:
+        normalized['clock_adjusted'] = occurred_at > received_at + MAX_FUTURE_CLOCK_SKEW or clock_unreliable
     if normalized['clock_adjusted']:
         normalized['occurred_at'] = received_at
     return normalized
@@ -1134,7 +1140,10 @@ def _validate_claimed_context(access, normalized):
 def _locked_shift(access, normalized, *, role_code):
     from shifts.models import EmployeeShift
 
-    shift_id = _positive_int(normalized['shift_id'], field='shift_id')
+    if role_code == 'excavator_operator' and not normalized['shift_id']:
+        shift_id = _excavator_server_shift_id(access, normalized)
+    else:
+        shift_id = _positive_int(normalized['shift_id'], field='shift_id')
     shift = (
         EmployeeShift.objects.select_for_update(of=('self',))
         .select_related('equipment', 'equipment__equipment_type')
@@ -1191,6 +1200,126 @@ def _locked_shift(access, normalized, *, role_code):
             normalized.get('event_id'), occurred_at, shift.id, shift.closed_at,
         )
     return shift
+
+
+def _excavator_local_shift_id(normalized):
+    # The identifier already belongs to the immutable payload. Keep legacy
+    # fingerprints byte-for-byte identical, including events with a server ID.
+    return str(normalized['payload'].get('local_shift_id') or '').strip()[:128]
+
+
+def _excavator_server_shift_id(access, normalized):
+    local_shift_id = _excavator_local_shift_id(normalized)
+    if not local_shift_id:
+        _invalid('shift_id_required', 'Не передана ссылка на смену.')
+    source = OfflineFieldEvent.objects.select_for_update(of=('self',)).filter(
+        event_id=local_shift_id,
+        event_type='excavator.shift.opened',
+        actor=access.employee,
+        access=access,
+        device_id=normalized['device_id'],
+    ).first()
+    if not source or source.status != OfflineFieldEventStatus.ACCEPTED or not source.shift_id:
+        _retry('shift_reference_pending', 'Локальная смена ещё не сопоставлена с сервером.')
+    if source.sequence >= normalized['sequence']:
+        _invalid('shift_reference_order_invalid', 'Событие должно следовать за открытием смены.')
+    return source.shift_id
+
+
+def _process_excavator_shift_opened(access, normalized):
+    from assignments.services import get_active_equipment_assignment, work_assignment_state
+    from shifts.models import EmployeeShift
+    from shifts.services import (
+        ExcavatorShiftError,
+        excavator_fuel_liters_from_percent,
+        open_excavator_shift,
+    )
+
+    local_shift_id = _excavator_local_shift_id(normalized)
+    if not local_shift_id or local_shift_id != normalized['event_id']:
+        _invalid('local_shift_id_invalid', 'Локальный ID смены должен совпадать с ID открытия.')
+    assignment = get_active_equipment_assignment(access.employee, 'excavator_operator')
+    assignment_state = work_assignment_state(access.employee, assignment)
+    if assignment_state not in {'assigned', 'assignment_conflict'} or not assignment:
+        _conflict('assignment_not_available', 'Действующая расстановка машиниста не найдена.')
+    equipment_id = _positive_int(normalized['equipment_id'], field='equipment_id')
+    if assignment.equipment_id != equipment_id:
+        _conflict('equipment_context_changed', 'Техника локальной смены не совпадает с действующей расстановкой.')
+
+    payload = normalized['payload']
+    fuel_value = payload.get('fuel')
+    fuel_limit_override = None
+    if payload.get('fuel_percent') not in (None, ''):
+        fuel_value, _, fuel_limit_override = excavator_fuel_liters_from_percent(
+            assignment.equipment,
+            payload.get('fuel_percent'),
+        )
+    try:
+        result = open_excavator_shift(
+            employee=access.employee,
+            equipment=assignment.equipment,
+            shift_type=assignment.shift_type,
+            fuel_value=fuel_value,
+            engine_hours_value=payload.get('engine_hours'),
+            client_action_id=normalized['event_id'],
+            fuel_limit_override=fuel_limit_override,
+            close_other_role_shift=payload.get('close_other_role_shift') is True,
+            confirm_face_on_start=True,
+            opened_at=normalized['occurred_at'],
+        )
+    except ExcavatorShiftError as error:
+        _conflict(
+            getattr(error, 'code', 'shift_open_failed'),
+            str(error),
+            details={
+                'field_errors': getattr(error, 'field_errors', {}),
+                **getattr(error, 'extra', {}),
+            },
+        )
+    shift = EmployeeShift.objects.select_related('equipment').get(pk=result['shift_id'])
+    return {
+        'server_ids': {'shift_id': shift.id, 'equipment_id': shift.equipment_id},
+        'version': result.get('version'),
+        'local_shift_id': local_shift_id,
+        'opened_at': shift.opened_at.isoformat(),
+        'device_occurred_at': normalized['device_occurred_at'].isoformat(),
+        'effective_occurred_at': normalized['occurred_at'].isoformat(),
+        'time_source': 'server_receipt' if normalized.get('clock_adjusted') else 'device',
+    }, {'shift': shift, 'equipment': shift.equipment}
+
+
+def _process_excavator_work_context_changed(access, normalized):
+    from trips.views import (
+        ExcavatorWorkContextApplyError,
+        apply_excavator_work_context_change,
+    )
+
+    shift = _locked_shift(access, normalized, role_code='excavator_operator')
+    try:
+        result = apply_excavator_work_context_change(
+            access=access,
+            shift=shift,
+            payload=normalized['payload'],
+            occurred_at=normalized['occurred_at'],
+            source_event_id=normalized['event_id'],
+        )
+    except ExcavatorWorkContextApplyError as error:
+        if error.temporary:
+            _retry(error.code, str(error))
+        _conflict(error.code, str(error))
+    return {
+        'server_ids': {
+            'shift_id': shift.id,
+            'equipment_id': shift.equipment_id,
+            'rock_type_id': result['rock_type_id'],
+        },
+        'version': result['version'],
+        'dump_point_ids': result['dump_point_ids'],
+        'loading_horizon': result['loading_horizon'],
+        'loading_block': result['loading_block'],
+        'work_context_changed': result['work_context_changed'],
+        'face_position_changed': result['face_position_changed'],
+    }, {'shift': shift, 'equipment': shift.equipment, 'downtime_event': result['active_downtime']}
 
 
 def _resolve_trip_reference(access, normalized):
@@ -2243,7 +2372,9 @@ def _process_excavator_loaded_via_free_bucket(access, normalized, *, shift, exca
         action_type='free_bucket_loaded', client_action_id=normalized['event_id'], trip=trip, actor=access.employee,
     )
     close_truck_waiting_loading_downtimes(truck, ended_at=normalized['occurred_at'])
-    reconcile_excavator_waiting_for_trucks(excavator, access.employee, start_when_empty=True)
+    reconcile_excavator_waiting_for_trucks(
+        excavator, access.employee, start_when_empty=True, occurred_at=normalized["occurred_at"],
+    )
     _log_discrepancy(
         access=access, code='assignment_context_changed', process='Погрузка экскаватором',
         description=(
@@ -2563,7 +2694,9 @@ def _process_excavator_loaded(access, normalized):
     for downtime in excavator_downtimes:
         downtime.ended_at = normalized['occurred_at']
         downtime.save(update_fields=['ended_at'])
-    reconcile_excavator_waiting_for_trucks(excavator, access.employee, start_when_empty=True)
+    reconcile_excavator_waiting_for_trucks(
+        excavator, access.employee, start_when_empty=True, occurred_at=normalized["occurred_at"],
+    )
     state = bump_operational_state(
         'OfflineFieldEvent:excavator_trip_loaded', event_type='trip_changed',
         object_type='Trip', object_id=trip.id,
@@ -2693,7 +2826,7 @@ def _process_excavator_loaded_cancelled(access, normalized):
         action_type='truck_loaded_cancel', client_action_id=normalized['event_id'],
         trip=trip, actor=access.employee,
     )
-    reconcile_excavator_waiting_for_trucks(trip.excavator)
+    reconcile_excavator_waiting_for_trucks(trip.excavator, occurred_at=normalized["occurred_at"])
     state = bump_operational_state(
         'OfflineFieldEvent:excavator_trip_loaded_cancelled', event_type='trip_changed',
         object_type='Trip', object_id=trip.id,
@@ -2805,7 +2938,7 @@ def _process_driver_loaded_cancelled(access, normalized):
         trip=trip,
         actor=access.employee,
     )
-    reconcile_excavator_waiting_for_trucks(excavator)
+    reconcile_excavator_waiting_for_trucks(excavator, occurred_at=normalized["occurred_at"])
     state = bump_operational_state(
         'OfflineFieldEvent:driver_manual_loaded_cancelled',
         event_type='trip_changed',
@@ -3133,12 +3266,15 @@ def _process_downtime(access, normalized, *, role_code, close):
         if downtime_id:
             event = DowntimeEvent.objects.select_for_update(of=('self',)).filter(pk=downtime_id).first()
         elif normalized['local_downtime_id']:
+            start_types = ['driver.downtime.started'] if role_code == 'driver' else [
+                'excavator.downtime.started', 'excavator.work_context.changed',
+            ]
             source = (
                 OfflineFieldEvent.objects.select_for_update(of=('self',))
                 .filter(
                     actor=access.employee, device_id=normalized['device_id'],
                     local_downtime_id=normalized['local_downtime_id'],
-                    event_type=f'{"driver" if role_code == "driver" else "excavator"}.downtime.started',
+                    event_type__in=start_types,
                     status=OfflineFieldEventStatus.ACCEPTED,
                     downtime_event__isnull=False,
                 ).order_by('sequence', 'id').first()
@@ -3208,6 +3344,14 @@ def _process_downtime(access, normalized, *, role_code, close):
                 ),
             )
         effective_occurred_at = normalized['occurred_at']
+        if role_code == 'excavator_operator' and open_event and effective_occurred_at < open_event.started_at:
+            from trips.views import EXCAVATOR_AUTO_DOWNTIME_COMMENT
+            if open_event.comment == EXCAVATOR_AUTO_DOWNTIME_COMMENT and open_event.employee_id == access.employee_id:
+                # The automatic interval is a server projection. It must not move
+                # an earlier durable manual start after its own recorded end.
+                open_event.ended_at = open_event.started_at
+                open_event.save(update_fields=['ended_at'])
+                open_event = None
         if open_event and normalized['occurred_at'] < open_event.started_at:
             effective_occurred_at = open_event.started_at
             _log_discrepancy(
@@ -3553,6 +3697,8 @@ PROCESSORS = {
     'excavator.free_bucket.accepted': _process_free_bucket_accepted,
     'excavator.free_bucket.cancelled': _process_free_bucket_cancelled,
     'excavator.free_bucket.loaded': _process_free_bucket_loaded,
+    'excavator.shift.opened': _process_excavator_shift_opened,
+    'excavator.work_context.changed': _process_excavator_work_context_changed,
     'excavator.trip.loaded': _process_excavator_loaded,
     'excavator.trip.loaded.cancelled': _process_excavator_loaded_cancelled,
     'driver.trip.unloaded': _process_driver_unloaded,
