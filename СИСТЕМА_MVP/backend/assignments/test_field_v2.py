@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from django.db import connection, transaction
-from django.test import Client, TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.test import Client, TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
 
 from core.models import OfflineFieldEvent, bump_operational_state, lock_production_state
@@ -111,6 +111,133 @@ class MasterFieldV2Fixture:
         r = self.post(e)
         self.assertEqual(r["status"], "applied", r.get("message"))
         return e
+
+class HistoricalShiftCloseTests(MasterFieldV2Fixture, TestCase):
+    root = "/mining-master/tablet/"
+
+    def previous_close(self):
+        shift = EmployeeShift.objects.create(
+            employee=self.employee, opened_by=self.employee, workplace_code="mining_master",
+            shift_type="day", opened_at=self.now - timedelta(hours=1),
+        )
+        self.grant = self.client.get(self.url, {"protocol": PROTOCOL, "device_id": self.device}).json()
+        self.local = self.grant["snapshot"]["shift"]["local_shift_id"]
+        event = {**self.event("shift.close", 1), "server_shift_id": shift.pk, "previous_event_id": None}
+        return shift, event
+
+    def reissue_previous_pin(self):
+        EmployeeAccess.objects.filter(pk=self.access.pk).update(
+            access_code="593417", status=EmployeeAccess.Status.NOT_ACTIVATED,
+            primary_code_issued_at=timezone.now(),
+        )
+
+    @override_settings(ALLOWED_HOSTS=["testserver", "mining-master.driverform.ru"])
+    def test_signed_close_before_pin_reissue_allows_next_masters_first_pin_and_work(self):
+        old_shift, original = self.previous_close()
+        envelope = self.envelope(original)
+        self.reissue_previous_pin()
+        new_master = Employee.objects.create(
+            full_name="Следующий мастер QA", phone="+79000002214", status=Employee.Status.NOT_ACTIVATED,
+        )
+        new_access = EmployeeAccess.objects.create(
+            employee=new_master, role=self.role, access_code="374829",
+            status=EmployeeAccess.Status.NOT_ACTIVATED, primary_code_issued_at=timezone.now(),
+        )
+        host = "mining-master.driverform.ru"
+        request = {"secure": True, "HTTP_HOST": host}
+        self.client = Client(enforce_csrf_checks=True)
+
+        def post(path, data, **kwargs):
+            return self.client.post(
+                path, data, HTTP_ORIGIN=f"https://{host}",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value, **request, **kwargs,
+            )
+
+        login, activate = self.root + "login/", self.root + "activate/"
+        self.assertEqual(self.client.get(login, {"intent": "login"}, **request).status_code, 200)
+        self.assertRedirects(
+            post(login, {"phone": new_master.phone, "access_code": new_access.access_code, "intent": "login"}),
+            activate, fetch_redirect_response=False,
+        )
+        self.assertRedirects(
+            post(activate, {"new_access_code": "864286", "confirm_access_code": "864286"}),
+            self.root, fetch_redirect_response=False,
+        )
+        new_access.refresh_from_db()
+        self.assertEqual(new_access.status, EmployeeAccess.Status.ACTIVATED)
+        self.assertFalse(EmployeeShift.objects.filter(employee=new_master).exists())
+        self.assertEqual(self.client.get(
+            self.url, {"protocol": PROTOCOL, "device_id": self.device}, **request,
+        ).json()["snapshot"]["blocking_shift"]["server_id"], old_shift.pk)
+
+        response = post(self.url, envelope, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["reconciliation"], "replayed_historical_close")
+        self.assertNotIn("snapshot", response.json())
+        old_shift.refresh_from_db()
+        self.assertEqual(old_shift.closed_at, self.now + timedelta(seconds=1))
+        record = OfflineFieldEvent.objects.get(event_id=original["id"])
+        self.assertEqual(record.context_snapshot["signed_bytes"], envelope["signed_bytes"])
+        self.assertEqual(record.context_snapshot["signature"], envelope["signature"])
+        self.assertEqual(record.shift_id, old_shift.pk)
+
+        self.assertRedirects(post(self.root, {"action": "start_shift"}), self.root, fetch_redirect_response=False)
+        current = EmployeeShift.objects.get(employee=new_master, closed_at__isnull=True)
+        self.assertTrue(post(self.url, envelope, content_type="application/json").json()["deduplicated"])
+        self.assertEqual(OfflineFieldEvent.objects.filter(event_id=original["id"]).count(), 1)
+        current.refresh_from_db()
+        self.assertIsNone(current.closed_at)
+
+        self.grant = self.client.get(self.url, {"protocol": PROTOCOL, "device_id": self.device}, **request).json()
+        self.local = self.grant["snapshot"]["shift"]["local_shift_id"]
+        self.now = timezone.now()
+        placement = {
+            **self.event("live.assign", 2, {"action": "assign", "truck_id": self.truck.pk,
+                "excavator_id": self.exc.pk, "expected_assignment_state_id": 0}),
+            "previous_event_id": original["id"], "server_shift_id": current.pk,
+        }
+        receipt = post(self.url, self.envelope(placement), content_type="application/json").json()
+        self.assertEqual(receipt["status"], "applied", receipt)
+        self.assertEqual(receipt["server_shift_id"], current.pk)
+
+    def test_already_closed_shift_keeps_its_server_closing_time(self):
+        shift, event = self.previous_close()
+        body = self.envelope(event)
+        closed_at = timezone.now()
+        EmployeeShift.objects.filter(pk=shift.pk).update(closed_at=closed_at)
+        self.reissue_previous_pin()
+        response = Client().post(self.url, body, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["reconciliation"], "already_closed")
+        self.assertNotIn("snapshot", response.json())
+        shift.refresh_from_db()
+        self.assertEqual(shift.closed_at, closed_at)
+
+    def test_revoked_grant_does_not_authorize_later_or_unrelated_actions(self):
+        shift, event = self.previous_close()
+        self.reissue_previous_pin()
+        for change in (
+            {"occurred_at": (timezone.now() + timedelta(seconds=1)).isoformat()},
+            {"type": "draft.save"},
+            {"server_shift_id": shift.pk + 1},
+            {"local_shift_id": str(uuid4())},
+            {"actor_id": self.employee.pk + 1},
+        ):
+            with self.subTest(change=change):
+                result = self.post({**event, **change})
+                self.assertEqual(result["code"], "access_revoked", result)
+        shift.refresh_from_db()
+        self.assertIsNone(shift.closed_at)
+        self.assertFalse(OfflineFieldEvent.objects.filter(event_id=event["id"]).exists())
+
+    def test_revoked_grant_needs_a_dated_change_to_close_an_open_shift(self):
+        shift, event = self.previous_close()
+        EmployeeAccess.objects.filter(pk=self.access.pk).update(access_code="593417")
+        self.assertEqual(self.post(event)["code"], "access_revoked")
+        shift.refresh_from_db()
+        self.assertIsNone(shift.closed_at)
+
+
 
 class MasterFieldV2Tests(MasterFieldV2Fixture, TestCase):
     def test_snapshot_batches_open_trip_references(self):

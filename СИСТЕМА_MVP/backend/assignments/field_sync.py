@@ -79,6 +79,13 @@ class FieldProblem(Exception):
         self.status = status
 
 
+class RevokedFieldGrant(FieldProblem):
+    def __init__(self, access, proof):
+        super().__init__("access_revoked", "Доступ сотрудника изменён. Нужна проверка входа.", status="auth")
+        self.access = access
+        self.proof = proof
+
+
 def _uuid(value):
     try:
         parsed = UUID(str(value))
@@ -284,9 +291,7 @@ def _ticket_access(ticket, event, *, key=None):
         .get(pk=candidate.pk)
     )
     if not _eligible(access) or proof.get("access_version") != _version(access):
-        raise FieldProblem(
-            "access_revoked", "Доступ сотрудника изменён. Нужна проверка входа.", status="auth"
-        )
+        raise RevokedFieldGrant(access, proof)
     canonical = _actor(access)
     generation = str(event.get("actor_generation") or "")
     legacy = (
@@ -567,15 +572,7 @@ def _process(access, proof, event, occurred):
     if event["type"] in field_commands.COMMANDS:
         return shift, field_commands.execute(access, event, occurred, shift=shift)
     if event["type"] == "shift.close":
-        if OfflineFieldEvent.objects.filter(
-            shift=shift, status=OfflineFieldEventStatus.ACCEPTED, occurred_at__gt=occurred
-        ).exists():
-            raise FieldProblem(
-                "time_order", "Завершение смены предшествует уже принятым действиям."
-            )
-        shift.closed_at = occurred
-        shift.closed_by = access.employee
-        shift.save(update_fields=["closed_at", "closed_by"])
+        _close_shift(access, shift, occurred)
         return shift, {}
     current = _live_state()
     if event["type"] == "draft.save":
@@ -775,6 +772,64 @@ def _resolve(access, event):
     return None, {"resolved_event_id": prior.event_id}
 
 
+def _close_shift(access, shift, occurred):
+    if OfflineFieldEvent.objects.filter(
+        shift=shift, status=OfflineFieldEventStatus.ACCEPTED, occurred_at__gt=occurred
+    ).exists():
+        raise FieldProblem("time_order", "Завершение смены предшествует уже принятым действиям.")
+    shift.closed_at = occurred
+    shift.closed_by = access.employee
+    shift.save(update_fields=["closed_at", "closed_by"])
+
+
+def _shift_for_revoked_grant(access, proof, event, key, occurred):
+    shift_id = event.get("server_shift_id")
+    generation = event.get("actor_generation")
+    if (
+        event["type"] != "shift.close" or event["payload"]
+        or type(shift_id) is not int or shift_id <= 0 or access.role.code != ROLE
+        or not generation or generation != proof.get("generation")
+        or type(event.get("actor_id")) is not int or event["actor_id"] != access.employee_id
+        or type(event.get("actor_access_id")) is not int or event["actor_access_id"] != access.pk
+        or event.get("actor_key") not in {_actor(access)["key"], _alias(generation)}
+    ):
+        return None
+
+    # This grant passed signature, device and timestamp checks before its
+    # access version was rejected. It establishes scope only for this shift.
+    device, local_id = event["device_id"], event["local_shift_id"]
+    issued_for_shift = proof.get("shift_id") == shift_id and local_id == _server_local_shift_id(device, shift_id)
+    if proof.get("shift_id") not in (None, shift_id):
+        return None
+    if not issued_for_shift and not OfflineFieldEvent.objects.filter(
+        actor_id=access.employee_id, access_id=access.pk, role_code=ROLE,
+        device_id=device, shift_id=shift_id, format_version=2, sequence__lt=event["sequence"],
+        status=OfflineFieldEventStatus.ACCEPTED, context_snapshot__local_shift_id=local_id,
+        context_snapshot__key_sha256=key.fingerprint,
+        context_snapshot__actor_generation=generation,
+    ).exists():
+        return None
+
+    # Match the ordinary write path's lock order.
+    lock_production_state()
+    shift = EmployeeShift.objects.select_for_update().filter(
+        pk=shift_id, employee_id=access.employee_id, workplace_code=ROLE,
+        equipment__isnull=True, opened_at__lte=occurred,
+    ).first()
+    if shift is None or shift.closed_at is not None:
+        return shift
+
+    granted_at = parse_datetime(proof["grant_from"])
+    changed_at = min(
+        (at for at in (access.primary_code_issued_at, access.blocked_at, access.deactivated_at)
+         if at and at > granted_at),
+        default=None,
+    )
+    # An open shift may only be changed by an action recorded before the
+    # confirmed credential change, while the original grant still applied.
+    return shift if changed_at and occurred < changed_at <= timezone.now() else None
+
+
 @transaction.atomic
 def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
     v2 = key is not None
@@ -782,9 +837,21 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
     if v2:
         fingerprint = signed_hash
         lock_idempotency_key("master-device-sequence", event["device_id"])
-    access, proof = _ticket_access(ticket, event, key=key)
+    revoked_grant = None
+    try:
+        access, proof = _ticket_access(ticket, event, key=key)
+    except RevokedFieldGrant as error:
+        if not v2:
+            raise
+        revoked_grant = error
+        access, proof = error.access, error.proof
     lock_idempotency_key("offline_field_event", event["id"])
     existing = OfflineFieldEvent.objects.select_for_update().filter(event_id=event["id"]).first()
+    previous_shift = None
+    if revoked_grant is not None:
+        previous_shift = _shift_for_revoked_grant(access, proof, event, key, occurred)
+        if previous_shift is None:
+            raise revoked_grant
     if existing:
         if (
             existing.actor_id != access.employee_id
@@ -812,7 +879,7 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
                 existing.save(update_fields=["result_payload", "updated_at"])
                 _advance_sequence(field_signing.registration(event["device_id"]))
             reply = {**existing.result_payload, "deduplicated": True}
-            if v2 and _read_grant(access, proof):
+            if v2 and revoked_grant is None and _read_grant(access, proof):
                 reply["snapshot"] = _snapshot(access, event["device_id"], v2=True)
             return reply
     lock_idempotency_key(
@@ -909,13 +976,23 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
                 "assignment.cancel",
             }
             before = _live_state()[0]["trucks"] if topology else {}
-            shift, extra = _process(access, proof, event, occurred)
+            if previous_shift is None:
+                shift, extra = _process(access, proof, event, occurred)
+            else:
+                shift = previous_shift
+                if shift.closed_at is None:
+                    _close_shift(access, shift, occurred)
+                    extra = {"reconciliation": "replayed_historical_close"}
+                else:
+                    extra = {"reconciliation": "already_closed"}
             if topology:
                 after = _live_state()[0]["trucks"]
                 extra["topology_states"] = {
                     key: val for key, val in after.items() if before.get(key) != val
                 }
             result = _reply(event, "applied")
+            if previous_shift is not None:
+                result.update(extra)
             if v2 and shift is not None:
                 result["server_shift_id"] = shift.pk
             receipt.shift = shift
@@ -950,7 +1027,7 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
                 if (
                     lock_production_state().version == state_version
                     and event["type"] != "conflict.resolve"
-                    and extra.get("reconciliation") != "unbound_duplicate_close"
+                    and extra.get("reconciliation") not in {"unbound_duplicate_close", "already_closed"}
                 ):
                     bump_operational_state(
                         "MasterField:" + event["type"],
@@ -963,7 +1040,7 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
                     )
             if "resolved_event_id" in extra:
                 result["resolved_event_id"] = extra["resolved_event_id"]
-            if not v2 or _read_grant(access, proof):
+            if not v2 or revoked_grant is None and _read_grant(access, proof):
                 result["snapshot"] = _snapshot(access, event["device_id"], v2=v2)
             if not v2:
                 receipt.result_payload = {**result, **extra}
@@ -987,7 +1064,7 @@ def _receive(ticket, event, *, key=None, signed_hash=None, envelope=None):
         final = v2 and _settles_conflict(event, status, code)
         if final:
             result["final"] = True
-        if v2 and _read_grant(access, proof):
+        if v2 and revoked_grant is None and _read_grant(access, proof):
             result["snapshot"] = _snapshot(access, event["device_id"], v2=True)
         receipt.status = (
             OfflineFieldEventStatus.RETRY if status == "retry" else OfflineFieldEventStatus.CONFLICT
