@@ -512,6 +512,57 @@ test('a pending event depending on a terminal conflict becomes attention instead
     ]);
 });
 
+test('rollback holds the ordered shift queue until the server supports the original IDs', async () => {
+    const local = storage();
+    const events = ['shift.opened', 'work_context.changed', 'trip.loaded', 'downtime.started', 'downtime.ended', 'shift.closed']
+        .map((name, i) => ({...downtimeEvent('e'+i, 'excavator.'+name, i+1),
+            depends_on: i ? ['e'+(i-1)] : [], sync_state: 'pending'}));
+    local.setItem('excavator-field-outbox-v1:rollback', JSON.stringify(events));
+    let supported = 0;
+    const delivered = new Set();
+    const requests = [];
+    const box = createOutbox({localStorage: local, queueKey: 'rollback', send: async batch => {
+        requests.push(batch.map(e => e.event_id));
+        const results = batch.map(e => {
+            if (e.sequence > supported) return {event_id:e.event_id,status:'invalid',code:'unsupported_event_type'};
+            const status = delivered.has(e.event_id) ? 'deduplicated' : 'accepted';
+            delivered.add(e.event_id);
+            return {...accepted(e),status};
+        });
+        if (results[0].event_id === 'e1' && results[0].status === 'accepted') throw Error('lost reply');
+        return {results};
+    }});
+    await box.ready();
+    await box.flush();
+    assert.deepEqual(requests, [['e0']]);
+    assert.ok((await box.pending()).every(e => e.sync_state === 'pending'));
+    supported = 1;
+    await box.retryNow();
+    assert.deepEqual(requests, [['e0'], ['e0'], ['e1']]);
+    supported = 6;
+    await box.retryNow();
+    await box.retryNow();
+    assert.deepEqual([...delivered], events.map(e => e.event_id));
+    assert.deepEqual(requests.slice(3), [['e1'], ['e1'], ['e2','e3','e4'], ['e5']]);
+    assert.deepEqual(await box.pending(), []);
+});
+
+test('reopen recovers only rollback refusals and their dependent conflicts', async () => {
+    const local = storage();
+    const rows = [
+        ['work_context.changed','invalid','unsupported_event_type'],
+        ['trip.loaded','conflict','dependency_rejected'],
+        ['shift.opened','invalid','event_role_mismatch'],
+        ['unknown','invalid','unsupported_event_type'],
+        ['shift.opened','auth_required','unsupported_event_type'],
+    ].map(([type,sync_state,last_error_code],i) => ({
+        ...downtimeEvent('e'+i,'excavator.'+type,i+1),sync_state,last_error_code,depends_on:i===1?['e0']:[]
+    }));
+    local.setItem('excavator-field-outbox-v1:rollback', JSON.stringify(rows));
+    const box = createOutbox({localStorage:local,queueKey:'rollback',send:async () => ({})});
+    assert.deepEqual((await box.ready()).map(e=>e.sync_state), ['pending','pending','invalid','invalid','auth_required']);
+});
+
 test('an older persisted next shift resumes after the original close is confirmed', async () => {
     const local = storage();
     const close = downtimeEvent('old-close', 'excavator.shift.closed', 1);

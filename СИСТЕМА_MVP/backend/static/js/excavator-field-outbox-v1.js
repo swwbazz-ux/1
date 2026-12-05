@@ -521,6 +521,14 @@
             return chain;
         }
 
+        function requiresLocalShiftSupport(event) {
+            return event.event_type === "excavator.shift.opened" || event.event_type === "excavator.work_context.changed";
+        }
+
+        function unsupportedLocalShift(event, status, code) {
+            return requiresLocalShiftSupport(event) && status === "invalid" && code === "unsupported_event_type";
+        }
+
         function eligible(events) {
             var now = Date.now();
             var blocked = Object.create(null);
@@ -539,7 +547,8 @@
                 }
                 if (event.event_type === "excavator.shift.closed" && batch.length) break;
                 batch.push(event);
-                if (batch.length >= batchSize || event.event_type === "excavator.shift.closed") break;
+                // A rolled-back server must acknowledge the new type before any later action.
+                if (batch.length >= batchSize || event.event_type === "excavator.shift.closed" || requiresLocalShiftSupport(event)) break;
             }
             return batch;
         }
@@ -602,6 +611,9 @@
                     var result = byId[event.event_id];
                     if (!result) return markRetry(event, "Сервер не подтвердил событие.");
                     var status = String(result.status || "retry");
+                    if (unsupportedLocalShift(event, status, result.code)) {
+                        return markRetry(event, "Ожидаем совместимую версию сервера.");
+                    }
                     if (status === "accepted" || status === "deduplicated") {
                         if (
                             (event.event_type === "excavator.trip.loaded" || event.event_type === "excavator.free_bucket.loaded")
@@ -693,7 +705,8 @@
                 events.forEach(function (event) {
                     var legacyCloseChallenge = event.event_type === "excavator.shift.closed"
                         && event.last_error_code === "confirmation_required" && !event.transport_result;
-                    if (recoverableDeviceClockConflict(event) || recoverableRemovedRefusal(event) || legacyCloseChallenge) {
+                    if (recoverableDeviceClockConflict(event) || recoverableRemovedRefusal(event) || legacyCloseChallenge
+                        || unsupportedLocalShift(event, event.sync_state, event.last_error_code)) {
                         recoverable[event.event_id] = true;
                     }
                 });
