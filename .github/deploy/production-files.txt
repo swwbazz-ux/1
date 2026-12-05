@@ -1,4 +1,5 @@
 СИСТЕМА_MVP/backend/core/offline_sync.py
+СИСТЕМА_MVP/backend/trips/manual_loading.py
 СИСТЕМА_MVP/backend/shifts/services.py
 СИСТЕМА_MVP/backend/static/js/driver-shift-v1.js
 СИСТЕМА_MVP/backend/static/js/excavator-field-outbox-v1.js
