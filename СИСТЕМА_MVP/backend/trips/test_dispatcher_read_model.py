@@ -1,8 +1,12 @@
 import inspect
+from datetime import timedelta
 from unittest.mock import Mock
 
 from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.utils import timezone
 
+from references.models import Equipment, EquipmentType
+from shifts.models import EmployeeShift
 from users.models import Employee, EmployeeAccess, Role
 
 from . import dispatcher_read_model
@@ -105,3 +109,34 @@ class DispatcherReadModelTests(TestCase):
         kwargs = dashboard_builder.call_args.kwargs
         self.assertIsNone(kwargs['equipment_card_ids'])
         self.assertEqual(kwargs['reporting_period'], reporting_period)
+
+    def test_open_field_shifts_feed_the_board_after_the_shift_list_limit(self):
+        now = timezone.now()
+        fixture_employees = Employee.objects.bulk_create([
+            Employee(full_name=f'QA смена {i + 1}', status=Employee.Status.ACTIVE)
+            for i in range(120)
+        ])
+        EmployeeShift.objects.bulk_create([
+            EmployeeShift(employee=employee, shift_type='day', opened_at=now - timedelta(minutes=5))
+            for employee in fixture_employees
+        ])
+        field_shifts = []
+        for type_name, workplace_code, number in (
+            ('Экскаватор', 'excavator_operator', 'QA-E-530'),
+            ('Самосвал', 'driver', 'QA-B-530'),
+        ):
+            equipment_type, _ = EquipmentType.objects.get_or_create(name=type_name)
+            equipment = Equipment.objects.create(equipment_type=equipment_type, garage_number=number)
+            employee = Employee.objects.create(full_name=number, status=Employee.Status.ACTIVE)
+            field_shifts.append(EmployeeShift.objects.create(
+                employee=employee, shift_type='day', equipment=equipment, opened_at=now,
+                workplace_code=workplace_code,
+            ))
+
+        read_model, dashboard_builder = self.build_read_model()
+
+        self.assertEqual(len(read_model.open_shifts), 120)
+        board_shifts = dashboard_builder.call_args.kwargs['open_shifts']
+        for shift in field_shifts:
+            self.assertNotIn(shift, read_model.open_shifts)
+            self.assertIn(shift, board_shifts)
