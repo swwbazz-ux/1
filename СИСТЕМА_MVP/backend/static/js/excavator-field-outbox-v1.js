@@ -130,10 +130,11 @@
         return INACTIVE_ROLE_MARKER.test(String(error.message || error || ""));
     }
 
-    function createLocalStorageAdapter(storage, queueKey) {
+    function createLocalStorageAdapter(storage, queueKey, pendingKey) {
         var key = LEGACY_PREFIX + queueKey;
         var sequenceKey = key + ":sequence";
         var confirmedKey = key + ":confirmed";
+        if (pendingKey) key = pendingKey;
         function read() {
             var parsed = JSON.parse(storage.getItem(key) || "[]");
             if (!Array.isArray(parsed)) throw new Error("Повреждена локальная очередь погрузок.");
@@ -346,8 +347,32 @@
     function createOutbox(options) {
         options = options || {};
         var queueKey = String(options.queueKey || options.accessId || "anonymous");
-        var fallback = createLocalStorageAdapter(options.localStorage, queueKey);
-        var adapterPromise = Promise.resolve(fallback);
+        var storage = options.localStorage;
+        var legacyKey = LEGACY_PREFIX + queueKey;
+        // v285 replaces its entire IndexedDB queue from legacyKey. Never expose a partial mirror there.
+        var reserveKey = "excavator-field-journal-v2:" + queueKey;
+        var legacy = createLocalStorageAdapter(storage, queueKey);
+        var fallback = createLocalStorageAdapter(storage, queueKey, reserveKey);
+        async function importLegacy(target, current) {
+            var raw = storage.getItem(legacyKey);
+            if (raw === null) return;
+            var ids = new Set(current.map(function (e) { return e.event_id; }));
+            for (var saved of await legacy.list()) {
+                if (ids.has(saved.event_id) || await target.getConfirmed(saved.event_id)) continue;
+                await target.put(saved);
+                ids.add(saved.event_id);
+                current.push(saved);
+            }
+            // Retire the old key only after every import committed.
+            if (storage.getItem(legacyKey) !== raw) throw new Error("Очередь изменилась. Откройте приложение повторно.");
+            storage.removeItem(legacyKey);
+        }
+        async function localOnly() {
+            if (!options.indexedDB && (!storage || storage.getItem(reserveKey) === null)) return legacy;
+            await importLegacy(fallback, await fallback.list());
+            return fallback;
+        }
+        var adapterPromise;
         var running = null;
         var retryTimer = null;
         var storageError = null;
@@ -356,7 +381,17 @@
         if (options.indexedDB) {
             var indexed = createIndexedDbAdapter(options.indexedDB, queueKey);
             adapterPromise = indexed.list().then(async function (current) {
-                if (!options.localStorage) return indexed;
+                if (!storage) return indexed;
+                await importLegacy(indexed, current);
+                // A temporary IndexedDB outage can leave the receipt in localStorage.
+                var confirmed = new Map((await fallback.confirmed()).map(c => [c.event.event_id, c]));
+                for (var pending of current.slice()) {
+                    var receipt = confirmed.get(pending.event_id);
+                    if (receipt && sameWireEvent(pending, receipt.event)) {
+                        await indexed.confirm(pending, receipt.result);
+                        current.splice(current.indexOf(pending), 1);
+                    }
+                }
                 function backup(event) {
                     var saved = clone(event);
                     // Recovery must request a fresh close challenge, never copy its token.
@@ -368,6 +403,10 @@
                 var ids = new Set(current.map(function (event) { return event.event_id; }));
                 for (var saved of await fallback.list()) {
                     if (ids.has(saved.event_id)) continue;
+                    var localReceipt = confirmed.get(saved.event_id);
+                    if (localReceipt && sameWireEvent(saved, localReceipt.event) && !await indexed.getConfirmed(saved.event_id)) {
+                        await indexed.confirm(saved, localReceipt.result);
+                    }
                     if (await indexed.getConfirmed(saved.event_id)) await fallback.remove(saved.event_id);
                     else await indexed.put(saved);
                 }
@@ -407,8 +446,8 @@
                         unmirrored.delete(event.event_id);
                     }
                 });
-            }, function () { return fallback; });
-        }
+            }, localOnly);
+        } else adapterPromise = localOnly();
 
         function notify(events, extra) {
             if (typeof options.onChange !== "function") return;

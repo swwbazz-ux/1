@@ -124,7 +124,7 @@ test('a quota failure keeps the prior event and the journal never copies a confi
     await box.ready();
     await box.queue(downtimeEvent('close','excavator.shift.closed',1));
     await box.flush();
-    assert.doesNotMatch(localStorage.getItem('excavator-field-outbox-v1:quota'), /private-challenge/);
+    assert.doesNotMatch(localStorage.getItem('excavator-field-journal-v2:quota'), /private-challenge/);
     const set = localStorage.setItem;
     localStorage.setItem = () => {throw new DOMException('quota', 'QuotaExceededError');};
     await assert.rejects(box.queue(loadEvent('two',2)), /Недостаточно места/);
@@ -1281,4 +1281,50 @@ test('startup-quota: old excavator load can still be delivered', async () => {
     await box.retryNow();
     assert.deepEqual(sent, ['old']);
     assert.deepEqual(await box.pending(), []);
+});
+
+test('partial reserve stays invisible to v285 and imports legacy pending without reviving receipts', async () => {
+    const indexedDB = fakeIndexedDB(), localStorage = storage(), sent = [];
+    const options = { indexedDB, queueKey:'rollback', send:async events => {
+        sent.push(...events.map(e=>e.event_id));
+        return {results:events.map(accepted)};
+    }};
+    const old = createOutbox(options);
+    await old.queue(loadEvent('done',1));
+    await old.retryNow();
+    await old.queue(loadEvent('one',2));
+    const legacy = 'excavator-field-outbox-v1:rollback';
+    const reserve = 'excavator-field-journal-v2:rollback';
+    const legacyBox = createOutbox({...options,indexedDB:null,localStorage});
+    await legacyBox.queue(loadEvent('done',1));
+    await legacyBox.queue(loadEvent('two',3));
+    const set = localStorage.setItem;
+    localStorage.setItem = (key,value) => {
+        if (key===reserve && JSON.parse(value).length>1) throw new DOMException('full','QuotaExceededError');
+        set(key,value);
+    };
+    const make = () => createOutbox({...options,localStorage});
+    assert.deepEqual((await make().ready()).map(e=>e.event_id), ['one','two']);
+    assert.equal(localStorage.getItem(legacy), null);
+    assert.deepEqual(JSON.parse(localStorage.getItem(reserve)).map(e=>e.event_id), ['one']);
+    // v285 sees only IndexedDB. Its acknowledgement leaves a stale reserve entry.
+    await createOutbox(options).retryNow();
+    assert.deepEqual(await make().ready(), []);
+    await make().retryNow();
+    assert.deepEqual(sent, ['done','one','two']);
+    assert.deepEqual(await createOutbox({...options,localStorage,indexedDB:fakeIndexedDB()}).ready(), []);
+});
+
+test('local confirmation during IndexedDB outage clears the unchanged primary event on return', async () => {
+    const indexedDB = fakeIndexedDB(), localStorage = storage(), sent = [];
+    const options = { indexedDB, localStorage, queueKey:'outage', send:async events => {
+        sent.push(...events.map(e=>e.event_id));
+        return {results:events.map(accepted)};
+    }};
+    await createOutbox(options).queue(loadEvent('saved',1));
+    await createOutbox({...options,indexedDB:null}).retryNow();
+    const back = createOutbox(options);
+    assert.deepEqual(await back.ready(), []);
+    await back.retryNow();
+    assert.deepEqual(sent,['saved']);
 });
