@@ -512,6 +512,38 @@ test('a pending event depending on a terminal conflict becomes attention instead
     ]);
 });
 
+test('an older persisted next shift resumes after the original close is confirmed', async () => {
+    const local = storage();
+    const close = downtimeEvent('old-close', 'excavator.shift.closed', 1);
+    const next = {...downtimeEvent('next-open', 'excavator.shift.opened', 2), depends_on: [close.event_id]};
+    local.setItem('excavator-field-outbox-v1:review', JSON.stringify([
+        {...close, sync_state: 'conflict', last_error_code: 'confirmation_required'},
+        {...next, sync_state: 'conflict', last_error_code: 'dependency_rejected'},
+    ]));
+    const sent = [];
+    const box = createOutbox({
+        localStorage: local, queueKey: 'review',
+        send: async events => {
+            sent.push(...events);
+            return {results: events.map(event =>
+                event.event_id === close.event_id && !event.shift_close_confirmation
+                    ? {event_id: event.event_id, status: 'conflict', code: 'confirmation_required', confirmation_token: 'test-token'}
+                    : {event_id: event.event_id, status: 'accepted', server_ids: {shift_id: 31}}
+            )};
+        },
+    });
+    await box.ready();
+    await box.flush();
+    assert.deepEqual(sent.map(event => event.event_id), [close.event_id]);
+    assert.equal((await box.pending()).find(event => event.event_id === next.event_id).sync_state, 'pending');
+    await box.confirmShiftClose(close.event_id, 'test-token');
+    await box.flush();
+    assert.deepEqual(sent.map(event => event.event_id), [close.event_id, close.event_id, next.event_id]);
+    assert.equal(sent[1].sequence, close.sequence);
+    assert.equal(sent[1].occurred_at, close.occurred_at);
+    assert.deepEqual(await box.pending(), []);
+});
+
 test('restart retries a legacy device clock conflict and its dependency chain', async () => {
     const local = storage();
     const beforeUpdate = createOutbox({

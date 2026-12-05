@@ -164,6 +164,32 @@ class OfflineEventSyncTests(TestCase):
         self.assertEqual([x['status'] for x in after], ['deduplicated'] * len(batch), after)
         self.assertEqual(Trip.objects.count(), 1)
 
+    def test_excavator_close_warning_resumes_original_envelope_and_time(self):
+        self.shift.start_engine_hours = 100
+        self.shift.save(update_fields=['start_engine_hours'])
+        occurred_at = timezone.now()
+        close = self.load_event(
+            'warning-close', event_type='excavator.shift.closed', occurred_at=occurred_at,
+            payload={'fuel_percent': 25, 'engine_hours': 113},
+        )
+        result = self.sync([close]).json()['results'][0]
+        self.assertEqual(result['code'], 'confirmation_required', result)
+        self.shift.refresh_from_db()
+        self.assertIsNone(self.shift.closed_at)
+        fingerprint = OfflineFieldEvent.objects.get(event_id='warning-close').fingerprint
+
+        close['shift_close_confirmation'] = result['confirmation_token']
+        with self.settings(EXCAVATOR_SHIFT_CLOSE_CONFIRMATION_MAX_AGE_SECONDS=-1):
+            renewed = self.sync([close]).json()['results'][0]
+        self.assertEqual(renewed['code'], 'confirmation_required', renewed)
+        close['shift_close_confirmation'] = renewed['confirmation_token']
+        accepted = self.sync([close]).json()['results'][0]
+        self.assertEqual(accepted['status'], 'accepted', accepted)
+        self.shift.refresh_from_db()
+        self.assertEqual(self.shift.closed_at, occurred_at)
+        self.assertEqual(OfflineFieldEvent.objects.get(event_id='warning-close').fingerprint, fingerprint)
+        self.assertEqual(self.sync([close]).json()['results'][0]['status'], 'deduplicated')
+
     def driver_client(self):
         client = Client()
         session = client.session

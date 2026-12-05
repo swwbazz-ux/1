@@ -6,6 +6,19 @@
     var STORE_NAME = "states";
     var STORAGE_PREFIX = "excavator-local-shift-v1:";
     var LOAD_TYPES = ["excavator.trip.loaded", "excavator.free_bucket.loaded"];
+    var writeTails = new Map();
+    var DELIVERY_TIMEOUT_MS = 2500;
+    var DELIVERY_RETRY_MS = 4000;
+
+    function withDeadline(operation) {
+        var timeout;
+        return Promise.race([
+            Promise.resolve().then(operation),
+            new Promise(function (_, reject) {
+                timeout = setTimeout(function () { reject(new Error("Тайм-аут очереди отправки.")); }, DELIVERY_TIMEOUT_MS);
+            })
+        ]).finally(function () { clearTimeout(timeout); });
+    }
 
     function clone(value) {
         return JSON.parse(JSON.stringify(value));
@@ -105,12 +118,12 @@
             });
         }
         var indexed = indexedAdapter(options.indexedDB, storageId);
-        return indexed.read().then(function () {
+        return withDeadline(function () { return indexed.read(); }).then(function () {
             if (!fallback) return indexed;
             return {
                 kind: "indexedDB+localStorage-fallback",
                 read: function () {
-                    return Promise.allSettled([indexed.read(), fallback.read()]).then(function (results) {
+                    return Promise.allSettled([withDeadline(indexed.read), fallback.read()]).then(function (results) {
                         var values = results.filter(function (result) {
                             return result.status === "fulfilled" && result.value;
                         }).map(function (result) { return result.value; });
@@ -123,7 +136,7 @@
                 },
                 write: function (state) {
                     return Promise.allSettled([
-                        indexed.write(state),
+                        withDeadline(function () { return indexed.write(state); }),
                         fallback.write(state)
                     ]).then(function (results) {
                         if (results.some(function (result) { return result.status === "fulfilled"; })) return;
@@ -173,14 +186,15 @@
 
     function loadFacts(shift) {
         var cancelled = {};
+        var confirmedTrips = new Map();
         (shift.events || []).forEach(function (entry) {
-            if (!entry || !entry.event || entry.event.event_type !== "excavator.trip.loaded.cancelled") return;
+            if (!entry || !entry.event || entry.delivery_state === "rejected" || entry.event.event_type !== "excavator.trip.loaded.cancelled") return;
             var payload = entry.event.payload || {};
             [payload.source_load_event_id, payload.load_event_id, payload.local_trip_id, entry.event.local_trip_id]
                 .filter(Boolean).forEach(function (value) { cancelled[String(value)] = true; });
         });
         return (shift.events || []).filter(function (entry) {
-            return entry && entry.event && LOAD_TYPES.indexOf(entry.event.event_type) >= 0;
+            return entry && entry.event && entry.delivery_state !== "rejected" && LOAD_TYPES.indexOf(entry.event.event_type) >= 0;
         }).map(function (entry) {
             var event = entry.event;
             var payload = event.payload || {};
@@ -194,9 +208,20 @@
                 dump_point_id: payload.dump_point_id || null,
                 dump_point: payload.dump_point_name || "Точка не определена",
                 volume_m3: volumeNumber(payload.local_volume_m3),
+                tonnage: volumeNumber(payload.local_tonnage),
                 server_trip_id: entry.server_ids && entry.server_ids.trip_id || null,
+                confirmed_version: Number(entry.server_result && entry.server_result.version || 0),
                 cancelled: Boolean(cancelled[String(event.event_id)] || cancelled[String(event.local_trip_id || "")])
             };
+        }).filter(function (fact) {
+            if (!fact.server_trip_id) return true;
+            var existing = confirmedTrips.get(fact.server_trip_id);
+            if (existing) {
+                existing.cancelled = existing.cancelled || fact.cancelled;
+                return false;
+            }
+            confirmedTrips.set(fact.server_trip_id, fact);
+            return true;
         });
     }
 
@@ -204,8 +229,8 @@
         var tripIds = new Set();
         (shift && shift.events || []).forEach(function (entry) {
             var event = entry && entry.event;
-            if (!event || event.event_type !== "excavator.trip.loaded.cancelled") return;
-            var tripId = event.trip_id || (event.payload || {}).trip_id;
+            if (!event || entry.delivery_state === "rejected" || event.event_type !== "excavator.trip.loaded.cancelled") return;
+            var tripId = event.trip_id || (event.payload || {}).trip_id || (entry.server_ids || {}).trip_id;
             if (tripId) tripIds.add(String(tripId));
         });
         (facts || []).forEach(function (fact) {
@@ -228,7 +253,7 @@
         }
         (shift && shift.events || []).forEach(function (entry) {
             var event = entry.event;
-            if (!event) return;
+            if (!event || entry.delivery_state === "rejected") return;
             var payload = event.payload || {};
             var time = event.occurred_at;
             var serverId = entry.server_ids && entry.server_ids.downtime_event_id;
@@ -304,6 +329,7 @@
             totals: {belaz: 0, nhl: 0, trip_count: 0, volume_m3: 0},
             source_trip_count: 0,
             source_trip_ids: [],
+            server_coverage: false,
             unclassified_trip_count: 0,
             unknown_volume_trip_count: 0,
             is_empty: true
@@ -344,8 +370,12 @@
             var source = serverPayload.hours.find(function (hour) {
                 return Date.parse(hour && hour.period && hour.period.start || "") === wantedStart;
             });
-            if (!source) return wanted;
+            if (!source) {
+                wanted.server_coverage = false;
+                return wanted;
+            }
             var merged = clone(source);
+            merged.server_coverage = source.period.end;
             if (source.volume_m3 != null) merged.totals.volume_m3 = source.volume_m3;
             merged.code = wanted.code;
             merged.title = wanted.title;
@@ -429,7 +459,10 @@
                 var end = Date.parse(candidate.period && candidate.period.end || "");
                 return Number.isFinite(occurred) && occurred >= start && occurred < end;
             });
-            if (hour) mergeFact(hour, fact, 1);
+            var coveredBySnapshot = hour && hour.server_coverage
+                && occurred < Date.parse(hour.server_coverage)
+                && fact.confirmed_version > 0 && fact.confirmed_version <= Number(serverPayload && serverPayload.version || 0);
+            if (hour && !coveredBySnapshot) mergeFact(hour, fact, 1);
         });
         var serverIntervals = (serverPayload && serverPayload.hours || []).flatMap(function (hour) {
             return hour.downtime_intervals || [];
@@ -453,7 +486,9 @@
         var result = {
             trip_count: Math.max(0, Number(projection.trip_count || 0)),
             volume_m3: Math.max(0, Number(projection.volume_m3 || 0)),
+            tonnage: Math.max(0, Number(projection.tonnage || 0)),
             unknown_volume_trip_count: 0,
+            unknown_tonnage_trip_count: 0,
             local_shift_id: shift ? shift.local_shift_id : ""
         };
         var facts = shift ? loadFacts(shift) : [];
@@ -464,6 +499,7 @@
             if (!cancelledTrips.has(tripId)) return;
             result.trip_count = Math.max(0, result.trip_count - 1);
             result.volume_m3 = Math.max(0, result.volume_m3 - (volumeNumber(entry[1]) || 0));
+            result.tonnage = Math.max(0, result.tonnage - (volumeNumber((projection.source_trip_tonnage || {})[tripId]) || 0));
             removedTrips.add(tripId);
         });
         facts.forEach(function (fact) {
@@ -475,6 +511,8 @@
             );
             var cancelled = fact.cancelled || cancelledTrips.has(tripId);
             if (isCovered !== cancelled) return;
+            if (!isCovered && fact.confirmed_version > 0
+                && fact.confirmed_version <= Number(projection.version || 0)) return;
             var direction = cancelled ? -1 : 1;
             result.trip_count = Math.max(0, result.trip_count + direction);
             var volume = volumeNumber(fact.volume_m3);
@@ -485,6 +523,11 @@
                 );
             } else {
                 result.volume_m3 = Math.max(0, result.volume_m3 + (direction * volume));
+            }
+            if (fact.tonnage === null) {
+                result.unknown_tonnage_trip_count = Math.max(0, result.unknown_tonnage_trip_count + direction);
+            } else {
+                result.tonnage = Math.max(0, result.tonnage + direction * fact.tonnage);
             }
         });
         return result;
@@ -502,12 +545,17 @@
         var storagePromise = createStorage(options, storageId);
         var state = null;
         var readyPromise = null;
-        var writeChain = Promise.resolve();
         var outbox = options.outbox || null;
+        var delivery = null;
+        var deliveryRequested = false;
+        var startupReconciliation = true;
+        var knownTransportEvents = new Set();
+        var deliveryRetry;
 
         function persist() {
             return storagePromise.then(function (storage) {
-                state.updated_at = new Date().toISOString();
+                var previous = Date.parse(state.updated_at || "") || 0;
+                state.updated_at = new Date(Math.max(Date.now(), previous + 1)).toISOString();
                 return storage.write(state).then(function () {
                     if (typeof options.onChange === "function") options.onChange(clone(state));
                     return clone(state);
@@ -528,57 +576,125 @@
             if (!shift) return false;
             var entry = eventEntry(shift, event.event_id);
             if (!entry) return false;
+            if (entry.delivery_state === "confirmed" && sameEvent(entry.server_result, result)) return false;
             entry.delivery_state = "confirmed";
             entry.confirmed_at = new Date().toISOString();
             entry.server_ids = clone(result && result.server_ids || {});
             entry.server_result = clone(result || {});
             if (event.event_type === "excavator.shift.opened" && entry.server_ids.shift_id) {
                 shift.server_shift_id = Number(entry.server_ids.shift_id);
+                shift.server_version = Number(result.version || 0);
                 shift.server_opened_at = result.effective_occurred_at || result.opened_at || "";
             }
             if (event.event_type === "excavator.shift.closed") shift.server_closed = true;
             return true;
         }
 
-        function replayConfirmations() {
-            if (!outbox || typeof outbox.confirmed !== "function") return Promise.resolve();
-            return outbox.confirmed().then(function (items) {
-                var changed = false;
-                (items || []).forEach(function (item) {
-                    if (item && item.event) changed = applyConfirmation(item.event, item.result || {}) || changed;
+        function applyRefusal(event, result) {
+            if (result.status !== "conflict" && result.status !== "invalid") return false;
+            var shift = findShift(state, eventLocalShiftId(event));
+            var entry = shift && eventEntry(shift, event.event_id);
+            if (!entry || entry.delivery_state === "confirmed") return false;
+            entry.delivery_state = "rejected";
+            entry.server_result = clone(result);
+            return true;
+        }
+
+        function withWrite(operation) {
+            function refreshAndWrite() {
+                return ready().then(function () { return storagePromise; }).then(function (storage) {
+                    return storage.read();
+                }).then(function (stored) {
+                    if (validIdentity(stored)) state = stored;
+                    return operation();
                 });
-                return changed ? persist() : null;
+            }
+            var locks = options.locks || (root.navigator && root.navigator.locks);
+            var result = (writeTails.get(storageId) || Promise.resolve()).then(function () {
+                return locks ? locks.request(STORAGE_PREFIX + storageId, refreshAndWrite) : refreshAndWrite();
             });
+            writeTails.set(storageId, result.catch(function () {}));
+            return result;
+        }
+
+        function pendingEntries() {
+            return state.shifts.flatMap(function (shift) { return shift.events || []; }).filter(function (entry) {
+                return entry.delivery_state === "awaiting_outbox" || entry.delivery_state === "queued";
+            }).sort(function (left, right) { return left.event.sequence - right.event.sequence; });
+        }
+
+        function scheduleDeliveryRetry() {
+            if (!outbox) return;
+            clearTimeout(deliveryRetry);
+            deliveryRetry = setTimeout(function () { recoverDelivery().catch(function () {}); }, DELIVERY_RETRY_MS);
+            if (deliveryRetry && typeof deliveryRetry.unref === "function") deliveryRetry.unref();
         }
 
         function recoverDelivery() {
             if (!outbox || typeof outbox.queue !== "function") return Promise.resolve();
-            var entries = [];
-            (state.shifts || []).forEach(function (shift) {
-                (shift.events || []).forEach(function (entry) {
-                    if (entry.delivery_state !== "confirmed") entries.push(entry);
-                });
-            });
-            var chain = Promise.resolve();
-            entries.sort(function (left, right) {
-                return Number(left.event.sequence || 0) - Number(right.event.sequence || 0);
-            }).forEach(function (entry) {
-                chain = chain.then(function () {
-                    return outbox.queue(entry.event).then(function (queued) {
-                        entry.delivery_state = queued && queued.sync_state === "confirmed" ? "confirmed" : "queued";
-                        if (queued && queued.server_result) applyConfirmation(entry.event, queued.server_result);
-                        return persist();
-                    }).catch(function () {
-                        // Delivery storage/network readiness is independent
-                        // from the durable local shift.  Keep the exact
-                        // envelope awaiting a later recovery without making
-                        // the offline shell unusable after restart.
-                        entry.delivery_state = "awaiting_outbox";
-                        return persist();
+            deliveryRequested = true;
+            if (delivery) return delivery;
+            clearTimeout(deliveryRetry);
+            delivery = ready().then(async function () {
+                var failure = false;
+                while (deliveryRequested) {
+                    deliveryRequested = false;
+                    failure = false;
+                    if (startupReconciliation && typeof outbox.confirmed === "function") {
+                        var receipts = await withDeadline(function () { return outbox.confirmed(); }).catch(function () { return null; });
+                        if (receipts) {
+                            if (receipts.length) await withWrite(function () {
+                                var changed = false;
+                                receipts.forEach(function (item) {
+                                    if (item && item.event) changed = applyConfirmation(item.event, item.result || {}) || changed;
+                                });
+                                if (changed) return persist();
+                            });
+                            startupReconciliation = false;
+                        } else failure = true;
+                    }
+                    var entries = clone(pendingEntries()).filter(function (entry) {
+                        return !knownTransportEvents.has(entry.event.event_id);
                     });
-                });
-            });
-            return chain;
+                    var deliveryStates = new Map();
+                    for (var entry of entries) {
+                        var event = entry.event;
+                        var queued;
+                        try {
+                            queued = await withDeadline(function () { return outbox.queue(event, {preserveOccurredAt: true}); });
+                        } catch (error) {
+                            failure = true;
+                            break;
+                        }
+                        deliveryStates.set(event.event_id, queued || {});
+                    }
+                    if (deliveryStates.size) await withWrite(function () {
+                        var changed = false;
+                        pendingEntries().forEach(function (item) {
+                            var result = deliveryStates.get(item.event.event_id);
+                            if (!result) return;
+                            if (result.sync_state === "confirmed" && result.server_result) {
+                                changed = applyConfirmation(item.event, result.server_result) || changed;
+                            } else if (result.sync_state === "conflict" || result.sync_state === "invalid") {
+                                changed = applyRefusal(item.event, result.transport_result || {
+                                    status: result.sync_state, code: result.last_error_code
+                                }) || changed;
+                            } else if (item.delivery_state !== "queued") {
+                                item.delivery_state = "queued";
+                                changed = true;
+                            }
+                        });
+                        if (changed) return persist();
+                    });
+                    deliveryStates.forEach(function (_, eventId) { knownTransportEvents.add(eventId); });
+                    if (typeof options.onDeliveryReady === "function") options.onDeliveryReady();
+                }
+                if (failure) scheduleDeliveryRetry();
+            }).catch(function (error) {
+                scheduleDeliveryRetry();
+                throw error;
+            }).finally(function () { delivery = null; });
+            return delivery;
         }
 
         function ready() {
@@ -586,12 +702,8 @@
             readyPromise = storagePromise.then(function (storage) { return storage.read(); }).then(function (stored) {
                 state = validIdentity(stored) ? stored : emptyState(identity);
                 state.shifts = Array.isArray(state.shifts) ? state.shifts : [];
-                return replayConfirmations().catch(function () {
-                    // Transport receipts are a secondary projection. A healthy
-                    // local ledger must remain usable while the outbox DB is down.
-                    return null;
-                });
-            }).then(recoverDelivery).then(function () { return clone(state); });
+                return clone(state);
+            });
             return readyPromise;
         }
 
@@ -600,22 +712,30 @@
         }
 
         function ensureImportedServerShift(serverShift) {
-            if (!serverShift || !serverShift.id) return Promise.resolve(null);
+            var active = currentShift();
+            var serverVersion = Number(serverShift && serverShift.version || 0);
+            var authoritative = serverShift && serverShift.authoritative && serverVersion >= Number(active && active.server_version || 0);
+            if (!serverShift || !serverShift.id) {
+                if (authoritative && active && active.server_shift_id && active.status === "open") {
+                    active.status = "closed";
+                    active.server_closed = true;
+                    var closedAt = Number(serverShift.closed_shift_id) === Number(active.server_shift_id) ? serverShift.closed_at : "";
+                    active.closed_at = closedAt || serverShift.observed_at || new Date().toISOString();
+                    return persist().then(function () { return active; });
+                }
+                return Promise.resolve(null);
+            }
             var serverId = Number(serverShift.id);
+            if (active && active.status === "open" && active.server_shift_id !== serverId
+                && (!active.server_shift_id || !authoritative)) {
+                return Promise.resolve(active);
+            }
             var existing = (state.shifts || []).find(function (shift) {
                 return Number(shift.server_shift_id || 0) === serverId;
             });
             if (existing) {
                 if (existing.status !== "closed") state.current_local_shift_id = existing.local_shift_id;
                 return Promise.resolve(existing);
-            }
-            var localCurrent = currentShift();
-            if (localCurrent && localCurrent.status === "open" && !localCurrent.server_shift_id) {
-                // A late HTML/realtime snapshot may still describe the shift
-                // that was open before this device created its durable local
-                // shift.  It is evidence to reconcile later, not permission
-                // to replace the phone's newer working context.
-                return Promise.resolve(localCurrent);
             }
             var localId = "server-shift:" + serverId;
             var imported = {
@@ -626,9 +746,16 @@
                 readings: {},
                 status: "open",
                 server_shift_id: serverId,
+                server_version: serverVersion,
                 imported: true,
                 events: []
             };
+            if (authoritative && active && active.status === "open" && active.server_shift_id
+                && active.server_shift_id !== serverId) {
+                active.status = "closed";
+                active.server_closed = true;
+                active.closed_at = serverShift.observed_at || new Date().toISOString();
+            }
             state.shifts.push(imported);
             state.current_local_shift_id = localId;
             return persist().then(function () { return imported; });
@@ -638,13 +765,17 @@
             var stateBeforeWrite = clone(state);
             var localShiftId = eventLocalShiftId(event);
             var shift = findShift(state, localShiftId);
+            var existing = shift && eventEntry(shift, event.event_id);
+            if (existing) {
+                if (!sameEvent(existing.event, event)) return Promise.reject(new Error("Локальный ID уже занят другим действием."));
+                return Promise.resolve(existing);
+            }
             if (event.event_type === "excavator.shift.opened") {
                 if (!localShiftId || localShiftId !== event.event_id) {
                     return Promise.reject(new Error("Открытие смены должно иметь устойчивый локальный ID."));
                 }
                 var active = currentShift();
                 if (active && active.status === "open") {
-                    if (active.open_event_id === event.event_id) return Promise.resolve(eventEntry(active, event.event_id));
                     return Promise.reject(new Error("Текущая смена уже открыта на телефоне."));
                 }
                 shift = shift || {
@@ -665,11 +796,6 @@
                 state.current_local_shift_id = localShiftId;
             }
             if (!shift) return Promise.reject(new Error("Локальная смена для действия не найдена."));
-            var existing = eventEntry(shift, event.event_id);
-            if (existing) {
-                if (!sameEvent(existing.event, event)) return Promise.reject(new Error("Локальный ID уже занят другим действием."));
-                return Promise.resolve(existing);
-            }
             var entry = {event: clone(event), delivery_state: "awaiting_outbox", saved_at: new Date().toISOString()};
             shift.events.push(entry);
             state.next_sequence = Math.max(Number(state.next_sequence || 1), Number(event.sequence || 0) + 1);
@@ -688,30 +814,41 @@
         }
 
         function recordAndQueue(event) {
-            var result = writeChain.then(function () { return persistAndEnqueue(event); });
-            writeChain = result.catch(function () {});
-            return result;
-        }
-
-        function persistAndEnqueue(event) {
-            return ready().then(function () { return recordEvent(event); }).then(function (entry) {
-                if (!outbox || typeof outbox.queue !== "function") return clone(event);
-                return outbox.queue(event).then(function (queued) {
-                    entry.delivery_state = queued && queued.sync_state === "confirmed" ? "confirmed" : "queued";
-                    if (queued && queued.server_result) applyConfirmation(event, queued.server_result);
-                    return persist().then(function () { return clone(event); });
-                }).catch(function () {
-                    // The immutable envelope is already in the independent ledger.
-                    // Startup recovery will enqueue exactly this event again.
-                    return persist().then(function () { return clone(event); });
-                });
+            return withWrite(function () {
+                // Reserve the sequence in the same local write as the envelope.
+                // Starting above the previous counter also preserves legacy queue order.
+                var prepared = Object.assign({}, event);
+                var existingShift = findShift(state, eventLocalShiftId(prepared));
+                var existing = existingShift && eventEntry(existingShift, prepared.event_id);
+                if (!prepared.sequence) {
+                    prepared.sequence = existing ? existing.event.sequence : Math.max(Date.now() * 1000, state.next_sequence || 1);
+                }
+                return recordEvent(prepared).then(function (entry) { return entry.event; });
+            }).then(function (prepared) {
+                recoverDelivery().catch(function () {});
+                return clone(prepared);
             });
         }
 
         function confirm(event, result) {
-            return ready().then(function () {
+            return withWrite(function () {
                 if (!applyConfirmation(event, result || {})) return false;
                 return persist().then(function () { return true; });
+            }).catch(function (error) {
+                startupReconciliation = true;
+                scheduleDeliveryRetry();
+                throw error;
+            });
+        }
+
+        function refuse(event, result) {
+            return withWrite(function () {
+                if (!applyRefusal(event, result)) return false;
+                return persist().then(function () { return true; });
+            }).catch(function (error) {
+                knownTransportEvents.delete(event.event_id);
+                scheduleDeliveryRetry();
+                throw error;
             });
         }
 
@@ -836,9 +973,14 @@
         return {
             ready: ready,
             currentShift: function () { return currentShift() ? clone(currentShift()) : null; },
-            ensureImportedServerShift: function (value) { return ready().then(function () { return ensureImportedServerShift(value); }); },
+            ensureImportedServerShift: function (value) { return withWrite(function () { return ensureImportedServerShift(value); }); },
             recordAndQueue: recordAndQueue,
             confirm: confirm,
+            refuse: refuse,
+            recoverDelivery: recoverDelivery,
+            pendingEvents: function () {
+                return ready().then(function () { return clone(pendingEntries().map(function (entry) { return entry.event; })); });
+            },
             snapshot: snapshot,
             nextSequence: nextSequence,
             events: events,

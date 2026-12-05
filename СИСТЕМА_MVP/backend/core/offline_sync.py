@@ -1036,6 +1036,8 @@ def normalize_offline_event(raw_event, *, role_code, device_id, received_at=None
     normalized['device_occurred_at'] = occurred_at
     normalized['sent_live'] = sent_live
     normalized['clock_unreliable'] = clock_unreliable
+    if event_type == 'excavator.shift.closed':
+        normalized['shift_close_confirmation'] = str(raw_event.get('shift_close_confirmation') or '')[:2048]
     normalized['clock_adjusted'] = bool(
         role_code in {'driver', 'excavator_operator'}
         and (
@@ -1227,6 +1229,7 @@ def _excavator_server_shift_id(access, normalized):
 
 
 def _process_excavator_shift_opened(access, normalized):
+    from assignments.models import AssignmentStatus, EquipmentAssignment
     from assignments.services import get_active_equipment_assignment, work_assignment_state
     from shifts.models import EmployeeShift
     from shifts.services import (
@@ -1238,15 +1241,36 @@ def _process_excavator_shift_opened(access, normalized):
     local_shift_id = _excavator_local_shift_id(normalized)
     if not local_shift_id or local_shift_id != normalized['event_id']:
         _invalid('local_shift_id_invalid', 'Локальный ID смены должен совпадать с ID открытия.')
-    assignment = get_active_equipment_assignment(access.employee, 'excavator_operator')
-    assignment_state = work_assignment_state(access.employee, assignment)
-    if assignment_state not in {'assigned', 'assignment_conflict'} or not assignment:
-        _conflict('assignment_not_available', 'Действующая расстановка машиниста не найдена.')
     equipment_id = _positive_int(normalized['equipment_id'], field='equipment_id')
+    payload = normalized['payload']
+    assignment_id = _positive_int(payload.get('assignment_id'), field='assignment_id', required=False)
+    if assignment_id:
+        occurred_at = normalized['occurred_at']
+        assignment = (
+            EquipmentAssignment.objects.within_watch(occurred_at)
+            .filter(
+                pk=assignment_id,
+                employee=access.employee,
+                equipment_id=equipment_id,
+                role__code='excavator_operator',
+                status=AssignmentStatus.ACCEPTED,
+                shift__isnull=True,
+                assigned_at__lte=occurred_at,
+            )
+            .filter(Q(ended_at__isnull=True) | Q(ended_at__gt=occurred_at))
+            .filter(Q(accepted_at__isnull=True) | Q(accepted_at__lte=occurred_at))
+            .select_related('equipment', 'equipment__model')
+            .first()
+        )
+        if not assignment:
+            _conflict('assignment_not_available', 'Назначение машиниста на момент открытия смены не подтверждено.')
+    else:
+        assignment = get_active_equipment_assignment(access.employee, 'excavator_operator')
+        assignment_state = work_assignment_state(access.employee, assignment)
+        if assignment_state not in {'assigned', 'assignment_conflict'} or not assignment:
+            _conflict('assignment_not_available', 'Действующая расстановка машиниста не найдена.')
     if assignment.equipment_id != equipment_id:
         _conflict('equipment_context_changed', 'Техника локальной смены не совпадает с действующей расстановкой.')
-
-    payload = normalized['payload']
     fuel_value = payload.get('fuel')
     fuel_limit_override = None
     if payload.get('fuel_percent') not in (None, ''):
@@ -3413,6 +3437,19 @@ def _process_shift_closed(access, normalized, *, role_code):
 
     shift = _locked_shift(access, normalized, role_code=role_code)
     if shift.closed_at:
+        if role_code == 'excavator_operator':
+            _log_discrepancy(
+                access=access,
+                code='excavator_shift_close_already_closed',
+                process='excavator.shift.closed',
+                description=f'Смена #{shift.pk} закрыта ранее в {shift.closed_at.isoformat()}. Показания телефона сохранены в квитанции.',
+            )
+            return {
+                'server_ids': {'shift_id': shift.id},
+                'closed_at': shift.closed_at.isoformat(),
+                'already_closed': True,
+                'version': _current_operational_version(),
+            }, {'shift': shift, 'equipment': shift.equipment}
         _conflict('shift_already_closed', 'Смена уже закрыта другим действием.')
     payload = normalized['payload']
     try:
@@ -3440,7 +3477,7 @@ def _process_shift_closed(access, normalized, *, role_code):
                                     else payload.get('end_engine_hours')),
                 client_action_id=normalized['event_id'],
                 submitted_fuel_percent=payload.get('fuel_percent'),
-                confirmation_token=str(payload.get('confirmation_token') or ''),
+                confirmation_token=normalized.get('shift_close_confirmation') or str(payload.get('confirmation_token') or ''),
                 expected_shift_id=shift.id,
                 occurred_at=normalized['occurred_at'],
             )
@@ -3454,6 +3491,14 @@ def _process_shift_closed(access, normalized, *, role_code):
             },
         )
     except ExcavatorShiftError as error:
+        if normalized.get('shift_close_confirmation') and error.code in {
+            'confirmation_expired', 'confirmation_invalid', 'confirmation_context_changed',
+        }:
+            return _process_shift_closed(access, {
+                **normalized,
+                'shift_close_confirmation': '',
+                'payload': {**payload, 'confirmation_token': ''},
+            }, role_code=role_code)
         _conflict(
             getattr(error, 'code', 'shift_close_failed'),
             str(error),
@@ -3468,6 +3513,7 @@ def _process_shift_closed(access, normalized, *, role_code):
     return {
         'server_ids': {'shift_id': shift.id},
         'version': result.get('version') if isinstance(result, dict) else None,
+        'closed_at': shift.closed_at.isoformat() if shift.closed_at else '',
     }, {'shift': shift, 'equipment': shift.equipment}
 
 
@@ -4094,8 +4140,7 @@ def process_one_offline_event(access, normalized):
                 )
                 dependency_chain_is_ready = False
                 if (
-                    normalized['role_code'] == 'driver'
-                    and existing.status == OfflineFieldEventStatus.CONFLICT
+                    existing.status == OfflineFieldEventStatus.CONFLICT
                     and existing.error_code == 'dependency_rejected'
                     and existing.depends_on
                 ):
@@ -4115,7 +4160,8 @@ def process_one_offline_event(access, normalized):
                             and (
                                 dependency.status == OfflineFieldEventStatus.ACCEPTED
                                 or (
-                                    dependency.status != OfflineFieldEventStatus.RETRY
+                                    normalized['role_code'] == 'driver'
+                                    and dependency.status != OfflineFieldEventStatus.RETRY
                                     and _rejected_dependency_is_other_trip(normalized, dependency)
                                 )
                             )
@@ -4177,10 +4223,17 @@ def process_one_offline_event(access, normalized):
                 removed_refusal_dependency_roots = _removed_refusal_dependency_roots(
                     existing, access, normalized,
                 )
+                confirming_close = bool(
+                    existing.event_type == 'excavator.shift.closed'
+                    and existing.error_code == 'confirmation_required'
+                    and normalized.get('shift_close_confirmation')
+                )
                 recoverable_existing_conflict = bool(
                     recoverable_clock_conflict
                     or recoverable_removed_refusal
                     or removed_refusal_dependency_roots
+                    or confirming_close
+                    or dependency_chain_is_ready
                 )
                 if existing.status != OfflineFieldEventStatus.RETRY and not recoverable_existing_conflict:
                     return _stored_result(existing, deduplicated=True)
@@ -4189,13 +4242,21 @@ def process_one_offline_event(access, normalized):
                     # receipt time. The id, sequence, dependencies and raw
                     # device timestamp stay unchanged, so no duplicate action
                     # can be created and the dependent queue keeps its order.
-                    clock_adjusted = False if (
-                        recoverable_removed_refusal or removed_refusal_dependency_roots
-                    ) else (
-                        device_clock_was_invalid
-                        if normalized['role_code'] == 'driver'
-                        else True
-                    )
+                    if confirming_close or (
+                        dependency_chain_is_ready and normalized['role_code'] == 'excavator_operator'
+                        and not recoverable_clock_conflict
+                    ):
+                        # The decision refers to the first receipt; the signed
+                        # token is transport metadata, outside the fingerprint.
+                        clock_adjusted = existing.result_payload.get('time_source') == 'server_receipt'
+                    else:
+                        clock_adjusted = False if (
+                            recoverable_removed_refusal or removed_refusal_dependency_roots
+                        ) else (
+                            device_clock_was_invalid
+                            if normalized['role_code'] == 'driver'
+                            else True
+                        )
                     normalized['device_occurred_at'] = existing.occurred_at
                     normalized['received_at'] = existing.received_at
                     normalized['clock_adjusted'] = clock_adjusted
@@ -4265,6 +4326,8 @@ def process_one_offline_event(access, normalized):
                     'server_received_at': receipt.received_at.isoformat(),
                     **problem.details,
                 }
+                if normalized['event_type'] == 'excavator.shift.closed' and normalized.get('clock_adjusted'):
+                    problem_payload['time_source'] = 'server_receipt'
                 if problem.status == OfflineFieldEventStatus.RETRY:
                     problem_payload = _removed_refusal_retry_payload(
                         receipt,

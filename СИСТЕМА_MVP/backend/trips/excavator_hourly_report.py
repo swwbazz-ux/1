@@ -70,7 +70,7 @@ def _duration_label(duration_seconds):
     return f'{duration_seconds // 60} мин'
 
 
-def build_excavator_hourly_report(excavator, *, captured_at=None):
+def build_excavator_hourly_report(excavator, *, captured_at=None, snapshot_version=0):
     captured_at = captured_at or timezone.now()
     local_now = timezone.localtime(captured_at)
     current_start = local_now.replace(minute=0, second=0, microsecond=0)
@@ -272,6 +272,7 @@ def build_excavator_hourly_report(excavator, *, captured_at=None):
 
     return {
         'schema_version': 2,
+        'version': snapshot_version,
         'generated_at': captured_at.isoformat(),
         'freshness_label': f'Данные на {local_now:%H:%M}',
         'excavator': {

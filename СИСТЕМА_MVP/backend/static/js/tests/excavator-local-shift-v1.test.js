@@ -170,10 +170,78 @@ test('OFF-02/OFF-03: a failed or lost transport write is recovered with the exac
     const restoredOutbox = fakeOutbox();
     const restarted = create({adapter, outbox: restoredOutbox});
     await restarted.ready();
+    await restarted.recoverDelivery();
 
     assert.equal(restoredOutbox.events().length, 1);
     assert.deepEqual(restoredOutbox.events()[0], open);
     assert.equal(restarted.currentShift().opened_at, open.occurred_at);
+});
+
+test('lagging transport does not wait before saving two consecutive actions or reopening the ledger', async () => {
+    const adapter = memoryAdapter();
+    let finishQueue;
+    let queuedFirst;
+    const outbox = {
+        queue: async (event, options) => {
+            assert.equal(options.preserveOccurredAt, true);
+            if (!queuedFirst) {
+                queuedFirst = event;
+                await new Promise(resolve => { finishQueue = resolve; });
+            }
+            return {sync_state: 'pending'};
+        },
+    };
+    const ledger = create({adapter, outbox});
+    const open = opening();
+    await ledger.recordAndQueue(open);
+    await ledger.recordAndQueue(load(open, 'load-while-queue-hangs', 2, '2026-09-29T00:10:00Z'));
+    const restart = create({adapter});
+    assert.deepEqual((await restart.events()).map(event => event.event_id), [open.event_id, 'load-while-queue-hangs']);
+    assert.equal(restart.currentShift().status, 'open');
+    finishQueue();
+    await ledger.recoverDelivery();
+});
+
+test('two clients writing to the same ledger retain both actions and allocate distinct sequence numbers', async () => {
+    const adapter = memoryAdapter();
+    const first = create({adapter, outbox: null});
+    const open = opening();
+    await first.recordAndQueue(open);
+    const second = create({adapter, outbox: null});
+    await second.ready();
+    const actionA = {...load(open, 'a', 2, '2026-09-29T00:10:00Z'), sequence: undefined};
+    const actionB = {...load(open, 'b', 2, '2026-09-29T00:11:00Z'), sequence: undefined};
+    const saved = await Promise.all([first.recordAndQueue(actionA), second.recordAndQueue(actionB)]);
+    assert.ok(saved[0].sequence > open.sequence);
+    assert.ok(saved[1].sequence > saved[0].sequence);
+    const retry = await first.recordAndQueue(actionA);
+    assert.equal(retry.sequence, saved[0].sequence);
+    await assert.rejects(first.recordAndQueue({...actionA, payload: {local_shift_id: open.local_shift_id}}), /Локальный ID/);
+    const restart = create({adapter, outbox: null});
+    assert.deepEqual((await restart.events()).map(event => event.event_id), [open.event_id, 'a', 'b']);
+});
+
+test('receipts remove refused loads, count a shared trip once and honor a newer server snapshot', async () => {
+    const adapter = memoryAdapter();
+    const ledger = create({adapter, outbox: null});
+    const open = opening();
+    const until = Date.parse('2026-09-29T00:30:00Z');
+    await ledger.recordAndQueue(open);
+    const first = load(open, 'first', 2, '2026-09-29T00:09:00Z');
+    const repeated = load(open, 'repeated', 3, '2026-09-29T00:10:00Z');
+    const refused = load(open, 'refused', 4, '2026-09-29T00:11:00Z');
+    for (const event of [first, repeated, refused]) await ledger.recordAndQueue(event);
+    await ledger.confirm(first, {server_ids: {trip_id: 91}, version: 10});
+    await ledger.confirm(repeated, {server_ids: {trip_id: 91}, version: 10, load_already_recorded: true});
+    await ledger.refuse(refused, {status: 'conflict', code: 'test_refusal'});
+    const restart = create({adapter, outbox: null});
+    assert.equal((await restart.hourlyReport(null, until)).hours[0].totals.trip_count, 1);
+    assert.equal((await restart.shiftSummary(null)).trip_count, 1);
+    assert.equal((await restart.events()).length, 4);
+    const snapshot = await create({outbox: null}).hourlyReport(null, until);
+    snapshot.version = 11;
+    assert.equal((await restart.hourlyReport(snapshot, until)).hours[0].totals.trip_count, 0);
+    assert.equal((await restart.shiftSummary({version: 11, trip_count: 0})).trip_count, 0);
 });
 
 test('OFF-02/OFF-09: restart keeps the local shift usable while delivery storage is still unavailable', async () => {

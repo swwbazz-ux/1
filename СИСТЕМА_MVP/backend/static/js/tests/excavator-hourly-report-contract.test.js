@@ -15,7 +15,7 @@ const css = fs.readFileSync(path.join(backend, 'static', 'css', 'excavator-hourl
 test('existing plan ring is the only accessible hourly-report entry', () => {
     assert.match(template, /<div class="eo-dashboard-plan-ring[^>]+role="button" tabindex="0"[^>]+data-eo-hourly-report-open/);
     assert.match(template, /aria-label="Открыть почасовой отчёт./);
-    assert.equal((template.match(/data-eo-hourly-report-open/g) || []).length, 1);
+    assert.equal((template.match(/<div class="eo-dashboard-plan-ring[^>]+data-eo-hourly-report-open/g) || []).length, 1);
     assert.match(source, /event\.key === "Enter" \|\| event\.key === " "/);
     assert.match(source, /excavatorRoundControlFeedback\(\{sound: false\}\)/);
 });

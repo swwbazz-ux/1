@@ -369,8 +369,8 @@ test('truck loaded outbox event carries exact assignment state and immutable con
     assert.match(source, /occurred_at:\s*markedAt/);
     assert.match(source, /local_trip_id:\s*localTripId/);
     assert.match(source, /depends_on:\s*\[[\s\S]*previous \? previous\.event_id : ""[\s\S]*\.filter/);
-    assert.match(source, /saveExcavatorEvent\(event\)\.then/);
-    assert.match(source, /fieldOutbox\.allocateSequence\(legacyExcavatorFieldSequence/);
+    assert.match(source, /return saveExcavatorEvent\(\{/);
+    assert.doesNotMatch(source, /fieldOutbox\.allocateSequence/);
     assert.match(source, /rock_type_id:/);
     assert.match(source, /invalidateExcavatorWorkRefresh\(\)/);
     assert.doesNotMatch(template, /nextExcavatorFieldSequence/);

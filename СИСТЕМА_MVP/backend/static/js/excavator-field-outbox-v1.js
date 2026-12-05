@@ -51,6 +51,8 @@
         delete value.last_error_code;
         delete value.created_session;
         delete value.created_mono;
+        delete value.transport_result;
+        delete value.shift_close_confirmation;
         return value;
     }
 
@@ -63,6 +65,7 @@
            другим событием, и действие машиниста потеряется. */
         var value = wireEvent(event);
         if (eventWasSentLive(event)) value.sent_live = true;
+        if (event.shift_close_confirmation) value.shift_close_confirmation = event.shift_close_confirmation;
         return value;
     }
 
@@ -416,7 +419,7 @@
             return adapterPromise.then(function (adapter) { return adapter.confirm(event, result); });
         }
 
-        function queue(event) {
+        function queue(event, queueOptions) {
             return list().then(function (events) {
                 var existing = events.find(function (item) { return item.event_id === event.event_id; });
                 if (existing) {
@@ -440,7 +443,7 @@
                     attempt_count: Number(event.attempt_count || 0),
                     next_retry_at: Number(event.next_retry_at || 0),
                     last_error: String(event.last_error || ""),
-                    created_session: PAGE_SESSION,
+                    created_session: queueOptions && queueOptions.preserveOccurredAt ? "" : PAGE_SESSION,
                     created_mono: monotonicNow()
                 });
                 return persist(stored).then(function () {
@@ -534,8 +537,9 @@
                     blocked[event.event_id] = true;
                     continue;
                 }
+                if (event.event_type === "excavator.shift.closed" && batch.length) break;
                 batch.push(event);
-                if (batch.length >= batchSize) break;
+                if (batch.length >= batchSize || event.event_type === "excavator.shift.closed") break;
             }
             return batch;
         }
@@ -543,7 +547,8 @@
         function markTerminalDependencyConflicts(events) {
             var rejected = Object.create(null);
             events.forEach(function (event) {
-                if (event.sync_state === "conflict" || event.sync_state === "invalid") {
+                if ((event.sync_state === "conflict" || event.sync_state === "invalid") &&
+                    event.last_error_code !== "confirmation_required") {
                     rejected[event.event_id] = true;
                 }
             });
@@ -575,7 +580,7 @@
                         last_error: message
                     }).then(function () {
                         if (typeof options.onAttention === "function") {
-                            options.onAttention(clone(event), {
+                            return options.onAttention(clone(event), {
                                 event_id: event.event_id,
                                 status: "conflict",
                                 code: "dependency_rejected",
@@ -614,9 +619,11 @@
                             sync_state: status,
                             last_error_code: String(result.code || ""),
                             last_error: String(result.message || result.error || status),
+                            transport_result: result,
+                            shift_close_confirmation: "",
                             next_retry_at: 0
                         }).then(function () {
-                            if (typeof options.onAttention === "function") options.onAttention(clone(event), clone(result));
+                            if (typeof options.onAttention === "function") return options.onAttention(clone(event), clone(result));
                         });
                     }
                     return markRetry(event, result.message || result.error || "Повторим отправку позже.");
@@ -677,15 +684,16 @@
                 var recoverable = Object.create(null);
                 confirmed.forEach(function (confirmation) {
                     if (
-                        confirmedRemovedRefusalRecovery(confirmation)
-                        && confirmation.event
-                        && confirmation.event.event_id
+                        confirmation.event && confirmation.event.event_id
+                        && (confirmedRemovedRefusalRecovery(confirmation) || confirmation.event.event_type === "excavator.shift.closed")
                     ) {
                         recoverable[confirmation.event.event_id] = true;
                     }
                 });
                 events.forEach(function (event) {
-                    if (recoverableDeviceClockConflict(event) || recoverableRemovedRefusal(event)) {
+                    var legacyCloseChallenge = event.event_type === "excavator.shift.closed"
+                        && event.last_error_code === "confirmation_required" && !event.transport_result;
+                    if (recoverableDeviceClockConflict(event) || recoverableRemovedRefusal(event) || legacyCloseChallenge) {
                         recoverable[event.event_id] = true;
                     }
                 });
@@ -745,6 +753,24 @@
             });
         }
 
+        function confirmShiftClose(eventId, token) {
+            return list().then(function (events) {
+                var event = events.find(function (entry) { return entry.event_id === eventId; });
+                if (!event || event.event_type !== "excavator.shift.closed" ||
+                    event.last_error_code !== "confirmation_required" || !token) {
+                    throw new Error("Подтверждение закрытия уже изменилось.");
+                }
+                return updateEvent(eventId, {
+                    sync_state: "pending",
+                    next_retry_at: 0,
+                    last_error_code: "",
+                    shift_close_confirmation: token
+                });
+            }).then(function () {
+                if (!root.navigator || root.navigator.onLine !== false) flush().catch(function () {});
+            });
+        }
+
         return {
             ready: restore,
             queue: queue,
@@ -759,6 +785,7 @@
             allocateSequence: allocateSequence,
             discardUnsent: discardUnsent,
             retryNow: retryNow,
+            confirmShiftClose: confirmShiftClose,
             storageKind: function () { return adapterPromise.then(function (adapter) { return adapter.kind; }); }
         };
     }

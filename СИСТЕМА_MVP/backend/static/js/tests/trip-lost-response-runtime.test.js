@@ -395,7 +395,15 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         markLastDumpTarget() {},
         showExcavatorNotice: message => notices.push(message),
         newExcavatorFieldId: prefix => prefix + "-" + (++idCount), excavatorInstallDeviceId: () => "device-A",
-        legacyExcavatorFieldSequence: () => 0,
+        availableFieldEvents: () => context.fieldOutbox.pending(),
+        needsFaceConfirmation: () => false,
+        belongsToWorkingShift: () => true,
+        refreshLocalShiftFact() {}, refreshLocalDowntime() {},
+        saveExcavatorEvent: async event => {
+            const saved = {...event, sequence: await context.fieldOutbox.allocateSequence(0)};
+            await context.fieldOutbox.queue(saved, {preserveOccurredAt: true});
+            return saved;
+        },
         cardByTruckId: () => card,
         readExcavatorAssignmentSnapshot: () => ({}), syncExcavatorAssignmentSnapshot() {}, scheduleExcavatorViewportHeightSync() {},
     };

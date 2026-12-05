@@ -140,7 +140,7 @@
             block.appendChild(element(
                 "p",
                 "eo-hourly-report__hour-empty",
-                "За этот час рейсов нет"
+                hour.server_coverage === false ? "На телефоне за этот час рейсов нет" : "За этот час рейсов нет"
             ));
         } else if (!rows.length) {
             block.appendChild(element(
@@ -191,6 +191,9 @@
                 "eo-hourly-report__unknown",
                 unknownTotal + " " + tripWord(unknownTotal) + " требуют уточнения типа самосвала"
             ));
+        }
+        if (hour.server_coverage === false) {
+            block.appendChild(element("p", "eo-hourly-report__note", "Данные сервера за этот час ещё не получены."));
         }
         var downtimeSection = renderDowntimeSection(hour);
         if (downtimeSection) block.appendChild(downtimeSection);
