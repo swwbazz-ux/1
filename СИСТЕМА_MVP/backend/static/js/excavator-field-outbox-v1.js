@@ -371,11 +371,24 @@
                     if (await indexed.getConfirmed(saved.event_id)) await fallback.remove(saved.event_id);
                     else await indexed.put(saved);
                 }
-                for (var item of current) await backup(item);
+                // A full journal must not strand events already durable before the upgrade.
+                var unmirrored = new Set();
+                for (var item of current) {
+                    try { await backup(item); }
+                    catch (error) {
+                        if (error.name !== "QuotaExceededError") throw error;
+                        unmirrored.add(item.event_id);
+                    }
+                }
                 return Object.assign({}, indexed, {
                     put: async function (event) {
                         var previous = (await fallback.list()).find(function (e) { return e.event_id === event.event_id; });
-                        await backup(event);
+                        try { await backup(event); }
+                        catch (error) {
+                            if (error.name !== "QuotaExceededError" || previous || !unmirrored.has(event.event_id)) throw error;
+                            return indexed.put(event);
+                        }
+                        unmirrored.delete(event.event_id);
                         try { return await indexed.put(event); }
                         catch (error) {
                             if (previous) await fallback.put(previous);
@@ -384,12 +397,14 @@
                         }
                     },
                     remove: async function (id) {
-                        await fallback.remove(id);
+                        if ((await fallback.list()).some(e => e.event_id === id)) await fallback.remove(id);
+                        unmirrored.delete(id);
                         return indexed.remove(id);
                     },
                     confirm: async function (event, result) {
                         await indexed.confirm(event, result);
-                        await fallback.remove(event.event_id);
+                        if ((await fallback.list()).some(e => e.event_id === event.event_id)) await fallback.remove(event.event_id);
+                        unmirrored.delete(event.event_id);
                     }
                 });
             }, function () { return fallback; });

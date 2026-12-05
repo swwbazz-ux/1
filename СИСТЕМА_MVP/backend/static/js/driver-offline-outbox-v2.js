@@ -668,13 +668,24 @@
                 await primary.put(saved);
             }
         }
-        for (var current of await primary.list()) {
-            if (String(current.access_id) === String(options.accessId)) await journal.put(current);
+        // A full journal must not strand events already durable before the upgrade.
+        var unmirrored = new Set();
+        for (var item of (await primary.list()).filter(e => String(e.access_id) === String(options.accessId))) {
+            try { await journal.put(item); }
+            catch (error) {
+                if (error.name !== "QuotaExceededError") throw error;
+                unmirrored.add(item.event_id);
+            }
         }
         return Object.assign({}, primary, {
             put: async function (event) {
                 var previous = await journal.get(event.event_id);
-                await journal.put(event);
+                try { await journal.put(event); }
+                catch (error) {
+                    if (error.name !== "QuotaExceededError" || previous || !unmirrored.has(event.event_id)) throw error;
+                    return primary.put(event);
+                }
+                unmirrored.delete(event.event_id);
                 try { return await primary.put(event); }
                 catch (error) {
                     if (previous) await journal.put(previous);
@@ -683,7 +694,8 @@
                 }
             },
             remove: async function (id) {
-                await journal.remove(id);
+                if (await journal.get(id)) await journal.remove(id);
+                unmirrored.delete(id);
                 return primary.remove(id);
             }
         });

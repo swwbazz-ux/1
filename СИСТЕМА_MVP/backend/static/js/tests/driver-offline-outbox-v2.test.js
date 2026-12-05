@@ -1632,3 +1632,20 @@ test("an inactive role parks the driver queue instead of retrying it forever", a
     assert.equal(batches.length, 2, "после восстановления роли очередь уходит сама");
     assert.equal((await box.pending()).length, 0);
 });
+
+test('startup-quota: old driver unload can still be delivered', async () => {
+    const indexedDB = fakeIndexedDB(), local = storage(), sent = [];
+    const unload = id => ({event_id:'trip'+id,event_type:'driver.trip.unloaded',trip_id:id,payload:{trip_id:id}});
+    await runtime({indexedDB,local:null}).enqueue(unload(91));
+    local.setItem = () => { throw new DOMException('full','QuotaExceededError'); };
+    const box = runtime({indexedDB,local,send:async ({events}) => {
+        sent.push(...events.map(e=>e.event_id));
+        return {results:events.map(e=>({event_id:e.event_id,status:'accepted'}))};
+    }});
+    assert.deepEqual((await box.pending()).map(e=>e.event_id), ['trip91']);
+    await assert.rejects(box.enqueue(unload(92)), /full/);
+    await box.initialize();
+    await box.flush();
+    assert.deepEqual(sent, ['trip91']);
+    assert.deepEqual(await box.pending(), []);
+});

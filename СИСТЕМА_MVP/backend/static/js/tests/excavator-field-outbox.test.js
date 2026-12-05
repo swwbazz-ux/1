@@ -1265,3 +1265,20 @@ test('an event that waited in the queue or survived a reload is not marked live'
     assert.equal(received[0].event_id, 'stale-one');
     assert.equal('sent_live' in received[0], false);
 });
+
+test('startup-quota: old excavator load can still be delivered', async () => {
+    const indexedDB = fakeIndexedDB(), localStorage = storage(), sent = [];
+    const options = {indexedDB,queueKey:'upgrade',send:async events => {
+        sent.push(...events.map(e=>e.event_id));
+        return {results:events.map(accepted)};
+    }};
+    await createOutbox(options).queue(loadEvent('old',1));
+    localStorage.setItem = () => { throw new DOMException('full','QuotaExceededError'); };
+    const box = createOutbox({...options,localStorage});
+    assert.deepEqual((await box.ready()).map(e=>e.event_id), ['old']);
+    await assert.rejects(box.queue(loadEvent('new',2)), /Недостаточно места/);
+    await box.retryNow();
+    await box.retryNow();
+    assert.deepEqual(sent, ['old']);
+    assert.deepEqual(await box.pending(), []);
+});

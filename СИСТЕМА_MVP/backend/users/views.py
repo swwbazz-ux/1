@@ -292,7 +292,7 @@ DEMO_ACCESS_CODES = [
 ]
 
 
-DRIVER_SHELL_VERSION = 'driver-mobile-shell-v392'
+DRIVER_SHELL_VERSION = 'driver-mobile-shell-v393'
 
 DRIVER_MANIFEST = {
     'id': '/driver/',
