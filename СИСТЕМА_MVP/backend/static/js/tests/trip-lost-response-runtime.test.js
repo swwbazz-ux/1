@@ -324,7 +324,7 @@ function flushPromiseChain() {
     return new Promise((resolve) => setImmediate(resolve));
 }
 
-function createExcavatorLoadFixture({loseFirstResponse = false, completed = false} = {}) {
+function createExcavatorLoadFixture({loseFirstResponse = false, completed = false, faceConfirmed = true} = {}) {
     const template = excavatorScreenSource();
     const createOutbox = require("../excavator-field-outbox-v1.js");
     const local = new MemoryStorage();
@@ -356,6 +356,8 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         };
     }
     const initialShell = makeShell();
+    initialShell.dataset.eoConfirmFaceOnStart = "true";
+    const activatedTabs = [];
     let currentShell = initialShell;
     const document = {
         hidden: false, activeElement: null,
@@ -381,7 +383,8 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         initExcavatorWorkShell() {}, bindMobileShiftScreens() {},
     };
     const context = {
-        window, document, navigator: {onLine: true}, Promise, shell: initialShell,
+        window, document, navigator: {onLine: true}, Promise, shell: initialShell, shiftId: 3, faceConfirmed,
+        activateTab: name => activatedTabs.push(name),
         freeBucketController: null, downtimeCard: null, downtimeInput: {value: ""}, transportDistanceInput: {value: "3.5"},
         truckLoadProjections,
         canTruckLoad: () => true, truckLoadBlockReason: () => "",
@@ -395,7 +398,15 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         markLastDumpTarget() {},
         showExcavatorNotice: message => notices.push(message),
         newExcavatorFieldId: prefix => prefix + "-" + (++idCount), excavatorInstallDeviceId: () => "device-A",
-        legacyExcavatorFieldSequence: () => 0,
+        availableFieldEvents: () => context.fieldOutbox.pending(),
+        ledger: {currentShift: () => ({status: "open"})},
+        belongsToWorkingShift: () => true,
+        refreshLocalShiftFact() {}, refreshLocalDowntime() {},
+        saveExcavatorEvent: async event => {
+            const saved = {...event, sequence: await context.fieldOutbox.allocateSequence(0)};
+            await context.fieldOutbox.queue(saved, {preserveOccurredAt: true});
+            return saved;
+        },
         cardByTruckId: () => card,
         readExcavatorAssignmentSnapshot: () => ({}), syncExcavatorAssignmentSnapshot() {}, scheduleExcavatorViewportHeightSync() {},
     };
@@ -426,7 +437,7 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
             "window.applyOperationalStateRefresh = function (context)",
             "window.confirmExcavatorFieldEvent = function (event, result)",
             "function rememberTruckLoadProjection(card, eventId, snapshot)",
-            "function postTruckLoaded(",
+            "function hasOpenShift()", "function needsFaceConfirmation()", "function postTruckLoaded(",
         ].map(signature => extractBraceBlock(template, signature, signature)),
     ];
     vm.runInNewContext(declarations.join(";\n"), context);
@@ -434,13 +445,24 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         load: () => context.postTruckLoaded(card, dumpTarget), outbox, restartOutbox: newOutbox,
         refresh: () => window.applyOperationalStateRefresh({version: 101}),
         failRefresh(value) {failFragment = value;},
-        requests, reconcile, card, badge, document, notices, voiceCalls,
+        requests, reconcile, card, badge, document, notices, voiceCalls, activatedTabs,
         loadProjection: () => truckLoadProjections.get(card),
         serverTripCount: () => serverTripCount, serverActionCount: () => serverActions.size,
         generated: () => idCount, restoredCards: () => restoredCards,
         fragmentCount: () => fragmentCount, terminal: () => currentShell.terminal,
     };
 }
+
+test("an unconfirmed excavator face redirects loading before allocating or sending an event", async () => {
+    const r = createExcavatorLoadFixture({faceConfirmed: false});
+    r.load();
+    await flushPromiseChain();
+    assert.deepEqual(r.activatedTabs, ["face"]);
+    assert.equal(r.generated(), 0);
+    assert.deepEqual(await r.outbox.pending(), []);
+    assert.equal(r.requests.length, 0);
+    assert.equal(r.serverTripCount(), 0);
+});
 
 test("production Excavator load survives a lost response and a restarted durable outbox retries the identical event", async () => {
     const r = createExcavatorLoadFixture({loseFirstResponse: true});

@@ -68,6 +68,7 @@ from shifts.services import (
     ExcavatorShiftError,
     aggregate_completed_trip_facts_by_shift,
     calculate_open_shift_progress,
+    calculate_plan_group_progress_from_facts,
     calculate_unstaffed_truck_plans,
     calculate_progress_from_snapshot_facts,
     calculate_truck_shift_progress_batch,
@@ -77,6 +78,7 @@ from shifts.services import (
     excavator_fuel_liters_from_percent,
     find_other_role_open_shift,
     format_progress_percent,
+    get_equipment_plan_group,
     other_role_shift_flag,
     other_role_shift_prompt,
     plan_status_label,
@@ -459,26 +461,33 @@ def downtime_event_payload(event, *, action='', closed=False):
     }
 
 
-def equipment_shift_downtime_seconds_by_reason(equipment, shift, *, until=None):
+def equipment_shift_downtime_intervals(equipment, shift, calculation_end):
     if not equipment or not shift or not shift.opened_at:
-        return {}
-    calculation_end = until or timezone.now()
+        return []
     source_period_end = shift.closed_at or calculation_end
     if source_period_end <= shift.opened_at:
-        return {}
-    events = (
+        return []
+    return list(
         DowntimeEvent.objects
         .filter(
             equipment=equipment,
             started_at__gte=shift.opened_at,
             started_at__lt=source_period_end,
         )
+        .values('id', 'reason_id', 'started_at', 'ended_at')
     )
+
+
+def equipment_shift_downtime_seconds_by_reason(equipment, shift, *, until=None, intervals=None):
+    calculation_end = until or timezone.now()
+    if intervals is None:
+        intervals = equipment_shift_downtime_intervals(equipment, shift, calculation_end)
     totals = {}
-    for event in events.only('reason_id', 'started_at', 'ended_at'):
-        event_end = min(event.ended_at or calculation_end, calculation_end)
-        elapsed_seconds = max(0, int((event_end - event.started_at).total_seconds()))
-        totals[event.reason_id] = totals.get(event.reason_id, 0) + elapsed_seconds
+    for event in intervals:
+        event_end = min(event['ended_at'] or calculation_end, calculation_end)
+        elapsed_seconds = max(0, int((event_end - event['started_at']).total_seconds()))
+        reason_id = event['reason_id']
+        totals[reason_id] = totals.get(reason_id, 0) + elapsed_seconds
     return totals
 
 
@@ -496,10 +505,12 @@ def downtime_event_counts_towards_shift(event, shift):
 
 def excavator_downtime_totals_payload(excavator, shift, *, calculated_at=None):
     calculated_at = calculated_at or timezone.now()
+    intervals = equipment_shift_downtime_intervals(excavator, shift, calculated_at)
     reason_totals = equipment_shift_downtime_seconds_by_reason(
         excavator,
         shift,
         until=calculated_at,
+        intervals=intervals,
     )
     shift_total_seconds = sum(reason_totals.values())
     return {
@@ -507,6 +518,7 @@ def excavator_downtime_totals_payload(excavator, shift, *, calculated_at=None):
         'shift_total_seconds': shift_total_seconds,
         'shift_total_label': format_duration_label(shift_total_seconds),
         'reason_totals': reason_totals,
+        'downtime_intervals': intervals,
     }
 
 
@@ -607,7 +619,7 @@ EXCAVATOR_SERVICE_WORKER_JS = r"""
 const APP_CONTRACT_VERSION = "pwa-contract-v1";
 const ROLE_CODE = "excavator_operator";
 const CACHE_PREFIX = "excavator-mobile-shell-";
-const CACHE_NAME = "excavator-mobile-shell-v285";
+const CACHE_NAME = "excavator-mobile-shell-v293";
 const APP_SHELL_URL = "/excavator/work/";
 const MANIFEST_URL = "/excavator.webmanifest";
 const PRIVACY_POLICY_PATH = "/company/privacy/";
@@ -621,32 +633,33 @@ const CORE_ASSETS = [
   "/static/js/role-readonly.js",
   "/static/css/app.css?v=__STATIC_ASSET_RELEASE__",
   "/static/css/excavator-manual-loading-v1.css?v=4",
-  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v285",
-  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v285",
-  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v285",
-  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v285",
-  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v285",
-  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v285",
-  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v285",
+  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v293",
+  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v293",
+  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v293",
+  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v293",
+  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v293",
+  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v293",
+  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v293",
   "/static/css/mobile-role-login-v1.css",
-  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v285",
-  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v285",
-  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v285",
+  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v293",
+  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v293",
+  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v293",
   "/static/css/excavator-offline-v1.css?v=1",
   "/static/css/native-app-update-v1.css",
   "/static/favicon.ico",
@@ -837,8 +850,12 @@ async function migratePreviousExcavatorCache(cacheNames) {
 
 async function networkFirst(request, fallbackUrl, responseValidator) {
   const cache = await caches.open(CACHE_NAME);
+  const fallback = () => cache.match(request).then(response => response || (fallbackUrl ? cache.match(fallbackUrl) : null));
+  const controller = responseValidator && typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 1800) : null;
   try {
-    const response = await fetch(request);
+    const response = await fetch(request, controller ? {signal: controller.signal} : undefined);
+    if (responseValidator && response.status >= 500) return await fallback() || response;
     const canCache = response && response.ok &&
       (!responseValidator || await responseValidator(response));
     if (canCache) {
@@ -855,6 +872,8 @@ async function networkFirst(request, fallbackUrl, responseValidator) {
         status: 503,
         headers: { "Content-Type": "text/plain; charset=utf-8" }
       });
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -3845,7 +3864,7 @@ def excavator_auto_downtime_reason(excavator, reason_name):
     )
 
 
-def start_excavator_auto_downtime(excavator, employee, reason_name, *, replace_active=False):
+def start_excavator_auto_downtime(excavator, employee, reason_name, *, replace_active=False, occurred_at=None):
     reason = excavator_auto_downtime_reason(excavator, reason_name)
     if not reason:
         return None
@@ -3866,7 +3885,9 @@ def start_excavator_auto_downtime(excavator, employee, reason_name, *, replace_a
                 return event
         if active_events and not replace_active:
             return None
-        now = timezone.now()
+        now = occurred_at or timezone.now()
+        if any(event.started_at > now for event in active_events):
+            return None
         for event in active_events:
             event.ended_at = now
             event.save(update_fields=['ended_at'])
@@ -3879,10 +3900,10 @@ def start_excavator_auto_downtime(excavator, employee, reason_name, *, replace_a
         )
 
 
-def close_excavator_auto_downtime(excavator, reason_name):
+def close_excavator_auto_downtime(excavator, reason_name, *, occurred_at=None):
     if not excavator:
         return 0
-    now = timezone.now()
+    now = occurred_at or timezone.now()
     closed = 0
     with transaction.atomic():
         excavator = Equipment.objects.select_for_update().get(pk=excavator.pk)
@@ -3893,6 +3914,7 @@ def close_excavator_auto_downtime(excavator, reason_name):
                 equipment=excavator,
                 reason__name=reason_name,
                 ended_at__isnull=True,
+                started_at__lte=now,
                 comment=EXCAVATOR_AUTO_DOWNTIME_COMMENT,
             )
         )
@@ -3986,7 +4008,7 @@ def excavator_assigned_truck_counts(excavator):
     return len(assignments), loadable, has_inactive_assigned_truck, all_driver_shifts_open
 
 
-def reconcile_excavator_waiting_for_trucks(excavator, employee=None, *, start_when_empty=False):
+def reconcile_excavator_waiting_for_trucks(excavator, employee=None, *, start_when_empty=False, occurred_at=None):
     if not excavator:
         return None
     with transaction.atomic():
@@ -3995,13 +4017,14 @@ def reconcile_excavator_waiting_for_trucks(excavator, employee=None, *, start_wh
         # Ручная погрузка доступна и без смены водителя. Для учёта
         # автоматического ожидания у всей назначенной техники нужна смена.
         if loadable or not assigned_total or has_inactive or not all_driver_shifts_open:
-            close_excavator_auto_downtime(excavator, EXCAVATOR_AUTO_DOWNTIME_WAITING_TRUCKS)
+            close_excavator_auto_downtime(excavator, EXCAVATOR_AUTO_DOWNTIME_WAITING_TRUCKS, occurred_at=occurred_at)
             return None
         if start_when_empty:
             return start_excavator_auto_downtime(
                 excavator,
                 employee,
                 EXCAVATOR_AUTO_DOWNTIME_WAITING_TRUCKS,
+                occurred_at=occurred_at,
             )
         return None
 
@@ -4194,6 +4217,128 @@ def save_excavator_work_context(
             setting.changed_by = actor
             setting.save()
     return placement
+
+
+class ExcavatorWorkContextApplyError(Exception):
+    def __init__(self, code, message, *, temporary=False):
+        super().__init__(message)
+        self.code = code
+        self.temporary = temporary
+
+
+def apply_excavator_work_context_change(
+    *, access, shift, payload, occurred_at, source_event_id,
+):
+    """Apply the operator's durable face snapshot without an HTTP session.
+
+    The same role/reference restrictions as the online form are retained.  The
+    immutable OfflineFieldEvent remains the action-time audit source; this
+    helper changes only the already existing ExcavatorPlacement projection.
+    """
+    current_excavator = (
+        Equipment.objects.select_for_update(of=('self',))
+        .select_related('equipment_type')
+        .get(pk=shift.equipment_id)
+    )
+    form = restrict_excavator_trip_form(
+        TripCreateForm(excavator_operator=access.employee),
+        current_excavator,
+        shift,
+    )
+    rock_queryset = form.fields['rock_type'].queryset
+    dump_point_queryset = form.fields['dump_point'].queryset
+    rock_type_id = payload.get('rock_type_id') or payload.get('rock_type')
+    rock_type = rock_queryset.filter(id=rock_type_id).first()
+    if not rock_type:
+        if RockType.objects.filter(id=rock_type_id, is_active=True).exists():
+            raise ExcavatorWorkContextApplyError(
+                'rock_reference_incomplete',
+                'Для выбранной породы не настроены плотность, коэффициент разрыхления '
+                'или кубатура назначенных самосвалов.',
+            )
+        raise ExcavatorWorkContextApplyError(
+            'rock_reference_changed',
+            'Порода больше недоступна в подготовленном справочнике.',
+        )
+
+    placement = (
+        ExcavatorPlacement.objects.select_for_update(of=('self',))
+        .select_related('work_rock_type', 'work_dump_point')
+        .filter(excavator=current_excavator)
+        .first()
+    )
+    destinations = parse_excavator_operator_destinations(
+        payload,
+        dump_point_queryset,
+        placement,
+    )
+    if not destinations or (payload.get('dump_point_ids') and set(map(str, payload['dump_point_ids'])) != {str(row['dump_point'].id) for row in destinations}):
+        raise ExcavatorWorkContextApplyError(
+            'dump_point_reference_changed',
+            'Ни одна выбранная точка разгрузки больше не доступна в подготовленном справочнике.',
+        )
+    dump_points = [row['dump_point'] for row in destinations]
+    loading_horizon = normalize_excavator_numeric_setting(payload.get('loading_horizon'))
+    loading_block = normalize_excavator_numeric_setting(payload.get('loading_block'))
+    work_context_changed = excavator_work_context_changed(
+        placement,
+        None,
+        rock_type=rock_type,
+        dump_points=dump_points,
+        loading_horizon=loading_horizon,
+        loading_block=loading_block,
+    )
+    face_position_changed = excavator_face_position_changed(
+        placement,
+        loading_horizon=loading_horizon,
+        loading_block=loading_block,
+    )
+    save_excavator_work_context(
+        current_excavator=current_excavator,
+        actor=access.employee,
+        rock_type=rock_type,
+        dump_points=dump_points,
+        loading_horizon=loading_horizon,
+        loading_block=loading_block,
+        destination_settings=destinations,
+    )
+    active_downtime = None
+    if face_position_changed:
+        active_downtime = start_excavator_auto_downtime(
+            current_excavator,
+            access.employee,
+            EXCAVATOR_AUTO_DOWNTIME_TRANSFER,
+            replace_active=True,
+            occurred_at=occurred_at,
+        )
+    state = bump_operational_state(
+        'OfflineFieldEvent:excavator_work_context',
+        event_type='equipment_changed',
+        object_type='Equipment',
+        object_id=current_excavator.id,
+        payload={
+            'action': 'excavator_work_settings',
+            'excavator_id': current_excavator.id,
+            'rock_type_id': rock_type.id,
+            'dump_point_ids': [point.id for point in dump_points],
+            'loading_horizon': loading_horizon,
+            'loading_block': loading_block,
+            'face_position_changed': face_position_changed,
+            'source_event_id': source_event_id,
+            'occurred_at': occurred_at.isoformat(),
+        },
+    )
+    return {
+        'rock_type_id': rock_type.id,
+        'dump_point_ids': [point.id for point in dump_points],
+        'loading_horizon': loading_horizon,
+        'loading_block': loading_block,
+        'work_context_changed': work_context_changed,
+        'face_position_changed': face_position_changed,
+        'active_downtime_reason': str(active_downtime.reason) if active_downtime else '',
+        'active_downtime': active_downtime,
+        'version': state.version,
+    }
 
 
 def normalize_excavator_numeric_setting(value, *, max_length=16):
@@ -5240,11 +5385,8 @@ def excavator_hourly_report_view(request):
             'error': 'Нет открытой смены Экскаваторщика.',
         }, status=409)
 
-    payload = build_excavator_hourly_report(open_shift.equipment)
-    payload.update({
-        'ok': True,
-        'version': get_operational_state_version(),
-    })
+    payload = build_excavator_hourly_report(open_shift.equipment, snapshot_version=get_operational_state_version())
+    payload['ok'] = True
     response = JsonResponse(payload)
     response['Cache-Control'] = 'no-store'
     return response
@@ -5273,14 +5415,14 @@ def excavator_work_view(request):
     reconcile_expired_free_bucket_acceptances()
     reconcile_expired_manual_trips()
 
+    shift_projection_version = get_operational_state_version()
     open_shift = get_excavator_open_shift(access.employee)
     work_assignment, assignment_state = excavator_workplace_from_request(request, access)
-    current_excavator = open_shift.equipment if open_shift else None
-    reconcile_excavator_waiting_for_trucks(
-        current_excavator,
-        access.employee,
-        start_when_empty=bool(open_shift),
+    current_excavator = open_shift.equipment if open_shift else (
+        work_assignment.equipment if work_assignment and assignment_state == 'assigned' else None
     )
+    if open_shift:
+        reconcile_excavator_waiting_for_trucks(current_excavator, access.employee, start_when_empty=True)
     shift_start_excavator = current_excavator or (work_assignment.equipment if work_assignment else None)
     equipment_open_shift = None
     if shift_start_excavator and not open_shift:
@@ -5899,6 +6041,21 @@ def excavator_work_view(request):
                 },
             )
 
+    from shifts.equipment_plan_groups import equipment_is_belaz_truck, equipment_is_nhl_truck
+
+    def local_fleet_code(truck):
+        if equipment_is_belaz_truck(truck):
+            return 'belaz'
+        if equipment_is_nhl_truck(truck):
+            return 'nhl'
+        return 'unknown'
+
+    volumes_by_model = defaultdict(dict)
+    for rule in TruckCapacityRule.objects.filter(
+        equipment_model_id__in=Equipment.objects.filter(equipment_type__name='Самосвал').values('model_id'),
+    ).values('equipment_model_id', 'rock_type_id', 'volume_m3'):
+        volumes_by_model[rule['equipment_model_id']][rule['rock_type_id']] = str(rule['volume_m3'])
+
     truck_cards = []
     for assignment in available_assignments:
         if assignment.truck_id in outgoing_sent_truck_ids:
@@ -5940,6 +6097,8 @@ def excavator_work_view(request):
         truck_cards.append({
             'assignment': assignment,
             'manual_available': manual_available,
+            'fleet_code': local_fleet_code(assignment.truck),
+            'volume_for_rock': json.dumps(volumes_by_model[assignment.truck.model_id]),
             'driver_presence_code': participation['code'],
             'driver_presence_label': participation['label'],
             'open_trip_id': active_trip.pk if active_trip else '',
@@ -6061,6 +6220,9 @@ def excavator_work_view(request):
             'id': truck.id,
             'number': equipment_number(truck),
             'truck_type': truck_type,
+            'fleet_code': local_fleet_code(truck),
+            'volume_for_rock': volumes_by_model[truck.model_id],
+            'body_volume_m3': str(truck.model.body_volume_m3 or '') if truck.model_id else '',
             'model': model_name,
             'is_active': bool(truck.is_active),
             'can_accept_free_bucket': bool(
@@ -6126,10 +6288,14 @@ def excavator_work_view(request):
         )
 
     downtime_calculated_at = timezone.now()
+    shift_downtime_intervals = equipment_shift_downtime_intervals(
+        current_excavator, open_shift, downtime_calculated_at,
+    )
     downtime_reason_totals = equipment_shift_downtime_seconds_by_reason(
         current_excavator,
         open_shift,
         until=downtime_calculated_at,
+        intervals=shift_downtime_intervals,
     )
 
     def downtime_reason_card(reason):
@@ -6176,6 +6342,14 @@ def excavator_work_view(request):
     selected_dump_point = dump_points[0] if dump_points else None
     shift_progress = calculate_open_shift_progress(open_shift)
     shift_plan = plan_progress_display_context(shift_progress)
+    offline_plan = shift_plan
+    if not open_shift and current_excavator and work_assignment:
+        offline_plan = plan_progress_display_context(calculate_plan_group_progress_from_facts(
+            current_excavator,
+            get_equipment_plan_group(current_excavator),
+            production_work_date_for_shift(timezone.now(), work_assignment.shift_type),
+            work_assignment.shift_type,
+        ))
     shift_plan_percent = shift_plan['percent']
     shift_plan_visual = progress_cycle_visual_context(shift_plan_percent if shift_plan['has_plan'] else 0)
 
@@ -6318,20 +6492,58 @@ def excavator_work_view(request):
         if point_id:
             active_trips_by_dump_id[point_id].append(trip)
 
+    summary_shift = open_shift
+    if not open_shift and previous_equipment_shift and previous_equipment_shift.employee_id == access.employee_id:
+        summary_shift = previous_equipment_shift
     shift_trip_queryset = Trip.objects.none()
-    if open_shift:
+    if summary_shift:
         shift_trip_queryset = Trip.objects.filter(
-            loading_shift=open_shift,
+            loading_shift=summary_shift,
         ).exclude(status=TripStatus.CANCELLED)
 
-    completed_shift_count = shift_trip_queryset.count()
-    completed_shift_volume = shift_trip_queryset.aggregate(total=Sum('volume_m3'))['total'] or Decimal('0')
+    shift_trips = list(shift_trip_queryset.values_list('pk', 'volume_m3', 'tonnage'))
+    shift_trip_ids = [trip_id for trip_id, _, _ in shift_trips]
+    completed_shift_count = len(shift_trips)
+    completed_shift_volume = sum((volume for _, volume, _ in shift_trips if volume is not None), Decimal('0'))
+    def projection_plan(plan, *, local):
+        return {
+            'mode': plan['calculation_mode'],
+            'value': str(plan['value']) if plan['has_plan'] else '',
+            'status': plan['status'],
+            'local': local and plan['calculation_mode'] in {
+                PlanCalculationMode.TRIPS, PlanCalculationMode.VOLUME, PlanCalculationMode.TONNAGE,
+            },
+        }
+
+    summary_plan = (
+        plan_progress_display_context(calculate_progress_from_snapshot_facts(summary_shift))
+        if summary_shift and summary_shift != open_shift else shift_plan
+    )
+    offline_shift_projection = {
+        'shift_id': summary_shift.pk if summary_shift else None,
+        'closed_at': summary_shift.closed_at.isoformat() if summary_shift and summary_shift.closed_at else '',
+        'version': shift_projection_version,
+        'trip_count': completed_shift_count,
+        'volume_m3': str(completed_shift_volume),
+        'tonnage': str(sum((tonnage for _, _, tonnage in shift_trips if tonnage is not None), Decimal('0'))),
+        'source_trip_ids': shift_trip_ids,
+        'source_trip_volumes_m3': {trip_id: str(volume) if volume is not None else None for trip_id, volume, _ in shift_trips},
+        'source_trip_tonnage': {trip_id: str(tonnage) if tonnage is not None else None for trip_id, _, tonnage in shift_trips},
+        'source_event_ids': list(TripClientAction.objects.filter(
+            trip_id__in=shift_trip_ids, action_type__in=('truck_loaded', 'free_bucket_loaded'),
+        ).values_list('client_action_id', flat=True)),
+        'downtime_intervals': shift_downtime_intervals if open_shift else equipment_shift_downtime_intervals(
+            current_excavator, summary_shift, downtime_calculated_at,
+        ),
+        'plan': projection_plan(summary_plan, local=bool(summary_shift and summary_shift.plan_status)),
+        'prepared_plan': projection_plan(offline_plan, local=not open_shift or bool(open_shift.plan_status)),
+    }
     shift_fact_label = 'Факт'
     shift_fact_value = format_whole_value_with_unit(completed_shift_volume, 'м³')
     shift_fact_meta = f'{completed_shift_count} маш.'
 
     completed_by_dump_id = defaultdict(int)
-    completed_face_queryset = shift_trip_queryset
+    completed_face_queryset = shift_trip_queryset if open_shift else Trip.objects.none()
     if face_horizon:
         completed_face_queryset = completed_face_queryset.filter(loading_horizon=face_horizon)
     if face_block:
@@ -6431,6 +6643,8 @@ def excavator_work_view(request):
             'excavator_label': excavator_operator_label(current_excavator or shift_start_excavator) if (current_excavator or shift_start_excavator) else 'Не назначен',
             'work_assignment': work_assignment,
             'work_assignment_state': assignment_state,
+            'work_assignment_shift_type': work_assignment.shift_type if work_assignment else '',
+            'offline_start_prepared': bool(work_assignment and assignment_state == 'assigned' and shift_fuel_limit > 0),
             'work_assignment_error': work_assignment_error_message(assignment_state),
             'work_assignment_shift_label': work_assignment.work_shift_label if work_assignment else '',
             'equipment_open_shift': equipment_open_shift,
@@ -6456,6 +6670,7 @@ def excavator_work_view(request):
             'shift_fact_label': shift_fact_label,
             'shift_fact_value': shift_fact_value,
             'shift_fact_meta': shift_fact_meta,
+            'offline_shift_projection': offline_shift_projection,
             'shift_fuel_display': excavator_fuel_percent_from_liters(
                 open_shift.end_fuel if open_shift else getattr(previous_equipment_shift, 'end_fuel', None),
                 shift_fuel_limit,
@@ -6493,6 +6708,7 @@ def excavator_work_view(request):
                 # restore the temporary cards and the offline truck directory.
                 'free_bucket_truck_directory': free_bucket_truck_directory,
                 'free_bucket_cards': free_bucket_cards,
+                'offline_shift_projection': offline_shift_projection,
             },
         )
     return response

@@ -15,7 +15,7 @@ const css = fs.readFileSync(path.join(backend, 'static', 'css', 'excavator-hourl
 test('existing plan ring is the only accessible hourly-report entry', () => {
     assert.match(template, /<div class="eo-dashboard-plan-ring[^>]+role="button" tabindex="0"[^>]+data-eo-hourly-report-open/);
     assert.match(template, /aria-label="Открыть почасовой отчёт./);
-    assert.equal((template.match(/data-eo-hourly-report-open/g) || []).length, 1);
+    assert.equal((template.match(/<div class="eo-dashboard-plan-ring[^>]+data-eo-hourly-report-open/g) || []).length, 1);
     assert.match(source, /event\.key === "Enter" \|\| event\.key === " "/);
     assert.match(source, /excavatorRoundControlFeedback\(\{sound: false\}\)/);
 });
@@ -27,7 +27,7 @@ test('report remains outside replaceable shell without blocking operational refr
     const unsafeEnd = template.indexOf('function parseOperationalPayloadVersion', unsafeStart);
     assert.ok(mainEnd > 0 && modal > mainEnd);
     assert.doesNotMatch(template.slice(unsafeStart, unsafeEnd), /data-eo-hourly-report-modal/);
-    assert.match(source, /setUnderlyingBlocked\(true\);\s*requestReport\("live-update"\)/);
+    assert.match(source, /setUnderlyingBlocked\(true\);\s*if \(!retryScheduled \|\| event\.type !== "operational-state-refresh-applied"\) \{\s*requestReport\(\)/);
 });
 
 test('server schema renders current then previous as independent three-column blocks', () => {
@@ -58,8 +58,12 @@ test('report lifecycle is coalesced, stale guarded and closes only once', () => 
 test('offline cache is explicit and unresolved local loads are not claimed', () => {
     assert.match(source, /eo-hourly-report-v3:/);
     assert.match(source, /renderDowntimeSection\(hour\)/);
-    assert.match(source, /"Нет связи · " \+ cachedAt/);
-    assert.match(source, /Локально сохранённые, но ещё не синхронизированные погрузки/);
+    assert.match(source, /"Обновляем сводку"/);
+    assert.match(source, /"Сводка пока не обновилась"/);
+    assert.match(source, /label \+ " · " \+ cachedAt/);
+    assert.match(source, /Promise\.race\(\[responsePayload, responseDeadline\]\)/);
+    assert.match(source, /scheduleReportRefresh\(retryDelayMs, true\)/);
+    assert.match(source, /Учёт на телефоне/);
     assert.match(source, /Сохранённого отчёта пока нет/);
 });
 

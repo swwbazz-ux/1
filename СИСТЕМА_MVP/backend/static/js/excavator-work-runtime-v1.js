@@ -7,6 +7,25 @@ var excavatorStableViewportHeight = 0;
 var excavatorStableViewportWidth = 0;
 document.body.dataset.realtimeVisibilityOnly = "true";
 
+// The guard may exhaust retries while the original server is still down.
+// Only recheck the already open build, never approve a different build.
+var retriedRestoredWorker = false;
+function recheckRestoredWorker(event) {
+    var s = event.detail;
+    if (!s) return;
+    if (s.ready) retriedRestoredWorker = false;
+    if (retriedRestoredWorker || !s.locked || s.serverUnavailable || !s.serverMatches
+        || !s.javascriptMatches || !s.update || !s.update.exhausted
+        || !s.serviceWorker || !s.expected || !window.AppPwaContractGuard) return;
+    var pattern = /^excavator-mobile-shell-v(\d+)$/;
+    var worker = pattern.exec(s.serviceWorker.shellVersion);
+    var page = pattern.exec(s.expected.shellVersion);
+    if (!worker || !page || Number(worker[1]) >= Number(page[1])) return;
+    retriedRestoredWorker = true;
+    window.AppPwaContractGuard.retryRecovery().catch(function () {});
+}
+if (window.addEventListener) window.addEventListener("app-pwa-contract-state", recheckRestoredWorker);
+
 function readExcavatorViewportMetrics() {
     var viewport = window.visualViewport;
     var height = viewport && Number(viewport.height) > 0 ? Number(viewport.height) : Number(window.innerHeight);
@@ -271,7 +290,8 @@ function refreshExcavatorWorkFromServer(options) {
         }
         [
             ['eo-free-bucket-directory-data', payload.free_bucket_truck_directory],
-            ['eo-free-bucket-cards-data', payload.free_bucket_cards]
+            ['eo-free-bucket-cards-data', payload.free_bucket_cards],
+            ['eo-offline-shift-projection', payload.offline_shift_projection]
         ].forEach(function (entry) {
             if (entry[1] === undefined) return;
             var node = newShell.querySelector('#' + entry[0]);
@@ -284,6 +304,7 @@ function refreshExcavatorWorkFromServer(options) {
             node.textContent = JSON.stringify(entry[1]);
         });
         var latestActiveTab = currentShell.dataset.eoActiveTab || activeTab;
+        newShell.dataset.eoAuthoritativeShift = "true";
         newShell.dataset.eoActiveTab = options.preserveTab === false
             ? (newShell.dataset.eoActiveTab || "trucks")
             : latestActiveTab;
@@ -504,15 +525,6 @@ function newExcavatorFieldId(prefix) {
     return String(prefix || "event") + "-" + value;
 }
 
-function legacyExcavatorFieldSequence(accessId, deviceId) {
-    var key = "excavator-field-sequence-v1:" + accessId + ":" + deviceId;
-    try {
-        return Math.max(0, Number(window.localStorage.getItem(key) || 0));
-    } catch (error) {
-        return 0;
-    }
-}
-
 function renderExcavatorOfflineStatus(summary) {
     summary = summary || {};
     var previousPending = Number(window.operationalOutboxPendingCount || 0);
@@ -576,25 +588,34 @@ function ensureExcavatorFieldOutbox(shell) {
         return window.eoExcavatorFieldOutbox;
     }
     window.eoExcavatorFieldOutboxKey = queueKey;
+    window.eoExcavatorTransportEvents = [];
     window.eoExcavatorFieldOutbox = window.createExcavatorFieldOutbox({
         indexedDB: window.indexedDB,
         localStorage: window.localStorage,
         queueKey: queueKey,
         onChange: function (summary, events, extra) {
+            window.eoExcavatorTransportEvents = events;
             renderExcavatorOfflineStatus(summary);
             if (typeof window.applyExcavatorPendingFieldEvents === "function") {
                 window.applyExcavatorPendingFieldEvents(events, extra || {});
             }
         },
         onConfirmed: function (event, result) {
-            if (typeof window.confirmExcavatorFieldEvent === "function") {
-                return window.confirmExcavatorFieldEvent(event, result);
-            }
+            var stored = window.eoExcavatorLocalShiftLedger
+                ? window.eoExcavatorLocalShiftLedger.confirm(event, result)
+                : Promise.resolve();
+            return stored.catch(function () {}).then(function () {
+                if (typeof window.confirmExcavatorFieldEvent === "function") {
+                    return window.confirmExcavatorFieldEvent(event, result);
+                }
+            });
         },
         onAttention: function (event, result) {
-            if (typeof window.attendExcavatorFieldEvent === "function") {
-                window.attendExcavatorFieldEvent(event, result);
-            }
+            var ledger = window.eoExcavatorLocalShiftLedger;
+            var stored = ledger ? ledger.refuse(event, result) : Promise.resolve();
+            return stored.catch(function () {}).then(function () {
+                if (typeof window.attendExcavatorFieldEvent === "function") window.attendExcavatorFieldEvent(event, result);
+            });
         },
         send: function (events) {
             var current = document.querySelector("[data-eo-shell]");
@@ -643,6 +664,7 @@ function ensureExcavatorFieldOutbox(shell) {
     if (!window.eoExcavatorOutboxRetryBound) {
         window.eoExcavatorOutboxRetryBound = true;
         window.addEventListener("online", function () {
+            if (window.eoExcavatorLocalShiftLedger) window.eoExcavatorLocalShiftLedger.recoverDelivery().catch(function () {});
             if (window.eoExcavatorFieldOutbox) window.eoExcavatorFieldOutbox.retryNow();
         });
         window.addEventListener("offline", function () {
@@ -653,9 +675,12 @@ function ensureExcavatorFieldOutbox(shell) {
             }
         });
         document.addEventListener("visibilitychange", function () {
-            if (!document.hidden && window.eoExcavatorFieldOutbox) window.eoExcavatorFieldOutbox.flush();
+            if (document.hidden) return;
+            if (window.eoExcavatorLocalShiftLedger) window.eoExcavatorLocalShiftLedger.recoverDelivery().catch(function () {});
+            if (window.eoExcavatorFieldOutbox) window.eoExcavatorFieldOutbox.flush();
         });
         window.addEventListener("native-connectivity-resume", function () {
+            if (window.eoExcavatorLocalShiftLedger) window.eoExcavatorLocalShiftLedger.recoverDelivery().catch(function () {});
             if (window.eoExcavatorFieldOutbox) window.eoExcavatorFieldOutbox.flush();
         });
     }
@@ -670,7 +695,6 @@ window.ExcavatorWorkRuntime = {
     bindExcavatorTransferCountdowns: bindExcavatorTransferCountdowns,
     excavatorInstallDeviceId: excavatorInstallDeviceId,
     newExcavatorFieldId: newExcavatorFieldId,
-    legacyExcavatorFieldSequence: legacyExcavatorFieldSequence,
     renderExcavatorOfflineStatus: renderExcavatorOfflineStatus,
     ensureExcavatorFieldOutbox: ensureExcavatorFieldOutbox
 };

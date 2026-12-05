@@ -8,7 +8,10 @@
     var inFlight = null;
     var requestGeneration = 0;
     var refreshQueued = false;
-    var hourTimer = 0;
+    var refreshTimer = 0;
+    var retryScheduled = false;
+    var requestTimeoutMs = 8000;
+    var retryDelayMs = 15000;
     var historyOwned = false;
     var closing = false;
     var OPEN_STATE_KEY = "eoHourlyReport";
@@ -29,7 +32,8 @@
     function safeCacheRead() {
         try {
             var value = localStorage.getItem(cacheKey());
-            return value ? JSON.parse(value) : null;
+            var payload = value ? JSON.parse(value) : null;
+            return payload && payload.schema_version === 2 && Array.isArray(payload.hours) ? payload : null;
         } catch (error) {
             return null;
         }
@@ -136,7 +140,7 @@
             block.appendChild(element(
                 "p",
                 "eo-hourly-report__hour-empty",
-                "За этот час рейсов нет"
+                hour.server_coverage === false ? "На телефоне за этот час рейсов нет" : "За этот час рейсов нет"
             ));
         } else if (!rows.length) {
             block.appendChild(element(
@@ -188,20 +192,46 @@
                 unknownTotal + " " + tripWord(unknownTotal) + " требуют уточнения типа самосвала"
             ));
         }
+        if (hour.server_coverage === false) {
+            block.appendChild(element("p", "eo-hourly-report__note", "Данные сервера за этот час ещё не получены."));
+        }
         var downtimeSection = renderDowntimeSection(hour);
         if (downtimeSection) block.appendChild(downtimeSection);
         return block;
     }
 
-    function renderPayload(payload, offline) {
+    function renderCurrentReport(snapshot, state) {
+        var ledger = window.eoExcavatorLocalShiftLedger;
+        if (!ledger || !ledger.currentShift()) {
+            renderPayload(snapshot, state);
+            return Promise.resolve(Boolean(snapshot));
+        }
+        var generation = requestGeneration;
+        return ledger.hourlyReport(snapshot).then(function (payload) {
+            if (generation !== requestGeneration || !modal || modal.hidden) return false;
+            if (!snapshot) payload.excavator.name = window.document.querySelector(".eo-equipment-label")?.textContent.trim() || "Экскаватор";
+            renderPayload(payload, state === "ready" ? state : "local");
+            return true;
+        }).catch(function () {
+            if (snapshot && generation === requestGeneration) renderPayload(snapshot, state);
+            return Boolean(snapshot);
+        });
+    }
+
+    function renderPayload(payload, state) {
         if (!modal || modal.hidden || !payload || payload.schema_version !== 2 || !Array.isArray(payload.hours)) return;
         clearNode(content);
         subtitle.textContent = (payload.excavator ? payload.excavator.name : "Экскаватор")
             + " · " + (payload.work_date || "");
 
-        if (offline) {
-            var cachedAt = payload.freshness_label || "последнее обновление";
-            content.appendChild(element("p", "eo-hourly-report__offline", "Нет связи · " + cachedAt.toLowerCase()));
+        if (state !== "ready") {
+            var label = state === "refreshing" ? "Обновляем сводку" : "Сводка пока не обновилась";
+            if (state === "offline") label = "Нет связи";
+            if (state === "local") label = "Учёт на телефоне";
+            var cachedAt = state === "local" && payload.server_generated_at
+                ? "Серверные данные на " + new Date(payload.server_generated_at).toLocaleTimeString("ru-RU", {hour: "2-digit", minute: "2-digit"})
+                : payload.freshness_label || "Время последнего обновления неизвестно";
+            content.appendChild(element("p", "eo-hourly-report__offline", label + " · " + cachedAt.toLowerCase()));
         }
 
         payload.hours.forEach(function (hour) {
@@ -214,29 +244,28 @@
         freshness.dateTime = payload.generated_at || "";
         meta.appendChild(freshness);
         content.appendChild(meta);
-        if (offline) {
-            content.appendChild(element(
-                "p",
-                "eo-hourly-report__note",
-                "Локально сохранённые, но ещё не синхронизированные погрузки появятся после подтверждения сервера."
-            ));
-        }
-        scheduleHourRefresh(payload);
+    }
+
+    function clearScheduledRefresh() {
+        window.clearTimeout(refreshTimer);
+        refreshTimer = 0;
+        retryScheduled = false;
+    }
+
+    function scheduleReportRefresh(delay, retry) {
+        clearScheduledRefresh();
+        retryScheduled = retry;
+        refreshTimer = window.setTimeout(function () { requestReport(); }, delay);
     }
 
     function scheduleHourRefresh(payload) {
-        window.clearTimeout(hourTimer);
-        hourTimer = 0;
-        if (!payload || !Array.isArray(payload.hours)) return;
         var currentHour = payload.hours.find(function (hour) { return hour.code === "current"; });
         if (!currentHour || !currentHour.period) return;
         var start = Date.parse(currentHour.period.start || "");
-        if (!Number.isFinite(start)) return;
-        var delay = Math.max(1000, Math.min((start + 3600000) - Date.now() + 750, 3600750));
-        hourTimer = window.setTimeout(function () {
-            hourTimer = 0;
-            requestReport("hour-rollover");
-        }, delay);
+        var generated = Date.parse(payload.generated_at || "");
+        if (!Number.isFinite(start) || !Number.isFinite(generated)) return;
+        var delay = Math.max(1000, Math.min((start + 3600000) - generated + 750, 3600750));
+        scheduleReportRefresh(delay, false);
     }
 
     function requestReport() {
@@ -250,11 +279,19 @@
             renderState("Почасовой отчёт временно недоступен");
             return Promise.resolve(false);
         }
+        clearScheduledRefresh();
         var generation = ++requestGeneration;
         var controller = typeof AbortController === "function" ? new AbortController() : null;
         modal._eoHourlyAbortController = controller;
         modal.dataset.eoHourlyLoading = "true";
-        inFlight = fetch(url, {
+        var timeoutId;
+        var responseDeadline = new Promise(function (resolve, reject) {
+            timeoutId = window.setTimeout(function () {
+                reject(new Error("Сводка пока не обновилась"));
+                if (controller) controller.abort();
+            }, requestTimeoutMs);
+        });
+        var responsePayload = fetch(url, {
             method: "GET",
             credentials: "same-origin",
             cache: "no-store",
@@ -269,39 +306,42 @@
                 }
                 return payload;
             });
-        }).then(function (payload) {
+        });
+        inFlight = Promise.race([responsePayload, responseDeadline]).then(function (payload) {
             if (generation !== requestGeneration || modal.hidden) return false;
             if (payload.schema_version !== 2 || !Array.isArray(payload.hours)) {
                 throw new Error("Получена несовместимая версия почасового отчёта");
             }
             safeCacheWrite(payload);
-            renderPayload(payload, false);
+            renderCurrentReport(payload, "ready");
             modal.dataset.eoHourlyState = "ready";
+            if (refreshQueued) {
+                scheduleReportRefresh(250, false);
+            } else {
+                scheduleHourRefresh(payload);
+            }
             return true;
         }).catch(function (error) {
             if (error && error.name === "AbortError") return false;
             if (generation !== requestGeneration || modal.hidden) return false;
             var cached = safeCacheRead();
-            if (cached) {
-                renderPayload(cached, true);
-                modal.dataset.eoHourlyState = "offline";
-            } else {
-                renderState(navigator.onLine === false
+            var state = navigator.onLine === false ? "offline" : "stale";
+            renderCurrentReport(cached, state).then(function (shown) {
+                if (shown || requestGeneration !== generation || modal.hidden) return;
+                renderState(state === "offline"
                     ? "Нет связи. Сохранённого отчёта пока нет."
                     : (error.message || "Почасовой отчёт временно недоступен"));
-                modal.dataset.eoHourlyState = "error";
-            }
+            });
+            modal.dataset.eoHourlyState = cached ? state : "error";
+            scheduleReportRefresh(retryDelayMs, true);
             return false;
         }).finally(function () {
-            if (generation === requestGeneration) {
-                modal.dataset.eoHourlyLoading = "false";
-                modal._eoHourlyAbortController = null;
-            }
+            window.clearTimeout(timeoutId);
+            if (generation !== requestGeneration) return;
+            modal.dataset.eoHourlyLoading = "false";
+            modal._eoHourlyAbortController = null;
             inFlight = null;
-            if (refreshQueued && modal && !modal.hidden) {
-                refreshQueued = false;
-                window.setTimeout(requestReport, 250);
-            }
+            refreshQueued = false;
         });
         return inFlight;
     }
@@ -318,20 +358,28 @@
         }
     }
 
-    function onLiveUpdate() {
+    function onLiveUpdate(event) {
         if (modal && !modal.hidden) {
             setUnderlyingBlocked(true);
-            requestReport("live-update");
+            if (!retryScheduled || event.type !== "operational-state-refresh-applied") {
+                requestReport();
+            }
         }
     }
 
+    function onLocalChange() {
+        renderCurrentReport(safeCacheRead(), "local");
+    }
+
     function bindOpenLifecycle() {
+        window.addEventListener("excavator-local-shift-changed", onLocalChange);
         window.addEventListener("online", onLiveUpdate);
         window.addEventListener("native-connectivity-resume", onLiveUpdate);
         window.addEventListener("operational-state-refresh-applied", onLiveUpdate);
     }
 
     function unbindOpenLifecycle() {
+        window.removeEventListener("excavator-local-shift-changed", onLocalChange);
         window.removeEventListener("online", onLiveUpdate);
         window.removeEventListener("native-connectivity-resume", onLiveUpdate);
         window.removeEventListener("operational-state-refresh-applied", onLiveUpdate);
@@ -342,8 +390,9 @@
         requestGeneration += 1;
         refreshQueued = false;
         if (modal._eoHourlyAbortController) modal._eoHourlyAbortController.abort();
-        window.clearTimeout(hourTimer);
-        hourTimer = 0;
+        modal._eoHourlyAbortController = null;
+        inFlight = null;
+        clearScheduledRefresh();
         modal.hidden = true;
         modal.setAttribute("aria-hidden", "true");
         document.body.classList.remove("eo-hourly-report-open");
@@ -382,8 +431,8 @@
         setUnderlyingBlocked(true);
         bindOpenLifecycle();
         var cached = safeCacheRead();
-        if (cached) renderPayload(cached, navigator.onLine === false);
-        else renderState("Загружаем рейсы…");
+        modal.dataset.eoHourlyState = "refreshing";
+        renderState("Открываем сводку…");
         if (!(history.state && history.state[OPEN_STATE_KEY])) {
             var state = Object.assign({}, history.state || {});
             state[OPEN_STATE_KEY] = true;
@@ -391,7 +440,11 @@
             historyOwned = true;
         }
         modal.querySelector("[data-eo-hourly-report-close]").focus();
-        requestReport("open");
+        requestReport();
+        var generation = requestGeneration;
+        renderCurrentReport(cached, navigator.onLine === false ? "offline" : "refreshing").then(function (shown) {
+            if (!shown && generation === requestGeneration && !modal.hidden) renderState("Загружаем рейсы…");
+        });
     }
 
     function init() {

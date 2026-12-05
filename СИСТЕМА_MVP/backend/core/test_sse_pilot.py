@@ -25,6 +25,7 @@ from assignments.models import (
     HaulAssignment,
     HaulAssignmentAction,
 )
+from assignments.services import schedule_haul_assignment
 from references.models import DumpPoint, Equipment, EquipmentType, RockType
 from shifts.models import EmployeeShift, ShiftType
 from trips.models import Trip, TripStatus
@@ -943,6 +944,101 @@ class SseStreamDatabaseTests(_StreamConnectionCleanupMixin, TransactionTestCase)
         self.assertEqual(final['scanned_through_version'], 1002)
         self.assertEqual(final['high_water_version'], 1002)
         self.assertTrue(final['caught_up'])
+
+    @override_settings(SSE_BATCH_SIZE=50)
+    def test_driver_unload_and_reconnect_only_deliver_own_haul_assignments(self):
+        truck = self._equipment('Самосвал voice scope', 'QA-29')
+        other_truck = self._equipment('Самосвал voice scope', 'QA-31')
+        excavator = self._equipment('Экскаватор voice scope', 'QA-E1')
+        replacement = self._equipment('Экскаватор voice scope', 'QA-E2')
+        shift = self._open_shift(self.employee, 'driver', truck)
+        assignment = HaulAssignment.objects.create(
+            truck=truck, excavator=excavator, status=AssignmentStatus.ACCEPTED,
+        )
+        trip = Trip.objects.create(
+            truck=truck,
+            excavator=excavator,
+            driver=self.employee,
+            driver_control_shift=shift,
+            driver_participation_recorded=True,
+            rock_type=RockType.objects.create(name='Порода voice scope'),
+            dump_point=DumpPoint.objects.create(name='Отвал voice scope'),
+            status=TripStatus.LOADED_WAITING_UNLOAD,
+            loaded_at=timezone.now(),
+        )
+
+        def driver_heartbeat(after):
+            return self.client.get(
+                reverse('operational_state_version'),
+                {'after': after, 'role_app_code': 'driver'},
+                HTTP_HOST='localhost',
+            ).json()
+
+        def event_pages(after):
+            query = {'after': after, 'role_app_code': 'driver'}
+            heartbeat = driver_heartbeat(after)
+            stream = self.client.get(self.url, query, HTTP_HOST='localhost')
+            frame = self._first_chunk(stream)
+            stream_payload = json.loads(next(
+                line.removeprefix('data: ') for line in frame.splitlines() if line.startswith('data: ')
+            ))
+            return {'heartbeat': heartbeat, 'SSE': stream_payload}
+
+        before_unload = operational_journal_status()['max_version']
+        response = self.client.post(
+            reverse('driver_complete_trip', args=[trip.pk]),
+            {'client_action_id': 'voice-scope-unload'},
+            HTTP_ACCEPT='application/json', HTTP_HOST='localhost',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.COMPLETED)
+
+        foreign, created = schedule_haul_assignment(truck=other_truck, excavator=excavator)
+        self.assertTrue(created)
+        self.assertEqual(
+            list(HaulAssignment.objects.filter(truck=truck).values_list('id', 'excavator_id', 'ended_at')),
+            [(assignment.id, excavator.id, None)],
+        )
+        for transport, page in event_pages(before_unload).items():
+            with self.subTest(transport=transport, phase='unload and delayed delivery'):
+                self.assertIn(excavator.id, page['worker_equipment_ids'])
+                self.assertTrue(page['caught_up'])
+                self.assertIn(
+                    'trip_unloaded', [event['payload']['action'] for event in page['events']],
+                )
+                self.assertFalse(
+                    any(event['type'] == 'assignment_changed' for event in page['events']),
+                    page['events'],
+                )
+
+        before_reassignment = operational_journal_status()['max_version']
+        reset = driver_heartbeat(before_reassignment + 1)
+        self.assertEqual(reset['reset_reason'], 'cursor_ahead')
+        self.assertEqual(
+            [item['operation_key'] for item in reset['current_voice_state']['voice_operations']],
+            [f'assign:{assignment.pk}'],
+        )
+
+        new_assignment, created = schedule_haul_assignment(truck=truck, excavator=replacement)
+        self.assertTrue(created)
+        # Mix in a later assignment for another truck under the original excavator.
+        extra_truck = self._equipment('Самосвал voice scope', 'QA-32')
+        schedule_haul_assignment(truck=extra_truck, excavator=excavator)
+        for transport, page in event_pages(before_reassignment).items():
+            with self.subTest(transport=transport, phase='real change'):
+                pending = [
+                    event for event in page['events']
+                    if event['payload']['action'] == 'assignment_pending'
+                ]
+                self.assertEqual([event['object_id'] for event in pending], [str(new_assignment.pk)])
+                self.assertEqual(pending[0]['payload']['target_excavator_id'], replacement.id)
+
+        self.assertTrue(OperationalStateEvent.objects.filter(
+            event_type='assignment_changed',
+            object_id=str(foreign.pk),
+            payload__action='assignment_pending',
+        ).exists())
 
     def test_legacy_gap_reset_contains_authoritative_current_driver_assignment(self):
         truck = self._equipment('Самосвал voice truth', 'С-GAP-1')

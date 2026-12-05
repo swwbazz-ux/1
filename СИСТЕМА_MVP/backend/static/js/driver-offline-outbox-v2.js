@@ -651,15 +651,54 @@
 
     async function defaultRepository(options) {
         if (options.repository) return options.repository;
+        var primary;
         if (options.indexedDB) {
             try {
-                var primary = indexedRepository(options.indexedDB);
+                primary = indexedRepository(options.indexedDB);
                 await primary.getMeta("probe");
-                return primary;
-            } catch (error) {}
+            } catch (error) { primary = null; }
         }
+        if (primary && !options.localStorage) return primary;
         if (!options.localStorage) throw new Error("durable_storage_unavailable");
-        return localRepository(options.localStorage, options.accessId);
+        var journal = localRepository(options.localStorage, options.accessId);
+        if (!primary) return journal;
+        // WebView can recreate a corrupt IndexedDB without reporting an open error.
+        for (var saved of await journal.list()) {
+            if (String(saved.access_id) === String(options.accessId) && !await primary.get(saved.event_id)) {
+                await primary.put(saved);
+            }
+        }
+        // A full journal must not strand events already durable before the upgrade.
+        var unmirrored = new Set();
+        for (var item of (await primary.list()).filter(e => String(e.access_id) === String(options.accessId))) {
+            try { await journal.put(item); }
+            catch (error) {
+                if (error.name !== "QuotaExceededError") throw error;
+                unmirrored.add(item.event_id);
+            }
+        }
+        return Object.assign({}, primary, {
+            put: async function (event) {
+                var previous = await journal.get(event.event_id);
+                try { await journal.put(event); }
+                catch (error) {
+                    if (error.name !== "QuotaExceededError" || previous || !unmirrored.has(event.event_id)) throw error;
+                    return primary.put(event);
+                }
+                unmirrored.delete(event.event_id);
+                try { return await primary.put(event); }
+                catch (error) {
+                    if (previous) await journal.put(previous);
+                    else await journal.remove(event.event_id);
+                    throw error;
+                }
+            },
+            remove: async function (id) {
+                if (await journal.get(id)) await journal.remove(id);
+                unmirrored.delete(id);
+                return primary.remove(id);
+            }
+        });
     }
 
     function backoff(attempt) {

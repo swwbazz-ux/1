@@ -70,7 +70,7 @@ def _duration_label(duration_seconds):
     return f'{duration_seconds // 60} мин'
 
 
-def build_excavator_hourly_report(excavator, *, captured_at=None):
+def build_excavator_hourly_report(excavator, *, captured_at=None, snapshot_version=0):
     captured_at = captured_at or timezone.now()
     local_now = timezone.localtime(captured_at)
     current_start = local_now.replace(minute=0, second=0, microsecond=0)
@@ -98,6 +98,11 @@ def build_excavator_hourly_report(excavator, *, captured_at=None):
         .exclude(status=TripStatus.CANCELLED)
         .select_related('assigned_dump_point', 'truck__equipment_type', 'truck__model', 'superseded_trip')
         .annotate(
+            load_source_event_id=Subquery(
+                TripClientAction.objects.filter(
+                    trip_id=OuterRef('pk'), action_type__in=('truck_loaded', 'free_bucket_loaded'),
+                ).order_by('-created_at', '-id').values('client_action_id')[:1]
+            ),
             load_mark_at=Subquery(possible_repeat_marks.filter(trip_id=OuterRef('pk'))[:1]),
             previous_load_mark_at=Subquery(load_marks.filter(trip_id=OuterRef('superseded_trip__pk'))[:1]),
         )
@@ -108,6 +113,10 @@ def build_excavator_hourly_report(excavator, *, captured_at=None):
     point_names = {}
     point_ids = {}
     source_counts = [0, 0]
+    source_trip_ids = [[], []]
+    source_event_ids = [[], []]
+    source_trip_facts = [[], []]
+    volume_totals = [0, 0]
     unclassified_counts = [0, 0]
     unknown_point_counts = [0, 0]
 
@@ -116,6 +125,10 @@ def build_excavator_hourly_report(excavator, *, captured_at=None):
             continue
         bucket = 0 if trip.loaded_at < current_start else 1
         source_counts[bucket] += 1
+        source_trip_ids[bucket].append(trip.pk)
+        if trip.load_source_event_id:
+            source_event_ids[bucket].append(trip.load_source_event_id)
+        volume_totals[bucket] += trip.volume_m3 or 0
 
         # assigned_dump_point is the immutable destination captured when the
         # Excavator operator sends the truck. The mutable dump_point and the
@@ -128,6 +141,13 @@ def build_excavator_hourly_report(excavator, *, captured_at=None):
             unknown_point_counts[bucket] += 1
 
         fleet_code = _fleet_code(trip)
+        source_trip_facts[bucket].append({
+            'server_trip_id': trip.pk,
+            'event_id': trip.load_source_event_id,
+            'dump_point_id': point_ids[point_key],
+            'fleet_code': fleet_code,
+            'volume_m3': str(trip.volume_m3) if trip.volume_m3 is not None else None,
+        })
         if fleet_code == 'unknown':
             unclassified_counts[bucket] += 1
             continue
@@ -152,6 +172,7 @@ def build_excavator_hourly_report(excavator, *, captured_at=None):
         .order_by('reason__sort_order', 'reason__name', 'reason_id', 'started_at', 'id')
     )
     downtime_seconds = defaultdict(lambda: [0, 0])
+    downtime_intervals = [[], []]
     downtime_reasons = {}
     period_windows = (
         (previous_start, current_start),
@@ -169,6 +190,14 @@ def build_excavator_hourly_report(excavator, *, captured_at=None):
             overlap_end = min(event_end, period_end)
             overlap_seconds = max(0, int((overlap_end - overlap_start).total_seconds()))
             downtime_seconds[event.reason_id][bucket] += overlap_seconds
+            if overlap_seconds:
+                downtime_intervals[bucket].append({
+                    'id': event.pk,
+                    'reason_id': event.reason_id,
+                    'reason': event.reason.name,
+                    'started_at': event.started_at.isoformat(),
+                    'ended_at': event.ended_at.isoformat() if event.ended_at else '',
+                })
 
     ordered_downtime_reason_ids = sorted(
         downtime_reasons,
@@ -226,8 +255,13 @@ def build_excavator_hourly_report(excavator, *, captured_at=None):
                 'trip_count': belaz_total + nhl_total,
             },
             'source_trip_count': source_counts[bucket],
+            'volume_m3': str(volume_totals[bucket]),
+            'source_trip_ids': source_trip_ids[bucket],
+            'source_event_ids': source_event_ids[bucket],
+            'source_trip_facts': source_trip_facts[bucket],
             'unclassified_trip_count': unclassified_counts[bucket],
             'is_empty': source_counts[bucket] == 0,
+            'downtime_intervals': downtime_intervals[bucket],
             'downtimes': {
                 'rows': downtime_rows,
                 'total_seconds': downtime_total_seconds,
@@ -238,6 +272,7 @@ def build_excavator_hourly_report(excavator, *, captured_at=None):
 
     return {
         'schema_version': 2,
+        'version': snapshot_version,
         'generated_at': captured_at.isoformat(),
         'freshness_label': f'Данные на {local_now:%H:%M}',
         'excavator': {

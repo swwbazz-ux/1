@@ -89,6 +89,8 @@ test('a rejected load releases only its local truck projection', () => {
         ensureMutedPendingBadge: () => {},
         showExcavatorNotice: () => {},
         invalidateExcavatorWorkRefresh: () => {},
+        refreshLocalShiftFact: () => {},
+        refreshLocalDowntime: () => {},
     };
     vm.runInNewContext(template.slice(start, end), context);
     const event = {event_id: 'load-1', event_type: 'excavator.trip.loaded', payload: {truck_id: 1}};
@@ -107,7 +109,7 @@ test('bucket entry stays beside the existing hourly report ring', () => {
     assert.match(roundControls[1], /height: var\(--eo-control-diameter\)/);
     assert.match(roundControls[1], /border-radius: 50%/);
     assert.ok(widget[1].indexOf('data-eo-free-bucket-open') < widget[1].indexOf('data-eo-hourly-report-open'));
-    assert.equal((template.match(/data-eo-hourly-report-open/g) || []).length, 1);
+    assert.equal((template.match(/<div class="eo-dashboard-plan-ring[^>]+data-eo-hourly-report-open/g) || []).length, 1);
     assert.match(template, /<button class="eo-free-bucket-button"[\s\S]*?data-eo-free-bucket-open[\s\S]*?aria-label="Свободный ковш"/);
     assert.match(css, /grid-template-columns:\s*46px auto/);
     assert.match(css, /\.eo-free-bucket-button[\s\S]*min-width:\s*46px[\s\S]*min-height:\s*46px/);
@@ -207,8 +209,8 @@ test('one successful free-bucket swipe removes the upper card and keeps a separa
 });
 
 test('all free bucket assets share the current shell marker', () => {
-    assert.match(template, /excavator-free-bucket-v1\.css[^\n]+excavator-mobile-shell-v285/);
-    assert.match(template, /excavator-free-bucket-v1\.js[^\n]+excavator-mobile-shell-v285/);
+    assert.match(template, /excavator-free-bucket-v1\.css[^\n]+excavator-mobile-shell-v293/);
+    assert.match(template, /excavator-free-bucket-v1\.js[^\n]+excavator-mobile-shell-v293/);
 });
 
 test('temporary card adds semantics without replacing production status', () => {

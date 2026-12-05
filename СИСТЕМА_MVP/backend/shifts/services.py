@@ -2102,8 +2102,11 @@ def _open_excavator_shift_atomic(
     fuel_limit_override=None,
     close_other_role_shift=False,
     confirm_face_on_start=False,
+    opened_at=None,
 ):
     from references.models import Equipment
+
+    action_time = opened_at or timezone.now()
 
     action_type = 'excavator_shift_opened'
     existing = existing_shift_action_payload(action_type, client_action_id, employee=employee)
@@ -2182,7 +2185,7 @@ def _open_excavator_shift_atomic(
     )
     previous_shift = (
         EmployeeShift.objects.select_for_update(of=('self',))
-        .filter(equipment=equipment, closed_at__isnull=False)
+        .filter(equipment=equipment, closed_at__lte=action_time)
         .order_by('-closed_at', '-opened_at')
         .first()
     )
@@ -2195,7 +2198,7 @@ def _open_excavator_shift_atomic(
         start_fuel=fuel,
         start_mileage=None,
         start_engine_hours=engine_hours,
-        opened_at=timezone.now(),
+        opened_at=action_time,
         opened_by=employee,
     )
     shift_progress = assign_shift_plan_snapshot(shift)
@@ -2285,6 +2288,7 @@ def open_excavator_shift(
     fuel_limit_override=None,
     close_other_role_shift=False,
     confirm_face_on_start=False,
+    opened_at=None,
 ):
     try:
         return _open_excavator_shift_atomic(
@@ -2297,6 +2301,7 @@ def open_excavator_shift(
             fuel_limit_override=fuel_limit_override,
             close_other_role_shift=close_other_role_shift,
             confirm_face_on_start=confirm_face_on_start,
+            opened_at=opened_at,
         )
     except IntegrityError as error:
         existing = existing_shift_action_payload(

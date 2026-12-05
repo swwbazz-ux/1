@@ -51,6 +51,8 @@
         delete value.last_error_code;
         delete value.created_session;
         delete value.created_mono;
+        delete value.transport_result;
+        delete value.shift_close_confirmation;
         return value;
     }
 
@@ -63,6 +65,7 @@
            другим событием, и действие машиниста потеряется. */
         var value = wireEvent(event);
         if (eventWasSentLive(event)) value.sent_live = true;
+        if (event.shift_close_confirmation) value.shift_close_confirmation = event.shift_close_confirmation;
         return value;
     }
 
@@ -127,10 +130,11 @@
         return INACTIVE_ROLE_MARKER.test(String(error.message || error || ""));
     }
 
-    function createLocalStorageAdapter(storage, queueKey) {
+    function createLocalStorageAdapter(storage, queueKey, pendingKey) {
         var key = LEGACY_PREFIX + queueKey;
         var sequenceKey = key + ":sequence";
         var confirmedKey = key + ":confirmed";
+        if (pendingKey) key = pendingKey;
         function read() {
             var parsed = JSON.parse(storage.getItem(key) || "[]");
             if (!Array.isArray(parsed)) throw new Error("Повреждена локальная очередь погрузок.");
@@ -343,8 +347,32 @@
     function createOutbox(options) {
         options = options || {};
         var queueKey = String(options.queueKey || options.accessId || "anonymous");
-        var fallback = createLocalStorageAdapter(options.localStorage, queueKey);
-        var adapterPromise = Promise.resolve(fallback);
+        var storage = options.localStorage;
+        var legacyKey = LEGACY_PREFIX + queueKey;
+        // v285 replaces its entire IndexedDB queue from legacyKey. Never expose a partial mirror there.
+        var reserveKey = "excavator-field-journal-v2:" + queueKey;
+        var legacy = createLocalStorageAdapter(storage, queueKey);
+        var fallback = createLocalStorageAdapter(storage, queueKey, reserveKey);
+        async function importLegacy(target, current) {
+            var raw = storage.getItem(legacyKey);
+            if (raw === null) return;
+            var ids = new Set(current.map(function (e) { return e.event_id; }));
+            for (var saved of await legacy.list()) {
+                if (ids.has(saved.event_id) || await target.getConfirmed(saved.event_id)) continue;
+                await target.put(saved);
+                ids.add(saved.event_id);
+                current.push(saved);
+            }
+            // Retire the old key only after every import committed.
+            if (storage.getItem(legacyKey) !== raw) throw new Error("Очередь изменилась. Откройте приложение повторно.");
+            storage.removeItem(legacyKey);
+        }
+        async function localOnly() {
+            if (!options.indexedDB && (!storage || storage.getItem(reserveKey) === null)) return legacy;
+            await importLegacy(fallback, await fallback.list());
+            return fallback;
+        }
+        var adapterPromise;
         var running = null;
         var retryTimer = null;
         var storageError = null;
@@ -352,15 +380,74 @@
 
         if (options.indexedDB) {
             var indexed = createIndexedDbAdapter(options.indexedDB, queueKey);
-            adapterPromise = indexed.list().then(function () {
-                return fallback.list().then(function (legacy) {
-                    if (!legacy.length) return indexed;
-                    return indexed.replace(legacy).then(function () {
-                        return fallback.replace([]).then(function () { return indexed; });
-                    });
+            adapterPromise = indexed.list().then(async function (current) {
+                if (!storage) return indexed;
+                await importLegacy(indexed, current);
+                // A temporary IndexedDB outage can leave the receipt in localStorage.
+                var confirmed = new Map((await fallback.confirmed()).map(c => [c.event.event_id, c]));
+                for (var pending of current.slice()) {
+                    var receipt = confirmed.get(pending.event_id);
+                    if (receipt && sameWireEvent(pending, receipt.event)) {
+                        await indexed.confirm(pending, receipt.result);
+                        current.splice(current.indexOf(pending), 1);
+                    }
+                }
+                function backup(event) {
+                    var saved = clone(event);
+                    // Recovery must request a fresh close challenge, never copy its token.
+                    delete saved.transport_result;
+                    delete saved.shift_close_confirmation;
+                    return fallback.put(saved);
+                }
+                // Keep an independent copy until acknowledged, even when IndexedDB opens.
+                var ids = new Set(current.map(function (event) { return event.event_id; }));
+                for (var saved of await fallback.list()) {
+                    if (ids.has(saved.event_id)) continue;
+                    var localReceipt = confirmed.get(saved.event_id);
+                    if (localReceipt && sameWireEvent(saved, localReceipt.event) && !await indexed.getConfirmed(saved.event_id)) {
+                        await indexed.confirm(saved, localReceipt.result);
+                    }
+                    if (await indexed.getConfirmed(saved.event_id)) await fallback.remove(saved.event_id);
+                    else await indexed.put(saved);
+                }
+                // A full journal must not strand events already durable before the upgrade.
+                var unmirrored = new Set();
+                for (var item of current) {
+                    try { await backup(item); }
+                    catch (error) {
+                        if (error.name !== "QuotaExceededError") throw error;
+                        unmirrored.add(item.event_id);
+                    }
+                }
+                return Object.assign({}, indexed, {
+                    put: async function (event) {
+                        var previous = (await fallback.list()).find(function (e) { return e.event_id === event.event_id; });
+                        try { await backup(event); }
+                        catch (error) {
+                            if (error.name !== "QuotaExceededError" || previous || !unmirrored.has(event.event_id)) throw error;
+                            return indexed.put(event);
+                        }
+                        unmirrored.delete(event.event_id);
+                        try { return await indexed.put(event); }
+                        catch (error) {
+                            if (previous) await fallback.put(previous);
+                            else await fallback.remove(event.event_id);
+                            throw error;
+                        }
+                    },
+                    remove: async function (id) {
+                        if ((await fallback.list()).some(e => e.event_id === id)) await fallback.remove(id);
+                        unmirrored.delete(id);
+                        return indexed.remove(id);
+                    },
+                    confirm: async function (event, result) {
+                        await indexed.confirm(event, result);
+                        if ((await fallback.list()).some(e => e.event_id === event.event_id)) await fallback.remove(event.event_id);
+                        unmirrored.delete(event.event_id);
+                    }
                 });
-            }).catch(function () { return fallback; });
-        }
+            }, localOnly);
+        } else adapterPromise = localOnly();
 
         function notify(events, extra) {
             if (typeof options.onChange !== "function") return;
@@ -392,6 +479,9 @@
 
         function persist(event) {
             return adapterPromise.then(function (adapter) { return adapter.put(event); }).catch(function (error) {
+                if (error && error.name === "QuotaExceededError") {
+                    error = new Error("Не удалось записать действие на телефоне. Недостаточно места. Не очищайте данные приложения.");
+                }
                 storageError = error;
                 return list().catch(function () { return []; }).then(function (events) {
                     notify(events, {reason: "storage_error"});
@@ -416,7 +506,7 @@
             return adapterPromise.then(function (adapter) { return adapter.confirm(event, result); });
         }
 
-        function queue(event) {
+        function queue(event, queueOptions) {
             return list().then(function (events) {
                 var existing = events.find(function (item) { return item.event_id === event.event_id; });
                 if (existing) {
@@ -440,7 +530,7 @@
                     attempt_count: Number(event.attempt_count || 0),
                     next_retry_at: Number(event.next_retry_at || 0),
                     last_error: String(event.last_error || ""),
-                    created_session: PAGE_SESSION,
+                    created_session: queueOptions && queueOptions.preserveOccurredAt ? "" : PAGE_SESSION,
                     created_mono: monotonicNow()
                 });
                 return persist(stored).then(function () {
@@ -518,6 +608,14 @@
             return chain;
         }
 
+        function requiresLocalShiftSupport(event) {
+            return event.event_type === "excavator.shift.opened" || event.event_type === "excavator.work_context.changed";
+        }
+
+        function unsupportedLocalShift(event, status, code) {
+            return requiresLocalShiftSupport(event) && status === "invalid" && code === "unsupported_event_type";
+        }
+
         function eligible(events) {
             var now = Date.now();
             var blocked = Object.create(null);
@@ -534,8 +632,10 @@
                     blocked[event.event_id] = true;
                     continue;
                 }
+                if (event.event_type === "excavator.shift.closed" && batch.length) break;
                 batch.push(event);
-                if (batch.length >= batchSize) break;
+                // A rolled-back server must acknowledge the new type before any later action.
+                if (batch.length >= batchSize || event.event_type === "excavator.shift.closed" || requiresLocalShiftSupport(event)) break;
             }
             return batch;
         }
@@ -543,7 +643,8 @@
         function markTerminalDependencyConflicts(events) {
             var rejected = Object.create(null);
             events.forEach(function (event) {
-                if (event.sync_state === "conflict" || event.sync_state === "invalid") {
+                if ((event.sync_state === "conflict" || event.sync_state === "invalid") &&
+                    event.last_error_code !== "confirmation_required") {
                     rejected[event.event_id] = true;
                 }
             });
@@ -575,7 +676,7 @@
                         last_error: message
                     }).then(function () {
                         if (typeof options.onAttention === "function") {
-                            options.onAttention(clone(event), {
+                            return options.onAttention(clone(event), {
                                 event_id: event.event_id,
                                 status: "conflict",
                                 code: "dependency_rejected",
@@ -597,6 +698,9 @@
                     var result = byId[event.event_id];
                     if (!result) return markRetry(event, "Сервер не подтвердил событие.");
                     var status = String(result.status || "retry");
+                    if (unsupportedLocalShift(event, status, result.code)) {
+                        return markRetry(event, "Ожидаем совместимую версию сервера.");
+                    }
                     if (status === "accepted" || status === "deduplicated") {
                         if (
                             (event.event_type === "excavator.trip.loaded" || event.event_type === "excavator.free_bucket.loaded")
@@ -614,9 +718,11 @@
                             sync_state: status,
                             last_error_code: String(result.code || ""),
                             last_error: String(result.message || result.error || status),
+                            transport_result: result,
+                            shift_close_confirmation: "",
                             next_retry_at: 0
                         }).then(function () {
-                            if (typeof options.onAttention === "function") options.onAttention(clone(event), clone(result));
+                            if (typeof options.onAttention === "function") return options.onAttention(clone(event), clone(result));
                         });
                     }
                     return markRetry(event, result.message || result.error || "Повторим отправку позже.");
@@ -677,15 +783,17 @@
                 var recoverable = Object.create(null);
                 confirmed.forEach(function (confirmation) {
                     if (
-                        confirmedRemovedRefusalRecovery(confirmation)
-                        && confirmation.event
-                        && confirmation.event.event_id
+                        confirmation.event && confirmation.event.event_id
+                        && (confirmedRemovedRefusalRecovery(confirmation) || confirmation.event.event_type === "excavator.shift.closed")
                     ) {
                         recoverable[confirmation.event.event_id] = true;
                     }
                 });
                 events.forEach(function (event) {
-                    if (recoverableDeviceClockConflict(event) || recoverableRemovedRefusal(event)) {
+                    var legacyCloseChallenge = event.event_type === "excavator.shift.closed"
+                        && event.last_error_code === "confirmation_required" && !event.transport_result;
+                    if (recoverableDeviceClockConflict(event) || recoverableRemovedRefusal(event) || legacyCloseChallenge
+                        || unsupportedLocalShift(event, event.sync_state, event.last_error_code)) {
                         recoverable[event.event_id] = true;
                     }
                 });
@@ -745,6 +853,24 @@
             });
         }
 
+        function confirmShiftClose(eventId, token) {
+            return list().then(function (events) {
+                var event = events.find(function (entry) { return entry.event_id === eventId; });
+                if (!event || event.event_type !== "excavator.shift.closed" ||
+                    event.last_error_code !== "confirmation_required" || !token) {
+                    throw new Error("Подтверждение закрытия уже изменилось.");
+                }
+                return updateEvent(eventId, {
+                    sync_state: "pending",
+                    next_retry_at: 0,
+                    last_error_code: "",
+                    shift_close_confirmation: token
+                });
+            }).then(function () {
+                if (!root.navigator || root.navigator.onLine !== false) flush().catch(function () {});
+            });
+        }
+
         return {
             ready: restore,
             queue: queue,
@@ -759,6 +885,7 @@
             allocateSequence: allocateSequence,
             discardUnsent: discardUnsent,
             retryNow: retryNow,
+            confirmShiftClose: confirmShiftClose,
             storageKind: function () { return adapterPromise.then(function (adapter) { return adapter.kind; }); }
         };
     }

@@ -1160,6 +1160,33 @@ test("free bucket cancellation depends only on an unresolved local selection", (
     });
 });
 
+test("a recreated IndexedDB restores only this driver's unconfirmed unload with its original ID", async () => {
+    const local = storage();
+    const first = runtime({local, indexedDB: fakeIndexedDB()});
+    const event = await first.enqueue({event_id:"saved", event_type:"driver.trip.unloaded", trip_id:91, payload:{trip_id:91}});
+    const indexedDB = fakeIndexedDB();
+    assert.deepEqual(await runtime({local, indexedDB, accessId:8}).pending(), []);
+    const next = runtime({local, indexedDB});
+    assert.deepEqual((await next.pending()).map(e=>[e.event_id,e.sequence,e.occurred_at]),
+        [[event.event_id,event.sequence,event.occurred_at]]);
+    await next.retryNow();
+    assert.deepEqual(await next.pending(), []);
+    assert.deepEqual(await runtime({local,indexedDB:fakeIndexedDB()}).pending(), []);
+});
+
+test("journal quota failure rejects an unload without losing an older IndexedDB record", async () => {
+    const local = storage(), indexedDB = fakeIndexedDB();
+    const box = runtime({local, indexedDB});
+    const spec = id => ({event_id:"unload"+id,event_type:"driver.trip.unloaded",trip_id:id,payload:{trip_id:id}});
+    await box.enqueue(spec(91));
+    const set = local.setItem;
+    local.setItem = () => {throw Error("quota");};
+    await assert.rejects(box.enqueue(spec(92)), /quota/);
+    local.setItem = set;
+    assert.deepEqual((await box.pending()).map(e=>e.event_id), ["unload91"]);
+    assert.deepEqual((await runtime({local,indexedDB:fakeIndexedDB()}).pending()).map(e=>e.event_id), ["unload91"]);
+});
+
 test("actual IndexedDB repository path survives a new runtime instance", async () => {
     const indexedDB = fakeIndexedDB();
     const first = runtime({indexedDB, send: async () => { throw new Error("offline"); }});
@@ -1604,4 +1631,21 @@ test("an inactive role parks the driver queue instead of retrying it forever", a
     await box.flush();
     assert.equal(batches.length, 2, "после восстановления роли очередь уходит сама");
     assert.equal((await box.pending()).length, 0);
+});
+
+test('startup-quota: old driver unload can still be delivered', async () => {
+    const indexedDB = fakeIndexedDB(), local = storage(), sent = [];
+    const unload = id => ({event_id:'trip'+id,event_type:'driver.trip.unloaded',trip_id:id,payload:{trip_id:id}});
+    await runtime({indexedDB,local:null}).enqueue(unload(91));
+    local.setItem = () => { throw new DOMException('full','QuotaExceededError'); };
+    const box = runtime({indexedDB,local,send:async ({events}) => {
+        sent.push(...events.map(e=>e.event_id));
+        return {results:events.map(e=>({event_id:e.event_id,status:'accepted'}))};
+    }});
+    assert.deepEqual((await box.pending()).map(e=>e.event_id), ['trip91']);
+    await assert.rejects(box.enqueue(unload(92)), /full/);
+    await box.initialize();
+    await box.flush();
+    assert.deepEqual(sent, ['trip91']);
+    assert.deepEqual(await box.pending(), []);
 });
