@@ -117,8 +117,11 @@ def selected_equipment_ids_for_access(access):
     return equipment_ids
 
 
-def _worker_equipment_ids(access):
-    equipment_ids = selected_equipment_ids_for_access(access)
+def _worker_equipment_ids(access, *, own_equipment_ids=None):
+    equipment_ids = (
+        selected_equipment_ids_for_access(access)
+        if own_equipment_ids is None else set(own_equipment_ids)
+    )
     role_code = access.role.code
     if role_code == 'driver':
         equipment_ids.update(
@@ -169,10 +172,21 @@ def _personal_access_event(event_type, payload, access):
     return False
 
 
-def event_is_relevant(event, access, *, equipment_ids=None, driver_shift_ids=None):
+def event_is_relevant(
+    event, access, *, equipment_ids=None, driver_shift_ids=None, own_equipment_ids=None,
+):
     payload = event.payload if isinstance(event.payload, dict) else {}
     event_type = event.event_type
     role_code = access.role.code
+
+    if (role_code == 'driver' and event_type == 'assignment_changed'
+            and event.object_type == 'HaulAssignment'):
+        truck_ids = _payload_ids(payload, 'truck_id', 'truck_ids')
+        if truck_ids:
+            # Общий экскаватор не делает водителя адресатом чужого назначения.
+            if own_equipment_ids is None:
+                own_equipment_ids = selected_equipment_ids_for_access(access)
+            return bool(truck_ids & own_equipment_ids)
 
     if (role_code == 'driver' and event_type == 'trip_changed'
             and payload.get('action') == 'truck_loaded'
@@ -299,8 +313,10 @@ def relevant_event_page(events_queryset, access, *, limit, deputy_dispatcher_vie
     scan_window = scanned_events[:MAX_EVENT_SCAN]
     events = collapse_duplicate_business_events(scan_window)
     equipment_ids = None
+    own_equipment_ids = None
     if access.role.code in {'driver', 'excavator_operator'}:
-        equipment_ids = _worker_equipment_ids(access)
+        own_equipment_ids = selected_equipment_ids_for_access(access)
+        equipment_ids = _worker_equipment_ids(access, own_equipment_ids=own_equipment_ids)
     driver_shift_ids = None
     if access.role.code == 'driver' and any(
         isinstance(event.payload, dict) and event.payload.get('driver_participation_recorded')
@@ -313,7 +329,10 @@ def relevant_event_page(events_queryset, access, *, limit, deputy_dispatcher_vie
         event
         for event in events
         if (deputy_dispatcher_viewer and event.event_type in PRODUCTION_EVENT_TYPES)
-        or event_is_relevant(event, access, equipment_ids=equipment_ids, driver_shift_ids=driver_shift_ids)
+        or event_is_relevant(
+            event, access, equipment_ids=equipment_ids, driver_shift_ids=driver_shift_ids,
+            own_equipment_ids=own_equipment_ids,
+        )
     ]
     returned_events = relevant[:limit]
     relevant_truncated = len(relevant) > limit

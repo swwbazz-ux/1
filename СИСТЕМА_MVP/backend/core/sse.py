@@ -348,6 +348,7 @@ def _read_page(context, cursor, batch_size):
     page_end = rows[-1].version
     collapsed = collapse_duplicate_business_events(rows)
     equipment_ids = set(context['worker_equipment_ids'])
+    own_equipment_ids = set(context['own_equipment_ids'])
     driver_shift_ids = (
         {int(context['active_shift_id'])}
         if context['role_app_code'] == 'driver' and context['active_shift_id']
@@ -360,6 +361,7 @@ def _read_page(context, cursor, batch_size):
             context['access'],
             equipment_ids=equipment_ids,
             driver_shift_ids=driver_shift_ids,
+            own_equipment_ids=own_equipment_ids,
         )
     ]
     payload = _base_payload(context, journal, version=page_end)
