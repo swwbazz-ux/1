@@ -7,6 +7,25 @@ var excavatorStableViewportHeight = 0;
 var excavatorStableViewportWidth = 0;
 document.body.dataset.realtimeVisibilityOnly = "true";
 
+// The guard may exhaust retries while the original server is still down.
+// Only recheck the already open build, never approve a different build.
+var retriedRestoredWorker = false;
+function recheckRestoredWorker(event) {
+    var s = event.detail;
+    if (!s) return;
+    if (s.ready) retriedRestoredWorker = false;
+    if (retriedRestoredWorker || !s.locked || s.serverUnavailable || !s.serverMatches
+        || !s.javascriptMatches || !s.update || !s.update.exhausted
+        || !s.serviceWorker || !s.expected || !window.AppPwaContractGuard) return;
+    var pattern = /^excavator-mobile-shell-v(\d+)$/;
+    var worker = pattern.exec(s.serviceWorker.shellVersion);
+    var page = pattern.exec(s.expected.shellVersion);
+    if (!worker || !page || Number(worker[1]) >= Number(page[1])) return;
+    retriedRestoredWorker = true;
+    window.AppPwaContractGuard.retryRecovery().catch(function () {});
+}
+if (window.addEventListener) window.addEventListener("app-pwa-contract-state", recheckRestoredWorker);
+
 function readExcavatorViewportMetrics() {
     var viewport = window.visualViewport;
     var height = viewport && Number(viewport.height) > 0 ? Number(viewport.height) : Number(window.innerHeight);

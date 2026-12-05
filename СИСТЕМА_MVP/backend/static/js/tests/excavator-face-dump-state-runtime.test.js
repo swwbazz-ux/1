@@ -7,6 +7,33 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
+test("an older worker gets one guarded retry when the open server build returns", () => {
+    let calls = 0, listener;
+    const window = {
+        addEventListener: (_, fn) => { listener = fn; },
+        AppPwaContractGuard: {retryRecovery: async () => { calls++; }}
+    };
+    const js = fs.readFileSync(path.join(__dirname, "../excavator-work-runtime-v1.js"), "utf8");
+    vm.runInNewContext(js.slice(js.indexOf("var retriedRestoredWorker"), js.indexOf("function readExcavatorViewportMetrics")), {window});
+    const shell = n => ({shellVersion: "excavator-mobile-shell-v" + n});
+    const send = changes => listener({detail: {
+        locked:true, serverMatches:true, javascriptMatches:true, update:{exhausted:true},
+        serviceWorker:shell(285), expected:shell(288), ...changes
+    }});
+    send({serverUnavailable:true});
+    send({serverMatches:false});
+    send({serviceWorker:shell(289)});
+    send({javascriptMatches:false});
+    send({update:{exhausted:false}});
+    assert.equal(calls, 0);
+    send({});
+    send({});
+    assert.equal(calls, 1);
+    send({ready:true, locked:false});
+    send({});
+    assert.equal(calls, 2);
+});
+
 const FACE_CSS_PATH = path.resolve(
     __dirname,
     "..",
