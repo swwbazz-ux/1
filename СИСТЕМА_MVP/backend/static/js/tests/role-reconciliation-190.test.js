@@ -209,7 +209,7 @@ test("excavator POST acknowledgement maps server IDs but leaves DOM applied vers
     const document = {body: {dataset: {operationalStateVersion: "100"}}, querySelector: () => badge};
     const window = {AppRealtime: {requestReconcile: (...args) => requested.push(args)}, sessionStorage: {setItem() {}}, setTimeout() {}, clearTimeout() {}};
     const truckLoadProjections = new WeakMap([[card, {eventId: "event"}]]);
-    const context = {window, document, Promise, freeBucketController: null, cardByTruckId: () => card, downtimeCard: null, truckLoadProjections};
+    const context = {window, document, Promise, freeBucketController: null, cardByTruckId: () => card, downtimeCard: null, truckLoadProjections, refreshLocalShiftFact() {}, refreshLocalDowntime() {}};
     vm.runInNewContext(extract(excavator, "window.confirmExcavatorFieldEvent = function (event, result)"), context);
     await window.confirmExcavatorFieldEvent({event_type: "excavator.trip.loaded", event_id: "event", payload: {truck_id: 8}}, {server_version: 101, server_ids: {trip_id: 810}});
     assert.equal(document.body.dataset.operationalStateVersion, "100");
