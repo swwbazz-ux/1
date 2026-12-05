@@ -4523,7 +4523,127 @@ def finish_application_release(*, run_migrations: bool) -> None:
     wait_for_service()
 
 
+# Partial field release. Pin installed and incoming bytes independently of DEPLOYED_COMMIT.
+FIELD_RELEASE_SHA = "7b04bb0833b0ec4d0e77c0d3ab7c528426fff13a"
+FIELD_RELEASE_FILES = {
+    "core/offline_sync.py": (
+        "caa2a45583880c51b42d42ccdf23fc9750e9c13c948f94262a9e58d9945143c3",
+        "864fa349cb77c458f0f9e94cf4981d5e7f4904388a246d9e219f39c36c4d12c4",
+    ),
+    "core/realtime.py": (
+        "2397715f9ff8d46ef26e73ec4131907879a71fce3787144b6357fc56384458cb",
+        "065c09089a1f322834833ca6f3515c5f0aef75bd1135877679ef9b0eee3269aa",
+    ),
+    "core/sse.py": (
+        "621a71a2146c05d83c343e4ed7650c588624788c7f50240ef95e9dd15d3b2432",
+        "2547e9b755444d189332a3643dfe3ed04e9f3daae3f83f8a5ebc52d01b33ac7c",
+    ),
+    "trips/manual_loading.py": (
+        "089777dd815180d839e9340ffe2e53ee50661870ab0936b0e539c0a7bb0ebdeb",
+        "284cdc60af1c006e1a9abe6b1d002b1f803571172fa77f6335f270e916494879",
+    ),
+    "shifts/services.py": (
+        "77cf71a571b20cdfcd60cb9ade4bdd39d8ace7b88da112e3fa1e6c9d298e0ad4",
+        "f80f0c3107bdec83a3816895cd9bd39969cf3c3b02d99559a8f24ead2c021611",
+    ),
+    "static/js/driver-shift-v1.js": (
+        "3411141e610fa01ace60ef45b25cdc9afdb12e316d571350c6e210d5ecf866ac",
+        "c42d90311925d4beb1675a376b34bbeb04184798fea3d7a10039f2c49e90ce7a",
+    ),
+    "static/js/driver-offline-outbox-v2.js": (
+        "54e8423833917e0f653725533bd78ed3c8ecfd77622b2fb0681270b440f27891",
+        "25f78261177788ca765cd7f8fae14db1c0186ba4cd88096338f732ff93cc8b91",
+    ),
+    "static/js/excavator-field-outbox-v1.js": (
+        "56db6c168f96a6134865a8c6ff571b1afea148e2af58ded104b77fbc92fd9e31",
+        "774f03073b74d42489afe461d98507928c7d1045229191afab2403c10569bb04",
+    ),
+    "static/js/excavator-free-bucket-v1.js": (
+        "ef778e76d608a9ffa8d4692aafce7c614c0e84843b475589af6c9820622460e1",
+        "fe54db848d8bf1e38591cfc13b05d60074ae914a8ba9ee2615f3cf7b50702d94",
+    ),
+    "static/js/excavator-hourly-report-v1.js": (
+        "a24429c89305e6bb012ad207e2ad97e841fff485a3632ee30c506941fa56f6ff",
+        "72c5636bf3fc72ddc02f2a5a3967fd88c2faeee3bd62ce1a4f2a12aace6e01fe",
+    ),
+    "static/js/excavator-local-shift-v1.js": (
+        "ABSENT",
+        "f87841baaa91056edb88926aa5c9a50e9a984c15a374075ce1103dd27cd0964e",
+    ),
+    "static/js/excavator-work-runtime-v1.js": (
+        "383a425c2e54db1a16600c34ea5c2ab0a8662061678cbec8de17e8ec6fc3dbd9",
+        "cd74919e052e5b82dc3fc60e5af8b152d49cfe4aecb52058c9c82ad16aebdcf9",
+    ),
+    "static/js/excavator-work-screen-v1.js": (
+        "e6917c2814eb93c645e787adfefc331cff27e849cf91cf776d0d86137e406405",
+        "c5a869e9ff34d84b82b7641cd1248116d95be0b8a971255a96a8f8bd18cb59bc",
+    ),
+    "static/js/mobile-shift-unified-v1.js": (
+        "12f04ecbcd3e21fb161125315bf421e062775ab36884234f5dc7c13fe04b1808",
+        "a1adfc9ffd666628613afd3283c753d6114a0b18aed2962e2aa17383c5a6c61a",
+    ),
+    "templates/includes/excavator_dashboard_source_card.html": (
+        "9bfbbfe3bac4cedbdad23a9c6ce116020aa9b7830e064d8b01d3228d3fd72d8e",
+        "9abdea3a8d79d617adf636fce20e58915a60b9766a7f292c4527a0393b3f4897",
+    ),
+    "templates/includes/excavator_dashboard_workspace.html": (
+        "f2b64e4d145ff30ddee077b2968d1351cbddeffc6c4f162208d4c0bdead17844",
+        "fcd7086ef1c41b71e2708b080ba88f8dabaa170ea810f8b51100a7ef010d4dc9",
+    ),
+    "templates/includes/mobile_shift_screen.html": (
+        "ed607461ebdb09a90d80bcf7ffaa3a5464e77d74f62e63534174efbc3d080ea5",
+        "280a5ee9eb20c2e819bf7eaf1c8c4a623290df1570d8c5c29621dfd194e8b06a",
+    ),
+    "templates/trips/excavator_work.html": (
+        "669a19bb348fe7d438fe50c8c90b705cab92e1f6185195c901481f8177947d9d",
+        "8e9d7b62569a0e90b77d50ceb3bb30f3a8c40cf42870daa25a300d32fc86523a",
+    ),
+    "trips/excavator_hourly_report.py": (
+        "821777c9a843d36430b715e8bce4a39b35437b34f5ef6dd15890cb2b048238c7",
+        "880145e26b9935ec794addb6e661b97acb6b60c3c2a73649bd191d471da4cdd6",
+    ),
+    "trips/views.py": (
+        "dcb65de18d1d25392520493495ef270b644c054fd5abe11e6eb2790f91b29a4a",
+        "cbd7c4a86691735b74f201cbb0eba3ece9633d0dae8def40187125a0e7bc41f1",
+    ),
+    "users/role_apps.py": (
+        "f0f767d784778ffda79873cbd638a313678cd4b034e9a623d93d7e37fe9209c6",
+        "8108271cce6b2cf5314bda474c66f036628e18d2580fb22193af1cdd1bf49a48",
+    ),
+    "users/views.py": (
+        "d78ce066990dbc6de89db151545c4eb2013df179d8ed1e037e08971062f2114f",
+        "866efaad6bdba95806df24b544fd8920a066c5ec5442a9946eae75b3199ada39",
+    ),
+}
+
+
+def check_field_release(manifest: dict[str, Any], payload: dict[str, bytes]) -> None:
+    if manifest["commit"] != FIELD_RELEASE_SHA:
+        return
+    if manifest["mode"] not in {"verify", "deploy"} or payload.keys() != FIELD_RELEASE_FILES.keys():
+        raise ReleaseError("field release mode or file list mismatch")
+    for name, (before, after) in FIELD_RELEASE_FILES.items():
+        if digest(payload[name]) != after:
+            raise ReleaseError(f"field release payload mismatch: {name}")
+        path = APP / name
+        try:
+            if any(not stat.S_ISDIR(parent.lstat().st_mode) for parent in path.parents):
+                raise ReleaseError(f"unsafe field release directory: {name}")
+            try:
+                mode = path.lstat().st_mode
+            except FileNotFoundError:
+                if before == "ABSENT":
+                    continue
+                raise ReleaseError(f"field release file missing: {name}")
+            if before == "ABSENT" or not stat.S_ISREG(mode) or digest(path.read_bytes()) != before:
+                raise ReleaseError(f"field release base mismatch: {name}")
+        except OSError as exc:
+            raise ReleaseError(f"cannot check field release base: {name}") from exc
+    print(f"BASE_OK commit={FIELD_RELEASE_SHA} files={len(payload)}")
+
+
 def deploy_code(manifest: dict[str, Any], payload: dict[str, bytes], *, migrations: bool) -> Path:
+    check_field_release(manifest, payload)
     backup = new_backup(manifest, payload)
     if migrations:
         backup_database(backup)
@@ -6145,6 +6265,8 @@ def main() -> int:
                 print(f"{marker} mode={mode} commit={manifest['commit']} files={len(payload)} {outcome}")
                 return 0
             if mode in VERIFY_MODES:
+                if mode in {"verify", "verify_migrations"}:
+                    check_field_release(manifest, payload)
                 print(f"VERIFY_OK mode={mode} commit={manifest['commit']} files={len(payload)} package_sha256={package_sha}")
                 return 0
             if mode == "deploy":
