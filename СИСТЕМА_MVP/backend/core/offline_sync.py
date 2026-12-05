@@ -1497,6 +1497,16 @@ def _trip_terminal_changed_between(truck_id, *, after, through, exclude_trip_ids
     ).exists()
 
 
+def _truck_loaded_again_by(trip, occurred_at):
+    from trips.models import Trip
+
+    loaded_at = trip.loaded_at or trip.created_at
+    return Trip.objects.filter(truck_id=trip.truck_id).filter(
+        Q(loaded_at__gt=loaded_at, loaded_at__lte=occurred_at)
+        | Q(loaded_at__isnull=True, created_at__gt=loaded_at, created_at__lte=occurred_at)
+    ).exists()
+
+
 def _automatic_load_receipt(trip, *, acceptance=None):
     expected_type = (
         'excavator.free_bucket.loaded'
@@ -1971,6 +1981,66 @@ def _process_driver_loaded(access, normalized):
     if not rock_type or not dump_point:
         _conflict('reference_data_changed', 'Справочные данные ручного рейса больше недоступны.')
 
+    # Сначала ищем рейс, который существовал в момент отметки водителя.
+    # Опоздавшая отметка о нём не меняет текущий рейс и его простои.
+    terminal_candidates = list(
+        Trip.objects.select_for_update(of=('self',))
+        .filter(truck=truck, excavator=excavator, created_at__lte=normalized['received_at'])
+        .exclude(status__in=OPEN_TRIP_STATUSES)
+        .filter(
+            Q(completed_at__gte=normalized['occurred_at'], completed_at__lte=normalized['received_at'])
+            | Q(cancelled_at__gte=normalized['occurred_at'], cancelled_at__lte=normalized['received_at'])
+            | Q(
+                operationally_closed_at__gte=normalized['occurred_at'],
+                operationally_closed_at__lte=normalized['received_at'],
+            )
+        )
+        .select_related('free_bucket_acceptance')
+        .order_by('id')
+    )
+    terminal_matches = []
+    for candidate in terminal_candidates:
+        loaded_at = candidate.loaded_at or candidate.created_at
+        ended_at = candidate.completed_at or candidate.cancelled_at or candidate.operationally_closed_at
+        if ended_at is None or not loaded_at <= normalized['occurred_at'] <= ended_at <= normalized['received_at']:
+            continue
+        automatic_receipt = _automatic_load_receipt(candidate, acceptance=acceptance)
+        if (
+            _automatic_load_authority_matches(
+                automatic_receipt,
+                assignment=assignment,
+                acceptance=acceptance,
+            )
+            and _manual_load_matches_trip(candidate, payload, acceptance=acceptance)
+        ):
+            terminal_matches.append(candidate)
+    if len(terminal_matches) == 1 and not _truck_loaded_again_by(terminal_matches[0], normalized['occurred_at']):
+        terminal_trip = terminal_matches[0]
+        _claim_trip_for_driver_manual_event(
+            terminal_trip,
+            access=access,
+            shift=shift,
+            event_id=normalized['event_id'],
+        )
+        state = bump_operational_state(
+            'OfflineFieldEvent:driver_manual_linked_terminal',
+            event_type='trip_changed',
+            object_type='Trip',
+            object_id=terminal_trip.id,
+            payload={
+                'action': 'driver_manual_linked_terminal',
+                'trip_id': terminal_trip.id,
+                'truck_id': terminal_trip.truck_id,
+                'excavator_id': terminal_trip.excavator_id,
+                'status': terminal_trip.status,
+            },
+        )
+        return {
+            'server_ids': {'trip_id': terminal_trip.id, 'shift_id': shift.id},
+            'trip_origin': 'excavator',
+            'version': state.version,
+        }, {'trip': terminal_trip, 'shift': shift, 'equipment': truck}
+
     # «Ожидание погрузки» — не препятствие, а ровно то, что погрузка завершает: ручная
     # отправка его закрывает (ниже), как и погрузка экскаваторщиком. Любой другой
     # простой погрузку тоже не отменяет — закрывается её временем.
@@ -2059,62 +2129,6 @@ def _process_driver_loaded(access, normalized):
                 'version': state.version,
             }, {'trip': open_trip, 'shift': shift, 'equipment': truck}
 
-    # Рейс, только что снятый с контроля этой же погрузкой, — не «изменение
-    # после отметки» и не кандидат на слияние.
-    terminal_candidates = list(
-        Trip.objects.select_for_update(of=('self',))
-        .filter(truck=truck, excavator=excavator, created_at__lte=normalized['received_at'])
-        .exclude(status__in=OPEN_TRIP_STATUSES)
-        .exclude(pk__in=released_trip_ids)
-        .filter(
-            Q(completed_at__gte=normalized['occurred_at'], completed_at__lte=normalized['received_at'])
-            | Q(cancelled_at__gte=normalized['occurred_at'], cancelled_at__lte=normalized['received_at'])
-            | Q(
-                operationally_closed_at__gte=normalized['occurred_at'],
-                operationally_closed_at__lte=normalized['received_at'],
-            )
-        )
-        .select_related('free_bucket_acceptance')
-        .order_by('id')
-    )
-    terminal_matches = []
-    for candidate in terminal_candidates:
-        automatic_receipt = _automatic_load_receipt(candidate, acceptance=acceptance)
-        if (
-            _automatic_load_authority_matches(
-                automatic_receipt,
-                assignment=assignment,
-                acceptance=acceptance,
-            )
-            and _manual_load_matches_trip(candidate, payload, acceptance=acceptance)
-        ):
-            terminal_matches.append(candidate)
-    if len(terminal_matches) == 1:
-        terminal_trip = terminal_matches[0]
-        _claim_trip_for_driver_manual_event(
-            terminal_trip,
-            access=access,
-            shift=shift,
-            event_id=normalized['event_id'],
-        )
-        state = bump_operational_state(
-            'OfflineFieldEvent:driver_manual_linked_terminal',
-            event_type='trip_changed',
-            object_type='Trip',
-            object_id=terminal_trip.id,
-            payload={
-                'action': 'driver_manual_linked_terminal',
-                'trip_id': terminal_trip.id,
-                'truck_id': terminal_trip.truck_id,
-                'excavator_id': terminal_trip.excavator_id,
-                'status': terminal_trip.status,
-            },
-        )
-        return {
-            'server_ids': {'trip_id': terminal_trip.id, 'shift_id': shift.id},
-            'trip_origin': 'excavator',
-            'version': state.version,
-        }, {'trip': terminal_trip, 'shift': shift, 'equipment': truck}
     if terminal_candidates or _trip_terminal_changed_between(
         truck.id,
         after=normalized['occurred_at'],
@@ -2984,6 +2998,53 @@ def _process_driver_loaded_cancelled(access, normalized):
     }, {'trip': trip, 'shift': shift, 'equipment': truck}
 
 
+def _allows_late_driver_manual_completion(trip, *, access, shift, normalized):
+    """Accept only a saved offline close of a cycle already linked to this device's load."""
+    from trips.manual_loading import manual_dump_card_deadline
+    from trips.models import DispatcherActionLog, DispatcherActionType, TripStatus
+
+    occurred_at = normalized['occurred_at']
+    if (
+        not trip.operationally_closed_at
+        or not normalized['local_trip_id']
+        or normalized.get('clock_adjusted')
+        or (shift.closed_at and occurred_at > shift.closed_at)
+    ):
+        return False
+    if occurred_at > trip.operationally_closed_at and (
+        trip.closure_recorded_by_id is not None
+        or trip.superseded_by_id is not None
+        or trip.operationally_closed_at != manual_dump_card_deadline(trip)
+    ):
+        return False
+
+    load = OfflineFieldEvent.objects.filter(
+        event_id__in=normalized['depends_on'],
+        local_trip_id=normalized['local_trip_id'],
+        device_id=normalized['device_id'],
+        actor_id=access.employee_id,
+        access=access,
+        shift=shift,
+        trip=trip,
+        event_type='driver.trip.loaded',
+        status=OfflineFieldEventStatus.ACCEPTED,
+        occurred_at__lte=occurred_at,
+        received_at__gt=occurred_at,
+        result_payload__trip_origin='excavator',
+    ).first()
+    if not load or not load.payload.get('assignment_id') or _truck_loaded_again_by(trip, occurred_at):
+        return False
+
+    # A separate manual credit may already cover this trip. Its exact load is unknown.
+    return not DispatcherActionLog.objects.filter(
+        action_type=DispatcherActionType.MANUAL_TRIP,
+        trip__truck_id=trip.truck_id,
+        trip__unloading_shift=shift,
+        trip__status=TripStatus.COMPLETED,
+        trip__completed_at__gte=trip.loaded_at or trip.created_at,
+    ).exists()
+
+
 def _process_driver_manual_completed(access, normalized):
     """Complete the current Driver-only manual cycle by its downward swipe."""
     from trips.models import OPEN_TRIP_STATUSES, Trip, TripClientAction, TripStatus
@@ -3049,20 +3110,24 @@ def _process_driver_manual_completed(access, normalized):
             'manual_complete_before_load',
             'Время завершения ручного рейса раньше времени погрузки.',
         )
-    if trip.status != TripStatus.LOADED_WAITING_UNLOAD:
-        _conflict(
-            'manual_trip_not_open',
-            'Ручной рейс уже завершён, отменён или заменён.',
-        )
-    current_open_trip = Trip.objects.select_for_update(of=('self',)).filter(
-        truck=truck,
-        status__in=OPEN_TRIP_STATUSES,
-    ).first()
-    if not current_open_trip or current_open_trip.id != trip.id:
-        _conflict(
-            'driver_manual_trip_changed',
-            'Состояние самосвала уже изменилось.',
-        )
+    late_confirmation = trip.status == TripStatus.UNCONTROLLED and _allows_late_driver_manual_completion(
+        trip, access=access, shift=shift, normalized=normalized,
+    )
+    if not late_confirmation:
+        if trip.status != TripStatus.LOADED_WAITING_UNLOAD:
+            _conflict(
+                'manual_trip_not_open',
+                'Ручной рейс уже завершён, отменён или заменён.',
+            )
+        current_open_trip = Trip.objects.select_for_update(of=('self',)).filter(
+            truck=truck,
+            status__in=OPEN_TRIP_STATUSES,
+        ).first()
+        if not current_open_trip or current_open_trip.id != trip.id:
+            _conflict(
+                'driver_manual_trip_changed',
+                'Состояние самосвала уже изменилось.',
+            )
     if not TripClientAction.objects.select_for_update(of=('self',)).filter(
         trip=trip,
         action_type='driver_manual_loaded',
@@ -3072,7 +3137,7 @@ def _process_driver_manual_completed(access, normalized):
             'driver_manual_trip_required',
             'Свайпом вниз можно завершить только ручной рейс этого водителя.',
         )
-    if TripClientAction.objects.select_for_update(of=('self',)).filter(
+    if not late_confirmation and TripClientAction.objects.select_for_update(of=('self',)).filter(
         trip=trip,
         action_type__in=['truck_loaded', 'free_bucket_loaded'],
     ).exists():
@@ -3086,6 +3151,7 @@ def _process_driver_manual_completed(access, normalized):
         driver=access.employee,
         unloading_shift=shift,
         occurred_at=normalized['occurred_at'],
+        late_confirmation=late_confirmation,
     ):
         _conflict('manual_trip_not_open', 'Ручной рейс уже изменился.')
     TripClientAction.objects.create(

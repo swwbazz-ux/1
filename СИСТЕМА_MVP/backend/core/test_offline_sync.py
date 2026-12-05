@@ -1007,6 +1007,151 @@ class OfflineEventSyncTests(TestCase):
             client_action_id=manual['event_id'],
         ).exists())
 
+    def _record_automatic_load_at(self, at, sequence, *, loading_block='4'):
+        event = self.load_event(f'test-late-excavator-load-{sequence}', sequence, occurred_at=at)
+        event['payload']['loading_block'] = loading_block
+        event['sent_live'] = True
+        with mock.patch.object(timezone, 'now', return_value=at + timedelta(seconds=3)):
+            result = self.sync([event], device_id='test-late-excavator').json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        return Trip.objects.get(pk=result['server_ids']['trip_id'])
+
+    def test_late_manual_cycles_complete_three_exact_excavator_trips(self):
+        from trips.manual_loading import reconcile_expired_manual_trips
+
+        self._open_shift_context_earlier(timedelta(hours=2))
+        start = timezone.now() - timedelta(minutes=100)
+        first = self._record_automatic_load_at(start, 1)
+        # The driver still had control of this trip when it was loaded.
+        first.driver_control_shift = self.truck_shift
+        first.save(update_fields=['driver_control_shift'])
+        second = self._record_automatic_load_at(start + timedelta(minutes=30), 2)
+        reconcile_expired_manual_trips(now=start + timedelta(minutes=36))
+        third = self._record_automatic_load_at(start + timedelta(minutes=61), 3)
+        reconcile_expired_manual_trips(now=start + timedelta(minutes=67))
+        fourth = self._record_automatic_load_at(start + timedelta(minutes=95), 4, loading_block='9')
+
+        for trip in (first, second, third, fourth):
+            trip.refresh_from_db()
+        self.assertEqual(first.superseded_by_id, second.id)
+        self.assertEqual([trip.status for trip in (first, second, third)], [TripStatus.UNCONTROLLED] * 3)
+        self.assertEqual(fourth.status, TripStatus.LOADED_WAITING_UNLOAD)
+
+        offsets = [
+            (timedelta(minutes=6, seconds=37), timedelta(minutes=14, seconds=41)),
+            (timedelta(minutes=30, seconds=22), timedelta(minutes=43, seconds=37)),
+            (timedelta(minutes=61, seconds=9), timedelta(minutes=72, seconds=12)),
+        ]
+        batch = []
+        for index, (load_offset, complete_offset) in enumerate(offsets):
+            manual = self.driver_manual_event(
+                f'test-late-driver-load-{index}', 2 * index + 1, occurred_at=start + load_offset,
+            )
+            if batch:
+                manual['depends_on'] = [batch[-1]['event_id']]
+            completed = self.driver_manual_complete_event(
+                manual, f'test-late-driver-completed-{index}', 2 * index + 2,
+                occurred_at=start + complete_offset,
+            )
+            batch.extend([manual, completed])
+
+        context = dict(client=self.driver_client(), role_code='driver', device_id='test-late-driver')
+        results = self.sync(batch, **context).json()['results']
+        self.assertEqual([row['status'] for row in results], ['accepted'] * 6, results)
+        self.assertEqual(
+            [row['server_ids']['trip_id'] for row in results],
+            [first.id, first.id, second.id, second.id, third.id, third.id],
+        )
+        for trip, (_, complete_offset) in zip((first, second, third), offsets):
+            trip.refresh_from_db()
+            self.assertEqual(trip.status, TripStatus.COMPLETED)
+            self.assertEqual(trip.unloading_shift_id, self.truck_shift.id)
+            self.assertEqual(trip.completed_at, start + complete_offset)
+        fourth.refresh_from_db()
+        self.assertEqual(fourth.status, TripStatus.LOADED_WAITING_UNLOAD)
+
+        repeated = self.sync(batch, **context).json()['results']
+        self.assertEqual([row['status'] for row in repeated], ['deduplicated'] * 6, repeated)
+        self.assertEqual(Trip.objects.count(), 4)
+
+    def test_late_manual_completion_after_next_load_still_conflicts(self):
+        from trips.manual_loading import reconcile_expired_manual_trips
+
+        start = self._open_shift_context_earlier(timedelta(minutes=30)) + timedelta(minutes=1)
+        first = self._record_automatic_load_at(start, 1)
+        reconcile_expired_manual_trips(now=start + timedelta(minutes=6))
+        second = self._record_automatic_load_at(start + timedelta(minutes=7), 2)
+
+        manual = self.driver_manual_event(
+            'test-driver-load-before-next-cycle', 1, occurred_at=start + timedelta(minutes=1),
+        )
+        completed = self.driver_manual_complete_event(
+            manual, occurred_at=start + timedelta(minutes=9),
+        )
+        results = self.sync(
+            [manual, completed], client=self.driver_client(), role_code='driver', device_id='test-next-cycle',
+        ).json()['results']
+
+        self.assertEqual(results[0]['status'], 'accepted', results)
+        self.assertEqual(results[0]['server_ids']['trip_id'], first.id)
+        self.assertEqual((results[1]['status'], results[1]['code']), ('conflict', 'manual_trip_not_open'))
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.status, TripStatus.UNCONTROLLED)
+        self.assertEqual(second.status, TripStatus.LOADED_WAITING_UNLOAD)
+
+    def test_late_manual_completion_keeps_dispatcher_credit_separate(self):
+        from trips.manual_loading import reconcile_expired_manual_trips
+        from trips.models import DispatcherActionLog, DispatcherActionType
+
+        start = self._open_shift_context_earlier(timedelta(minutes=30)) + timedelta(minutes=1)
+        automatic = self._record_automatic_load_at(start, 1)
+        reconcile_expired_manual_trips(now=start + timedelta(minutes=6))
+        completed_at = start + timedelta(minutes=9)
+        credited = Trip.objects.create(
+            truck=self.truck, excavator=self.excavator, rock_type=self.rock, dump_point=self.dump_point,
+            driver=self.driver, unloading_shift=self.truck_shift,
+            status=TripStatus.COMPLETED, completed_at=completed_at,
+        )
+        DispatcherActionLog.objects.create(
+            actor=self.operator, action_type=DispatcherActionType.MANUAL_TRIP,
+            trip=credited, actor_role_code='dispatcher', reason='Сверка рейса',
+        )
+
+        manual = self.driver_manual_event(
+            'test-driver-load-before-dispatcher-credit', 1, occurred_at=start + timedelta(minutes=1),
+        )
+        completed = self.driver_manual_complete_event(manual, occurred_at=completed_at)
+        results = self.sync(
+            [manual, completed], client=self.driver_client(), role_code='driver', device_id='test-credit',
+        ).json()['results']
+
+        self.assertEqual(results[0]['status'], 'accepted', results)
+        self.assertEqual(results[0]['server_ids']['trip_id'], automatic.id)
+        self.assertEqual((results[1]['status'], results[1]['code']), ('conflict', 'manual_trip_not_open'))
+        self.assertEqual(list(Trip.objects.filter(status=TripStatus.COMPLETED)), [credited])
+
+    def test_linked_open_automatic_trip_still_requires_ordinary_unload(self):
+        start = self._open_shift_context_earlier(timedelta(minutes=30)) + timedelta(minutes=1)
+        automatic = self._record_automatic_load_at(start, 1)
+        manual = self.driver_manual_event(
+            'test-current-driver-manual-link', 1, occurred_at=start + timedelta(minutes=1),
+        )
+        completed = self.driver_manual_complete_event(
+            manual, occurred_at=start + timedelta(minutes=2),
+        )
+        results = self.sync(
+            [manual, completed], client=self.driver_client(), role_code='driver', device_id='test-open-auto',
+        ).json()['results']
+
+        self.assertEqual(results[0]['status'], 'accepted', results)
+        self.assertEqual(results[0]['server_ids']['trip_id'], automatic.id)
+        self.assertEqual(
+            (results[1]['status'], results[1]['code']), ('conflict', 'automatic_load_cannot_end_manual_mode'),
+        )
+        automatic.refresh_from_db()
+        self.assertEqual(automatic.status, TripStatus.LOADED_WAITING_UNLOAD)
+
     def test_driver_manual_loads_over_an_excavator_trip_the_phone_never_saw_are_accepted(self):
         # Пересменка без сети (стенд координатора, 30.09.2026): на сервере висел
         # рейс, погруженный машинистом раньше, а водитель новой смены без связи
