@@ -126,8 +126,8 @@ test('a quota failure keeps the prior event and the journal never copies a confi
     await box.flush();
     assert.doesNotMatch(localStorage.getItem('excavator-field-outbox-v1:quota'), /private-challenge/);
     const set = localStorage.setItem;
-    localStorage.setItem = () => {throw Error('quota');};
-    await assert.rejects(box.queue(loadEvent('two',2)), /quota/);
+    localStorage.setItem = () => {throw new DOMException('quota', 'QuotaExceededError');};
+    await assert.rejects(box.queue(loadEvent('two',2)), /Недостаточно места/);
     localStorage.setItem = set;
     assert.deepEqual((await box.pending()).map(e=>e.event_id), ['close']);
     const recovered = createOutbox({...options,indexedDB:fakeIndexedDB()});

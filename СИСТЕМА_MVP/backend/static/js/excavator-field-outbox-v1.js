@@ -425,6 +425,9 @@
 
         function persist(event) {
             return adapterPromise.then(function (adapter) { return adapter.put(event); }).catch(function (error) {
+                if (error && error.name === "QuotaExceededError") {
+                    error = new Error("Не удалось записать действие на телефоне. Недостаточно места. Не очищайте данные приложения.");
+                }
                 storageError = error;
                 return list().catch(function () { return []; }).then(function (events) {
                     notify(events, {reason: "storage_error"});
