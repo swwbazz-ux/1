@@ -355,14 +355,37 @@
 
         if (options.indexedDB) {
             var indexed = createIndexedDbAdapter(options.indexedDB, queueKey);
-            adapterPromise = indexed.list().then(function () {
-                return fallback.list().then(function (legacy) {
-                    if (!legacy.length) return indexed;
-                    return indexed.replace(legacy).then(function () {
-                        return fallback.replace([]).then(function () { return indexed; });
-                    });
+            adapterPromise = indexed.list().then(async function (current) {
+                if (!options.localStorage) return indexed;
+                // Keep an independent copy until acknowledged, even when IndexedDB opens.
+                var ids = new Set(current.map(function (event) { return event.event_id; }));
+                for (var saved of await fallback.list()) {
+                    if (ids.has(saved.event_id)) continue;
+                    if (await indexed.getConfirmed(saved.event_id)) await fallback.remove(saved.event_id);
+                    else await indexed.put(saved);
+                }
+                for (var item of current) await fallback.put(item);
+                return Object.assign({}, indexed, {
+                    put: async function (event) {
+                        var previous = (await fallback.list()).find(function (e) { return e.event_id === event.event_id; });
+                        await fallback.put(event);
+                        try { return await indexed.put(event); }
+                        catch (error) {
+                            if (previous) await fallback.put(previous);
+                            else await fallback.remove(event.event_id);
+                            throw error;
+                        }
+                    },
+                    remove: async function (id) {
+                        await fallback.remove(id);
+                        return indexed.remove(id);
+                    },
+                    confirm: async function (event, result) {
+                        await indexed.confirm(event, result);
+                        await fallback.remove(event.event_id);
+                    }
                 });
-            }).catch(function () { return fallback; });
+            }, function () { return fallback; });
         }
 
         function notify(events, extra) {

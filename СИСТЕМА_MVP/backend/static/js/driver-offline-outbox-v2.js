@@ -651,15 +651,42 @@
 
     async function defaultRepository(options) {
         if (options.repository) return options.repository;
+        var primary;
         if (options.indexedDB) {
             try {
-                var primary = indexedRepository(options.indexedDB);
+                primary = indexedRepository(options.indexedDB);
                 await primary.getMeta("probe");
-                return primary;
-            } catch (error) {}
+            } catch (error) { primary = null; }
         }
+        if (primary && !options.localStorage) return primary;
         if (!options.localStorage) throw new Error("durable_storage_unavailable");
-        return localRepository(options.localStorage, options.accessId);
+        var journal = localRepository(options.localStorage, options.accessId);
+        if (!primary) return journal;
+        // WebView can recreate a corrupt IndexedDB without reporting an open error.
+        for (var saved of await journal.list()) {
+            if (String(saved.access_id) === String(options.accessId) && !await primary.get(saved.event_id)) {
+                await primary.put(saved);
+            }
+        }
+        for (var current of await primary.list()) {
+            if (String(current.access_id) === String(options.accessId)) await journal.put(current);
+        }
+        return Object.assign({}, primary, {
+            put: async function (event) {
+                var previous = await journal.get(event.event_id);
+                await journal.put(event);
+                try { return await primary.put(event); }
+                catch (error) {
+                    if (previous) await journal.put(previous);
+                    else await journal.remove(event.event_id);
+                    throw error;
+                }
+            },
+            remove: async function (id) {
+                await journal.remove(id);
+                return primary.remove(id);
+            }
+        });
     }
 
     function backoff(attempt) {

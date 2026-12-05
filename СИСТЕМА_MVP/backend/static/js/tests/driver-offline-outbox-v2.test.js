@@ -1160,6 +1160,20 @@ test("free bucket cancellation depends only on an unresolved local selection", (
     });
 });
 
+test("a recreated IndexedDB restores only this driver's unconfirmed unload with its original ID", async () => {
+    const local = storage();
+    const first = runtime({local, indexedDB: fakeIndexedDB()});
+    const event = await first.enqueue({event_id:"saved", event_type:"driver.trip.unloaded", trip_id:91, payload:{trip_id:91}});
+    const indexedDB = fakeIndexedDB();
+    assert.deepEqual(await runtime({local, indexedDB, accessId:8}).pending(), []);
+    const next = runtime({local, indexedDB});
+    assert.deepEqual((await next.pending()).map(e=>[e.event_id,e.sequence,e.occurred_at]),
+        [[event.event_id,event.sequence,event.occurred_at]]);
+    await next.retryNow();
+    assert.deepEqual(await next.pending(), []);
+    assert.deepEqual(await runtime({local,indexedDB:fakeIndexedDB()}).pending(), []);
+});
+
 test("actual IndexedDB repository path survives a new runtime instance", async () => {
     const indexedDB = fakeIndexedDB();
     const first = runtime({indexedDB, send: async () => { throw new Error("offline"); }});

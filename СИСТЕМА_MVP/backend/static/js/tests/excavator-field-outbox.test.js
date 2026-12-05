@@ -98,6 +98,23 @@ function downtimeEvent(id, type, sequence) {
     };
 }
 
+test('a recreated IndexedDB restores the ordered excavator queue without replaying confirmations', async () => {
+    const localStorage = storage();
+    const make = (queueKey='access-7') => createOutbox({localStorage, queueKey, indexedDB:fakeIndexedDB(),
+        send:async events=>({results:events.map(accepted)})});
+    const first = make();
+    await first.ready();
+    await first.queue({...loadEvent('face',4), event_type:'excavator.work_context.changed'});
+    await first.queue({...loadEvent('load',5), depends_on:['face']});
+    assert.deepEqual(await make('other').ready(), []);
+    const next = make();
+    assert.deepEqual((await next.ready()).map(e=>[e.event_id,e.sequence,e.depends_on]),
+        [['face',4,[]],['load',5,['face']]]);
+    await next.retryNow();
+    assert.deepEqual(await next.pending(), []);
+    assert.deepEqual(await make().ready(), []);
+});
+
 test('durable event survives a failed send and a new outbox instance', async () => {
     const local = storage();
     const first = createOutbox({
