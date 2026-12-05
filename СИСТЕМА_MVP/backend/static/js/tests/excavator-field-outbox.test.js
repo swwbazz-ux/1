@@ -115,6 +115,25 @@ test('a recreated IndexedDB restores the ordered excavator queue without replayi
     assert.deepEqual(await make().ready(), []);
 });
 
+test('a quota failure keeps the prior event and the journal never copies a confirmation token', async () => {
+    const localStorage = storage(), indexedDB = fakeIndexedDB();
+    const options = {localStorage,indexedDB,queueKey:'quota',send:async events=>({results:events.map(e=>({
+        event_id:e.event_id,status:'conflict',code:'confirmation_required',confirmation_token:'private-challenge'
+    }))})};
+    const box = createOutbox(options);
+    await box.ready();
+    await box.queue(downtimeEvent('close','excavator.shift.closed',1));
+    await box.flush();
+    assert.doesNotMatch(localStorage.getItem('excavator-field-outbox-v1:quota'), /private-challenge/);
+    const set = localStorage.setItem;
+    localStorage.setItem = () => {throw Error('quota');};
+    await assert.rejects(box.queue(loadEvent('two',2)), /quota/);
+    localStorage.setItem = set;
+    assert.deepEqual((await box.pending()).map(e=>e.event_id), ['close']);
+    const recovered = createOutbox({...options,indexedDB:fakeIndexedDB()});
+    assert.deepEqual((await recovered.ready()).map(e=>e.event_id), ['close']);
+});
+
 test('durable event survives a failed send and a new outbox instance', async () => {
     const local = storage();
     const first = createOutbox({

@@ -357,6 +357,13 @@
             var indexed = createIndexedDbAdapter(options.indexedDB, queueKey);
             adapterPromise = indexed.list().then(async function (current) {
                 if (!options.localStorage) return indexed;
+                function backup(event) {
+                    var saved = clone(event);
+                    // Recovery must request a fresh close challenge, never copy its token.
+                    delete saved.transport_result;
+                    delete saved.shift_close_confirmation;
+                    return fallback.put(saved);
+                }
                 // Keep an independent copy until acknowledged, even when IndexedDB opens.
                 var ids = new Set(current.map(function (event) { return event.event_id; }));
                 for (var saved of await fallback.list()) {
@@ -364,11 +371,11 @@
                     if (await indexed.getConfirmed(saved.event_id)) await fallback.remove(saved.event_id);
                     else await indexed.put(saved);
                 }
-                for (var item of current) await fallback.put(item);
+                for (var item of current) await backup(item);
                 return Object.assign({}, indexed, {
                     put: async function (event) {
                         var previous = (await fallback.list()).find(function (e) { return e.event_id === event.event_id; });
-                        await fallback.put(event);
+                        await backup(event);
                         try { return await indexed.put(event); }
                         catch (error) {
                             if (previous) await fallback.put(previous);

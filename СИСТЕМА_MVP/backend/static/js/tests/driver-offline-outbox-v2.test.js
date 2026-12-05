@@ -1174,6 +1174,19 @@ test("a recreated IndexedDB restores only this driver's unconfirmed unload with 
     assert.deepEqual(await runtime({local,indexedDB:fakeIndexedDB()}).pending(), []);
 });
 
+test("journal quota failure rejects an unload without losing an older IndexedDB record", async () => {
+    const local = storage(), indexedDB = fakeIndexedDB();
+    const box = runtime({local, indexedDB});
+    const spec = id => ({event_id:"unload"+id,event_type:"driver.trip.unloaded",trip_id:id,payload:{trip_id:id}});
+    await box.enqueue(spec(91));
+    const set = local.setItem;
+    local.setItem = () => {throw Error("quota");};
+    await assert.rejects(box.enqueue(spec(92)), /quota/);
+    local.setItem = set;
+    assert.deepEqual((await box.pending()).map(e=>e.event_id), ["unload91"]);
+    assert.deepEqual((await runtime({local,indexedDB:fakeIndexedDB()}).pending()).map(e=>e.event_id), ["unload91"]);
+});
+
 test("actual IndexedDB repository path survives a new runtime instance", async () => {
     const indexedDB = fakeIndexedDB();
     const first = runtime({indexedDB, send: async () => { throw new Error("offline"); }});
