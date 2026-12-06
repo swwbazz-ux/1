@@ -157,11 +157,11 @@ class MachineWorkplace:
         return production_shift_label(self.shift_type)
 
 
-def machine_workplace(request, access):
+def machine_workplace(request, access, *, occurred_at=None):
     equipment = machine_for_session(request, access)
     if equipment:
         shift_actor = SHIFT_ACTOR_PATTERN.fullmatch(access.employee.personnel_number)
-        shift_type = shift_actor[3] if shift_actor else production_shift_context().shift_type
+        shift_type = shift_actor[3] if shift_actor else production_shift_context(occurred_at).shift_type
         return MachineWorkplace(equipment, shift_type)
     return None
 

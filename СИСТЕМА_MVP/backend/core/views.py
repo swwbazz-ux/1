@@ -117,6 +117,7 @@ def offline_events_sync_view(request):
             role_code=role_code,
             device_id=body.get('device_id'),
             events=body.get('events'),
+            request=request,
         )
     except OfflineEventProblem as problem:
         return JsonResponse({
