@@ -2103,6 +2103,7 @@ def _open_excavator_shift_atomic(
     close_other_role_shift=False,
     confirm_face_on_start=False,
     opened_at=None,
+    reconcile_opening=False,
 ):
     from references.models import Equipment
 
@@ -2175,6 +2176,13 @@ def _open_excavator_shift_atomic(
             open_shift_conflict_message(equipment_open_shift),
             status=409,
             code='equipment_shift_already_open',
+        )
+
+    if reconcile_opening and EmployeeShift.objects.filter(equipment=equipment, closed_at__gt=action_time).exists():
+        raise ExcavatorShiftError(
+            'После исходного открытия по экскаватору уже учтена другая смена.',
+            status=409,
+            code='opening_reconciliation_overlaps_shift',
         )
 
     fuel, engine_hours = validate_excavator_shift_readings(
@@ -2289,6 +2297,7 @@ def open_excavator_shift(
     close_other_role_shift=False,
     confirm_face_on_start=False,
     opened_at=None,
+    reconcile_opening=False,
 ):
     try:
         return _open_excavator_shift_atomic(
@@ -2302,6 +2311,7 @@ def open_excavator_shift(
             close_other_role_shift=close_other_role_shift,
             confirm_face_on_start=confirm_face_on_start,
             opened_at=opened_at,
+            reconcile_opening=reconcile_opening,
         )
     except IntegrityError as error:
         existing = existing_shift_action_payload(

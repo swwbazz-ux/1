@@ -711,6 +711,12 @@
             return state ? findShift(state, state.current_local_shift_id) : null;
         }
 
+        function openingRefusal(shift) {
+            if (!shift || shift.server_shift_id || !shift.open_event_id) return null;
+            var entry = eventEntry(shift, shift.open_event_id);
+            return entry && entry.delivery_state === "rejected" ? (entry.server_result || {}) : null;
+        }
+
         function ensureImportedServerShift(serverShift) {
             var active = currentShift();
             var serverVersion = Number(serverShift && serverShift.version || 0);
@@ -726,8 +732,10 @@
                 return Promise.resolve(null);
             }
             var serverId = Number(serverShift.id);
+            var replacesRefusedOpening = openingRefusal(active) && authoritative
+                && Number(serverShift.equipment_id) === Number(active.equipment_id);
             if (active && active.status === "open" && active.server_shift_id !== serverId
-                && (!active.server_shift_id || !authoritative)) {
+                && (!active.server_shift_id || !authoritative) && !replacesRefusedOpening) {
                 return Promise.resolve(active);
             }
             var existing = (state.shifts || []).find(function (shift) {
@@ -775,7 +783,7 @@
                     return Promise.reject(new Error("Открытие смены должно иметь устойчивый локальный ID."));
                 }
                 var active = currentShift();
-                if (active && active.status === "open") {
+                if (active && active.status === "open" && !openingRefusal(active)) {
                     return Promise.reject(new Error("Текущая смена уже открыта на телефоне."));
                 }
                 shift = shift || {
@@ -972,7 +980,17 @@
 
         return {
             ready: ready,
-            currentShift: function () { return currentShift() ? clone(currentShift()) : null; },
+            currentShift: function () {
+                var shift = currentShift();
+                if (!shift) return null;
+                var projection = clone(shift);
+                var refusal = openingRefusal(shift);
+                if (refusal) {
+                    if (projection.status === "open") projection.status = "unconfirmed";
+                    projection.opening_refusal = String(refusal.code || "opening_refused");
+                }
+                return projection;
+            },
             ensureImportedServerShift: function (value) { return withWrite(function () { return ensureImportedServerShift(value); }); },
             recordAndQueue: recordAndQueue,
             confirm: confirm,

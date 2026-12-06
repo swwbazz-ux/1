@@ -677,3 +677,50 @@ test('OFF-C1-R1 C8: face context is durable, restart-safe and remains bound to i
     assert.deepEqual((await restarted.events()).map((event) => event.event_id), [open.event_id, context.event_id]);
     assert.equal(await restarted.nextSequence(), 3);
 });
+
+test('a refused opening is unconfirmed after restart and the same receipt restores its queue', async () => {
+    const adapter = memoryAdapter();
+    const outbox = fakeOutbox();
+    const first = create({adapter, outbox});
+    const open = opening('first-rejected-opening');
+    const pending = load(open, 'queued-after-start', 2, '2026-09-29T00:10:00.000Z');
+
+    await first.recordAndQueue(open);
+    await first.recordAndQueue(pending);
+    await first.refuse(open, {status: 'conflict', code: 'assignment_not_available'});
+
+    const restored = create({adapter, outbox});
+    await restored.ready();
+    assert.equal(restored.currentShift().status, 'unconfirmed');
+    assert.equal(restored.currentShift().opening_refusal, 'assignment_not_available');
+    assert.equal(restored.currentShift().server_shift_id, null);
+    assert.deepEqual((await restored.pendingEvents()).map(event => event.event_id), [pending.event_id]);
+
+    await restored.confirm(open, {
+        status: 'deduplicated', server_ids: {shift_id: 501, equipment_id: 7},
+        opened_at: open.occurred_at, version: 74,
+    });
+    const recovered = restored.currentShift();
+    assert.equal(recovered.status, 'open');
+    assert.equal(recovered.opening_refusal, undefined);
+    assert.equal(recovered.local_shift_id, open.event_id);
+    assert.equal(recovered.server_shift_id, 501);
+    assert.equal(recovered.opened_at, open.occurred_at);
+    assert.deepEqual((await restored.pendingEvents()).map(event => event.event_id), [pending.event_id]);
+});
+
+test('a hard refusal does not block a fresh opening or attach its queued facts to it', async () => {
+    const ledger = create();
+    const rejected = opening('old-rejected-opening');
+    const oldAction = load(rejected, 'old-action-kept', 2, '2026-09-29T00:10:00.000Z');
+    await ledger.recordAndQueue(rejected);
+    await ledger.recordAndQueue(oldAction);
+    await ledger.refuse(rejected, {status: 'conflict', code: 'opening_reconciliation_unavailable'});
+
+    const replacement = opening('another-opening', 3, '2026-09-29T00:20:00.000Z');
+    await ledger.recordAndQueue(replacement);
+    assert.equal(ledger.currentShift().local_shift_id, replacement.event_id);
+    assert.equal(ledger.currentShift().status, 'open');
+    assert.equal((await ledger.snapshot()).shifts.length, 2);
+    assert.equal((await ledger.getEvent(oldAction.event_id)).local_shift_id, rejected.event_id);
+});

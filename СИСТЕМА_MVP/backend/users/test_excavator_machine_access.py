@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as datetime_timezone
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,10 +12,12 @@ from django.utils import timezone
 
 from assignments.models import AssignmentStatus, EquipmentAssignment, ExcavatorPlacement, HaulAssignment
 from assignments.test_work_assignments import WorkAssignmentFixtureMixin
+from core.models import OfflineFieldEvent
+from core.offline_sync import _conflict
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import DumpPoint, Equipment, RockType, TruckCapacityRule
 from shifts.models import EmployeeShift
-from trips.models import Trip
+from trips.models import Trip, TripStatus
 from trips.views import get_operational_state_version
 
 from .excavator_machine_access import MAX_LOGIN_FAILURES, _pin_digest, machine_access_queryset, machine_actor_key
@@ -95,11 +97,11 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
             },
         }
 
-    def sync_machine_events(self, client, events):
+    def sync_machine_events(self, client, events, *, device_id='contractor-test-device'):
         response = client.post(reverse('offline_events_sync'), {
             'format_version': 1,
             'role_code': 'excavator_operator',
-            'device_id': 'contractor-test-device',
+            'device_id': device_id,
             'events': events,
         }, content_type='application/json')
         self.assertEqual(response.status_code, 200, response.content)
@@ -160,6 +162,138 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         self.assertEqual(card['shift']['id'], shift.pk)
         self.assertTrue(card['downtime']['active'])
         self.assertEqual(card['downtime']['event_id'], downtime.pk)
+
+    def store_refused_opening(self, client, event, *dependents):
+        def old_assignment_check(*args, **kwargs):
+            _conflict('assignment_not_available', 'Тестовый отказ прежней версии.')
+
+        with patch('core.offline_sync._process_excavator_shift_opened', side_effect=old_assignment_check):
+            responses = self.sync_machine_events(client, [event, *dependents])
+        self.assertEqual(responses[0]['code'], 'assignment_not_available')
+        self.assertEqual([row['code'] for row in responses[1:]], ['dependency_rejected'] * len(dependents))
+        return OfflineFieldEvent.objects.get(event_id=event['event_id'])
+
+    @patch('django.utils.timezone.now', return_value=datetime(2026, 12, 6, 4, tzinfo=datetime_timezone.utc))
+    def test_reconciles_original_opening_and_queued_downtime_without_copying_trips(self, _now):
+        machine = self.other_machine
+        ExcavatorPlacement.objects.create(excavator=machine, zone=ExcavatorPlacement.Zone.ACTIVE)
+        crew = Client()
+        self.assertRedirects(crew.post(self.login, {'pin': self.issue(machine, 'day')}), reverse('excavator_work'))
+        original = self.machine_shift_open_event(machine, timezone.now() - timedelta(hours=6, minutes=14))
+        reason = DowntimeReason.objects.create(
+            name='Простой на стенде', equipment_type=self.excavator_type, show_for_excavator_operator=True,
+        )
+        downtime_opening = {
+            'event_id': 'reconcile-queued-downtime', 'event_type': 'excavator.downtime.started',
+            'format_version': 1, 'sequence': 2, 'equipment_id': machine.pk,
+            'occurred_at': (timezone.now() - timedelta(minutes=8)).isoformat(),
+            'depends_on': [original['event_id']], 'local_downtime_id': 'reconcile-queued-downtime',
+            'payload': {'local_shift_id': original['event_id'], 'reason_id': reason.pk},
+        }
+        trip = Trip.objects.create(
+            excavator=machine, truck=self.truck_1, driver=self.driver,
+            rock_type=RockType.objects.create(name='Порода тест'),
+            dump_point=DumpPoint.objects.create(name='Отвал тест'),
+            status=TripStatus.COMPLETED, loaded_at=timezone.now() - timedelta(hours=1),
+            completed_at=timezone.now() - timedelta(minutes=20), load_time_source='driver_device',
+        )
+        trip_before = Trip.objects.filter(pk=trip.pk).values().get()
+        receipt = self.store_refused_opening(crew, original, downtime_opening)
+        self.assertEqual(self.sync_machine_events(crew, [original])[0]['code'], 'assignment_not_available')
+        deputy_role = Role.objects.get(code='deputy_mining_manager')
+        deputy = self.create_employee_with_access('Тестовый заместитель', deputy_role, '610005')
+        viewer = self.authenticated_client(deputy, deputy_role)
+        board = viewer.get(reverse('deputy_dispatcher_control'))
+        card = next(row for row in board.context['dispatcher_dashboard']['complex_cards'] if row['excavator'].pk == machine.pk)
+        self.assertFalse(card['has_current_shift'])
+        self.assertTrue(card['opening_unconfirmed'])
+        self.assertTrue('Открытие не подтверждено' in board.content.decode(), 'Отказ не виден в HTML пульта.')
+
+        reconciliation = {**original, 'reconcile_excavator_opening': True}
+        with patch('core.offline_sync._process_excavator_shift_opened', side_effect=TimeoutError):
+            retry = self.sync_machine_events(crew, [reconciliation])[0]
+        self.assertEqual((retry['status'], retry['code']), ('retry', 'concurrent_state_retry'))
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.error_code, 'assignment_not_available')
+
+        # The client may lose this response after the database commit.
+        accepted = self.sync_machine_events(crew, [reconciliation])[0]
+        self.assertEqual(accepted['status'], 'accepted', accepted)
+        self.assertEqual(accepted['conflict_recovery']['reason'], 'excavator_opening_reconciled')
+        results = self.sync_machine_events(crew, [reconciliation, downtime_opening])
+        self.assertEqual([row['status'] for row in results], ['deduplicated', 'accepted'], results)
+        shift = EmployeeShift.objects.get(equipment=machine, closed_at__isnull=True)
+        self.assertEqual(shift.opened_at, datetime.fromisoformat(original['occurred_at']))
+        self.assertEqual(shift.shift_type, 'day')
+        self.assertEqual(receipt.received_at.isoformat(), accepted['server_received_at'])
+        for result in results:
+            self.assertEqual(result['server_ids']['shift_id'], shift.pk)
+        self.assertEqual(DowntimeEvent.objects.filter(equipment=machine, reason=reason).count(), 1)
+        self.assertEqual(self.sync_machine_events(crew, [downtime_opening])[0]['status'], 'deduplicated')
+        self.assertEqual(list(Trip.objects.filter(excavator=machine).values()), [trip_before])
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.shift_id, shift.pk)
+
+        board = viewer.get(reverse('deputy_dispatcher_control'))
+        self.assertFalse('Открытие не подтверждено' in board.content.decode(), 'Пульт сохранил плашку после приёма.')
+        self.assertEqual([row.pk for row in board.context['open_shifts'] if row.equipment_id == machine.pk], [shift.pk])
+
+    @patch('django.utils.timezone.now', return_value=datetime(2026, 12, 6, 4, tzinfo=datetime_timezone.utc))
+    def test_reconciliation_requires_original_receipt_device_machine_and_current_watch(self, _now):
+        machine = self.other_machine
+        crew = Client()
+        self.assertRedirects(crew.post(self.login, {'pin': self.issue(machine, 'day')}), reverse('excavator_work'))
+        opening = self.machine_shift_open_event(machine, timezone.now() - timedelta(minutes=30))
+        reconciliation = {**opening, 'reconcile_excavator_opening': True}
+        result = self.sync_machine_events(crew, [reconciliation])[0]
+        self.assertEqual(result['code'], 'opening_receipt_missing')
+        self.assertFalse(OfflineFieldEvent.objects.filter(event_id=opening['event_id']).exists())
+        self.store_refused_opening(crew, opening)
+
+        self.assertEqual(self.sync_machine_events(crew, [reconciliation], device_id='other-device-id')[0]['code'],
+                         'event_id_reused')
+        changed = {**reconciliation, 'payload': {**opening['payload'], 'fuel': '520'}}
+        self.assertEqual(self.sync_machine_events(crew, [changed])[0]['code'], 'event_id_reused')
+        other_crew = Client()
+        self.assertRedirects(other_crew.post(self.login, {'pin': self.issue(self.machine, 'day')}),
+                             reverse('excavator_work'))
+        self.assertEqual(self.sync_machine_events(other_crew, [reconciliation])[0]['code'], 'event_id_reused')
+        night_crew = Client()
+        self.assertRedirects(night_crew.post(self.login, {'pin': self.issue(machine, 'night')}),
+                             reverse('excavator_work'))
+        self.assertEqual(self.sync_machine_events(night_crew, [reconciliation])[0]['code'], 'event_id_reused')
+
+        with patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=8)):
+            later = self.sync_machine_events(crew, [reconciliation])[0]
+        self.assertEqual(later['code'], 'opening_reconciliation_unavailable')
+        self.assertFalse(EmployeeShift.objects.filter(equipment__in=[machine, self.machine]).exists())
+        self.assertEqual(OfflineFieldEvent.objects.get(event_id=opening['event_id']).error_code,
+                         'assignment_not_available')
+
+        self.pin_post(machine, 'disable:day')
+        response = crew.post(reverse('offline_events_sync'), {
+            'format_version': 1, 'role_code': 'excavator_operator',
+            'device_id': 'contractor-test-device', 'events': [reconciliation],
+        }, content_type='application/json')
+        self.assertIn(response.status_code, {401, 409})
+        self.assertFalse(EmployeeShift.objects.filter(equipment=machine).exists())
+
+    @patch('django.utils.timezone.now', return_value=datetime(2026, 12, 6, 4, tzinfo=datetime_timezone.utc))
+    def test_reconciliation_cannot_create_an_earlier_opening_over_an_accounted_shift(self, _now):
+        machine = self.other_machine
+        crew = Client()
+        self.assertRedirects(crew.post(self.login, {'pin': self.issue(machine, 'day')}), reverse('excavator_work'))
+        opening = self.machine_shift_open_event(machine, timezone.now() - timedelta(hours=3))
+        self.store_refused_opening(crew, opening)
+        accepted = self.open_shift(crew, 'separate-actual-opening')
+        self.assertEqual(accepted.status_code, 200)
+        shift = EmployeeShift.objects.get(pk=accepted.json()['shift_id'])
+        shift.closed_at = timezone.now() + timedelta(seconds=1)
+        shift.save(update_fields=['closed_at'])
+
+        result = self.sync_machine_events(crew, [{**opening, 'reconcile_excavator_opening': True}])[0]
+        self.assertEqual(result['code'], 'opening_reconciliation_overlaps_shift')
+        self.assertEqual(list(EmployeeShift.objects.filter(equipment=machine).values_list('pk', flat=True)), [shift.pk])
 
     def test_machine_shift_sync_refuses_another_machine(self):
         crew = Client()

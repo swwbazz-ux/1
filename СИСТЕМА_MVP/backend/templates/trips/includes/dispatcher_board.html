@@ -16,6 +16,7 @@
                         {% if tile.display_name %}<strong title="{{ tile.display_name }}">{{ tile.display_name }}</strong>{% endif %}
                         <img src="{% static 'img/equipment/excavator-gray.png' %}" alt="">
                         {% if not tile.is_placeholder %}<span>{{ tile.label }}</span>{% endif %}
+                        {% if tile.opening_unconfirmed %}<small title="Открытие не подтверждено">Открытие не подтверждено</small>{% endif %}
                         {% if not tile.is_placeholder and tile.has_current_shift %}<i class="dispatcher-presence-dot is-{{ tile.presence_status }}" title="{{ tile.presence_label }}" aria-label="{{ tile.presence_label }}"></i>{% endif %}
                         {% if not tile.is_placeholder %}
                             {% if tile.plan_has_plan %}<em class="dispatcher-tile-plan-percent">{{ tile.plan_percent_label }}</em>{% endif %}
@@ -61,6 +62,7 @@
                             {% endif %}
                         </div>
                         <div class="complex-context">
+                            {% if complex.opening_unconfirmed %}<span class="complex-info-chip" title="Открытие не подтверждено" data-card-single-line-badge>Открытие не подтверждено</span>{% endif %}
                             <span class="complex-info-chip chip-horizon" data-card-single-line-badge>{{ complex.current_horizon|default:"Гор. -" }}</span>
                             <span class="complex-info-chip chip-block" data-card-single-line-badge>{{ complex.current_block|default:"Блок -" }}</span>
                             <span class="complex-info-chip chip-rock" data-card-single-line-badge>{{ complex.current_rock|default:"порода не указана" }}</span>

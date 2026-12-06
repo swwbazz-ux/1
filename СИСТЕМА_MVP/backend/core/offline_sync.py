@@ -1036,6 +1036,8 @@ def normalize_offline_event(raw_event, *, role_code, device_id, received_at=None
     normalized['device_occurred_at'] = occurred_at
     normalized['sent_live'] = sent_live
     normalized['clock_unreliable'] = clock_unreliable
+    if event_type == 'excavator.shift.opened':
+        normalized['reconcile_excavator_opening'] = raw_event.get('reconcile_excavator_opening') is True
     if event_type == 'excavator.shift.closed':
         normalized['shift_close_confirmation'] = str(raw_event.get('shift_close_confirmation') or '')[:2048]
     normalized['clock_adjusted'] = bool(
@@ -1295,6 +1297,7 @@ def _process_excavator_shift_opened(access, normalized, *, request=None):
             close_other_role_shift=payload.get('close_other_role_shift') is True,
             confirm_face_on_start=True,
             opened_at=occurred_at,
+            reconcile_opening=normalized.get('opening_reconciled', False),
         )
     except ExcavatorShiftError as error:
         _conflict(
@@ -1306,6 +1309,11 @@ def _process_excavator_shift_opened(access, normalized, *, request=None):
             },
         )
     shift = EmployeeShift.objects.select_related('equipment').get(pk=result['shift_id'])
+    if normalized.get('opening_reconciled') and (
+        shift.equipment_id != equipment_id or shift.shift_type != assignment.shift_type
+        or shift.opened_at != occurred_at
+    ):
+        _conflict('opening_reconciliation_shift_mismatch', 'Квитанция относится к другой смене.')
     return {
         'server_ids': {'shift_id': shift.id, 'equipment_id': shift.equipment_id},
         'version': result.get('version'),
@@ -4180,6 +4188,39 @@ def _removed_refusal_dependency_roots(existing, access, normalized):
     return roots
 
 
+def _can_reconcile_excavator_opening(access, receipt, normalized, request):
+    from core.production_time import production_shift_context
+    from trips.views import lock_excavator_mutation_access
+    from users.excavator_machine_access import is_machine_actor, machine_workplace
+
+    if (
+        request is None
+        or not is_machine_actor(access.employee)
+        or not receipt.equipment_id
+        or receipt.depends_on
+        or receipt.shift_id
+        or receipt.payload.get('close_other_role_shift') is True
+        or _excavator_local_shift_id(normalized) != receipt.event_id
+        or receipt.occurred_at > receipt.received_at + MAX_FUTURE_CLOCK_SKEW
+        or receipt.occurred_at > normalized['received_at']
+    ):
+        return False
+
+    current = production_shift_context(normalized['received_at'])
+    original = production_shift_context(receipt.occurred_at)
+    if (original.production_date, original.shift_type) != (current.production_date, current.shift_type):
+        return False
+    locked_access = lock_excavator_mutation_access(request, access)
+    if not locked_access:
+        return False
+    workplace = machine_workplace(request, locked_access)
+    return bool(
+        workplace
+        and workplace.equipment.pk == receipt.equipment_id
+        and workplace.shift_type == current.shift_type
+    )
+
+
 def process_one_offline_event(access, normalized, *, request=None):
     try:
         with transaction.atomic():
@@ -4189,6 +4230,13 @@ def process_one_offline_event(access, normalized, *, request=None):
             ).first()
             recoverable_removed_refusal = False
             removed_refusal_dependency_roots = set()
+            reconciling_opening = False
+            reconcile_requested = normalized.get('reconcile_excavator_opening')
+            if reconcile_requested and existing is None:
+                return _result(
+                    normalized['event_id'], 'conflict', code='opening_receipt_missing',
+                    message='Исходная квитанция открытия смены не найдена.',
+                )
             if existing:
                 same_identity = (
                     existing.actor_id == access.employee_id
@@ -4206,6 +4254,19 @@ def process_one_offline_event(access, normalized, *, request=None):
                         normalized['event_id'], 'conflict', code='event_id_reused',
                         message='Идентификатор уже использован для другого события.',
                     )
+                if reconcile_requested and existing.status != OfflineFieldEventStatus.ACCEPTED:
+                    reconciling_opening = (
+                        existing.event_type == 'excavator.shift.opened'
+                        and existing.status == OfflineFieldEventStatus.CONFLICT
+                        and existing.error_code == 'assignment_not_available'
+                        and _can_reconcile_excavator_opening(access, existing, normalized, request)
+                    )
+                    if not reconciling_opening:
+                        return _result(
+                            existing.event_id, 'conflict', code='opening_reconciliation_unavailable',
+                            message='Для сверки необходим исходный действующий допуск на эту машину и смену.',
+                        )
+
                 device_clock_was_invalid = bool(
                     existing.occurred_at > existing.received_at + MAX_FUTURE_CLOCK_SKEW
                 )
@@ -4305,6 +4366,7 @@ def process_one_offline_event(access, normalized, *, request=None):
                     or removed_refusal_dependency_roots
                     or confirming_close
                     or dependency_chain_is_ready
+                    or reconciling_opening
                 )
                 if existing.status != OfflineFieldEventStatus.RETRY and not recoverable_existing_conflict:
                     return _stored_result(existing, deduplicated=True)
@@ -4313,7 +4375,10 @@ def process_one_offline_event(access, normalized, *, request=None):
                     # receipt time. The id, sequence, dependencies and raw
                     # device timestamp stay unchanged, so no duplicate action
                     # can be created and the dependent queue keeps its order.
-                    if confirming_close or (
+                    if reconciling_opening:
+                        normalized['opening_reconciled'] = True
+                        clock_adjusted = False
+                    elif confirming_close or (
                         dependency_chain_is_ready and normalized['role_code'] == 'excavator_operator'
                         and not recoverable_clock_conflict
                     ):
@@ -4335,11 +4400,12 @@ def process_one_offline_event(access, normalized, *, request=None):
                         existing.received_at if clock_adjusted else existing.occurred_at
                     )
                 receipt = existing
-                receipt.status = OfflineFieldEventStatus.PROCESSING
-                receipt.retryable = False
-                receipt.error_code = ''
-                receipt.error_message = ''
-                receipt.save(update_fields=['status', 'retryable', 'error_code', 'error_message', 'updated_at'])
+                if not reconciling_opening:
+                    receipt.status = OfflineFieldEventStatus.PROCESSING
+                    receipt.retryable = False
+                    receipt.error_code = ''
+                    receipt.error_message = ''
+                    receipt.save(update_fields=['status', 'retryable', 'error_code', 'error_message', 'updated_at'])
             else:
                 sequence_collision = OfflineFieldEvent.objects.select_for_update().filter(
                     actor=access.employee,
@@ -4391,6 +4457,11 @@ def process_one_offline_event(access, normalized, *, request=None):
                     else:
                         result_payload, links = PROCESSORS[normalized['event_type']](access, normalized)
             except OfflineEventProblem as problem:
+                if reconciling_opening and problem.retryable:
+                    return _result(
+                        receipt.event_id, problem.status, retryable=True, code=problem.code,
+                        message=problem.message,
+                    )
                 receipt.status = problem.status
                 receipt.retryable = problem.retryable
                 receipt.error_code = problem.code
@@ -4418,6 +4489,11 @@ def process_one_offline_event(access, normalized, *, request=None):
                 )
                 return _stored_result(receipt)
             except (IntegrityError, TimeoutError):
+                if reconciling_opening:
+                    return _result(
+                        receipt.event_id, 'retry', retryable=True, code='concurrent_state_retry',
+                        message='Состояние изменилось одновременно. Сверка будет повторена.',
+                    )
                 receipt.status = OfflineFieldEventStatus.RETRY
                 receipt.retryable = True
                 receipt.error_code = 'concurrent_state_retry'
@@ -4438,6 +4514,11 @@ def process_one_offline_event(access, normalized, *, request=None):
                     'Unexpected offline event processing failure: %s',
                     normalized['event_id'],
                 )
+                if reconciling_opening:
+                    return _result(
+                        receipt.event_id, 'retry', retryable=True, code='temporary_server_error',
+                        message='Временная ошибка сервера. Сверка будет повторена.',
+                    )
                 receipt.status = OfflineFieldEventStatus.RETRY
                 receipt.retryable = True
                 receipt.error_code = 'temporary_server_error'
@@ -4464,7 +4545,12 @@ def process_one_offline_event(access, normalized, *, request=None):
             receipt.error_code = ''
             receipt.error_message = ''
             result_payload = dict(result_payload or {})
-            if recoverable_removed_refusal:
+            if reconciling_opening:
+                result_payload['conflict_recovery'] = {
+                    'reason': 'excavator_opening_reconciled',
+                    'original_code': 'assignment_not_available',
+                }
+            elif recoverable_removed_refusal:
                 result_payload['conflict_recovery'] = {
                     'reason': 'removed_refusal',
                     'original_code': 'post_unload_cooldown',

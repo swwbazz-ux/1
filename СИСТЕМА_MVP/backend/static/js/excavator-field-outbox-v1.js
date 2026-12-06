@@ -53,6 +53,7 @@
         delete value.created_mono;
         delete value.transport_result;
         delete value.shift_close_confirmation;
+        delete value.reconcile_excavator_opening;
         return value;
     }
 
@@ -66,6 +67,7 @@
         var value = wireEvent(event);
         if (eventWasSentLive(event)) value.sent_live = true;
         if (event.shift_close_confirmation) value.shift_close_confirmation = event.shift_close_confirmation;
+        if (event.reconcile_excavator_opening === true) value.reconcile_excavator_opening = true;
         return value;
     }
 
@@ -101,6 +103,37 @@
         if (!event || event.sync_state !== "conflict") return false;
         return event.event_type === "excavator.trip.loaded"
             && event.last_error_code === "post_unload_cooldown";
+    }
+
+    function confirmedOpeningReconciliation(confirmation) {
+        var result = confirmation && confirmation.result;
+        return Boolean(confirmation && confirmation.event
+            && confirmation.event.event_type === "excavator.shift.opened"
+            && result && (result.status === "accepted" || result.status === "deduplicated")
+            && result.server_ids && result.server_ids.shift_id && result.server_ids.equipment_id
+            && result.conflict_recovery && result.conflict_recovery.reason === "excavator_opening_reconciled");
+    }
+
+    function resumeReconciledOpeningDependents(events, confirmations) {
+        var equipmentByOpening = new Map(confirmations.filter(confirmedOpeningReconciliation).map(function (item) {
+            return [item.event.event_id, Number(item.result.server_ids.equipment_id)];
+        }));
+        if (!equipmentByOpening.size) return [];
+        var queued = new Map(events.map(function (event) { return [event.event_id, event]; }));
+        return events.slice().sort(compareEvents).filter(function (event) {
+            var openingId = event.local_shift_id || (event.payload || {}).local_shift_id;
+            if (!recoverableDependencyConflict(event) || !equipmentByOpening.has(openingId)
+                || equipmentByOpening.get(openingId) !== Number(event.equipment_id)) return false;
+            if ((event.depends_on || []).some(function (id) {
+                var predecessor = queued.get(id);
+                return predecessor && ["conflict", "invalid", "auth_required"].indexOf(predecessor.sync_state) >= 0;
+            })) return false;
+            event.sync_state = "pending";
+            event.next_retry_at = 0;
+            event.last_error_code = "";
+            event.last_error = "";
+            return true;
+        });
     }
 
     function confirmedRemovedRefusalRecovery(confirmation) {
@@ -702,6 +735,14 @@
                         return markRetry(event, "Ожидаем совместимую версию сервера.");
                     }
                     if (status === "accepted" || status === "deduplicated") {
+                        if (event.event_type === "excavator.shift.opened") {
+                            var serverIds = result.server_ids || {};
+                            if (!Number(serverIds.shift_id)
+                                || ((serverIds.equipment_id || event.reconcile_excavator_opening)
+                                    && Number(serverIds.equipment_id) !== Number(event.equipment_id))) {
+                                return markRetry(event, "Сервер не подтвердил открытие смены на этой машине.");
+                            }
+                        }
                         if (
                             (event.event_type === "excavator.trip.loaded" || event.event_type === "excavator.free_bucket.loaded")
                             && !(result.server_ids && result.server_ids.trip_id)
@@ -709,6 +750,10 @@
                             return markRetry(event, "Сервер не вернул ID созданного рейса.");
                         }
                         return confirm(event, result).then(list).then(function (remaining) {
+                            if (!confirmedOpeningReconciliation({event: event, result: result})) return remaining;
+                            var dependents = resumeReconciledOpeningDependents(remaining, [{event: event, result: result}]);
+                            return Promise.all(dependents.map(persist)).then(function () { return remaining; });
+                        }).then(function (remaining) {
                             notify(remaining, {reason: "confirmed", event: clone(event)});
                             if (typeof options.onConfirmed === "function") return options.onConfirmed(clone(event), clone(result));
                         });
@@ -720,6 +765,7 @@
                             last_error: String(result.message || result.error || status),
                             transport_result: result,
                             shift_close_confirmation: "",
+                            reconcile_excavator_opening: false,
                             next_retry_at: 0
                         }).then(function () {
                             if (typeof options.onAttention === "function") return options.onAttention(clone(event), clone(result));
@@ -780,6 +826,7 @@
             return Promise.all([list(), confirmations()]).then(function (stored) {
                 var events = stored[0];
                 var confirmed = stored[1];
+                resumeReconciledOpeningDependents(events, confirmed);
                 var recoverable = Object.create(null);
                 confirmed.forEach(function (confirmation) {
                     if (
@@ -832,7 +879,8 @@
         function discardUnsent(eventId) {
             return list().then(function (events) {
                 var target = events.find(function (event) { return event.event_id === eventId; });
-                if (!target || Number(target.attempt_count || 0) > 0 || target.sync_state !== "pending") return false;
+                if (!target || target.reconcile_excavator_opening === true
+                    || Number(target.attempt_count || 0) > 0 || target.sync_state !== "pending") return false;
                 if (events.some(function (event) { return (event.depends_on || []).indexOf(eventId) >= 0; })) return false;
                 return remove(eventId).then(function () { return list(); }).then(function (remaining) {
                     notify(remaining, {reason: "discarded"}); return true;
@@ -850,6 +898,25 @@
                     });
                 });
                 return chain.then(flush);
+            });
+        }
+
+        function reconcileRejectedOpening(eventId) {
+            if (running) return running.then(function () { return reconcileRejectedOpening(eventId); });
+            return list().then(function (events) {
+                var event = events.find(function (entry) { return entry.event_id === eventId; });
+                if (!event || event.event_type !== "excavator.shift.opened" || event.sync_state !== "conflict"
+                    || event.last_error_code !== "assignment_not_available") {
+                    throw new Error("Состояние открытия смены уже изменилось.");
+                }
+                return updateEvent(eventId, {
+                    sync_state: "pending",
+                    next_retry_at: 0,
+                    reconcile_excavator_opening: true
+                });
+            }).then(list).then(function (events) {
+                notify(events, {reason: "opening_reconciliation_queued"});
+                if (!root.navigator || root.navigator.onLine !== false) flush().catch(function () {});
             });
         }
 
@@ -886,6 +953,7 @@
             discardUnsent: discardUnsent,
             retryNow: retryNow,
             confirmShiftClose: confirmShiftClose,
+            reconcileRejectedOpening: reconcileRejectedOpening,
             storageKind: function () { return adapterPromise.then(function (adapter) { return adapter.kind; }); }
         };
     }

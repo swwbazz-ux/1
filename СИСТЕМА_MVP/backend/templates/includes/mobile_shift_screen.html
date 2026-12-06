@@ -99,6 +99,7 @@
             </div>
         </section>
         {% if mobile_shift_role == "excavator" %}
+            <button class="mobile-shift__action mobile-shift__action--primary" type="button" data-eo-review-shift-opening hidden>Сверить открытие смены</button>
             <button class="mobile-shift__action mobile-shift__action--secondary" type="button" data-eo-review-shift-close hidden>Подтвердить показания закрытия</button>
         {% endif %}
         {% if mobile_shift_role == "driver" and mobile_shift_state == "closed" %}

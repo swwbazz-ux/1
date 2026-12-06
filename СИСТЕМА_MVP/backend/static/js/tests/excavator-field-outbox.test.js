@@ -563,7 +563,9 @@ test('rollback holds the ordered shift queue until the server supports the origi
             if (e.sequence > supported) return {event_id:e.event_id,status:'invalid',code:'unsupported_event_type'};
             const status = delivered.has(e.event_id) ? 'deduplicated' : 'accepted';
             delivered.add(e.event_id);
-            return {...accepted(e),status};
+            const serverIds = e.event_type === 'excavator.shift.opened'
+                ? {shift_id: 31, equipment_id: e.equipment_id} : accepted(e).server_ids;
+            return {event_id: e.event_id, status, server_ids: serverIds};
         });
         if (results[0].event_id === 'e1' && results[0].status === 'accepted') throw Error('lost reply');
         return {results};
@@ -1327,4 +1329,78 @@ test('local confirmation during IndexedDB outage clears the unchanged primary ev
     assert.deepEqual(await back.ready(), []);
     await back.retryNow();
     assert.deepEqual(sent,['saved']);
+});
+
+test('explicit opening reconciliation survives a lost response and resumes only its own parked events', async () => {
+    const localStorage = storage();
+    const queueKey = 'reconcile-original-excavator-opening';
+    const opening = {
+        event_id: 'rejected-opening', event_type: 'excavator.shift.opened',
+        format_version: 1, sequence: 1, equipment_id: 5, depends_on: [],
+        occurred_at: '2026-12-05T21:46:00.000Z',
+        local_shift_id: 'rejected-opening',
+        payload: {local_shift_id: 'rejected-opening', fuel: '480', engine_hours: '80'},
+    };
+    const rough = loadEvent('its-parked-load', 2);
+    const child = {...rough, equipment_id: 5, local_shift_id: opening.event_id, depends_on: [opening.event_id]};
+    const foreign = {
+        ...loadEvent('parked-in-other-shift', 3),
+        equipment_id: 6, local_shift_id: 'other-opening', depends_on: [opening.event_id],
+    };
+    const old = createOutbox({
+        localStorage, queueKey,
+        send: async events => ({results: events.map(event => ({
+            event_id: event.event_id, status: 'conflict', code: 'assignment_not_available',
+        }))}),
+    });
+    for (const event of [opening, child, foreign]) await old.queue(event);
+    await old.flush();
+    assert.deepEqual((await old.pending()).map(event => event.last_error_code), [
+        'assignment_not_available', 'dependency_rejected', 'dependency_rejected',
+    ]);
+
+    const firstWire = [];
+    const working = createOutbox({
+        localStorage, queueKey,
+        send: async events => {
+            firstWire.push(...events);
+            throw new Error('Test response lost after server committed.');
+        },
+    });
+    await working.ready();
+    await working.flush();
+    assert.deepEqual(firstWire, []);
+    await assert.rejects(working.reconcileRejectedOpening(foreign.event_id), /уже изменилось/);
+    await working.reconcileRejectedOpening(opening.event_id);
+    await working.flush();
+
+    assert.equal(firstWire.length, 1);
+    assert.equal(firstWire[0].event_id, opening.event_id);
+    assert.equal(firstWire[0].occurred_at, opening.occurred_at);
+    assert.equal(firstWire[0].reconcile_excavator_opening, true);
+    assert.equal(await working.discardUnsent(opening.event_id), false);
+
+    const retries = [];
+    const restarted = createOutbox({
+        localStorage, queueKey,
+        send: async events => {
+            retries.push(...events);
+            return {results: events.map(event => event.event_id === opening.event_id ? {
+                event_id: event.event_id, status: 'deduplicated',
+                server_ids: {shift_id: 84, equipment_id: 5},
+                conflict_recovery: {reason: 'excavator_opening_reconciled', original_code: 'assignment_not_available'},
+            } : accepted(event))};
+        },
+    });
+    await restarted.ready();
+    await restarted.retryNow();
+
+    assert.deepEqual(retries.map(event => event.event_id), [opening.event_id, child.event_id]);
+    assert.deepEqual(retries[0].payload, opening.payload);
+    assert.equal(retries[0].reconcile_excavator_opening, true);
+    assert.equal(retries[1].reconcile_excavator_opening, undefined);
+    assert.deepEqual((await restarted.pending()).map(event => [event.event_id, event.last_error_code]), [
+        [foreign.event_id, 'dependency_rejected'],
+    ]);
+    assert.deepEqual(await restarted.getServerMapping(opening.event_id), {shift_id: 84, equipment_id: 5});
 });
