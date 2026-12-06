@@ -1228,7 +1228,7 @@ def _excavator_server_shift_id(access, normalized):
     return source.shift_id
 
 
-def _process_excavator_shift_opened(access, normalized):
+def _process_excavator_shift_opened(access, normalized, *, request=None):
     from assignments.models import AssignmentStatus, EquipmentAssignment
     from assignments.services import get_active_equipment_assignment, work_assignment_state
     from shifts.models import EmployeeShift
@@ -1237,6 +1237,7 @@ def _process_excavator_shift_opened(access, normalized):
         excavator_fuel_liters_from_percent,
         open_excavator_shift,
     )
+    from users.excavator_machine_access import is_machine_actor, machine_workplace
 
     local_shift_id = _excavator_local_shift_id(normalized)
     if not local_shift_id or local_shift_id != normalized['event_id']:
@@ -1244,8 +1245,12 @@ def _process_excavator_shift_opened(access, normalized):
     equipment_id = _positive_int(normalized['equipment_id'], field='equipment_id')
     payload = normalized['payload']
     assignment_id = _positive_int(payload.get('assignment_id'), field='assignment_id', required=False)
-    if assignment_id:
-        occurred_at = normalized['occurred_at']
+    occurred_at = normalized['occurred_at']
+    if is_machine_actor(access.employee):
+        assignment = machine_workplace(request, access, occurred_at=occurred_at) if request is not None else None
+        if assignment is None:
+            _conflict('assignment_not_available', 'Сессия не подтверждает доступ к экскаватору.')
+    elif assignment_id:
         assignment = (
             EquipmentAssignment.objects.within_watch(occurred_at)
             .filter(
@@ -1269,7 +1274,7 @@ def _process_excavator_shift_opened(access, normalized):
         assignment_state = work_assignment_state(access.employee, assignment)
         if assignment_state not in {'assigned', 'assignment_conflict'} or not assignment:
             _conflict('assignment_not_available', 'Действующая расстановка машиниста не найдена.')
-    if assignment.equipment_id != equipment_id:
+    if assignment.equipment.pk != equipment_id:
         _conflict('equipment_context_changed', 'Техника локальной смены не совпадает с действующей расстановкой.')
     fuel_value = payload.get('fuel')
     fuel_limit_override = None
@@ -1289,7 +1294,7 @@ def _process_excavator_shift_opened(access, normalized):
             fuel_limit_override=fuel_limit_override,
             close_other_role_shift=payload.get('close_other_role_shift') is True,
             confirm_face_on_start=True,
-            opened_at=normalized['occurred_at'],
+            opened_at=occurred_at,
         )
     except ExcavatorShiftError as error:
         _conflict(
@@ -4175,7 +4180,7 @@ def _removed_refusal_dependency_roots(existing, access, normalized):
     return roots
 
 
-def process_one_offline_event(access, normalized):
+def process_one_offline_event(access, normalized, *, request=None):
     try:
         with transaction.atomic():
             lock_idempotency_key('offline_field_event', normalized['event_id'])
@@ -4381,6 +4386,8 @@ def process_one_offline_event(access, normalized):
                     legacy_result = _legacy_action_result(access, normalized)
                     if legacy_result is not None:
                         result_payload, links = legacy_result
+                    elif normalized['event_type'] == 'excavator.shift.opened':
+                        result_payload, links = _process_excavator_shift_opened(access, normalized, request=request)
                     else:
                         result_payload, links = PROCESSORS[normalized['event_type']](access, normalized)
             except OfflineEventProblem as problem:
@@ -4507,7 +4514,7 @@ def process_one_offline_event(access, normalized):
         )
 
 
-def process_offline_batch(access, *, role_code, device_id, events):
+def process_offline_batch(access, *, role_code, device_id, events, request=None):
     if role_code != access.role.code or role_code not in {'driver', 'excavator_operator'}:
         return [_result('', 'auth_required', code='role_session_changed', message='Активная роль изменилась.')]
     device_id = _clean_identifier(device_id, field='device_id', pattern=DEVICE_ID_RE)
@@ -4538,7 +4545,7 @@ def process_offline_batch(access, *, role_code, device_id, events):
         normalized_events,
         key=lambda item: (item[1]['sequence'], item[1]['event_id'], item[0]),
     ):
-        processed_by_index[index] = process_one_offline_event(access, normalized)
+        processed_by_index[index] = process_one_offline_event(access, normalized, request=request)
     results = []
     immediate_by_index = dict(immediate_results)
     for index, raw_event in enumerate(events):
