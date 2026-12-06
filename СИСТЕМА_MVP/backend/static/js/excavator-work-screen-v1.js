@@ -33,7 +33,10 @@ window.initExcavatorWorkShell = function () {
             deviceId: excavatorInstallDeviceId(),
             outbox: fieldOutbox,
             onDeliveryReady: function () { if (navigator.onLine !== false) fieldOutbox.flush().catch(function () {}); },
-            onChange: function () { window.dispatchEvent(new Event("excavator-local-shift-changed")); }
+            onChange: function () {
+                var currentShell = document.querySelector("[data-eo-shell]");
+                if (currentShell) currentShell.dispatchEvent(new Event("excavator-local-shift-changed"));
+            }
         });
     }
     var ledger = fieldOutbox && window.eoExcavatorLedgerKey === ledgerKey ? window.eoExcavatorLocalShiftLedger : null;
@@ -139,6 +142,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
     var logoutLabel = shell.querySelector("[data-eo-logout-label]");
     var logoutHoldMs = 2000;
     var shiftCloseReviewButton = shell.querySelector("[data-eo-review-shift-close]");
+    var shiftOpeningReviewButton = shell.querySelector("[data-eo-review-shift-opening]");
     var shiftCloseReview = null;
     var shiftProjectionNode = shell.querySelector("#eo-offline-shift-projection");
     var shiftProjection = shiftProjectionNode ? JSON.parse(shiftProjectionNode.textContent) : null;
@@ -681,9 +685,25 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         if (stage) stage.textContent = open ? "Конец смены" : "Предыдущая смена";
         var status = shiftScreen.querySelector("[data-eo-local-shift-status]");
         if (status && (!open || !shell.dataset.eoServerShiftId)) {
-            status.textContent = open ? "Смена открыта"
+            status.textContent = active.opening_refusal ? "Открытие не подтверждено"
+                : open ? "Смена открыта"
                 : (active.close_event_id && !active.server_closed ? "Закрытие записано на телефоне" : "Смена закрыта");
         }
+    }
+
+    function renderShiftOpeningReview(active, events) {
+        if (!shiftOpeningReviewButton) return;
+        var canReview = active && active.opening_refusal === "assignment_not_available"
+            && shell.dataset.eoMachineOpeningReconciliation === "true"
+            && Number(shell.dataset.eoShiftExcavatorId) === Number(active.equipment_id);
+        var opening = canReview && (events || []).find(function (event) {
+            return event.event_id === active.open_event_id;
+        });
+        shiftOpeningReviewButton.hidden = !canReview;
+        shiftButton.hidden = Boolean(canReview);
+        shiftOpeningReviewButton.disabled = !opening || opening.sync_state !== "conflict";
+        shiftOpeningReviewButton.textContent = opening && opening.reconcile_excavator_opening === true
+            ? "Сверка открытия в очереди" : "Сверить открытие смены";
     }
 
     function projectLocalShift() {
@@ -715,8 +735,10 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         shiftButton.setAttribute("aria-disabled", String(!prepared));
         shiftLabel.textContent = open ? "Закрыть смену" : "Начать смену";
         shiftScreen.dataset.eoShiftState = state;
+        shiftScreen.dataset.eoOpeningRefusal = active.opening_refusal || "";
         shiftScreen.dataset.mobileShiftState = state;
         renderLocalShiftReadings(active, open);
+        renderShiftOpeningReview(active, window.eoExcavatorTransportEvents);
         if (shiftHoursInput && open && active.readings && active.readings.engine_hours) {
             shiftHoursInput.dataset.eoStartEngineHours = active.readings.engine_hours;
         }
@@ -2091,6 +2113,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
     }
 
     window.applyExcavatorPendingFieldEvents = function (events) {
+        renderShiftOpeningReview(ledger && ledger.currentShift(), events);
         var review = (events || []).find(function (event) {
             return event.event_type === "excavator.shift.closed"
                 && event.sync_state === "conflict" && event.last_error_code === "confirmation_required"
@@ -2259,6 +2282,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
     };
 
     window.attendExcavatorFieldEvent = function (event, result) {
+        if (event && event.event_type === "excavator.shift.opened" && belongsToWorkingShift(event)) projectLocalShift();
         refreshLocalShiftFact();
         refreshLocalDowntime();
         if (freeBucketController) freeBucketController.markAttention(event, result || {});
@@ -2288,6 +2312,10 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             return;
         }
         var message = result && (result.message || result.error);
+        if (event && event.event_type === "excavator.shift.opened"
+            && shiftOpeningReviewButton && !shiftOpeningReviewButton.hidden) {
+            message = "Открытие не подтверждено. Сверьте его во вкладке «Смена».";
+        }
         showExcavatorNotice(message || "Одно из сохранённых действий требует сверки.");
         invalidateExcavatorWorkRefresh();
         if (window.AppRealtime && typeof window.AppRealtime.requestReconcile === "function") {
@@ -2906,6 +2934,24 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             if (shiftConfirmationBack) shiftConfirmationBack.focus({preventScroll: true});
         });
     }
+
+    shell.addEventListener("excavator-local-shift-changed", function () {
+        var active = ledger && ledger.currentShift();
+        if (active && (active.opening_refusal || "") !== (shiftScreen.dataset.eoOpeningRefusal || "")) {
+            projectLocalShift();
+        }
+    });
+
+    if (shiftOpeningReviewButton) shiftOpeningReviewButton.addEventListener("click", function () {
+        var active = ledger && ledger.currentShift();
+        if (!active || shiftOpeningReviewButton.disabled || shiftOpeningReviewButton.hidden || !fieldOutbox) return;
+        if (typeof window.isAppRoleReadonly === "function" && window.isAppRoleReadonly()) return;
+        shiftOpeningReviewButton.disabled = true;
+        fieldOutbox.reconcileRejectedOpening(active.open_event_id).catch(function (error) {
+            renderShiftOpeningReview(ledger.currentShift(), window.eoExcavatorTransportEvents);
+            showExcavatorNotice(error.message || "Не удалось сохранить сверку открытия смены.");
+        });
+    });
 
     if (shiftCloseReviewButton) shiftCloseReviewButton.addEventListener("click", function () {
         if (shiftCloseReview) showShiftConfirmation(shiftCloseReview.transport_result, "", shiftCloseReview.event_id);

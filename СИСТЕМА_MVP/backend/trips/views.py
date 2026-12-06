@@ -112,7 +112,12 @@ from .free_bucket import (
 )
 from users.active_role import role_session_state
 from users.app_catalog import role_app_public_url
-from users.excavator_machine_access import is_machine_actor, machine_login_path, machine_workplace
+from users.excavator_machine_access import (
+    is_machine_actor,
+    machine_login_path,
+    machine_workplace,
+    unconfirmed_machine_opening_ids,
+)
 from users.role_apps import (
     role_app_manifest_response,
     role_app_service_worker_response,
@@ -619,7 +624,7 @@ EXCAVATOR_SERVICE_WORKER_JS = r"""
 const APP_CONTRACT_VERSION = "pwa-contract-v1";
 const ROLE_CODE = "excavator_operator";
 const CACHE_PREFIX = "excavator-mobile-shell-";
-const CACHE_NAME = "excavator-mobile-shell-v293";
+const CACHE_NAME = "excavator-mobile-shell-v294";
 const APP_SHELL_URL = "/excavator/work/";
 const MANIFEST_URL = "/excavator.webmanifest";
 const PRIVACY_POLICY_PATH = "/company/privacy/";
@@ -633,33 +638,33 @@ const CORE_ASSETS = [
   "/static/js/role-readonly.js",
   "/static/css/app.css?v=__STATIC_ASSET_RELEASE__",
   "/static/css/excavator-manual-loading-v1.css?v=4",
-  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v293",
-  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v293",
-  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v293",
-  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v293",
-  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v293",
-  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v293",
-  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v293",
+  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v294",
+  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v294",
+  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v294",
+  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v294",
+  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v294",
+  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v294",
+  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v294",
   "/static/css/mobile-role-login-v1.css",
-  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v293",
-  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v293",
-  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v293",
+  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v294",
+  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v294",
+  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v294",
   "/static/css/excavator-offline-v1.css?v=1",
   "/static/css/native-app-update-v1.css",
   "/static/favicon.ico",
@@ -2121,6 +2126,18 @@ def build_dispatcher_dashboard_context(
         if equipment_card_ids is None
         else {str(card_id) for card_id in equipment_card_ids}
     )
+    unconfirmed_opening_ids = unconfirmed_machine_opening_ids(
+        (
+            equipment for equipment in excavators_list
+            if equipment.pk not in open_shift_by_equipment_id
+            and (
+                not requested_equipment_card_ids
+                or str(equipment.pk) in requested_equipment_card_ids
+                or f'complex-equipment-{equipment.pk}' in requested_equipment_card_ids
+            )
+        ),
+        now=dashboard_now,
+    )
     shifts_downtime_events = None
     if requested_equipment_card_ids is None:
         equipment_ids = truck_equipment_ids | excavator_equipment_ids
@@ -2657,6 +2674,7 @@ def build_dispatcher_dashboard_context(
             'current_block': current_block,
             'current_rock': current_rock,
             'active_downtime': dispatcher_downtime_card_payload(active_downtime),
+            'opening_unconfirmed': excavator.id in unconfirmed_opening_ids,
             **dispatcher_equipment_presence_fields(
                 excavator.id,
                 open_shift_by_equipment_id,
@@ -2693,6 +2711,7 @@ def build_dispatcher_dashboard_context(
             'icon': equipment_icon_key(excavator, status),
             'card_id': str(excavator.id) if excavator else '',
             'board_number': board_number,
+            'opening_unconfirmed': excavator.id in unconfirmed_opening_ids,
             **dispatcher_equipment_presence_fields(
                 excavator.id,
                 open_shift_by_equipment_id,
@@ -3208,6 +3227,8 @@ def build_dispatcher_dashboard_context(
         details.extend([
             {'label': 'Комплекс', 'value': tile.get('complex')},
         ])
+        if tile.get('opening_unconfirmed'):
+            details.append({'label': 'Смена', 'value': 'Открытие не подтверждено'})
         details.extend(dispatcher_plan_details(tile.get('plan')))
         if active_trip:
             details.extend([
@@ -3269,6 +3290,8 @@ def build_dispatcher_dashboard_context(
             },
             {'label': 'В составе', 'value': ', '.join(complex_report.get('current_trucks') or [])},
         ]
+        if card.get('opening_unconfirmed'):
+            details.append({'label': 'Смена', 'value': 'Открытие не подтверждено'})
         if card.get('status_key') == 'yellow':
             details.append({'label': 'Требует внимания', 'value': 'Дефицит транспорта — добавить самосвалы'})
         elif card.get('status_key') in {'orange', 'red'}:
@@ -6644,6 +6667,7 @@ def excavator_work_view(request):
             'work_assignment': work_assignment,
             'work_assignment_state': assignment_state,
             'work_assignment_shift_type': work_assignment.shift_type if work_assignment else '',
+            'machine_opening_reconciliation': bool(work_assignment and is_machine_actor(access.employee)),
             'offline_start_prepared': bool(work_assignment and assignment_state == 'assigned' and shift_fuel_limit > 0),
             'work_assignment_error': work_assignment_error_message(assignment_state),
             'work_assignment_shift_label': work_assignment.work_shift_label if work_assignment else '',

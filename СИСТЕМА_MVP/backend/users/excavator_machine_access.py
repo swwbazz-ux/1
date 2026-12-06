@@ -13,12 +13,12 @@ from django.core.cache import cache
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
-from core.production_time import production_shift_context, production_shift_label
+from core.production_time import production_shift_bounds, production_shift_context, production_shift_label
 from references.models import Equipment
 from shifts.models import EmployeeShift, ShiftType
 
@@ -157,13 +157,57 @@ class MachineWorkplace:
         return production_shift_label(self.shift_type)
 
 
-def machine_workplace(request, access):
+def machine_workplace(request, access, *, occurred_at=None):
     equipment = machine_for_session(request, access)
     if equipment:
         shift_actor = SHIFT_ACTOR_PATTERN.fullmatch(access.employee.personnel_number)
-        shift_type = shift_actor[3] if shift_actor else production_shift_context().shift_type
+        shift_type = shift_actor[3] if shift_actor else production_shift_context(occurred_at).shift_type
         return MachineWorkplace(equipment, shift_type)
     return None
+
+
+def unconfirmed_machine_opening_ids(equipment, *, now):
+    """Project only a current, machine-bound rejection in the visible fleet."""
+    from core.models import OfflineFieldEvent, OfflineFieldEventStatus
+
+    period = production_shift_context(now)
+    keys = {
+        row.pk: shift_actor_key(row, period.shift_type)
+        for row in equipment if row.contractor_organization_id and not row.is_own
+    }
+    if not keys:
+        return set()
+    started_at, ended_at = production_shift_bounds(period.production_date, period.shift_type)
+    recorded_shift = EmployeeShift.objects.filter(equipment_id=OuterRef('equipment_id')).filter(
+        Q(closed_at__isnull=True)
+        | Q(shift_type=period.shift_type, opened_at__gte=OuterRef('occurred_at'), opened_at__lt=ended_at),
+    )
+    receipts = OfflineFieldEvent.objects.filter(
+        equipment_id__in=keys,
+        equipment__contractor_organization__is_active=True,
+        event_type='excavator.shift.opened',
+        role_code=MACHINE_ROLE,
+        status=OfflineFieldEventStatus.CONFLICT,
+        error_code='assignment_not_available',
+        access__is_active=True,
+        access__status=EmployeeAccess.Status.ACTIVATED,
+        access__role__code=MACHINE_ROLE,
+        access__role__is_active=True,
+        actor=F('access__employee_id'),
+        actor__is_active=True,
+        actor__status=Employee.Status.ACTIVE,
+        occurred_at__gte=started_at,
+        occurred_at__lte=now,
+        received_at__gte=started_at,
+        received_at__lte=now,
+    ).filter(
+        Q(equipment__contractor_organization__contract_valid_from__isnull=True)
+        | Q(equipment__contractor_organization__contract_valid_from__lte=period.local_datetime.date()),
+        Q(equipment__contractor_organization__contract_valid_until__isnull=True)
+        | Q(equipment__contractor_organization__contract_valid_until__gte=period.local_datetime.date()),
+        ~Exists(recorded_shift),
+    ).order_by().values_list('equipment_id', 'actor__personnel_number').distinct()
+    return {equipment_id for equipment_id, actor_key in receipts if keys[equipment_id] == actor_key}
 
 
 def machine_login_path(request):

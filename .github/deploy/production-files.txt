@@ -1,1 +1,13 @@
-СИСТЕМА_MVP/backend/trips/dispatcher_read_model.py
+СИСТЕМА_MVP/backend/core/offline_sync.py
+СИСТЕМА_MVP/backend/core/views.py
+СИСТЕМА_MVP/backend/shifts/services.py
+СИСТЕМА_MVP/backend/static/js/excavator-field-outbox-v1.js
+СИСТЕМА_MVP/backend/static/js/excavator-local-shift-v1.js
+СИСТЕМА_MVP/backend/static/js/excavator-work-screen-v1.js
+СИСТЕМА_MVP/backend/templates/includes/mobile_shift_screen.html
+СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
+СИСТЕМА_MVP/backend/templates/trips/excavator_work.html
+СИСТЕМА_MVP/backend/templates/trips/includes/dispatcher_board.html
+СИСТЕМА_MVP/backend/trips/views.py
+СИСТЕМА_MVP/backend/users/excavator_machine_access.py
+СИСТЕМА_MVP/backend/users/role_apps.py

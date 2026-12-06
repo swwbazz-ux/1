@@ -130,6 +130,7 @@
                                 <span class="mm-mobile-status-chip">
                                     {{ complex.status_label|default:"состояние" }}
                                 </span>
+                                {% if complex.opening_unconfirmed %}<span class="mm-mobile-status-chip" title="Открытие не подтверждено">Открытие не подтверждено</span>{% endif %}
                             </div>
                         </div>
                         <div class="mm-mobile-complex-visual" aria-hidden="true" data-mm-mobile-release-trucks>
