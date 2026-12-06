@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,11 +10,13 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from assignments.models import AssignmentStatus, EquipmentAssignment, HaulAssignment
+from assignments.models import AssignmentStatus, EquipmentAssignment, ExcavatorPlacement, HaulAssignment
 from assignments.test_work_assignments import WorkAssignmentFixtureMixin
+from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import DumpPoint, Equipment, RockType, TruckCapacityRule
 from shifts.models import EmployeeShift
 from trips.models import Trip
+from trips.views import get_operational_state_version
 
 from .excavator_machine_access import MAX_LOGIN_FAILURES, _pin_digest, machine_access_queryset, machine_actor_key
 from .models import AdminActionLog, ContractorOrganization, Employee, EmployeeAccess, Role
@@ -76,6 +79,97 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
             'action': 'open', 'fuel': '480', 'engine_hours': '80',
             'client_action_id': action_id, **payload,
         }, content_type='application/json')
+
+    def machine_shift_open_event(self, equipment, occurred_at):
+        return {
+            'event_id': 'contractor-local-shift',
+            'event_type': 'excavator.shift.opened',
+            'format_version': 1,
+            'occurred_at': occurred_at.isoformat(),
+            'sequence': 1,
+            'equipment_id': equipment.pk,
+            'payload': {
+                'local_shift_id': 'contractor-local-shift',
+                'fuel': '480',
+                'engine_hours': '80',
+            },
+        }
+
+    def sync_machine_events(self, client, events):
+        response = client.post(reverse('offline_events_sync'), {
+            'format_version': 1,
+            'role_code': 'excavator_operator',
+            'device_id': 'contractor-test-device',
+            'events': events,
+        }, content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()['results']
+
+    def test_machine_shift_and_downtime_sync_to_the_read_only_board(self):
+        machine = self.other_machine
+        ExcavatorPlacement.objects.create(excavator=machine, zone=ExcavatorPlacement.Zone.ACTIVE)
+        crew = Client()
+        self.assertRedirects(crew.post(self.login, {'pin': self.issue(machine, 'day')}), reverse('excavator_work'))
+        machine_access = machine_access_queryset(machine, 'day').get()
+        self.assertFalse(EquipmentAssignment.objects.filter(employee=machine_access.employee).exists())
+
+        opened_at = timezone.now() - timedelta(minutes=5)
+        opened = self.machine_shift_open_event(machine, opened_at)
+        # The authenticated shift PIN determines the shift, not the phone's claimed type.
+        opened['payload']['shift_type'] = 'night'
+        reason = DowntimeReason.objects.create(
+            name='Тестовый простой экскаватора', equipment_type=self.excavator_type,
+            show_for_excavator_operator=True,
+        )
+        started = {
+            'event_id': 'contractor-local-downtime',
+            'event_type': 'excavator.downtime.started',
+            'format_version': 1,
+            'occurred_at': (opened_at + timedelta(minutes=1)).isoformat(),
+            'sequence': 2,
+            'equipment_id': machine.pk,
+            'depends_on': [opened['event_id']],
+            'local_downtime_id': 'contractor-local-downtime',
+            'payload': {'local_shift_id': opened['event_id'], 'reason_id': reason.pk},
+        }
+        events = [opened, started]
+
+        results = self.sync_machine_events(crew, events)
+        self.assertEqual([item['status'] for item in results], ['accepted', 'accepted'], results)
+        shift = EmployeeShift.objects.get(employee=machine_access.employee, equipment=machine)
+        self.assertEqual(shift.shift_type, 'day')
+        self.assertEqual(shift.opened_at, opened_at)
+        self.assertEqual(results[0]['server_ids']['shift_id'], shift.pk)
+        self.assertEqual(results[1]['server_ids']['shift_id'], shift.pk)
+        self.assertEqual(
+            [item['status'] for item in self.sync_machine_events(crew, events)],
+            ['deduplicated', 'deduplicated'],
+        )
+        downtime = DowntimeEvent.objects.get(equipment=machine, reason=reason)
+        self.assertIsNone(downtime.ended_at)
+
+        deputy_role = Role.objects.get(code='deputy_mining_manager')
+        deputy = self.create_employee_with_access('Заместитель', deputy_role, '610001')
+        viewer = self.authenticated_client(deputy, deputy_role)
+        detail = viewer.get(reverse('deputy_dispatcher_equipment_detail', args=['complex', machine.pk]), {
+            'state_version': get_operational_state_version(),
+            'excavator': machine.pk,
+        })
+        self.assertEqual(detail.status_code, 200, detail.content)
+        card = detail.json()['card']
+        self.assertEqual(card['shift']['id'], shift.pk)
+        self.assertTrue(card['downtime']['active'])
+        self.assertEqual(card['downtime']['event_id'], downtime.pk)
+
+    def test_machine_shift_sync_refuses_another_machine(self):
+        crew = Client()
+        self.assertRedirects(crew.post(self.login, {'pin': self.issue(self.machine, 'day')}), reverse('excavator_work'))
+        forged_opening = self.machine_shift_open_event(self.other_machine, timezone.now())
+
+        result = self.sync_machine_events(crew, [forged_opening])[0]
+
+        self.assertEqual((result['status'], result['code']), ('conflict', 'equipment_context_changed'))
+        self.assertFalse(EmployeeShift.objects.filter(equipment__in=[self.machine, self.other_machine]).exists())
 
     def test_android_apk_startup_can_open_the_contractor_login(self):
         contractor_path = reverse('machine_excavator_login')
