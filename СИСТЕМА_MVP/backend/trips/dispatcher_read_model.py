@@ -13,6 +13,9 @@ from .dispatcher_header import build_dispatcher_header_context
 from .models import DispatcherActionLog, OPEN_TRIP_STATUSES, Trip, TripStatus
 
 
+OPEN_SHIFT_LIST_LIMIT = 120
+
+
 @dataclass(frozen=True)
 class DispatcherControlReadModel:
     """Read-only snapshot used by the Dispatcher and Mining Master renderers."""
@@ -172,7 +175,7 @@ def build_dispatcher_control_read_model(
     if excavator_id:
         recent_completed_trips = recent_completed_trips.filter(excavator_id=excavator_id)
 
-    open_shifts = (
+    open_shift_query = (
         EmployeeShift.objects
         .filter(closed_at__isnull=True)
         .select_related(
@@ -185,21 +188,30 @@ def build_dispatcher_control_read_model(
         .order_by('opened_at')
     )
     if dispatcher_shift:
-        open_shifts = open_shifts.exclude(id=dispatcher_shift.id)
+        open_shift_query = open_shift_query.exclude(id=dispatcher_shift.id)
     if truck_id:
-        open_shifts = open_shifts.filter(equipment_id=truck_id)
+        open_shift_query = open_shift_query.filter(equipment_id=truck_id)
     if excavator_id:
-        open_shifts = open_shifts.filter(equipment_id=excavator_id)
-    open_shifts = list(open_shifts[:120])
+        open_shift_query = open_shift_query.filter(equipment_id=excavator_id)
+    open_shifts = list(open_shift_query[:OPEN_SHIFT_LIST_LIMIT])
+    board_shifts = open_shifts
+    if len(open_shifts) == OPEN_SHIFT_LIST_LIMIT:
+        # Карточкам техники нужны открытые смены и за пределами списка смен.
+        board_shifts = open_shifts + list(
+            open_shift_query.filter(
+                equipment__is_active=True,
+                equipment__equipment_type__name__in={'Самосвал', 'Экскаватор'},
+            ).exclude(id__in=[shift.id for shift in open_shifts])
+        )
     open_shift_employees = attach_application_presence(
-        shift.employee for shift in open_shifts
+        shift.employee for shift in board_shifts
     )
     presence_by_employee_id = {
         employee.pk: employee.application_presence
         for employee in open_shift_employees
     }
 
-    employee_ids = [shift.employee_id for shift in open_shifts]
+    employee_ids = [shift.employee_id for shift in board_shifts]
     role_by_employee_id = {
         employee_access.employee_id: employee_access.role.name
         for employee_access in (
@@ -213,7 +225,7 @@ def build_dispatcher_control_read_model(
             .order_by('employee_id', 'id')
         )
     }
-    for shift in open_shifts:
+    for shift in board_shifts:
         shift.role_name = role_by_employee_id.get(shift.employee_id, '-')
         shift.application_presence = presence_by_employee_id.get(shift.employee_id)
         shift.is_dashboard_stale = bool(
@@ -273,7 +285,7 @@ def build_dispatcher_control_read_model(
         pending_assignments=pending_assignments,
         accepted_assignments=accepted_assignments,
         recent_completed_trips=recent_completed_trips,
-        open_shifts=open_shifts,
+        open_shifts=board_shifts,
         open_mechanic_downtimes=open_mechanic_downtimes[:30],
         trucks=trucks,
         excavators=excavators,
