@@ -653,6 +653,7 @@
             var now = Date.now();
             var blocked = Object.create(null);
             var batch = [];
+            var deferred = false;
             events.forEach(function (event) {
                 if (["conflict", "invalid", "auth_required"].indexOf(event.sync_state) >= 0) blocked[event.event_id] = true;
             });
@@ -660,15 +661,19 @@
             for (var index = 0; index < ordered.length; index += 1) {
                 var event = ordered[index];
                 if (event.sync_state !== "pending") continue;
-                if (Number(event.next_retry_at || 0) > now) break;
-                if ((event.depends_on || []).some(function (dependency) { return blocked[dependency]; })) {
+                var closing = event.event_type === "excavator.shift.closed";
+                if (Number(event.next_retry_at || 0) > now
+                    || (event.depends_on || []).some(function (dependency) { return blocked[dependency]; })) {
                     blocked[event.event_id] = true;
+                    deferred = true;
+                    if (closing || requiresLocalShiftSupport(event)) break;
                     continue;
                 }
-                if (event.event_type === "excavator.shift.closed" && batch.length) break;
+                // Closing has an implicit dependency on the earlier work in the shift.
+                if (closing && (batch.length || deferred)) break;
                 batch.push(event);
                 // A rolled-back server must acknowledge the new type before any later action.
-                if (batch.length >= batchSize || event.event_type === "excavator.shift.closed" || requiresLocalShiftSupport(event)) break;
+                if (batch.length >= batchSize || closing || requiresLocalShiftSupport(event)) break;
             }
             return batch;
         }
@@ -749,13 +754,18 @@
                         ) {
                             return markRetry(event, "Сервер не вернул ID созданного рейса.");
                         }
-                        return confirm(event, result).then(list).then(function (remaining) {
-                            if (!confirmedOpeningReconciliation({event: event, result: result})) return remaining;
-                            var dependents = resumeReconciledOpeningDependents(remaining, [{event: event, result: result}]);
-                            return Promise.all(dependents.map(persist)).then(function () { return remaining; });
-                        }).then(function (remaining) {
-                            notify(remaining, {reason: "confirmed", event: clone(event)});
-                            if (typeof options.onConfirmed === "function") return options.onConfirmed(clone(event), clone(result));
+                        return confirm(event, result).then(function () {
+                            return list().then(function (remaining) {
+                                if (!confirmedOpeningReconciliation({event: event, result: result})) return remaining;
+                                var dependents = resumeReconciledOpeningDependents(remaining, [{event: event, result: result}]);
+                                return Promise.all(dependents.map(persist)).then(function () { return remaining; });
+                            }).then(function (remaining) {
+                                notify(remaining, {reason: "confirmed", event: clone(event)});
+                                if (typeof options.onConfirmed === "function") return options.onConfirmed(clone(event), clone(result));
+                            });
+                        }, function () {
+                            // Keep the original action until its receipt is stored on the device.
+                            return markRetry(event, "Не удалось сохранить подтверждение на телефоне. Повторим сверку.");
                         });
                     }
                     if (status === "conflict" || status === "invalid" || status === "auth_required") {

@@ -1078,7 +1078,7 @@ test('retry backoff after repeated failures on a live connection never exceeds t
     assert.ok(delay <= 10000, `expected retry delay <= 10000ms, got ${delay}ms`);
 });
 
-test('a backoff on an earlier event is not bypassed by later events', async () => {
+test('a delayed event holds its dependents and shift close while an independent action can sync', async () => {
     const calls = [];
     let retryFirst = true;
     const box = createOutbox({
@@ -1095,11 +1095,56 @@ test('a backoff on an earlier event is not bypassed by later events', async () =
         },
     });
     await box.queue(loadEvent('first', 1));
-    await box.queue(loadEvent('second', 2));
+    await box.queue({...loadEvent('second', 2), depends_on: ['first']});
+    await box.queue(downtimeEvent('independent', 'excavator.downtime.started', 3));
+    await box.queue({...loadEvent('close', 4), event_type: 'excavator.shift.closed'});
     await box.flush();
-    assert.deepEqual(calls, ['first']);
+    assert.deepEqual(calls, ['first', 'independent']);
+    assert.deepEqual((await box.pending()).map(event => event.event_id), ['first', 'second', 'close']);
     await box.retryNow();
-    assert.deepEqual(calls, ['first', 'first', 'second']);
+    assert.deepEqual(calls, ['first', 'independent', 'first', 'second', 'close']);
+});
+
+test('a failed local receipt write retries the original action and does not strand the rest of the batch', async () => {
+    const local = storage();
+    const originalSet = local.setItem;
+    let failReceiptWrite = true;
+    local.setItem = (key, value) => {
+        if (key.endsWith(':confirmed') && failReceiptWrite) {
+            failReceiptWrite = false;
+            throw new Error('Temporary receipt storage failure');
+        }
+        originalSet(key, value);
+    };
+    const received = new Map();
+    const calls = [];
+    const box = createOutbox({
+        localStorage: local,
+        queueKey: 'receipt-storage-failure',
+        send: async events => {
+            calls.push(events.map(event => event.event_id));
+            return {ok: true, results: events.map(event => {
+                const original = received.get(event.event_id);
+                if (original) {
+                    assert.deepEqual(event, original.event);
+                    return {...original.receipt, status: 'deduplicated'};
+                }
+                const receipt = accepted(event);
+                received.set(event.event_id, {event, receipt});
+                return receipt;
+            })};
+        },
+    });
+    await box.queue(loadEvent('receipt-first', 1));
+    await box.queue(loadEvent('receipt-second', 2));
+    await box.flush();
+    assert.deepEqual((await box.pending()).map(event => [event.event_id, event.sync_state]), [['receipt-first', 'pending']]);
+    assert.deepEqual(await box.getServerMapping('receipt-second'), {trip_id: 102});
+    await box.retryNow();
+    assert.deepEqual(calls, [['receipt-first', 'receipt-second'], ['receipt-first']]);
+    assert.deepEqual(await box.pending(), []);
+    assert.deepEqual(await box.getServerMapping('receipt-first'), {trip_id: 101});
+    assert.equal(received.size, 2);
 });
 
 test('offline restart retains auth review until a fresh authenticated page resumes it', async () => {
