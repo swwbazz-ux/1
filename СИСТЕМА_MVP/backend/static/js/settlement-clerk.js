@@ -1561,6 +1561,14 @@
         activeMapMode = mode === "next" ? "next" : "current";
         const showPreparation = Boolean(preparationFloors && activeMapMode === "next");
         if (showPreparation !== showingPreparation) {
+            const previousFloor = floorSections.find(section => !section.hidden);
+            const previousScroller = previousFloor?.querySelector(".settlement-floor-scroll");
+            const previousLegend = previousFloor?.querySelector("[data-floor-legend-toggle]");
+            const scrollPosition = previousScroller && {
+                left: previousScroller.scrollLeft,
+                top: previousScroller.scrollTop,
+                behavior: "instant",
+            };
             if (!panel.hidden) closePanel();
             if (openedResident) closeEmployeePanel();
             const source = showPreparation ? preparationFloors.content : currentFloors;
@@ -1579,6 +1587,15 @@
             refreshResidentSearch();
             applyFilters();
             updateShiftConflicts();
+            const selectedFloor = floorSections.find(section => !section.hidden);
+            if (previousLegend) {
+                selectedFloor?.querySelector("[data-floor-legend-toggle]")?.setAttribute(
+                    "aria-expanded", previousLegend.getAttribute("aria-expanded")
+                );
+            }
+            if (scrollPosition) {
+                selectedFloor?.querySelector(".settlement-floor-scroll")?.scrollTo(scrollPosition);
+            }
             root.dispatchEvent(new Event("settlement:map-mode-changed"));
         }
         const currentExcel = root.querySelector("[data-current-excel]");

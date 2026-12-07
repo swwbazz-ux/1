@@ -39,6 +39,7 @@
 }
 
 .settlement-floor-totals strong {
+    min-inline-size: 3ch;
     color: var(--admin-ink);
     font-size: 15px;
     font-variant-numeric: tabular-nums;

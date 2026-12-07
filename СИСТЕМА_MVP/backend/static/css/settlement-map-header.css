@@ -305,6 +305,11 @@
 }
 
 .settlement-toolbar .settlement-current-date { min-height: 0; }
+.settlement-toolbar .settlement-current-date strong {
+    min-inline-size: 13ch;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
 .settlement-toolbar .settlement-move-picker {
     grid-column: 1 / -1;
     display: flex;
@@ -367,6 +372,11 @@
 .settlement-resident-lists .settlement-work-badge i { display: none; }
 .settlement-resident-lists .settlement-work-badge b { background: var(--admin-gray-soft); color: var(--admin-ink); }
 .settlement-resident-lists .settlement-watch-extensions summary b { margin: 0; }
+.settlement-resident-lists :is([data-unsettled-toggle-count], [data-watch-extension-count]) {
+    min-inline-size: calc(3ch + .8rem);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
 .settlement-resident-lists :is(button, summary):hover,
 .settlement-shift-info summary:hover { border-color: var(--admin-green); }
 
