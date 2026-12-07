@@ -137,6 +137,7 @@ class HousingRow:
     excel_place: str = ''
     employee_id: int | None = None
     personnel_number: str = ''
+    workbook_personnel_number: str = ''
     reviewed_employee: Employee | None = None
     reviewed_resident: SettlementResident | None = None
     external_draft: dict = field(default_factory=dict)
@@ -288,6 +289,10 @@ def _parse_sheet(sheet, building):
     actual = tuple(_text(_text(sheet.cell(2, col).value).casefold().replace('.', ' ')) for col in positions)
     if actual != headers:
         raise ValidationError(f'На листе «{sheet.title}» не распознаны колонки расселения.')
+    number_columns = [
+        cell.column for cell in sheet[2]
+        if _text(cell.value).casefold().replace('.', '') in {'табельный номер', 'таб №', 'таб номер'}
+    ]
 
     rooms = _room_rows(sheet)
     if not rooms:
@@ -321,6 +326,9 @@ def _parse_sheet(sheet, building):
             source=f'{sheet.title}!{cell.coordinate}', interwatch=_interwatch(cell),
             note=remainder[:500], comment=comment[:500],
             arrival_prefix=prefix[1] if prefix else '',
+            workbook_personnel_number=(
+                _text(sheet.cell(number, number_columns[0]).value)[:64] if len(number_columns) == 1 else ''
+            ),
         )
         if bed_match and room_number == int(bed_match[1]):
             row.block = {'А': 'A', 'Б': 'B'}.get(bed_match[2].upper(), bed_match[2].upper())

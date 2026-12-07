@@ -35,6 +35,7 @@ def next_housing_snapshot(draft):
     entries = [{
         'source': row.source, 'place': row.place, 'bed_id': row.bed_id,
         'employee_id': row.employee_id, 'name': row.name, 'personnel_number': row.personnel_number,
+        'workbook_personnel_number': row.workbook_personnel_number,
         'shift': row.shift, 'starts': row.starts.isoformat() if row.starts else '',
         'ends': row.ends.isoformat() if row.ends else '', 'issues': row.issues,
     } for row in sorted(active, key=lambda row: not row.issues)]

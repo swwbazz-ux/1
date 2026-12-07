@@ -3907,6 +3907,22 @@ class SettlementWatchTemplate(models.Model):
         ordering = ['-saved_at', '-pk']
 
 
+class WatchHousingPlan(models.Model):
+    """Prepared housing for a confirmed arrival, separate from actual stays."""
+
+    watch = models.OneToOneField('shifts.WatchPeriod', on_delete=models.PROTECT)
+    previous_watch = models.ForeignKey(
+        'shifts.WatchPeriod', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+    )
+    roster = models.ForeignKey('rotations.ArrivalRosterVersion', on_delete=models.PROTECT)
+    template = models.ForeignKey(SettlementWatchTemplate, on_delete=models.PROTECT)
+    beds = models.JSONField(default=dict)
+    revision = models.PositiveIntegerField(default=1)
+    activated_at = models.DateTimeField(null=True, blank=True)
+    activated_by = models.ForeignKey('users.EmployeeAccess', null=True, blank=True, on_delete=models.PROTECT)
+    activated_title = models.CharField(max_length=180, blank=True)
+
+
 class WatchArrivalDraft(models.Model):
     """Review-only transfer of an archived brigade into a future arrival."""
 
