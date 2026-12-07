@@ -1,0 +1,30 @@
+{% for row in preparation_queue.rows %}
+<section class="settlement-room-bed-section" data-preparation-queue-row>
+    <h3>{{ row.name }}</h3>
+    <p>{{ row.reason }}</p>
+    {% if row.places %}
+    <ul>{% for place in row.places %}<li>{{ place.label }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if row.employee %}
+    <button type="button" class="settlement-auto-preview-trigger"
+            data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
+            data-queue-person="{{ row.employee.id }}" data-queue-name="{{ row.employee.name }}"
+            data-queue-number="{{ row.employee.number }}">Выбрать койку</button>
+    {% elif row.choices %}
+    {% for person in row.choices %}
+    <button type="button" class="settlement-auto-preview-trigger"
+            data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
+            data-queue-person="{{ person.id }}" data-queue-name="{{ person.name }}"
+            data-queue-number="{{ person.number }}"{% if person.assigned %} data-queue-assigned="true"{% endif %}>
+        Выбрать таб. № {{ person.number|default:"не указан" }}{% if person.detail %} · {{ person.detail }}{% endif %}{% if person.assigned %} · уже в плане{% endif %}
+    </button>
+    {% endfor %}
+    {% else %}
+    <button type="button" class="settlement-auto-preview-trigger"
+            data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
+            data-queue-name="{{ row.name }}">Найти сотрудника и выбрать койку</button>
+    {% endif %}
+</section>
+{% empty %}
+<p>Всем заезжающим из списка назначены койки.</p>
+{% endfor %}

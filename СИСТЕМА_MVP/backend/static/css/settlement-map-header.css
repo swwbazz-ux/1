@@ -369,6 +369,8 @@
     cursor: pointer;
 }
 
+[data-showing-preparation] .settlement-resident-lists:has([data-preparation-queue-open]) [data-unsettled-panel-toggle],
+.settlement-resident-lists [data-preparation-queue-open][hidden] { display: none; }
 .settlement-resident-lists .settlement-work-badge i { display: none; }
 .settlement-resident-lists .settlement-work-badge b { background: var(--admin-gray-soft); color: var(--admin-ink); }
 .settlement-resident-lists .settlement-watch-extensions summary b { margin: 0; }

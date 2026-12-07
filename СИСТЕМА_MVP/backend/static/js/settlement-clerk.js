@@ -1620,6 +1620,11 @@
                 }
             }
         });
+        const preparationQueue = root.querySelector("[data-preparation-queue-open]");
+        if (preparationQueue) {
+            preparationQueue.hidden = !showingPreparation;
+            root.querySelector("[data-unsettled-panel-toggle]").hidden = showingPreparation;
+        }
         if (currentExcel) currentExcel.hidden = activeMapMode === "next" && !showingPreparation;
         const housingWork = root.querySelector("[data-housing-active-work]");
         if (housingWork) housingWork.hidden = activeMapMode === "next";

@@ -86,6 +86,7 @@ from rotations.models import ArrivalRosterRoutingBatch, ArrivalRosterVersion
 from .resolver import resolve_ready_arrivals
 from .cohort_readiness import build_arrival_roster_cohort_overview, build_arrival_roster_cohort_readiness
 from .current_housing_draft import CurrentHousingDraft, CurrentHousingDraftStorage
+from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
 from .current_housing_export import build_current_housing_export
 from .watch_templates import active_template_periods, save_preparation_template, save_watch_template, store_watch_snapshot
 from .next_housing import next_housing_snapshot
@@ -1623,10 +1624,28 @@ def settlement_current_housing_export_view(request):
 
 
 class PreviousHousingWorkbookForm(CurrentHousingWorkbookForm):
+    arrivals = forms.FileField(
+        label='Список заезда (.xlsx)', required=False,
+        widget=forms.FileInput(attrs={'accept': '.xlsx'}),
+    )
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['workbook'].required = True
         self.fields['as_of'].label = 'Дата прошлого расселения'
+        self.fields['as_of'].required = False
+        self.fields['workbook'].label = 'Прежние койки (.xlsx)'
+
+    def clean_arrivals(self):
+        arrivals = self.cleaned_data['arrivals']
+        if arrivals and (not arrivals.name.casefold().endswith('.xlsx') or arrivals.size > MAX_FILE_SIZE):
+            raise ValidationError('Выберите файл .xlsx размером до 10 МБ.')
+        return arrivals
+
+    def clean(self):
+        data = super().clean()
+        if not self.errors and not (data.get('arrivals') or data.get('workbook')):
+            raise ValidationError('Выберите список заезда или файл с прежними койками.')
+        return data
 
 
 @never_cache
@@ -1638,7 +1657,9 @@ def next_housing_import_view(request):
     action = request.POST.get('action') if request.method == 'POST' else None
     uploading = action == 'preview'
     form = PreviousHousingWorkbookForm(request.POST if uploading else None, request.FILES if uploading else None)
-    storage = CurrentHousingDraftStorage(access.pk, next_arrival=True)
+    board = HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).first()
+    legacy = CurrentHousingDraftStorage(access.pk, next_arrival=True)
+    storage = preparation_import_storage(board) if board else legacy
     error = ''
     status = 200
     draft = None
@@ -1646,22 +1667,41 @@ def next_housing_import_view(request):
     try:
         with storage.locked():
             draft = storage.load()
+            if draft is None and board:
+                draft = legacy.load()
             if uploading and form.is_valid():
                 file = form.cleaned_data['workbook']
-                candidate = CurrentHousingDraft.from_workbook(file.name, file.read(MAX_FILE_SIZE + 1), form.cleaned_data['as_of'])
-                storage.save(candidate.with_review(next_housing_snapshot(candidate)))
-                return redirect('next_housing_import')
-            if action == 'apply_to_preparation':
-                if not draft or request.POST.get('revision') != draft.revision:
-                    raise ValidationError('Файл для сверки изменился. Проверьте открытый предпросмотр.')
-                added, skipped = fill_preparation_from_excel(
-                    board_token=request.POST.get('preparation_revision'), entries=draft.review['entries'],
+                arrivals = form.cleaned_data['arrivals']
+                if arrivals and not board:
+                    raise ValidationError('Сначала создайте подготовительную карту в разделе «Следующий заезд».')
+                as_of = form.cleaned_data['as_of'] or (
+                    preparation_snapshot_date(board) if board else production_work_date(timezone.now())
                 )
-                messages.success(request, f'Добавлено в план из Excel: {added}. Пропущено: {skipped}.')
-                return redirect(reverse('settlement_map') + '?mode=next')
-            if action == 'save':
+                workbook = file.read(MAX_FILE_SIZE + 1) if file else b''
+                candidate = CurrentHousingDraft.from_workbook(
+                    arrivals.name if arrivals else file.name, workbook, as_of,
+                )
+                if arrivals:
+                    review = build_preparation_import(
+                        arrivals=arrivals.read(MAX_FILE_SIZE + 1), housing=workbook,
+                        filename=file.name if file else '', as_of=as_of,
+                    )
+                else:
+                    review = next_housing_snapshot(candidate)
+                # A verification opens a new review. Existing beds are never rewritten.
+                storage.save(candidate.with_review(review))
+                return redirect('next_housing_import')
+            if action in ('apply_to_preparation', 'save'):
                 if not draft or request.POST.get('revision') != draft.revision:
                     raise ValidationError('Файл для сверки изменился. Проверьте открытый предпросмотр.')
+                if action == 'apply_to_preparation':
+                    entries = (preparation_queue(board, draft)['ready']
+                               if draft.review.get('guided') and board else draft.review['entries'])
+                    added, skipped = fill_preparation_from_excel(
+                        board_token=request.POST.get('preparation_revision'), entries=entries,
+                    )
+                    messages.success(request, f'Добавлено в план из Excel: {added}. Пропущено: {skipped}.')
+                    return redirect(reverse('settlement_map') + '?mode=next')
                 if not draft.review['entries']:
                     raise ValidationError('На выбранную дату нет строк проживания.')
                 name = forms.CharField(max_length=128).clean(name)
@@ -1674,14 +1714,14 @@ def next_housing_import_view(request):
     except OSError:
         error = 'Не удалось открыть или записать черновик. Повторите попытку.'
         status = 503
-    if draft:
+    if draft and not draft.review.get('guided'):
         form.initial['as_of'] = draft.as_of
     recent = SettlementWatchTemplate.objects.filter(snapshot__source_kind='next_excel').defer('snapshot')[:20]
     return render(request, 'settlement/next_housing_import.html', {
         'access': access, 'clerk_active_section': 'settlement', 'form': form, 'draft': draft,
         'template_name': name or (draft.filename.rsplit('.', 1)[0][:128] if draft else ''),
-        'recent': recent, 'error': error,
-        'preparation': HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).first(),
+        'recent': recent, 'error': error, 'preparation': board,
+        'preparation_queue': preparation_queue(board, draft),
     }, status=400 if form.errors else status)
 
 
@@ -1856,6 +1896,7 @@ def settlement_map_view(request):
             'project_checkin_error': project_error,
             'housing_watches': watch_map_context(moment, excel_template_id=request.GET.get('excel_template')),
             'housing_preparation': preparation,
+            'preparation_queue': preparation_queue(preparation['draft']),
             'clerk_admin_login_available': (
                 access.role.code == 'settlement_clerk'
                 and active_access_for_employee_role(access.employee, 'admin') is not None
@@ -1914,15 +1955,32 @@ def settlement_preparation_bed_view(request, board_id):
     form = PreparationBedForm(request.POST)
     if not form.is_valid():
         return JsonResponse({'error': 'Проверьте выбранного сотрудника, койку и смену.'}, status=400)
+    data = form.cleaned_data
     try:
-        board, person, source_person = assign_preparation_bed(board_id=board_id, data=form.cleaned_data)
+        if data['arrival_key']:
+            board = get_object_or_404(HousingPreparation, pk=board_id, state=HousingPreparation.State.DRAFT)
+            with preparation_import_storage(board).locked():
+                queue = preparation_queue(board)
+                if not queue or queue['revision'] != data['arrival_revision']:
+                    raise ValidationError('Список заезда изменился. Откройте свежий список на карте.')
+                item = next((row for row in queue['rows'] if row['key'] == data['arrival_key']), None)
+                if not item or (item['choices'] and not any(person['id'] == data['employee'] for person in item['choices'])):
+                    raise ValidationError('Проверьте выбранного сотрудника в списке заезда.')
+                board, person, source_person = assign_preparation_bed(board_id=board_id, data=data)
+        else:
+            board, person, source_person = assign_preparation_bed(board_id=board_id, data=data)
     except ValidationError as error:
         return JsonResponse({'error': ' '.join(error.messages)}, status=409)
+    except OSError:
+        return JsonResponse({'error': 'Не удалось открыть список заезда. Повторите попытку.'}, status=503)
     for seat in (person, source_person):
         if seat:
             seat['photo_url'] = _employee_photo_url(Employee.objects.get(pk=seat['id']))
+    queue = preparation_queue(board)
     return JsonResponse({
         'seat': person, 'source_seat': source_person, 'revision': board.revision, 'assigned': len(board.beds),
+        'remaining': queue['remaining'] if queue else None,
+        'queue_rows': render_to_string('settlement/_preparation_queue_rows.html', {'preparation_queue': queue}) if queue else '',
     })
 
 

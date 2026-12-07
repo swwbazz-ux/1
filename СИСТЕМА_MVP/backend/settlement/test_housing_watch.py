@@ -8,6 +8,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
+from openpyxl.styles import PatternFill
 
 from assignments import test_deputy_arrival_roster_routing as routing_fixture
 from core.production_time import business_localtime, production_work_date
@@ -296,6 +297,71 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(first_bed['resident']['employee_id'], self.person.pk)
         board.refresh_from_db()
         self.assertEqual(board.beds, expected)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+
+    def test_arrival_excel_copies_clear_beds_and_guides_exceptions(self):
+        board = self.create_board()
+        original = list(EmployeeBedOccupancy.objects.values())
+        homonym = self._employee(self.unnumbered.full_name, personnel_number='77003')
+        newcomer = self._employee('Новичков Тестовый Сотрудник', personnel_number='77004')
+
+        roster = Workbook()
+        roster.active.append(['ФИО', 'Должность', 'Прилёт в Хабаровск'])
+        for employee in (self.person, self.unnumbered, newcomer):
+            roster.active.append([employee.full_name, self.position.name, board.arrival_from])
+        roster_data = BytesIO()
+        roster.save(roster_data)
+        roster.close()
+
+        previous = load_workbook(BytesIO(self.workbook()))
+        for i in (3, 4):
+            previous.active[f'J{i}'].fill = PatternFill('solid', fgColor='D9E1F2')
+            previous.active[f'Q{i}'] = None
+        previous_data = BytesIO()
+        previous.save(previous_data)
+        previous.close()
+
+        url = reverse('next_housing_import')
+        preview = self.client.post(url, {
+            'action': 'preview',
+            'arrivals': SimpleUploadedFile('arrival.xlsx', roster_data.getvalue()),
+            'workbook': SimpleUploadedFile('past.xlsx', previous_data.getvalue()),
+        }, follow=True)
+        self.assertContains(preview, 'Перенести готовые места (1)')
+        queue = preview.context['preparation_queue']
+        self.assertEqual((queue['total'], queue['remaining'], queue['review_count']), (3, 3, 2))
+        board.refresh_from_db()
+        self.assertEqual(board.beds, {})
+        post_data = {
+            'action': 'apply_to_preparation', 'revision': queue['revision'],
+            'preparation_revision': f'{board.pk}:{board.revision}',
+        }
+        placed = self.client.post(url, post_data, follow=True)
+        self.assertContains(placed, 'Добавлено в план из Excel: 1')
+        self.assertEqual(placed.context['preparation_queue']['remaining'], 2)
+        board.refresh_from_db()
+        self.assertEqual(board.beds[self.beds[0].stable_id]['employee'], self.person.pk)
+        self.assertEqual(board.beds[self.beds[0].stable_id]['shift'], '')
+        self.assertContains(self.client.post(url, post_data), 'Подготовительная карта изменилась', status_code=400)
+
+        ambiguous = next(row for row in queue['rows'] if row['name'] == self.unnumbered.full_name)
+        self.assertEqual({choice['id'] for choice in ambiguous['choices']}, {self.unnumbered.pk, homonym.pk})
+        update = {
+            'arrival_key': ambiguous['key'], 'arrival_revision': queue['revision'],
+            'bed': self.beds[1].stable_id, 'revision': board.revision, 'employee': self.unnumbered.pk,
+        }
+        seat_url = reverse('settlement_preparation_bed', args=[board.pk])
+        self.assertEqual(self.client.post(seat_url, {**update, 'employee': newcomer.pk}).status_code, 409)
+        self.assertEqual(self.client.post(seat_url, {**update, 'bed': self.beds[0].stable_id}).status_code, 409)
+        response = self.client.post(seat_url, update)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['remaining'], 1)
+        self.assertNotIn(self.unnumbered.full_name, response.json()['queue_rows'])
+        self.assertIn(newcomer.full_name, response.json()['queue_rows'])
+        refreshed = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+        self.assertEqual(refreshed.context['preparation_queue']['remaining'], 1)
+        board.refresh_from_db()
+        self.assertEqual(board.state, HousingPreparation.State.DRAFT)
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
 
     def test_move_and_swap_update_only_the_preparation(self):

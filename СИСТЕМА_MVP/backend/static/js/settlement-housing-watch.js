@@ -75,12 +75,56 @@
         const error = dialog.querySelector("[data-preparation-error]");
         const remove = dialog.querySelector("[data-preparation-remove]");
         const relocate = dialog.querySelector("[data-preparation-relocate]");
-        let bed, moveSource, timer, requestNumber = 0, saving = false;
+        let bed, moveSource, timer, queueSelection, requestNumber = 0, saving = false;
+        const queue = root.querySelector("[data-preparation-queue]");
+        const queueCounter = root.querySelector("[data-preparation-queue-count]");
+        const queuePicker = root.querySelector("[data-preparation-queue-pick]");
+        const queueTitle = queuePicker?.querySelector("[data-preparation-queue-pick-title]");
+        if (queue) {
+            const openQueue = () => {
+                if (!queue.open) queue.showModal();
+            };
+            const clearQueuePick = () => {
+                queueSelection = null;
+                queuePicker.hidden = true;
+            };
+            root.querySelector("[data-preparation-queue-open]").addEventListener("click", () => {
+                clearMove();
+                clearQueuePick();
+                openQueue();
+            });
+            queuePicker.querySelector("[data-preparation-queue-cancel]").addEventListener("click", () => {
+                clearQueuePick();
+                openQueue();
+            });
+            root.addEventListener("settlement:map-mode-changed", () => {
+                clearQueuePick();
+                if (queue.open) queue.close();
+            });
+            queue.addEventListener("click", (event) => {
+                const choice = event.target.closest("[data-queue-key]");
+                if (!choice) return;
+                clearMove();
+                queueSelection = choice.dataset;
+                const hint = queueSelection.queueAssigned ? "Подтвердите койку жильца" : "Выберите свободную койку";
+                queueTitle.textContent = hint + " · " + queueSelection.queueName;
+                queuePicker.hidden = false;
+                queue.close();
+            });
+            if (window.location.hash === "#preparation-queue") openQueue();
+        }
 
         const roomPanel = dialog.querySelector("[data-preparation-room]");
         const roomBeds = dialog.querySelector("[data-preparation-room-beds]");
         const title = dialog.querySelector("[data-preparation-title]");
         const address = dialog.querySelector("[data-preparation-place-label]");
+
+        function canChooseQueuedBed(target) {
+            if (!queueSelection) return true;
+            return queueSelection.queueAssigned
+                ? target.dataset.occupantId === queueSelection.queuePerson
+                : target.dataset.occupied !== "true";
+        }
 
         function selectBed(target) {
             bed = target;
@@ -89,12 +133,19 @@
             form.elements.bed.value = bed.dataset.preparationBed;
             form.elements.employee.value = bed.dataset.occupantId;
             form.elements.shift.value = bed.dataset.preparationShift;
+            form.elements.arrival_key.value = queueSelection?.queueKey || "";
+            form.elements.arrival_revision.value = queueSelection?.queueRevision || "";
             selection.textContent = bed.dataset.occupantName;
+            if (queueSelection?.queuePerson) {
+                form.elements.employee.value = queueSelection.queuePerson;
+                selection.textContent = queueSelection.queueName;
+                selection.append(" ", window.settlementPersonnelNumber(queueSelection.queueNumber));
+            }
             if (bed.dataset.occupantId) selection.append(" ", window.settlementPersonnelNumber(bed.dataset.personnelNumber));
             query.value = "";
             results.replaceChildren();
             error.textContent = "";
-            remove.hidden = relocate.hidden = !form.elements.employee.value;
+            remove.hidden = relocate.hidden = Boolean(queueSelection) || !form.elements.employee.value;
             title.textContent = "Блок " + bed.dataset.blockLabel + " · " + bed.dataset.positionLabel;
             address.textContent = [bed.dataset.dormitoryLabel, bed.dataset.floorLabel, bed.dataset.roomLabel].join(" · ");
             dialog.querySelector("[data-preparation-action-title]").textContent =
@@ -106,6 +157,7 @@
             if (!root.hasAttribute("data-showing-preparation") || saving) return;
             const target = event.target.closest("[data-preparation-bed]");
             if (target && target.closest('[data-transfer-status="transferred"]')) {
+                if (!canChooseQueuedBed(target)) return;
                 if (moveSource && moveSource !== target) confirmMove(moveSource, target);
                 else selectBed(target);
                 return;
@@ -122,6 +174,7 @@
                 button.className = "settlement-room-bed-card";
                 button.disabled = room.dataset.transferStatus !== "transferred";
                 button.textContent = item.dataset.bedNumber + " · " + (item.dataset.occupantName || (button.disabled ? "Недоступно" : "Свободно"));
+                if (!canChooseQueuedBed(item)) button.disabled = true;
                 button.addEventListener("click", () => selectBed(item));
                 return button;
             }));
@@ -237,6 +290,15 @@
                 root.querySelector("[data-preparation-confirm-count]").textContent = payload.assigned;
                 status.textContent = person ? "Койка сохранена в плане." : "Койка освобождена в плане.";
                 dialog.close();
+                if (queue && payload.remaining !== null && payload.queue_rows) {
+                    queueCounter.textContent = payload.remaining;
+                    queue.querySelector("[data-preparation-queue-rows]").innerHTML = payload.queue_rows;
+                }
+                if (queueSelection) {
+                    queueSelection = null;
+                    queuePicker.hidden = true;
+                    queue.showModal();
+                }
             } catch (failure) {
                 const message = failure.message || "Не удалось сохранить койку.";
                 if (dialog.open) error.textContent = message;

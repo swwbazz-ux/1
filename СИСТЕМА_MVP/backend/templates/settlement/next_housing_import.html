@@ -1,25 +1,45 @@
 {% extends "clerk/base.html" %}
 {% load static %}
-{% block title %}Прошлое расселение · Следующий заезд{% endblock %}
+{% block title %}Загрузка расселения · Следующий заезд{% endblock %}
 {% block clerk_extra_head %}
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v11">
 {% endblock %}
 {% block clerk_content %}
 <main class="admin-console-page settlement-page settlement-routing-page">
   <section class="admin-console-section">
-    <header class="admin-console-section-header"><div><span>Следующий заезд</span><h1>Прошлое расселение из Excel</h1></div>
+    <header class="admin-console-section-header"><div><span>Следующий заезд</span><h1>Загрузить расселение из Excel</h1></div>
       <a href="{% url 'settlement_map' %}?mode=next">К следующему заезду</a></header>
-    <p>Выберите файл за прошлую вахту этой бригады и дату, на которую нужно взять расселение. Текущая карта останется прежней.</p>
+    <p>Загрузите список заезжающих. Если есть Excel с прежними койками, добавьте его в то же окно.</p>
+    {% if preparation %}<p>{{ preparation.incoming_deputy.full_name }} · Заезд {{ preparation.arrival_from|date:"d.m" }}–{{ preparation.arrival_until|date:"d.m.Y" }}</p>{% endif %}
     <form class="housing-import__form" method="post" enctype="multipart/form-data">{% csrf_token %}
+      {{ form.non_field_errors }}
       <div class="housing-import__inputs">
+        <div>{{ form.arrivals.label_tag }}{{ form.arrivals }}{{ form.arrivals.errors }}</div>
         <div>{{ form.workbook.label_tag }}{{ form.workbook }}{{ form.workbook.errors }}</div>
-        <div>{{ form.as_of.label_tag }}{{ form.as_of }}{{ form.as_of.errors }}</div>
         <button name="action" value="preview">Проверить Excel</button>
       </div>
+      <details>
+        <summary>Дата старого плана</summary>
+        <div>{{ form.as_of.label_tag }}{{ form.as_of }}{{ form.as_of.errors }}</div>
+      </details>
     </form>
     {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   </section>
-  {% if draft %}<section class="admin-console-section"><h2>{{ draft.filename }}</h2><p>Расселение на {{ draft.as_of|date:"d.m.Y" }}</p>
+  {% if preparation_queue %}
+  <section class="admin-console-section">
+    <h2>Список проверен</h2>
+    <p>В заезде <strong>{{ preparation_queue.total }}</strong> · Готовы к переносу <strong>{{ preparation_queue.ready|length }}</strong> · Требуют решения <strong>{{ preparation_queue.review_count }}</strong></p>
+    {% if preparation_queue.ready %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="revision" value="{{ preparation_queue.revision }}">
+      <input type="hidden" name="preparation_revision" value="{{ preparation.pk }}:{{ preparation.revision }}">
+      <button class="settlement-place-button" name="action" value="apply_to_preparation">Перенести готовые места ({{ preparation_queue.ready|length }})</button>
+    </form>
+    {% endif %}
+    <p><a href="{% url 'settlement_map' %}?mode=next#preparation-queue">Открыть список на карте</a></p>
+  </section>
+  {% elif draft %}<section class="admin-console-section"><h2>{{ draft.filename }}</h2><p>Расселение на {{ draft.as_of|date:"d.m.Y" }}</p>
     {% if draft.review.entries %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
       <label>Название шаблона <input required name="name" maxlength="128" value="{{ template_name }}"></label>
       <button class="settlement-place-button" name="action" value="save">Сохранить отдельный шаблон</button></form>{% endif %}

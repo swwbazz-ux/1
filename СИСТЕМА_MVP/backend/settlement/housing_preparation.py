@@ -53,6 +53,8 @@ class PreparationBedForm(forms.Form):
     source_bed = forms.CharField(max_length=64, required=False)
     employee = forms.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
     shift = forms.ChoiceField(choices=list(SHIFT_LABELS.items()), required=False)
+    arrival_key = forms.CharField(max_length=32, required=False)
+    arrival_revision = forms.CharField(max_length=32, required=False)
 
 
 def watch_label(employee):
@@ -167,7 +169,20 @@ def assign_preparation_bed(*, board_id, data):
             raise ValidationError('Выберите действующего сотрудника из справочника.')
         if any(seat['employee'] == employee.pk for key, seat in board.beds.items() if key != code):
             raise ValidationError('Этот сотрудник уже есть на другой койке в плане.')
+    current_seat = board.beds.get(code) or {}
+    arrival_key = data.get('arrival_key')
+    if arrival_key:
+        if not employee or (current_seat and current_seat['employee'] != employee.pk):
+            raise ValidationError('Выберите свободную койку для сотрудника из списка.')
+        if current_seat.get('arrival_key') and current_seat['arrival_key'] != arrival_key:
+            raise ValidationError('Этот сотрудник уже связан с другой строкой списка.')
+    if arrival_key and any(seat.get('arrival_key') == arrival_key for seat in board.beds.values()):
+        raise ValidationError('Для этой строки уже выбрали койку.')
+    if employee and current_seat.get('employee') == employee.pk:
+        arrival_key = arrival_key or current_seat.get('arrival_key')
     new_seat = {'employee': employee.pk, 'shift': data['shift']} if employee else None
+    if new_seat and arrival_key:
+        new_seat['arrival_key'] = arrival_key
     if board.beds.get(code) != new_seat:
         if new_seat:
             board.beds[code] = new_seat
@@ -203,12 +218,15 @@ def fill_preparation_from_excel(*, board_token, entries):
         if (
             not employee or not entry['workbook_personnel_number']
             or entry['workbook_personnel_number'] != employee.personnel_number
+            or (entry.get('expected_name') and entry['expected_name'] != employee.full_name)
             or employee_counts[employee.pk] != 1 or bed_counts[code] != 1
             or code not in available or code in board.beds or employee.pk in assigned
         ):
             skipped += 1
             continue
         board.beds[code] = {'employee': employee.pk, 'shift': shift_codes.get(entry['shift'], '')}
+        if entry.get('arrival_key'):
+            board.beds[code]['arrival_key'] = entry['arrival_key']
         assigned.add(employee.pk)
         added += 1
     if added:
