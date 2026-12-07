@@ -5017,7 +5017,7 @@ class SettlementMapAccessTests(TestCase):
         self.assertIn('data-assignment-end-input', content)
         self.assertIn('data-map-mode="current"', content)
         self.assertIn('data-map-mode="next"', content)
-        self.assertIn('Текущая вахта', content)
+        self.assertIn('Действующая вахта', content)
         self.assertIn('Следующий заезд', content)
         self.assertIn('data-map-mode-panel="current"', content)
         self.assertIn('data-map-mode-panel="next"', content)
