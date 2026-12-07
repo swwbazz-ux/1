@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v2-swap-picker-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v5-proposed-bed">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v1">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v1">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v2">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -60,13 +60,16 @@
             <nav class="settlement-map-modes settlement-housing-watch-cards" aria-label="Вахты расселения">
                 <button type="button" class="is-active" data-map-mode="current" aria-pressed="true" data-watch-drop-slot>
                     <small>Действующая вахта</small>
-                    <strong>{{ housing_watches.current_title|default:"Текущая вахта" }}</strong>
+                    <strong>{{ housing_watches.current_title|default:"Период не указан" }}</strong>
                 </button>
                 <button type="button" data-map-mode="next" aria-pressed="false"
                         {% if housing_watches.draft and not housing_watches.draft.error %}draggable="true" data-watch-drag
                             title="Перетащите карточку в действующую вахту, чтобы открыть подтверждение"{% endif %}>
-                    <small>Следующий заезд{% if housing_watches.draft and not housing_watches.draft.error %} · План подготовлен{% endif %}</small>
-                    <strong>{{ housing_watches.next_title|default:"Ожидаем период" }}</strong>
+                    <small>Следующий заезд</small>
+                    <strong>{{ housing_watches.next_title|default:"Период не указан" }}</strong>
+                    {% if housing_watches.draft and not housing_watches.draft.error %}
+                        <span class="settlement-housing-watch__grip" aria-hidden="true">⠿</span>
+                    {% endif %}
                 </button>
             </nav>
             <div class="settlement-map-entry__excel" data-current-excel role="group" aria-label="Файлы и шаблон текущей вахты">
@@ -251,14 +254,14 @@
             <section class="settlement-housing-watch" aria-label="Подготовительное расселение">
                 <header class="settlement-housing-watch__header">
                     <h2>{{ housing_watches.next_title|default:"Подготовительное расселение" }}</h2>
-                    <a class="settlement-auto-preview-trigger" href="{% url 'next_housing_import' %}">Прошлое расселение из Excel</a>
+                    <a class="settlement-auto-preview-trigger" href="{% url 'next_housing_import' %}">Загрузить прошлое расселение из Excel</a>
                     {% if housing_watches.draft and not housing_watches.draft.error %}
                         <button class="settlement-place-button" type="button" data-watch-activate>Активировать вахту</button>
                     {% endif %}
                 </header>
                 {% if housing_watches.draft %}
                     {% include "settlement/_housing_watch_plan.html" with housing=housing_watches.draft mode="next" %}
-                {% elif housing_watches.templates %}
+                {% elif housing_watches.upcoming and housing_watches.templates %}
                     <form class="settlement-housing-watch__form" method="post" action="{% url 'settlement_housing_watch_change' %}">
                         {% csrf_token %}
                         <input type="hidden" name="action" value="prepare">
@@ -274,12 +277,37 @@
                         </label>
                         <button class="settlement-place-button" type="submit">Создать план из шаблона</button>
                     </form>
-                {% elif housing_watches.ambiguous %}
-                    <p>На одну дату есть несколько периодов. Уточните следующий заезд в календаре.</p>
                 {% elif housing_watches.upcoming %}
                     <p>Загрузите Excel с прошлым расселением этой бригады и сохраните шаблон.</p>
                 {% else %}
-                    <p>В календаре пока нет следующего заезда.</p>
+                    {% if housing_watches.ambiguous %}
+                        <p>На одну дату указано несколько периодов. Для активации уточните следующий заезд в календаре.</p>
+                    {% else %}
+                        <p>В календаре пока нет следующего заезда. Карту из Excel можно проверить уже сейчас. Перетаскивание будет доступно после подготовки плана на выбранный заезд.</p>
+                    {% endif %}
+                    {% if housing_watches.templates %}
+                        <form class="settlement-housing-watch__form" method="get" action="{% url 'settlement_map' %}">
+                            <input type="hidden" name="mode" value="next">
+                            <label>Сохранённый Excel
+                                <select name="excel_template" required>
+                                    <option value="">Выберите шаблон</option>
+                                    {% for item in housing_watches.templates %}
+                                        <option value="{{ item.pk }}"{% if item.pk == housing_watches.excel_preview.template.pk %} selected{% endif %}>{{ item.name }} · {{ item.work_date|date:"d.m.Y" }}</option>
+                                    {% endfor %}
+                                </select>
+                            </label>
+                            <button class="settlement-place-button" type="submit">Показать карту Excel</button>
+                        </form>
+                    {% endif %}
+                {% endif %}
+                {% if housing_watches.excel_preview %}
+                    <section aria-label="Карта из Excel" class="settlement-housing-watch__excel-preview">
+                        <h3>Карта из Excel · {{ housing_watches.excel_preview.template.name }}</h3>
+                        <p>Койки и смены из файла на {{ housing_watches.excel_preview.template.work_date|date:"d.m.Y" }}.
+                            <a href="{% url 'settlement_watch_template_detail' housing_watches.excel_preview.template.pk %}">Проверить строки Excel</a>
+                        </p>
+                        {% include "settlement/_housing_watch_floors.html" with floors=housing_watches.excel_preview.floors only %}
+                    </section>
                 {% endif %}
             </section>
             <header class="settlement-next-arrival-toolbar">

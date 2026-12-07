@@ -17,7 +17,7 @@
                     Коек с отметками {{ watch_template.snapshot.marked_beds }}
                 </p>{% endif %}
             </div>
-            {% if watch_template.snapshot.source_kind == 'next_excel' %}<a href="{% url 'settlement_map' %}?mode=next">К следующему заезду</a>
+            {% if watch_template.snapshot.source_kind == 'next_excel' %}<a href="{% url 'settlement_map' %}?mode=next&amp;excel_template={{ watch_template.pk }}">Показать на карте следующего заезда</a>
             {% else %}<a href="{% url 'settlement_map' %}">На карту расселения</a>{% endif %}
         </header>
         {% if watch_template.snapshot.source_kind == 'next_excel' %}{% include "settlement/next_housing_rows.html" with snapshot=watch_template.snapshot %}

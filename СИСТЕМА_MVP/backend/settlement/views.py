@@ -1804,7 +1804,7 @@ def settlement_map_view(request):
             'dormitories': dormitories,
             'project_checkin': project_checkin,
             'project_checkin_error': project_error,
-            'housing_watches': watch_map_context(moment),
+            'housing_watches': watch_map_context(moment, excel_template_id=request.GET.get('excel_template')),
             'clerk_admin_login_available': (
                 access.role.code == 'settlement_clerk'
                 and active_access_for_employee_role(access.employee, 'admin') is not None

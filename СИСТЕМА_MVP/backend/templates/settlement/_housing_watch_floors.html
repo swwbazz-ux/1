@@ -1,0 +1,27 @@
+{% for floor, rooms in floors.items %}
+    <details class="settlement-housing-watch__floor">
+        <summary>{{ floor }}</summary>
+        <div class="settlement-housing-watch__rooms">
+            {% for room, cells in rooms %}
+                <section aria-label="Комната {{ room.number }}" class="settlement-housing-watch__room">
+                    <strong>Комната {{ room.number }}</strong>
+                    <div class="settlement-housing-watch__beds">
+                        {% for cell in cells %}
+                            <div class="settlement-housing-watch__bed">
+                                <small>{{ cell.label }}</small>
+                                {% for row in cell.people %}
+                                    {% if mode %}
+                                        <a href="#housing-{{ mode }}-{{ row.key }}"{% if row.issues %} class="has-issue"{% endif %}>{{ row.name }}</a>
+                                    {% else %}
+                                        <span{% if row.issues %} class="has-issue"{% endif %}>{{ row.name }}</span>
+                                        {% if row.shift %}<small>{{ row.shift }}</small>{% endif %}
+                                    {% endif %}
+                                {% empty %}<span>—</span>{% endfor %}
+                            </div>
+                        {% endfor %}
+                    </div>
+                </section>
+            {% endfor %}
+        </div>
+    </details>
+{% endfor %}

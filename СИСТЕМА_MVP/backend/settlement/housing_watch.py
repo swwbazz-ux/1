@@ -97,11 +97,11 @@ def roster_members(batch):
     ).select_related('employee__personnel_position').order_by('employee__full_name', 'pk'))
 
 
-def bed_options():
-    return list(PhysicalBed.objects.filter(
-        room__dormitory__number__in=('5', '6'), room__dormitory__is_active=True,
-        room__dormitory__kind='own', room__transfer_status='transferred',
-    ).select_related('room__dormitory').order_by(
+def bed_options(*, include_unavailable=False):
+    beds = PhysicalBed.objects.filter(room__dormitory__number__in=('5', '6'), room__dormitory__kind='own')
+    if not include_unavailable:
+        beds = beds.filter(room__dormitory__is_active=True, room__transfer_status='transferred')
+    return list(beds.select_related('room__dormitory').order_by(
         'room__dormitory__number', 'room__floor', 'room__number', 'block', 'position',
     ))
 
@@ -349,35 +349,54 @@ def operator_plan(plan, moment):
         return {'plan': plan, 'error': ' '.join(error.messages)}
     rows, unmatched, beds = plan_rows(plan, batch, moment)
     today = business_localtime(moment).date()
-    rooms = defaultdict(list)
-    for bed in beds:
-        rooms[bed.room].append({'bed': bed, 'label': bed_label(bed), 'people': []})
-    bed_cells = {cell['bed'].pk: cell for cells in rooms.values() for cell in cells}
+    by_bed = defaultdict(list)
     for row in rows:
         if row['bed']:
-            bed_cells[row['bed'].pk]['people'].append(row)
+            row['name'] = row['employee'].full_name
+            by_bed[row['bed'].stable_id].append(row)
         if plan.activated_at and not row['blocked'] and not row['housed'] and row['arrival'] <= today:
             row['checkin_url'] = _checkin_url(plan, row)
-    floors = defaultdict(list)
-    for room, cells in rooms.items():
-        floors[f'КИС-{room.dormitory.number} · {room.floor} этаж'].append((room, cells))
     return {
-        'plan': plan, 'rows': rows, 'unmatched': unmatched, 'floors': dict(floors),
+        'plan': plan, 'rows': rows, 'unmatched': unmatched, 'floors': _plan_floors(beds, by_bed),
         'beds': [(bed.stable_id, bed_address(bed)) for bed in beds],
         'ready': sum(not row['issues'] for row in rows), 'attention': sum(bool(row['issues']) for row in rows),
     }
 
 
-def watch_map_context(moment):
+def _plan_floors(beds, by_bed):
+    rooms, floors = defaultdict(list), defaultdict(list)
+    for bed in beds:
+        rooms[bed.room].append({'label': bed_label(bed), 'people': by_bed[bed.stable_id]})
+    for room, cells in rooms.items():
+        floors[f'КИС-{room.dormitory.number} · {room.floor} этаж'].append((room, cells))
+    return dict(floors)
+
+
+def _excel_floor_preview(templates, template_id):
+    if not template_id or not template_id.isascii() or not template_id.isdecimal() or len(template_id) > 18:
+        return None
+    template = templates.filter(pk=template_id).first()
+    if not template:
+        return None
+    by_bed = defaultdict(list)
+    for row in template.snapshot['entries']:
+        by_bed[row['bed_id']].append(row)
+    return {'template': template, 'floors': _plan_floors(bed_options(include_unavailable=True), by_bed)}
+
+
+def watch_map_context(moment, *, excel_template_id=None):
     current, upcoming, active_plan, next_plan, ambiguous = watch_slots(moment)
+    excel_templates = SettlementWatchTemplate.objects.filter(EXCEL_TEMPLATES)
+    templates = excel_templates
+    if upcoming:
+        templates = templates.filter(work_date__lt=upcoming.starts_on)
     return {
         'current': current, 'upcoming': upcoming, 'ambiguous': ambiguous,
         'current_title': active_plan.activated_title if active_plan else watch_title(current),
         'next_title': watch_title(upcoming),
         'active': operator_plan(active_plan, moment), 'draft': operator_plan(next_plan, moment),
-        'templates': SettlementWatchTemplate.objects.filter(
-            EXCEL_TEMPLATES, work_date__lt=upcoming.starts_on,
-        ).defer('snapshot')[:20] if upcoming and not next_plan else (),
+        'templates': templates.defer('snapshot')[:20] if not next_plan else (),
+        'excel_preview': _excel_floor_preview(excel_templates, excel_template_id) if not next_plan else None,
     }
 
 

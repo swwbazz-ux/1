@@ -10327,7 +10327,7 @@ class SettlementFrontendContractTests(TestCase):
         template = template_path.read_text(encoding='utf-8')
 
         for visible_text in (
-            'Текущая вахта',
+            'Действующая вахта',
             'Следующий заезд',
             'Исключить из плана',
             'Вернуть исходное решение',
