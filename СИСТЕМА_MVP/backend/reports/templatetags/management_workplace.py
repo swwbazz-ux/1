@@ -36,7 +36,7 @@ def management_workplace_header(context, active, export_url=''):
     def item(key, label, route, params=None):
         query = urlencode(shared_date if params is None else params)
         url = reverse(route)
-        return {'label': label, 'href': f'{url}?{query}' if query else url, 'active': key == active}
+        return {'key': key, 'label': label, 'href': f'{url}?{query}' if query else url, 'active': key == active}
 
     links = [item('summary', 'Сводка', summary_route, {'date': date_value})]
     if access.role.code == 'manager' and not getattr(request, 'observer_mode', False):

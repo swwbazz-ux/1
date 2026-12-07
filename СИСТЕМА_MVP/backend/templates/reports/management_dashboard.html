@@ -6,9 +6,9 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link rel="stylesheet" href="{% static 'css/management-overview.css' %}?v={{ static_asset_release }}-history2">
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/management-overview.css' %}?v={{ static_asset_release }}-history2-tabs1">
 {% if overview_can_open_history %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-sources1">
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-sources1-tabs1">
 {% endif %}
 {% endblock %}
 
@@ -53,8 +53,8 @@
 
 {% include "reports/includes/management_report_theme.html" %}
 {% if overview_can_open_history %}
-<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-history2" defer></script>
+<script data-management-tab-script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-history2-tabs1" defer></script>
 {% endif %}
-<script src="{% static 'js/management-overview-hours.js' %}?v={{ static_asset_release }}-history2" defer></script>
-<script src="{% static 'js/management-overview-refresh-v1.js' %}?v={{ static_asset_release }}-hours1" defer></script>
+<script data-management-tab-script src="{% static 'js/management-overview-hours.js' %}?v={{ static_asset_release }}-history2-tabs1" defer></script>
+<script data-management-tab-script src="{% static 'js/management-overview-refresh-v1.js' %}?v={{ static_asset_release }}-hours1-tabs1" defer></script>
 {% endblock %}

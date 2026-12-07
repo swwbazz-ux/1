@@ -220,9 +220,10 @@
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script>
+<script data-management-tab-script>
 (function () {
     "use strict";
+    var lifetime = window.ManagementTabs?.signal;
 
     function initAutoFilterForm(form) {
         if (!form || form.dataset.managementDynamicsAutoFilterBound === "1") {
@@ -441,7 +442,7 @@
             if (event.key === "Escape") {
                 setSelectorOpen(false);
             }
-        });
+        }, {signal: lifetime});
 
         if (selectorClose) {
             selectorClose.addEventListener("click", function () {
@@ -456,7 +457,7 @@
             if (!form.contains(event.target)) {
                 setSelectorOpen(false);
             }
-        });
+        }, {signal: lifetime});
 
         form.querySelectorAll("input").forEach(function (input) {
             var inputType = (input.getAttribute("type") || "text").toLowerCase();
@@ -805,7 +806,7 @@
             }
             return response.text();
         }).then(function (html) {
-            if (window.location.href !== requestedPage) {
+            if (!root.isConnected || window.location.href !== requestedPage) {
                 return {deferred: true, reason: "management_dynamics_filters_changed"};
             }
             var doc = new DOMParser().parseFromString(html, "text/html");
@@ -821,9 +822,8 @@
             var dateLabel = document.querySelector("[data-management-overview-date]");
             var freshDate = doc.querySelector("[data-management-overview-date]");
             if (dateLabel && freshDate && dateLabel.textContent !== freshDate.textContent) {
-                dateLabel.textContent = freshDate.textContent;
-                var navSelector = "[data-management-workplace-header] nav";
-                document.querySelector(navSelector).replaceChildren(...doc.querySelector(navSelector).children);
+                var headerSelector = "[data-management-workplace-header]";
+                window.ManagementTabs?.updateHeader(document.querySelector(headerSelector), doc.querySelector(headerSelector));
             }
             rebindManagementDynamicsControls(root);
             if (reopenChartOverlay) {
@@ -849,6 +849,11 @@
         });
     }
 
+    lifetime?.addEventListener("abort", function () {
+        closeManagementDynamicsChartOverlay(false);
+        window.__managementDynamicsReopenChartOverlay = false;
+        delete window.refreshManagementDynamicsFromServer;
+    }, {once: true});
     rebindManagementDynamicsControls(document);
     window.refreshManagementDynamicsFromServer = refreshManagementDynamicsFromServer;
     window.applyOperationalStateRefresh = function () {

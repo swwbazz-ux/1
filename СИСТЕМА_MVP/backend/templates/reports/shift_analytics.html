@@ -104,7 +104,7 @@
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script>
+<script data-management-tab-script>
 (function () {
     "use strict";
 
@@ -195,6 +195,7 @@
             if (!fresh) {
                 return {deferred: true, reason: "shift_analytics_fragment_missing"};
             }
+            if (!root.isConnected) return {deferred: true, reason: "shift_analytics_tab_changed"};
             root.innerHTML = fresh.innerHTML;
             rebindShiftAnalyticsControls(root);
             return {applied: true};
