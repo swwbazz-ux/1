@@ -211,6 +211,56 @@ function hasExcavatorRelevantEvents(events) {
     return Array.isArray(events) && events.length > 0;
 }
 
+// Keep the last server fragment so an idle truth check can acknowledge the same
+// state without destroying the live controls. Local mutations invalidate it.
+var excavatorAppliedTruth = null;
+
+function excavatorTruthSignature(shell, payload) {
+    var copy = shell.cloneNode(true);
+    copy.removeAttribute("data-eo-server-now");
+    copy.querySelectorAll("input[name='csrfmiddlewaretoken'], input[name='client_action_id']").forEach(function (field) {
+        field.removeAttribute("value");
+    });
+    // The Android bridge owns the APK label. The worker may omit the APK
+    // version from the fragment request header while leaving the shell current.
+    copy.querySelectorAll("[data-native-app-version]").forEach(function (label) {
+        label.setAttribute("data-native-app-version", "");
+        label.removeAttribute("hidden");
+        label.textContent = "";
+    });
+    var downtime = copy.querySelector("[data-eo-active-downtime-id]");
+    if (downtime && downtime.dataset.eoActiveDowntimeId) {
+        var reason = downtime.dataset.eoActiveReasonId;
+        var elapsed = Number(downtime.dataset.eoActiveElapsedSeconds);
+        downtime.removeAttribute("data-eo-active-elapsed-seconds");
+        downtime.removeAttribute("data-eo-downtime-calculated-at");
+        if (downtime.dataset.eoActiveCountsTowardsShift === "true") {
+            // Subtract only the live tick. Changes to closed downtime totals
+            // (including the same reason) must still update the screen.
+            downtime.dataset.eoShiftDowntimeSeconds = String(Number(downtime.dataset.eoShiftDowntimeSeconds) - elapsed);
+            downtime.removeAttribute("aria-label");
+            var runningTotal = downtime.querySelector("[data-eo-active-duration]");
+            if (runningTotal) runningTotal.textContent = "";
+            copy.querySelectorAll("[data-eo-downtime-reason-id]").forEach(function (button) {
+                if (button.dataset.eoDowntimeReasonId !== reason) return;
+                button.dataset.eoReasonSeconds = String(Number(button.dataset.eoReasonSeconds) - elapsed);
+                button.removeAttribute("aria-label");
+                var duration = button.querySelector("[data-eo-reason-duration]");
+                if (duration) duration.textContent = "";
+            });
+        }
+    } else if (downtime) {
+        downtime.removeAttribute("data-eo-downtime-calculated-at");
+    }
+    var directory = payload.free_bucket_truck_directory;
+    if (directory && !Array.isArray(directory)) {
+        directory = Object.assign({}, directory);
+        delete directory.updated_at;
+    }
+    return JSON.stringify([copy.outerHTML, payload.equipment_cards, directory,
+        payload.free_bucket_cards, payload.offline_shift_projection]);
+}
+
 var excavatorWorkMutationGeneration = 0;
 var excavatorWorkRefreshRequestGeneration = 0;
 var excavatorWorkAppliedRequestGeneration = 0;
@@ -284,6 +334,25 @@ function refreshExcavatorWorkFromServer(options) {
         );
         var currentShell = document.querySelector("[data-eo-shell]");
         if (!newShell || !currentShell) return false;
+        var signature = typeof newShell.cloneNode === "function" ? excavatorTruthSignature(newShell, payload) : null;
+        var periodic = options.achievementContext && options.achievementContext.reconcileReason === "periodic_server_truth";
+        if (periodic && signature && excavatorAppliedTruth
+            && excavatorAppliedTruth.signature === signature
+            && excavatorAppliedTruth.shell === currentShell
+            && excavatorAppliedTruth.generation === mutationGeneration && payloadVersion === appliedVersion) {
+            var liveToken = currentShell.querySelector("input[name='csrfmiddlewaretoken']");
+            var freshToken = newShell.querySelector("input[name='csrfmiddlewaretoken']");
+            if (liveToken && freshToken) liveToken.value = freshToken.value;
+            var directoryNode = currentShell.querySelector("#eo-free-bucket-directory-data");
+            if (directoryNode && payload.free_bucket_truck_directory && window.ExcavatorFreeBucket
+                && typeof window.ExcavatorFreeBucket.hydrateCatalog === "function") {
+                directoryNode.textContent = JSON.stringify(payload.free_bucket_truck_directory);
+                window.ExcavatorFreeBucket.hydrateCatalog(currentShell).catch(function () {});
+            }
+            excavatorWorkAppliedRequestGeneration = requestGeneration;
+            storeExcavatorRealtimeVersion(payloadVersion);
+            return true;
+        }
         var currentTruckDetailCards = document.getElementById("eo-truck-detail-cards-data");
         if (payload.equipment_cards && currentTruckDetailCards) {
             currentTruckDetailCards.textContent = JSON.stringify(payload.equipment_cards);
@@ -361,6 +430,7 @@ function refreshExcavatorWorkFromServer(options) {
             if (faceScroll) window.AppOperationalFragment.restoreView(newShell, faceScroll);
         }
         // Версия подтверждена только после установки и инициализации server truth.
+        if (signature) excavatorAppliedTruth = {signature: signature, shell: newShell, generation: mutationGeneration};
         excavatorWorkAppliedRequestGeneration = requestGeneration;
         storeExcavatorRealtimeVersion(payloadVersion);
         return true;

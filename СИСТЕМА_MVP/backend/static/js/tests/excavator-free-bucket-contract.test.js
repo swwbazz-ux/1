@@ -209,8 +209,11 @@ test('one successful free-bucket swipe removes the upper card and keeps a separa
 });
 
 test('all free bucket assets share the current shell marker', () => {
-    assert.match(template, /excavator-free-bucket-v1\.css[^\n]+excavator-mobile-shell-v296/);
-    assert.match(template, /excavator-free-bucket-v1\.js[^\n]+excavator-mobile-shell-v296/);
+    const marker = template.match(/data-eo-pwa-version="(excavator-mobile-shell-v\d+)"/);
+    assert.ok(marker);
+    for (const ext of ['css', 'js']) {
+        assert.equal(template.match(new RegExp('excavator-free-bucket-v1\\.' + ext + '[^\\n]+\\?v=([a-z0-9-]+)'))?.[1], marker[1]);
+    }
 });
 
 test('temporary card adds semantics without replacing production status', () => {

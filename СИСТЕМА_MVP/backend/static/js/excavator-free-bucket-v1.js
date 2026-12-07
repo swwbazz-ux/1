@@ -938,6 +938,7 @@
     root.ExcavatorFreeBucket = {
         init: init,
         attachShell: attachShell,
+        hydrateCatalog: hydrateCatalog,
         reconcileEvents: reconcileEvents,
         reconcileConfirmed: reconcileConfirmed,
         handleConfirmed: handleConfirmed,
