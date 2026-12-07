@@ -81,6 +81,7 @@
             complete: value.complete === true,
             stale: stale === true || value.stale === true,
             missing_fields: Array.isArray(value.missing_fields) ? value.missing_fields.map(text).filter(Boolean) : [],
+            primary_excavator_id: positive(value.primary_excavator_id),
             primary_assignment_label: text(value.primary_assignment_label),
             excavators: items
         };
@@ -285,10 +286,15 @@
             } else {
                 catalog = normalizeCatalog(storageRead(catalogKey), true) || normalizeCatalog({}, true);
             }
-            if (!previous || previous.stale !== catalog.stale
-                || JSON.stringify(previous.excavators) !== JSON.stringify(catalog.excavators)) renderTiles();
+            var changed = !previous || previous.primary_excavator_id !== catalog.primary_excavator_id
+                || previous.complete !== catalog.complete
+                || JSON.stringify(previous.excavators) !== JSON.stringify(catalog.excavators);
+            if (changed || previous.stale !== catalog.stale) renderTiles();
             if (!previous || previous.primary_assignment_label !== catalog.primary_assignment_label) {
                 setNode("[data-driver-free-bucket-primary-label]", catalog.primary_assignment_label || "—");
+            }
+            if (changed && typeof windowObject.CustomEvent === "function" && typeof windowObject.dispatchEvent === "function") {
+                windowObject.dispatchEvent(new windowObject.CustomEvent("driver-free-bucket-catalog-changed"));
             }
             return catalog;
         }
@@ -371,11 +377,6 @@
             message.classList.toggle("is-error", error === true);
         }
 
-        // Плитка — крупный номер экскаватора и, если есть, статус («Выбран»/«Недоступно»).
-        // Горизонт/блок/порода/точка и «Не заполнено: …» больше не показываются (водителю
-        // тут не нужны, только мешали разглядеть номер) — но остаются в data-атрибутах,
-        // их бросок в рейс при выборе экскаватора не отображение. Тот же вид задаёт
-        // сервер в шаблоне (driver_shift.html) — держать оба места в одном виде.
         function tileMarkup(item) {
             var button = document.createElement("button");
             button.type = "button";
@@ -394,8 +395,13 @@
             // номера вроде «ЭКС-ПОДР-12» не должны переноситься по буквам.
             button.style.setProperty("--fb-len", String(String(item.label || "").length || 5));
             button.innerHTML = '<strong class="driver-free-bucket-tile-number"></strong>'
+                + '<span class="driver-free-bucket-tile-routes" data-driver-free-bucket-tile-routes></span>'
+                + '<span class="driver-free-bucket-tile-rock" data-driver-free-bucket-tile-rock></span>'
                 + '<span class="driver-free-bucket-tile-status" data-driver-free-bucket-tile-status></span>';
             button.querySelector(".driver-free-bucket-tile-number").textContent = item.label;
+            button.querySelector("[data-driver-free-bucket-tile-routes]").textContent = item.dump_points
+                .map(function (point) { return point.name; }).filter(Boolean).join(" · ");
+            button.querySelector("[data-driver-free-bucket-tile-rock]").textContent = item.rock_type;
             button.querySelector("[data-driver-free-bucket-tile-status]").textContent = tileStatusLabel(item, false, state);
             if (item.is_primary || !item.available) {
                 button.disabled = true;

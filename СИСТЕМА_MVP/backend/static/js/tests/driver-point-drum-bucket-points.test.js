@@ -25,15 +25,18 @@ test("the drum takes its points from the active free bucket, else from the prima
     assert.match(desired, /api\.readWorkspaceContext\(\)/);
 });
 
-test("drum faces are rebuilt only for a different set of points and never while a trip is in the dial", () => {
+test("drum rebuilds for changed point names and order after a swipe and preserves the started trip", () => {
     const sync = body("function syncPointCards()");
-    assert.match(sync, /if \(!c \|\| assignedPointId\(\) !== ""\) return false;/);
-    assert.match(sync, /sorted\(signatureOf\(c\)[\s\S]{0,60}=== sorted\(wanted\)\) return false;/);
+    assert.match(sync, /assignedPointId\(\) !== "" \|\| \(s && s\.dataset\.driverHasOpenTrip === "true"\)/);
+    assert.match(sync, /if \(drag\) \{\s+pendingPointCards = true;/);
+    assert.match(sync, /card\.dataset\.driverPointId === String\(points\[index\]\.id\)\s+&& card\.dataset\.driverPointName === String\(points\[index\]\.name\)/);
     assert.match(sync, /c\.appendChild\(makePointCard\(point\)\)/);
     assert.match(body("function refresh()"), /^function refresh\(\) \{\s*syncPointCards\(\);/);
     assert.match(DRUM, /root\.addEventListener\("driver-free-bucket-state-changed", function \(\) \{ refresh\(\); \}\);/);
+    assert.match(DRUM, /root\.addEventListener\("driver-free-bucket-catalog-changed", refresh\);/);
 });
 
 test("a send from the drum carries the point name for the load event and the manifest", () => {
-    assert.match(DRUM, /api\.startManualLoadAtPoint\(pointId, card\.dataset\.driverPointName\);/);
+    assert.match(DRUM, /if \(points && !point\)/);
+    assert.match(DRUM, /api\.startManualLoadAtPoint\(pointId, point \? point\.name : card\.dataset\.driverPointName\);/);
 });

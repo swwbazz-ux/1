@@ -107,6 +107,7 @@
 
     // --- геометрия цилиндра (как у барабана простоев) ---
     var geo = { n: 0, step: 0, radius: 0, cardW: 0, theta: 0, built: null, signature: "" };
+    var pendingPointCards = false;
 
     function mod(a, b) { return ((a % b) + b) % b; }
 
@@ -127,12 +128,12 @@
             ? root.DriverFreeBucket.currentState()
             : null;
         var selection = bucket && bucket.active && bucket.selection;
-        if (selection && Array.isArray(selection.dump_points) && selection.dump_points.length) {
+        if (selection && Array.isArray(selection.dump_points)) {
             return selection.dump_points;
         }
         var api = engine();
         var base = api && typeof api.readWorkspaceContext === "function" ? api.readWorkspaceContext() : null;
-        return base && Array.isArray(base.dump_points) ? base.dump_points : [];
+        return base && Array.isArray(base.dump_points) ? base.dump_points : null;
     }
 
     function makePointCard(point) {
@@ -152,16 +153,29 @@
 
     function syncPointCards() {
         var c = cylinder();
-        // Пока точка в круге (рейс идёт), барабан не перестраиваем.
-        if (!c || assignedPointId() !== "") return false;
-        var points = desiredPoints().filter(function (point) { return point && point.id && point.name; });
-        if (!points.length) return false;
-        var sorted = function (list) { return list.slice().sort().join(","); };
-        var wanted = points.map(function (point) { return String(point.id); });
-        // Тот же набор точек (порядок сервера) — ничего не трогаем.
-        if (sorted(signatureOf(c).split(",").filter(Boolean)) === sorted(wanted)) return false;
+        var s = shell();
+        if (!c || assignedPointId() !== "" || (s && s.dataset.driverHasOpenTrip === "true")) return false;
+        if (drag) {
+            pendingPointCards = true;
+            return false;
+        }
+        var configured = desiredPoints();
+        if (!configured) return false;
+        var points = configured.filter(function (point) { return point && point.id && point.name; });
+        var liveCards = all("[data-driver-point-card]:not([data-driver-point-clone])", c);
+        if (liveCards.length === points.length && liveCards.every(function (card, index) {
+            return card.dataset.driverPointId === String(points[index].id)
+                && card.dataset.driverPointName === String(points[index].name);
+        })) return false;
+        stopInertia();
         all("[data-driver-point-card], .driver-drum-card-empty", c).forEach(function (card) { card.parentNode.removeChild(card); });
-        points.forEach(function (point) { c.appendChild(makePointCard(point)); });
+        if (points.length) {
+            points.forEach(function (point) { c.appendChild(makePointCard(point)); });
+        } else {
+            var empty = q("[data-driver-point-drum-empty]", drum());
+            if (empty) c.appendChild(empty.content.cloneNode(true));
+            c.style.transform = "";
+        }
         geo.built = null;
         return true;
     }
@@ -358,6 +372,12 @@
     function sendToPoint(card) {
         var api = engine();
         var pointId = card.dataset.driverPointId;
+        var points = desiredPoints();
+        var point = points && points.find(function (item) { return String(item.id) === pointId; });
+        if (points && !point) {
+            toast("Точка больше не назначена. Выберите другую.");
+            return;
+        }
         if (!api || typeof api.startManualLoadAtPoint !== "function") {
             toast("Ручной режим недоступен: обновите экран");
             return;
@@ -368,7 +388,7 @@
         haptic([35, 45, 70]); click(1.6);
         // Имя точки — для путёвки и событий: точки ковша может не быть в сетке
         // ручного режима, и тогда погрузка уходила без названия («—»).
-        api.startManualLoadAtPoint(pointId, card.dataset.driverPointName);
+        api.startManualLoadAtPoint(pointId, point ? point.name : card.dataset.driverPointName);
     }
 
     function recallPoint() {
@@ -610,6 +630,10 @@
         if (state && state.captured && state.target && typeof state.target.releasePointerCapture === "function") {
             try { state.target.releasePointerCapture(state.pointerId); } catch (e) {}
         }
+        if (pendingPointCards) {
+            pendingPointCards = false;
+            root.requestAnimationFrame(refresh);
+        }
         return state;
     }
 
@@ -639,7 +663,7 @@
             var isCenter = drag.card && drag.card.classList.contains("is-center");
             if (Math.abs(dx) >= Math.abs(dy)) {
                 // Пока точка в круге, барабан зафиксирован.
-                if (assigned) { drag = null; return; }
+                if (assigned) { endDrag(); return; }
                 drag.mode = "spin";
             } else if (dy > 0 && isCenter && !assigned) {
                 drag.mode = "send";
@@ -651,7 +675,7 @@
                 ghost = makeGhost(drag.card, true);
                 drag.card.classList.add("is-dropping");
             } else {
-                drag = null;
+                endDrag();
                 return;
             }
             if (typeof drag.target.setPointerCapture === "function") {
@@ -829,6 +853,7 @@
         // Движок ручного рейса сообщает о каждой погрузке, отмене и завершении.
         // Выбор, отмена и погашение ковша меняют набор точек барабана.
         root.addEventListener("driver-free-bucket-state-changed", function () { refresh(); });
+        root.addEventListener("driver-free-bucket-catalog-changed", refresh);
         // «ПРИНЯТЬ» / срок назначения: точки — нового экскаватора сразу (v377).
         root.addEventListener("driver-assignment-context-changed", function () { refresh(); });
         root.addEventListener("driver-manual-trip-changed", function (event) {

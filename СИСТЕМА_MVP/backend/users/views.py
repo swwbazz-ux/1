@@ -294,7 +294,7 @@ DEMO_ACCESS_CODES = [
 ]
 
 
-DRIVER_SHELL_VERSION = 'driver-mobile-shell-v397'
+DRIVER_SHELL_VERSION = 'driver-mobile-shell-v399'
 
 DRIVER_MANIFEST = {
     'id': '/driver/',
@@ -4730,6 +4730,7 @@ def build_driver_free_bucket_catalog(*, current_assignment, version, generated_a
         'complete': True,
         'stale': False,
         'missing_fields': sorted(catalog_missing_fields),
+        'primary_excavator_id': primary_excavator_id,
         'primary_assignment_label': driver_excavator_short_label(
             current_assignment.excavator if current_assignment else None
         ),

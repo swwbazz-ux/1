@@ -415,6 +415,28 @@ body.driver-mobile-screen .driver-free-bucket-tile-status:empty {
     display: none;
 }
 
+body.driver-mobile-screen .driver-free-bucket-tile-routes,
+body.driver-mobile-screen .driver-free-bucket-tile-rock {
+    position: relative;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-size: clamp(12px, 3.2vw, 14px);
+    line-height: 1.15;
+}
+
+body.driver-mobile-screen .driver-free-bucket-tile-routes {
+    font-weight: 700;
+}
+
+body.driver-mobile-screen .driver-free-bucket-tile-rock {
+    color: #b7c8ce;
+}
+
+body.driver-mobile-screen .driver-free-bucket-tile-routes:empty,
+body.driver-mobile-screen .driver-free-bucket-tile-rock:empty {
+    display: none;
+}
+
 body.driver-mobile-screen .driver-free-bucket-message,
 body.driver-mobile-screen .driver-free-bucket-empty {
     color: #9bb1b8;

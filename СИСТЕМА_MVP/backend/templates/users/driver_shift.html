@@ -191,13 +191,10 @@
                 </div>
                 <div class="driver-free-bucket-grid" data-driver-free-bucket-grid>
                     {% for excavator in driver_free_bucket_catalog.excavators %}
-                        {% comment %} Плитка — просто крупный номер экскаватора: горизонт/блок/порода/точка
-                           и «Не заполнено: …» убраны (водителю они тут не нужны, только мешали
-                           разглядеть сам номер). Статус («Выбран»/«Недоступно») остаётся — это не
-                           справка, а состояние самой плитки. Данные горизонта и т.п. остаются в
-                           data-атрибутах: их бросок в рейс при выборе экскаватора не отображение. {% endcomment %}
                         <button class="driver-free-bucket-tile{% if driver_free_bucket_state.selection.id == excavator.id %} is-current{% endif %}" type="button" data-driver-free-bucket-option data-excavator-id="{{ excavator.id }}" data-excavator-label="{{ excavator.label }}" data-complex-label="{{ excavator.complex_label }}" data-loading-horizon="{{ excavator.loading_horizon }}" data-loading-block="{{ excavator.loading_block }}" data-loading-point="{{ excavator.loading_point }}" data-rock-type="{{ excavator.rock_type }}" data-dump-point="{{ excavator.dump_point }}" data-is-primary="{% if excavator.is_primary %}true{% else %}false{% endif %}" style="--fb-len: {{ excavator.label|length }}"{% if excavator.is_primary or not excavator.available %} disabled aria-disabled="true"{% endif %}{% if driver_free_bucket_state.selection.id == excavator.id %} aria-current="true"{% endif %}>
                             <strong class="driver-free-bucket-tile-number">{{ excavator.label }}</strong>
+                            <span class="driver-free-bucket-tile-routes" data-driver-free-bucket-tile-routes>{% for point in excavator.dump_points %}{% if not forloop.first %} · {% endif %}{{ point.name }}{% endfor %}</span>
+                            <span class="driver-free-bucket-tile-rock" data-driver-free-bucket-tile-rock>{{ excavator.rock_type }}</span>
                             <span class="driver-free-bucket-tile-status" data-driver-free-bucket-tile-status>{% if driver_free_bucket_state.selection.id == excavator.id %}Выбран{% elif excavator.is_primary %}Основной{% elif not excavator.available %}Недоступно{% elif excavator.loading_point %}{{ excavator.loading_point }}{% elif not excavator.loading_block %}Блок не указан{% endif %}</span>
                         </button>
                     {% empty %}

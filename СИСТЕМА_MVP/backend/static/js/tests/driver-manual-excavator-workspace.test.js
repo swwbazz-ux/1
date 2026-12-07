@@ -378,7 +378,7 @@ test("карточка источника держит форму 1 к 1,25 по
 test("подгонка номера зовётся адресно, а не выборкой по классу", () => {
     const runtime = read("static", "js", "driver-manual-excavator-workspace-v1.js");
     assert.doesNotMatch(runtime, /querySelectorAll\([^)]*eo-dashboard-truck-card[^)]*strong/);
-    assert.match(runtime, /fitSourceTitle\(\s*workspace\.querySelector\("\[data-driver-manual-source\]"\)/);
+    assert.match(runtime, /var source = workspace\.querySelector\("\[data-driver-manual-source\]"\);[\s\S]*?fitSourceTitle\(source\)/);
 });
 
 // А это — не требование, а сторож над опасным соседством в разметке.
@@ -709,6 +709,49 @@ test("the primary context survives a temporary DOM replacement when fragment JSO
     }
 });
 
+test("the live catalogue updates the next loading while preserving the started trip context", () => {
+    const previousDocument = global.document;
+    const previousFreeBucket = global.DriverFreeBucket;
+    const shell = {dataset: {driverHasOpenTrip: "false"}};
+    const base = {
+        authority_type: "assignment", assignment_id: 71, excavator_id: 2,
+        placement_updated_at: "2026-12-07T04:00:00Z", rock_type_name: "Руда",
+        dump_points: [{id: 11, name: "Отвал", completed_count: 7}, {id: 12, name: "ККД"}]
+    };
+    const catalog = {
+        complete: true, primary_excavator_id: 2,
+        excavators: [{
+            id: 2, is_primary: true, placement_updated_at: "2026-12-07T04:01:00Z",
+            rock_type: "Новая порода",
+            dump_points: [{id: 11, name: "Отвал северный"}, {id: 13, name: "Склад"}]
+        }]
+    };
+    global.document = {
+        querySelector(selector) { return selector === "[data-driver-shell]" ? shell : null; },
+        getElementById() { return {textContent: JSON.stringify(base)}; }
+    };
+    global.DriverFreeBucket = {currentCatalog: () => catalog};
+    try {
+        const fresh = driverRuntime.readWorkspaceContext();
+        assert.deepEqual(fresh.dump_points.map(item => [item.id, item.name]), [[11, "Отвал северный"], [13, "Склад"]]);
+        assert.equal(fresh.dump_points[0].completed_count, 7);
+        assert.equal(fresh.assignment_id, 71);
+        assert.equal(fresh.rock_type_name, "Новая порода");
+        shell.dataset.driverHasOpenTrip = "true";
+        assert.deepEqual(driverRuntime.readWorkspaceContext(), base);
+        shell.dataset.driverHasOpenTrip = "false";
+        catalog.excavators = [];
+        assert.deepEqual(driverRuntime.readWorkspaceContext().dump_points, []);
+        catalog.primary_excavator_id = 9;
+        assert.deepEqual(driverRuntime.readWorkspaceContext(), base);
+    } finally {
+        if (previousDocument === undefined) delete global.document;
+        else global.document = previousDocument;
+        if (previousFreeBucket === undefined) delete global.DriverFreeBucket;
+        else global.DriverFreeBucket = previousFreeBucket;
+    }
+});
+
 test("a server free-bucket fragment keeps the primary assignment as the cancellation fallback", () => {
     const previousDocument = global.document;
     const previousFreeBucket = global.DriverFreeBucket;
@@ -842,7 +885,7 @@ test("dial manual mode drives the same manual-trip queue: send, cancel, complete
     assert.match(runtime, /function cancelActiveManualLoad\([\s\S]*?return cancelManualLoad\(workspace, target\);/);
     assert.match(runtime, /function completeActiveManualLoad\([\s\S]*?return completeManualLoad\(workspace, target\);/);
     assert.match(runtime, /"driver-manual-trip-changed"/);
-    assert.match(drum, /api\.startManualLoadAtPoint\(pointId, card\.dataset\.driverPointName\)/);
+    assert.match(drum, /api\.startManualLoadAtPoint\(pointId, point \? point\.name : card\.dataset\.driverPointName\)/);
     assert.match(drum, /api\.cancelActiveManualLoad\(\)/);
     assert.match(drum, /api\.completeActiveManualLoad\(\)/);
     // Звуки как у рейса экскаваторщика: «едем на …» при появлении ручного рейса на экране,

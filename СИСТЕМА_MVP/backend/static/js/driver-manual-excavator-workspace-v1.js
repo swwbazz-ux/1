@@ -61,7 +61,39 @@
         var override = typeof root.driverAssignmentContextOverride === "function"
             ? root.driverAssignmentContextOverride(base)
             : null;
-        return override || base;
+        return override || mergeLivePrimaryContext(base);
+    }
+
+    function mergeLivePrimaryContext(base) {
+        var catalog = root.DriverFreeBucket && typeof root.DriverFreeBucket.currentCatalog === "function"
+            ? root.DriverFreeBucket.currentCatalog()
+            : null;
+        if (!catalog || !catalog.complete || base.authority_type !== "assignment"
+            || !base.assignment_id || !base.excavator_id
+            || positive(catalog.primary_excavator_id) !== positive(base.excavator_id)
+            || currentTripProjection) return base;
+        var shell = root.document.querySelector("[data-driver-shell]");
+        if (shell && shell.dataset.driverHasOpenTrip === "true") return base;
+
+        var item = catalog.excavators.find(function (entry) {
+            return entry.is_primary && positive(entry.id) === positive(base.excavator_id);
+        });
+        if (!item) return Object.assign({}, base, {dump_points: []});
+        if ((Date.parse(item.placement_updated_at) || 0) < (Date.parse(base.placement_updated_at) || 0)) return base;
+
+        var previousPoints = Array.isArray(base.dump_points) ? base.dump_points : [];
+        return Object.assign({}, base, {
+            placement_updated_at: item.placement_updated_at,
+            rock_type_id: item.rock_type_id,
+            rock_type_name: item.rock_type,
+            loading_horizon: item.loading_horizon,
+            loading_block: item.loading_block,
+            loading_point: item.loading_point,
+            dump_points: item.dump_points.map(function (point) {
+                var previous = previousPoints.find(function (row) { return positive(row.id) === point.id; });
+                return Object.assign({}, previous, point, {one_off: false});
+            })
+        });
     }
 
     function readServerWorkspaceContext() {
@@ -1285,6 +1317,12 @@
             return String(positive(target && target.dataset && target.dataset.eoDumpTarget) || "");
         });
         if (expectedIds.join(",") !== cachedIds.join(",")) return null;
+        if (cached.some(function (target, index) {
+            var point = points[index];
+            return (point.name && String(target.dataset.eoDumpName || "") !== String(point.name))
+                || (point.transport_distance_km != null
+                    && String(target.dataset.eoDumpDistance || "") !== String(point.transport_distance_km));
+        })) return null;
         return cached.map(function (target) { return target.cloneNode(true); });
     }
 
@@ -1414,22 +1452,13 @@
         return target;
     }
 
-    function syncWorkspaceContext(workspace) {
-        if (!workspace) return activeContext();
-        var context = activeContext();
-        var points = Array.isArray(context.dump_points) ? context.dump_points : [];
-        var showingAlternateOnly = workspace.dataset.driverManualAlternateOnly === "true";
-        var needsAlternateOnly = projectionUsesAlternatePoint(context);
-        if (!shouldRebuildWorkspaceContext(workspace, context) && showingAlternateOnly === needsAlternateOnly) {
-            fitSourceTitle(workspace.querySelector("[data-driver-manual-source]"));
-            ensureCurrentProjectionTarget(workspace);
-            if (currentReturnController) currentReturnController.bindAll();
-            return context;
-        }
-        var previousKey = workspace.__driverManualContextKey;
-        var nextKey = manualContextKey(context);
-        if (!showingAlternateOnly) rememberWorkspaceTargets(workspace, previousKey);
-        workspace.__driverManualContextKey = nextKey;
+    function syncWorkspaceFace(workspace, context) {
+        var key = JSON.stringify([
+            context.excavator_id, context.assignment_id, context.excavator_label, context.complex_label,
+            context.loading_point, context.loading_horizon, context.loading_block, context.rock_type_name
+        ]);
+        if (workspace.__driverManualFaceKey === key) return;
+        workspace.__driverManualFaceKey = key;
         var source = workspace.querySelector("[data-driver-manual-source]");
         if (source) {
             source.dataset.driverManualExcavatorId = String(context.excavator_id || "");
@@ -1457,10 +1486,33 @@
             }
             fitFaceSummary(workspace);
         }
+    }
+
+    function syncWorkspaceContext(workspace) {
+        var context = activeContext();
+        if (!workspace) return context;
+        var points = Array.isArray(context.dump_points) ? context.dump_points : [];
+        var showingAlternateOnly = workspace.dataset.driverManualAlternateOnly === "true";
+        var needsAlternateOnly = projectionUsesAlternatePoint(context);
         var grid = workspace.querySelector(".eo-dashboard-unload-grid");
+        var changedPointLabels = grid && Array.from(grid.querySelectorAll("[data-driver-manual-dump-target]")).some(function (target) {
+            var point = points.find(function (row) { return positive(row.id) === positive(target.dataset.eoDumpTarget); });
+            return point && (target.dataset.eoDumpName !== String(point.name || "")
+                || String(target.dataset.eoDumpDistance || "") !== String(point.transport_distance_km || ""));
+        });
+        syncWorkspaceFace(workspace, context);
+        if (!shouldRebuildWorkspaceContext(workspace, context) && !changedPointLabels && showingAlternateOnly === needsAlternateOnly) {
+            ensureCurrentProjectionTarget(workspace);
+            if (currentReturnController) currentReturnController.bindAll();
+            return context;
+        }
+        var previousKey = workspace.__driverManualContextKey;
+        var nextKey = manualContextKey(context);
+        if (!showingAlternateOnly) rememberWorkspaceTargets(workspace, previousKey);
+        workspace.__driverManualContextKey = nextKey;
         if (grid && points.length && !needsAlternateOnly) {
             var prototype = grid.querySelector("[data-driver-manual-dump-target]");
-            var targets = cachedWorkspaceTargets(workspace, nextKey, points);
+            var targets = !changedPointLabels && cachedWorkspaceTargets(workspace, nextKey, points);
             if (!targets) {
                 targets = points.map(function (point) {
                     var target = createManualDumpTarget(
@@ -2357,6 +2409,13 @@
             root.addEventListener("operational-state-refresh-applied", bindAll);
             root.addEventListener("driver-free-bucket-state-changed", function () {
                 if (currentWorkspace && !currentTripProjection) syncWorkspaceContext(currentWorkspace);
+            });
+            root.addEventListener("driver-free-bucket-catalog-changed", function () {
+                var workspace = currentWorkspace;
+                var shell = workspace && workspace.closest("[data-driver-shell]");
+                if (shell && shell.dataset.driverHasOpenTrip !== "true" && !currentTripProjection && !savingBlocks()) {
+                    syncWorkspaceContext(workspace);
+                }
             });
             root.addEventListener("pageshow", function () {
                 if (currentWorkspace) {
