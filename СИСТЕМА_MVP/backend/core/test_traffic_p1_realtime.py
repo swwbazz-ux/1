@@ -168,7 +168,7 @@ class RealtimeEventScopeTrafficRegressionTests(TestCase):
         events = payload['events']
         self.assertTrue(events)
         self.assertTrue(all(
-            event['type'] == 'driver_catalog_changed' and event['payload'] == {}
+            event['type'] == 'driver_catalog_changed' and event['payload'] == {'role_code': 'driver'}
             for event in events
         ))
         operator_payload = self.authorize(self.operator_access).get(self.url, {'after': baseline}).json()
@@ -640,7 +640,7 @@ class RealtimeEventScopeTrafficRegressionTests(TestCase):
         self.assertTrue(foreign_driver['relevant'])
         self.assertTrue(foreign_driver['events'])
         self.assertTrue(all(
-            event['type'] == 'driver_catalog_changed' and event['payload'] == {}
+            event['type'] == 'driver_catalog_changed' and event['payload'] == {'role_code': 'driver'}
             for event in foreign_driver['events']
         ))
 

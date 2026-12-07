@@ -110,8 +110,6 @@ def build_event_payload(sender, instance, action):
             'equipment_id': instance.pk,
             'equipment_type_id': instance.equipment_type_id,
         })
-        if is_excavator(instance):
-            payload['excavator_id'] = instance.pk
     elif sender is HaulAssignment:
         payload.update({
             'assignment_id': instance.pk,
@@ -151,6 +149,17 @@ def bump_for_instance(sender, instance, action):
         object_id=getattr(instance, 'pk', '') or '',
         payload=build_event_payload(sender, instance, action),
     )
+    if sender in {ExcavatorPlacement, RockType, DumpPoint, LoadingPoint} or (
+        sender is Equipment and is_excavator(instance)
+    ):
+        # A role-only event is understood by the already running SSE workers.
+        # The driver fetches the catalogue with their own session.
+        bump_operational_state(
+            'DriverExcavatorCatalog:changed',
+            event_type='driver_catalog_changed',
+            object_type='DriverExcavatorCatalog',
+            payload={'role_code': 'driver'},
+        )
 
 
 def downtime_equipment_state_code(reason):

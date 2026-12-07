@@ -1587,10 +1587,7 @@
             var catalogOnly = events.filter(function (event) {
                 return event && event.type === "driver_catalog_changed";
             });
-            var changed = catalogOnly.length > 0 || events.some(function (event) {
-                return event && event.driver_catalog_changed === true;
-            });
-            if (changed || recover || payload.events_truncated === true) {
+            if (catalogOnly.length || recover || payload.events_truncated === true) {
                 window.DriverFreeBucket.refreshCatalog(payload.version, recover === "reset");
             }
             if (!catalogOnly.length) return;

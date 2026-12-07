@@ -307,35 +307,6 @@ def serialize_event(event):
     }
 
 
-def driver_excavator_catalog_changed(event):
-    payload = event.payload if isinstance(event.payload, dict) else {}
-    return (
-        (event.event_type == 'assignment_changed' and event.object_type == 'ExcavatorPlacement')
-        or (event.event_type == 'equipment_changed' and event.object_type == 'Equipment'
-            and bool(payload.get('excavator_id')))
-        or (event.event_type == 'assignment_changed' and payload.get('action') == 'release_disabled_excavator')
-        or (event.event_type == 'reference_changed' and event.object_type in {'RockType', 'DumpPoint', 'LoadingPoint'})
-    )
-
-
-def serialize_addressed_event(event, access, *, deputy_dispatcher_viewer=False, **scope):
-    catalog_changed = access.role.code == 'driver' and driver_excavator_catalog_changed(event)
-    if deputy_dispatcher_viewer and event.event_type in PRODUCTION_EVENT_TYPES:
-        return {'version': event.version, 'type': event.event_type}
-    if event_is_relevant(event, access, **scope):
-        if deputy_dispatcher_viewer:
-            return {'version': event.version, 'type': event.event_type}
-        serialized = serialize_event(event)
-        if catalog_changed:
-            serialized['driver_catalog_changed'] = True
-        return serialized
-    if catalog_changed:
-        # A driver can read the catalogue for any active excavator.
-        # The original event, including its actor and assignments, stays scoped.
-        return {'version': event.version, 'type': 'driver_catalog_changed', 'payload': {}}
-    return None
-
-
 def relevant_event_page(events_queryset, access, *, limit, deputy_dispatcher_viewer=False):
     scanned_events = list(events_queryset[:MAX_EVENT_SCAN + 1])
     scan_truncated = len(scanned_events) > MAX_EVENT_SCAN
@@ -354,18 +325,19 @@ def relevant_event_page(events_queryset, access, *, limit, deputy_dispatcher_vie
         driver_shift_ids = set(EmployeeShift.objects.filter(
             employee_id=access.employee_id, closed_at__isnull=True,
         ).values_list('pk', flat=True))
-    relevant = []
-    for event in events:
-        addressed = serialize_addressed_event(
+    relevant = [
+        event
+        for event in events
+        if (deputy_dispatcher_viewer and event.event_type in PRODUCTION_EVENT_TYPES)
+        or event_is_relevant(
             event, access, equipment_ids=equipment_ids, driver_shift_ids=driver_shift_ids,
-            own_equipment_ids=own_equipment_ids, deputy_dispatcher_viewer=deputy_dispatcher_viewer,
+            own_equipment_ids=own_equipment_ids,
         )
-        if addressed is not None:
-            relevant.append(addressed)
+    ]
     returned_events = relevant[:limit]
     relevant_truncated = len(relevant) > limit
     if relevant_truncated:
-        first_unsent_version = relevant[limit]['version']
+        first_unsent_version = relevant[limit].version
         scanned_through_version = max(
             (
                 event.version
@@ -376,8 +348,12 @@ def relevant_event_page(events_queryset, access, *, limit, deputy_dispatcher_vie
         )
     else:
         scanned_through_version = scan_window[-1].version if scan_window else None
+    serialized = [serialize_event(event) for event in returned_events]
+    if deputy_dispatcher_viewer:
+        # The board only needs an invalidation signal. Details use the protected fragment.
+        serialized = [{'version': event['version'], 'type': event['type']} for event in serialized]
     return (
-        returned_events,
+        serialized,
         scan_truncated or relevant_truncated,
         scanned_through_version,
     )
