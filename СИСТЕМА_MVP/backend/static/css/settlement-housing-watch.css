@@ -1,0 +1,89 @@
+.settlement-map-entry .settlement-housing-watch-cards button {
+    display: grid;
+    justify-items: start;
+    text-align: start;
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.settlement-housing-watch-cards small {
+    font-weight: normal;
+}
+
+.settlement-housing-watch-cards [draggable="true"] { cursor: grab; }
+.settlement-housing-watch-cards .is-watch-drop-target {
+    outline: 2px dashed currentColor;
+    outline-offset: -3px;
+}
+
+.settlement-housing-watch {
+    padding: 10px 12px;
+    border: 1px solid var(--settlement-tools-divider);
+    border-radius: 8px;
+    background: var(--settlement-tools-surface);
+    min-width: 0;
+}
+
+.settlement-housing-watch__header,
+.settlement-housing-watch__form,
+.settlement-housing-watch__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.settlement-housing-watch__header h2 {
+    margin: 0 auto 0 0;
+    font-size: 1rem;
+}
+
+.settlement-housing-watch .settlement-place-button,
+.settlement-housing-watch-dialog .settlement-place-button { width: auto; }
+
+.settlement-housing-watch__floor {
+    margin-block: 4px;
+    padding: 5px;
+    border: 1px solid var(--settlement-tools-divider);
+    border-radius: 6px;
+}
+
+.settlement-housing-watch summary { cursor: pointer; font-weight: 600; }
+.settlement-housing-watch__rooms {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.settlement-housing-watch__room,
+.settlement-housing-watch__bed {
+    padding: 4px;
+    min-width: 0;
+    border: 1px solid var(--settlement-tools-divider);
+    border-radius: 4px;
+}
+
+.settlement-housing-watch__beds { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3px; }
+.settlement-housing-watch__bed a, .settlement-housing-watch__bed small { display: block; overflow-wrap: anywhere; }
+.settlement-housing-watch__bed a { color: inherit; }
+.settlement-housing-watch__residents { list-style: none; padding: 0; }
+.settlement-housing-watch__residents li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 4px; }
+.settlement-housing-watch__residents li + li { border-top: 1px solid var(--settlement-tools-divider); }
+.settlement-housing-watch__residents li:target { outline: 2px solid currentColor; }
+.settlement-housing-watch .has-issue { color: var(--settlement-conflict, #b93426); }
+
+.settlement-housing-watch-dialog {
+    width: min(94vw, 29rem);
+    padding: 18px;
+    border: 1px solid var(--settlement-tools-divider);
+    border-radius: 10px;
+    background: var(--settlement-tools-surface, Canvas);
+    color: inherit;
+}
+.settlement-housing-watch-dialog h2 { margin: 0; }
+.settlement-housing-watch-dialog::backdrop { background: rgb(10 20 24 / 50%); }
+.settlement-housing-watch-dialog select { display: block; width: 100%; margin-block: 6px 12px; }
+.settlement-housing-watch__form select { display: block; max-width: min(75vw, 26rem); }

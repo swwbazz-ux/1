@@ -19,6 +19,7 @@ from .views import (
     settlement_clerk_shift_state_view,
     settlement_clerk_extensions_view,
     next_housing_import_view,
+    settlement_housing_watch_change_view,
     settlement_current_housing_export_view,
     settlement_current_housing_import_view,
     settlement_watch_template_detail_view,
@@ -104,6 +105,7 @@ urlpatterns = [
     path('clerk/settlement/vacancies/', settlement_vacancies, name='settlement_vacancies'),
     path('clerk/settlement/', settlement_map_view, name='settlement_map'),
     path('clerk/settlement/next/housing-import/', next_housing_import_view, name='next_housing_import'),
+    path('clerk/settlement/housing-watch/change/', settlement_housing_watch_change_view, name='settlement_housing_watch_change'),
     path('clerk/settlement/watch-templates/', settlement_watch_templates_view, name='settlement_watch_templates'),
     path(
         'clerk/settlement/watch-templates/<int:template_id>/',
