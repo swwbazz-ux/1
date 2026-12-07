@@ -1,0 +1,102 @@
+<div data-housing-watch-plan>
+    {% if housing.error %}
+        <p role="status">{{ housing.error }}</p>
+        <form method="post" action="{% url 'settlement_housing_watch_change' %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="prepare">
+            <input type="hidden" name="period" value="{{ housing.plan.watch_id }}">
+            <input type="hidden" name="revision" value="{{ housing.plan.revision }}">
+            <input type="hidden" name="mode" value="{{ mode }}">
+            <button type="submit" class="settlement-place-button">Обновить по списку заезда</button>
+        </form>
+    {% else %}
+        <p>
+            {{ housing.plan.watch.starts_on|date:"d.m" }}–{{ housing.plan.watch.ends_on|date:"d.m.Y" }}
+            · <a href="{% url 'settlement_watch_template_detail' housing.plan.template_id %}">{{ housing.plan.template.name }}</a>
+            · Готово {{ housing.ready }} · Требуют проверки {{ housing.attention }}
+        </p>
+        {% if mode == 'next' %}
+            {% for floor, rooms in housing.floors.items %}
+                <details class="settlement-housing-watch__floor">
+                    <summary>{{ floor }}</summary>
+                    <div class="settlement-housing-watch__rooms">
+                        {% for room, cells in rooms %}
+                            <section aria-label="Комната {{ room.number }}" class="settlement-housing-watch__room">
+                                <strong>Комната {{ room.number }}</strong>
+                                <div class="settlement-housing-watch__beds">
+                                    {% for cell in cells %}
+                                        <div class="settlement-housing-watch__bed">
+                                            <small>{{ cell.label }}</small>
+                                            {% for row in cell.people %}
+                                                <a href="#housing-{{ mode }}-{{ row.key }}"{% if row.issues %} class="has-issue"{% endif %}>{{ row.employee.full_name }}</a>
+                                            {% empty %}<span>—</span>{% endfor %}
+                                        </div>
+                                    {% endfor %}
+                                </div>
+                            </section>
+                        {% endfor %}
+                    </div>
+                </details>
+            {% endfor %}
+        {% endif %}
+        <ul class="settlement-housing-watch__residents">
+            {% for row in housing.rows %}
+                <li id="housing-{{ mode }}-{{ row.key }}{% if not row.editable %}-{{ forloop.counter }}{% endif %}">
+                    <div>
+                        <strong>{{ row.employee.full_name }}</strong>
+                        {% if row.employee.personnel_number %}<small> · Таб. № {{ row.employee.personnel_number }}</small>{% endif %}
+                        <div>
+                            {{ row.address|default:"Койка не выбрана" }}
+                            · {{ row.shift_label|default:"Смена требует сверки" }}
+                            {% if row.arrival %} · {{ row.arrival|date:"d.m" }}–{{ row.departure|date:"d.m" }}{% endif %}
+                        </div>
+                        {% if row.candidate and not row.bed %}<div>В Excel {{ row.candidate.name }} · {{ row.candidate.place }}</div>{% endif %}
+                        {% for issue in row.issues %}<div class="has-issue">{{ issue }}</div>{% endfor %}
+                    </div>
+                    <div class="settlement-housing-watch__actions" data-housing-row-actions="{{ row.key }}">
+                        {% if row.checkin_url %}<a class="settlement-auto-preview-trigger" href="{{ row.checkin_url }}">Открыть заселение</a>{% endif %}
+                        <strong data-housing-checked-in{% if not row.housed %} hidden{% endif %}>Заселён</strong>
+                        {% if row.editable and not row.housed %}
+                            <button class="settlement-auto-preview-trigger" type="button" data-watch-edit
+                                    data-person="{{ row.employee.full_name }}" data-employee="{{ row.key }}"
+                                    data-housing-bed="{{ row.bed.stable_id|default:'' }}"
+                                    data-housing-suggestion="{{ row.candidate.bed_id|default:'' }}">
+                                {% if row.bed %}Изменить койку{% else %}Выбрать койку{% endif %}
+                            </button>
+                        {% endif %}
+                    </div>
+                </li>
+            {% empty %}<li>В утверждённом списке пока нет сотрудников, готовых к расселению.</li>{% endfor %}
+        </ul>
+        {% if housing.unmatched %}
+            <details class="settlement-housing-watch__floor">
+                <summary>Строки Excel без однозначной связи с заездом · {{ housing.unmatched|length }}</summary>
+                <ul>
+                    {% for row in housing.unmatched %}<li>{{ row.name }} · {{ row.place }}{% if row.workbook_personnel_number %} · таб. № {{ row.workbook_personnel_number }}{% endif %}</li>{% endfor %}
+                </ul>
+            </details>
+        {% endif %}
+        <dialog class="settlement-housing-watch-dialog" data-watch-bed-dialog aria-labelledby="housing-watch-bed-title-{{ mode }}">
+            <form method="post" action="{% url 'settlement_housing_watch_change' %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="move">
+                <input type="hidden" name="period" value="{{ housing.plan.watch_id }}">
+                <input type="hidden" name="revision" value="{{ housing.plan.revision }}">
+                <input type="hidden" name="mode" value="{{ mode }}">
+                <input type="hidden" name="employee">
+                <h2 id="housing-watch-bed-title-{{ mode }}">Койка в плане</h2>
+                <p data-watch-bed-person></p>
+                <label>Место
+                    <select name="bed" autofocus>
+                        <option value="">Не назначать койку</option>
+                        {% for code, address in housing.beds %}<option value="{{ code }}">{{ address }}</option>{% endfor %}
+                    </select>
+                </label>
+                <div class="settlement-housing-watch__actions">
+                    <button class="settlement-place-button" type="submit">Сохранить</button>
+                    <button class="settlement-auto-preview-trigger" type="button" data-watch-dialog-close>Отмена</button>
+                </div>
+            </form>
+        </dialog>
+    {% endif %}
+</div>
