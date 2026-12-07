@@ -76,6 +76,8 @@ jobs:
           settlement.tests.SettlementFrontendContractTests
           settlement.tests.ClerkMapEffectiveOccupancyTests
           settlement.tests.SettlementPwaContractTests
+          settlement.test_housing_watch
+          settlement.test_current_housing_import
           settlement.test_temporary_placement.BedCheckinTests
           settlement.test_temporary_placement.TemporaryPlacementHttpTests
           rotations.test_timekeeper_app_auth
