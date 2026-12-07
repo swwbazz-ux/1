@@ -1,5 +1,6 @@
 .settlement-map-entry .settlement-housing-watch-cards {
     gap: 5px;
+    min-width: min(100%, 18rem);
     background: transparent;
     border: 0;
 }
@@ -52,6 +53,7 @@
 
 .settlement-housing-watch .settlement-place-button,
 .settlement-housing-watch-dialog .settlement-place-button { width: auto; }
+.settlement-housing-watch__header > .settlement-auto-preview-trigger { width: auto; }
 
 .settlement-housing-watch__floor {
     margin-block: 4px;
@@ -98,3 +100,17 @@
 .settlement-housing-watch-dialog::backdrop { background: rgb(10 20 24 / 50%); }
 .settlement-housing-watch-dialog select { display: block; width: 100%; margin-block: 6px 12px; }
 .settlement-housing-watch__form select { display: block; max-width: min(75vw, 26rem); }
+
+.settlement-preparation-setup { margin-top: 8px; align-items: end; }
+.settlement-preparation-map { min-width: 0; margin-top: 8px; }
+.settlement-preparation-map .settlement-toolbar { display: flex; flex-wrap: wrap; align-items: center; }
+.settlement-preparation-map .settlement-toolbar label { display: flex; align-items: center; gap: 6px; }
+.settlement-preparation-map .settlement-toolbar select { min-height: 34px; padding-block: 4px; }
+.settlement-preparation-map .settlement-preparation-floors { min-width: 0; padding-block-start: 6px; }
+.settlement-preparation-map .settlement-preparation-bed:disabled { cursor: default; }
+.settlement-preparation-map [data-preparation-floor][hidden] { display: none; }
+.settlement-preparation-results { display: grid; gap: 4px; max-height: 12rem; overflow: auto; }
+.settlement-preparation-results button { text-align: start; }
+.settlement-preparation-other { margin-block: 6px; }
+.settlement-preparation-other + * { min-width: 0; }
+.settlement-housing-watch-dialog input[type="search"] { display: block; box-sizing: border-box; width: 100%; }

@@ -3907,6 +3907,37 @@ class SettlementWatchTemplate(models.Model):
         ordering = ['-saved_at', '-pk']
 
 
+class HousingPreparation(models.Model):
+    """A place-by-place preparation map on the shared physical housing stock."""
+
+    class State(models.TextChoices):
+        DRAFT = 'draft', 'Подготовка'
+        ACTIVE = 'active', 'Действующая'
+        ARCHIVED = 'archived', 'Архив'
+
+    outgoing_deputy = models.ForeignKey('users.Employee', on_delete=models.PROTECT, related_name='+')
+    incoming_deputy = models.ForeignKey('users.Employee', on_delete=models.PROTECT, related_name='+')
+    arrival_from = models.DateField()
+    arrival_until = models.DateField()
+    beds = models.JSONField(default=dict)
+    state = models.CharField(max_length=8, choices=State.choices, default=State.DRAFT)
+    revision = models.PositiveIntegerField(default=1)
+    created_by = models.ForeignKey('users.EmployeeAccess', on_delete=models.PROTECT, related_name='+')
+    activated_at = models.DateTimeField(null=True, blank=True)
+    activated_by = models.ForeignKey('users.EmployeeAccess', null=True, blank=True, on_delete=models.PROTECT,
+                                    related_name='+')
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('state',), condition=models.Q(state__in=('draft', 'active')),
+                                    name='uniq_current_housing_preparation_state'),
+            models.CheckConstraint(condition=models.Q(arrival_until__gte=models.F('arrival_from')),
+                                   name='housing_preparation_arrival_order'),
+            models.CheckConstraint(condition=~models.Q(outgoing_deputy=models.F('incoming_deputy')),
+                                   name='housing_preparation_distinct_deputies'),
+        ]
+
+
 class WatchHousingPlan(models.Model):
     """Prepared housing for a confirmed arrival, separate from actual stays."""
 

@@ -51,6 +51,10 @@ from .watch_arrival_transfer import (
     project_checkin_context, project_checkin_reference, validate_project_checkin,
 )
 from .housing_watch import CHECKIN_PREFIX, change_housing_watch, housing_checkin_context, watch_map_context
+from .housing_preparation import (
+    PreparationBedForm, PreparationSetupForm, activate_preparation, assign_preparation_bed,
+    make_preparation, preparation_context, watch_label,
+)
 
 from .control import (
     SettlementControlWriteContext,
@@ -1780,6 +1784,7 @@ def settlement_map_view(request):
         room.anchor_types = anchor_types_by_room.get(room.pk, frozenset())
     if auto_settlement_preview is not None:
         _attach_auto_settlement_preview(rooms, auto_settlement_preview)
+    preparation = preparation_context(rooms)
     dormitories = _dormitory_views(rooms)
     total_beds = sum(room.capacity for room in rooms)
     transferred_rooms = sum(room.is_transferred for room in rooms)
@@ -1805,6 +1810,7 @@ def settlement_map_view(request):
             'project_checkin': project_checkin,
             'project_checkin_error': project_error,
             'housing_watches': watch_map_context(moment, excel_template_id=request.GET.get('excel_template')),
+            'housing_preparation': preparation,
             'clerk_admin_login_available': (
                 access.role.code == 'settlement_clerk'
                 and active_access_for_employee_role(access.employee, 'admin') is not None
@@ -1836,6 +1842,63 @@ def settlement_map_view(request):
             'clerk_active_section': 'settlement',
         },
     )
+
+
+@require_POST
+def settlement_preparation_create_view(request):
+    access = settlement_clerk_access_from_request(request)
+    if not access:
+        return HttpResponse('Нет доступа к расселению.', status=403)
+    form = PreparationSetupForm(request.POST)
+    if form.is_valid():
+        try:
+            board = make_preparation(data=form.cleaned_data, access=access)
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+        else:
+            messages.success(request, f'{watch_label(board.incoming_deputy)} · пустая карта готова.')
+    else:
+        messages.error(request, ' '.join(message for field in form.errors.values() for message in field))
+    return redirect(reverse('settlement_map') + '?mode=next')
+
+
+@require_POST
+def settlement_preparation_bed_view(request, board_id):
+    if not settlement_clerk_access_from_request(request):
+        return JsonResponse({'error': 'Нет доступа к расселению.'}, status=403)
+    form = PreparationBedForm(request.POST)
+    if not form.is_valid():
+        return JsonResponse({'error': 'Проверьте выбранного сотрудника, койку и смену.'}, status=400)
+    try:
+        board, person = assign_preparation_bed(board_id=board_id, data=form.cleaned_data)
+    except ValidationError as error:
+        return JsonResponse({'error': ' '.join(error.messages)}, status=409)
+    return JsonResponse({'seat': person, 'revision': board.revision, 'assigned': len(board.beds)})
+
+
+class PreparationActivationForm(forms.Form):
+    revision = forms.IntegerField(min_value=1)
+    confirm = forms.BooleanField()
+
+
+@require_POST
+def settlement_preparation_activate_view(request, board_id):
+    access = settlement_clerk_access_from_request(request)
+    if not access:
+        return HttpResponse('Нет доступа к расселению.', status=403)
+    try:
+        form = PreparationActivationForm(request.POST)
+        if not form.is_valid():
+            raise ValidationError('Подтвердите активацию карты.')
+        with transaction.atomic():
+            control = _auto_settlement_control_context(request, access)
+            lock_settlement_write_lease(control_context=control, using='default')
+            board = activate_preparation(board_id=board_id, revision=form.cleaned_data['revision'], access=access)
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+        return redirect(reverse('settlement_map') + '?mode=next')
+    messages.success(request, f'{watch_label(board.incoming_deputy)} действует. Проверьте расселение по плану.')
+    return redirect(reverse('settlement_map') + '?housing_plan=1')
 
 
 class WatchHousingChangeForm(forms.Form):

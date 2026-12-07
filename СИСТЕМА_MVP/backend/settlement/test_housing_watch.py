@@ -17,7 +17,7 @@ from shifts.models import WatchPeriod
 from users.models import EmployeeAccess, PersonnelPosition, WatchComposition
 
 from .housing_watch import operator_plan, watch_slots
-from .models import EmployeeBedOccupancy, PhysicalBed, PhysicalRoom, SettlementWatchTemplate, WatchHousingPlan
+from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementWatchTemplate, WatchHousingPlan
 
 
 class HousingWatchScenario:
@@ -200,3 +200,66 @@ class HousingWatchTests(TestCase, HousingWatchScenario):
         self.assertIsNone(plan.activated_at)
         self.assertEqual(plan.beds[str(self.unnumbered.pk)], self.beds[2].stable_id)
         self.assertEqual(Client().post(reverse('settlement_housing_watch_change'), {'action': 'activate'}).status_code, 403)
+
+
+class HousingPreparationTests(TestCase, HousingWatchScenario):
+    def setUp(self):
+        self.seed()
+        WatchPeriod.objects.update(is_active=False)
+        session = self.client.session
+        session['employee_access_id'] = self.access.pk
+        session.save()
+        self.url = reverse('settlement_preparation_create')
+        self.outgoing_deputy = EmployeeAccess.objects.get(role=self.deputy_role, access_code=self.composition.code).employee
+        self.incoming_deputy = EmployeeAccess.objects.get(role=self.deputy_role, access_code='qa-next-crew').employee
+
+    def create_board(self):
+        response = self.client.post(self.url, {
+            'outgoing_deputy': self.outgoing_deputy.pk,
+            'incoming_deputy': self.incoming_deputy.pk,
+            'arrival_from': self.today + timedelta(days=6),
+            'arrival_until': self.today + timedelta(days=7),
+        }, follow=True)
+        self.assertContains(response, 'Вахта · Арбузов')
+        self.assertContains(response, 'Вахта · Косарев')
+        self.assertContains(response, 'пустая карта готова')
+        return HousingPreparation.objects.get()
+
+    def test_fill_empty_map_without_calendar_or_checkout(self):
+        initial = list(EmployeeBedOccupancy.objects.values())
+        board = self.create_board()
+        self.assertEqual(board.beds, {})
+        self.assertFalse(WatchHousingPlan.objects.exists())
+        url = reverse('settlement_preparation_bed', args=[board.pk])
+        first = {'revision': board.revision, 'bed': self.beds[0].stable_id, 'employee': self.person.pk, 'shift': 'night'}
+        self.assertEqual(Client().post(url, first).status_code, 403)
+        response = self.client.post(url, first)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['seat']['personnel_number'], self.person.personnel_number)
+        self.assertEqual(self.client.post(url, first).status_code, 409)
+        board.refresh_from_db()
+        first['revision'] = board.revision
+        self.assertEqual(self.client.post(url, {**first, 'bed': self.beds[1].stable_id}).status_code, 409)
+        view = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+        self.assertContains(view, 'Комната 1, А1, ' + self.person.full_name)
+        self.assertContains(view, 'data-watch-drag')
+        self.assertEqual(self.client.post(url, {**first, 'employee': ''}).status_code, 200)
+        board.refresh_from_db()
+        self.assertEqual(board.beds, {})
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), initial)
+
+    def test_activation_requires_confirmation_and_preserves_cohabitants(self):
+        board = self.create_board()
+        self.client.post(reverse('settlement_preparation_bed', args=[board.pk]), {
+            'revision': board.revision, 'bed': self.beds[0].stable_id, 'employee': self.person.pk, 'shift': 'day',
+        })
+        board.refresh_from_db()
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        url = reverse('settlement_preparation_activate', args=[board.pk])
+        self.assertContains(self.client.post(url, {'revision': board.revision}, follow=True), 'Подтвердите активацию карты')
+        original = list(EmployeeBedOccupancy.objects.values())
+        response = self.client.post(url, {'revision': board.revision, 'confirm': 1}, follow=True)
+        self.assertContains(response, 'Вахта · Косарев действует')
+        board.refresh_from_db()
+        self.assertEqual(board.state, HousingPreparation.State.ACTIVE)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)

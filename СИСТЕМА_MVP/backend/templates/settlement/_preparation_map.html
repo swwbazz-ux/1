@@ -1,0 +1,58 @@
+<div class="settlement-preparation-map" data-preparation-map
+     {% if editable %}data-preparation-revision="{{ board.revision }}" data-preparation-search="{% url 'settlement_bed_checkin_people' %}"{% endif %}>
+    <div class="settlement-toolbar">
+        <label>Общежитие
+            <select data-preparation-dorm-select>
+                {% for dormitory in dormitories %}<option value="{{ dormitory.model.number }}">{{ dormitory.label }}</option>{% endfor %}
+            </select>
+        </label>
+        <label>Этаж
+            <select data-preparation-floor-select>
+                {% for dormitory in dormitories %}{% for floor in dormitory.floors %}
+                    {% if forloop.parentloop.first %}<option value="{{ floor.number }}">{{ floor.number }} этаж</option>{% endif %}
+                {% endfor %}{% endfor %}
+            </select>
+        </label>
+        <span role="status">Назначено <strong data-preparation-assigned>{{ board.beds|length }}</strong></span>
+        {% if editable %}
+            <span data-preparation-status role="status"></span>
+        {% endif %}
+    </div>
+    <div class="settlement-map-list settlement-preparation-floors">
+        {% for dormitory in dormitories %}
+            {% for floor in dormitory.floors %}
+                {% include "settlement/_map_floor.html" with dormitory=dormitory floor=floor preparation=True editable=editable only %}
+            {% endfor %}
+        {% empty %}<p>Жилфонд пока пуст.</p>{% endfor %}
+    </div>
+    {% if editable %}
+        <dialog class="settlement-housing-watch-dialog" data-preparation-dialog aria-labelledby="preparation-seat-title">
+            <form method="post" action="{% url 'settlement_preparation_bed' board.pk %}" data-preparation-seat-form>
+                {% csrf_token %}
+                <input type="hidden" name="revision">
+                <input type="hidden" name="bed">
+                <input type="hidden" name="employee">
+                <h2 id="preparation-seat-title">Койка в подготовительной карте</h2>
+                <p data-preparation-place-label></p>
+                <label>Фамилия или табельный номер
+                    <input type="search" data-preparation-query autocomplete="off" autofocus>
+                </label>
+                <div data-preparation-results class="settlement-preparation-results"></div>
+                <p data-preparation-selected></p>
+                <label>Смена
+                    <select name="shift">
+                        <option value="">Не указана</option>
+                        <option value="day">День</option>
+                        <option value="night">Ночь</option>
+                    </select>
+                </label>
+                <p data-preparation-error role="status"></p>
+                <div class="settlement-housing-watch__actions">
+                    <button class="settlement-place-button" type="submit">Сохранить в плане</button>
+                    <button class="settlement-auto-preview-trigger" type="button" data-preparation-remove>Убрать из плана</button>
+                    <button class="settlement-auto-preview-trigger" type="button" data-watch-dialog-close>Отмена</button>
+                </div>
+            </form>
+        </dialog>
+    {% endif %}
+</div>

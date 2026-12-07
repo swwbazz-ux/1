@@ -1,0 +1,24 @@
+{% if room %}
+    <article class="settlement-room settlement-room-{{ side }} type-{{ room.room_type }} {% if room.is_transferred %}is-transferred{% else %}is-not-transferred{% endif %}"
+             aria-label="Комната {{ room.number }}">
+        <div class="settlement-room-number">{{ room.number }}</div>
+        <div class="settlement-room-content" style="--settlement-block-count: {{ room.view_blocks|length }};">
+            {% for block in room.view_blocks %}
+                <div class="settlement-bed-block" data-bed-block-size="{{ block.beds|length }}">
+                    <b>{{ block.label }}</b>
+                    <div class="settlement-bed-row" style="--settlement-bed-count: {{ block.beds|length }};">
+                        {% for bed in block.beds %}
+                            {% if editable %}
+                                {% include "settlement/_preparation_bed.html" with person=bed.prepared_next bed=bed room=room block=block editable=editable only %}
+                            {% else %}
+                                {% include "settlement/_preparation_bed.html" with person=bed.prepared_active bed=bed room=room block=block editable=editable only %}
+                            {% endif %}
+                        {% endfor %}
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    </article>
+{% else %}
+    <div class="settlement-room-placeholder" aria-hidden="true"></div>
+{% endif %}
