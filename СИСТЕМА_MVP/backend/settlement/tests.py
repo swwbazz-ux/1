@@ -10348,7 +10348,7 @@ class SettlementFrontendContractTests(TestCase):
         self.assertIn('if (value === null) return null;', javascript)
         self.assertIn('if (!value) {', javascript)
         self.assertIn('activeMapMode !== "next"', javascript)
-        self.assertIn('if (event.target.closest("[data-plan-resident]")) return;', javascript)
+        self.assertIn('if (event.target.closest("[data-plan-resident], [data-watch-drag]")) return;', javascript)
         self.assertIn('application/x-settlement-plan-resident', javascript)
         self.assertIn('var allowed = controlHeld && editable && !autoMutationInFlight;', javascript)
         self.assertIn('card.dataset.planDraggable === "true"', javascript)
