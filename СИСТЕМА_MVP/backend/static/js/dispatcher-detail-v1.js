@@ -267,6 +267,20 @@
             var source = findSourceGarageTile(cardId);
             var tile = source ? source.cloneNode(true) : buildDetailGarageTile(data);
             detailIconSlot.appendChild(cleanDetailTile(tile));
+            var number = tile.querySelector(".dispatcher-excavator-garage-tile > strong");
+            if (!number || !global.EquipmentLabelFit) return;
+
+            function fitNumber() {
+                if (number.isConnected) global.EquipmentLabelFit.fit(number, {allowWrap: false});
+            }
+
+            // При первом открытии карточка ещё скрыта в момент вставки плитки.
+            global.requestAnimationFrame(function () {
+                fitNumber();
+                if (document.fonts && document.fonts.status === "loading") {
+                    document.fonts.ready.then(fitNumber);
+                }
+            });
         }
 
         var detailCharts = global.createDispatcherDetailCharts({
