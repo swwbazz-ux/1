@@ -239,6 +239,40 @@ test("SSE handoff waits for validated synchronized data, not TCP open", async ()
     assert.equal(runtime.document.body.dataset.realtimeTransport, "sse");
 });
 
+test("driver catalogue changes wake the open list through both transports without a screen refresh", async () => {
+    for (const sseEnabled of [true, false]) {
+        const catalogueRequests = [];
+        let screenRefreshes = 0;
+        const runtime = createRuntime({sseEnabled, refresh(ctx) {
+            screenRefreshes += 1;
+            return Promise.resolve({applied: true, version: ctx.version});
+        }});
+        runtime.window.DriverFreeBucket = {refreshCatalog: version => catalogueRequests.push(version)};
+        runtime.success(0, context(7));
+        await settle();
+        const initialRefreshes = screenRefreshes;
+        runtime.window.driverHasPendingWork = () => true;
+        const delta = {
+            ...context(8), relevant: true, caught_up: true,
+            events: [{version: 8, type: "driver_catalog_changed"}],
+        };
+        if (sseEnabled) {
+            const stream = runtime.sources[0];
+            stream.emit("open", {});
+            stream.emit("heartbeat", context(7));
+            stream.emit("operational", delta);
+            runtime.runDelay(150);
+        } else {
+            runtime.runDelay(2000);
+            runtime.success(1, delta);
+        }
+        await settle();
+        assert.deepEqual(catalogueRequests, [8]);
+        assert.equal(screenRefreshes, initialRefreshes);
+        assert.equal(runtime.reloads, 0);
+    }
+});
+
 test("paged catch-up coalesces load plus later cancellation before one refresh/signal", async () => {
     let refreshCount = 0;
     let refreshContext = null;

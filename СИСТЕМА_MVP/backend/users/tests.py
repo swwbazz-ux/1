@@ -274,6 +274,41 @@ class AccessLoginTests(TestCase):
         self.assertEqual(item()['missing_fields'], ['dump_points'])
         self.assertFalse(item()['available'])
 
+    def test_driver_catalog_endpoint_reads_latest_settings_and_requires_driver_access(self):
+        url = reverse('driver_free_bucket_catalog')
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.create_registered_driver_shift()
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='FB-LIVE')
+        initial_rock = RockType.objects.create(name='Initial FB rock')
+        new_rock = RockType.objects.create(name='Updated FB rock')
+        initial_dump = DumpPoint.objects.create(name='Initial FB dump')
+        new_dump = DumpPoint.objects.create(name='Updated FB dump')
+        placement = ExcavatorPlacement.objects.create(
+            excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE,
+            work_rock_type=initial_rock, work_dump_point=initial_dump,
+            loading_horizon='120', loading_block='8',
+        )
+        first = self.client.get(url)
+        self.assertEqual(first.status_code, 200)
+        self.assertIn('no-store', first.headers['Cache-Control'])
+        catalog = first.json()['catalog']
+        self.assertEqual(catalog['excavators'][0]['rock_type_id'], initial_rock.pk)
+
+        placement.work_rock_type = new_rock
+        placement.work_dump_point = new_dump
+        placement.save(update_fields=['work_rock_type', 'work_dump_point'])
+        updated = self.client.get(url).json()['catalog']
+        self.assertGreater(updated['version'], catalog['version'])
+        entry = next(item for item in updated['excavators'] if item['id'] == excavator.pk)
+        self.assertEqual(entry['rock_type_id'], new_rock.pk)
+        self.assertEqual(entry['dump_points'][0]['id'], new_dump.pk)
+
+        placement.zone = ExcavatorPlacement.Zone.INACTIVE
+        placement.save(update_fields=['zone'])
+        removed = self.client.get(url).json()['catalog']
+        self.assertNotIn(excavator.pk, {item['id'] for item in removed['excavators']})
+
     def test_driver_free_bucket_active_state_uses_immutable_acceptance_snapshot(self):
         from .views import driver_free_bucket_payload
 
@@ -536,19 +571,19 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, reverse('driver_manifest'))
         self.assertContains(response, 'rel="manifest"')
         self.assertContains(response, '/driver-sw.js')
-        self.assertContains(response, 'driver-mobile-shell-v396')
+        self.assertContains(response, 'driver-mobile-shell-v397')
         self.assertContains(response, '/static/js/mobile-operational-sounds-v1.js')
         self.assertContains(
             response,
-            '/static/js/driver-offline-outbox-v2.js?v=driver-mobile-shell-v396',
+            '/static/js/driver-offline-outbox-v2.js?v=driver-mobile-shell-v397',
         )
         self.assertContains(
             response,
-            '/static/css/mobile-shift-unified-v1.css?v=driver-mobile-shell-v396',
+            '/static/css/mobile-shift-unified-v1.css?v=driver-mobile-shell-v397',
         )
         self.assertContains(
             response,
-            '/static/js/mobile-shift-unified-v1.js?v=driver-mobile-shell-v396',
+            '/static/js/mobile-shift-unified-v1.js?v=driver-mobile-shell-v397',
         )
         self.assertContains(response, 'data-mobile-sound-profile="driver"')
         self.assertIn('playDriverSound("truck_assigned")', driver_script())
@@ -773,7 +808,7 @@ class AccessLoginTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Service-Worker-Allowed'], '/driver/')
-        self.assertIn('driver-mobile-shell-v396', script)
+        self.assertIn('driver-mobile-shell-v397', script)
         self.assertIn(
             'const PRIVACY_POLICY_URL = "/company/privacy/?from=role-login";',
             script,
@@ -3344,12 +3379,12 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, 'Бл. 55')
         self.assertContains(response, 'data-driver-manual-result')
         self.assertNotContains(response, 'рейс не создан')
-        self.assertContains(response, '/static/js/excavator-dashboard-drag-v1.js?v=driver-mobile-shell-v396')
-        self.assertContains(response, '/static/js/excavator-dump-return-swipe-v1.js?v=driver-mobile-shell-v396')
-        self.assertContains(response, '/static/js/driver-manual-excavator-workspace-v1.js?v=driver-mobile-shell-v396')
-        self.assertContains(response, '/static/css/excavator-work-v55-shift.css?v=driver-mobile-shell-v396')
-        self.assertContains(response, '/static/css/excavator-manual-loading-v1.css?v=driver-mobile-shell-v396')
-        self.assertContains(response, '/static/css/excavator-free-bucket-v1.css?v=driver-mobile-shell-v396')
+        self.assertContains(response, '/static/js/excavator-dashboard-drag-v1.js?v=driver-mobile-shell-v397')
+        self.assertContains(response, '/static/js/excavator-dump-return-swipe-v1.js?v=driver-mobile-shell-v397')
+        self.assertContains(response, '/static/js/driver-manual-excavator-workspace-v1.js?v=driver-mobile-shell-v397')
+        self.assertContains(response, '/static/css/excavator-work-v55-shift.css?v=driver-mobile-shell-v397')
+        self.assertContains(response, '/static/css/excavator-manual-loading-v1.css?v=driver-mobile-shell-v397')
+        self.assertContains(response, '/static/css/excavator-free-bucket-v1.css?v=driver-mobile-shell-v397')
 
         active_trip = Trip.objects.create(
             truck=truck,
@@ -3978,7 +4013,7 @@ class AccessLoginTests(TestCase):
         self.assertContains(driver_shift_response, 'ККД')
         self.assertContains(driver_shift_response, 'window.applyOperationalStateRefresh')
         self.assertContains(driver_shift_response, 'data-realtime-mode="custom"')
-        self.assertContains(driver_shift_response, 'driver-mobile-shell-v396')
+        self.assertContains(driver_shift_response, 'driver-mobile-shell-v397')
 
     def test_driver_quick_reasons_render_stars_and_drum_subset(self):
         self.create_registered_driver_shift()

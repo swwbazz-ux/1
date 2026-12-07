@@ -264,10 +264,18 @@
             if (!(saved && saved.ended_acceptance)) storageRemove(key);
         }
 
-        function installCatalog(serverCatalog) {
+        function installCatalog(serverCatalog, reset) {
             var fresh = isAuthoritativeCatalog(serverCatalog)
                 ? normalizeCatalog(serverCatalog, false)
                 : null;
+            var previous = catalog;
+            var cached = catalog || normalizeCatalog(storageRead(catalogKey), true);
+            if (fresh && !reset && cached && (
+                fresh.version < cached.version
+                || (fresh.version === cached.version && Date.parse(fresh.generated_at) < Date.parse(cached.generated_at))
+            )) {
+                fresh = cached;
+            }
             if (fresh) {
                 storageWrite(catalogKey, fresh);
                 catalog = normalizeCatalog(
@@ -277,9 +285,70 @@
             } else {
                 catalog = normalizeCatalog(storageRead(catalogKey), true) || normalizeCatalog({}, true);
             }
-            renderTiles();
-            setNode("[data-driver-free-bucket-primary-label]", catalog.primary_assignment_label || "—");
+            if (!previous || previous.stale !== catalog.stale
+                || JSON.stringify(previous.excavators) !== JSON.stringify(catalog.excavators)) renderTiles();
+            if (!previous || previous.primary_assignment_label !== catalog.primary_assignment_label) {
+                setNode("[data-driver-free-bucket-primary-label]", catalog.primary_assignment_label || "—");
+            }
             return catalog;
+        }
+
+        var catalogTarget = 0;
+        var catalogRequest = null;
+        var catalogRetry = null;
+        var catalogFailures = 0;
+        var catalogRevision = 0;
+        var catalogReset = false;
+
+        function refreshCatalog(version, reset) {
+            var url = sheet && sheet.dataset.driverFreeBucketCatalogUrl;
+            if (!url || !shell || shell.isConnected === false || typeof windowObject.fetch !== "function") return;
+            if (reset) {
+                catalogTarget = 0;
+                catalogRevision += 1;
+                catalogReset = true;
+                if (catalogRetry !== null) windowObject.clearTimeout(catalogRetry);
+                catalogRetry = null;
+            }
+            catalogTarget = Math.max(catalogTarget, Number(version || 0));
+            if (catalogRequest || catalogRetry !== null || (windowObject.navigator && windowObject.navigator.onLine === false)) return;
+            if (!catalogReset && catalog && !catalog.stale && catalog.version >= catalogTarget) return;
+
+            var requested = catalogTarget;
+            var revision = catalogRevision;
+            var abort = windowObject.AbortController ? new windowObject.AbortController() : null;
+            var timeout = abort ? windowObject.setTimeout(function () { abort.abort(); }, 8000) : null;
+            var options = {credentials: "same-origin", cache: "no-store", headers: {Accept: "application/json"}};
+            if (abort) options.signal = abort.signal;
+            catalogRequest = Promise.resolve().then(function () {
+                return windowObject.fetch(url, options);
+            }).then(function (response) {
+                if (response.status === 401 || response.status === 403 || response.redirected) return null;
+                if (!response.ok) throw new Error("driver_catalog_unavailable");
+                return response.json();
+            }).then(function (response) {
+                if (!response || shell.isConnected === false || revision !== catalogRevision
+                    || text(response.access_id) !== accessId || text(response.auth_generation) !== authGeneration) return;
+                if (!isAuthoritativeCatalog(response.catalog)) throw new Error("driver_catalog_invalid");
+                if (Number(response.catalog.version) < catalogTarget) {
+                    if (catalogTarget === requested) throw new Error("driver_catalog_behind");
+                    return;
+                }
+                installCatalog(response.catalog, catalogReset);
+                catalogReset = false;
+                catalogFailures = 0;
+            }).catch(function () {
+                if (shell.isConnected === false || revision !== catalogRevision) return;
+                catalogFailures += 1;
+                catalogRetry = windowObject.setTimeout(function () {
+                    catalogRetry = null;
+                    refreshCatalog(catalogTarget);
+                }, Math.min(15000, 1000 * Math.pow(2, catalogFailures - 1)));
+            }).finally(function () {
+                if (timeout !== null) windowObject.clearTimeout(timeout);
+                catalogRequest = null;
+                if (revision !== catalogRevision || catalogTarget > requested) refreshCatalog(catalogTarget);
+            });
         }
 
         /* Последнее состояние, пришедшее С СЕРВЕРА (не местная проекция): к нему
@@ -337,6 +406,9 @@
 
         function renderTiles() {
             if (!grid || !catalog) return;
+            var activeElement = document.activeElement;
+            var focusedId = activeElement && activeElement.dataset && activeElement.dataset.excavatorId;
+            var scrollTop = grid.scrollTop;
             grid.replaceChildren();
             if (!catalog.excavators.length) {
                 var empty = document.createElement("p");
@@ -346,11 +418,17 @@
                     ? "Локальный справочник экскаваторов ещё не загружен."
                     : "Нет активных экскаваторов.";
                 grid.appendChild(empty);
-                return;
+            } else {
+                catalog.excavators.forEach(function (item) { grid.appendChild(tileMarkup(item)); });
+                renderTileStatuses();
             }
-            catalog.excavators.forEach(function (item) { grid.appendChild(tileMarkup(item)); });
-            if (catalog.stale) setMessage("Показан сохранённый справочник. Выбор будет проверен сервером.", false);
-            renderState();
+            var staleMessage = "Показан сохранённый справочник. Выбор будет проверен сервером.";
+            if (catalog.stale && catalog.excavators.length && message && !message.textContent) setMessage(staleMessage, false);
+            if (!catalog.stale && message && message.textContent === staleMessage) setMessage("", false);
+            grid.scrollTop = scrollTop;
+            if (focusedId && positive(focusedId) && sheet && !sheet.hidden) {
+                focusWithoutScroll(grid.querySelector('[data-excavator-id="' + positive(focusedId) + '"]'));
+            }
         }
 
         function rememberBaseline() {
@@ -424,16 +502,8 @@
             setNode(".driver-work-note", "ПОД СВОБОДНЫЙ КОВШ");
         }
 
-        function renderState() {
-            if (!shell) return;
+        function renderTileStatuses() {
             var active = state.active && state.selection;
-            shell.dataset.driverFreeBucketActive = active ? "true" : "false";
-            if (trigger) {
-                trigger.classList.toggle("is-current", !!active);
-                trigger.classList.toggle("is-local", !!active && state.sync_mode === "local");
-                trigger.setAttribute("aria-haspopup", "dialog");
-                trigger.setAttribute("aria-controls", "driver-free-bucket-dialog");
-            }
             if (grid) grid.querySelectorAll("[data-driver-free-bucket-option]").forEach(function (tile) {
                 var selected = !!active && positive(tile.dataset.excavatorId) === state.selection.id;
                 tile.classList.toggle("is-current", selected);
@@ -444,6 +514,19 @@
                 });
                 if (status) status.textContent = tileStatusLabel(item, selected, state);
             });
+        }
+
+        function renderState() {
+            if (!shell) return;
+            var active = state.active && state.selection;
+            shell.dataset.driverFreeBucketActive = active ? "true" : "false";
+            if (trigger) {
+                trigger.classList.toggle("is-current", !!active);
+                trigger.classList.toggle("is-local", !!active && state.sync_mode === "local");
+                trigger.setAttribute("aria-haspopup", "dialog");
+                trigger.setAttribute("aria-controls", "driver-free-bucket-dialog");
+            }
+            renderTileStatuses();
             var current = shell.querySelector("[data-driver-free-bucket-current]");
             if (current) current.hidden = !active;
             setNode("[data-driver-free-bucket-current-label]", active ? "Свободный ковш · " + state.selection.label : "");
@@ -484,6 +567,7 @@
             if (trigger) trigger.setAttribute("aria-expanded", open ? "true" : "false");
             if (open) {
                 returnFocus = document.activeElement;
+                refreshCatalog(0);
                 windowObject.requestAnimationFrame(function () {
                     /* Сначала выбранная плитка: querySelector со списком селекторов вернул бы
                        первую по порядку в разметке (обычно ЭКС-1), а не выбранную. */
@@ -520,6 +604,7 @@
                держит: раньше без сети второй свободный ковш взять было нельзя до
                свежего ответа сервера (матрица без сети C4, 30.09.2026). */
             if (!outbox || !item || item.is_primary || !item.available || state.active) return Promise.reject(new Error("free_bucket_unavailable"));
+            var selectionCatalog = catalog;
             setMessage("Сохраняю выбор на телефоне…", false);
             return outbox.enqueue(selectedSpec(item)).then(function (event) {
                 state = normalizeState({
@@ -529,10 +614,10 @@
                     can_cancel: true,
                     selection: item,
                     sync_mode: "local",
-                    version: catalog.version,
+                    version: selectionCatalog.version,
                     generated_at: text(event.occurred_at) || new Date().toISOString(),
-                    catalog_version: catalog.version,
-                    catalog_generated_at: catalog.generated_at
+                    catalog_version: selectionCatalog.version,
+                    catalog_generated_at: selectionCatalog.generated_at
                 });
                 storageWrite(stateKey(), state);
                 setMessage("", false);
@@ -729,6 +814,7 @@
         return {
             bind: bind,
             installCatalog: installCatalog,
+            refreshCatalog: refreshCatalog,
             installState: installState,
             project: project,
             select: select,
@@ -780,7 +866,13 @@
 
     root.DriverFreeBucket = {
         bind: bindBrowser,
-        receiveFragment: function (catalog, state) { pendingFragment = {catalog: catalog, state: state}; },
+        receiveFragment: function (catalog, state) {
+            pendingFragment = {catalog: catalog, state: state};
+            if (currentController && isAuthoritativeCatalog(catalog)) currentController.installCatalog(catalog);
+        },
+        refreshCatalog: function (version, reset) {
+            if (currentController) currentController.refreshCatalog(version, reset);
+        },
         renderProjection: function (shell, events) {
             var activeShell = root.document.querySelector("[data-driver-shell]");
             var requestedShell = shell || activeShell;

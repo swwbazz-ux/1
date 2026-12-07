@@ -110,6 +110,8 @@ def build_event_payload(sender, instance, action):
             'equipment_id': instance.pk,
             'equipment_type_id': instance.equipment_type_id,
         })
+        if is_excavator(instance):
+            payload['excavator_id'] = instance.pk
     elif sender is HaulAssignment:
         payload.update({
             'assignment_id': instance.pk,

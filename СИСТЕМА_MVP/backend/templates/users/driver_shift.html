@@ -168,7 +168,7 @@
         </section>
 
     {% if driver_free_bucket_can_open %}
-        <section class="driver-free-bucket-sheet" id="driver-free-bucket-dialog" data-driver-free-bucket-sheet role="dialog" aria-modal="true" aria-labelledby="driver-free-bucket-title" hidden>
+        <section class="driver-free-bucket-sheet" id="driver-free-bucket-dialog" data-driver-free-bucket-sheet data-driver-free-bucket-catalog-url="{% url 'driver_free_bucket_catalog' %}" role="dialog" aria-modal="true" aria-labelledby="driver-free-bucket-title" hidden>
             <div class="driver-free-bucket-dialog">
                 {% comment %} Закреплённая шапка окна: закрыть, заголовок-признак режима и строка
                    состояния выбора не уезжают при прокрутке сетки (экскаваторов может быть

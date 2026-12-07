@@ -15,6 +15,7 @@ from django.utils import timezone
 from assignments.models import (
     AssignmentStatus,
     EquipmentAssignment,
+    ExcavatorPlacement,
     HaulAssignment,
     WorkShiftType,
 )
@@ -151,6 +152,27 @@ class RealtimeEventScopeTrafficRegressionTests(TestCase):
         session['employee_access_id'] = access.id
         session.save()
         return client
+
+    def test_driver_catalog_invalidates_for_an_excavator_outside_assignment(self):
+        baseline = OperationalStateVersion.objects.get(key='production').version
+        placement = ExcavatorPlacement.objects.create(
+            excavator=self.foreign_excavator, zone=ExcavatorPlacement.Zone.ACTIVE,
+        )
+        self.foreign_excavator.garage_number = 'TRAFFIC-EXCAVATOR-RENAMED'
+        self.foreign_excavator.save(update_fields=['garage_number'])
+        placement.zone = ExcavatorPlacement.Zone.INACTIVE
+        placement.save(update_fields=['zone'])
+
+        payload = self.authorize(self.driver_access).get(self.url, {'after': baseline}).json()
+        self.assertTrue(payload['relevant'])
+        events = payload['events']
+        self.assertTrue(events)
+        self.assertTrue(all(
+            event['type'] == 'driver_catalog_changed' and event['payload'] == {}
+            for event in events
+        ))
+        operator_payload = self.authorize(self.operator_access).get(self.url, {'after': baseline}).json()
+        self.assertFalse(operator_payload['relevant'])
 
     @staticmethod
     def current_version():
@@ -615,7 +637,12 @@ class RealtimeEventScopeTrafficRegressionTests(TestCase):
         self.assertEqual(len(released_events), 1)
         self.assertEqual(released_events[0]['payload']['truck_ids'], [self.driver_truck.id])
         self.assertTrue(linked_driver['relevant'])
-        self.assertFalse(foreign_driver['relevant'])
+        self.assertTrue(foreign_driver['relevant'])
+        self.assertTrue(foreign_driver['events'])
+        self.assertTrue(all(
+            event['type'] == 'driver_catalog_changed' and event['payload'] == {}
+            for event in foreign_driver['events']
+        ))
 
     def test_dispatcher_receives_operational_trip_delta(self):
         after = self.current_version()

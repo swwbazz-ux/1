@@ -2723,7 +2723,7 @@ if (managementHeader) {
     });
 }
 </script>
-<script src="{% static 'js/realtime-client.js' %}?v={{ static_asset_release }}{% if access.role.code == 'manager' or access.role.code == 'site_manager' or access.role.code == 'admin' %}-management-connection-v1{% elif app_role_code == 'excavator_operator' %}-{{ app_shell_version }}{% elif app_role_code == 'admin' %}-admin-realtime-v2{% endif %}"></script>
+<script src="{% static 'js/realtime-client.js' %}?v={% if driver_shell_version %}{{ driver_shell_version }}{% else %}{{ static_asset_release }}{% endif %}{% if access.role.code == 'manager' or access.role.code == 'site_manager' or access.role.code == 'admin' %}-management-connection-v1{% elif app_role_code == 'excavator_operator' %}-{{ app_shell_version }}{% elif app_role_code == 'admin' %}-admin-realtime-v2{% endif %}"></script>
 <script>
 (function dispatcherBoardSelfHeal() {
     /* Самовосстановление настольного пульта.

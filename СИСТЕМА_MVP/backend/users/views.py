@@ -42,6 +42,7 @@ from assignments.services import (
     reconcile_due_haul_assignments,
     work_assignment_state,
 )
+from core.snapshot import operational_snapshot_transaction
 from core.models import (
     OfflineFieldEvent,
     OperationalStateEvent,
@@ -293,7 +294,7 @@ DEMO_ACCESS_CODES = [
 ]
 
 
-DRIVER_SHELL_VERSION = 'driver-mobile-shell-v396'
+DRIVER_SHELL_VERSION = 'driver-mobile-shell-v397'
 
 DRIVER_MANIFEST = {
     'id': '/driver/',
@@ -377,6 +378,7 @@ const CORE_ASSETS = [
     "/static/js/mobile-operational-sounds-v1.js",
     "/static/css/native-app-update-v1.css",
   "/static/js/realtime-client.js",
+  "/static/js/realtime-client.js?v={DRIVER_SHELL_VERSION}",
   "/static/js/role-readonly.js",
     "/static/favicon.ico",
     "/static/img/pwa/driver-180.png",
@@ -4629,12 +4631,10 @@ def driver_prefixed_context_value(prefix, value):
     return f'{prefix} {value}'
 
 
-def driver_free_bucket_payload(*, current_truck, current_assignment, version, open_shift=None):
-    """Build the real, cacheable driver-side free-bucket directory and state."""
+def build_driver_free_bucket_catalog(*, current_assignment, version, generated_at):
+    """Build the shared live and offline-cached excavator catalogue."""
     from trips.loading_source import missing_loading_fields
-    from trips.models import FreeBucketAcceptance
 
-    generated_at = timezone.now().isoformat()
     primary_excavator_id = current_assignment.excavator_id if current_assignment else None
     placements = list(
         ExcavatorPlacement.objects
@@ -4723,6 +4723,79 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
             'missing_fields': missing_fields,
         })
 
+    return {
+        'schema': 'driver-free-bucket-catalog-v1',
+        'generated_at': generated_at,
+        'version': int(version or 0),
+        'complete': True,
+        'stale': False,
+        'missing_fields': sorted(catalog_missing_fields),
+        'primary_assignment_label': driver_excavator_short_label(
+            current_assignment.excavator if current_assignment else None
+        ),
+        'excavators': excavators,
+    }
+
+
+@require_GET
+def driver_free_bucket_catalog_view(request):
+    access = (
+        EmployeeAccess.objects.select_related('employee', 'role')
+        .filter(
+            pk=request.session.get('employee_access_id'),
+            is_active=True,
+            status=EmployeeAccess.Status.ACTIVATED,
+            employee__is_active=True,
+            role__code='driver',
+            role__is_active=True,
+        )
+        .first()
+    )
+    if not access or not role_session_state(request, access)['is_active']:
+        return JsonResponse({'authenticated': False}, status=401)
+    with operational_snapshot_transaction(read_only=True):
+        version = (
+            OperationalStateVersion.objects.filter(key='production').values_list('version', flat=True).first()
+            or 0
+        )
+        truck_id = (
+            driver_open_shift_queryset(access.employee)
+            .order_by('-opened_at')
+            .values_list('equipment_id', flat=True)
+            .first()
+        )
+        if truck_id is None:
+            work_assignment = get_active_equipment_assignment(access.employee, 'driver')
+            if work_assignment and work_assignment_state(access.employee, work_assignment) == 'assigned':
+                truck_id = work_assignment.equipment_id
+        current_assignment = (
+            HaulAssignment.objects.filter(
+                truck_id=truck_id, ended_at__isnull=True, status=AssignmentStatus.ACCEPTED,
+            )
+            .select_related('excavator')
+            .order_by('-assigned_at')
+            .first()
+        ) if truck_id else None
+        catalog = build_driver_free_bucket_catalog(
+            current_assignment=current_assignment, version=version, generated_at=timezone.now().isoformat(),
+        )
+    response = JsonResponse({
+        'access_id': access.pk,
+        'auth_generation': request.session.get(ACTIVE_ROLE_GENERATION_SESSION_KEY, ''),
+        'catalog': catalog,
+    })
+    add_never_cache_headers(response)
+    return response
+
+
+def driver_free_bucket_payload(*, current_truck, current_assignment, version, open_shift=None):
+    from trips.loading_source import missing_loading_fields
+    from trips.models import FreeBucketAcceptance
+
+    generated_at = timezone.now().isoformat()
+    catalog = build_driver_free_bucket_catalog(
+        current_assignment=current_assignment, version=version, generated_at=generated_at,
+    )
     active_acceptance = None
     if current_truck and open_shift:
         # Право на свободный ковш живёт внутри смены, в которой его запросили:
@@ -4754,10 +4827,7 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
             .order_by('-occurred_at', '-id')
             .first()
         )
-    active_item = next(
-        (item for item in excavators if active_acceptance and item['id'] == active_acceptance.excavator_id),
-        None,
-    )
+    active_item = None
     if active_acceptance:
         immutable_snapshot = dict(getattr(active_acceptance, 'work_context_snapshot', {}) or {})
         immutable_display = immutable_snapshot.get('display')
@@ -4819,18 +4889,6 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
             'missing_fields': immutable_missing_fields,
         }
 
-    catalog = {
-        'schema': 'driver-free-bucket-catalog-v1',
-        'generated_at': generated_at,
-        'version': int(version or 0),
-        'complete': True,
-        'stale': False,
-        'missing_fields': sorted(catalog_missing_fields),
-        'primary_assignment_label': driver_excavator_short_label(
-            current_assignment.excavator if current_assignment else None
-        ),
-        'excavators': excavators,
-    }
     state = {
         'schema': 'driver-free-bucket-state-v1',
         'generated_at': generated_at,

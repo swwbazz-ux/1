@@ -153,7 +153,13 @@ class StableStaticReleaseTrafficRegressionTests(SimpleTestCase):
                 for core_url in re.findall(r'"([^"\n]+)"', core_assets.group(1)):
                     path = core_url.split('?', 1)[0]
                     if path in expected_paths:
-                        self.assertEqual(core_url, f'{path}?v={EXPECTED_RELEASE}')
+                        versions = {EXPECTED_RELEASE}
+                        if path == '/static/js/realtime-client.js':
+                            if role_code == 'driver':
+                                versions.add(app.shell_version)
+                            elif role_code == 'excavator_operator':
+                                versions.add(f'{EXPECTED_RELEASE}-{app.shell_version}')
+                        self.assertIn(core_url, {f'{path}?v={version}' for version in versions})
                 self.assertIn('request.mode === "navigate"', script)
                 if role_code == 'driver':
                     # Водитель не ждёт сеть: версионированная статика из кэша,

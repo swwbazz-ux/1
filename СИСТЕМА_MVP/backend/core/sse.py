@@ -19,9 +19,8 @@ from users.role_apps import get_role_app, get_role_app_for_request
 from .models import OperationalStateEvent, OperationalStateVersion
 from .realtime import (
     collapse_duplicate_business_events,
-    event_is_relevant,
     selected_equipment_ids_for_access,
-    serialize_event,
+    serialize_addressed_event,
     worker_equipment_ids_for_access,
 )
 from .sse_wakeup import RedisWakeSubscription
@@ -354,21 +353,22 @@ def _read_page(context, cursor, batch_size):
         if context['role_app_code'] == 'driver' and context['active_shift_id']
         else None
     )
-    relevant_rows = [
-        event for event in collapsed
-        if event_is_relevant(
+    relevant_events = []
+    for event in collapsed:
+        addressed = serialize_addressed_event(
             event,
             context['access'],
             equipment_ids=equipment_ids,
             driver_shift_ids=driver_shift_ids,
             own_equipment_ids=own_equipment_ids,
         )
-    ]
+        if addressed is not None:
+            relevant_events.append(addressed)
     payload = _base_payload(context, journal, version=page_end)
     payload.update({
-        'events': [serialize_event(event) for event in relevant_rows],
+        'events': relevant_events,
         'events_truncated': False,
-        'relevant': bool(relevant_rows),
+        'relevant': bool(relevant_events),
         'page_final': page_end == high_water,
         'caught_up': page_end == high_water,
         'high_water_version': high_water,

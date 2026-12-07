@@ -1580,6 +1580,26 @@
             return true;
         }
 
+        function refreshDriverCatalog(payload, recover) {
+            if (!screen || screen.role !== "driver" || !window.DriverFreeBucket
+                || typeof window.DriverFreeBucket.refreshCatalog !== "function") return;
+            var events = Array.isArray(payload.events) ? payload.events : [];
+            var catalogOnly = events.filter(function (event) {
+                return event && event.type === "driver_catalog_changed";
+            });
+            var changed = catalogOnly.length > 0 || events.some(function (event) {
+                return event && event.driver_catalog_changed === true;
+            });
+            if (changed || recover || payload.events_truncated === true) {
+                window.DriverFreeBucket.refreshCatalog(payload.version, recover === "reset");
+            }
+            if (!catalogOnly.length) return;
+            payload.events = events.filter(function (event) {
+                return !event || event.type !== "driver_catalog_changed";
+            });
+            if (!payload.events.length && !payload.events_truncated) payload.relevant = false;
+        }
+
         function finalizeSseCatchup() {
             sseCatchupSettleTimer = null;
             if (authEnded || sseState !== "open") return;
@@ -1602,6 +1622,7 @@
             var requestedAfterVersion = appliedCursor();
             sseCatchupEvents = [];
             sseCatchupTruncated = false;
+            refreshDriverCatalog(payload, false);
             if (payload.relevant === false && pendingVersion === null && !foregroundReconcileRequested) {
                 markOperationalStateApplied(targetVersion);
                 activateSsePrimaryIfSynchronized();
@@ -1754,6 +1775,7 @@
             recordSseData(payload, "sse_reset");
             closeSse(reason, false);
             beginAuthoritativeReset(payload, reason, resetVersion);
+            if (payload.role_active !== false) refreshDriverCatalog({version: resetVersion}, "reset");
             applyPendingUpdate();
             scheduleNextPoll();
         }
@@ -1898,6 +1920,7 @@
                     pendingJournalReplayRequired = false;
                     persistDeliveryState();
                 }
+                refreshDriverCatalog(payload, hadFailure ? true : false);
                 if (payload.relevant !== false && Array.isArray(payload.events) && payload.events.length) {
                     /* Polling keeps its prompt voice path even while the UI is
                        busy. The returned durable-handoff promise is retained,
