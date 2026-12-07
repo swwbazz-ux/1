@@ -1,0 +1,17 @@
+{% if dormitories %}
+        {% for dormitory in dormitories %}
+            <article class="settlement-dormitory"
+                     data-dormitory-section="{{ dormitory.model.number }}"{% if dormitory.model.number != "5" %} hidden{% endif %}>
+                <div class="settlement-floors">
+                    {% for floor in dormitory.floors %}
+                        {% include "settlement/_map_floor.html" with dormitory=dormitory floor=floor planned=planned only %}
+                    {% endfor %}
+                </div>
+            </article>
+        {% endfor %}
+{% else %}
+    <section class="settlement-empty-state">
+        <strong>Физическая карта пока не заполнена</strong>
+        <p>Запустите подготовку подтверждённого фонда КИС-5 и КИС-6.</p>
+    </section>
+{% endif %}

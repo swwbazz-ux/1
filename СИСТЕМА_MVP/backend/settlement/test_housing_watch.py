@@ -7,7 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from assignments import test_deputy_arrival_roster_routing as routing_fixture
 from core.production_time import business_localtime, production_work_date
@@ -206,6 +206,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
     def setUp(self):
         self.seed()
         WatchPeriod.objects.update(is_active=False)
+        self.enterContext(self.settings(PORTAL_PRIVATE_MEDIA_ROOT=self.enterContext(TemporaryDirectory())))
         session = self.client.session
         session['employee_access_id'] = self.access.pk
         session.save()
@@ -241,12 +242,89 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         first['revision'] = board.revision
         self.assertEqual(self.client.post(url, {**first, 'bed': self.beds[1].stable_id}).status_code, 409)
         view = self.client.get(reverse('settlement_map'), {'mode': 'next'})
-        self.assertContains(view, 'Комната 1, А1, ' + self.person.full_name)
+        markup = view.content.decode()
+        current, planned = markup.split('<template data-preparation-floors>', 1)
+        planned = planned.split('</template>', 1)[0]
+        self.assertIn(f'data-preparation-bed="{self.beds[0].stable_id}"', planned)
+        self.assertIn(f'data-occupant-name="{self.person.full_name}"', planned)
+        self.assertNotIn(f'data-occupant-name="{self.person.full_name}"', current)
+        for marker in ('settlement-floor-heading', 'data-floor-section', 'data-room-card', 'data-bed-card'):
+            self.assertIn(marker, current)
+            self.assertIn(marker, planned)
+        export = self.client.get(reverse('settlement_current_housing_export'), {'mode': 'next'})
+        book = load_workbook(BytesIO(b''.join(export.streaming_content)), read_only=True)
+        try:
+            rows = list(book['КИС-5'].values)
+            self.assertIn(self.person.full_name, {row[4] for row in rows})
+            self.assertIn('Ночь', {row[5] for row in rows})
+        finally:
+            book.close()
         self.assertContains(view, 'data-watch-drag')
         self.assertEqual(self.client.post(url, {**first, 'employee': ''}).status_code, 200)
         board.refresh_from_db()
         self.assertEqual(board.beds, {})
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), initial)
+
+    def test_load_reviewed_workbook_and_save_preparation_template(self):
+        board = self.create_board()
+        original = list(EmployeeBedOccupancy.objects.values())
+        url = reverse('next_housing_import')
+        preview = self.client.post(url, {
+            'action': 'preview', 'as_of': self.today - timedelta(days=30),
+            'workbook': SimpleUploadedFile('qa-housing.xlsx', self.workbook()),
+        }, follow=True)
+        self.assertContains(preview, 'Добавить в подготовительную карту')
+        apply_workbook = {
+            'action': 'apply_to_preparation', 'revision': preview.context['draft'].revision,
+            'preparation_revision': f'{board.pk}:{board.revision}',
+        }
+        self.assertContains(self.client.post(url, apply_workbook, follow=True), 'Добавлено в план из Excel: 1')
+        board.refresh_from_db()
+        expected = {self.beds[0].stable_id: {'employee': self.person.pk, 'shift': 'night'}}
+        self.assertEqual(board.beds, expected)
+        self.assertContains(self.client.post(url, apply_workbook), 'Подготовительная карта изменилась', status_code=400)
+        template_url = reverse('settlement_watch_templates') + '?mode=next'
+        defaults = self.client.get(template_url).json()
+        response = self.client.post(template_url, {
+            'name': defaults['default_name'], 'work_date': defaults['work_date'],
+            'preparation_revision': defaults['preparation_revision'],
+        }, content_type='application/json')
+        self.assertEqual(response.status_code, 201, response.content)
+        snapshot = SettlementWatchTemplate.objects.get().snapshot
+        self.assertEqual(snapshot['source_kind'], 'next_preparation')
+        first_bed = snapshot['rooms'][0]['beds'][0]
+        self.assertEqual(first_bed['resident']['employee_id'], self.person.pk)
+        board.refresh_from_db()
+        self.assertEqual(board.beds, expected)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+
+    def test_move_and_swap_update_only_the_preparation(self):
+        original = list(EmployeeBedOccupancy.objects.values())
+        board = self.create_board()
+        url = reverse('settlement_preparation_bed', args=[board.pk])
+        first, second = [bed.stable_id for bed in self.beds[:2]]
+        result = self.client.post(url, {
+            'revision': board.revision, 'bed': first, 'employee': self.person.pk, 'shift': 'day',
+        }).json()
+        result = self.client.post(url, {
+            'revision': result['revision'], 'bed': second, 'source_bed': first,
+        })
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertIsNone(result.json()['source_seat'])
+        result = self.client.post(url, {
+            'revision': result.json()['revision'], 'bed': first, 'employee': self.incoming_deputy.pk, 'shift': 'night',
+        }).json()
+        swap = {'revision': result['revision'], 'bed': second, 'source_bed': first}
+        result = self.client.post(url, swap)
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertEqual(result.json()['source_seat']['id'], self.person.pk)
+        self.assertEqual(self.client.post(url, swap).status_code, 409)
+        board.refresh_from_db()
+        self.assertEqual(board.beds, {
+            first: {'employee': self.person.pk, 'shift': 'day'},
+            second: {'employee': self.incoming_deputy.pk, 'shift': 'night'},
+        })
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
 
     def test_activation_requires_confirmation_and_preserves_cohabitants(self):
         board = self.create_board()

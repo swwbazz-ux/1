@@ -23,6 +23,15 @@
     {% if draft.review.entries %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
       <label>Название шаблона <input required name="name" maxlength="128" value="{{ template_name }}"></label>
       <button class="settlement-place-button" name="action" value="save">Сохранить отдельный шаблон</button></form>{% endif %}
+    {% if preparation and draft.review.entries %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="revision" value="{{ draft.revision }}">
+        <input type="hidden" name="preparation_revision" value="{{ preparation.pk }}:{{ preparation.revision }}">
+        <p>В план попадут сотрудники с подтверждённым табельным номером и свободной койкой на подготовительной карте. Заполненные койки сохранятся.</p>
+        <button class="settlement-place-button" name="action" value="apply_to_preparation">Добавить в подготовительную карту</button>
+      </form>
+    {% endif %}
     {% include "settlement/next_housing_rows.html" with snapshot=draft.review %}
   </section>{% endif %}
   {% if recent %}<section class="admin-console-section"><h2>Шаблоны из прошлых расселений</h2><ul>

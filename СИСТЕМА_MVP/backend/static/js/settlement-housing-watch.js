@@ -64,31 +64,70 @@
         floor.addEventListener("change", showFloor);
         selectDorm();
 
-        const dialog = map.querySelector("[data-preparation-dialog]");
-        if (!dialog) return;
+    });
+
+    const dialog = root.querySelector("[data-preparation-dialog]");
+    if (dialog) {
         const form = dialog.querySelector("[data-preparation-seat-form]");
         const query = dialog.querySelector("[data-preparation-query]");
         const results = dialog.querySelector("[data-preparation-results]");
         const selection = dialog.querySelector("[data-preparation-selected]");
         const error = dialog.querySelector("[data-preparation-error]");
         const remove = dialog.querySelector("[data-preparation-remove]");
-        let bed, timer, requestNumber = 0, saving = false;
+        const relocate = dialog.querySelector("[data-preparation-relocate]");
+        let bed, moveSource, timer, requestNumber = 0, saving = false;
 
-        map.addEventListener("click", (event) => {
-            const target = event.target.closest("[data-preparation-bed]");
-            if (!target || target.disabled || saving) return;
+        const roomPanel = dialog.querySelector("[data-preparation-room]");
+        const roomBeds = dialog.querySelector("[data-preparation-room-beds]");
+        const title = dialog.querySelector("[data-preparation-title]");
+        const address = dialog.querySelector("[data-preparation-place-label]");
+
+        function selectBed(target) {
             bed = target;
+            form.hidden = false;
+            roomPanel.hidden = true;
             form.elements.bed.value = bed.dataset.preparationBed;
-            form.elements.employee.value = bed.dataset.preparationPerson;
+            form.elements.employee.value = bed.dataset.occupantId;
             form.elements.shift.value = bed.dataset.preparationShift;
-            selection.textContent = bed.dataset.preparationName;
+            selection.textContent = bed.dataset.occupantName;
+            if (bed.dataset.occupantId) selection.append(" ", window.settlementPersonnelNumber(bed.dataset.personnelNumber));
             query.value = "";
             results.replaceChildren();
             error.textContent = "";
-            remove.hidden = !form.elements.employee.value;
-            dialog.querySelector("[data-preparation-place-label]").textContent = bed.dataset.preparationPlace;
+            remove.hidden = relocate.hidden = !form.elements.employee.value;
+            title.textContent = "Блок " + bed.dataset.blockLabel + " · " + bed.dataset.positionLabel;
+            address.textContent = [bed.dataset.dormitoryLabel, bed.dataset.floorLabel, bed.dataset.roomLabel].join(" · ");
+            dialog.querySelector("[data-preparation-action-title]").textContent =
+                bed.dataset.occupantId ? "Редактировать жильца" : "Заселение на койку " + bed.dataset.bedNumber;
+            if (!dialog.open) dialog.showModal();
+        }
+
+        root.addEventListener("click", (event) => {
+            if (!root.hasAttribute("data-showing-preparation") || saving) return;
+            const target = event.target.closest("[data-preparation-bed]");
+            if (target && target.closest('[data-transfer-status="transferred"]')) {
+                if (moveSource && moveSource !== target) confirmMove(moveSource, target);
+                else selectBed(target);
+                return;
+            }
+            const room = event.target.closest("[data-room-open]")?.closest("[data-room-card]");
+            if (!room) return;
+            form.hidden = true;
+            roomPanel.hidden = false;
+            title.textContent = "Комната " + room.dataset.roomNumber;
+            address.textContent = ["КИС-" + room.dataset.dormitory, room.dataset.floor + " этаж"].join(" · ");
+            roomBeds.replaceChildren(...Array.from(room.querySelectorAll("[data-preparation-bed]"), (item) => {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "settlement-room-bed-card";
+                button.disabled = room.dataset.transferStatus !== "transferred";
+                button.textContent = item.dataset.bedNumber + " · " + (item.dataset.occupantName || (button.disabled ? "Недоступно" : "Свободно"));
+                button.addEventListener("click", () => selectBed(item));
+                return button;
+            }));
             dialog.showModal();
         });
+
         dialog.addEventListener("close", () => {
             window.clearTimeout(timer);
             requestNumber++;
@@ -104,7 +143,7 @@
             if (value.length < 2) return;
             timer = window.setTimeout(async () => {
                 try {
-                    const url = new URL(map.dataset.preparationSearch, window.location.origin);
+                    const url = new URL(dialog.dataset.preparationSearch, window.location.origin);
                     url.searchParams.set("q", value);
                     const response = await fetch(url);
                     if (!response.ok) throw new Error();
@@ -130,15 +169,60 @@
             }, 170);
         });
 
-        async function saveSeat(clear) {
+        function syncBed(target, person) {
+            Object.assign(target.dataset, {
+                occupantId: person?.id ?? "", residentId: person ? "plan:" + person.id : "",
+                occupantName: person?.name ?? "", personnelNumber: person?.personnel_number ?? "",
+                preparationShift: person?.shift ?? "", shiftLabel: person?.shift_label ?? "",
+                tooltipShiftLabel: person?.shift_label ?? "", occupantPhotoUrl: person?.photo_url ?? "",
+                occupied: String(Boolean(person)),
+            });
+            root.dispatchEvent(new CustomEvent("settlement:preparation-updated", {detail: {bed: target}}));
+        }
+
+        const movePicker = root.querySelector("[data-move-picker]");
+        const status = root.querySelector("[data-preparation-status]");
+        const clearMove = () => {
+            if (!moveSource) return;
+            moveSource = null;
+            movePicker.hidden = true;
+        };
+        root.addEventListener("settlement:map-mode-changed", clearMove);
+        movePicker.querySelector("[data-move-cancel]").addEventListener("click", clearMove);
+        relocate.addEventListener("click", () => {
+            moveSource = bed;
+            dialog.close();
+            movePicker.querySelector("[data-move-person]").textContent = bed.dataset.occupantName;
+            movePicker.querySelector("[data-move-hint]").textContent = "Выберите койку для переселения или обмена.";
+            movePicker.hidden = false;
+        });
+        root.addEventListener("settlement:preparation-move", event => confirmMove(event.detail.source, event.detail.target));
+
+        function confirmMove(source, target) {
             if (saving) return;
-            if (!clear && !form.elements.employee.value) {
+            clearMove();
+            const location = ({dataset: d}) => [d.dormitoryLabel, d.floorLabel, d.roomLabel, d.bedNumber].join(" · ");
+            const swap = target.dataset.occupied === "true";
+            const heading = swap ? "Поменять жильцов местами?" : "Переселить сотрудника?";
+            const message = source.dataset.occupantName + " · " + location(source) + "\n" +
+                (swap ? target.dataset.occupantName + " · " : "") + location(target);
+            const submit = () => saveSeat(false, source, target);
+            if (typeof window.openAppConfirmDialog === "function") {
+                window.openAppConfirmDialog(message, submit, 0, swap ? "Поменять местами" : "Переселить", {title: heading});
+            } else if (window.confirm(heading + "\n" + message)) submit();
+        }
+
+        async function saveSeat(clear, source = null, target = bed) {
+            if (saving) return;
+            if (!source && !clear && !form.elements.employee.value) {
                 error.textContent = "Выберите сотрудника из результатов поиска.";
                 return;
             }
             const input = new FormData(form);
-            input.set("revision", map.dataset.preparationRevision);
-            if (clear) input.set("employee", "");
+            input.set("revision", dialog.dataset.preparationRevision);
+            if (clear || source) input.set("employee", "");
+            input.set("bed", target.dataset.preparationBed);
+            if (source) input.set("source_bed", source.dataset.preparationBed);
             saving = true;
             error.textContent = "";
             try {
@@ -146,27 +230,17 @@
                 const payload = await response.json().catch(() => ({}));
                 if (!response.ok) throw new Error(payload.error || "Не удалось сохранить койку.");
                 const person = payload.seat;
-                bed.dataset.preparationPerson = person?.id ?? "";
-                bed.dataset.preparationName = person?.name ?? "";
-                bed.dataset.preparationNumber = person?.personnel_number ?? "";
-                bed.dataset.preparationShift = person?.shift ?? "";
-                bed.dataset.shiftLabel = person?.shift_label ?? "";
-                bed.classList.toggle("is-occupied", Boolean(person));
-                bed.classList.toggle("is-free", !person);
-                bed.setAttribute("aria-label", bed.dataset.preparationPlace + (person ? " · " + person.name : ""));
-                bed.title = person ? person.name + (person.personnel_number ? " · таб. № " + person.personnel_number : "") : "";
-                const initials = bed.querySelector("[data-preparation-initials]");
-                initials.textContent = person?.initials ?? "";
-                initials.hidden = !person;
-                bed.querySelector("[data-preparation-empty]").hidden = Boolean(person);
-                map.dataset.preparationRevision = payload.revision;
-                map.querySelector("[data-preparation-assigned]").textContent = payload.assigned;
+                if (source) syncBed(source, payload.source_seat);
+                syncBed(target, person);
+                dialog.dataset.preparationRevision = payload.revision;
                 root.querySelector("[data-preparation-confirm-revision]").value = payload.revision;
                 root.querySelector("[data-preparation-confirm-count]").textContent = payload.assigned;
-                map.querySelector("[data-preparation-status]").textContent = person ? "Койка сохранена в плане." : "Койка освобождена в плане.";
+                status.textContent = person ? "Койка сохранена в плане." : "Койка освобождена в плане.";
                 dialog.close();
             } catch (failure) {
-                error.textContent = failure.message || "Не удалось сохранить койку.";
+                const message = failure.message || "Не удалось сохранить койку.";
+                if (dialog.open) error.textContent = message;
+                else status.textContent = message;
             } finally {
                 saving = false;
             }
@@ -176,5 +250,5 @@
             saveSeat(false);
         });
         remove.addEventListener("click", () => saveSeat(true));
-    });
+    }
 })();

@@ -296,7 +296,7 @@
     }
 
     function markBeds() {
-        root.querySelectorAll("[data-bed]").forEach(function (bed) {
+        root.querySelectorAll("[data-bed]:not([data-preparation-bed])").forEach(function (bed) {
             var bedId = bed.dataset.bedId;
             var preparation = state.preparations[bedId] || null;
             var temporary = state.temporary[bedId] || null;
@@ -1396,5 +1396,6 @@
     }
 
     root.addEventListener("settlement:checked-in", loadState);
+    root.addEventListener("settlement:map-mode-changed", markBeds);
     loadState();
 }());

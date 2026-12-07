@@ -9,9 +9,19 @@
         floor: "1",
         search: ""
     };
-    var rooms = Array.from(root.querySelectorAll("[data-room-card]"));
-    var dormitorySections = Array.from(root.querySelectorAll("[data-dormitory-section]"));
-    var floorSections = Array.from(root.querySelectorAll("[data-floor-section]"));
+    var mapList = root.querySelector("#settlement-map-list");
+    var preparationFloors = root.querySelector("template[data-preparation-floors]");
+    var currentFloors = preparationFloors ? document.createDocumentFragment() : null;
+    var rooms, dormitorySections, floorSections;
+    var showingPreparation = false;
+
+    function readMap() {
+        rooms = Array.from(mapList.querySelectorAll("[data-room-card]"));
+        dormitorySections = Array.from(mapList.querySelectorAll("[data-dormitory-section]"));
+        floorSections = Array.from(mapList.querySelectorAll("[data-floor-section]"));
+    }
+
+    readMap();
     var watchExtensionDetails = root.querySelector("[data-watch-extensions]");
     var watchExtensionStateNode = root.querySelector("#settlement-watch-extension-state");
     var watchExtensionList = root.querySelector("[data-watch-extension-list]");
@@ -104,6 +114,9 @@
     var mapModeButtons = Array.from(root.querySelectorAll("[data-map-mode]"));
     var mapModePanels = Array.from(root.querySelectorAll("[data-map-mode-panel]"));
     var watchTemplateButton = root.querySelector("[data-watch-template-open]");
+    var fileActions = Array.from(root.querySelectorAll("a[data-preparation-href]")).map(function (link) {
+        return {link: link, current: link.getAttribute("href")};
+    });
     var vacancyToggle = root.querySelector("[data-vacancy-toggle]");
     var planMap = root.querySelector("[data-plan-map]");
     var planStatus = root.querySelector("[data-plan-status]");
@@ -427,7 +440,7 @@
     function syncBedDragHandle(bed) {
         var dragHandle = bed.querySelector("[data-bed-photo-slot]");
         if (!dragHandle) return;
-        if (controlHeld && bed.dataset.occupied === "true" && isTransferredBed(bed) && !bed.disabled) {
+        if ((bed.hasAttribute("data-preparation-bed") || controlHeld) && bed.dataset.occupied === "true" && isTransferredBed(bed) && !bed.disabled) {
             dragHandle.setAttribute("data-bed-drag-handle", "");
             dragHandle.setAttribute("draggable", "true");
         } else {
@@ -834,7 +847,7 @@
 
     function renderWatchExtensions(entries) {
         var markedOccupancies = new Set(entries.map(function (entry) { return String(entry.occupancy_id); }));
-        rooms.forEach(function (room) {
+        if (!showingPreparation) rooms.forEach(function (room) {
             room.querySelectorAll('[data-occupied="true"]').forEach(function (bed) {
                 var onExtension = markedOccupancies.has(bed.dataset.occupancyId);
                 if (onExtension === (bed.dataset.onExtension === "true")) return;
@@ -853,7 +866,7 @@
             return item;
         });
         watchExtensionList.replaceChildren(...items);
-        watchExtensionCount.textContent = String(items.length);
+        watchExtensionCount.textContent = showingPreparation ? "—" : String(items.length);
         watchExtensionEmpty.hidden = items.length > 0;
     }
 
@@ -1546,26 +1559,75 @@
 
     function setMapMode(mode) {
         activeMapMode = mode === "next" ? "next" : "current";
+        const showPreparation = Boolean(preparationFloors && activeMapMode === "next");
+        if (showPreparation !== showingPreparation) {
+            if (!panel.hidden) closePanel();
+            if (openedResident) closeEmployeePanel();
+            const source = showPreparation ? preparationFloors.content : currentFloors;
+            const target = showPreparation ? currentFloors : preparationFloors.content;
+            target.append(...mapList.childNodes);
+            mapList.append(source);
+            showingPreparation = showPreparation;
+            root.toggleAttribute("data-showing-preparation", showingPreparation);
+            readMap();
+            mapMutation++;
+            chosenRoomId = "";
+            chosenResidentId = "";
+            searchInput.value = state.search = "";
+            residentFinder.value = "";
+            refreshRoomOptions();
+            refreshResidentSearch();
+            applyFilters();
+            updateShiftConflicts();
+            root.dispatchEvent(new Event("settlement:map-mode-changed"));
+        }
         const currentExcel = root.querySelector("[data-current-excel]");
-        if (currentExcel) currentExcel.hidden = activeMapMode === "next";
+        fileActions.forEach(function (item) {
+            item.link.href = showingPreparation ? item.link.dataset.preparationHref : item.current;
+        });
+        const liveDate = root.querySelector("[data-watch-current-date]");
+        const arrivalDate = root.querySelector("[data-watch-arrival-date]");
+        liveDate.hidden = showingPreparation;
+        if (arrivalDate) arrivalDate.hidden = !showingPreparation;
+        root.querySelectorAll("[data-unsettled-panel-toggle], [data-external-residents-toggle]").forEach(function (control) {
+            control.disabled = showingPreparation;
+            control.title = showingPreparation ? "Доступно для действующей вахты" : "";
+            const count = control.querySelector("[data-unsettled-toggle-count]");
+            if (count) {
+                if (showingPreparation && count.dataset.actualCount === undefined) {
+                    count.dataset.actualCount = count.textContent;
+                    count.textContent = "—";
+                } else if (!showingPreparation && count.dataset.actualCount !== undefined) {
+                    count.textContent = count.dataset.actualCount;
+                    delete count.dataset.actualCount;
+                }
+            }
+        });
+        if (currentExcel) currentExcel.hidden = activeMapMode === "next" && !showingPreparation;
         const housingWork = root.querySelector("[data-housing-active-work]");
         if (housingWork) housingWork.hidden = activeMapMode === "next";
-        if (watchExtensionDetails) watchExtensionDetails.hidden = activeMapMode === "next";
-        if (watchTemplateButton) watchTemplateButton.hidden = activeMapMode === "next";
+        if (watchExtensionDetails) {
+            watchExtensionDetails.hidden = activeMapMode === "next" && !showingPreparation;
+            watchExtensionDetails.inert = showingPreparation;
+            if (watchExtensionCount) watchExtensionCount.textContent = showingPreparation
+                ? "—" : watchExtensionList.children.length;
+            if (showingPreparation) watchExtensionDetails.open = false;
+        }
+        if (watchTemplateButton) watchTemplateButton.hidden = activeMapMode === "next" && !showingPreparation;
         mapModeButtons.forEach(function (button) {
             var active = button.dataset.mapMode === activeMapMode;
             button.classList.toggle("is-active", active);
             button.setAttribute("aria-pressed", String(active));
         });
         mapModePanels.forEach(function (section) {
-            section.hidden = section.dataset.mapModePanel !== activeMapMode;
+            section.hidden = section.dataset.mapModePanel !== (showingPreparation ? "current" : activeMapMode);
         });
         clearDragState();
         clearPlanDragState();
         if (activeMapMode === "next") {
             endMovePicker();
             cancelBedSwap();
-            loadAutoState(autoCohort && autoCohort.value, 0);
+            if (!showingPreparation) loadAutoState(autoCohort && autoCohort.value, 0);
         }
     }
 
@@ -1586,6 +1648,7 @@
         const result = dialog.querySelector("[data-watch-template-result]");
         const receipt = dialog.querySelector("[data-watch-template-receipt]");
         const heading = dialog.querySelector("h2");
+        let templateUrl = form.action;
         const formTitle = heading.textContent;
         const history = dialog.querySelector("[data-watch-template-history]");
         const list = history.querySelector("ul");
@@ -1600,6 +1663,7 @@
 
         watchTemplateButton.addEventListener("click", async function () {
             const request = ++loading;
+            templateUrl = form.action + (showingPreparation ? "?mode=next" : "");
             heading.textContent = formTitle;
             form.hidden = false;
             receipt.hidden = true;
@@ -1610,11 +1674,12 @@
             result.textContent = "Загружаем…";
             dialog.showModal();
             try {
-                const response = await fetch(form.action, {cache: "no-store"});
+                const response = await fetch(templateUrl, {cache: "no-store"});
                 if (!response.ok) throw new Error("Не удалось загрузить шаблоны. Откройте окно заново.");
                 const data = await response.json();
                 if (request !== loading || !dialog.open) return;
                 workDate = data.work_date;
+                form.dataset.preparationRevision = data.preparation_revision ?? "";
                 name.value = data.default_name;
                 period.replaceChildren(new Option("Без привязки к календарю", ""));
                 data.periods.forEach(item => period.add(new Option(item.name, item.id)));
@@ -1643,11 +1708,12 @@
             save.textContent = "Сохраняем…";
             result.textContent = "";
             try {
-                const response = await fetch(form.action, {
+                const response = await fetch(templateUrl, {
                     method: "POST",
                     headers: {"Content-Type": "application/json", "X-CSRFToken": csrfToken()},
                     body: JSON.stringify({
-                        name: name.value, period_id: period.value ? Number(period.value) : null, work_date: workDate
+                        name: name.value, period_id: period.value ? Number(period.value) : null, work_date: workDate,
+                        preparation_revision: form.dataset.preparationRevision
                     })
                 });
                 const data = await response.json().catch(() => null);
@@ -3131,7 +3197,7 @@
 
     document.addEventListener("keydown", function (event) {
         if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.isComposing
-            || activeMapMode !== "current" || dragSourceBed || relocationSourceBed || moveSource
+            || (!showingPreparation && activeMapMode !== "current") || dragSourceBed || relocationSourceBed || moveSource
             || !/^[0-9\p{L}]$/u.test(event.key)) return;
 
         var input = /^\d$/.test(event.key) ? searchInput : residentFinder;
@@ -3185,6 +3251,7 @@
 
     root.addEventListener("click", function (event) {
         var bed = event.target.closest("[data-bed]");
+        if (showingPreparation && (bed || event.target.closest("[data-room-open]"))) return;
         if (moveSource && (bed || event.target.closest("[data-room-open]"))) {
             if (!bed || bed.disabled || !isTransferredBed(bed) || bed.dataset.occupied === "true") {
                 moveHint.textContent = "Для переселения нажмите свободную койку в переданной комнате.";
@@ -3263,10 +3330,18 @@
         });
     }
 
+    root.addEventListener("settlement:preparation-updated", function (event) {
+        if (!showingPreparation) return;
+        renderMapBed(event.detail.bed);
+        updateShiftConflicts();
+        refreshResidentSearch();
+        updateSelectionSummary();
+    });
+
     var assignmentsPending = false;
     function canRefreshMap() {
         var focused = document.activeElement;
-        return !document.hidden && !saving && !dragSourceBed && !moveSource
+        return !showingPreparation && !document.hidden && !saving && !dragSourceBed && !moveSource
             && (!relocationModal || relocationModal.hidden)
             && !document.querySelector("dialog[open], .app-confirm-modal:not([hidden])")
             && !(focused && root.contains(focused) && focused.matches("input:not([type=search]), textarea, select"));
@@ -3355,7 +3430,7 @@
         if (!button || button.getAttribute("aria-pressed") === "true") return;
         button.classList.add("is-drag-hover");
         dragTabTimer = setTimeout(function () {
-            if (dragSourceBed && controlHeld && activeMapMode === "current") button.click();
+            if (dragSourceBed && (showingPreparation || controlHeld && activeMapMode === "current")) button.click();
             button.classList.remove("is-drag-hover");
         }, 450);
     }
@@ -3379,7 +3454,7 @@
         if (event.target.closest("[data-plan-resident], [data-watch-drag]")) return;
         var handle = event.target.closest("[data-bed-drag-handle]");
         var bed = handle && handle.closest("[data-bed]");
-        if (!controlHeld || moveSource || swapSource || !bed || !isTransferredBed(bed) || bed.dataset.occupied !== "true" || saving) {
+        if ((!controlHeld && !showingPreparation) || moveSource || swapSource || !bed || !isTransferredBed(bed) || bed.dataset.occupied !== "true" || saving) {
             event.preventDefault();
             return;
         }
@@ -3403,7 +3478,7 @@
         }
         var bed = event.target.closest("[data-bed]");
         if (
-            !controlHeld
+            (!controlHeld && !showingPreparation)
             || !bed
             || bed === dragSourceBed
             || !isTransferredBed(bed)
@@ -3421,7 +3496,7 @@
     root.addEventListener("drop", function (event) {
         var targetBed = event.target.closest("[data-bed]");
         if (
-            !controlHeld
+            (!controlHeld && !showingPreparation)
             || !dragSourceBed
             || !targetBed
             || targetBed === dragSourceBed
@@ -3432,6 +3507,10 @@
         event.preventDefault();
         var sourceBed = dragSourceBed;
         clearDragState();
+        if (showingPreparation) {
+            root.dispatchEvent(new CustomEvent("settlement:preparation-move", {detail: {source: sourceBed, target: targetBed}}));
+            return;
+        }
         if (targetBed.dataset.occupied === "true") startBedSwap(sourceBed, targetBed);
         else configureRelocation(sourceBed, targetBed);
     });

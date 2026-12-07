@@ -114,3 +114,37 @@
 .settlement-preparation-other { margin-block: 6px; }
 .settlement-preparation-other + * { min-width: 0; }
 .settlement-housing-watch-dialog input[type="search"] { display: block; box-sizing: border-box; width: 100%; }
+
+.settlement-preparation-editor:not([open]) { display: none; }
+.settlement-preparation-editor[open] {
+    position: fixed;
+    inset: 0 0 0 auto;
+    margin: 0;
+    height: 100dvh;
+    max-height: 100dvh;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--admin-line);
+    color: var(--admin-ink);
+    grid-template-rows: auto minmax(0, 1fr);
+}
+.settlement-preparation-editor::backdrop { background: rgba(32, 54, 59, .42); }
+.settlement-preparation-editor .settlement-placement-panel form { display: grid; gap: 12px; }
+.settlement-preparation-editor .settlement-placement-panel label { display: grid; gap: 4px; }
+.settlement-preparation-editor .settlement-placement-panel input,
+.settlement-preparation-editor .settlement-placement-panel select { min-width: 0; width: 100%; }
+.settlement-preparation-editor [data-preparation-error]:empty,
+.settlement-preparation-editor [data-preparation-selected]:empty { display: none; }
+[data-showing-preparation] [data-watch-extensions] { opacity: .6; }
+
+.settlement-map-entry .settlement-housing-watch-cards .settlement-watch-activation-shortcut {
+    flex: 0 0 auto;
+    min-inline-size: 34px;
+    padding-inline: 8px;
+    text-align: center;
+    font-size: 18px;
+}
+[data-preparation-status] { margin: 0; }
+[data-preparation-status]:empty { display: none; }
+.settlement-preparation-editor form[hidden] { display: none; }

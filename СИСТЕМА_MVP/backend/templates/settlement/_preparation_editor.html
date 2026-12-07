@@ -1,0 +1,46 @@
+<dialog class="settlement-room-panel settlement-preparation-editor" data-preparation-dialog
+        data-preparation-revision="{{ board.revision }}" data-preparation-search="{% url 'settlement_bed_checkin_people' %}"
+        aria-labelledby="preparation-seat-title">
+    <header class="settlement-room-panel-header">
+        <div>
+            <span>Койко-место</span>
+            <h2 id="preparation-seat-title" data-preparation-title></h2>
+            <p data-preparation-place-label></p>
+        </div>
+        <button type="button" class="settlement-room-panel-close" data-watch-dialog-close aria-label="Закрыть панель">×</button>
+    </header>
+    <div class="settlement-room-panel-body">
+        <section class="settlement-room-bed-section" data-preparation-room hidden>
+            <div class="settlement-room-panel-section-title"><h3>Койко-места комнаты</h3></div>
+            <div class="settlement-room-bed-list" data-preparation-room-beds></div>
+        </section>
+        <section class="settlement-placement-panel">
+            <form method="post" class="settlement-bed-checkin-form" action="{% url 'settlement_preparation_bed' board.pk %}" data-preparation-seat-form>
+                {% csrf_token %}
+                <input type="hidden" name="revision">
+                <input type="hidden" name="bed">
+                <input type="hidden" name="employee">
+                <h3 data-preparation-action-title></h3>
+                <label>Фамилия или табельный номер
+                    <input type="search" data-preparation-query autocomplete="off">
+                </label>
+                <div data-preparation-results class="settlement-preparation-results"></div>
+                <p data-preparation-selected></p>
+                <label>Смена
+                    <select name="shift">
+                        <option value="">Не указана</option>
+                        <option value="day">День</option>
+                        <option value="night">Ночь</option>
+                    </select>
+                </label>
+                <p data-preparation-error role="status"></p>
+                <div class="settlement-housing-watch__actions">
+                    <button class="settlement-place-button" type="submit">Сохранить</button>
+                    <button class="settlement-auto-preview-trigger" type="button" data-preparation-relocate>Переселить</button>
+                    <button class="settlement-auto-preview-trigger" type="button" data-preparation-remove>Освободить койку</button>
+                    <button class="settlement-auto-preview-trigger" type="button" data-watch-dialog-close>Отмена</button>
+                </div>
+            </form>
+        </section>
+    </div>
+</dialog>

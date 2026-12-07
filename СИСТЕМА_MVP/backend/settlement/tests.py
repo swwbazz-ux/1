@@ -10117,10 +10117,12 @@ class SettlementFrontendContractTests(TestCase):
         self.assertNotIn('.settlement-bed-preview-row', stylesheet)
         self.assertNotIn('data-auto-settlement-preview-bed', room_card_template)
         self.assertNotIn('preview.employee', room_card_template)
-        self.assertIn('data-bed-hover-card', room_card_template)
-        self.assertIn('data-bed-drag-handle', room_card_template)
-        self.assertIn('draggable="false"', room_card_template)
-        hover_card = room_card_template.split('data-bed-hover-card', 1)[1].split('>', 1)[0]
+        bed_template = (Path(__file__).resolve().parents[1] / 'templates/settlement/_map_bed.html').read_text(encoding='utf-8')
+        self.assertIn('settlement/_map_bed.html', room_card_template)
+        self.assertIn('data-bed-hover-card', bed_template)
+        self.assertIn('data-bed-drag-handle', bed_template)
+        self.assertIn('draggable="false"', bed_template)
+        hover_card = bed_template.split('data-bed-hover-card', 1)[1].split('>', 1)[0]
         self.assertNotIn('data-bed-drag-handle', hover_card)
         self.assertIn('.settlement-bed-hover-card', stylesheet)
         self.assertIn('.settlement-room:has(.settlement-bed.is-occupied:hover)', stylesheet)

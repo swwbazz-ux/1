@@ -1,3 +1,6 @@
+from collections import Counter
+from types import SimpleNamespace
+
 from django import forms
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -47,6 +50,7 @@ class PreparationSetupForm(forms.Form):
 class PreparationBedForm(forms.Form):
     revision = forms.IntegerField(min_value=1)
     bed = forms.CharField(max_length=64)
+    source_bed = forms.CharField(max_length=64, required=False)
     employee = forms.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
     shift = forms.ChoiceField(choices=list(SHIFT_LABELS.items()), required=False)
 
@@ -55,7 +59,7 @@ def watch_label(employee):
     return 'Вахта · ' + employee.full_name.split()[0]
 
 
-def preparation_context(rooms):
+def preparation_context(rooms, *, employee_photo_url):
     boards = {
         board.state: board for board in HousingPreparation.objects.exclude(
             state=HousingPreparation.State.ARCHIVED,
@@ -69,15 +73,37 @@ def preparation_context(rooms):
     employees = Employee.objects.in_bulk({
         seat['employee'] for board in boards.values() for seat in board.beds.values()
     })
-    for room in rooms:
-        for bed in room.beds.all():
-            bed.prepared_next = _seat_display(draft.beds.get(bed.stable_id), employees) if draft else None
-            bed.prepared_active = _seat_display(active.beds.get(bed.stable_id), employees) if active else None
+    if draft or active:
+        for room in rooms:
+            room.prepared_occupied = 0
+            for bed in room.beds.all():
+                if draft:
+                    person = _seat_display(draft.beds.get(bed.stable_id), employees)
+                    bed.prepared_map_bed = _map_bed(bed, person, employees, employee_photo_url)
+                    room.prepared_occupied += bool(person)
+                if active:
+                    bed.prepared_active = _seat_display(active.beds.get(bed.stable_id), employees)
+            room.prepared_free = len(room.beds.all()) - room.prepared_occupied
     return {
         'draft': draft, 'active': active, 'current_label': current_label,
         'next_label': watch_label(draft.incoming_deputy) if draft else '',
         'setup_form': PreparationSetupForm() if not draft else None,
     }
+
+
+def _map_bed(bed, person, employees, photo_url):
+    result = SimpleNamespace(stable_id=bed.stable_id, position=bed.position)
+    if person:
+        result.active_occupancy = SimpleNamespace(
+            resident_id=f"plan:{person['id']}", resident=SimpleNamespace(employee_id=person['id']),
+        )
+        result.occupant_name = person['name']
+        result.personnel_number = person['personnel_number']
+        result.occupant_photo_url = photo_url(employees[person['id']])
+        result.shift_label = person['shift_label']
+        result.tooltip_shift_label = person['shift_label']
+        result.preparation_shift = person['shift']
+    return result
 
 
 def _seat_display(seat, employees):
@@ -110,11 +136,28 @@ def assign_preparation_bed(*, board_id, data):
     if not board or board.revision != data['revision']:
         raise ValidationError('Карта изменилась в другой вкладке. Обновите её и повторите.')
     code = data['bed']
-    if not PhysicalBed.objects.filter(
-        stable_id=code, room__dormitory__number__in=('5', '6'), room__dormitory__is_active=True,
+    source = data['source_bed']
+    bed_codes = {code, source} if source else {code}
+    available = PhysicalBed.objects.filter(
+        stable_id__in=bed_codes, room__dormitory__number__in=('5', '6'), room__dormitory__is_active=True,
         room__dormitory__kind='own', room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
-    ).exists():
+    ).count()
+    if available != len(bed_codes):
         raise ValidationError('Койка недоступна на плане подготовки.')
+    if source:
+        origin = board.beds.get(source)
+        if not origin or source == code:
+            raise ValidationError('Выберите другую койку и проверьте размещение жильца.')
+        destination = board.beds.pop(code, None)
+        board.beds[code] = board.beds.pop(source)
+        if destination:
+            board.beds[source] = destination
+        employees = Employee.objects.in_bulk({seat['employee'] for seat in (origin, destination) if seat})
+
+        board.revision += 1
+        board.save(update_fields=['beds', 'revision'])
+        return board, _seat_display(origin, employees), _seat_display(destination, employees)
+
     employee = None
     if data['employee']:
         employee = Employee.objects.filter(
@@ -132,7 +175,46 @@ def assign_preparation_bed(*, board_id, data):
             board.beds.pop(code, None)
         board.revision += 1
         board.save(update_fields=['beds', 'revision'])
-    return board, _seat_display(new_seat, {employee.pk: employee} if employee else {})
+    return board, _seat_display(new_seat, {employee.pk: employee} if employee else {}), None
+
+
+@transaction.atomic
+def fill_preparation_from_excel(*, board_token, entries):
+    board = HousingPreparation.objects.select_for_update().filter(state=HousingPreparation.State.DRAFT).first()
+    if not board or board_token != f'{board.pk}:{board.revision}':
+        raise ValidationError('Подготовительная карта изменилась. Проверьте расселение и повторите.')
+    employees = Employee.objects.filter(
+        pk__in=[entry['employee_id'] for entry in entries if entry['employee_id']],
+        is_active=True, status=Employee.Status.ACTIVE,
+    ).in_bulk()
+    available = set(PhysicalBed.objects.filter(
+        stable_id__in=[entry['bed_id'] for entry in entries if entry['bed_id']],
+        room__dormitory__number__in=('5', '6'), room__dormitory__is_active=True,
+        room__dormitory__kind='own', room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+    ).values_list('stable_id', flat=True))
+    employee_counts = Counter(entry['employee_id'] for entry in entries if entry['employee_id'])
+    bed_counts = Counter(entry['bed_id'] for entry in entries if entry['bed_id'])
+    assigned = {seat['employee'] for seat in board.beds.values()}
+    shift_codes = {label: code for code, label in SHIFT_LABELS.items()}
+    added = skipped = 0
+    for entry in entries:
+        code = entry['bed_id']
+        employee = employees.get(entry['employee_id'])
+        if (
+            not employee or not entry['workbook_personnel_number']
+            or entry['workbook_personnel_number'] != employee.personnel_number
+            or employee_counts[employee.pk] != 1 or bed_counts[code] != 1
+            or code not in available or code in board.beds or employee.pk in assigned
+        ):
+            skipped += 1
+            continue
+        board.beds[code] = {'employee': employee.pk, 'shift': shift_codes.get(entry['shift'], '')}
+        assigned.add(employee.pk)
+        added += 1
+    if added:
+        board.revision += 1
+        board.save(update_fields=['beds', 'revision'])
+    return added, skipped
 
 
 @transaction.atomic

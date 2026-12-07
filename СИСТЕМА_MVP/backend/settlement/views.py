@@ -53,7 +53,7 @@ from .watch_arrival_transfer import (
 from .housing_watch import CHECKIN_PREFIX, change_housing_watch, housing_checkin_context, watch_map_context
 from .housing_preparation import (
     PreparationBedForm, PreparationSetupForm, activate_preparation, assign_preparation_bed,
-    make_preparation, preparation_context, watch_label,
+    fill_preparation_from_excel, make_preparation, preparation_context, watch_label,
 )
 
 from .control import (
@@ -87,7 +87,7 @@ from .resolver import resolve_ready_arrivals
 from .cohort_readiness import build_arrival_roster_cohort_overview, build_arrival_roster_cohort_readiness
 from .current_housing_draft import CurrentHousingDraft, CurrentHousingDraftStorage
 from .current_housing_export import build_current_housing_export
-from .watch_templates import active_template_periods, save_watch_template, store_watch_snapshot
+from .watch_templates import active_template_periods, save_preparation_template, save_watch_template, store_watch_snapshot
 from .next_housing import next_housing_snapshot
 from .current_housing_import import (
     MANUAL_BED_BLOCKERS,
@@ -116,6 +116,7 @@ from .fund import (
 from .intervals import occupancy_interval
 from .models import (
     EmployeeBedOccupancy,
+    HousingPreparation,
     PhysicalBed,
     PhysicalRoom,
     SettlementCohort,
@@ -1602,12 +1603,22 @@ def settlement_current_housing_export_view(request):
         return JsonResponse({'ok': False, 'error': 'Нет доступа к расселению.'}, status=403)
     moment = timezone.now()
     rooms = list(_clerk_map_rooms(moment))
-    _attach_occupancy_view(rooms, moment)
+    draft = None
+    if request.GET.get('mode') == 'next':
+        context = preparation_context(rooms, employee_photo_url=_employee_photo_url)
+        draft = context['draft']
+        if not draft:
+            return JsonResponse({'error': 'Подготовительная карта не создана.'}, status=404)
+    else:
+        _attach_occupancy_view(rooms, moment)
     return FileResponse(
-        build_current_housing_export(rooms, moment),
+        build_current_housing_export(rooms, moment, draft=draft),
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         as_attachment=True,
-        filename=f'Текущее расселение {business_localtime(moment):%Y-%m-%d}.xlsx',
+        filename=(
+            f'Расселение {watch_label(draft.incoming_deputy)} {draft.arrival_from:%Y-%m-%d}.xlsx'
+            if draft else f'Текущее расселение {business_localtime(moment):%Y-%m-%d}.xlsx'
+        ),
     )
 
 
@@ -1640,6 +1651,14 @@ def next_housing_import_view(request):
                 candidate = CurrentHousingDraft.from_workbook(file.name, file.read(MAX_FILE_SIZE + 1), form.cleaned_data['as_of'])
                 storage.save(candidate.with_review(next_housing_snapshot(candidate)))
                 return redirect('next_housing_import')
+            if action == 'apply_to_preparation':
+                if not draft or request.POST.get('revision') != draft.revision:
+                    raise ValidationError('Файл для сверки изменился. Проверьте открытый предпросмотр.')
+                added, skipped = fill_preparation_from_excel(
+                    board_token=request.POST.get('preparation_revision'), entries=draft.review['entries'],
+                )
+                messages.success(request, f'Добавлено в план из Excel: {added}. Пропущено: {skipped}.')
+                return redirect(reverse('settlement_map') + '?mode=next')
             if action == 'save':
                 if not draft or request.POST.get('revision') != draft.revision:
                     raise ValidationError('Файл для сверки изменился. Проверьте открытый предпросмотр.')
@@ -1662,6 +1681,7 @@ def next_housing_import_view(request):
         'access': access, 'clerk_active_section': 'settlement', 'form': form, 'draft': draft,
         'template_name': name or (draft.filename.rsplit('.', 1)[0][:128] if draft else ''),
         'recent': recent, 'error': error,
+        'preparation': HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).first(),
     }, status=400 if form.errors else status)
 
 
@@ -1679,7 +1699,18 @@ def settlement_watch_templates_view(request):
     access = settlement_clerk_access_from_request(request)
     if not access:
         return JsonResponse({'error': 'Нет доступа к расселению.'}, status=403)
+    planned = request.GET.get('mode') == 'next'
     if request.method == 'GET':
+        if planned:
+            draft = HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).select_related('incoming_deputy').first()
+            if draft is None:
+                return JsonResponse({'error': 'Подготовительная карта не создана.'}, status=404)
+            return JsonResponse({
+                'work_date': draft.arrival_from.isoformat(), 'default_name': watch_label(draft.incoming_deputy),
+                'preparation_revision': f'{draft.pk}:{draft.revision}',
+                'periods': [], 'recent': [_watch_template_link(template) for template in
+                    SettlementWatchTemplate.objects.filter(snapshot__source_kind='next_preparation').defer('snapshot')[:8]],
+            })
         work_date = production_work_date(timezone.now())
         periods = list(active_template_periods(work_date))
         return JsonResponse({
@@ -1700,6 +1731,20 @@ def settlement_watch_templates_view(request):
             raise ValueError
     except (ValueError, ValidationError):
         return JsonResponse({'error': 'Укажите название шаблона длиной до 128 символов.'}, status=400)
+
+    if planned:
+        with transaction.atomic():
+            moment = timezone.now()
+            rooms = list(_clerk_map_rooms(moment))
+            draft = HousingPreparation.objects.select_for_update().filter(state=HousingPreparation.State.DRAFT).first()
+            if draft is None or payload.get('preparation_revision') != f'{draft.pk}:{draft.revision}':
+                return JsonResponse({'error': 'Подготовительная карта изменилась. Откройте свежую версию.'}, status=409)
+            preparation_context(rooms, employee_photo_url=_employee_photo_url)
+            template, created = save_preparation_template(rooms=rooms, draft=draft, moment=moment, name=name, access=access)
+        return JsonResponse({
+            'template': _watch_template_link(template), 'occupied_beds': template.snapshot['occupied_beds'],
+            'marked_beds': template.snapshot['marked_beds'], 'created': created,
+        }, status=201 if created else 200)
 
     with transaction.atomic():
         # Use the same shared lock as assignments to physical beds. Saving a
@@ -1784,7 +1829,7 @@ def settlement_map_view(request):
         room.anchor_types = anchor_types_by_room.get(room.pk, frozenset())
     if auto_settlement_preview is not None:
         _attach_auto_settlement_preview(rooms, auto_settlement_preview)
-    preparation = preparation_context(rooms)
+    preparation = preparation_context(rooms, employee_photo_url=_employee_photo_url)
     dormitories = _dormitory_views(rooms)
     total_beds = sum(room.capacity for room in rooms)
     transferred_rooms = sum(room.is_transferred for room in rooms)
@@ -1870,10 +1915,15 @@ def settlement_preparation_bed_view(request, board_id):
     if not form.is_valid():
         return JsonResponse({'error': 'Проверьте выбранного сотрудника, койку и смену.'}, status=400)
     try:
-        board, person = assign_preparation_bed(board_id=board_id, data=form.cleaned_data)
+        board, person, source_person = assign_preparation_bed(board_id=board_id, data=form.cleaned_data)
     except ValidationError as error:
         return JsonResponse({'error': ' '.join(error.messages)}, status=409)
-    return JsonResponse({'seat': person, 'revision': board.revision, 'assigned': len(board.beds)})
+    for seat in (person, source_person):
+        if seat:
+            seat['photo_url'] = _employee_photo_url(Employee.objects.get(pk=seat['id']))
+    return JsonResponse({
+        'seat': person, 'source_seat': source_person, 'revision': board.revision, 'assigned': len(board.beds),
+    })
 
 
 class PreparationActivationForm(forms.Form):
