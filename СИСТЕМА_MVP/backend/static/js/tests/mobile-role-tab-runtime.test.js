@@ -1041,6 +1041,11 @@ test("Excavator downtime status applies only the latest connected-shell response
         "function syncDowntimeStatus()",
         "Excavator downtime status sync"
     );
+    const freshFieldEventsSource = extractBraceBlock(
+        EXCAVATOR_SOURCE,
+        "function hasFreshExcavatorFieldEvents()",
+        "Fresh Excavator field events"
+    );
     const pendingRequests = [];
     const applied = [];
     const cleared = [];
@@ -1059,6 +1064,7 @@ test("Excavator downtime status applies only the latest connected-shell response
         `
         var downtimeActionPending = false;
         var downtimeStatusSyncGeneration = 0;
+        ${freshFieldEventsSource}
         ${source}
         context.sync = syncDowntimeStatus;
         `,
@@ -1072,6 +1078,7 @@ test("Excavator downtime status applies only the latest connected-shell response
             },
             shell,
             eventsScreen,
+            window: {eoExcavatorTransportEvents: []},
             fetch: fakeFetch,
             applyActiveDowntime(payload) {
                 applied.push(payload.id);

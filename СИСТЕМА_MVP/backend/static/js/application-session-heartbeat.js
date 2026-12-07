@@ -14,6 +14,7 @@
     var lastAttemptAt = 0;
     var requestStartedAt = 0;
     var identityHydrated = false;
+    var driverWorkerReport = null;
     var installationId = browserInstallationId();
     var state = {
         lastSuccessAtMs: 0,
@@ -153,6 +154,27 @@
         diagnostic(cause, previous);
     }
 
+    function readDriverWorkerVersion() {
+        var worker = window.navigator.serviceWorker?.controller;
+        if (!worker) return "";
+        if (driverWorkerReport?.worker === worker) return driverWorkerReport.version;
+        var runtime = window.__driverPwaUpdateRuntime;
+        if (typeof runtime?.requestWorkerVersion !== "function") return "";
+
+        // GET_VERSION идёт к текущему контроллеру. Ответ пригодится следующему heartbeat.
+        var report = {worker: worker, version: ""};
+        driverWorkerReport = report;
+        Promise.resolve().then(function () {
+            return runtime.requestWorkerVersion(worker);
+        }).catch(function () {
+            return "";
+        }).then(function (version) {
+            report.version = version || "";
+            if (!report.version && driverWorkerReport === report) driverWorkerReport = null;
+        });
+        return "";
+    }
+
     function send() {
         if (!identityHydrated || !active() || ownerGeneration) return;
         // Focus alone cannot turn the 30-second presence clock into another poll.
@@ -178,6 +200,10 @@
         body.set("installation_id", installationId);
         var dataset = document.body?.dataset || {};
         body.set("connection_state", dataset.connectionState || "unknown");
+        if (dataset.appRoleCode === "driver" && window.driverLoadedShellVersion) {
+            body.set("driver_web_version", window.driverLoadedShellVersion);
+            body.set("driver_worker_version", readDriverWorkerVersion());
+        }
         var observedVersion = dataset.operationalObservedVersion;
         var appliedVersion = dataset.operationalAppliedVersion || dataset.operationalStateVersion;
         var pendingVersion = dataset.operationalPendingVersion;

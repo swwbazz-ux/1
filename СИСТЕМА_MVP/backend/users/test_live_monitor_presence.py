@@ -373,6 +373,55 @@ class LiveMonitorPresenceTests(TestCase):
         self.assertContains(monitor, '84 мс')
         self.assertContains(monitor, 'v710')
 
+    def test_driver_web_version_is_reported_by_foreground_and_survives_native_poll(self):
+        heartbeat = reverse('application_session_heartbeat')
+        report = {
+            'path': '/driver/',
+            'applied_version': '711',
+            'driver_web_version': 'driver-mobile-shell-v397',
+            'driver_worker_version': 'driver-mobile-shell-v396',
+        }
+        self.assertEqual(self.driver.post(heartbeat, report).status_code, 204)
+        monitor = self._monitor()
+        self.assertContains(monitor, 'Веб-версия')
+        self.assertContains(monitor, '<dd>v397</dd>', html=True)
+        self.assertContains(monitor, 'Кэш v396')
+        self.assertContains(monitor, 'Версия данных')
+        self.assertContains(monitor, '<dd>v711</dd>', html=True)
+
+        self.assertEqual(self.driver.get(
+            reverse('operational_state_version'),
+            {'include_events': '0', 'role_app_code': 'driver'},
+            HTTP_HOST='driver.localhost',
+            HTTP_USER_AGENT='CopperResourcesNative/driver/0.1.30',
+            HTTP_X_APP_CONNECTION_STATE='ok',
+        ).status_code, 200)
+        monitor = self._monitor()
+        self.assertContains(monitor, 'APK Android · 0.1.30')
+        self.assertContains(monitor, '<dd>v397</dd>', html=True)
+
+        report['driver_worker_version'] = 'driver-mobile-shell-v397'
+        self.assertEqual(self.driver.post(heartbeat, report).status_code, 204)
+        monitor = self._monitor()
+        self.assertContains(monitor, '<dd>v397</dd>', html=True)
+        self.assertNotContains(monitor, 'Кэш v396')
+
+    def test_driver_web_version_is_not_guessed_from_apk_or_invalid_report(self):
+        response = self.driver.post(
+            reverse('application_session_heartbeat'),
+            {
+                'path': '/driver/',
+                'client_version': '0.1.30',
+                'driver_web_version': 'other-role-shell-v397',
+                'driver_worker_version': 'driver-mobile-shell-v397',
+            },
+        )
+        self.assertEqual(response.status_code, 204)
+        monitor = self._monitor()
+        self.assertContains(monitor, 'Веб-версия')
+        self.assertContains(monitor, 'Нет отчёта')
+        self.assertNotContains(monitor, '<dd>v397</dd>', html=True)
+
     def test_invalid_connection_evidence_is_bounded_and_sanitized(self):
         response = self.driver.post(
             reverse('application_session_heartbeat'),

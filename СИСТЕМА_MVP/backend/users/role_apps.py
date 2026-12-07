@@ -237,7 +237,7 @@ ROLE_APPS = (
         icon_slug='driver',
         manifest_url='/driver.webmanifest',
         service_worker_url='/driver-sw.js',
-        shell_version='driver-mobile-shell-v397',
+        shell_version='driver-mobile-shell-v398',
     ),
     RoleApp(
         role_code='excavator_operator',
@@ -667,9 +667,10 @@ def add_release_static_cache(worker_script, role_code):
     if role_code in {'driver', 'excavator_operator'}:
         release_static_paths.extend([
             '/static/js/client-error-report.js',
-            '/static/js/application-session-heartbeat.js',
             '/static/js/native-background-connection-v1.js',
         ])
+    if role_code == 'excavator_operator':
+        release_static_paths.append('/static/js/application-session-heartbeat.js')
     if role_code != 'dispatcher':
         release_static_paths.insert(0, '/static/css/app.css')
     release_helper = RELEASE_STATIC_SERVICE_WORKER_JS.replace(

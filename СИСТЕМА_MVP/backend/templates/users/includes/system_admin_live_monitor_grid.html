@@ -91,6 +91,22 @@
                                 <dd>{{ row.presence.connection.probe.label }}</dd>
                                 <small>{% if row.presence.connection.probe.status == 'acknowledged' %}ответ за {{ row.presence.connection.probe.roundtrip_ms }} мс{% elif row.presence.connection.probe.requested_at %}отправлена {{ row.presence.connection.probe.requested_at|date:"H:i:s" }}{% elif row.can_probe_connection %}готова к запуску{% elif row.has_probe_push %}APK требует обновления{% else %}push не зарегистрирован{% endif %}</small>
                             </div>
+                            {% if card.app.role_code == 'driver' %}
+                                <div class="is-driver-web-version">
+                                    <dt>Веб-версия</dt>
+                                    <dd>{{ row.driver_web_version.version|default:"—" }}</dd>
+                                    {% if row.driver_web_version %}
+                                        {% if not row.driver_web_version.worker_version %}
+                                            <small>Кэш без отметки</small>
+                                        {% elif row.driver_web_version.worker_version != row.driver_web_version.version %}
+                                            <small>Кэш {{ row.driver_web_version.worker_version }}</small>
+                                        {% endif %}
+                                        <small>Отчёт {{ row.driver_web_version.received_at|date:"H:i:s" }}</small>
+                                    {% else %}
+                                        <small>Нет отчёта</small>
+                                    {% endif %}
+                                </div>
+                            {% endif %}
                         </dl>
 
                         <div class="admin-live-person-actions">
