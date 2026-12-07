@@ -13,6 +13,7 @@ function runHeartbeat({
     userAgent = "Mozilla/5.0", nativeApp = false, nativeVersion = "",
     standalone = false, iosStandalone = false, hidden = false, deferred = false,
     nativeInstallationId = "", nativeIdentityNeverResolves = false,
+    roleCode = "", loadedShellVersion = "", serviceWorker = undefined,
 } = {}) {
     const requests = [], events = [];
     const listeners = new Map(), timers = new Map();
@@ -22,6 +23,8 @@ function runHeartbeat({
         body: {dataset: {
             nativeApp: nativeApp ? "true" : "false",
             nativeClientVersion: nativeVersion,
+            appRoleCode: roleCode,
+            appShellVersion: "driver-mobile-shell-v399",
             connectionState: "ok",
             operationalObservedVersion: "712",
             operationalAppliedVersion: "711",
@@ -33,7 +36,11 @@ function runHeartbeat({
     };
     const window = {
         location: {pathname: "/driver/"},
-        navigator: {userAgent, standalone: iosStandalone, onLine: true},
+        navigator: {userAgent, standalone: iosStandalone, onLine: true, serviceWorker},
+        driverLoadedShellVersion: loadedShellVersion,
+        __driverPwaUpdateRuntime: {
+            requestWorkerVersion(worker) {return Promise.resolve(worker.version);},
+        },
         AbortController,
         CustomEvent: function (type, options) {this.type = type; this.detail = options.detail;},
         dispatchEvent(event) {events.push(event);},
@@ -102,6 +109,29 @@ test("native APK heartbeat waits for shared Android identity and reports canonic
     assert.equal(requests[0].body.get("applied_version"), "711");
     assert.equal(requests[0].body.get("pending_version"), "713");
     assert.equal(requests[0].body.get("probe_capable"), "1");
+});
+
+test("driver heartbeat reports executed shell and actual controller without another HTTP request", async () => {
+    const serviceWorker = {controller: {version: "driver-mobile-shell-v396"}};
+    const r = runHeartbeat({
+        roleCode: "driver", loadedShellVersion: "driver-mobile-shell-v397", serviceWorker,
+    });
+    assert.equal(r.requests.length, 1);
+    assert.equal(r.requests[0].body.get("driver_web_version"), "driver-mobile-shell-v397");
+    assert.equal(r.requests[0].body.get("driver_worker_version"), "");
+    await settle();
+    r.advance(30000); r.runTimers(30000);
+    assert.equal(r.requests.length, 2);
+    assert.equal(r.requests[1].body.get("driver_worker_version"), "driver-mobile-shell-v396");
+    await settle();
+    serviceWorker.controller = {version: "driver-mobile-shell-v397"};
+    r.advance(30000); r.runTimers(30000);
+    assert.equal(r.requests.length, 3);
+    assert.equal(r.requests[2].body.get("driver_worker_version"), "");
+    await settle();
+    r.advance(30000); r.runTimers(30000);
+    assert.equal(r.requests.length, 4);
+    assert.equal(r.requests[3].body.get("driver_worker_version"), "driver-mobile-shell-v397");
 });
 
 test("native identity lookup has a bounded web identity fallback", async () => {

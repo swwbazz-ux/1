@@ -9,6 +9,8 @@ from django.utils import timezone
 
 
 CONNECTION_EVIDENCE_CACHE_PREFIX = 'application-connection-evidence-v1'
+DRIVER_WEB_VERSION_CACHE_PREFIX = 'driver-web-version-v1'
+DRIVER_WEB_VERSION_PATTERN = re.compile(r'driver-mobile-shell-(v[1-9][0-9]{0,5})')
 CONNECTION_PROBE_CACHE_PREFIX = 'application-connection-probe-v1'
 CONNECTION_PROBE_ACK_CACHE_PREFIX = 'application-connection-probe-ack-v1'
 CONNECTION_EVIDENCE_TTL_SECONDS = 15 * 60
@@ -26,6 +28,28 @@ CHANNEL_LABELS = {
 
 def _evidence_cache_key(session_key):
     return f'{CONNECTION_EVIDENCE_CACHE_PREFIX}:{session_key}'
+
+
+def _driver_web_version_cache_key(session_key):
+    return f'{DRIVER_WEB_VERSION_CACHE_PREFIX}:{session_key}'
+
+
+def driver_web_versions_by_session_keys(session_keys):
+    keys = {
+        session_key: _driver_web_version_cache_key(session_key)
+        for session_key in session_keys if session_key
+    }
+    cached = cache.get_many(keys.values()) if keys else {}
+    return {
+        session_key: cached[key]
+        for session_key, key in keys.items()
+        if isinstance(cached.get(key), dict)
+    }
+
+
+def _driver_version_label(value):
+    match = DRIVER_WEB_VERSION_PATTERN.fullmatch(str(value or '').strip())
+    return match.group(1) if match else ''
 
 
 def _probe_cache_key(access_id, app_code):
@@ -80,6 +104,8 @@ def connection_evidence_from_request(request, *, presence_kind):
         'rtt_ms': value('rtt_ms', 'X-App-Heartbeat-Rtt-Ms'),
         'probe_id': value('probe_id', 'X-App-Presence-Probe'),
         'probe_capable': value('probe_capable', 'X-App-Presence-Probe-Capable'),
+        'driver_web_version': post.get('driver_web_version', ''),
+        'driver_worker_version': post.get('driver_worker_version', ''),
     }
     connection_state = str(raw['connection_state'] or '').strip()
     if connection_state not in CONNECTION_STATES:
@@ -113,6 +139,8 @@ def connection_evidence_from_request(request, *, presence_kind):
             raw['probe_id'],
             PROBE_ID_PATTERN,
         ),
+        'driver_web_version': _driver_version_label(raw['driver_web_version']),
+        'driver_worker_version': _driver_version_label(raw['driver_worker_version']),
     }
 
 
@@ -148,6 +176,20 @@ def record_application_connection_evidence(
         payload,
         CONNECTION_EVIDENCE_TTL_SECONDS,
     )
+
+    # A native heartbeat can replace the connection evidence between web reports.
+    # Keep the web observation under its own key and preserve its original time.
+    web_version = evidence.get('driver_web_version')
+    if app_code == 'driver' and payload['channel'] == 'foreground' and web_version:
+        cache.set(
+            _driver_web_version_cache_key(session_key),
+            {
+                'version': web_version,
+                'worker_version': evidence.get('driver_worker_version', ''),
+                'received_at': now,
+            },
+            CONNECTION_EVIDENCE_TTL_SECONDS,
+        )
 
     probe_id = evidence.get('probe_id', '')
     if not probe_id:

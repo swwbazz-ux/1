@@ -1,5 +1,9 @@
 /* Экран водителя: сборка и привязка обработчиков при открытии страницы.
    Остальные части лежат в соседних driver-shift-*.js и подключаются раньше. */
+if (typeof document !== "undefined" && document.currentScript?.src) {
+    window.driverLoadedShellVersion = new URL(document.currentScript.src).searchParams.get("v") || "";
+}
+
 window.bindDriverMobileShell = function (preferredTab) {
     var shell = document.querySelector("[data-driver-shell]");
     if (!shell) {

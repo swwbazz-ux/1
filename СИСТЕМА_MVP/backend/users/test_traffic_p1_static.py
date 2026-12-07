@@ -146,9 +146,15 @@ class StableStaticReleaseTrafficRegressionTests(SimpleTestCase):
                 if role_code in {'driver', 'excavator_operator'}:
                     expected_paths.update({
                         '/static/js/client-error-report.js',
-                        '/static/js/application-session-heartbeat.js',
                         '/static/js/native-background-connection-v1.js',
                     })
+                if role_code == 'excavator_operator':
+                    expected_paths.add('/static/js/application-session-heartbeat.js')
+                elif role_code == 'driver':
+                    self.assertIn(
+                        f'/static/js/application-session-heartbeat.js?v={app.shell_version}',
+                        core_assets.group(1),
+                    )
                 self.assertEqual(set(json.loads(declared_paths.group(1))), expected_paths)
                 for core_url in re.findall(r'"([^"\n]+)"', core_assets.group(1)):
                     path = core_url.split('?', 1)[0]

@@ -13,7 +13,7 @@ from shifts.services import equipment_is_truck
 from trips.dispatcher_duty import record_foreground_heartbeat
 
 from .active_role import active_access_for_employee_role, latest_active_role_access
-from .application_connection import begin_application_connection_probe
+from .application_connection import begin_application_connection_probe, driver_web_versions_by_session_keys
 from .live_monitor import (
     PRESENCE_FOREGROUND,
     OBSERVER_MODE_CONTROL,
@@ -128,6 +128,9 @@ def build_live_monitor_context(request, access):
         sessions_by_app[session.app_code].append(session)
         sessions_by_access[session.access_id].append(session)
 
+    driver_web_versions = driver_web_versions_by_session_keys(
+        session.session_key for session in sessions_by_app.get('driver', [])
+    )
     shifts_by_app = defaultdict(list)
     for shift in open_shifts:
         app_code = _legacy_shift_app_code(shift, accesses_by_employee)
@@ -202,6 +205,16 @@ def build_live_monitor_context(request, access):
             )
             row.update(presence)
             row['presence'] = presence
+            if app.role_code == 'driver':
+                row['driver_web_version'] = max(
+                    (
+                        driver_web_versions[session.session_key]
+                        for session in row['sessions']
+                        if session.session_key in driver_web_versions
+                    ),
+                    key=lambda report: report['received_at'],
+                    default=None,
+                )
             row.pop('_client_badges', None)
             if target_access and row['is_online']:
                 online_access_ids.add(target_access.pk)

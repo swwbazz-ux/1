@@ -1,8 +1,8 @@
-СИСТЕМА_MVP/backend/core/signals.py
-СИСТЕМА_MVP/backend/static/js/driver-free-bucket-v1.js
-СИСТЕМА_MVP/backend/static/js/realtime-client.js
+СИСТЕМА_MVP/backend/static/js/application-session-heartbeat.js
+СИСТЕМА_MVP/backend/static/js/driver-shift-v1.js
 СИСТЕМА_MVP/backend/templates/base.html
-СИСТЕМА_MVP/backend/templates/users/driver_shift.html
+СИСТЕМА_MVP/backend/templates/users/includes/system_admin_live_monitor_grid.html
+СИСТЕМА_MVP/backend/users/application_connection.py
+СИСТЕМА_MVP/backend/users/live_monitor_views.py
 СИСТЕМА_MVP/backend/users/role_apps.py
-СИСТЕМА_MVP/backend/users/urls.py
 СИСТЕМА_MVP/backend/users/views.py
