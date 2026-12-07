@@ -589,11 +589,11 @@
 
         function scheduleRetry(events) {
             if (retryTimer) { root.clearTimeout(retryTimer); retryTimer = null; }
+            if (documentHidden() || (root.navigator && root.navigator.onLine === false)) return;
             var now = Date.now();
-            var due = events.filter(function (event) {
-                return event.sync_state === "pending" && Number(event.next_retry_at || 0) > now;
-            }).map(function (event) { return Number(event.next_retry_at); }).sort(function (a, b) { return a - b; })[0];
-            if (!due || documentHidden()) return;
+            var plan = deliveryPlan(events, now);
+            var due = plan.batch.length ? now : plan.nextRetryAt;
+            if (!due) return;
             retryTimer = root.setTimeout(function () { retryTimer = null; flush(); }, Math.max(250, due - now));
             if (retryTimer && typeof retryTimer.unref === "function") retryTimer.unref();
         }
@@ -650,11 +650,11 @@
             return requiresLocalShiftSupport(event) && status === "invalid" && code === "unsupported_event_type";
         }
 
-        function eligible(events) {
-            var now = Date.now();
+        function deliveryPlan(events, now) {
             var blocked = Object.create(null);
             var batch = [];
             var deferred = false;
+            var nextRetryAt = 0;
             events.forEach(function (event) {
                 if (["conflict", "invalid", "auth_required"].indexOf(event.sync_state) >= 0) blocked[event.event_id] = true;
             });
@@ -663,8 +663,10 @@
                 var event = ordered[index];
                 if (event.sync_state !== "pending") continue;
                 var closing = event.event_type === "excavator.shift.closed";
-                if (Number(event.next_retry_at || 0) > now
-                    || (event.depends_on || []).some(function (dependency) { return blocked[dependency]; })) {
+                var retryAt = Number(event.next_retry_at || 0);
+                var dependencyBlocked = (event.depends_on || []).some(function (dependency) { return blocked[dependency]; });
+                if (retryAt > now || dependencyBlocked) {
+                    if (!dependencyBlocked && (!nextRetryAt || retryAt < nextRetryAt)) nextRetryAt = retryAt;
                     blocked[event.event_id] = true;
                     deferred = true;
                     if (closing || requiresLocalShiftSupport(event)) break;
@@ -676,7 +678,7 @@
                 // A rolled-back server must acknowledge the new type before any later action.
                 if (batch.length >= batchSize || closing || requiresLocalShiftSupport(event)) break;
             }
-            return batch;
+            return {batch: batch, nextRetryAt: nextRetryAt};
         }
 
         function markTerminalDependencyConflicts(events) {
@@ -794,7 +796,7 @@
                 notify(events, {reason: "flush_start"});
                 function drain() {
                     return list().then(markTerminalDependencyConflicts).then(function (current) {
-                        var batch = eligible(current);
+                        var batch = deliveryPlan(current, Date.now()).batch;
                         if (!batch.length || documentHidden()) return current;
                         return Promise.all(batch.map(function (event) {
                             return updateEvent(event.event_id, {sync_state: "syncing"});

@@ -177,6 +177,11 @@ function createExcavatorRefreshRuntime({deferred = false} = {}) {
         "function scheduleExcavatorViewportHeightSync() {}",
         extractBraceBlock(
             EXCAVATOR_TEMPLATE_SOURCE,
+            "function hasFreshExcavatorFieldEvents()",
+            "Excavator first delivery predicate"
+        ),
+        extractBraceBlock(
+            EXCAVATOR_TEMPLATE_SOURCE,
             "function isExcavatorRefreshUnsafe(options)",
             "Excavator refresh safety predicate"
         ),

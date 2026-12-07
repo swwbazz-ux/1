@@ -155,7 +155,7 @@ function isExcavatorRefreshUnsafe(options) {
     var shell = document.querySelector("[data-eo-shell]");
     if (!shell) return false;
     if (shell.dataset.eoDowntimePreview !== undefined) return true;
-    if (shell.dataset.eoHasPendingFieldEvents === "true") return true;
+    if (hasFreshExcavatorFieldEvents()) return true;
     var active = document.activeElement;
     var activeTag = active && active.tagName ? active.tagName.toLowerCase() : "";
     if (active && shell.contains(active) && (active.isContentEditable || activeTag === "input" || activeTag === "textarea" || activeTag === "select")) {
@@ -314,6 +314,10 @@ function refreshExcavatorWorkFromServer(options) {
         var faceScroll = viewState && latestActiveTab === "face" && newShell.dataset.eoActiveTab === "face"
             ? window.AppOperationalFragment.captureView(currentShell, "[data-eo-face-scroll]", "data-eo-face-scroll")
             : null;
+        if (currentShell.querySelector("[data-eo-unconfirmed-events][open]")) {
+            var nextReview = newShell.querySelector("[data-eo-unconfirmed-events]");
+            if (nextReview) nextReview.open = true;
+        }
         currentShell.replaceWith(newShell);
         if (typeof window.bindMobileShiftScreens === "function") {
             window.bindMobileShiftScreens();
@@ -525,10 +529,69 @@ function newExcavatorFieldId(prefix) {
     return String(prefix || "event") + "-" + value;
 }
 
+function hasFreshExcavatorFieldEvents() {
+    var now = Date.now();
+    return (window.eoExcavatorTransportEvents || []).some(function (event) {
+        if (!["pending", "syncing"].includes(event.sync_state) || Number(event.attempt_count || 0) > 0) return false;
+        var occurredAt = Date.parse(event.occurred_at || "");
+        return Number.isFinite(occurredAt) && Math.abs(now - occurredAt) < 15000;
+    });
+}
+
 function hasExcavatorParkedRoleEvents() {
     return (window.eoExcavatorTransportEvents || []).some(function (event) {
         return event.sync_state === "auth_required" && event.last_error_code === "inactive_role";
     });
+}
+
+function renderExcavatorUnconfirmedEvents(shell, events) {
+    var section = shell && shell.querySelector("[data-eo-unconfirmed-events]");
+    if (!section) return;
+    var records = events.filter(function (event) {
+        return ["conflict", "invalid", "auth_required"].includes(event.sync_state);
+    });
+    section.hidden = records.length === 0;
+    var list = section.querySelector("[data-eo-unconfirmed-list]");
+    list.replaceChildren();
+    if (!records.length) return;
+    var actionLabels = {
+        "excavator.shift.opened": "Открытие смены",
+        "excavator.shift.closed": "Закрытие смены",
+        "excavator.work_context.changed": "Настройки места погрузки",
+        "excavator.trip.loaded": "Погрузка",
+        "excavator.trip.loaded.cancelled": "Отмена погрузки",
+        "excavator.free_bucket.loaded": "Свободный ковш",
+        "excavator.free_bucket.cancelled": "Отмена свободного ковша",
+        "excavator.downtime.started": "Начало простоя",
+        "excavator.downtime.ended": "Окончание простоя"
+    };
+    var format = new Intl.DateTimeFormat("ru-RU", {
+        day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
+    });
+    var items = document.createDocumentFragment();
+    records.forEach(function (event) {
+        var row = document.createElement("li");
+        var name = document.createElement("strong");
+        var occurredAt = new Date(event.occurred_at || NaN);
+        name.textContent = actionLabels[event.event_type] || "Действие";
+        if (Number.isFinite(occurredAt.getTime())) {
+            var timestamp = document.createElement("time");
+            timestamp.dateTime = occurredAt.toISOString();
+            timestamp.textContent = format.format(occurredAt);
+            row.append(timestamp);
+        }
+        var reason = document.createElement("span");
+        if (event.last_error_code === "inactive_role") {
+            reason.textContent = "Сохранено. Отправится после восстановления допуска.";
+        } else if (event.last_error_code === "dependency_rejected") {
+            reason.textContent = "Предыдущее связанное действие не подтверждено.";
+        } else {
+            reason.textContent = String(event.last_error || "Действие сохранено на телефоне, сервер его не подтвердил.").slice(0, 240);
+        }
+        row.append(name, reason);
+        items.append(row);
+    });
+    list.append(items);
 }
 
 function renderExcavatorOfflineStatus(summary) {
@@ -545,40 +608,27 @@ function renderExcavatorOfflineStatus(summary) {
     }
     var indicator = document.querySelector("[data-eo-offline-sync]");
     if (!indicator) return;
-    var shell = document.querySelector("[data-eo-shell]");
-    summary = summary || {};
     var label = indicator.querySelector("[data-eo-offline-sync-label]");
-    var count = indicator.querySelector("[data-eo-offline-sync-count]");
     var offline = navigator.onLine === false;
-    var text = "Все действия отправлены";
+    var pending = window.operationalOutboxPendingCount;
+    var text = "";
     var stateClass = "is-synced";
     if (summary.storage_failed) {
         text = "Действие не сохранено";
         stateClass = "is-storage-error";
-    } else if (summary.attention > 0) {
-        text = "Нужна сверка";
-        stateClass = "is-attention";
+    } else if (offline && pending > 0) {
+        text = "Действие сохранено";
+        stateClass = "is-offline";
     } else if (summary.syncing > 0) {
-        text = "Идёт отправка";
+        text = "Отправка";
         stateClass = "is-syncing";
-    } else if (summary.total > 0 && offline) {
-        text = "Нет сети · сохранено";
-        stateClass = "is-offline";
-    } else if (summary.total > 0) {
-        text = "Ожидает отправки";
-        stateClass = "is-offline";
-    } else if (offline) {
-        text = "Нет сети · очередь пуста";
+    } else if (pending > 0) {
+        text = "Действие сохранено";
         stateClass = "is-offline";
     }
     indicator.className = "eo-offline-sync " + stateClass;
-    if (shell) shell.dataset.eoHasPendingFieldEvents = summary.pending > 0 ? "true" : "false";
-    indicator.hidden = false;
-    if (label) label.textContent = text;
-    if (count) {
-        count.textContent = String(Number(summary.total || 0));
-        count.hidden = !(summary.total > 0);
-    }
+    indicator.hidden = !text;
+    if (label && label.textContent !== text) label.textContent = text;
 }
 
 function ensureExcavatorFieldOutbox(shell) {
@@ -592,6 +642,7 @@ function ensureExcavatorFieldOutbox(shell) {
     }
     var queueKey = ["excavator", accessId, deviceId].join(":");
     if (window.eoExcavatorFieldOutbox && window.eoExcavatorFieldOutboxKey === queueKey) {
+        renderExcavatorUnconfirmedEvents(shell, window.eoExcavatorTransportEvents || []);
         return window.eoExcavatorFieldOutbox;
     }
     window.eoExcavatorFieldOutboxKey = queueKey;
@@ -603,6 +654,7 @@ function ensureExcavatorFieldOutbox(shell) {
         onChange: function (summary, events, extra) {
             window.eoExcavatorTransportEvents = events;
             renderExcavatorOfflineStatus(summary);
+            renderExcavatorUnconfirmedEvents(document.querySelector("[data-eo-shell]"), events);
             if (typeof window.applyExcavatorPendingFieldEvents === "function") {
                 window.applyExcavatorPendingFieldEvents(events, extra || {});
             }
@@ -690,7 +742,10 @@ function ensureExcavatorFieldOutbox(shell) {
         window.addEventListener("offline", function () {
             if (window.eoExcavatorFieldOutbox) {
                 window.eoExcavatorFieldOutbox.pending().then(function (events) {
-                    renderExcavatorOfflineStatus({total: events.length, pending: events.length, syncing: 0, attention: events.filter(function (event) { return ["conflict", "invalid", "auth_required"].indexOf(event.sync_state) >= 0; }).length});
+                    renderExcavatorOfflineStatus({
+                        pending: events.filter(function (event) { return ["pending", "syncing"].includes(event.sync_state); }).length,
+                        attention: events.filter(function (event) { return ["conflict", "invalid", "auth_required"].includes(event.sync_state); }).length
+                    });
                 });
             }
         });
@@ -716,6 +771,7 @@ window.ExcavatorWorkRuntime = {
     excavatorInstallDeviceId: excavatorInstallDeviceId,
     newExcavatorFieldId: newExcavatorFieldId,
     renderExcavatorOfflineStatus: renderExcavatorOfflineStatus,
+    hasFreshExcavatorFieldEvents: hasFreshExcavatorFieldEvents,
     ensureExcavatorFieldOutbox: ensureExcavatorFieldOutbox
 };
 })();

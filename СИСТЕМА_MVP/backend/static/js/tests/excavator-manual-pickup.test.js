@@ -306,8 +306,10 @@ test('mutation queues a higher-version fragment behind an invalidated in-flight 
     const start = template.indexOf('var excavatorWorkMutationGeneration = 0;');
     const end = template.indexOf('function bindExcavatorTransferCountdowns', start);
     const requests = [];
+    const nextReview = {open: false};
     let currentShell = {
         dataset: {eoActiveTab: 'trucks'},
+        querySelector: selector => selector === '[data-eo-unconfirmed-events][open]' ? {open: true} : null,
         replaceWith(next) { currentShell = next; },
     };
     const context = {
@@ -338,7 +340,10 @@ test('mutation queues a higher-version fragment behind an invalidated in-flight 
             requests.push({name, minimumVersion, resolve});
             return promise;
         },
-        parseRoot: () => ({dataset: {eoActiveTab: 'trucks'}}),
+        parseRoot: () => ({
+            dataset: {eoActiveTab: 'trucks'},
+            querySelector: selector => selector === '[data-eo-unconfirmed-events]' ? nextReview : null,
+        }),
     };
     vm.createContext(context);
     vm.runInContext(template.slice(start, end), context);
@@ -356,6 +361,7 @@ test('mutation queues a higher-version fragment behind an invalidated in-flight 
     requests[1].resolve({version: 11, html: '<section></section>'});
     assert.equal(await second, true);
     assert.equal(context.document.body.dataset.operationalStateVersion, '11');
+    assert.equal(nextReview.open, true);
 });
 
 test('truck loaded outbox event carries exact assignment state and immutable context', () => {
@@ -405,7 +411,7 @@ test('manual dump preview expiry is trip-specific and independent from transfer 
 });
 
 test('offline review records do not block authoritative refresh forever', () => {
-    assert.match(template, /eoHasPendingFieldEvents = summary\.pending > 0/);
+    assert.match(template, /function hasFreshExcavatorFieldEvents/);
     const guardStart = template.indexOf('function isExcavatorRefreshUnsafe(options)');
     const guardEnd = template.indexOf('function invalidateExcavatorWorkRefresh()', guardStart);
     const guardSource = template.slice(guardStart, guardEnd);
@@ -497,6 +503,7 @@ test('fragment replacement rebinds outbox dispatch to the new shell without dupl
         navigator: {onLine: false},
         excavatorInstallDeviceId: () => 'device-1',
         renderExcavatorOfflineStatus() {},
+        renderExcavatorUnconfirmedEvents() {},
         document: {
             hidden: false,
             querySelector: selector => selector === '[data-eo-shell]' ? currentShell : null,
@@ -533,7 +540,7 @@ test('fragment replacement rebinds outbox dispatch to the new shell without dupl
     await callbacks.onConfirmed({event_type: 'excavator.trip.loaded'}, {status: 'accepted'});
 
     assert.equal(factoryCalls, 1);
-    assert.equal(windowListenerCount, 3);
+    assert.equal(windowListenerCount, 4);
     assert.equal(documentListenerCount, 1);
     assert.deepEqual(oldApplications, []);
     assert.deepEqual(newApplications[0].map(event => event.event_type), [

@@ -4328,3 +4328,34 @@ body.excavator-operator-screen .eo-operator-caption .eo-offline-sync > span {
 .mobile-shift[data-eo-screen="shift"] .eo-offline-sync.is-synced {
     display: none;
 }
+
+.mobile-shift .eo-unconfirmed-events {
+    display: block;
+}
+
+.mobile-shift .eo-unconfirmed-events[hidden] {
+    display: none;
+}
+
+.eo-unconfirmed-events > summary {
+    min-height: 44px;
+    align-content: center;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.eo-unconfirmed-events > ul {
+    display: grid;
+    gap: 12px;
+    max-block-size: min(26dvh, 12rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-inline-start: 20px;
+    margin-block: 4px 8px;
+    overflow-wrap: anywhere;
+}
+
+.eo-unconfirmed-events li > :is(time, span) {
+    display: block;
+    font-size: .875em;
+}

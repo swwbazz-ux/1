@@ -101,6 +101,10 @@
         {% if mobile_shift_role == "excavator" %}
             <button class="mobile-shift__action mobile-shift__action--primary" type="button" data-eo-review-shift-opening hidden>Сверить открытие смены</button>
             <button class="mobile-shift__action mobile-shift__action--secondary" type="button" data-eo-review-shift-close hidden>Подтвердить показания закрытия</button>
+            <details class="mobile-shift__section eo-unconfirmed-events" data-eo-unconfirmed-events data-role-readonly-safe hidden>
+                <summary>Записи без подтверждения</summary>
+                <ul data-eo-unconfirmed-list></ul>
+            </details>
         {% endif %}
         {% if mobile_shift_role == "driver" and mobile_shift_state == "closed" %}
             <p class="driver-shift-opening-hint" data-driver-shift-open-hint role="status" aria-live="polite" aria-atomic="true">Заполните для начала смены: топливо, одометр, моточасы.</p>

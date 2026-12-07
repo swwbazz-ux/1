@@ -11,6 +11,7 @@ var bindExcavatorTransferCountdowns = window.ExcavatorWorkRuntime.bindExcavatorT
 var excavatorInstallDeviceId = window.ExcavatorWorkRuntime.excavatorInstallDeviceId;
 var newExcavatorFieldId = window.ExcavatorWorkRuntime.newExcavatorFieldId;
 var renderExcavatorOfflineStatus = window.ExcavatorWorkRuntime.renderExcavatorOfflineStatus;
+var hasFreshExcavatorFieldEvents = window.ExcavatorWorkRuntime.hasFreshExcavatorFieldEvents;
 var ensureExcavatorFieldOutbox = window.ExcavatorWorkRuntime.ensureExcavatorFieldOutbox;
 var lastBoundShift = "";
 var confirmedFaceOnPage = null;
@@ -2347,12 +2348,13 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             else showExcavatorNotice("Подтвердите показания закрытия в разделе «Смена».");
             return;
         }
+        if (result && (result.code === "inactive_role" || result.code === "dependency_rejected")) return;
         var message = result && (result.message || result.error);
         if (event && event.event_type === "excavator.shift.opened"
             && shiftOpeningReviewButton && !shiftOpeningReviewButton.hidden) {
             message = "Открытие не подтверждено. Сверьте его во вкладке «Смена».";
         }
-        showExcavatorNotice(message || "Одно из сохранённых действий требует сверки.");
+        showExcavatorNotice(message || "Действие осталось на телефоне. Подробности в разделе «Смена».");
         invalidateExcavatorWorkRefresh();
         if (window.AppRealtime && typeof window.AppRealtime.requestReconcile === "function") {
             window.AppRealtime.requestReconcile("offline_excavator_event_needs_review");
@@ -2592,7 +2594,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         if (!eventsScreen || eventsScreen.dataset.eoDowntimeAvailable !== "true") {
             return Promise.resolve(null);
         }
-        if (downtimeActionPending || (shell && shell.dataset && shell.dataset.eoHasPendingFieldEvents === "true")) return Promise.resolve(null);
+        if (downtimeActionPending || hasFreshExcavatorFieldEvents()) return Promise.resolve(null);
         downtimeStatusSyncGeneration += 1;
         var generation = downtimeStatusSyncGeneration;
         return fetch(shell.dataset.eoDowntimeUrl + "?_eo_status=" + Date.now(), {
@@ -2610,7 +2612,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             if (
                 generation !== downtimeStatusSyncGeneration
                 || downtimeActionPending
-                || shell.dataset.eoHasPendingFieldEvents === "true"
+                || hasFreshExcavatorFieldEvents()
                 || !shell.isConnected
                 || document.querySelector("[data-eo-shell]") !== shell
             ) {

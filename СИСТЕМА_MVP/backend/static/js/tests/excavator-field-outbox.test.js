@@ -1078,6 +1078,33 @@ test('retry backoff after repeated failures on a live connection never exceeds t
     assert.ok(delay <= 10000, `expected retry delay <= 10000ms, got ${delay}ms`);
 });
 
+test('an action becoming due at the end of a flush is retried automatically', async t => {
+    const start = Date.parse('2026-09-13T10:00:00Z');
+    t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: start});
+    const requests = [];
+    const action = loadEvent('retry-due-during-drain');
+    const box = createOutbox({
+        localStorage: storage(), queueKey: 'ready-at-flush-end',
+        send: async ([event]) => {
+            requests.push([event.event_id, event.occurred_at]);
+            return {results: [requests.length === 1 ? {event_id: event.event_id, status: 'retry'} : accepted(event)]};
+        },
+        onChange(_summary, events, extra) {
+            if (extra.reason === 'flush_end' && requests.length === 1) {
+                t.mock.timers.setTime(events[0].next_retry_at);
+            }
+        },
+    });
+    await box.queue(action);
+    await box.flush();
+    assert.equal(requests.length, 1);
+    t.mock.timers.tick(250);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests, [[action.event_id, action.occurred_at], [action.event_id, action.occurred_at]]);
+    assert.deepEqual(await box.pending(), []);
+    assert.equal((await box.confirmed()).length, 1);
+});
+
 test('a delayed event holds its dependents and shift close while an independent action can sync', async () => {
     const calls = [];
     let retryFirst = true;

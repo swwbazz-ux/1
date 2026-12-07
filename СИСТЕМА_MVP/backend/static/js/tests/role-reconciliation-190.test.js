@@ -93,6 +93,7 @@ function roleRuntime(role) {
         extract(source, "window.applyOperationalStateRefresh = function (context)"),
     ] : [
         "var excavatorWorkMutationGeneration = 0; var excavatorWorkRefreshRequestGeneration = 0; var excavatorWorkAppliedRequestGeneration = 0;",
+        extract(source, "function hasFreshExcavatorFieldEvents()"),
         extract(source, "function isExcavatorRefreshUnsafe(options)"),
         extract(source, "function storeExcavatorRealtimeVersion(version)"),
         extract(source, "function refreshExcavatorWorkFromServer(options)"),
@@ -310,18 +311,45 @@ for (const role of ["driver", "excavator"]) {
         };
         const source = role === "driver" ? driver : excavator;
         const fn = role === "driver" ? "renderDriverOfflineState" : "renderExcavatorOfflineStatus";
+        if (role === "excavator") vm.runInNewContext(extract(source, "function hasExcavatorParkedRoleEvents("), context);
         vm.runInNewContext(extract(source, `function ${fn}(`), context);
-        context[fn]({pending: 2, total: 2, events: []});
+        context[fn]({pending: 2, total: 5, attention: 3, events: []});
         assert.equal(window.operationalOutboxPendingCount, 2);
         assert.equal(events[0].pendingCount, 2);
-        context[fn]({pending: 0, total: 0, events: []});
+        if (role === "excavator") {
+            assert.equal(label.textContent, "Действие сохранено");
+            assert.equal(indicator.hidden, false);
+        }
+        context[fn]({pending: 0, total: 3, attention: 3, events: []});
         assert.equal(window.operationalOutboxPendingCount, 0);
         assert.equal(events[1].pendingCount, 0);
-        assert.equal(label.textContent, role === "driver" ? "Онлайн" : "Все действия отправлены");
+        assert.equal(label.textContent, role === "driver" ? "Онлайн" : "");
+        if (role === "excavator") {
+            assert.equal(indicator.hidden, true);
+            assert.equal(events[1].reviewCount, 3);
+        }
         assert.equal(requests.length, 1);
     });
 }
 
+
+test("Excavator only guards the screen while a recent first delivery is in progress", () => {
+    const now = Date.parse("2026-12-07T03:15:00Z");
+    const event = {occurred_at: new Date(now - 1000).toISOString(), sync_state: "syncing", attempt_count: 0};
+    const window = {eoExcavatorTransportEvents: [event]};
+    const context = {window, Date: {now: () => now, parse: Date.parse}};
+    vm.runInNewContext(extract(excavator, "function hasFreshExcavatorFieldEvents()"), context);
+    assert.equal(context.hasFreshExcavatorFieldEvents(), true);
+    event.attempt_count = 1;
+    assert.equal(context.hasFreshExcavatorFieldEvents(), false);
+    event.attempt_count = 0;
+    event.sync_state = "pending";
+    event.occurred_at = new Date(now - 18000).toISOString();
+    assert.equal(context.hasFreshExcavatorFieldEvents(), false);
+    event.occurred_at = new Date(now - 1000).toISOString();
+    event.sync_state = "conflict";
+    assert.equal(context.hasFreshExcavatorFieldEvents(), false);
+});
 
 test("excavator direct fragment reports successful transport only after genuine DOM initialization", async () => {
     const r = roleRuntime("excavator"); r.setBindFailure(true);

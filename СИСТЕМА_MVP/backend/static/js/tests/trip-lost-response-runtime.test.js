@@ -432,7 +432,7 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
     const declarations = [
         "var excavatorWorkMutationGeneration = 0, excavatorWorkRefreshRequestGeneration = 0, excavatorWorkAppliedRequestGeneration = 0;",
         ...[
-            "function invalidateExcavatorWorkRefresh()", "function isExcavatorRefreshUnsafe(options)",
+            "function invalidateExcavatorWorkRefresh()", "function hasFreshExcavatorFieldEvents()", "function isExcavatorRefreshUnsafe(options)",
             "function storeExcavatorRealtimeVersion(version)", "function refreshExcavatorWorkFromServer(options)",
             "function hasExcavatorRelevantEvents(events)",
             "window.applyOperationalStateRefresh = function (context)",
