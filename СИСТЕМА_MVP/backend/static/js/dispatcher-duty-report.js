@@ -2,6 +2,7 @@
     "use strict";
     const root = document.querySelector("[data-duty-report]");
     if (!root) return;
+    const lifetime = window.ManagementTabs?.signal;
     const dialog = root.querySelector(".duty-dialog");
     const filter = dialog.querySelector("[data-duty-filter]");
     const overview = dialog.querySelector("[data-duty-overview]");
@@ -120,7 +121,7 @@
     }
     async function readPage(url) {
         url.searchParams.set("partial", "1");
-        const response = await fetch(url, {cache: "no-store", credentials: "same-origin", redirect: "manual"});
+        const response = await fetch(url, {cache: "no-store", credentials: "same-origin", redirect: "manual", signal: lifetime});
         if (response.status === 401 || response.status === 403 || response.type === "opaqueredirect") {
             if (dialog.open) dialog.close();
             log.replaceChildren();
@@ -243,17 +244,19 @@
             loadVisibleHistory();
         }, {rootMargin: "0px 0px 180px"});
         observer.observe(paging);
+        lifetime?.addEventListener("abort", () => observer.disconnect(), {once: true});
     }
     function endPointerInteraction() {
         pointerDown = false;
         loadVisibleHistory();
     }
     root.addEventListener("pointerdown", () => { pointerDown = true; });
-    window.addEventListener("pointerup", endPointerInteraction);
-    window.addEventListener("pointercancel", endPointerInteraction);
-    window.addEventListener("blur", () => { pointerDown = false; });
+    window.addEventListener("pointerup", endPointerInteraction, {signal: lifetime});
+    window.addEventListener("pointercancel", endPointerInteraction, {signal: lifetime});
+    window.addEventListener("blur", () => { pointerDown = false; }, {signal: lifetime});
     dialog.addEventListener("close", loadVisibleHistory);
-    window.setInterval(refresh, 30000);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-    window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
+    const refreshTimer = window.setInterval(refresh, 30000);
+    lifetime?.addEventListener("abort", () => window.clearInterval(refreshTimer), {once: true});
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); }, {signal: lifetime});
+    window.addEventListener("pageshow", event => { if (event.persisted) refresh(); }, {signal: lifetime});
 })();

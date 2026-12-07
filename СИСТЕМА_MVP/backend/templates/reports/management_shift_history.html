@@ -11,7 +11,7 @@
 {% include "reports/includes/management_pwa_head.html" %}
 {% endif %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-deputy1">
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-deputy1-tabs1">
 {% endblock %}
 
 {% block body %}
@@ -73,5 +73,5 @@
 </main>
 {% include "reports/includes/management_report_theme.html" %}
 {% if history_is_deputy %}<script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>{% endif %}
-<script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-fleet-sector1" defer></script>
+<script data-management-tab-script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-fleet-sector1-tabs1" defer></script>
 {% endblock %}

@@ -2315,12 +2315,16 @@ document.addEventListener("DOMContentLoaded", function () {
     window.initAppConfirmForms = initAppConfirmForms;
     initAppConfirmForms();
 
-    document.querySelectorAll("[data-auto-filter-form]").forEach(function (form) {
+    function bindAppAutoFilter(form) {
+        if (form.dataset.appAutoFilterBound === "1" || form.dataset.managementDynamicsAutoFilterBound === "1"
+            || form.dataset.shiftAnalyticsAutoFilterBound === "1") return;
+        form.dataset.appAutoFilterBound = "1";
         var submitTimer = null;
 
         function submitAutoFilter(delay) {
             window.clearTimeout(submitTimer);
             submitTimer = window.setTimeout(function () {
+                if (!form.isConnected) return;
                 if (form.requestSubmit) {
                     form.requestSubmit();
                 } else {
@@ -2381,7 +2385,13 @@ document.addEventListener("DOMContentLoaded", function () {
                 openDatePicker(dateInput);
             });
         });
-    });
+    }
+
+    function initAppAutoFilters() {
+        document.querySelectorAll("[data-auto-filter-form]").forEach(bindAppAutoFilter);
+    }
+    window.initAppAutoFilters = initAppAutoFilters;
+    initAppAutoFilters();
 
     function updateDispatcherThemeIcons() {
         document.querySelectorAll("[data-dispatcher-theme-toggle]").forEach(function (toggle) {
@@ -2710,14 +2720,18 @@ if (managementHeader) {
     var managementLiveScreen = document.querySelector(
         "[data-management-overview-live], [data-shift-analytics-refresh-root], [data-management-dynamics-refresh-root]"
     );
+    var managementTabNavigation = Boolean(window.ManagementTabs);
+    if (managementTabNavigation && !window.applyOperationalStateRefresh) {
+        window.applyOperationalStateRefresh = function () { return {applied: true}; };
+    }
     window.AppRealtimeConfig.screens.unshift({
         name: managementLiveScreen && managementLiveScreen.hasAttribute("data-management-overview-live")
             ? "management-overview" : "management-workplace",
         role: "management",
         roleAppCode: managementHeader.dataset.managementRole,
-        mode: managementLiveScreen ? "custom" : "connection",
+        mode: managementLiveScreen || managementTabNavigation ? "custom" : "connection",
         path: "^/",
-        customRefresh: Boolean(managementLiveScreen),
+        customRefresh: Boolean(managementLiveScreen || managementTabNavigation),
         persistDeliveryCursor: false,
         transportIndicator: true
     });

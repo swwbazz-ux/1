@@ -4,8 +4,8 @@
 {% block body_class %}dispatcher-control-screen dispatcher-duty-screen{% endblock %}
 {% block extra_head %}
 {{ block.super }}
-<link rel="stylesheet" href="{% static 'css/dispatcher-duty-report.css' %}?v=9">
-<script src="{% static 'js/dispatcher-duty-report.js' %}?v=6" defer></script>
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/dispatcher-duty-report.css' %}?v=9-tabs1">
+<script data-management-tab-script src="{% static 'js/dispatcher-duty-report.js' %}?v=6-tabs1" defer></script>
 {% endblock %}
 {% block body %}
 <main class="dispatcher-shell dispatcher-analytics-shell management-linked-report" data-dispatcher-theme data-duty-report>
