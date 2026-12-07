@@ -805,12 +805,13 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-shif
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-garage-slot .dispatcher-excavator-garage-tile {
     grid-template-rows: minmax(0, 1fr) auto;
     place-items: center;
-    padding: 16px 6px 6px;
+    padding: 24px 6px 6px;
 }
 
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-garage-slot .dispatcher-excavator-garage-tile img {
     width: 50px;
-    height: 34px;
+    height: min(34px, calc(100% - 4px));
+    opacity: .6;
 }
 
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-garage-slot .dispatcher-excavator-garage-tile span {
@@ -1120,8 +1121,7 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-tru
 
 /* --- Миниатюра в шапке карточки: подпись состояния --- */
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-garage-slot .dispatcher-truck-tile img,
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-garage-slot .dispatcher-excavator-garage-tile img {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-garage-slot .dispatcher-truck-tile img {
     top: 46%;
     opacity: .6;
 }
