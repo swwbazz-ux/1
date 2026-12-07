@@ -124,13 +124,9 @@
        ковш уходила с чужой точкой и сервер отклонял её (Infinix v374,
        01.10.2026; матрица C4b). */
     function desiredPoints() {
-        var bucket = root.DriverFreeBucket && typeof root.DriverFreeBucket.currentState === "function"
-            ? root.DriverFreeBucket.currentState()
-            : null;
-        var selection = bucket && bucket.active && bucket.selection;
-        if (selection && Array.isArray(selection.dump_points)) {
-            return selection.dump_points;
-        }
+        var bucket = root.DriverFreeBucket;
+        var points = bucket && typeof bucket.currentWorkDumpPoints === "function" ? bucket.currentWorkDumpPoints() : null;
+        if (points) return points;
         var api = engine();
         var base = api && typeof api.readWorkspaceContext === "function" ? api.readWorkspaceContext() : null;
         return base && Array.isArray(base.dump_points) ? base.dump_points : null;

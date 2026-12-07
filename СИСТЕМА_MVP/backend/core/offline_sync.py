@@ -210,7 +210,7 @@ def _release_open_trips_unknown_to_worker(access, truck, *, occurred_at, process
     return released
 
 
-def _driver_free_bucket_load_context(access, acceptance, payload):
+def _driver_free_bucket_load_context(access, acceptance, payload, *, occurred_at):
     """Контекст погрузки водителя под свободный ковш — без отказа.
 
     Строгая сверка со снимком принятия (resolve_free_bucket_load_context)
@@ -224,7 +224,7 @@ def _driver_free_bucket_load_context(access, acceptance, payload):
     from trips.free_bucket import resolve_free_bucket_load_context
 
     try:
-        return resolve_free_bucket_load_context(acceptance, payload)
+        return resolve_free_bucket_load_context(acceptance, payload, occurred_at=occurred_at)
     except ValidationError as error:
         problem = '; '.join(error.messages)
     snapshot = acceptance.work_context_snapshot or {}
@@ -706,7 +706,7 @@ def _process_free_bucket_loaded(access, normalized):
     from downtimes.driver_workflow import close_truck_waiting_loading_downtimes
     from downtimes.models import DowntimeEvent
     from shifts.models import EmployeeShift
-    from trips.free_bucket import FREE_BUCKET_REQUEST_TTL, resolve_free_bucket_load_context
+    from trips.free_bucket import FREE_BUCKET_REQUEST_TTL, freeze_free_bucket_dump_points, resolve_free_bucket_load_context
     from trips.models import FreeBucketAcceptance, FreeBucketAcceptanceStatus, OPEN_TRIP_STATUSES, Trip, TripClientAction
     from trips.trip_creation import create_loaded_waiting_unload_trip, lock_trip_participant_equipment
     from trips.views import notify_driver_truck_loaded, reconcile_excavator_waiting_for_trucks
@@ -786,7 +786,7 @@ def _process_free_bucket_loaded(access, normalized):
         process='Погрузка под свободный ковш',
     )
     try:
-        load_context = resolve_free_bucket_load_context(acceptance, payload)
+        load_context = resolve_free_bucket_load_context(acceptance, payload, occurred_at=occurred_at)
     except ValidationError as error:
         _conflict('free_bucket_work_context_changed', '; '.join(error.messages))
     dump_point = load_context['dump_point']
@@ -844,6 +844,7 @@ def _process_free_bucket_loaded(access, normalized):
         acceptance.used_trip = trip
         acceptance.save(update_fields=[
             'status', 'operator', 'loading_shift', 'accepted_at', 'cancelled_at', 'used_at', 'used_trip',
+            *freeze_free_bucket_dump_points(acceptance, load_context),
         ])
     TripClientAction.objects.create(action_type='free_bucket_loaded', client_action_id=normalized['event_id'], trip=trip, actor=access.employee)
     close_truck_waiting_loading_downtimes(truck, ended_at=normalized['occurred_at'])
@@ -1876,7 +1877,7 @@ def _process_driver_loaded(access, normalized):
     from downtimes.driver_workflow import close_truck_waiting_loading_downtimes
     from downtimes.models import DowntimeEvent
     from references.models import DumpPoint, RockType
-    from trips.free_bucket import resolve_free_bucket_load_context
+    from trips.free_bucket import freeze_free_bucket_dump_points
     from trips.models import FreeBucketAcceptanceStatus, OPEN_TRIP_STATUSES, Trip, TripClientAction
     from trips.trip_creation import create_loaded_waiting_unload_trip, lock_trip_participant_equipment
     from trips.views import finalize_trip_unloaded, truck_waiting_loading_downtime
@@ -1993,7 +1994,9 @@ def _process_driver_loaded(access, normalized):
             acceptance.requested_by = access.employee
             acceptance.requesting_shift = shift
             acceptance.save(update_fields=['requested_by', 'requesting_shift'])
-        load_context = _driver_free_bucket_load_context(access, acceptance, payload)
+        load_context = _driver_free_bucket_load_context(
+            access, acceptance, payload, occurred_at=normalized['occurred_at'],
+        )
         rock_type = load_context['rock_type']
         dump_point = load_context['dump_point']
 
@@ -2203,7 +2206,9 @@ def _process_driver_loaded(access, normalized):
         acceptance.status = FreeBucketAcceptanceStatus.USED
         acceptance.used_at = normalized['occurred_at']
         acceptance.used_trip = trip
-        acceptance.save(update_fields=['status', 'used_at', 'used_trip'])
+        acceptance.save(update_fields=[
+            'status', 'used_at', 'used_trip', *freeze_free_bucket_dump_points(acceptance, load_context),
+        ])
     state = bump_operational_state(
         'OfflineFieldEvent:driver_trip_loaded', event_type='trip_changed',
         object_type='Trip', object_id=trip.id,

@@ -20,8 +20,8 @@ function body(signature) {
 
 test("the drum takes its points from the active free bucket, else from the primary excavator", () => {
     const desired = body("function desiredPoints()");
-    assert.match(desired, /bucket && bucket\.active && bucket\.selection/);
-    assert.match(desired, /return selection\.dump_points;/);
+    assert.match(desired, /bucket\.currentWorkDumpPoints\(\)/);
+    assert.match(desired, /if \(points\) return points;/);
     assert.match(desired, /api\.readWorkspaceContext\(\)/);
 });
 

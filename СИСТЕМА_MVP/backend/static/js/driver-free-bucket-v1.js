@@ -826,6 +826,21 @@
             select: select,
             cancel: cancel,
             state: function () { return clone(state); },
+            workDumpPoints: function () {
+                var selection = state.active && state.selection;
+                if (!selection) return null;
+                var shellHasTrip = shell && shell.dataset.driverHasOpenTrip === "true";
+                if (state.status === "used" || shellHasTrip) return clone(selection.dump_points);
+                var item = catalog && catalog.complete && catalog.excavators.find(function (candidate) {
+                    return candidate.id === selection.id;
+                });
+                var selectedVersion = Date.parse(selection.placement_updated_at) || 0;
+                var catalogVersion = item && (Date.parse(item.placement_updated_at) || 0);
+                if (item && item.dump_points.length && catalogVersion >= selectedVersion) {
+                    return clone(item.dump_points);
+                }
+                return clone(selection.dump_points);
+            },
             catalog: function () { return clone(catalog); },
             ownsShell: function (candidate) { return shell === candidate; }
         };
@@ -894,6 +909,9 @@
         },
         currentState: function () {
             return currentController ? currentController.state() : null;
+        },
+        currentWorkDumpPoints: function () {
+            return currentController ? currentController.workDumpPoints() : null;
         },
         currentCatalog: function () {
             return currentController ? currentController.catalog() : null;

@@ -5,7 +5,7 @@ history and remains the primary assignment while a different excavator records
 the actual temporary load.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
@@ -191,7 +191,7 @@ def cancel_free_bucket_for_applied_assignment(*, truck_id, excavator_id, at):
     )
 
 
-def canonical_free_bucket_work_context_snapshot(excavator):
+def canonical_free_bucket_work_context_snapshot(excavator, *, lock=True):
     """Freeze the target excavator's persisted work context for one load.
 
     Session/form fallbacks are deliberately excluded. A driver request may be
@@ -199,8 +199,13 @@ def canonical_free_bucket_work_context_snapshot(excavator):
     """
     from assignments.models import ExcavatorDumpPointSetting, ExcavatorPlacement
 
+    placements = ExcavatorPlacement.objects.all()
+    destination_settings = ExcavatorDumpPointSetting.objects.all()
+    if lock:
+        placements = placements.select_for_update(of=('self',))
+        destination_settings = destination_settings.select_for_update(of=('self',))
     placement = (
-        ExcavatorPlacement.objects.select_for_update(of=('self',))
+        placements
         .select_related('work_rock_type', 'work_dump_point', 'loading_point_ref')
         .filter(excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE)
         .first()
@@ -212,8 +217,7 @@ def canonical_free_bucket_work_context_snapshot(excavator):
         raise ValidationError('У выбранного экскаватора не задана действующая порода.')
 
     destinations = list(
-        ExcavatorDumpPointSetting.objects.select_for_update(of=('self',))
-        .select_related('dump_point')
+        destination_settings.select_related('dump_point')
         .filter(placement=placement, dump_point__is_active=True)
         .order_by('position', 'id')
     )
@@ -258,8 +262,39 @@ def canonical_free_bucket_work_context_snapshot(excavator):
     }
 
 
-def resolve_free_bucket_load_context(acceptance, payload):
-    """Resolve a load strictly from the immutable acceptance snapshot."""
+def _free_bucket_dump_points_at_load(acceptance, snapshot, requested_dump_id, occurred_at):
+    if acceptance.used_trip_id:
+        return snapshot.get('used_dump_points', snapshot.get('dump_points'))
+    original = snapshot.get('dump_points')
+    if occurred_at is None:
+        return original
+    try:
+        # Both loading handlers already hold the operational-state lock.
+        # Avoid locking placement rows against a settings transaction that
+        # has written them and is waiting to publish its state version.
+        current = canonical_free_bucket_work_context_snapshot(acceptance.excavator, lock=False)
+    except ValidationError:
+        return original
+    updated = current.get('placement_updated_at')
+    if updated and acceptance.occurred_at < datetime.fromisoformat(updated) <= occurred_at:
+        points = current['dump_points']
+        if any(point['id'] == requested_dump_id for point in points):
+            return points
+    return original
+
+
+def freeze_free_bucket_dump_points(acceptance, load_context):
+    """Save routes used at loading while retaining the original selection."""
+    points = load_context.get('dump_points')
+    snapshot = acceptance.work_context_snapshot or {}
+    if points is None or points == snapshot.get('dump_points'):
+        return ()
+    acceptance.work_context_snapshot = {**snapshot, 'used_dump_points': points}
+    return ('work_context_snapshot',)
+
+
+def resolve_free_bucket_load_context(acceptance, payload, *, occurred_at=None):
+    """Resolve a load from its selected face and the routes available at loading."""
     from references.models import DumpPoint, RockType
 
     snapshot = acceptance.work_context_snapshot or {}
@@ -272,7 +307,7 @@ def resolve_free_bucket_load_context(acceptance, payload):
     if requested_rock_id != snapshot_rock_id:
         raise ValidationError('Порода погрузки отличается от сохранённого контекста свободного ковша.')
 
-    dump_rows = snapshot.get('dump_points')
+    dump_rows = _free_bucket_dump_points_at_load(acceptance, snapshot, requested_dump_id, occurred_at)
     if not isinstance(dump_rows, list):
         raise ValidationError('Сохранённый контекст свободного ковша повреждён.')
     selected_dump = next(
@@ -296,6 +331,7 @@ def resolve_free_bucket_load_context(acceptance, payload):
         'loading_block': str(snapshot.get('loading_block') or '')[:64],
         'loading_point': str(snapshot.get('loading_point') or '')[:64],
         'transport_distance_km': selected_dump.get('transport_distance_km'),
+        'dump_points': dump_rows,
     }
 
 
@@ -312,7 +348,8 @@ def free_bucket_snapshot_dump_points_for_trip(trip):
     except (AttributeError, ObjectDoesNotExist):
         return None
 
-    rows = (acceptance.work_context_snapshot or {}).get('dump_points')
+    snapshot = acceptance.work_context_snapshot or {}
+    rows = snapshot.get('used_dump_points', snapshot.get('dump_points'))
     if not isinstance(rows, list):
         return []
 

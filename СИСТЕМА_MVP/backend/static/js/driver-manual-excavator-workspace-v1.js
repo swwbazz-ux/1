@@ -250,7 +250,9 @@
             loading_horizon: String(selection.loading_horizon || ""),
             loading_block: String(selection.loading_block || ""),
             loading_point: String(selection.loading_point || ""),
-            dump_points: clone(selection.dump_points || [])
+            dump_points: typeof root.DriverFreeBucket.currentWorkDumpPoints === "function"
+                ? root.DriverFreeBucket.currentWorkDumpPoints() || clone(selection.dump_points || [])
+                : clone(selection.dump_points || [])
         });
     }
 

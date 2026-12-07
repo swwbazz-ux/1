@@ -150,6 +150,40 @@ test("cached HTML catalog is marked stale while the device is offline", () => {
     assert.equal(controller.catalog().complete, true);
 });
 
+test("active free-bucket points follow the selected excavator until loading", () => {
+    const driverShell = shell();
+    const localStorage = storage();
+    const controller = createDriverFreeBucketController({
+        shell: driverShell,
+        storage: localStorage,
+        window: {localStorage, navigator: {onLine: true}},
+    });
+    const selection = item({placement_updated_at: "2026-09-14T03:00:00Z"});
+    controller.installCatalog(serverCatalog({excavators: [selection]}));
+    controller.installState({
+        active: true,
+        status: "accepted",
+        acceptance_id: 701,
+        selection,
+    });
+    controller.installCatalog(serverCatalog({
+        version: 13,
+        excavators: [
+            item({id: 44, dump_points: [{id: 50, name: "Primary"}]}),
+            item({
+                placement_updated_at: "2026-09-14T03:01:00Z",
+                dump_points: [{id: 10, name: "New dump", transport_distance_km: "2.50"}],
+            }),
+        ],
+    }));
+
+    assert.equal(controller.state().acceptance_id, 701);
+    assert.deepEqual(controller.state().selection.dump_points.map((point) => point.id), [8, 9]);
+    assert.deepEqual(controller.workDumpPoints(), [{id: 10, name: "New dump", transport_distance_km: "2.50"}]);
+    driverShell.dataset.driverHasOpenTrip = "true";
+    assert.deepEqual(controller.workDumpPoints().map((point) => point.id), [8, 9]);
+});
+
 test("primary excavator selection is rejected before enqueue", async () => {
     let enqueueCalls = 0;
     const controller = createDriverFreeBucketController({

@@ -1521,6 +1521,44 @@ class FreeBucketServerIntegrationTests(TestCase):
         self.assertEqual(FreeBucketAcceptance.objects.count(), 1)
         self.assertEqual(FreeBucketAcceptance.objects.get().status, FreeBucketAcceptanceStatus.CANCELLED)
 
+    def test_driver_load_free_bucket_freezes_routes_updated_after_selection(self):
+        from trips.free_bucket import free_bucket_snapshot_dump_points_for_trip
+
+        self.backdate_truck_shift()
+        selected_at = timezone.now() - timedelta(minutes=3)
+        selected = self.select_event(occurred_at=selected_at)
+        result = self.sync_driver([selected]).json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        acceptance_id = result['server_ids']['free_bucket_acceptance_id']
+
+        placement = ExcavatorPlacement.objects.get(excavator=self.other_excavator)
+        new_point = DumpPoint.objects.create(name='Новая точка выбранного экскаватора')
+        placement.dump_point_settings.all().delete()
+        ExcavatorDumpPointSetting.objects.create(
+            placement=placement, dump_point=new_point, position=0, transport_distance_km=Decimal('2.50'),
+        )
+        placement.work_context_updated_at = selected_at + timedelta(minutes=1)
+        placement.save(update_fields=['work_context_updated_at'])
+        load = self.driver_manual_load_under_bucket(
+            selected, event_id='driver-load-new-bucket-point', sequence=2,
+            occurred_at=selected_at + timedelta(minutes=2),
+        )
+        load['payload']['dump_point_id'] = new_point.id
+        receipt = self.sync_driver([load]).json()['results'][0]
+        self.assertEqual(receipt['status'], 'accepted', receipt)
+        repeated = self.sync_driver([load]).json()['results'][0]
+        self.assertEqual(repeated['status'], 'deduplicated', repeated)
+
+        acceptance = FreeBucketAcceptance.objects.get(pk=acceptance_id)
+        trip = acceptance.used_trip
+        self.assertEqual(Trip.objects.count(), 1)
+        self.assertEqual(trip.dump_point_id, new_point.id)
+        self.assertEqual(trip.loaded_at, selected_at + timedelta(minutes=2))
+        self.assertEqual(trip.transport_distance_km, Decimal('2.50'))
+        self.assertEqual(acceptance.work_context_snapshot['dump_points'][0]['id'], self.dump_point.id)
+        placement.dump_point_settings.all().delete()
+        self.assertEqual([point['id'] for point in free_bucket_snapshot_dump_points_for_trip(trip)], [new_point.id])
+
     def test_driver_load_under_bucket_with_a_point_outside_the_snapshot_is_accepted(self):
         # Infinix v374, 01.10.2026: без сети барабан точек остался от основного
         # экскаватора, погрузка под ковш ушла с точкой, которой нет у ковша, —
