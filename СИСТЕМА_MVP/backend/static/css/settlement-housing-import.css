@@ -1242,3 +1242,278 @@
         flex: 1;
     }
 }
+
+.arrival-import {
+    grid-template-rows: none;
+    width: min(100%, 66rem);
+    gap: 1.15rem;
+    padding: clamp(1rem, 3vw, 2rem);
+}
+
+.arrival-import :is(a, summary, button, input):focus-visible {
+    outline: 2px solid var(--admin-green);
+    outline-offset: 3px;
+}
+
+.arrival-import__header,
+.arrival-import__panel-heading,
+.arrival-import__actions {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+}
+
+.arrival-import__header p,
+.arrival-import__panel-heading p {
+    margin-top: 0.45rem;
+    color: var(--admin-muted);
+    overflow-wrap: anywhere;
+}
+
+.arrival-import__steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: arrival-step;
+    border: 1px solid var(--admin-line);
+    border-radius: 0.75rem;
+    background: var(--admin-panel);
+    overflow: hidden;
+}
+
+.arrival-import__steps li {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+    padding: 0.7rem 0.85rem;
+    color: var(--admin-muted);
+    font-weight: 600;
+    counter-increment: arrival-step;
+}
+
+.arrival-import__steps li + li {
+    border-inline-start: 1px solid var(--admin-line);
+}
+
+.arrival-import__steps li::before {
+    content: counter(arrival-step);
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1.45rem;
+    height: 1.45rem;
+    color: var(--admin-ink);
+    border: 1px solid var(--admin-line);
+    border-radius: 50%;
+}
+
+.arrival-import__steps [aria-current] {
+    color: var(--admin-ink);
+    background: var(--admin-green-soft);
+}
+
+.arrival-import__steps [aria-current]::before {
+    border-color: var(--admin-green);
+    background: var(--admin-green);
+    color: #fff;
+}
+
+.arrival-import__panel {
+    display: grid;
+    gap: 1.25rem;
+    padding: clamp(1rem, 3vw, 1.5rem);
+    border: 1px solid var(--admin-line);
+    border-radius: 0.9rem;
+    background: var(--admin-panel);
+}
+
+.arrival-import__panel h2,
+.arrival-import__archive h2 {
+    font-size: clamp(1.15rem, 2vw, 1.45rem);
+    overflow-wrap: anywhere;
+}
+
+.arrival-import__files,
+.arrival-import__counts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.75rem;
+    margin: 0;
+}
+
+.arrival-import__counts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.arrival-import__file,
+.arrival-import__counts > div {
+    display: grid;
+    align-content: start;
+    gap: 0.45rem;
+    min-width: 0;
+    padding: 0.9rem;
+    border: 1px solid var(--admin-line);
+    border-radius: 0.65rem;
+    background: var(--admin-panel-soft);
+}
+
+.arrival-import__file label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.65rem;
+    margin: 0;
+    font-weight: 800;
+}
+
+.arrival-import__file label span,
+.arrival-import__file p,
+.arrival-import__actions p,
+.arrival-import__counts dt {
+    color: var(--admin-muted);
+    font-size: 0.9rem;
+}
+
+.arrival-import__file label span {
+    font-weight: 500;
+}
+
+.arrival-import__file input {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin-top: 0.3rem;
+    padding: 0.35rem;
+    border: 1px solid var(--admin-line);
+    border-radius: 0.45rem;
+    background: var(--admin-panel);
+    color: inherit;
+    font: inherit;
+}
+
+.arrival-import__file input::file-selector-button {
+    margin-inline-end: 0.5rem;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid var(--admin-line);
+    border-radius: 0.35rem;
+    background: var(--admin-panel-soft);
+    color: var(--admin-ink);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.arrival-import__options {
+    margin-top: 0.8rem;
+}
+
+.arrival-import :is(.arrival-import__options, .arrival-import__archive) > summary {
+    width: fit-content;
+    padding: 0.4rem 0;
+    color: var(--admin-muted);
+    cursor: pointer;
+}
+
+.arrival-import__options input {
+    min-height: 2.4rem;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--admin-line);
+    border-radius: 0.35rem;
+    background: var(--admin-panel);
+    color: inherit;
+    font: inherit;
+}
+
+.arrival-import__actions {
+    justify-content: flex-start;
+    align-items: center;
+    margin-top: 1rem;
+}
+
+.arrival-import :is(.arrival-import__primary, .arrival-import__secondary) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: fit-content;
+    max-width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.9rem;
+    border: 1px solid var(--admin-line);
+    border-radius: 0.45rem;
+    background: var(--admin-panel);
+    color: var(--admin-ink);
+    font: inherit;
+    font-weight: 700;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.arrival-import .arrival-import__primary {
+    border-color: var(--admin-green);
+    background: var(--admin-green);
+    color: #fff;
+}
+
+.arrival-import__counts dd {
+    margin: 0;
+    color: var(--admin-ink);
+    font-size: 1.7rem;
+    font-weight: 800;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+}
+
+.arrival-import__counts [data-review-count]:not([data-review-count="0"]) {
+    border-inline-start: 3px solid var(--admin-warning, #9a5a18);
+}
+
+.arrival-import__archive {
+    padding: 0.45rem 0.85rem;
+    border: 1px solid var(--admin-line);
+    border-radius: 0.55rem;
+}
+
+.arrival-import__archive-content {
+    display: grid;
+    gap: 0.5rem;
+    padding-block: 0.65rem;
+    overflow-wrap: anywhere;
+}
+
+.arrival-import__archive .admin-console-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.arrival-import__alert {
+    margin-bottom: 0.75rem;
+    padding: 0.75rem;
+    border: 1px solid var(--admin-line);
+    border-inline-start: 3px solid var(--admin-danger, #a32332);
+    border-radius: 0.4rem;
+    background: var(--admin-panel);
+}
+
+@media (max-width: 40rem) {
+    .arrival-import__counts {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .arrival-import__steps li {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 0.35rem;
+        padding: 0.55rem;
+        font-size: 0.8rem;
+    }
+
+    .arrival-import__header :is(h1, p) {
+        overflow-wrap: anywhere;
+    }
+}

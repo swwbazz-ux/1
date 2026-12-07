@@ -274,7 +274,11 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             'action': 'preview', 'as_of': self.today - timedelta(days=30),
             'workbook': SimpleUploadedFile('qa-housing.xlsx', self.workbook()),
         }, follow=True)
+        self.assertContains(preview, '<details class="arrival-import__archive" open>')
         self.assertContains(preview, 'Добавить в подготовительную карту')
+        reopened = self.client.get(url)
+        self.assertContains(reopened, '<details class="arrival-import__archive">')
+        self.assertNotContains(reopened, '<details class="arrival-import__archive" open>')
         apply_workbook = {
             'action': 'apply_to_preparation', 'revision': preview.context['draft'].revision,
             'preparation_revision': f'{board.pk}:{board.revision}',
@@ -338,6 +342,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         }
         placed = self.client.post(url, post_data, follow=True)
         self.assertContains(placed, 'Добавлено в план из Excel: 1')
+        self.assertTrue(placed.redirect_chain[0][0].endswith('?mode=next#preparation-queue'))
         self.assertEqual(placed.context['preparation_queue']['remaining'], 2)
         board.refresh_from_db()
         self.assertEqual(board.beds[self.beds[0].stable_id]['employee'], self.person.pk)

@@ -1,61 +1,149 @@
 {% extends "clerk/base.html" %}
 {% load static %}
-{% block title %}Загрузка расселения · Следующий заезд{% endblock %}
+{% block title %}Подготовить расселение · Следующий заезд{% endblock %}
 {% block clerk_extra_head %}
-<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v11">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v12-arrival">
 {% endblock %}
 {% block clerk_content %}
-<main class="admin-console-page settlement-page settlement-routing-page">
-  <section class="admin-console-section">
-    <header class="admin-console-section-header"><div><span>Следующий заезд</span><h1>Загрузить расселение из Excel</h1></div>
-      <a href="{% url 'settlement_map' %}?mode=next">К следующему заезду</a></header>
-    <p>Загрузите список заезжающих. Если есть Excel с прежними койками, добавьте его в то же окно.</p>
-    {% if preparation %}<p>{{ preparation.incoming_deputy.full_name }} · Заезд {{ preparation.arrival_from|date:"d.m" }}–{{ preparation.arrival_until|date:"d.m.Y" }}</p>{% endif %}
-    <form class="housing-import__form" method="post" enctype="multipart/form-data">{% csrf_token %}
-      {{ form.non_field_errors }}
-      <div class="housing-import__inputs">
-        <div>{{ form.arrivals.label_tag }}{{ form.arrivals }}{{ form.arrivals.errors }}</div>
-        <div>{{ form.workbook.label_tag }}{{ form.workbook }}{{ form.workbook.errors }}</div>
-        <button name="action" value="preview">Проверить Excel</button>
+<main class="admin-console-page housing-import arrival-import">
+  <header class="arrival-import__header">
+    <div>
+      <h1>Подготовить расселение</h1>
+      {% if preparation %}
+      <p>Вахта {{ preparation.incoming_deputy.full_name }} · Заезд {{ preparation.arrival_from|date:"d.m" }}–{{ preparation.arrival_until|date:"d.m.Y" }}</p>
+      {% endif %}
+    </div>
+    <a class="arrival-import__secondary" href="{% url 'settlement_map' %}?mode=next">Назад к карте</a>
+  </header>
+
+  {% if preparation %}
+  <ol class="arrival-import__steps" aria-label="Шаги подготовки расселения">
+    <li{% if show_upload or not preparation_queue %} aria-current="step"{% endif %}>Загрузить Excel</li>
+    <li{% if preparation_queue and not show_upload %} aria-current="step"{% endif %}>Проверить места</li>
+    <li>Расселить остальных на карте</li>
+  </ol>
+  {% endif %}
+
+  {% if error %}<p class="arrival-import__alert" role="alert">{{ error }}</p>{% endif %}
+
+  {% if preparation_queue and not show_upload %}
+  <section class="arrival-import__panel">
+    <div class="arrival-import__panel-heading">
+      <div>
+        <h2>{% if preparation_queue.remaining %}Список заезда проверен{% else %}Всем заезжающим назначены места{% endif %}</h2>
+        <p>{{ draft.filename }}</p>
       </div>
-      <details>
-        <summary>Дата старого плана</summary>
-        <div>{{ form.as_of.label_tag }}{{ form.as_of }}{{ form.as_of.errors }}</div>
-      </details>
-    </form>
-    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-  </section>
-  {% if preparation_queue %}
-  <section class="admin-console-section">
-    <h2>Список проверен</h2>
-    <p>В заезде <strong>{{ preparation_queue.total }}</strong> · Готовы к переносу <strong>{{ preparation_queue.ready|length }}</strong> · Требуют решения <strong>{{ preparation_queue.review_count }}</strong></p>
+      <a class="arrival-import__secondary" href="{% url 'next_housing_import' %}?upload=1">Загрузить другие файлы</a>
+    </div>
+
+    <dl class="arrival-import__counts">
+      <div><dt>В списке заезда</dt><dd>{{ preparation_queue.total }}</dd></div>
+      <div><dt>Уже на карте</dt><dd>{{ already_prepared }}</dd></div>
+      <div><dt>Прежние места готовы</dt><dd>{{ preparation_queue.ready|length }}</dd></div>
+      <div data-review-count="{{ preparation_queue.review_count }}"><dt>Нужно выбрать вручную</dt><dd>{{ preparation_queue.review_count }}</dd></div>
+    </dl>
+
     {% if preparation_queue.ready %}
-    <form method="post">
+    <form class="arrival-import__actions" method="post">
       {% csrf_token %}
       <input type="hidden" name="revision" value="{{ preparation_queue.revision }}">
       <input type="hidden" name="preparation_revision" value="{{ preparation.pk }}:{{ preparation.revision }}">
-      <button class="settlement-place-button" name="action" value="apply_to_preparation">Перенести готовые места ({{ preparation_queue.ready|length }})</button>
+      <button class="arrival-import__primary" name="action" value="apply_to_preparation">Перенести готовые места ({{ preparation_queue.ready|length }})</button>
+      {% if preparation_queue.review_count %}<p>После переноса откроется список тех, кому нужно выбрать место.</p>{% endif %}
     </form>
+    {% elif preparation_queue.remaining %}
+    <div class="arrival-import__actions">
+      <a class="arrival-import__primary" href="{% url 'settlement_map' %}?mode=next#preparation-queue">Разобрать нерасселённых ({{ preparation_queue.remaining }})</a>
+      <p>В списке будет причина и кнопка выбора сотрудника или койки.</p>
+    </div>
+    {% else %}
+    <div class="arrival-import__actions">
+      <a class="arrival-import__primary" href="{% url 'settlement_map' %}?mode=next">Открыть карту</a>
+    </div>
     {% endif %}
-    <p><a href="{% url 'settlement_map' %}?mode=next#preparation-queue">Открыть список на карте</a></p>
   </section>
-  {% elif draft %}<section class="admin-console-section"><h2>{{ draft.filename }}</h2><p>Расселение на {{ draft.as_of|date:"d.m.Y" }}</p>
-    {% if draft.review.entries %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
-      <label>Название шаблона <input required name="name" maxlength="128" value="{{ template_name }}"></label>
-      <button class="settlement-place-button" name="action" value="save">Сохранить отдельный шаблон</button></form>{% endif %}
-    {% if preparation and draft.review.entries %}
-      <form method="post">
+  {% else %}
+  <section class="arrival-import__panel">
+    <div class="arrival-import__panel-heading">
+      <div>
+        <h2>{% if preparation %}Какие файлы загрузить{% else %}Прежние места из Excel{% endif %}</h2>
+        {% if preparation %}
+        <p>Начните со списка заезжающих. Если есть таблица с прежними местами, добавьте её для подбора коек.</p>
+        {% else %}
+        <p>Можно проверить прошлое расселение и сохранить его как шаблон.</p>
+        {% endif %}
+      </div>
+    </div>
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      {% if form.non_field_errors %}<div class="arrival-import__alert" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="arrival-import__files">
+        {% if preparation %}
+        <div class="arrival-import__file">
+          <label for="{{ form.arrivals.id_for_label }}">Кто заезжает</label>
+          <p>Excel со списком людей. В таблице нужен столбец «ФИО».</p>
+          {{ form.arrivals }}{{ form.arrivals.errors }}
+        </div>
+        {% endif %}
+        <div class="arrival-import__file">
+          <label for="{{ form.workbook.id_for_label }}">Где жили раньше{% if preparation %} <span>По желанию</span>{% endif %}</label>
+          <p>Excel с общежитиями, комнатами и койками.</p>
+          {{ form.workbook }}{{ form.workbook.errors }}
+        </div>
+      </div>
+      <details class="arrival-import__options"{% if form.as_of.errors %} open{% endif %}>
+        <summary>Уточнить дату прежнего расселения</summary>
+        <label for="{{ form.as_of.id_for_label }}">{{ form.as_of.label }}</label>
+        {{ form.as_of }}{{ form.as_of.errors }}
+      </details>
+      <div class="arrival-import__actions">
+        <button class="arrival-import__primary" name="action" value="preview">Проверить Excel</button>
+        {% if preparation and preparation.beds %}<p>Мест в плане сейчас — {{ preparation.beds|length }}. Проверка Excel сохранит их.</p>{% endif %}
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  {% if draft and not preparation_queue %}
+  <details class="arrival-import__archive"{% if show_previous %} open{% endif %}>
+    <summary>{% if show_previous %}Результат проверки файла с прежними койками{% else %}Ранее проверенный файл с койками{% endif %}</summary>
+    <div class="arrival-import__archive-content">
+      <h2>{{ draft.filename }}</h2>
+      <p>Койки на {{ draft.as_of|date:"d.m.Y" }}.{% if preparation %} Для списка нерасселённых нужен файл «Кто заезжает».{% endif %}</p>
+      {% if preparation and draft.review.entries %}
+      <form class="arrival-import__actions" method="post">
         {% csrf_token %}
         <input type="hidden" name="revision" value="{{ draft.revision }}">
         <input type="hidden" name="preparation_revision" value="{{ preparation.pk }}:{{ preparation.revision }}">
-        <p>В план попадут сотрудники с подтверждённым табельным номером и свободной койкой на подготовительной карте. Заполненные койки сохранятся.</p>
-        <button class="settlement-place-button" name="action" value="apply_to_preparation">Добавить в подготовительную карту</button>
+        <button class="arrival-import__secondary" name="action" value="apply_to_preparation">Добавить в подготовительную карту</button>
       </form>
-    {% endif %}
-    {% include "settlement/next_housing_rows.html" with snapshot=draft.review %}
-  </section>{% endif %}
-  {% if recent %}<section class="admin-console-section"><h2>Шаблоны из прошлых расселений</h2><ul>
-    {% for item in recent %}<li><a href="{% url 'settlement_watch_template_detail' item.pk %}">{{ item.name }} · {{ item.work_date|date:"d.m.Y" }}</a></li>{% endfor %}
-  </ul></section>{% endif %}
+      {% endif %}
+      {% if draft.review.entries %}
+      <details class="arrival-import__options">
+        <summary>Сохранить отдельный шаблон</summary>
+        <form class="arrival-import__actions" method="post">
+          {% csrf_token %}
+          <input type="hidden" name="revision" value="{{ draft.revision }}">
+          <label>Название шаблона <input required name="name" maxlength="128" value="{{ template_name }}"></label>
+          <button class="arrival-import__secondary" name="action" value="save">Сохранить отдельный шаблон</button>
+        </form>
+      </details>
+      {% endif %}
+      <details class="arrival-import__options">
+        <summary>Строки и замечания</summary>
+        {% include "settlement/next_housing_rows.html" with snapshot=draft.review %}
+      </details>
+    </div>
+  </details>
+  {% endif %}
+
+  {% if recent %}
+  <details class="arrival-import__archive">
+    <summary>Шаблоны прошлых вахт</summary>
+    <ul class="arrival-import__archive-content">
+      {% for item in recent %}<li><a href="{% url 'settlement_watch_template_detail' item.pk %}">{{ item.name }} · {{ item.work_date|date:"d.m.Y" }}</a></li>{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
 </main>
 {% endblock %}

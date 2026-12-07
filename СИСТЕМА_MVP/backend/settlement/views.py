@@ -1690,7 +1690,7 @@ def next_housing_import_view(request):
                     review = next_housing_snapshot(candidate)
                 # A verification opens a new review. Existing beds are never rewritten.
                 storage.save(candidate.with_review(review))
-                return redirect('next_housing_import')
+                return redirect(reverse('next_housing_import') + ('' if arrivals else '?previous=1'))
             if action in ('apply_to_preparation', 'save'):
                 if not draft or request.POST.get('revision') != draft.revision:
                     raise ValidationError('Файл для сверки изменился. Проверьте открытый предпросмотр.')
@@ -1701,7 +1701,12 @@ def next_housing_import_view(request):
                         board_token=request.POST.get('preparation_revision'), entries=entries,
                     )
                     messages.success(request, f'Добавлено в план из Excel: {added}. Пропущено: {skipped}.')
-                    return redirect(reverse('settlement_map') + '?mode=next')
+                    next_url = reverse('settlement_map') + '?mode=next'
+                    if board and draft.review.get('guided'):
+                        board.refresh_from_db(fields=['beds'])
+                        if preparation_queue(board, draft)['remaining']:
+                            next_url += '#preparation-queue'
+                    return redirect(next_url)
                 if not draft.review['entries']:
                     raise ValidationError('На выбранную дату нет строк проживания.')
                 name = forms.CharField(max_length=128).clean(name)
@@ -1717,11 +1722,15 @@ def next_housing_import_view(request):
     if draft and not draft.review.get('guided'):
         form.initial['as_of'] = draft.as_of
     recent = SettlementWatchTemplate.objects.filter(snapshot__source_kind='next_excel').defer('snapshot')[:20]
+    queue = preparation_queue(board, draft)
     return render(request, 'settlement/next_housing_import.html', {
         'access': access, 'clerk_active_section': 'settlement', 'form': form, 'draft': draft,
         'template_name': name or (draft.filename.rsplit('.', 1)[0][:128] if draft else ''),
         'recent': recent, 'error': error, 'preparation': board,
-        'preparation_queue': preparation_queue(board, draft),
+        'preparation_queue': queue,
+        'already_prepared': queue['total'] - queue['remaining'] if queue else 0,
+        'show_previous': request.GET.get('previous') == '1' or action in ('apply_to_preparation', 'save'),
+        'show_upload': request.GET.get('upload') == '1' or uploading,
     }, status=400 if form.errors else status)
 
 
