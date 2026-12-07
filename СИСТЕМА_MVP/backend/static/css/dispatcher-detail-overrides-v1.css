@@ -823,6 +823,12 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-gara
     text-overflow: ellipsis;
 }
 
+/* План в деталях показан отдельным блоком в шапке. */
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-garage-slot
+.dispatcher-excavator-garage-tile :is(.dispatcher-tile-plan-percent, .dispatcher-tile-plan-label) {
+    display: none;
+}
+
 /* --- Крестик удаления точки разгрузки стоял ниже поля: у подписи поля есть
    нижний отступ 6px, у кнопки его не было. --- */
 
