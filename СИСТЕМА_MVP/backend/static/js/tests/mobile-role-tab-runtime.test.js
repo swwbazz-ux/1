@@ -683,6 +683,45 @@ test("Driver applies viewport density and schedules Work dial fit before its fir
 });
 
 
+function driverStartupTab({activeTab, shiftOpen = false, remembered = "", requested = "", preferredTab}) {
+    const restore = extractBraceBlock(DRIVER_SOURCE, "(function restoreDriverTab()", "Driver tab restore");
+    const shell = {dataset: {activeTab, driverShiftOpen: String(shiftOpen)}};
+    const url = new URL("https://driver.example/driver/");
+    if (requested) url.searchParams.set("tab", requested);
+    vm.runInNewContext(`${restore})();`, {
+        URL,
+        shell,
+        preferredTab,
+        window: {location: {href: url.href}, localStorage: {getItem: () => remembered}},
+        openDriverTab(tab) { shell.dataset.activeTab = tab; },
+    });
+    return shell.dataset.activeTab;
+}
+
+
+test("Driver starts on Shift before opening even with a remembered Work or Manifest tab", () => {
+    for (const remembered of ["work", "downtimes", "manifest"]) {
+        assert.equal(driverStartupTab({activeTab: "shift", remembered}), "shift");
+    }
+    assert.equal(driverStartupTab({activeTab: "work", remembered: "work"}), "shift");
+});
+
+
+test("Driver restores explicit tabs and remembers the chosen tab during an open shift", () => {
+    assert.equal(driverStartupTab({activeTab: "shift", remembered: "work", requested: "manifest"}), "manifest");
+    assert.equal(driverStartupTab({activeTab: "work", shiftOpen: true, remembered: "downtimes"}), "downtimes");
+    assert.equal(driverStartupTab({activeTab: "shift", shiftOpen: true}), "work");
+});
+
+
+test("Driver enters Work after the server opens the shift even with Shift in the URL or storage", () => {
+    assert.equal(
+        driverStartupTab({activeTab: "shift", shiftOpen: true, requested: "shift", remembered: "shift", preferredTab: "work"}),
+        "work"
+    );
+});
+
+
 test("Driver full viewport scheduling preempts a pending tab settle", () => {
     const settleSource = extractMarkedSource(
         DRIVER_SOURCE,

@@ -1,6 +1,6 @@
 /* Экран водителя: сборка и привязка обработчиков при открытии страницы.
    Остальные части лежат в соседних driver-shift-*.js и подключаются раньше. */
-window.bindDriverMobileShell = function () {
+window.bindDriverMobileShell = function (preferredTab) {
     var shell = document.querySelector("[data-driver-shell]");
     if (!shell) {
         return;
@@ -1096,11 +1096,19 @@ window.bindDriverMobileShell = function () {
     (function restoreDriverTab() {
         var allowedTabs = ["work", "shift", "downtimes", "manifest"];
         var requested = "";
-        var stored = "";
         try { requested = new URL(window.location.href).searchParams.get("tab") || ""; } catch (error) {}
-        try { stored = window.localStorage.getItem("driver-active-tab-v1:" + shell.dataset.driverAccessId) || ""; } catch (error) {}
-        var restored = allowedTabs.indexOf(requested) >= 0 ? requested : stored;
-        if (allowedTabs.indexOf(restored) >= 0) openDriverTab(restored);
+        var restored = allowedTabs.indexOf(preferredTab) >= 0 ? preferredTab : requested;
+        var shiftOpen = shell.dataset.driverShiftOpen === "true";
+        // При обычном входе без смены сначала показываем форму открытия.
+        if (allowedTabs.indexOf(restored) < 0 && shiftOpen) {
+            try { restored = window.localStorage.getItem("driver-active-tab-v1:" + shell.dataset.driverAccessId) || ""; } catch (error) {}
+        }
+        if (allowedTabs.indexOf(restored) >= 0) {
+            openDriverTab(restored);
+            return;
+        }
+        var defaultTab = shiftOpen ? "work" : "shift";
+        if (shell.dataset.activeTab !== defaultTab) openDriverTab(defaultTab);
     })();
     document.querySelectorAll("[data-driver-tab-open]").forEach(function (button) {
         button.addEventListener("click", function () {
@@ -3566,4 +3574,6 @@ window.bindDriverMobileShell = function () {
         }
     })();
 };
-document.addEventListener("DOMContentLoaded", window.bindDriverMobileShell);
+document.addEventListener("DOMContentLoaded", function () {
+    window.bindDriverMobileShell();
+});

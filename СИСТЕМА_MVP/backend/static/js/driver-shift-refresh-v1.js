@@ -372,7 +372,8 @@ window.submitDriverFormInPlace = function (form, options) {
             }
         }
         if (typeof window.bindDriverMobileShell === "function") {
-            window.bindDriverMobileShell();
+            var openedShift = actionKind === "shift-open" && freshShell.dataset.driverShiftOpen === "true";
+            window.bindDriverMobileShell(openedShift ? "work" : undefined);
         }
         if (actionVoice.voice) {
             playDriverVoice(actionVoice.cue, actionVoice.voice);
