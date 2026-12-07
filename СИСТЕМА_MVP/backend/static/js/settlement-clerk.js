@@ -182,6 +182,14 @@
     var checkin = window.createSettlementBedCheckin && window.createSettlementBedCheckin(
         root.querySelector("[data-bed-checkin]"), function (result, bed) {
             if (projectCheckin && projectCheckin.bed === bed.dataset.bedId) {
+                if (projectCheckin.token.startsWith("housing:")) {
+                    var employeeId = projectCheckin.subject.split(":")[1];
+                    var actions = root.querySelector("[data-housing-active-work] [data-housing-row-actions='" + employeeId + "']");
+                    if (actions) {
+                        actions.querySelectorAll("a, button").forEach(function (action) { action.hidden = true; });
+                        actions.querySelector("[data-housing-checked-in]").hidden = false;
+                    }
+                }
                 projectCheckin = null;
                 var url = new URL(window.location.href);
                 url.searchParams.delete("arrival_project");
@@ -1540,6 +1548,8 @@
         activeMapMode = mode === "next" ? "next" : "current";
         const currentExcel = root.querySelector("[data-current-excel]");
         if (currentExcel) currentExcel.hidden = activeMapMode === "next";
+        const housingWork = root.querySelector("[data-housing-active-work]");
+        if (housingWork) housingWork.hidden = activeMapMode === "next";
         if (watchExtensionDetails) watchExtensionDetails.hidden = activeMapMode === "next";
         if (watchTemplateButton) watchTemplateButton.hidden = activeMapMode === "next";
         mapModeButtons.forEach(function (button) {
@@ -3366,7 +3376,7 @@
     }
 
     root.addEventListener("dragstart", function (event) {
-        if (event.target.closest("[data-plan-resident]")) return;
+        if (event.target.closest("[data-plan-resident], [data-watch-drag]")) return;
         var handle = event.target.closest("[data-bed-drag-handle]");
         var bed = handle && handle.closest("[data-bed]");
         if (!controlHeld || moveSource || swapSource || !bed || !isTransferredBed(bed) || bed.dataset.occupied !== "true" || saving) {

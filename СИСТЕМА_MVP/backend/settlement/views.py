@@ -50,6 +50,7 @@ from rotations.services import approved_watch_extensions_on
 from .watch_arrival_transfer import (
     project_checkin_context, project_checkin_reference, validate_project_checkin,
 )
+from .housing_watch import CHECKIN_PREFIX, change_housing_watch, housing_checkin_context, watch_map_context
 
 from .control import (
     SettlementControlWriteContext,
@@ -1745,7 +1746,9 @@ def settlement_map_view(request):
     project_checkin, project_error = None, ''
     if token := request.GET.get('arrival_project'):
         try:
-            project_checkin = project_checkin_context(token)
+            project_checkin = (
+                housing_checkin_context(token) if token.startswith(CHECKIN_PREFIX) else project_checkin_context(token)
+            )
         except ValidationError as error:
             project_error = ' '.join(error.messages)
     preview_requested = request.GET.get('preview') == '1'
@@ -1801,6 +1804,7 @@ def settlement_map_view(request):
             'dormitories': dormitories,
             'project_checkin': project_checkin,
             'project_checkin_error': project_error,
+            'housing_watches': watch_map_context(moment),
             'clerk_admin_login_available': (
                 access.role.code == 'settlement_clerk'
                 and active_access_for_employee_role(access.employee, 'admin') is not None
@@ -1832,6 +1836,40 @@ def settlement_map_view(request):
             'clerk_active_section': 'settlement',
         },
     )
+
+
+class WatchHousingChangeForm(forms.Form):
+    action = forms.ChoiceField(choices=[(value, value) for value in ('prepare', 'move', 'activate')])
+    period = forms.IntegerField(min_value=1)
+    revision = forms.IntegerField(min_value=0)
+    template = forms.IntegerField(min_value=1, required=False)
+    employee = forms.IntegerField(min_value=1, required=False)
+    bed = forms.CharField(max_length=64, required=False)
+    confirm = forms.BooleanField(required=False)
+
+
+@require_POST
+def settlement_housing_watch_change_view(request):
+    access = settlement_clerk_access_from_request(request)
+    if not access:
+        return HttpResponse('Нет доступа к расселению.', status=403)
+    mode = 'current' if request.POST.get('mode') == 'current' else 'next'
+    form = WatchHousingChangeForm(request.POST)
+    try:
+        if not form.is_valid():
+            raise ValidationError('Проверьте выбранное действие и обновите карту.')
+        data = form.cleaned_data
+        if data['action'] == 'activate' and not data['confirm']:
+            raise ValidationError('Подтвердите активацию вахты.')
+        mode, message = change_housing_watch(
+            action=data['action'], period_id=data['period'], revision=data['revision'],
+            template_id=data['template'], employee_id=data['employee'], bed_code=data['bed'],
+            access=access, control=_auto_settlement_control_context(request, access),
+        )
+        messages.success(request, message)
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    return redirect(reverse('settlement_map') + '?' + urlencode({'mode': mode, 'housing_plan': 1}) + '#housing-watch-work')
 
 
 @require_GET
@@ -3584,7 +3622,11 @@ def settlement_bed_checkin_preview_view(request):
     try:
         payload = _temporary_placement_payload(request)
         if token := payload.get('arrival_project'):
-            validate_project_checkin(project_checkin_context(token), payload)
+            context = (
+                housing_checkin_context(token) if isinstance(token, str) and token.startswith(CHECKIN_PREFIX)
+                else project_checkin_context(token)
+            )
+            validate_project_checkin(context, payload)
         _, start, end = BedCheckinForm(payload).stay(now=timezone.now())
         kind, pk = _bed_checkin_subject_id(payload.get('subject'))
         employee = (
@@ -3616,9 +3658,12 @@ def settlement_bed_checkin_view(request):
         form = BedCheckinForm(payload)
         with transaction.atomic():
             token = payload.get('arrival_project')
-            reference = project_checkin_reference(token, lock=True) if token else None
+            is_housing_plan = isinstance(token, str) and token.startswith(CHECKIN_PREFIX)
+            reference = project_checkin_reference(token, lock=True) if token and not is_housing_plan else None
             lock_settlement_write_lease(control_context=control, using='default')
-            if reference:
+            if is_housing_plan:
+                validate_project_checkin(housing_checkin_context(token, lock=True), payload)
+            elif reference:
                 validate_project_checkin(project_checkin_context(token, reference=reference), payload)
             now = timezone.now()
             arrival, start, end = form.stay(now=now)
