@@ -722,6 +722,39 @@ test("Driver enters Work after the server opens the shift even with Shift in the
 });
 
 
+test("Driver opens the manifest report after the local shift close is saved", async () => {
+    const binding = extractMarkedSource(
+        DRIVER_SOURCE,
+        'shell.querySelectorAll("form[data-driver-in-place]").forEach',
+        "window.DriverShiftCloseOutbox.restore(",
+        "Driver form submission"
+    );
+    const clicks = [];
+    let submit;
+    let save;
+    const form = {
+        dataset: {driverInPlace: "shift-close"},
+        querySelector() { return null; },
+        addEventListener(name, handler) { if (name === "submit") submit = handler; },
+    };
+    const saved = new Promise((resolve) => { save = resolve; });
+    vm.runInNewContext('shell.querySelectorAll("form[data-driver-in-place]").forEach' + binding, {
+        shell: {querySelectorAll: () => [form]},
+        document: {querySelector: (selector) => ({click: () => clicks.push(selector)})},
+        window: {DriverLocalShift: {close: () => saved}},
+    });
+
+    submit({preventDefault() {}});
+    assert.deepEqual(clicks, []);
+    save();
+    await saved;
+    assert.deepEqual(clicks, [
+        '[data-driver-tab-open="manifest"]',
+        '[data-driver-manifest-view-open="report"]',
+    ]);
+});
+
+
 test("Driver full viewport scheduling preempts a pending tab settle", () => {
     const settleSource = extractMarkedSource(
         DRIVER_SOURCE,

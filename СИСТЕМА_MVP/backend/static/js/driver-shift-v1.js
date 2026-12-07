@@ -3065,10 +3065,15 @@ window.bindDriverMobileShell = function (preferredTab) {
                сервер догонит, когда появится связь (владелец, 30.09.2026). */
             var submitPromise = localShift && (shiftKind === "shift-open" || shiftKind === "shift-close")
                 ? (shiftKind === "shift-open" ? localShift.open(form) : localShift.close(form)).then(function () {
+                    var nextTab = shiftKind === "shift-open" ? "work" : "manifest";
                     var tabButton = document.querySelector(
-                        '[data-driver-tab-open="' + (shiftKind === "shift-open" ? "work" : "shift") + '"]'
+                        '[data-driver-tab-open="' + nextTab + '"]'
                     );
                     if (tabButton) tabButton.click();
+                    if (nextTab === "manifest") {
+                        var reportTab = document.querySelector('[data-driver-manifest-view-open="report"]');
+                        if (reportTab) reportTab.click();
+                    }
                     if (typeof playDriverVoice === "function") {
                         if (shiftKind === "shift-open") playDriverVoice("shift_start", "voice_shift_opened");
                         else playDriverVoice("shift_end", "voice_shift_closed");
