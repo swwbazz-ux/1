@@ -51,7 +51,7 @@ GitHub Actions подключается к production отдельным клю�
 Если environment разрешает только каноническую ветку, запускайте её
 `production-deploy.yml`. `expected_commit` — полный SHA управляющей ветки;
 необязательный `source_commit` — полный SHA проверенной release-ветки того же
-репозитория. Он допустим только для `verify` и `deploy` из канонической ветки.
+репозитория. Для кода доступны `verify` и `deploy`, для миграций — `verify_migrations` и `deploy_migrations` из канонической ветки.
 Оба запуска должны использовать одинаковую пару SHA.
 
 Release checkout служит только источником файлов и manifest. Его workflow и

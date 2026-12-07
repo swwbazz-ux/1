@@ -23,7 +23,7 @@ class ReleaseSourceTests(unittest.TestCase):
         return result.returncode
 
     def test_accepts_full_sha_for_canonical_code_modes(self):
-        for mode in ['verify', 'deploy']:
+        for mode in ['verify', 'deploy', 'verify_migrations', 'deploy_migrations']:
             self.assertEqual(self.run_guard('a' * 40, mode), 0)
 
     def test_rejects_branch_short_sha_and_shell_input(self):
@@ -34,7 +34,7 @@ class ReleaseSourceTests(unittest.TestCase):
         self.assertNotEqual(self.run_guard('a' * 40, branch='feature'), 0)
 
     def test_rejects_source_for_data_apk_and_receiver_modes(self):
-        for mode in ['apply_data', 'deploy_migrations', 'publish_apk', 'update_receiver', 'diagnose', 'rollback']:
+        for mode in ['apply_data', 'publish_apk', 'update_receiver', 'diagnose', 'rollback']:
             self.assertNotEqual(self.run_guard('a' * 40, mode), 0, mode)
 
     def test_empty_source_preserves_existing_modes(self):
