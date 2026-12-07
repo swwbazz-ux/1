@@ -1244,6 +1244,55 @@ test('a structured inactive_role refusal parks the queue and resumes with a fres
     assert.deepEqual(await after.pending(), []);
 });
 
+test('the restored role retries its parked event on the open page without a duplicate receipt', async () => {
+    const source = loadEvent('receipt-lost-during-role-outage', 1);
+    const returned = accepted(source);
+    const attempts = [];
+    let acceptedCount = 0;
+    let active = true;
+    const box = createOutbox({
+        indexedDB: fakeIndexedDB(),
+        localStorage: storage(),
+        queueKey: 'same-access',
+        send: async events => {
+            if (events[0].event_id === source.event_id) {
+                attempts.push(events[0]);
+                if (!acceptedCount) {
+                    acceptedCount += 1;
+                    throw new Error('The server accepted the event; its reply was lost.');
+                }
+                if (!active) {
+                    throw Object.assign(new Error('Read-only access'), {code: 'inactive_role'});
+                }
+                return {results: [{...returned, status: 'deduplicated'}]};
+            }
+            return {results: events.map(event => event.event_id === 'permanent-refusal'
+                ? {event_id: event.event_id, status: 'conflict', code: 'downtime_reason_changed'}
+                : {event_id: event.event_id, status: 'auth_required', code: 'actor_or_role_changed'})};
+        },
+    });
+    await box.queue(loadEvent('permanent-refusal', 2));
+    await box.queue(loadEvent('different-access', 3));
+    await box.flush();
+    await box.queue(source);
+    await box.flush();
+    active = false;
+    await box.retryNow();
+    assert.equal((await box.pending()).find(e => e.event_id === source.event_id).last_error_code, 'inactive_role');
+    await box.flush();
+    assert.equal(attempts.length, 2);
+
+    active = true;
+    await Promise.all([box.resumeInactiveRole(), box.resumeInactiveRole()]);
+    assert.equal(acceptedCount, 1);
+    assert.deepEqual(attempts.map(e => [e.event_id, e.occurred_at]), Array(3).fill([source.event_id, source.occurred_at]));
+    assert.deepEqual(await box.getServerMapping(source.event_id), returned.server_ids);
+    assert.deepEqual((await box.pending()).map(e => [e.event_id, e.sync_state, e.last_error_code]), [
+        ['permanent-refusal', 'conflict', 'downtime_reason_changed'],
+        ['different-access', 'auth_required', 'actor_or_role_changed'],
+    ]);
+});
+
 test('confirmation callback observes the already updated queue count', async () => {
     let visibleCount = null;
     const summaries = [];

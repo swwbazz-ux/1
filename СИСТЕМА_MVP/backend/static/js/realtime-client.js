@@ -112,11 +112,17 @@
         if (typeof window.applyAppRoleReadonlyState === "function") {
             window.applyAppRoleReadonlyState(isActive);
         }
-        dispatchWindowEvent("active-role-state-changed", {
+        var detail = {
             active: isActive,
             activeRoleCode: payload.active_role_code || "",
             changedAt: payload.active_role_changed_at || ""
-        });
+        };
+        var context = payload.context;
+        if (payload.authenticated === true && payload.role_active === true
+            && context && context.role_app_code === "excavator_operator") {
+            detail.excavatorAccessId = String(context.access_id || "");
+        }
+        dispatchWindowEvent("active-role-state-changed", detail);
     }
 
     function initRealtimeClient() {
@@ -255,7 +261,9 @@
            nobody, so the client parks itself and probes rarely. */
         var roleInactive = false;
         var roleInactiveProbeId = null;
-        /* The minute-long probe below briefly clears roleInactive so the next
+        var excavatorWaitingForActiveRole = false;
+        var nextExcavatorRoleProbeMs = 0;
+        /* The probe below briefly clears roleInactive so the next
            /realtime/state/ request is allowed. The stream must stay parked until
            the server itself reports role_active=true, so this flag outlives the
            probe window: otherwise every fragment refresh reopened EventSource
@@ -272,18 +280,37 @@
             clearSseReconnect();
             clearPendingUpdateSchedule();
             updateConnectionState("role_inactive");
+            scheduleInactiveRoleProbe();
+        }
+
+        function canProbeExcavatorRoleNow() {
+            return excavatorWaitingForActiveRole && isPageActive() && document.hidden !== true
+                && navigator.onLine !== false;
+        }
+
+        function scheduleInactiveRoleProbe(prompt) {
             if (roleInactiveProbeId !== null) window.clearTimeout(roleInactiveProbeId);
+            var fast = canProbeExcavatorRoleNow();
+            var delay = fast ? (prompt ? 0 : nextExcavatorRoleProbeMs) : 60000;
             roleInactiveProbeId = window.setTimeout(function () {
                 roleInactiveProbeId = null;
-                if (!roleInactive) return;
+                if (!roleInactive || authEnded) return;
+                if (excavatorWaitingForActiveRole && !canProbeExcavatorRoleNow()) {
+                    scheduleInactiveRoleProbe();
+                    return;
+                }
+                if (fast) {
+                    nextExcavatorRoleProbeMs = Math.min(15000, Math.max(1000, nextExcavatorRoleProbeMs * 2));
+                }
                 roleInactive = false;
                 pollOperationalState({force: true});
                 scheduleNextPoll();
-            }, 60000);
+            }, delay);
         }
 
         function clearRoleInactive() {
             roleParked = false;
+            nextExcavatorRoleProbeMs = 0;
             if (!roleInactive) return;
             roleInactive = false;
             if (roleInactiveProbeId !== null) {
@@ -2059,6 +2086,7 @@
             resumePageActivity();
             pageFocused = typeof document.hasFocus !== "function" || document.hasFocus();
             if (visibilityOnlyActivity || pageFocused) {
+                if (roleInactive && canProbeExcavatorRoleNow()) scheduleInactiveRoleProbe(true);
                 wakeRealtimeConnection("visibilitychange");
             }
         });
@@ -2114,6 +2142,7 @@
         window.addEventListener("native-connectivity-resume", function () {
             resumePageActivity();
             pageFocused = true;
+            if (roleInactive && canProbeExcavatorRoleNow()) scheduleInactiveRoleProbe(true);
             wakeRealtimeConnection("native_connectivity_resume", {
                 reconcile: true,
                 reconcileReason: "native_connectivity_resume"
@@ -2164,8 +2193,18 @@
             updateConnectionState("native_heartbeat_success");
         });
         window.addEventListener("operational-outbox-state", function (event) {
-            var count = Number(event && event.detail && event.detail.pendingCount);
+            var detail = (event && event.detail) || {};
+            var count = Number(detail.pendingCount);
             if (!Number.isFinite(count) || count < 0) return;
+            if (screen.role === "excavator_operator" && detail.role === "excavator") {
+                var waiting = detail.waitingForActiveRole === true;
+                if (waiting !== excavatorWaitingForActiveRole) {
+                    excavatorWaitingForActiveRole = waiting;
+                    if (!waiting) nextExcavatorRoleProbeMs = 0;
+                    if (roleInactive) scheduleInactiveRoleProbe();
+                    else if (waiting) wakeRealtimeConnection("excavator_role_access_check", {explicit: true});
+                }
+            }
             var previous = pendingOutboxCount;
             pendingOutboxCount = count;
             if (previous > 0 && count === 0) requestReconcile("outbox_drained", observedVersion);
@@ -2173,6 +2212,7 @@
         });
         window.addEventListener("online", function () {
             if (authEnded) return;
+            if (roleInactive && canProbeExcavatorRoleNow()) scheduleInactiveRoleProbe(true);
             wakeRealtimeConnection("online", {reconcile: true});
         });
         window.addEventListener("offline", function () {

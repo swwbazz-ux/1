@@ -407,6 +407,7 @@
         }
         var adapterPromise;
         var running = null;
+        var resumingInactiveRole = null;
         var retryTimer = null;
         var storageError = null;
         var batchSize = Math.max(1, Number(options.batchSize || DEFAULT_BATCH_SIZE));
@@ -615,8 +616,8 @@
            удаляем и не повторяем по таймеру. auth_required — существующий
            терминальный статус очереди: он уходит из «Ожидает отправки» в
            «Нужна сверка» и возобновляется при загрузке экрана с рабочей ролью
-           (restore({resumeAuthRequired: true})), то есть после восстановления
-           роли работа уходит сама. */
+           или когда сервер подтвердил тот же действующий доступ на открытом
+           экране (resumeInactiveRole). */
         function parkInactiveRole(events) {
             var chain = Promise.resolve();
             events.forEach(function (event) {
@@ -911,6 +912,25 @@
             });
         }
 
+        function resumeInactiveRole() {
+            if (resumingInactiveRole) return resumingInactiveRole;
+            resumingInactiveRole = (running || Promise.resolve()).then(list).then(async function (events) {
+                var resumed = false;
+                for (var event of events) {
+                    if (event.sync_state !== "auth_required" || event.last_error_code !== "inactive_role") continue;
+                    await updateEvent(event.event_id, {
+                        sync_state: "pending",
+                        next_retry_at: 0,
+                        last_error_code: "",
+                        last_error: ""
+                    });
+                    resumed = true;
+                }
+                return resumed ? flush() : events;
+            }).finally(function () { resumingInactiveRole = null; });
+            return resumingInactiveRole;
+        }
+
         function reconcileRejectedOpening(eventId) {
             if (running) return running.then(function () { return reconcileRejectedOpening(eventId); });
             return list().then(function (events) {
@@ -962,6 +982,7 @@
             allocateSequence: allocateSequence,
             discardUnsent: discardUnsent,
             retryNow: retryNow,
+            resumeInactiveRole: resumeInactiveRole,
             confirmShiftClose: confirmShiftClose,
             reconcileRejectedOpening: reconcileRejectedOpening,
             storageKind: function () { return adapterPromise.then(function (adapter) { return adapter.kind; }); }

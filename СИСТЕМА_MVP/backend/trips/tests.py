@@ -2152,6 +2152,10 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
             response,
             f'/static/js/excavator-field-outbox-v1.js?v={EXCAVATOR_SHELL_VERSION}',
         )
+        self.assertContains(
+            response,
+            f'/static/js/realtime-client.js?v={STATIC_ASSET_RELEASE}-{EXCAVATOR_SHELL_VERSION}"',
+        )
         self.assertContains(response, '/static/css/excavator-offline-v1.css?v=1')
         self.assertContains(response, 'data-eo-offline-sync-url="/offline-events/sync/"')
         self.assertContains(response, '/static/js/mobile-shift-unified-v1.js')
@@ -4801,7 +4805,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
             core_assets,
         )
         self.assertIn(
-            f'/static/js/realtime-client.js?v={STATIC_ASSET_RELEASE}',
+            f'/static/js/realtime-client.js?v={STATIC_ASSET_RELEASE}-{EXCAVATOR_SHELL_VERSION}',
             core_assets,
         )
         self.assertIn('precacheAuthenticatedShell(cache)', script)

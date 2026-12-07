@@ -525,13 +525,20 @@ function newExcavatorFieldId(prefix) {
     return String(prefix || "event") + "-" + value;
 }
 
+function hasExcavatorParkedRoleEvents() {
+    return (window.eoExcavatorTransportEvents || []).some(function (event) {
+        return event.sync_state === "auth_required" && event.last_error_code === "inactive_role";
+    });
+}
+
 function renderExcavatorOfflineStatus(summary) {
     summary = summary || {};
     var previousPending = Number(window.operationalOutboxPendingCount || 0);
     window.operationalOutboxPendingCount = Math.max(0, Number(summary.pending || 0));
     window.dispatchEvent(new CustomEvent("operational-outbox-state", {detail: {
         role: "excavator", pendingCount: window.operationalOutboxPendingCount,
-        reviewCount: Math.max(0, Number(summary.attention || 0))
+        reviewCount: Math.max(0, Number(summary.attention || 0)),
+        waitingForActiveRole: hasExcavatorParkedRoleEvents()
     }}));
     if (previousPending > 0 && window.operationalOutboxPendingCount === 0 && window.AppRealtime && typeof window.AppRealtime.requestReconcile === "function") {
         window.AppRealtime.requestReconcile("excavator_offline_queue_drained");
@@ -636,6 +643,8 @@ function ensureExcavatorFieldOutbox(shell) {
                 body: JSON.stringify({
                     protocol_version: 1,
                     role_code: "excavator_operator",
+                    actor_id: employeeId,
+                    access_id: accessId,
                     device_id: deviceId,
                     events: events
                 }),
@@ -644,7 +653,10 @@ function ensureExcavatorFieldOutbox(shell) {
                 return response.json().catch(function () { return {}; }).then(function (payload) {
                     if (response.status === 401 || response.status === 403) {
                         return {ok: false, results: events.map(function (event) {
-                            return {event_id: event.event_id, status: "auth_required", message: payload.error || "Требуется повторный вход."};
+                            return {
+                                event_id: event.event_id, status: "auth_required", code: payload.code || "",
+                                message: payload.message || payload.error || "Требуется повторный вход."
+                            };
                         })};
                     }
                     if (response.status >= 500 || response.status === 429) throw new Error("Сервер временно недоступен.");
@@ -663,6 +675,14 @@ function ensureExcavatorFieldOutbox(shell) {
     });
     if (!window.eoExcavatorOutboxRetryBound) {
         window.eoExcavatorOutboxRetryBound = true;
+        window.addEventListener("active-role-state-changed", function (event) {
+            var verifiedAccessId = event.detail && event.detail.excavatorAccessId;
+            var current = document.querySelector("[data-eo-shell]");
+            if (!verifiedAccessId || !current || verifiedAccessId !== current.dataset.eoAccessId) return;
+            var currentQueueKey = ["excavator", verifiedAccessId, excavatorInstallDeviceId()].join(":");
+            if (window.eoExcavatorFieldOutboxKey !== currentQueueKey || !hasExcavatorParkedRoleEvents()) return;
+            window.eoExcavatorFieldOutbox.resumeInactiveRole().catch(function () {});
+        });
         window.addEventListener("online", function () {
             if (window.eoExcavatorLocalShiftLedger) window.eoExcavatorLocalShiftLedger.recoverDelivery().catch(function () {});
             if (window.eoExcavatorFieldOutbox) window.eoExcavatorFieldOutbox.retryNow();

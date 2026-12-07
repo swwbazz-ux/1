@@ -477,6 +477,93 @@ test("first realtime 401 terminates auth once and permanently stops this client"
     );
 });
 
+test("the active-role notification identifies only an authenticated, active excavator access", async () => {
+    for (const [authenticated, active, role, expected] of [
+        [true, true, "excavator_operator", "23"],
+        [true, false, "excavator_operator", undefined],
+        [false, true, "excavator_operator", undefined],
+        [true, true, "driver", undefined],
+    ]) {
+        const runtime = createRuntime({
+            fetchResponses: [response(200, {
+                version: 7, authenticated, role_active: active,
+                active_role_code: role,
+                context: {access_id: 23, role_app_code: role},
+            })],
+        });
+        await settlePromises();
+        assert.equal(runtime.activeRoleEvents.length, 1);
+        assert.equal(runtime.activeRoleEvents[0].excavatorAccessId, expected);
+    }
+});
+
+test("Excavator probes a parked access immediately, then backs off until the access is active", async () => {
+    let active = false;
+    const runtime = createRuntime({
+        ...foregroundWorkerScreen("excavator_operator"),
+        fetch() {
+            return Promise.resolve(response(200, {
+                version: 7, authenticated: true, role_active: active,
+                context: {access_id: 23, role_app_code: "excavator_operator"},
+            }));
+        },
+    });
+    await settlePromises();
+    assert.equal(runtime.fetchCalls.length, 1);
+    assert.ok(runtime.timeoutDelays().includes(60000));
+
+    const parked = {
+        type: "operational-outbox-state",
+        detail: {role: "excavator", pendingCount: 0, reviewCount: 1, waitingForActiveRole: true},
+    };
+    runtime.window.dispatchEvent(parked);
+    runtime.flushZeroTimers();
+    await settlePromises();
+    assert.equal(runtime.fetchCalls.length, 2);
+    assert.equal(runtime.timeoutDelays().includes(60000), false);
+
+    runtime.window.dispatchEvent(parked);
+    runtime.flushZeroTimers();
+    await settlePromises();
+    assert.equal(runtime.fetchCalls.length, 2, "another queue report must not restart the backoff");
+    for (const delay of [1000, 2000, 4000, 8000, 15000, 15000]) {
+        const before = runtime.fetchCalls.length;
+        runtime.advanceTime(delay);
+        assert.ok(runtime.runOneTimeoutByDelay(delay), "expected a parked role probe after " + delay + " ms");
+        await settlePromises();
+        assert.equal(runtime.fetchCalls.length, before + 1);
+    }
+
+    runtime.navigator.onLine = false;
+    runtime.window.dispatchEvent({type: "offline"});
+    const before = runtime.fetchCalls.length;
+    assert.ok(runtime.runOneTimeoutByDelay(15000));
+    await settlePromises();
+    assert.equal(runtime.fetchCalls.length, before, "a parked record does not trigger a network request offline");
+
+    runtime.navigator.onLine = true;
+    runtime.window.dispatchEvent({type: "online"});
+    runtime.flushZeroTimers();
+    await settlePromises();
+    assert.equal(runtime.fetchCalls.length, before + 1);
+
+    runtime.document.hidden = true;
+    runtime.document.dispatchEvent({type: "visibilitychange"});
+    assert.ok(runtime.runOneTimeoutByDelay(15000));
+    await settlePromises();
+    assert.equal(runtime.fetchCalls.length, before + 1, "the fast probe waits while the screen is hidden");
+
+    active = true;
+    runtime.document.hidden = false;
+    runtime.document.dispatchEvent({type: "visibilitychange"});
+    runtime.flushZeroTimers();
+    await settlePromises();
+    assert.equal(runtime.fetchCalls.length, before + 2);
+    assert.equal(runtime.activeRoleEvents.at(-1).excavatorAccessId, "23");
+    assert.equal(runtime.timeoutDelays().includes(60000), false);
+    assert.equal(runtime.reloads.length, 0);
+});
+
 test("HTTP 500 is a connection failure, not authentication termination", async () => {
     const runtime = createRuntime({
         fetchResponses: [
