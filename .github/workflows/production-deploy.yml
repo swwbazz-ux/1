@@ -48,7 +48,7 @@ on:
         required: true
         type: string
       source_commit:
-        description: "Optional full release SHA from this repository; canonical verify/deploy only"
+        description: "Optional full release SHA for canonical code and migration modes"
         required: false
         type: string
       confirmation:
@@ -151,7 +151,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
           if [[ -n "$SOURCE_COMMIT" ]]; then
             test "$GITHUB_REF_NAME" = "codex/github-production-deploy-20260916"
-            [[ "$MODE" == "verify" || "$MODE" == "deploy" ]]
+            [[ "$MODE" == "verify" || "$MODE" == "deploy" || "$MODE" == "verify_migrations" || "$MODE" == "deploy_migrations" ]]
             [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           fi
           if [[ "$MODE" == "update_receiver" || "$MODE" == "diagnose" || "$MODE" == *fcm || "$MODE" == *sse_qa* || "$MODE" == *sse_production ]]; then
