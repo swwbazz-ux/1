@@ -7631,8 +7631,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertIn('downtimeStatusSyncGeneration += 1;', source)
         self.assertIn('|| downtimeActionPending', source)
         self.assertIn(
-            'if (downtimeActionPending || (shell && shell.dataset && '
-            'shell.dataset.eoHasPendingFieldEvents === "true")) return Promise.resolve(null);',
+            'if (downtimeActionPending || hasFreshExcavatorFieldEvents()) return Promise.resolve(null);',
             source,
         )
         self.assertIn('if (!eventsScreen || eventsScreen.dataset.eoDowntimeAvailable !== "true") {', source)
