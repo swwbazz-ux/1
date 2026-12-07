@@ -1,5 +1,7 @@
+(function () {
 "use strict";
 
+const lifetime = window.ManagementTabs?.signal;
 const selection = document.getElementById("history-selection");
 if (selection) enableMachineSelection(selection);
 
@@ -184,13 +186,18 @@ function enableMachineSelection(slot) {
         dialog.scrollTop = 0;
     }
 
+    lifetime?.addEventListener("abort", () => {
+        controller?.abort();
+        disconnect?.();
+    }, {once: true});
+
     document.addEventListener("click", event => {
         if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         const link = event.target.closest(machineSelector + ", .history-machine-header a");
         if (!link || link.origin !== location.origin) return;
         event.preventDefault();
         showMachine(link.matches(machineSelector) ? link : null, link.href, true);
-    });
+    }, {signal: lifetime});
     if (embedded) {
         filters.addEventListener("submit", event => {
             event.preventDefault();
@@ -206,7 +213,7 @@ function enableMachineSelection(slot) {
         const machine = machines.find(link => link.pathname === location.pathname);
         if (!machine && location.pathname !== listPath) return;
         if (controller || machine !== current || (!machine && dialog.open)) showMachine(machine, location.href);
-    });
+    }, {signal: lifetime});
     if (slot.querySelector("#history-card")) {
         openReport(current);
         slot.querySelector("#history-card-heading")?.focus({preventScroll: true});
@@ -529,3 +536,4 @@ function prepareTimeline(panel) {
         window.removeEventListener("hashchange", followHash);
     };
 }
+})();

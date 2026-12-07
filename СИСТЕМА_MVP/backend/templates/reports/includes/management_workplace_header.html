@@ -28,16 +28,17 @@
     <div class="dispatcher-analytics-toolbar">
         <nav class="dispatcher-subnav" aria-label="Разделы витрины руководства">
             {% for link in links %}
-                <a href="{{ link.href }}"{% if link.active %} class="is-active" aria-current="page"{% endif %}>{{ link.label }}</a>
+                <a data-management-tab="{{ link.key }}" href="{{ link.href }}"{% if link.active %} class="is-active" aria-current="page"{% endif %}>{{ link.label }}</a>
             {% endfor %}
         </nav>
         <div class="dispatcher-report-actions">
             {% if export_url %}
-                <a href="{{ export_url }}">Excel</a>
+                <a data-management-tab-export href="{{ export_url }}">Excel</a>
             {% else %}
-                <button type="button" disabled>Excel</button>
+                <button type="button" data-management-tab-export disabled>Excel</button>
             {% endif %}
             <button type="button" onclick="window.print()">Печать</button>
         </div>
     </div>
+    <span class="management-tab-status" data-management-tab-status role="status"></span>
 </div>

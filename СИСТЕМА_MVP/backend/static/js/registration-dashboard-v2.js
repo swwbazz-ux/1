@@ -244,6 +244,7 @@
             if (!response.ok) throw new Error("HTTP " + response.status);
             return response.text();
         }).then(function (html) {
+            if (!root.isConnected || lifetime?.aborted) return;
             var documentCopy = new window.DOMParser().parseFromString(html, "text/html");
             var replacement = documentCopy.querySelector("[data-registration-dashboard]");
             if (!replacement) throw new Error("Dashboard fragment missing");
@@ -940,7 +941,21 @@
         document.querySelectorAll("[data-registration-dashboard]").forEach(initDashboard);
     }
 
-    window.addEventListener("popstate", function () {
+    var managementHeader = document.querySelector("[data-management-workplace-header]");
+    var lifetime = managementHeader && window.ManagementTabs?.signal;
+    var managementPath = managementHeader?.querySelector('[data-management-tab="registrations"]')?.pathname;
+    lifetime?.addEventListener("abort", function () {
+        navigationRequest?.abort();
+        navigationRequest = null;
+        var root = document.querySelector("[data-registration-dashboard]");
+        if (root) {
+            clearLoading(root);
+            root._adoptionDestroy?.();
+        }
+    }, {once: true});
+
+    window.addEventListener("popstate", function (event) {
+        if (managementPath && (window.location.pathname !== managementPath || event.state?.managementTab)) return;
         var root = document.querySelector("[data-registration-dashboard]");
         if (!root) return;
         if (!supportsEnhancedNavigation()) {
@@ -948,7 +963,7 @@
             return;
         }
         enhancedNavigate(root, window.location.href, { fromHistory: true });
-    });
+    }, {signal: lifetime || undefined});
 
     if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", initAllDashboards);
@@ -957,5 +972,5 @@
     }
     window.addEventListener("pageshow", function () {
         document.querySelectorAll("[data-registration-dashboard]").forEach(clearLoading);
-    });
+    }, {signal: lifetime || undefined});
 })();

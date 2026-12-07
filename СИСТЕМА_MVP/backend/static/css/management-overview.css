@@ -4,55 +4,6 @@
 }
 .management-overview-page.dispatcher-day { --overview-link: color-mix(in srgb, var(--gd-cyan) 65%, var(--gd-ink)); }
 
-.management-overview-page .management-dashboard-header {
-    grid-template-columns: minmax(0, 1fr) auto;
-    min-height: 0;
-    gap: 16px;
-    padding: 14px 18px;
-    border-radius: var(--overview-radius);
-    background: var(--gd-panel);
-}
-
-.management-overview-page .management-dashboard-header-title h1 {
-    font-size: clamp(21px, 2.2vw, 32px);
-    line-height: 1.04;
-    text-transform: none;
-    white-space: normal;
-}
-
-.management-overview-page .management-dashboard-header-title > span,
-.management-overview-page .management-dashboard-header-title > p,
-.management-overview-page .management-dashboard-header-meta {
-    display: none;
-}
-
-.management-overview-page .management-dashboard-header-actions {
-    grid-template-columns: 42px repeat(2, minmax(72px, auto)) 12px;
-    gap: 7px;
-    justify-self: end;
-}
-
-.management-overview-page .management-dashboard-header-actions > :is(a, button) {
-    min-height: 38px;
-    padding: 0 12px;
-}
-
-.management-overview-page .management-dashboard-header-actions > button {
-    padding: 0;
-}
-
-.management-overview-page.dispatcher-day .dispatcher-subnav a {
-    color: var(--gd-ink);
-    border-color: var(--gd-line);
-    background: var(--gd-panel);
-}
-
-.management-overview-page.dispatcher-day .dispatcher-subnav a[aria-current="page"] {
-    color: var(--gd-green);
-    border-color: var(--gd-green);
-    background: var(--gd-green-soft);
-}
-
 .overview-period {
     display: flex;
     align-items: center;
@@ -384,10 +335,6 @@
     white-space: nowrap;
 }
 
-@media (min-width: 900px) {
-    .management-overview-page .dispatcher-subnav { flex-wrap: wrap; overflow: visible; }
-    .management-overview-page .dispatcher-subnav a { min-width: 0; padding-inline: 8px; }
-}
 @media (max-width: 1000px) {
     .overview-operations { grid-template-columns: 1fr; }
     .overview-attention { grid-template-columns: 1fr; }
@@ -395,8 +342,6 @@
     .overview-attention .overview-status > div:first-child { padding-inline-start: 0; border: 0; }
 }
 @media (max-width: 700px) {
-    .management-overview-page .management-dashboard-header { grid-template-columns: minmax(0, 1fr); gap: 7px; }
-    .management-overview-page .management-dashboard-header-actions { justify-self: start; }
     .overview-period { gap: 5px 12px; }
     .overview-period-bounds { flex-basis: 100%; }
     .overview-measures { grid-template-columns: repeat(2, minmax(0, 1fr)); }

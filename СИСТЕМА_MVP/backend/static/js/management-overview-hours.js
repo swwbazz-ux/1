@@ -88,6 +88,7 @@
         if (missing) notes.append(element("p", "Записей без указанного объёма · " + missing));
     }
 
+    const lifetime = window.ManagementTabs?.signal;
     document.addEventListener("management:shift-history-opened", event => {
         const {link, url} = event.detail;
         const template = document.getElementById("overview-daily-volume-template");
@@ -99,7 +100,7 @@
         section.querySelector("[data-hour-trips]").textContent = format.format(link.dataset.trips);
         section.addEventListener("toggle", () => renderHours(section, link.dataset.overviewHours), {once: true});
         event.target.prepend(section);
-    });
+    }, {signal: lifetime});
 
     document.addEventListener("click", event => {
         const button = event.target.closest("[data-overview-source-button]");
@@ -107,5 +108,5 @@
         const dialog = document.getElementById(button.getAttribute("aria-controls"));
         dialog.showModal();
         dialog.scrollTop = 0;
-    });
+    }, {signal: lifetime});
 })(document);
