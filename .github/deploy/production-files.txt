@@ -1,7 +1,2 @@
-СИСТЕМА_MVP/backend/core/offline_sync.py
-СИСТЕМА_MVP/backend/static/js/driver-free-bucket-v1.js
-СИСТЕМА_MVP/backend/static/js/driver-manual-excavator-workspace-v1.js
-СИСТЕМА_MVP/backend/static/js/driver-point-drum-v1.js
-СИСТЕМА_MVP/backend/trips/free_bucket.py
-СИСТЕМА_MVP/backend/users/role_apps.py
-СИСТЕМА_MVP/backend/users/views.py
+СИСТЕМА_MVP/backend/static/css/dispatcher-detail-overrides-v1.css
+СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
