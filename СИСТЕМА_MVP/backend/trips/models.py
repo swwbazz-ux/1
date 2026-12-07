@@ -225,6 +225,7 @@ class Trip(models.Model):
     volume_m3 = models.DecimalField('Объем, м3', max_digits=10, decimal_places=2, null=True, blank=True)
     tonnage = models.DecimalField('Тоннаж', max_digits=10, decimal_places=2, null=True, blank=True)
     loading_horizon = models.CharField('Горизонт погрузки', max_length=64, blank=True)
+    loading_point = models.CharField('Точка отгрузки', max_length=64, blank=True, default='')
     loading_block = models.CharField('Блок', max_length=64, blank=True)
     transport_distance_km = models.DecimalField('Плечо транспортировки, км', max_digits=8, decimal_places=2, null=True, blank=True)
     downtime_text = models.CharField('Простои', max_length=255, blank=True)
@@ -277,6 +278,10 @@ class Trip(models.Model):
                 name='uniq_open_trip_per_truck',
             ),
         ]
+
+    @property
+    def loading_location(self):
+        return self.loading_point or ' / '.join(part for part in (self.loading_horizon, self.loading_block) if part)
 
     def save(self, *args, **kwargs):
         if (

@@ -17,6 +17,8 @@
         var detailSettingsHint = document.querySelector("[data-gd-detail-settings-hint]");
         var detailSettingsStatus = document.querySelector("[data-gd-detail-settings-status]");
         var detailSettingHorizon = document.querySelector("[data-gd-setting-horizon]");
+        var loadingSource = document.querySelector("[data-gd-loading-source]");
+        var loadingPoint = document.querySelector("[data-gd-loading-point]");
         var detailSettingBlock = document.querySelector("[data-gd-setting-block]");
         var detailSettingRock = document.querySelector("[data-gd-setting-rock]");
         var detailDestinationList = document.querySelector("[data-gd-destination-list]");
@@ -203,6 +205,16 @@
             return destinations;
         }
 
+        function showLocationFields() {
+            if (!loadingSource || !loadingPoint) return;
+            var usePoint = loadingSource.value === "point";
+            loadingPoint.closest("label").hidden = !usePoint;
+            detailSettingHorizon.closest("label").hidden = usePoint;
+            detailSettingBlock.closest("label").hidden = usePoint;
+        }
+
+        if (loadingSource) loadingSource.addEventListener("change", showLocationFields);
+
         function renderDetailSettings(settings) {
             if (!detailSettings) return;
             if (!settings || !settings.editable) {
@@ -215,6 +227,9 @@
             if (detailSettingsStatus) detailSettingsStatus.textContent = "";
             if (detailSettingHorizon) detailSettingHorizon.value = settings.loading_horizon || "";
             if (detailSettingBlock) detailSettingBlock.value = settings.loading_block || "";
+            if (loadingSource) loadingSource.value = settings.loading_point ? "point" : "face";
+            if (loadingPoint) loadingPoint.value = settings.loading_point || "";
+            showLocationFields();
             fillDetailSettingSelect(detailSettingRock, settings.rock_types, settings.rock_type_id);
             detailDumpPointOptions = settings.dump_points || [];
             if (detailDestinationList) detailDestinationList.innerHTML = "";
@@ -234,6 +249,7 @@
         }
 
         function detailSettingsErrorMessage(code) {
+            if (code === "invalid_loading_point") return "Укажите название точки отгрузки (до 64 символов).";
             if (code === "stale_board") return "Данные пульта уже изменились. Закройте карточку и откройте снова.";
             if (code === "dispatcher_shift_required") return "Сначала откройте смену Горного диспетчера.";
             if (code === "invalid_transport_distance") return "Плечо должно быть числом не меньше нуля.";
@@ -251,6 +267,12 @@
                 if (detailSettingsStatus) detailSettingsStatus.textContent = "Выберите породу и хотя бы одну точку.";
                 return;
             }
+            var usePoint = loadingSource && loadingSource.value === "point";
+            if (usePoint && !loadingPoint.value.trim()) {
+                loadingPoint.focus();
+                if (detailSettingsStatus) detailSettingsStatus.textContent = "Укажите название точки отгрузки";
+                return;
+            }
             detailSettingSave.disabled = true;
             if (detailSettingsStatus) detailSettingsStatus.textContent = "Сохраняю…";
             fetch(url, {
@@ -265,8 +287,10 @@
                 },
                 body: JSON.stringify({
                     state_version: currentDispatcherBoardVersion(),
-                    loading_horizon: detailSettingHorizon ? detailSettingHorizon.value : "",
-                    loading_block: detailSettingBlock ? detailSettingBlock.value : "",
+                    loading_source: usePoint ? "point" : "face",
+                    loading_point: usePoint ? loadingPoint.value.trim() : "",
+                    loading_horizon: !usePoint && detailSettingHorizon ? detailSettingHorizon.value : "",
+                    loading_block: !usePoint && detailSettingBlock ? detailSettingBlock.value : "",
                     rock_type_id: detailSettingRock.value,
                     dump_point_ids: destinations.map(function (row) { return row.dump_point_id; }),
                     destinations: destinations

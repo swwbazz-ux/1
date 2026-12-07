@@ -521,6 +521,7 @@ def execute_dispatcher_manual_trip(
             loading_horizon=(
                 str(getattr(placement, 'loading_horizon', '') or '')[:64]
             ),
+            loading_point=str(getattr(placement, 'loading_point', '') or '')[:64],
             loading_block=str(getattr(placement, 'loading_block', '') or '')[:64],
             transport_distance_km=transport_distance_km,
             note=note,

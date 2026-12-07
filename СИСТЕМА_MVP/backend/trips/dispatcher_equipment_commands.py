@@ -6,6 +6,7 @@ from django.http import JsonResponse
 from assignments.models import ExcavatorPlacement
 from core.models import bump_operational_state, lock_production_state
 from references.models import DumpPoint, Equipment, RockType
+from .loading_source import resolve_loading_point
 from .dispatcher_duty import log_dispatcher_action
 
 
@@ -14,8 +15,8 @@ def duty_settings_summary(settings, rock):
         f"{row['name']} ({row['transport_distance_km']} км)" if row['transport_distance_km'] else row['name']
         for row in settings['destinations']
     )
-    return (f"Горизонт {settings['loading_horizon'] or '—'}, блок {settings['loading_block'] or '—'}"
-            f" · Порода {rock or '—'} · Разгрузка {points or '—'}")
+    location = settings.get('loading_point') or f"Горизонт {settings['loading_horizon'] or '—'}, блок {settings['loading_block'] or '—'}"
+    return (f"{location} · Порода {rock or '—'} · Разгрузка {points or '—'}")
 
 
 def execute_dispatcher_equipment_settings(
@@ -81,8 +82,14 @@ def execute_dispatcher_equipment_settings(
             .select_related('equipment_type')
             .get(pk=equipment.pk)
         )
+        previous = ExcavatorPlacement.objects.select_related('work_rock_type').filter(excavator=equipment).first()
+        try:
+            loading_point = resolve_loading_point(payload, previous.loading_point if previous else '')
+        except ValueError:
+            return error_response('invalid_loading_point', status=400)
+        if loading_point:
+            loading_horizon = loading_block = ''
         if access.role.code == 'dispatcher':
-            previous = ExcavatorPlacement.objects.select_related('work_rock_type').filter(excavator=equipment).first()
             before = duty_settings_summary(build_settings(equipment, previous, rock_types=(), dump_points=()),
                                            previous.work_rock_type if previous else None)
         placement = save_work_context(
@@ -92,6 +99,7 @@ def execute_dispatcher_equipment_settings(
             dump_points=dump_points,
             loading_horizon=loading_horizon,
             loading_block=loading_block,
+            loading_point=loading_point,
             destination_settings=destinations,
         )
         settings = build_settings(equipment, placement, rock_types=RockType.objects.filter(is_active=True).order_by('name'),
@@ -127,6 +135,7 @@ def execute_dispatcher_equipment_settings(
                 ],
                 'loading_horizon': loading_horizon,
                 'loading_block': loading_block,
+                'loading_point': loading_point,
             },
         )
 

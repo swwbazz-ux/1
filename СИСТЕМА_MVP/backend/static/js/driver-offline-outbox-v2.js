@@ -254,6 +254,7 @@
             placement_updated_at: options.placementUpdatedAt ? String(options.placementUpdatedAt) : null,
             loading_horizon: String(options.loadingHorizon || ""),
             loading_block: String(options.loadingBlock || ""),
+            loading_point: String(options.loadingPoint || ""),
             transport_distance_km: options.transportDistanceKm === "" || options.transportDistanceKm === null || options.transportDistanceKm === undefined
                 ? null : String(options.transportDistanceKm),
             assignment_id: assignmentId,

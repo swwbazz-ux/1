@@ -358,3 +358,16 @@ body.excavator-operator-screen .eo-shell[data-eo-ime-open="true"] .eo-screen.mob
         white-space: normal !important;
     }
 }
+
+.mobile-face__settings > [hidden] { display: none; }
+.mobile-face__settings { grid-auto-rows: var(--mobile-face-setting-h); }
+.mobile-face__setting:has([data-eo-loading-source]) { grid-column: 1 / -1; }
+.mobile-face__setting[data-eo-point-field] { grid-column: 1 / -1; }
+.mobile-face__setting [data-eo-loading-point],
+.mobile-face__setting [data-eo-loading-source] {
+    min-width: 0;
+    width: 100%;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+}

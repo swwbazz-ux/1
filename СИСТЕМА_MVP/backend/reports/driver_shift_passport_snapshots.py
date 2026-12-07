@@ -197,6 +197,7 @@ def _trip_manifest_item(trip):
         'volume_m3': trip.volume_m3,
         'tonnage': trip.tonnage,
         'loading_horizon': trip.loading_horizon,
+        'loading_point': trip.loading_point,
         'loading_block': trip.loading_block,
         'transport_distance_km': trip.transport_distance_km,
         'status': trip.status,

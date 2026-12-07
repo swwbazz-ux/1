@@ -179,6 +179,14 @@
                         </div>
                         <div class="gd-detail-settings-face">
                             <label>
+                                <span>Место погрузки</span>
+                                <select data-gd-loading-source><option value="face">Забой</option><option value="point">Точка отгрузки</option></select>
+                            </label>
+                            <label hidden data-gd-point-field>
+                                <span>Название точки</span>
+                                <input maxlength="64" data-gd-loading-point placeholder="Например, Буфер № 2">
+                            </label>
+                            <label>
                                 <span>Горизонт</span>
                                 <input type="text" inputmode="numeric" maxlength="16" data-gd-setting-horizon>
                             </label>

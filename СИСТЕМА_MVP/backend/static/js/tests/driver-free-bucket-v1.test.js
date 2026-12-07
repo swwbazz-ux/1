@@ -695,3 +695,18 @@ test("after a bucket trip is done (used, inactive) a new free bucket can be chos
     assert.equal(controller.state().active, true);
     assert.equal(controller.state().selection.id, 23);
 });
+
+test("a loose-rock face without a block shows a non-blocking warning", () => {
+    const face = item({available: true, loading_block: ""});
+    assert.equal(tileStatusLabel(face, false), "Блок не указан");
+    assert.equal(tileStatusLabel({...face, is_primary: true}, false), "Основной");
+    assert.equal(tileStatusLabel({...face, available: false}, false), "Недоступно");
+});
+
+test("a named loading point is preserved in the driver snapshot without a block warning", () => {
+    const row = normalizeCatalog(serverCatalog({excavators: [item({
+        loading_point: "Буфер 2", loading_block: "", loading_horizon: "",
+    })]})).excavators[0];
+    assert.equal(tileStatusLabel(row, false), "Буфер 2");
+    assert.equal(displaySnapshot(row).loading_point, "Буфер 2");
+});

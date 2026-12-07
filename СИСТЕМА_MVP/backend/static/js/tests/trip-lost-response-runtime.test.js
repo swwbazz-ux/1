@@ -383,6 +383,7 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         initExcavatorWorkShell() {}, bindMobileShiftScreens() {},
     };
     const context = {
+        appliedExcavatorSettingsSnapshot: JSON.stringify({loadingSource: "point", loadingPoint: "Буфер № 2"}),
         window, document, navigator: {onLine: true}, Promise, shell: initialShell, shiftId: 3, faceConfirmed,
         activateTab: name => activatedTabs.push(name),
         freeBucketController: null, downtimeCard: null, downtimeInput: {value: ""}, transportDistanceInput: {value: "3.5"},

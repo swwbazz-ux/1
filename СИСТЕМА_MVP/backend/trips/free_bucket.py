@@ -253,6 +253,7 @@ def canonical_free_bucket_work_context_snapshot(excavator):
         'rock_type_name': str(rock),
         'loading_horizon': str(placement.loading_horizon or '')[:64],
         'loading_block': str(placement.loading_block or '')[:64],
+        'loading_point': str(placement.loading_point or '')[:64],
         'dump_points': dump_points,
     }
 
@@ -293,6 +294,7 @@ def resolve_free_bucket_load_context(acceptance, payload):
         'dump_point': dump_point,
         'loading_horizon': str(snapshot.get('loading_horizon') or '')[:64],
         'loading_block': str(snapshot.get('loading_block') or '')[:64],
+        'loading_point': str(snapshot.get('loading_point') or '')[:64],
         'transport_distance_km': selected_dump.get('transport_distance_km'),
     }
 

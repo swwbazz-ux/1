@@ -1506,3 +1506,5 @@
     outline: 2px solid var(--gd-cyan);
     outline-offset: -5px;
 }
+
+.dispatcher-shell .gd-equipment-detail .gd-detail-settings-face label[hidden] { display: none; }

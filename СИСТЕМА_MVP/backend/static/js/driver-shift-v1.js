@@ -478,6 +478,7 @@ window.bindDriverMobileShell = function () {
             rock_type_name: String(item && item.rock_type || ""),
             loading_horizon: String(item && item.loading_horizon || ""),
             loading_block: String(item && item.loading_block || ""),
+            loading_point: String(item && item.loading_point || ""),
             dump_points: (item && Array.isArray(item.dump_points) ? item.dump_points : []).map(function (point) {
                 return {
                     id: Number(point.id), name: String(point.name || ""),
@@ -510,6 +511,7 @@ window.bindDriverMobileShell = function () {
             rock_type_name: override.rock_type_name || base.rock_type_name,
             loading_horizon: override.loading_horizon,
             loading_block: override.loading_block,
+            loading_point: override.loading_point,
             dump_points: override.dump_points.map(function (point) { return Object.assign({}, point); })
         });
     };

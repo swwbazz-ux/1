@@ -169,6 +169,23 @@ class DispatcherEquipmentCommandBehaviorTests(TestCase):
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
 
+    def test_dispatcher_switches_loading_source_and_preserves_legacy_edits(self):
+        def save(**fields):
+            return self.post_settings({
+                'state_version': trips_views.get_operational_state_version(),
+                'rock_type_id': self.rock.id, 'dump_point_ids': [self.first_dump.id],
+                'loading_horizon': '135', 'loading_block': '7', **fields,
+            })
+
+        response = save(loading_source='point', loading_point=' Буфер № 2 ')
+        self.assertEqual(response.status_code, 200)
+        saved = response.json()['settings']
+        self.assertEqual((saved['loading_point'], saved['loading_block'], saved['loading_horizon']), ('Буфер № 2', '', ''))
+        self.assertEqual(save(loading_source='point', loading_point=' ').status_code, 400)
+        self.assertEqual(save().json()['settings']['loading_point'], 'Буфер № 2')
+        saved = save(loading_source='face').json()['settings']
+        self.assertEqual((saved['loading_point'], saved['loading_horizon'], saved['loading_block']), ('', '135', '7'))
+
     def test_post_saves_settings_and_returns_protected_v2_contract(self):
         initial_version = trips_views.get_operational_state_version()
         response = self.post_settings({

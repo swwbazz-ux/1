@@ -138,6 +138,7 @@
                 rock_type_name: String(workspace.dataset.driverManualPrimaryRockTypeName || ""),
                 loading_horizon: String(workspace.dataset.driverManualPrimaryLoadingHorizon || ""),
                 loading_block: String(workspace.dataset.driverManualPrimaryLoadingBlock || ""),
+                loading_point: String(workspace.dataset.driverManualPrimaryLoadingPoint || ""),
                 dump_points: clone(
                     primaryPoints.length
                         ? primaryPoints
@@ -165,6 +166,7 @@
             rock_type_name: String(workspace.dataset.driverManualRockTypeName || ""),
             loading_horizon: String(workspace.dataset.driverManualLoadingHorizon || ""),
             loading_block: String(workspace.dataset.driverManualLoadingBlock || ""),
+            loading_point: String(workspace.dataset.driverManualLoadingPoint || ""),
             dump_points: Array.from(workspace.querySelectorAll("[data-driver-manual-dump-target]")).map(function (target) {
                 return {
                     id: positive(target.dataset.eoDumpTarget),
@@ -215,6 +217,7 @@
             rock_type_name: String(selection.rock_type || ""),
             loading_horizon: String(selection.loading_horizon || ""),
             loading_block: String(selection.loading_block || ""),
+            loading_point: String(selection.loading_point || ""),
             dump_points: clone(selection.dump_points || [])
         });
     }
@@ -1443,8 +1446,8 @@
         if (faceSummary) {
             var faceDoc = workspace.ownerDocument || root.document;
             var faceLine1 = String(context.excavator_label || "—")
-                + " · Гор. " + String(context.loading_horizon || "—")
-                + "/Бл. " + String(context.loading_block || "—");
+                + " · " + (context.loading_point || ("Гор. " + String(context.loading_horizon || "—")
+                + "/Бл. " + String(context.loading_block || "—")));
             var faceRockLine = context.rock_type_name ? String(context.rock_type_name) : "";
             faceSummary.textContent = "";
             faceSummary.appendChild(faceDoc.createTextNode(faceLine1));
@@ -1558,6 +1561,7 @@
             placementUpdatedAt: context.placement_updated_at,
             loadingHorizon: context.loading_horizon,
             loadingBlock: context.loading_block,
+            loadingPoint: context.loading_point,
             transportDistanceKm: selected.transport_distance_km,
             assignmentId: positive(context.assignment_id),
             acceptanceId: positive(context.free_bucket_acceptance_id),

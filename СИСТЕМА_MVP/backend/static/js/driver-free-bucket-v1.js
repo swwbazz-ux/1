@@ -56,6 +56,7 @@
             available: item.available === undefined
                 ? missingFields.length === 0
                 : item.available !== false && item.available !== "false",
+            loading_point: text(item.loading_point),
             loading_horizon: text(item.loading_horizon),
             loading_block: text(item.loading_block),
             rock_type_id: positive(item.rock_type_id),
@@ -169,6 +170,7 @@
             excavator_id: item.id,
             excavator_label: item.label,
             complex_label: item.complex_label,
+            loading_point: item.loading_point,
             loading_horizon: item.loading_horizon,
             loading_block: item.loading_block,
             rock_type_id: item.rock_type_id,
@@ -314,6 +316,7 @@
             button.dataset.excavatorLabel = item.label;
             button.dataset.complexLabel = item.complex_label;
             button.dataset.loadingHorizon = item.loading_horizon;
+            button.dataset.loadingPoint = item.loading_point;
             button.dataset.loadingBlock = item.loading_block;
             button.dataset.rockType = item.rock_type;
             button.dataset.dumpPoint = item.dump_point;
@@ -406,8 +409,8 @@
             mainCardApplied = true;
             setNode("[data-driver-context-excavator]", item.label);
             setNode("[data-driver-context-complex]", item.complex_label || "К-—");
-            setNode("[data-driver-context-horizon]", "Горизонт " + (item.loading_horizon || "—"));
-            setNode("[data-driver-context-block]", "Блок " + (item.loading_block || "—"));
+            setNode("[data-driver-context-horizon]", item.loading_point || ("Горизонт " + (item.loading_horizon || "—")));
+            setNode("[data-driver-context-block]", item.loading_point ? "" : ("Блок " + (item.loading_block || "—")));
             setNode("[data-driver-context-rock]", item.rock_type || "—");
             // После погрузки круг показывает точку разгрузки текущего рейса.
             if (state.status === "used" || shell.dataset.driverHasOpenTrip === "true") {
@@ -740,7 +743,9 @@
         if (selected) return "Выбран";
         // Экскаватор основного закрепления: плитка выключена и подписана (владелец, 28.09.2026).
         if (item && item.is_primary) return "Основной";
-        return item && item.available === false ? "Недоступно" : "";
+        if (item && item.available === false) return "Недоступно";
+        if (item && item.loading_point) return item.loading_point;
+        return item && item.available && !item.loading_block ? "Блок не указан" : "";
     }
 
     function usableBrowserShell(documentObject, candidate) {

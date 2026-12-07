@@ -67,6 +67,7 @@ function fixture({withOutbox = true} = {}) {
     };
     let idCount = 0;
     const context = {
+        appliedExcavatorSettingsSnapshot: JSON.stringify({loadingSource: "point", loadingPoint: "Буфер № 2"}),
         window: {isAppRoleReadonly: () => false},
         document: {
             hidden: false,
@@ -155,6 +156,8 @@ test("a failed load leaves the action repeatable once the outbox is available ag
 
     assert.equal(f.queued.length, 1, "The same truck and dump point must still be loadable.");
     assert.equal(f.queued[0].event_type, "excavator.trip.loaded");
+    assert.equal(f.queued[0].payload.loading_point, "Буфер № 2");
+    assert.equal(f.queued[0].payload.loading_block, "");
     assert.equal(f.queued[0].payload.truck_id, "7");
     assert.equal(f.queued[0].payload.dump_point_id, "9");
 });

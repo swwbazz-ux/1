@@ -15,7 +15,7 @@
                        word-wrap: подгонка (fitFaceSummary) держит текст в
                        nowrap для замера ширины, и только явный <br> у неё
                        ломает строку принудительно, независимо от кегля. {% endcomment %}
-                    <strong class="driver-manual-workspace__face-summary" data-driver-manual-face-summary title="{{ dashboard_face_excavator|default:'—' }} · Горизонт {{ dashboard_face_horizon|default:'—' }} / Блок {{ dashboard_face_block|default:'—' }}{% if dashboard_face_rock %} · Порода: {{ dashboard_face_rock }}{% endif %}">{{ dashboard_face_excavator|default:"—" }} · Гор. {{ dashboard_face_horizon|default:"—" }}/Бл. {{ dashboard_face_block|default:"—" }}{% if dashboard_face_rock %}<br>{{ dashboard_face_rock }}{% endif %}</strong>
+                    <strong class="driver-manual-workspace__face-summary" data-driver-manual-face-summary title="{{ dashboard_face_excavator|default:'—' }} · {% if dashboard_loading_point %}{{ dashboard_loading_point }}{% else %}Горизонт {{ dashboard_face_horizon|default:'—' }} / Блок {{ dashboard_face_block|default:'—' }}{% endif %}{% if dashboard_face_rock %} · Порода: {{ dashboard_face_rock }}{% endif %}">{{ dashboard_face_excavator|default:"—" }} · {% if dashboard_loading_point %}{{ dashboard_loading_point }}{% else %}Гор. {{ dashboard_face_horizon|default:"—" }}/Бл. {{ dashboard_face_block|default:"—" }}{% endif %}{% if dashboard_face_rock %}<br>{{ dashboard_face_rock }}{% endif %}</strong>
                 {% else %}
                     <div class="eo-operator-caption"><span class="eo-operator-role">Машинист экскаватора</span></div>
                     <strong>{{ dashboard_operator_name|default:access.employee.full_name|default:"-" }}</strong>

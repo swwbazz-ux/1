@@ -675,6 +675,7 @@ def _cycle_context(trip, shift):
         str(trip.transport_distance_km),
         trip.loading_horizon or '',
         trip.loading_block or '',
+        trip.loading_point or '',
     )
 
 
@@ -722,6 +723,7 @@ def cycle_statistics_from_samples(samples):
                 'transport_distance_km': context[4],
                 'loading_horizon': context[5],
                 'loading_block': context[6],
+                'loading_point': context[7],
             },
             'sample_count': len(ordered),
             'average_seconds': round(sum(ordered) / len(ordered), 2),
@@ -759,6 +761,7 @@ def cycle_aggregation_inputs_from_samples(samples):
                 'transport_distance_km': context[4],
                 'loading_horizon': context[5],
                 'loading_block': context[6],
+                'loading_point': context[7],
             },
             'durations_seconds': list(sorted(values)),
         }

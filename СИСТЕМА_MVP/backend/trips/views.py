@@ -7,6 +7,7 @@ from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
+from trips.loading_source import resolve_loading_point
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -624,7 +625,7 @@ EXCAVATOR_SERVICE_WORKER_JS = r"""
 const APP_CONTRACT_VERSION = "pwa-contract-v1";
 const ROLE_CODE = "excavator_operator";
 const CACHE_PREFIX = "excavator-mobile-shell-";
-const CACHE_NAME = "excavator-mobile-shell-v295";
+const CACHE_NAME = "excavator-mobile-shell-v296";
 const APP_SHELL_URL = "/excavator/work/";
 const MANIFEST_URL = "/excavator.webmanifest";
 const PRIVACY_POLICY_PATH = "/company/privacy/";
@@ -638,33 +639,33 @@ const CORE_ASSETS = [
   "/static/js/role-readonly.js",
   "/static/css/app.css?v=__STATIC_ASSET_RELEASE__",
   "/static/css/excavator-manual-loading-v1.css?v=4",
-  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v295",
-  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v295",
-  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v295",
-  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v295",
-  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v295",
-  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v295",
-  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v295",
+  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v296",
+  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v296",
+  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v296",
+  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v296",
+  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v296",
+  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v296",
+  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v296",
   "/static/css/mobile-role-login-v1.css",
-  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v295",
-  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v295",
-  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v295",
+  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v296",
+  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v296",
+  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v296",
   "/static/css/excavator-offline-v1.css?v=1",
   "/static/css/native-app-update-v1.css",
   "/static/favicon.ico",
@@ -1117,6 +1118,7 @@ def dispatcher_excavator_settings(equipment, placement, *, rock_types, dump_poin
         'title': 'Настройки работы',
         'hint': 'Общие для диспетчера и машиниста экскаватора.',
         'loading_horizon': getattr(placement, 'loading_horizon', '') or '',
+        'loading_point': getattr(placement, 'loading_point', '') or '',
         'loading_block': getattr(placement, 'loading_block', '') or '',
         'rock_type_id': getattr(placement, 'work_rock_type_id', None),
         'destinations': [
@@ -1474,7 +1476,7 @@ def dispatcher_shift_report_for_equipment(equipment, *, equipment_kind='', shift
         if is_truck:
             key = (equipment_short_name(trip.excavator), str(trip.dump_point), str(trip.rock_type))
         else:
-            face = ' / '.join(part for part in [trip.loading_horizon, trip.loading_block] if part) or 'не указан'
+            face = trip.loading_location or 'не указан'
             key = (face, str(trip.dump_point), str(trip.rock_type))
         row = grouped.setdefault(key, {'count': 0, 'volume': Decimal('0'), 'last': None, 'trucks': set()})
         row['count'] += 1
@@ -2529,9 +2531,9 @@ def build_dispatcher_dashboard_context(
         for trip in complex_trips:
             if not latest_trip or (trip.completed_at or trip.created_at) > (latest_trip.completed_at or latest_trip.created_at):
                 latest_trip = trip
-            if trip.loading_horizon and not current_horizon:
+            if trip.loading_horizon and not current_horizon and not (placement and placement.work_context_updated_at):
                 current_horizon = f'Гор. {trip.loading_horizon}'
-            if trip.loading_block and not current_block:
+            if trip.loading_block and not current_block and not (placement and placement.work_context_updated_at):
                 current_block = f'Блок {trip.loading_block}'
             if trip.rock_type:
                 rock_values.append(str(trip.rock_type))
@@ -2670,6 +2672,7 @@ def build_dispatcher_dashboard_context(
             'card_id': f'complex-equipment-{excavator.id}',
             'equipment_card_id': str(excavator.id) if excavator else '',
             'truck_rows': truck_rows,
+            'loading_point': placement.loading_point if placement else '',
             'current_horizon': current_horizon,
             'current_block': current_block,
             'current_rock': current_rock,
@@ -2861,6 +2864,7 @@ def build_dispatcher_dashboard_context(
                 else ''
             ),
             'current_face': dispatcher_complex_face_label(card),
+            'loading_point': card.get('loading_point', ''),
             'current_horizon': current_horizon,
             'current_block': current_block,
             'unload_points': unload_points,
@@ -4060,6 +4064,7 @@ def excavator_work_context_changed(
     dump_points,
     loading_horizon,
     loading_block,
+    loading_point=None,
 ):
     previous_session_settings = previous_session_settings or {}
     previous_dump_ids = previous_session_settings.get('dump_point_ids')
@@ -4074,6 +4079,7 @@ def excavator_work_context_changed(
     previous_horizon = placement.loading_horizon if placement else ''
     previous_block = placement.loading_block if placement else ''
     return any((
+        loading_point is not None and loading_point != (placement.loading_point if placement else ''),
         str(previous_rock_id or '') != str(rock_type.id),
         [str(value) for value in previous_dump_ids] != [str(point.id) for point in dump_points],
         canonical_excavator_face_position(previous_horizon)
@@ -4180,6 +4186,7 @@ def save_excavator_work_context(
     dump_points,
     loading_horizon,
     loading_block,
+    loading_point=None,
     transport_distance_km=_EXCAVATOR_DISTANCE_UNSET,
     destination_settings=_EXCAVATOR_DESTINATIONS_UNSET,
 ):
@@ -4202,8 +4209,10 @@ def save_excavator_work_context(
         if transport_distance_km is not _EXCAVATOR_DISTANCE_UNSET:
             placement.transport_distance_km = transport_distance_km
     placement.work_rock_type = rock_type
-    placement.loading_horizon = loading_horizon
-    placement.loading_block = loading_block
+    if loading_point is not None:
+        placement.loading_point = loading_point
+    placement.loading_horizon = '' if placement.loading_point else loading_horizon
+    placement.loading_block = '' if placement.loading_point else loading_block
     placement.work_context_updated_at = timezone.now()
     placement.changed_by = actor
     update_fields = [
@@ -4220,6 +4229,8 @@ def save_excavator_work_context(
         or destination_settings is not _EXCAVATOR_DESTINATIONS_UNSET
     ):
         update_fields.append('transport_distance_km')
+    if loading_point is not None:
+        update_fields.append('loading_point')
     placement.save(update_fields=update_fields)
     if destination_settings is not _EXCAVATOR_DESTINATIONS_UNSET:
         selected_dump_ids = [row['dump_point'].id for row in destination_settings]
@@ -4303,6 +4314,12 @@ def apply_excavator_work_context_change(
     dump_points = [row['dump_point'] for row in destinations]
     loading_horizon = normalize_excavator_numeric_setting(payload.get('loading_horizon'))
     loading_block = normalize_excavator_numeric_setting(payload.get('loading_block'))
+    try:
+        loading_point = resolve_loading_point(payload, placement.loading_point if placement else '')
+    except ValueError as error:
+        raise ExcavatorWorkContextApplyError('invalid_loading_point', str(error)) from error
+    if loading_point:
+        loading_horizon = loading_block = ''
     work_context_changed = excavator_work_context_changed(
         placement,
         None,
@@ -4310,11 +4327,13 @@ def apply_excavator_work_context_change(
         dump_points=dump_points,
         loading_horizon=loading_horizon,
         loading_block=loading_block,
+        loading_point=loading_point,
     )
     face_position_changed = excavator_face_position_changed(
         placement,
         loading_horizon=loading_horizon,
         loading_block=loading_block,
+        loading_point=loading_point,
     )
     save_excavator_work_context(
         current_excavator=current_excavator,
@@ -4323,6 +4342,7 @@ def apply_excavator_work_context_change(
         dump_points=dump_points,
         loading_horizon=loading_horizon,
         loading_block=loading_block,
+        loading_point=loading_point,
         destination_settings=destinations,
     )
     active_downtime = None
@@ -4346,6 +4366,7 @@ def apply_excavator_work_context_change(
             'dump_point_ids': [point.id for point in dump_points],
             'loading_horizon': loading_horizon,
             'loading_block': loading_block,
+            'loading_point': loading_point,
             'face_position_changed': face_position_changed,
             'source_event_id': source_event_id,
             'occurred_at': occurred_at.isoformat(),
@@ -4356,6 +4377,7 @@ def apply_excavator_work_context_change(
         'dump_point_ids': [point.id for point in dump_points],
         'loading_horizon': loading_horizon,
         'loading_block': loading_block,
+        'loading_point': loading_point,
         'work_context_changed': work_context_changed,
         'face_position_changed': face_position_changed,
         'active_downtime_reason': str(active_downtime.reason) if active_downtime else '',
@@ -4375,10 +4397,15 @@ def canonical_excavator_face_position(value):
     return normalized.lstrip('0') or '0'
 
 
-def excavator_face_position_changed(placement, *, loading_horizon, loading_block):
+def excavator_face_position_changed(placement, *, loading_horizon, loading_block, loading_point=None):
     """Фиксирует только подтверждённый переезд между двумя известными забоями."""
     if not placement:
         return False
+
+    if loading_point is not None and (placement.loading_point or loading_point):
+        known_from = bool(placement.loading_point or placement.loading_horizon)
+        known_to = bool(loading_point or loading_horizon)
+        return known_from and known_to and placement.loading_point != loading_point
 
     previous_horizon = canonical_excavator_face_position(placement.loading_horizon)
     previous_block = canonical_excavator_face_position(placement.loading_block)
@@ -4442,17 +4469,18 @@ def excavator_work_settings_from_session(request, current_excavator, form):
     if not selected_dump_points and dump_point_choices:
         selected_dump_points.append(dump_point_choices[0])
 
-    face_horizon = normalize_excavator_numeric_setting(
-        (getattr(placement, 'loading_horizon', '') if placement else '')
-        or raw_settings.get('loading_horizon')
-        or form['loading_horizon'].value()
-    )
-    face_block = normalize_excavator_numeric_setting(
-        (getattr(placement, 'loading_block', '') if placement else '')
-        or raw_settings.get('loading_block')
-        or form['loading_block'].value()
-    )
+    loading_point = placement.loading_point if placement else ''
+    def coordinate(field):
+        if loading_point:
+            return ''
+        if placement and placement.work_context_updated_at:
+            return normalize_excavator_numeric_setting(getattr(placement, field))
+        return normalize_excavator_numeric_setting(
+            getattr(placement, field, '') or raw_settings.get(field) or form[field].value()
+        )
 
+    face_horizon = coordinate('loading_horizon')
+    face_block = coordinate('loading_block')
     selected_dump_ids = [point.id for point in selected_dump_points]
     has_placement_settings = bool(
         placement
@@ -4490,6 +4518,7 @@ def excavator_work_settings_from_session(request, current_excavator, form):
         ),
         'face_horizon': face_horizon,
         'face_block': face_block,
+        'loading_point': loading_point,
     }
 
 
@@ -4813,6 +4842,11 @@ def excavator_truck_loaded_view(request):
         rock_type = get_object_or_404(RockType.objects.filter(is_active=True), id=rock_type_id)
         loading_horizon = normalize_excavator_numeric_setting(payload.get('loading_horizon'))
         loading_block = normalize_excavator_numeric_setting(payload.get('loading_block'))
+        placement = get_excavator_work_placement(current_excavator)
+        try:
+            loading_point = resolve_loading_point(payload, placement.loading_point if placement else '')
+        except ValueError as error:
+            return JsonResponse({'ok': False, 'error': str(error)}, status=400)
         transport_distance_km = payload.get('transport_distance_km')
         if transport_distance_km in {None, ''}:
             transport_distance_km = (
@@ -4834,6 +4868,7 @@ def excavator_truck_loaded_view(request):
                 planned_volume_m3=payload.get('planned_volume_m3') or None,
                 loading_horizon=loading_horizon,
                 loading_block=loading_block,
+                loading_point=loading_point,
                 transport_distance_km=(
                     transport_distance_km
                     if transport_distance_km not in {None, ''}
@@ -5113,6 +5148,7 @@ def excavator_work_settings_view(request):
             )
         return JsonResponse({'ok': False, 'error': 'Порода недоступна в справочнике.'}, status=400)
 
+    Equipment.objects.select_for_update(of=('self',)).get(pk=current_excavator.pk)
     placement = get_excavator_work_placement(current_excavator)
     destinations = parse_excavator_operator_destinations(
         payload,
@@ -5125,6 +5161,12 @@ def excavator_work_settings_view(request):
 
     loading_horizon = normalize_excavator_numeric_setting(payload.get('loading_horizon'))
     loading_block = normalize_excavator_numeric_setting(payload.get('loading_block'))
+    try:
+        loading_point = resolve_loading_point(payload, placement.loading_point if placement else '')
+    except ValueError as error:
+        return JsonResponse({'ok': False, 'error': str(error)}, status=400)
+    if loading_point:
+        loading_horizon = loading_block = ''
     session_settings = request.session.get(EXCAVATOR_WORK_SETTINGS_SESSION_KEY, {})
     setting_key = excavator_work_settings_key(current_excavator)
     work_context_changed = excavator_work_context_changed(
@@ -5134,11 +5176,13 @@ def excavator_work_settings_view(request):
         dump_points=dump_points,
         loading_horizon=loading_horizon,
         loading_block=loading_block,
+        loading_point=loading_point,
     )
     face_position_changed = excavator_face_position_changed(
         placement,
         loading_horizon=loading_horizon,
         loading_block=loading_block,
+        loading_point=loading_point,
     )
     session_settings[setting_key] = {
         'client_action_id': str(payload.get('client_action_id') or ''),
@@ -5157,6 +5201,7 @@ def excavator_work_settings_view(request):
         ],
         'loading_horizon': loading_horizon,
         'loading_block': loading_block,
+        'loading_point': loading_point,
         'updated_at': timezone.now().isoformat(),
     }
     request.session[EXCAVATOR_WORK_SETTINGS_SESSION_KEY] = session_settings
@@ -5169,6 +5214,7 @@ def excavator_work_settings_view(request):
             dump_points=dump_points,
             loading_horizon=loading_horizon,
             loading_block=loading_block,
+            loading_point=loading_point,
             destination_settings=destinations,
         )
         active_downtime = None
@@ -5193,6 +5239,7 @@ def excavator_work_settings_view(request):
             'destinations': session_settings[setting_key]['destinations'],
             'loading_horizon': loading_horizon,
             'loading_block': loading_block,
+            'loading_point': loading_point,
             'face_position_changed': face_position_changed,
         },
     )
@@ -5207,6 +5254,7 @@ def excavator_work_settings_view(request):
         'destinations': session_settings[setting_key]['destinations'],
         'loading_horizon': loading_horizon,
         'loading_block': loading_block,
+        'loading_point': loading_point,
         'work_context_changed': work_context_changed,
         'face_position_changed': face_position_changed,
         'active_downtime_reason': str(active_downtime.reason) if active_downtime else '',
@@ -6361,6 +6409,7 @@ def excavator_work_view(request):
     default_dump_point = work_settings['default_dump_point']
     face_horizon = work_settings['face_horizon']
     face_block = work_settings['face_block']
+    loading_point = work_settings['loading_point']
     current_rock = work_settings['current_rock']
     selected_dump_point = dump_points[0] if dump_points else None
     shift_progress = calculate_open_shift_progress(open_shift)
@@ -6567,6 +6616,7 @@ def excavator_work_view(request):
 
     completed_by_dump_id = defaultdict(int)
     completed_face_queryset = shift_trip_queryset if open_shift else Trip.objects.none()
+    completed_face_queryset = completed_face_queryset.filter(loading_point=loading_point)
     if face_horizon:
         completed_face_queryset = completed_face_queryset.filter(loading_horizon=face_horizon)
     if face_block:
@@ -6653,6 +6703,7 @@ def excavator_work_view(request):
             'selected_dump_point_ids': work_settings['selected_dump_point_ids'],
             'face_horizon': face_horizon,
             'face_block': face_block,
+            'loading_point': loading_point,
             'current_rock': current_rock,
             'selected_dump_point': selected_dump_point,
             'shift_time_label': (

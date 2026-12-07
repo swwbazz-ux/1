@@ -195,14 +195,14 @@
                     <table class="dispatcher-shift-report-table is-excavation">
                         <thead><tr>
                             <th>Тип грунта</th><th>Экскаватор</th><th>План, м³</th><th>Выполнено, м³</th>
-                            <th>Горизонт</th><th>Блок</th><th>Место разгрузки</th><th>Плечо, км</th><th>Простои</th><th>Примечание</th>
+                            <th>Горизонт / точка отгрузки</th><th>Блок</th><th>Место разгрузки</th><th>Плечо, км</th><th>Простои</th><th>Примечание</th>
                         </tr></thead>
                         <tbody>
                             {% for row in report.excavation_rows %}
                                 <tr>
                                     <td><strong>{{ row.rock_type }}</strong></td><td>{{ row.excavator_label }}</td>
                                     <td>{{ row.planned_volume|floatformat:"0g"|default:"—" }}</td><td><strong>{{ row.volume|floatformat:"0g" }}</strong><small>{{ row.trip_count }} рейс.</small></td>
-                                    <td>{{ row.horizon|default:"—" }}</td><td>{{ row.block|default:"—" }}</td><td>{{ row.dump_point|default:"—" }}</td>
+                                    <td>{{ row.loading_point|default:row.horizon|default:"—" }}</td><td>{{ row.block|default:"—" }}</td><td>{{ row.dump_point|default:"—" }}</td>
                                     <td>{{ row.distance|floatformat:"1g"|default:"—" }}</td><td>{{ row.downtime|default:"—" }}</td><td>{{ row.note|default:"—" }}</td>
                                 </tr>
                             {% empty %}
@@ -267,8 +267,12 @@
                                 <label><span>Плечо, км</span><input name="transport_distance_km" inputmode="decimal" value="{{ trip.transport_distance_km|unlocalize }}"></label>
                                 <label><span>Порода</span><select name="rock_type_id">{% for rock in rock_types %}<option value="{{ rock.id }}" {% if rock.id == trip.rock_type_id %}selected{% endif %}>{{ rock.name }}</option>{% endfor %}</select></label>
                                 <label><span>Факт. разгрузка</span><select name="actual_dump_point_id"><option value="">По назначению: {{ trip.assigned_dump_point|default:trip.dump_point }}</option>{% for point in dump_points %}<option value="{{ point.id }}" {% if point.id == trip.actual_dump_point_id %}selected{% endif %}>{{ point.name }}</option>{% endfor %}</select></label>
+                                {% if trip.loading_point %}
+                                <label><span>Точка отгрузки</span><input readonly value="{{ trip.loading_point }}"></label>
+                                {% else %}
                                 <label><span>Горизонт</span><input name="loading_horizon" maxlength="64" value="{{ trip.loading_horizon }}"></label>
                                 <label><span>Блок</span><input name="loading_block" maxlength="64" value="{{ trip.loading_block }}"></label>
+                                {% endif %}
                                 <label class="is-wide"><span>Простои в рейсе</span><input name="downtime_text" maxlength="255" value="{{ trip.downtime_text }}"></label>
                                 <label class="is-wide"><span>Примечание</span><textarea name="note" rows="2">{{ trip.note }}</textarea></label>
                                 <label class="is-wide is-required"><span>Причина корректировки</span><input name="correction_reason" maxlength="255" required placeholder="Например: уточнено по сводке горного мастера"></label>

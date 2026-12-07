@@ -178,6 +178,7 @@ VOLUME_REPORT_COLUMNS = {
     'plan_completion_percent': ('Выполнение, %', calculate_trip_plan_completion_percent),
     'tonnage': ('Тоннаж', lambda trip: trip.tonnage or ''),
     'loading_horizon': ('Горизонт', lambda trip: trip.loading_horizon),
+    'loading_point': ('Точка отгрузки', lambda trip: trip.loading_point),
     'loading_block': ('Блок', lambda trip: trip.loading_block),
     'transport_distance_km': ('Плечо, км', lambda trip: trip.transport_distance_km or ''),
     'downtime_text': ('Простои', lambda trip: trip.downtime_text),
@@ -200,6 +201,7 @@ DEFAULT_VOLUME_REPORT_COLUMNS = [
     'tonnage',
     'loading_horizon',
     'loading_block',
+    'loading_point',
     'transport_distance_km',
     'loading_shift',
     'unloading_shift',
@@ -2297,7 +2299,7 @@ def dispatcher_complex_rows(trips):
             row['trucks'].add(trip.truck.garage_number)
         if trip.dump_point:
             row['dump_points'][trip.dump_point.name] += trip.volume_m3 or Decimal('0')
-        face = ' / '.join(part for part in [trip.loading_horizon, trip.loading_block] if part)
+        face = trip.loading_location
         if face:
             row['faces'].add(face)
 
@@ -2369,8 +2371,8 @@ def dispatcher_mining_context(request, access):
     )
     face_rows = aggregate_dispatcher_rows(
         trips,
-        lambda trip: '|'.join(part for part in [trip.loading_horizon, trip.loading_block] if part),
-        lambda trip: ' / '.join(part for part in [trip.loading_horizon, trip.loading_block] if part),
+        lambda trip: (trip.loading_point, trip.loading_horizon, trip.loading_block),
+        lambda trip: trip.loading_location,
     )
 
     return {
@@ -3054,7 +3056,7 @@ def dispatcher_trip_title(trip):
 
 
 def dispatcher_trip_route(trip):
-    loading = ' / '.join(part for part in [trip.loading_horizon, trip.loading_block] if part) or '-'
+    loading = trip.loading_location or '-'
     return f'{loading} -> {trip.dump_point}'
 
 
@@ -3601,8 +3603,9 @@ def update_shift_report_trip(request, access, selected_date, shift_type, report_
             trip.transport_distance_km = parse_report_decimal(
                 request.POST.get('transport_distance_km'), 'Плечо', Decimal('999999.99'),
             )
-            trip.loading_horizon = request.POST.get('loading_horizon', '').strip()[:64]
-            trip.loading_block = request.POST.get('loading_block', '').strip()[:64]
+            if not trip.loading_point:
+                trip.loading_horizon = request.POST.get('loading_horizon', '').strip()[:64]
+                trip.loading_block = request.POST.get('loading_block', '').strip()[:64]
             trip.downtime_text = request.POST.get('downtime_text', '').strip()[:255]
             trip.note = request.POST.get('note', '').strip()
             rock_type_id = request.POST.get('rock_type_id', '').strip()
@@ -5653,6 +5656,7 @@ def customer_report_group_key(trip, include_report_date=False):
         str(trip.dump_point),
         trip.loading_horizon,
         trip.loading_block,
+        trip.loading_point,
         trip.transport_distance_km,
         trip.planned_volume_m3,
     )
@@ -5769,6 +5773,7 @@ def build_customer_daily_report(selected_date):
         dump_point,
         loading_horizon,
         loading_block,
+        loading_point,
         transport_distance_km,
         planned_volume_m3,
     ), values in grouped.items():
@@ -5787,6 +5792,7 @@ def build_customer_daily_report(selected_date):
             'volume_deviation': values['volume_m3'] - planned_volume_m3 if planned_volume_m3 is not None else None,
             'horizon': loading_horizon,
             'block': loading_block,
+            'loading_point': loading_point,
             'dump_point': dump_point,
             'distance_km': transport_distance_km,
             'downtime': '; '.join(sorted(values['downtimes'])),
@@ -5894,7 +5900,7 @@ def append_customer_shift_table(sheet, title, start_row, start_col, rows):
         'План, м3',
         'Факт, м3',
         'Отклонение, м3',
-        'Горизонт',
+        'Горизонт / точка отгрузки',
         'Блок',
         'Место разгрузки',
         'Плечо, км',
@@ -5916,7 +5922,7 @@ def append_customer_shift_table(sheet, title, start_row, start_col, rows):
             row['planned_volume'] or 'не задано',
             row['volume_m3'],
             row['volume_deviation'] if row['volume_deviation'] is not None else '-',
-            row['horizon'] or 'не задано',
+            row.get('loading_point') or row['horizon'] or 'не задано',
             row['block'] or 'не задано',
             row['dump_point'],
             row['distance_km'] or 'не задано',
@@ -5925,6 +5931,8 @@ def append_customer_shift_table(sheet, title, start_row, start_col, rows):
         ]
         for offset, value in enumerate(values):
             cell = sheet.cell(row_index, start_col + offset, value)
+            if isinstance(value, str):
+                cell.data_type = 's'
             cell.alignment = Alignment(wrap_text=True, vertical='top')
 
     return start_row + max(len(rows), 1) + 3

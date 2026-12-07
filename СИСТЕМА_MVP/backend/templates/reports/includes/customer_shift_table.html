@@ -7,7 +7,7 @@
             <th>План, м3</th>
             <th>Факт, м3</th>
             <th>Отклонение, м3</th>
-            <th>Горизонт</th>
+            <th>Горизонт / точка отгрузки</th>
             <th>Блок</th>
             <th>Место разгрузки</th>
             <th>Плечо, км</th>
@@ -23,7 +23,7 @@
                 <td>{{ row.planned_volume|default:"не задано" }}</td>
                 <td>{{ row.volume_m3 }}</td>
                 <td>{{ row.volume_deviation|default:"-" }}</td>
-                <td>{{ row.horizon|default:"не задано" }}</td>
+                <td>{{ row.loading_point|default:row.horizon|default:"не задано" }}</td>
                 <td>{{ row.block|default:"не задано" }}</td>
                 <td>{{ row.dump_point }}</td>
                 <td>{{ row.distance_km|default:"не задано" }}</td>

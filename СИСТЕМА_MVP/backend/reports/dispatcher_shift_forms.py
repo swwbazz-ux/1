@@ -237,6 +237,7 @@ def build_excavation_rows(trips, downtimes, meta):
             trip.rock_type_id,
             trip.excavator_id,
             trip.planned_volume_m3,
+            trip.loading_point,
             trip.loading_horizon,
             trip.loading_block,
             dump_point.id if dump_point else None,
@@ -248,6 +249,7 @@ def build_excavation_rows(trips, downtimes, meta):
                 'excavator': trip.excavator,
                 'planned_volume': trip.planned_volume_m3,
                 'volume': ZERO,
+                'loading_point': trip.loading_point,
                 'horizon': trip.loading_horizon,
                 'block': trip.loading_block,
                 'dump_point': str(dump_point) if dump_point else '',
@@ -612,7 +614,7 @@ def write_excavation_sheet(sheet, report):
     sheet['A1'] = f'Отчёт о работе выемочного оборудования за {report["date"]:%d.%m.%Y}'
     sheet.merge_cells('A2:J2')
     sheet['A2'] = f'{report["meta"]["label"]} смена ({report["meta"]["time_range"]})'
-    headers = ['Тип грунта', 'Наименование / номер экскаватора', 'План, м³', 'Выполнено, м³', 'Горизонт', 'Блок', 'Место разгрузки', 'Плечо, км', 'Простои', 'Примечание']
+    headers = ['Тип грунта', 'Наименование / номер экскаватора', 'План, м³', 'Выполнено, м³', 'Горизонт / точка отгрузки', 'Блок', 'Место разгрузки', 'Плечо, км', 'Простои', 'Примечание']
     sheet.append(headers)
     blue = PatternFill('solid', fgColor='D9E2F3')
     other_fill = PatternFill('solid', fgColor='BDD7EE')
@@ -627,11 +629,13 @@ def write_excavation_sheet(sheet, report):
         sheet.append([
             row_data['rock_type'], row_data['excavator_label'],
             float(row_data['planned_volume']) if row_data['planned_volume'] is not None else '',
-            float(row_data['volume']), row_data['horizon'], row_data['block'], row_data['dump_point'],
+            float(row_data['volume']), row_data.get('loading_point') or row_data['horizon'], row_data['block'], row_data['dump_point'],
             float(row_data['distance']) if row_data['distance'] is not None else '',
             row_data['downtime'], row_data['note'],
         ])
         row_number = sheet.max_row
+        if row_data.get('loading_point'):
+            sheet.cell(row_number, 5).data_type = 's'
         for cell in sheet[row_number]:
             cell.fill = blue
             cell.border = border

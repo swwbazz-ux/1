@@ -602,6 +602,7 @@ class ExcavatorPlacement(models.Model):
         blank=True,
     )
     loading_horizon = models.CharField('Горизонт погрузки', max_length=64, blank=True)
+    loading_point = models.CharField('Точка отгрузки', max_length=64, blank=True, default='')
     loading_block = models.CharField('Блок погрузки', max_length=64, blank=True)
     transport_distance_km = models.DecimalField(
         'Рабочее плечо до разгрузки, км',

@@ -28,6 +28,7 @@ class TripAdmin(admin.ModelAdmin):
         'excavator',
         'rock_type',
         'dump_point',
+        'loading_point',
         'loading_horizon',
         'loading_block',
         'status',

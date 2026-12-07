@@ -255,6 +255,7 @@ def _driver_free_bucket_load_context(access, acceptance, payload):
         'rock_type': rock,
         'dump_point': dump_point,
         'loading_horizon': str(snapshot.get('loading_horizon') or payload.get('loading_horizon') or '')[:64],
+        'loading_point': str(snapshot.get('loading_point') or '')[:64],
         'loading_block': str(snapshot.get('loading_block') or payload.get('loading_block') or '')[:64],
         'transport_distance_km': selected_row.get('transport_distance_km', payload.get('transport_distance_km')),
     }
@@ -824,6 +825,7 @@ def _process_free_bucket_loaded(access, normalized):
                 planned_volume_m3=payload.get('planned_volume_m3') or None,
                 loading_horizon=load_context['loading_horizon'],
                 loading_block=load_context['loading_block'],
+                loading_point=load_context['loading_point'],
                 transport_distance_km=load_context['transport_distance_km'],
                 downtime_text=payload.get('downtime_text'),
                 note=str(payload.get('note') or 'Свободный ковш')[:1000], participation=participation,
@@ -1355,6 +1357,7 @@ def _process_excavator_work_context_changed(access, normalized):
         'dump_point_ids': result['dump_point_ids'],
         'loading_horizon': result['loading_horizon'],
         'loading_block': result['loading_block'],
+        'loading_point': result['loading_point'],
         'work_context_changed': result['work_context_changed'],
         'face_position_changed': result['face_position_changed'],
     }, {'shift': shift, 'equipment': shift.equipment, 'downtime_event': result['active_downtime']}
@@ -1483,6 +1486,7 @@ def _manual_load_matches_trip(trip, payload, *, acceptance=None):
         or trip.dump_point_id != requested_dump_id
         or trip.rock_type_id != requested_rock_id
         or str(trip.loading_horizon or '') != str(payload.get('loading_horizon') or '')[:64]
+        or str(trip.loading_point or '') != str(payload.get('loading_point') or '')[:64]
         or str(trip.loading_block or '') != str(payload.get('loading_block') or '')[:64]
     ):
         return False
@@ -1677,7 +1681,7 @@ def _driver_manual_primary_context(*, excavator, payload, context_snapshot, effe
     # штатно пересохранил настройки этого же экскаватора уже ПОСЛЕ отметки —
     # порода, горизонт и блок совпадали один в один, но строгое сравнение
     # меток времени всё равно объявило конфликт, и рейс потерялся.
-    context_fields = ('rock_type_id', 'loading_horizon', 'loading_block')
+    context_fields = ('rock_type_id', 'loading_horizon', 'loading_block', 'loading_point')
     context_changed = any(
         str(authoritative.get(field) or '') != str(payload.get(field) or '')
         for field in context_fields
@@ -1704,6 +1708,7 @@ def _driver_manual_primary_context(*, excavator, payload, context_snapshot, effe
                 'rock_type_id': rock_type.id,
                 'loading_horizon': str(payload.get('loading_horizon') or '')[:64],
                 'loading_block': str(payload.get('loading_block') or '')[:64],
+                'loading_point': str(payload.get('loading_point') or '')[:64],
             }
         else:
             discrepancy(
@@ -1937,6 +1942,7 @@ def _process_driver_loaded(access, normalized):
         load_context = {
             'loading_horizon': authoritative['loading_horizon'],
             'loading_block': authoritative['loading_block'],
+            'loading_point': authoritative['loading_point'],
             'transport_distance_km': selected.get('transport_distance_km'),
         }
     else:
@@ -2174,6 +2180,7 @@ def _process_driver_loaded(access, normalized):
             dump_point=dump_point,
             loading_horizon=load_context['loading_horizon'],
             loading_block=load_context['loading_block'],
+            loading_point=load_context['loading_point'],
             transport_distance_km=load_context['transport_distance_km'],
             note=str(payload.get('note') or 'Ручная отправка водителем')[:1000],
             participation=participation,
@@ -2304,6 +2311,7 @@ def _process_late_excavator_load(
             planned_volume_m3=payload.get('planned_volume_m3') or None,
             loading_horizon=str(payload.get('loading_horizon') or '')[:64],
             loading_block=str(payload.get('loading_block') or '')[:64],
+            loading_point=payload.get('loading_point'),
             transport_distance_km=payload.get('transport_distance_km') or None,
             downtime_text=payload.get('downtime_text'),
             note=payload.get('note'),
@@ -2408,6 +2416,7 @@ def _process_excavator_loaded_via_free_bucket(access, normalized, *, shift, exca
             planned_volume_m3=payload.get('planned_volume_m3') or None,
             loading_horizon=load_context['loading_horizon'],
             loading_block=load_context['loading_block'],
+            loading_point=load_context['loading_point'],
             transport_distance_km=load_context['transport_distance_km'],
             downtime_text=payload.get('downtime_text'),
             note=str(payload.get('note') or 'Свободный ковш (назначение занято другим экскаватором)')[:1000],
@@ -2702,6 +2711,7 @@ def _process_excavator_loaded(access, normalized):
             planned_volume_m3=payload.get('planned_volume_m3') or None,
             loading_horizon=str(payload.get('loading_horizon') or '')[:64],
             loading_block=str(payload.get('loading_block') or '')[:64],
+            loading_point=payload.get('loading_point'),
             transport_distance_km=payload.get('transport_distance_km') or None,
             downtime_text=payload.get('downtime_text'),
             note=payload.get('note'),

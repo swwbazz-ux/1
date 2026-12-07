@@ -961,7 +961,7 @@ def add_trip_to_group(group, trip, *, role):
     dump_point = trip.actual_dump_point or trip.assigned_dump_point or trip.dump_point
     if dump_point:
         group['dump_points'].add(str(dump_point))
-    face = ' / '.join(part for part in [trip.loading_horizon, trip.loading_block] if part)
+    face = trip.loading_location
     if face:
         group['faces'].add(face)
 
@@ -1166,8 +1166,8 @@ def build_shift_analytics(selected_date, shift_type='', *, source=None, totals_o
         ),
         'face_rows': group_trips(
             loading_trips,
-            lambda trip: ' / '.join(part for part in [trip.loading_horizon, trip.loading_block] if part),
-            lambda trip: ' / '.join(part for part in [trip.loading_horizon, trip.loading_block] if part) or 'Горизонт/блок не указаны',
+            lambda trip: trip.loading_location,
+            lambda trip: trip.loading_location or 'Горизонт/блок не указаны',
             role='loading',
         ),
         'downtime_reason_rows': build_downtime_rows(downtime_events),

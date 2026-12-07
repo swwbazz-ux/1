@@ -63,8 +63,12 @@
                         </div>
                         <div class="complex-context">
                             {% if complex.opening_unconfirmed %}<span class="complex-info-chip" title="Открытие не подтверждено" data-card-single-line-badge>Открытие не подтверждено</span>{% endif %}
+                            {% if complex.loading_point %}
+                                <span class="complex-info-chip chip-loading-point" data-card-single-line-badge>{{ complex.loading_point }}</span>
+                            {% else %}
                             <span class="complex-info-chip chip-horizon" data-card-single-line-badge>{{ complex.current_horizon|default:"Гор. -" }}</span>
                             <span class="complex-info-chip chip-block" data-card-single-line-badge>{{ complex.current_block|default:"Блок -" }}</span>
+                            {% endif %}
                             <span class="complex-info-chip chip-rock" data-card-single-line-badge>{{ complex.current_rock|default:"порода не указана" }}</span>
                             {% if complex.unload_points %}
                                 <div class="complex-unload-points" title="{% for point in complex.unload_points %}{{ point.name }} {{ point.percent }}%{% if not forloop.last %} · {% endif %}{% endfor %}">

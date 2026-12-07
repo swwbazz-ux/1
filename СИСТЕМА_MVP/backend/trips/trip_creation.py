@@ -84,6 +84,7 @@ def create_loaded_waiting_unload_trip(
     planned_volume_m3=None,
     loading_horizon='',
     loading_block='',
+    loading_point=None,
     transport_distance_km=None,
     downtime_text='',
     note='',
@@ -141,6 +142,14 @@ def create_loaded_waiting_unload_trip(
     )
     received_at = timezone.now()
     load_occurred_at = occurred_at or received_at
+    if loading_point is None:
+        # Legacy events carry no source mode. Use the saved point only when it
+        # was already configured at the time of this load.
+        from assignments.models import ExcavatorPlacement
+        loading_point = (ExcavatorPlacement.objects.filter(
+            excavator_id=excavator_id, work_context_updated_at__lte=load_occurred_at,
+        ).values_list('loading_point', flat=True).first() or '')
+    loading_point = str(loading_point or '').strip()[:64]
     if supersede_trip:
         supersede_trip.status = TripStatus.UNCONTROLLED
         supersede_trip.operationally_closed_at = load_occurred_at
@@ -178,8 +187,9 @@ def create_loaded_waiting_unload_trip(
         planned_volume_m3=planned_volume_m3,
         volume_m3=volume_m3,
         tonnage=tonnage,
-        loading_horizon=str(loading_horizon or '')[:64],
-        loading_block=str(loading_block or '')[:64],
+        loading_horizon='' if loading_point else str(loading_horizon or '')[:64],
+        loading_block='' if loading_point else str(loading_block or '')[:64],
+        loading_point=loading_point,
         transport_distance_km=transport_distance_km,
         downtime_text=str(downtime_text or '')[:255],
         note=str(note or '')[:1000],

@@ -1576,6 +1576,52 @@ class FreeBucketServerIntegrationTests(TestCase):
         self.assertEqual(current.excavator_id, third.id)
         self.assertEqual(current.status, FreeBucketAcceptanceStatus.REQUESTED)
 
+    def test_older_excavator_load_uses_buffer_that_was_current_at_loading_time(self):
+        ExcavatorPlacement.objects.filter(excavator=self.excavator).update(
+            loading_point='Буфер восточный', loading_horizon='', loading_block='',
+            work_context_updated_at=timezone.now() - timedelta(minutes=1),
+        )
+        event = self.event('ordinary-legacy-buffer', 'excavator.trip.loaded', 1,
+                           local_trip_id='local-buffer', payload={
+                               'truck_id': self.truck.id, 'assignment_id': self.assignment.id,
+                               'dump_point_id': self.dump_point.id, 'rock_type_id': self.rock.id,
+                           })
+        result = self.sync([event]).json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        self.assertEqual(Trip.objects.get().loading_point, 'Буфер восточный')
+
+    def test_loading_point_survives_delayed_free_bucket_load_after_move_to_face(self):
+        from users.views import driver_free_bucket_payload
+
+        other_client, identity = self.other_excavator_identity()
+        context = self.event('buffer-settings', 'excavator.work_context.changed', 1, **identity, payload={
+            'loading_source': 'point', 'loading_point': 'Буфер № 2', 'rock_type_id': self.rock.id,
+            'dump_point_ids': [self.dump_point.id],
+        })
+        def sync_operator(event):
+            result = self.sync([event], client=other_client, actor=identity['actor'], access=identity['access'],
+                               device_id='loading-point-operator').json()['results'][0]
+            self.assertEqual(result['status'], 'accepted', result)
+
+        sync_operator(context)
+        catalog, _, _ = driver_free_bucket_payload(current_truck=self.truck, current_assignment=self.assignment, version=1)
+        tile = next(item for item in catalog['excavators'] if item['id'] == self.other_excavator.id)
+        self.assertTrue(tile['available'])
+        self.assertEqual((tile['loading_point'], tile['loading_horizon'], tile['loading_block']), ('Буфер № 2', '', ''))
+        self.assertEqual(self.sync_driver([self.select_event()]).json()['results'][0]['status'], 'accepted')
+        accepted = self.accept_event(event_id='buffer-accept', sequence=2, **identity)
+        sync_operator(accepted)
+        moved = self.event('return-to-face', 'excavator.work_context.changed', 3, **identity, payload={
+            'loading_source': 'face', 'loading_horizon': '135', 'loading_block': '8',
+            'rock_type_id': self.rock.id, 'dump_point_ids': [self.dump_point.id],
+        })
+        sync_operator(moved)
+        sync_operator(self.load_event(accepted, event_id='buffer-load', sequence=4, **identity))
+        trip = Trip.objects.get()
+        self.assertEqual((trip.loading_location, trip.loading_horizon, trip.loading_block), ('Буфер № 2', '', ''))
+        self.assertEqual(trip.dump_point_id, self.dump_point.id)
+        self.assertEqual(ExcavatorPlacement.objects.get(excavator=self.other_excavator).loading_point, '')
+
     def test_driver_snapshot_survives_context_and_dispatcher_changes_and_drives_trip(self):
         selected = self.select_event()
         self.assertEqual(self.sync_driver([selected]).json()['results'][0]['status'], 'accepted')

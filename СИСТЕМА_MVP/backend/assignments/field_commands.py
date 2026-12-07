@@ -210,6 +210,7 @@ def decimal_string(value):
 
 def card_base(settings):
     return {
+        "loading_point": str(settings.get("loading_point") or ""),
         "loading_horizon": str(settings.get("loading_horizon") or ""),
         "loading_block": str(settings.get("loading_block") or ""),
         "rock_type_id": str(settings.get("rock_type_id") or ""),

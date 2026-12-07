@@ -292,7 +292,7 @@ DEMO_ACCESS_CODES = [
 ]
 
 
-DRIVER_SHELL_VERSION = 'driver-mobile-shell-v393'
+DRIVER_SHELL_VERSION = 'driver-mobile-shell-v394'
 
 DRIVER_MANIFEST = {
     'id': '/driver/',
@@ -4619,6 +4619,7 @@ def driver_prefixed_context_value(prefix, value):
 
 def driver_free_bucket_payload(*, current_truck, current_assignment, version, open_shift=None):
     """Build the real, cacheable driver-side free-bucket directory and state."""
+    from trips.loading_source import missing_loading_fields
     from trips.models import FreeBucketAcceptance
 
     generated_at = timezone.now().isoformat()
@@ -4667,11 +4668,10 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
                     if placement.transport_distance_km is not None else ''
                 ),
             })
-        missing_fields = []
-        if not placement.loading_horizon:
-            missing_fields.append('loading_horizon')
-        if not placement.loading_block:
-            missing_fields.append('loading_block')
+        missing_fields = missing_loading_fields(
+            horizon=placement.loading_horizon, block=placement.loading_block, loading_point=placement.loading_point,
+            rock_name=placement.work_rock_type.name if placement.work_rock_type_id else '',
+        )
         if not placement.work_rock_type_id or not placement.work_rock_type.is_active:
             missing_fields.append('rock_type')
         if not dump_points:
@@ -4685,6 +4685,7 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
             'available': not missing_fields,
             'loading_horizon': str(placement.loading_horizon or ''),
             'loading_block': str(placement.loading_block or ''),
+            'loading_point': str(placement.loading_point or ''),
             'rock_type_id': (
                 placement.work_rock_type_id
                 if placement.work_rock_type and placement.work_rock_type.is_active
@@ -4755,11 +4756,11 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
             if immutable_dump_points and isinstance(immutable_dump_points[0], dict)
             else {}
         )
-        immutable_missing_fields = []
-        if not immutable_snapshot.get('loading_horizon'):
-            immutable_missing_fields.append('loading_horizon')
-        if not immutable_snapshot.get('loading_block'):
-            immutable_missing_fields.append('loading_block')
+        immutable_missing_fields = missing_loading_fields(
+            horizon=immutable_snapshot.get('loading_horizon'), block=immutable_snapshot.get('loading_block'),
+            loading_point=immutable_snapshot.get('loading_point'),
+            rock_name=immutable_snapshot.get('rock_type_name') or immutable_snapshot.get('rock_type'),
+        )
         if not (
             immutable_snapshot.get('rock_type_name')
             or immutable_snapshot.get('rock_type')
@@ -4779,6 +4780,7 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
             'available': not immutable_missing_fields,
             'loading_horizon': str(immutable_snapshot.get('loading_horizon') or ''),
             'loading_block': str(immutable_snapshot.get('loading_block') or ''),
+            'loading_point': str(immutable_snapshot.get('loading_point') or ''),
             'rock_type_id': immutable_snapshot.get('rock_type_id'),
             'rock_type': str(
                 immutable_snapshot.get('rock_type_name')
@@ -5268,6 +5270,9 @@ def driver_shift_view(request):
         str(driver_context_rock or '—'),
     ]
 
+    if getattr(driver_trip_context_source, 'loading_point', ''):
+        driver_geology_parts = [driver_trip_context_source.loading_point, str(driver_context_rock or '—')]
+
     # Ручной экран водителя использует тот же рабочий компонент, что и экран
     # машиниста экскаватора. Основное назначение не меняется: если водитель
     # выбрал свободный ковш, рабочая карточка и точки берутся из неизменяемого
@@ -5497,6 +5502,11 @@ def driver_shift_view(request):
                 if driver_manual_selection else
                 driver_manual_placement.loading_block if driver_manual_placement else ''
             ),
+            'loading_point': (
+                driver_manual_selection.get('loading_point')
+                if driver_manual_selection else
+                driver_manual_placement.loading_point if driver_manual_placement else ''
+            ),
             'dump_points': [
                 {
                     'id': card['point'].id,
@@ -5570,6 +5580,10 @@ def driver_shift_view(request):
             driver_manual_primary_placement.loading_block
             if driver_manual_primary_placement else ''
         ),
+        'loading_point': (
+            driver_manual_primary_placement.loading_point
+            if driver_manual_primary_placement else ''
+        ),
         'dump_points': [
             {
                 'id': setting.dump_point.id,
@@ -5609,6 +5623,7 @@ def driver_shift_view(request):
         'can_open': driver_manual_can_open,
         'blocked_reason': driver_manual_blocked_reason,
         'excavator_label': driver_manual_excavator_label or 'Ручной режим',
+        'loading_point': driver_manual_event_context.get('loading_point', ''),
         'horizon': (
             driver_manual_event_context.get('loading_horizon')
             if driver_manual_event_context else
@@ -5647,6 +5662,8 @@ def driver_shift_view(request):
             ),
             free_bucket_selection['rock_type'] or '—',
         ]
+        if free_bucket_selection.get('loading_point'):
+            driver_geology_parts = [free_bucket_selection['loading_point'], free_bucket_selection['rock_type'] or '—']
     driver_context_parts = [driver_complex_label, *driver_geology_parts]
     driver_context_label = ' · '.join(driver_context_parts)
     if active_trip:

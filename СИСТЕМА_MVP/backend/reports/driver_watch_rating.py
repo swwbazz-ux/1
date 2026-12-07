@@ -149,10 +149,17 @@ def _trip_context(trip):
         'loading_horizon': _normalize_context_text(
             trip.get('loading_horizon')
         ),
+        'loading_point': _normalize_context_text(trip.get('loading_point')),
         'loading_block': _normalize_context_text(
             trip.get('loading_block')
         ),
     }
+
+
+def _exact_cycle_key(context):
+    key = (context['model_id'], context['rock_id'], context['excavator_id'],
+           context['dump_id'], context['loading_horizon'], context['loading_block'])
+    return (*key, context['loading_point']) if context.get('loading_point') else key
 
 
 def _trip_cycle_seconds(trip):
@@ -1173,14 +1180,7 @@ def _calibration(records):
             ):
                 continue
             cycle_samples['exact'][
-                (
-                    model_id,
-                    rock_id,
-                    context['excavator_id'],
-                    context['dump_id'],
-                    context['loading_horizon'],
-                    context['loading_block'],
-                )
+                _exact_cycle_key(context)
             ].append((shift_id, cycle_seconds))
             cycle_samples['excavator_route'][
                 (
@@ -1244,14 +1244,7 @@ def _context_cycle_median(
     candidates = (
         (
             'exact',
-            (
-                context['model_id'],
-                context['rock_id'],
-                context['excavator_id'],
-                context['dump_id'],
-                context['loading_horizon'],
-                context['loading_block'],
-            ),
+            _exact_cycle_key(context),
         ),
         (
             'excavator_route',
