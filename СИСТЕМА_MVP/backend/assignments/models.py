@@ -602,7 +602,10 @@ class ExcavatorPlacement(models.Model):
         blank=True,
     )
     loading_horizon = models.CharField('Горизонт погрузки', max_length=64, blank=True)
-    loading_point = models.CharField('Точка отгрузки', max_length=64, blank=True, default='')
+    loading_point_ref = models.ForeignKey(
+        'references.LoadingPoint', verbose_name='Точка отгрузки',
+        on_delete=models.PROTECT, related_name='excavator_placements', blank=True, null=True,
+    )
     loading_block = models.CharField('Блок погрузки', max_length=64, blank=True)
     transport_distance_km = models.DecimalField(
         'Рабочее плечо до разгрузки, км',
@@ -625,6 +628,18 @@ class ExcavatorPlacement(models.Model):
         verbose_name = 'Размещение экскаватора'
         verbose_name_plural = 'Размещения экскаваторов'
         ordering = ['excavator__garage_number']
+
+    @property
+    def loading_point(self):
+        return self.loading_point_ref.name if self.loading_point_ref_id else ''
+
+    @property
+    def effective_loading_horizon(self):
+        return '' if self.loading_point_ref_id else self.loading_horizon
+
+    @property
+    def effective_loading_block(self):
+        return '' if self.loading_point_ref_id else self.loading_block
 
     def __str__(self):
         return f'{self.excavator} / {self.get_zone_display()}'

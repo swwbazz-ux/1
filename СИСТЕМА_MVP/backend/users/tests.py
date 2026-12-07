@@ -1591,6 +1591,17 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, '/system-admin/references/shift-plans/')
         self.assertContains(response, '/system-admin/references/equipment-shift-plans/')
 
+        from references.models import LoadingPoint
+
+        self.assertContains(response, '/system-admin/references/loading-points/')
+        path = '/system-admin/references/loading-points/'
+        response = self.client.post(path, {'name': 'Буфер № 2', 'is_active': 'on'}, HTTP_HOST='localhost')
+        self.assertEqual(response.status_code, 302)
+        point = LoadingPoint.objects.get(name='Буфер № 2')
+        self.client.post(path, {'record_id': point.pk, 'name': 'Буфер Восточный', 'is_active': 'on'}, HTTP_HOST='localhost')
+        point.refresh_from_db()
+        self.assertEqual(point.name, 'Буфер Восточный')
+
         detail_response = self.client.get('/system-admin/references/equipment/', HTTP_HOST='localhost')
 
         self.assertEqual(detail_response.status_code, 200)

@@ -743,8 +743,9 @@ def _load_human_driver_truck(
             loading_shift=bot_shift,
             rock_type=placement.work_rock_type,
             dump_point=placement.work_dump_point,
-            loading_horizon=placement.loading_horizon,
-            loading_block=placement.loading_block,
+            loading_horizon=placement.effective_loading_horizon,
+            loading_block=placement.effective_loading_block,
+            loading_point=placement.loading_point,
             note='Погрузка создана изолированным RuStore QA-симулятором.',
         )
         close_truck_waiting_loading_downtimes(scenario.human_driver_truck)

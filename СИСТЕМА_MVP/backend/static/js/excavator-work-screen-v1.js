@@ -1680,20 +1680,23 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         return normalized.replace(/^0+(?=\d)/, "");
     }
 
-    function pointMode() {
+    function selectedLoadingPoint() {
         var mode = shell.querySelector("[data-eo-loading-source]");
-        return Boolean(mode && mode.value === "point");
+        return mode && mode.value && mode.selectedOptions[0] ? mode.selectedOptions[0] : null;
     }
 
-    function loadingPointValue() {
-        var input = shell.querySelector("[data-eo-loading-point]");
-        return pointMode() && input ? input.value.trim() : "";
+    function pointMode() {
+        return Boolean(selectedLoadingPoint());
     }
 
-    function showLoadingSourceFields() {
-        shell.querySelectorAll("[data-eo-coordinate-field]").forEach(function (field) { field.hidden = pointMode(); });
-        var field = shell.querySelector("[data-eo-point-field]");
-        if (field) field.hidden = !pointMode();
+    function syncCoordinateControls() {
+        var mode = shell.querySelector("[data-eo-loading-source]");
+        if (!mode) return;
+        var locked = mode.disabled || pointMode();
+        shell.querySelectorAll("[data-eo-face-horizon], [data-eo-face-block]").forEach(function (control) {
+            control.disabled = locked;
+            control.setAttribute("aria-disabled", String(locked));
+        });
     }
 
     function currentExcavatorSettingsSnapshot() {
@@ -1703,7 +1706,8 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         return JSON.stringify({
             rockTypeId: rockSelect ? String(rockSelect.value || "") : "",
             loadingSource: pointMode() ? "point" : "face",
-            loadingPoint: loadingPointValue(),
+            loadingPointId: pointMode() ? selectedLoadingPoint().value : "",
+            loadingPoint: pointMode() ? selectedLoadingPoint().textContent : "",
             loadingHorizon: pointMode() ? "" : normalizeFaceSetting(horizonInput ? horizonInput.value : ""),
             loadingBlock: pointMode() ? "" : normalizeFaceSetting(blockInput ? blockInput.value : ""),
             dumpPointIds: selectedDumpPointIds()
@@ -1716,16 +1720,16 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         var block = shell.querySelector("[data-eo-face-block]");
         var rock = shell.querySelector("[data-eo-rock-select]");
         var mode = shell.querySelector("[data-eo-loading-source]");
-        var point = shell.querySelector("[data-eo-loading-point]");
-        if (mode && context.loading_source) {
-            mode.value = context.loading_source;
-            if (point) point.value = context.loading_point || "";
-        }
-        showLoadingSourceFields();
+        if (mode && context.loading_source) mode.value = context.loading_point_id || "";
+        syncCoordinateControls();
         var summary = shell.querySelector("[data-eo-location-label]");
-        if (summary) summary.textContent = loadingPointValue() || ("Гор. " + (context.loading_horizon || "—") + " / Бл. " + (context.loading_block || "—"));
-        if (horizon) horizon.value = context.loading_horizon;
-        if (block) block.value = context.loading_block;
+        var point = selectedLoadingPoint();
+        if (summary) summary.textContent = context.loading_point || (point && point.textContent)
+            || ("Гор. " + (context.loading_horizon || "—") + " / Бл. " + (context.loading_block || "—"));
+        if (!point) {
+            if (horizon && context.loading_horizon != null) horizon.value = context.loading_horizon;
+            if (block && context.loading_block != null) block.value = context.loading_block;
+        }
         if (rock && context.rock_type_id) rock.value = context.rock_type_id;
         var grid = shell.querySelector(".eo-dashboard-unload-grid");
         if (grid) {
@@ -1780,10 +1784,11 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             button.disabled = controlsLocked;
             button.setAttribute("aria-disabled", button.disabled ? "true" : "false");
         });
-        shell.querySelectorAll("[data-eo-loading-source], [data-eo-loading-point], [data-eo-face-horizon], [data-eo-face-block], [data-eo-rock-select]").forEach(function (control) {
+        shell.querySelectorAll("[data-eo-loading-source], [data-eo-face-horizon], [data-eo-face-block], [data-eo-rock-select]").forEach(function (control) {
             control.disabled = controlsLocked;
             control.setAttribute("aria-disabled", control.disabled ? "true" : "false");
         });
+        syncCoordinateControls();
     }
 
     function updateApplySettingsState() {
@@ -2011,6 +2016,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             dump_point_id: dumpTarget.dataset.eoDumpTarget || "",
             rock_type_id: shell.querySelector("select[name='rock_type']") ? shell.querySelector("select[name='rock_type']").value : "",
             loading_source: appliedLocation.loadingSource,
+            loading_point_id: appliedLocation.loadingPointId || "",
             loading_point: appliedLocation.loadingPoint || "",
             loading_horizon: appliedLocation.loadingHorizon || "",
             loading_block: appliedLocation.loadingBlock || "",
@@ -2680,13 +2686,13 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
     if (applySettings) {
         function markFaceDraftChanged(event) {
             if (faceSettingsPending) return;
-            showLoadingSourceFields();
+            syncCoordinateControls();
             event.target.removeAttribute("aria-invalid");
             faceDraftTouched = true;
             updateApplySettingsState();
         }
 
-        shell.querySelectorAll("[data-eo-loading-source], [data-eo-loading-point], [data-eo-face-horizon], [data-eo-face-block]").forEach(function (input) {
+        shell.querySelectorAll("[data-eo-loading-source], [data-eo-face-horizon], [data-eo-face-block]").forEach(function (input) {
             input.addEventListener("input", markFaceDraftChanged);
             input.addEventListener("change", markFaceDraftChanged);
         });
@@ -2723,13 +2729,6 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             var horizonInput = shell.querySelector("[data-eo-face-horizon]");
             var blockInput = shell.querySelector("[data-eo-face-block]");
             var guidedStart = needsFaceConfirmation();
-            if (pointMode() && !loadingPointValue()) {
-                var pointField = shell.querySelector("[data-eo-loading-point]");
-                pointField.setAttribute("aria-invalid", "true");
-                pointField.focus();
-                showExcavatorNotice("Укажите название точки отгрузки");
-                return;
-            }
             if (guidedStart) {
                 var looseRock = rockSelect && rockSelect.selectedOptions && rockSelect.selectedOptions[0]
                     && rockSelect.selectedOptions[0].textContent.trim().toLowerCase() === "рыхлая порода";
@@ -2777,7 +2776,8 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
                 rock_type_id: rockSelect.value || "",
                 dump_point_ids: ids,
                 loading_source: pointMode() ? "point" : "face",
-                loading_point: loadingPointValue(),
+                loading_point_id: pointMode() ? selectedLoadingPoint().value : "",
+                loading_point: pointMode() ? selectedLoadingPoint().textContent : "",
                 loading_horizon: !pointMode() && horizonInput ? horizonInput.value : "",
                 loading_block: !pointMode() && blockInput ? blockInput.value : ""
             };
@@ -2791,7 +2791,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             var movesPoint = Boolean(previousFace.loadingPoint || payload.loading_point)
                 && Boolean(previousFace.loadingPoint || previousFace.loadingHorizon)
                 && Boolean(payload.loading_point || payload.loading_horizon)
-                && (previousFace.loadingPoint || "") !== payload.loading_point;
+                && (previousFace.loadingPointId || "") !== payload.loading_point_id;
             var movesFace = movesPoint || (previousFace.loadingHorizon && payload.loading_horizon
                 && previousFace.loadingHorizon !== normalizeFaceSetting(payload.loading_horizon))
                 || (previousFace.loadingBlock && payload.loading_block

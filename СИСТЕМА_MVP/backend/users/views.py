@@ -67,6 +67,7 @@ from references.models import (
     Dormitory,
     DormitorySection,
     DumpPoint,
+    LoadingPoint,
     Equipment,
     EquipmentModel,
     EquipmentState,
@@ -1983,6 +1984,7 @@ def system_admin_dashboard_view(request):
         ('Состояния техники', EquipmentState.objects.count(), '/admin/references/equipmentstate/'),
         ('Причины простоев', DowntimeReason.objects.count(), '/admin/downtimes/downtimereason/'),
         ('Породы', RockType.objects.count(), '/admin/references/rocktype/'),
+        ('Точки отгрузки', LoadingPoint.objects.count(), '/admin/references/loadingpoint/'),
         ('Точки разгрузки', DumpPoint.objects.count(), '/admin/references/dumppoint/'),
         ('Общежития', Dormitory.objects.count(), '/admin/references/dormitory/'),
         ('Секции общежитий', DormitorySection.objects.count(), '/admin/references/dormitorysection/'),
@@ -2097,6 +2099,7 @@ def system_admin_references_view(request):
             'title': 'Производственные справочники',
             'items': [
                 {'name': 'Породы', 'count': RockType.objects.count(), 'url': '', 'external_url': '/admin/references/rocktype/', 'detail_code': 'rocks'},
+                {'name': 'Точки отгрузки', 'count': LoadingPoint.objects.count(), 'url': '', 'external_url': '/admin/references/loadingpoint/', 'detail_code': 'loading-points'},
                 {'name': 'Точки разгрузки', 'count': DumpPoint.objects.count(), 'url': '', 'external_url': '/admin/references/dumppoint/', 'detail_code': 'dump-points'},
                 {'name': 'Шаблоны отчетов', 'count': ReportTemplate.objects.count(), 'url': '', 'external_url': '/reports/templates/'},
                 {'name': 'Ежесменные планы техники', 'count': EquipmentPlanGroup.objects.count(), 'url': '', 'external_url': '/admin/shifts/equipmentplangroup/', 'detail_code': 'equipment-plan-groups'},
@@ -2400,6 +2403,15 @@ def get_system_admin_reference_configs():
             'search_fields': ['name'],
             'preview_fields': ['name', 'density', 'loosening_factor'],
             'admin_url': '/admin/references/rocktype/',
+        },
+        'loading-points': {
+            'title': 'Точки отгрузки',
+            'section': 'Производство',
+            'model': LoadingPoint,
+            'description': 'Буферы и другие места погрузки. Отключённые точки доступны только там, где уже выбраны.',
+            'search_fields': ['name'],
+            'preview_fields': ['name', 'is_active'],
+            'admin_url': '/admin/references/loadingpoint/',
         },
         'dump-points': {
             'title': 'Точки разгрузки',
@@ -4634,6 +4646,7 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
         .select_related(
             'excavator',
             'excavator__equipment_type',
+            'loading_point_ref',
             'work_rock_type',
             'work_dump_point',
         )
@@ -4669,7 +4682,7 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
                 ),
             })
         missing_fields = missing_loading_fields(
-            horizon=placement.loading_horizon, block=placement.loading_block, loading_point=placement.loading_point,
+            horizon=placement.effective_loading_horizon, block=placement.effective_loading_block, loading_point=placement.loading_point,
             rock_name=placement.work_rock_type.name if placement.work_rock_type_id else '',
         )
         if not placement.work_rock_type_id or not placement.work_rock_type.is_active:
@@ -4683,8 +4696,8 @@ def driver_free_bucket_payload(*, current_truck, current_assignment, version, op
             'complex_label': driver_complex_label_for_excavator(placement.excavator),
             'is_primary': placement.excavator_id == primary_excavator_id,
             'available': not missing_fields,
-            'loading_horizon': str(placement.loading_horizon or ''),
-            'loading_block': str(placement.loading_block or ''),
+            'loading_horizon': str(placement.effective_loading_horizon or ''),
+            'loading_block': str(placement.effective_loading_block or ''),
             'loading_point': str(placement.loading_point or ''),
             'rock_type_id': (
                 placement.work_rock_type_id
@@ -5229,14 +5242,14 @@ def driver_shift_view(request):
     if driver_work_excavator and not driver_free_bucket_acceptance:
         driver_work_context_placement = (
             ExcavatorPlacement.objects
-            .select_related('work_rock_type', 'work_dump_point')
+            .select_related('work_rock_type', 'work_dump_point', 'loading_point_ref')
             .filter(excavator=driver_work_excavator)
             .first()
         )
     if not driver_trip_context_source and driver_work_context_placement:
         has_work_context = any([
-            driver_work_context_placement.loading_horizon,
-            driver_work_context_placement.loading_block,
+            driver_work_context_placement.effective_loading_horizon,
+            driver_work_context_placement.effective_loading_block,
             driver_work_context_placement.work_rock_type_id,
         ])
         if has_work_context:
@@ -5295,7 +5308,7 @@ def driver_shift_view(request):
     if current_assignment:
         driver_manual_primary_placement = (
             ExcavatorPlacement.objects
-            .select_related('work_rock_type', 'work_dump_point')
+            .select_related('work_rock_type', 'work_dump_point', 'loading_point_ref')
             .filter(excavator=current_assignment.excavator)
             .first()
         )
@@ -5495,12 +5508,12 @@ def driver_shift_view(request):
             'loading_horizon': (
                 driver_manual_selection.get('loading_horizon')
                 if driver_manual_selection else
-                driver_manual_placement.loading_horizon if driver_manual_placement else ''
+                driver_manual_placement.effective_loading_horizon if driver_manual_placement else ''
             ),
             'loading_block': (
                 driver_manual_selection.get('loading_block')
                 if driver_manual_selection else
-                driver_manual_placement.loading_block if driver_manual_placement else ''
+                driver_manual_placement.effective_loading_block if driver_manual_placement else ''
             ),
             'loading_point': (
                 driver_manual_selection.get('loading_point')
@@ -5573,11 +5586,11 @@ def driver_shift_view(request):
             and driver_manual_primary_placement.work_rock_type_id else ''
         ),
         'loading_horizon': (
-            driver_manual_primary_placement.loading_horizon
+            driver_manual_primary_placement.effective_loading_horizon
             if driver_manual_primary_placement else ''
         ),
         'loading_block': (
-            driver_manual_primary_placement.loading_block
+            driver_manual_primary_placement.effective_loading_block
             if driver_manual_primary_placement else ''
         ),
         'loading_point': (
@@ -5629,14 +5642,14 @@ def driver_shift_view(request):
             if driver_manual_event_context else
             driver_manual_selection['loading_horizon']
             if driver_manual_selection else
-            driver_manual_placement.loading_horizon if driver_manual_placement else ''
+            driver_manual_placement.effective_loading_horizon if driver_manual_placement else ''
         ),
         'block': (
             driver_manual_event_context.get('loading_block')
             if driver_manual_event_context else
             driver_manual_selection['loading_block']
             if driver_manual_selection else
-            driver_manual_placement.loading_block if driver_manual_placement else ''
+            driver_manual_placement.effective_loading_block if driver_manual_placement else ''
         ),
         'rock_label': driver_manual_rock_label,
         'cards': driver_manual_cards,

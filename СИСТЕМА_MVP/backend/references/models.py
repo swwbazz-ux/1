@@ -161,6 +161,19 @@ class DumpPoint(models.Model):
         return self.name
 
 
+class LoadingPoint(models.Model):
+    name = models.CharField('Точка отгрузки', max_length=64, unique=True)
+    is_active = models.BooleanField('Активна', default=True)
+
+    class Meta:
+        verbose_name = 'Точка отгрузки'
+        verbose_name_plural = 'Точки отгрузки'
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
 class TruckCapacityRule(models.Model):
     equipment_model = models.ForeignKey(EquipmentModel, verbose_name='Модель самосвала', on_delete=models.CASCADE)
     rock_type = models.ForeignKey(RockType, verbose_name='Порода', on_delete=models.PROTECT)

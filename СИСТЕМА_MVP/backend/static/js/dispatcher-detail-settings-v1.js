@@ -18,7 +18,6 @@
         var detailSettingsStatus = document.querySelector("[data-gd-detail-settings-status]");
         var detailSettingHorizon = document.querySelector("[data-gd-setting-horizon]");
         var loadingSource = document.querySelector("[data-gd-loading-source]");
-        var loadingPoint = document.querySelector("[data-gd-loading-point]");
         var detailSettingBlock = document.querySelector("[data-gd-setting-block]");
         var detailSettingRock = document.querySelector("[data-gd-setting-rock]");
         var detailDestinationList = document.querySelector("[data-gd-destination-list]");
@@ -37,12 +36,12 @@
             return detailDestinationLabels[String(id || "")] || "";
         }
 
-        function fillDetailSettingSelect(select, items, selectedId) {
+        function fillDetailSettingSelect(select, items, selectedId, defaultLabel) {
             if (!select) return;
             select.innerHTML = "";
             var placeholder = document.createElement("option");
             placeholder.value = "";
-            placeholder.textContent = "Выберите";
+            placeholder.textContent = defaultLabel || "Выберите";
             select.appendChild(placeholder);
             (items || []).forEach(function (item) {
                 var option = document.createElement("option");
@@ -206,11 +205,10 @@
         }
 
         function showLocationFields() {
-            if (!loadingSource || !loadingPoint) return;
-            var usePoint = loadingSource.value === "point";
-            loadingPoint.closest("label").hidden = !usePoint;
-            detailSettingHorizon.closest("label").hidden = usePoint;
-            detailSettingBlock.closest("label").hidden = usePoint;
+            if (!loadingSource) return;
+            var usePoint = Boolean(loadingSource.value);
+            if (detailSettingHorizon) detailSettingHorizon.disabled = usePoint;
+            if (detailSettingBlock) detailSettingBlock.disabled = usePoint;
         }
 
         if (loadingSource) loadingSource.addEventListener("change", showLocationFields);
@@ -227,8 +225,12 @@
             if (detailSettingsStatus) detailSettingsStatus.textContent = "";
             if (detailSettingHorizon) detailSettingHorizon.value = settings.loading_horizon || "";
             if (detailSettingBlock) detailSettingBlock.value = settings.loading_block || "";
-            if (loadingSource) loadingSource.value = settings.loading_point ? "point" : "face";
-            if (loadingPoint) loadingPoint.value = settings.loading_point || "";
+            fillDetailSettingSelect(
+                loadingSource,
+                settings.loading_points,
+                settings.loading_point_id,
+                "Забой"
+            );
             showLocationFields();
             fillDetailSettingSelect(detailSettingRock, settings.rock_types, settings.rock_type_id);
             detailDumpPointOptions = settings.dump_points || [];
@@ -249,7 +251,7 @@
         }
 
         function detailSettingsErrorMessage(code) {
-            if (code === "invalid_loading_point") return "Укажите название точки отгрузки (до 64 символов).";
+            if (code === "invalid_loading_point") return "Выберите действующую точку отгрузки из справочника.";
             if (code === "stale_board") return "Данные пульта уже изменились. Закройте карточку и откройте снова.";
             if (code === "dispatcher_shift_required") return "Сначала откройте смену Горного диспетчера.";
             if (code === "invalid_transport_distance") return "Плечо должно быть числом не меньше нуля.";
@@ -267,12 +269,8 @@
                 if (detailSettingsStatus) detailSettingsStatus.textContent = "Выберите породу и хотя бы одну точку.";
                 return;
             }
-            var usePoint = loadingSource && loadingSource.value === "point";
-            if (usePoint && !loadingPoint.value.trim()) {
-                loadingPoint.focus();
-                if (detailSettingsStatus) detailSettingsStatus.textContent = "Укажите название точки отгрузки";
-                return;
-            }
+            var loadingPointId = loadingSource ? loadingSource.value : "";
+            var usePoint = Boolean(loadingPointId);
             detailSettingSave.disabled = true;
             if (detailSettingsStatus) detailSettingsStatus.textContent = "Сохраняю…";
             fetch(url, {
@@ -288,7 +286,7 @@
                 body: JSON.stringify({
                     state_version: currentDispatcherBoardVersion(),
                     loading_source: usePoint ? "point" : "face",
-                    loading_point: usePoint ? loadingPoint.value.trim() : "",
+                    loading_point_id: loadingPointId,
                     loading_horizon: !usePoint && detailSettingHorizon ? detailSettingHorizon.value : "",
                     loading_block: !usePoint && detailSettingBlock ? detailSettingBlock.value : "",
                     rock_type_id: detailSettingRock.value,

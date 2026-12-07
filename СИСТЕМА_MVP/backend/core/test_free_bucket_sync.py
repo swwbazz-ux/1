@@ -1577,8 +1577,11 @@ class FreeBucketServerIntegrationTests(TestCase):
         self.assertEqual(current.status, FreeBucketAcceptanceStatus.REQUESTED)
 
     def test_older_excavator_load_uses_buffer_that_was_current_at_loading_time(self):
+        from references.models import LoadingPoint
+
+        point = LoadingPoint.objects.create(name='Буфер восточный')
         ExcavatorPlacement.objects.filter(excavator=self.excavator).update(
-            loading_point='Буфер восточный', loading_horizon='', loading_block='',
+            loading_point_ref=point, loading_horizon='', loading_block='',
             work_context_updated_at=timezone.now() - timedelta(minutes=1),
         )
         event = self.event('ordinary-legacy-buffer', 'excavator.trip.loaded', 1,
@@ -1591,11 +1594,14 @@ class FreeBucketServerIntegrationTests(TestCase):
         self.assertEqual(Trip.objects.get().loading_point, 'Буфер восточный')
 
     def test_loading_point_survives_delayed_free_bucket_load_after_move_to_face(self):
+        from references.models import LoadingPoint
         from users.views import driver_free_bucket_payload
+
+        point = LoadingPoint.objects.create(name='Буфер № 2')
 
         other_client, identity = self.other_excavator_identity()
         context = self.event('buffer-settings', 'excavator.work_context.changed', 1, **identity, payload={
-            'loading_source': 'point', 'loading_point': 'Буфер № 2', 'rock_type_id': self.rock.id,
+            'loading_source': 'point', 'loading_point_id': point.pk, 'rock_type_id': self.rock.id,
             'dump_point_ids': [self.dump_point.id],
         })
         def sync_operator(event):
@@ -1611,6 +1617,8 @@ class FreeBucketServerIntegrationTests(TestCase):
         self.assertEqual(self.sync_driver([self.select_event()]).json()['results'][0]['status'], 'accepted')
         accepted = self.accept_event(event_id='buffer-accept', sequence=2, **identity)
         sync_operator(accepted)
+        point.name = 'Буфер Южный'
+        point.save(update_fields=['name'])
         moved = self.event('return-to-face', 'excavator.work_context.changed', 3, **identity, payload={
             'loading_source': 'face', 'loading_horizon': '135', 'loading_block': '8',
             'rock_type_id': self.rock.id, 'dump_point_ids': [self.dump_point.id],

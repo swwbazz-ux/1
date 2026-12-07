@@ -4950,7 +4950,7 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('class="eo-screen mobile-work-screen mobile-face mobile-work-controls"', html)
         self.assertIn('class="mobile-shift__titlebar mobile-face__titlebar"', html)
-        self.assertEqual(html.count('mobile-shift__field mobile-face__setting'), 5)
+        self.assertEqual(html.count('mobile-shift__field mobile-face__setting'), 4)
         self.assertIn('class="mobile-shift__actions mobile-face__actions"', html)
         self.assertIn('mobile-shift__action--primary mobile-face__apply', html)
         self.assertIn('inputmode="numeric" pattern="[0-9]*" name="loading_horizon"', html)

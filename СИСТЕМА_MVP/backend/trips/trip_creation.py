@@ -148,7 +148,7 @@ def create_loaded_waiting_unload_trip(
         from assignments.models import ExcavatorPlacement
         loading_point = (ExcavatorPlacement.objects.filter(
             excavator_id=excavator_id, work_context_updated_at__lte=load_occurred_at,
-        ).values_list('loading_point', flat=True).first() or '')
+        ).values_list('loading_point_ref__name', flat=True).first() or '')
     loading_point = str(loading_point or '').strip()[:64]
     if supersede_trip:
         supersede_trip.status = TripStatus.UNCONTROLLED

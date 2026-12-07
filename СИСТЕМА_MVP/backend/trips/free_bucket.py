@@ -201,7 +201,7 @@ def canonical_free_bucket_work_context_snapshot(excavator):
 
     placement = (
         ExcavatorPlacement.objects.select_for_update(of=('self',))
-        .select_related('work_rock_type', 'work_dump_point')
+        .select_related('work_rock_type', 'work_dump_point', 'loading_point_ref')
         .filter(excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE)
         .first()
     )
@@ -251,8 +251,8 @@ def canonical_free_bucket_work_context_snapshot(excavator):
         ),
         'rock_type_id': rock.id,
         'rock_type_name': str(rock),
-        'loading_horizon': str(placement.loading_horizon or '')[:64],
-        'loading_block': str(placement.loading_block or '')[:64],
+        'loading_horizon': str(placement.effective_loading_horizon or '')[:64],
+        'loading_block': str(placement.effective_loading_block or '')[:64],
         'loading_point': str(placement.loading_point or '')[:64],
         'dump_points': dump_points,
     }

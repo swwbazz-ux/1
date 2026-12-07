@@ -204,8 +204,7 @@ function createRuntime({refreshResult = true} = {}) {
         },
         querySelectorAll(selector) {
             if (selector === "[data-eo-dump-select]") return points;
-            if (selector === "[data-eo-coordinate-field]") return [];
-            if (selector === "[data-eo-loading-source], [data-eo-loading-point], [data-eo-face-horizon], [data-eo-face-block], [data-eo-rock-select]") {
+            if (selector === "[data-eo-loading-source], [data-eo-face-horizon], [data-eo-face-block], [data-eo-rock-select]") {
                 return faceControls;
             }
             assert.fail(`Unexpected production selector: ${selector}`);

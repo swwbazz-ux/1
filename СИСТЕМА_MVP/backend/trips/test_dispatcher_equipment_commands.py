@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from assignments.models import ExcavatorDumpPointSetting, ExcavatorPlacement
 from core.models import OperationalStateEvent
-from references.models import DumpPoint, Equipment, EquipmentType, RockType
+from references.models import DumpPoint, Equipment, EquipmentType, LoadingPoint, RockType
 from shifts.models import EmployeeShift
 from users.models import Employee, EmployeeAccess, Role
 
@@ -177,12 +177,18 @@ class DispatcherEquipmentCommandBehaviorTests(TestCase):
                 'loading_horizon': '135', 'loading_block': '7', **fields,
             })
 
-        response = save(loading_source='point', loading_point=' Буфер № 2 ')
+        self.assertEqual(save(loading_source='face').status_code, 200)
+        buffer = LoadingPoint.objects.create(name='Буфер № 2')
+        response = save(loading_source='point', loading_point_id=buffer.pk,
+                        loading_horizon='999', loading_block='999')
         self.assertEqual(response.status_code, 200)
         saved = response.json()['settings']
-        self.assertEqual((saved['loading_point'], saved['loading_block'], saved['loading_horizon']), ('Буфер № 2', '', ''))
-        self.assertEqual(save(loading_source='point', loading_point=' ').status_code, 400)
-        self.assertEqual(save().json()['settings']['loading_point'], 'Буфер № 2')
+        self.assertEqual((saved['loading_point_id'], saved['loading_point']), (buffer.pk, 'Буфер № 2'))
+        self.placement.refresh_from_db()
+        self.assertEqual((self.placement.loading_horizon, self.placement.loading_block), ('135', '7'))
+        self.assertEqual((self.placement.effective_loading_horizon, self.placement.effective_loading_block), ('', ''))
+        self.assertEqual(save(loading_source='point', loading_point_id='').status_code, 400)
+        self.assertEqual(save().json()['settings']['loading_point_id'], buffer.pk)
         saved = save(loading_source='face').json()['settings']
         self.assertEqual((saved['loading_point'], saved['loading_horizon'], saved['loading_block']), ('', '135', '7'))
 

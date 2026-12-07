@@ -1507,4 +1507,4 @@
     outline-offset: -5px;
 }
 
-.dispatcher-shell .gd-equipment-detail .gd-detail-settings-face label[hidden] { display: none; }
+.dispatcher-shell .gd-equipment-detail .gd-detail-settings-face input:disabled { opacity: .6; }

@@ -5,6 +5,7 @@ from .models import (
     DormitoryBlock,
     DormitorySection,
     DumpPoint,
+    LoadingPoint,
     Equipment,
     EquipmentModel,
     EquipmentState,
@@ -75,6 +76,13 @@ class RockTypeAdmin(admin.ModelAdmin):
 
 @admin.register(DumpPoint)
 class DumpPointAdmin(admin.ModelAdmin):
+    list_display = ('name', 'is_active')
+    search_fields = ('name',)
+    list_filter = ('is_active',)
+
+
+@admin.register(LoadingPoint)
+class LoadingPointAdmin(admin.ModelAdmin):
     list_display = ('name', 'is_active')
     search_fields = ('name',)
     list_filter = ('is_active',)

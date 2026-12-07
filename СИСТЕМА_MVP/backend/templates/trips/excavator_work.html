@@ -145,21 +145,19 @@
                     <label class="mobile-shift__field mobile-face__setting">
                         <span class="mobile-shift__field-label">Место погрузки</span>
                         <select data-eo-loading-source{% if not open_shift %} disabled{% endif %}>
-                            <option value="face">Забой</option>
-                            <option value="point"{% if loading_point %} selected{% endif %}>Точка отгрузки</option>
+                            <option value="">Забой</option>
+                            {% for point in loading_point_choices %}
+                                <option value="{{ point.id }}"{% if point.id == loading_point_id %} selected{% endif %}>{{ point.name }}</option>
+                            {% endfor %}
                         </select>
                     </label>
-                    <label class="mobile-shift__field mobile-face__setting" data-eo-point-field{% if not loading_point %} hidden{% endif %}>
-                        <span class="mobile-shift__field-label">Название точки</span>
-                        <input type="text" maxlength="64" value="{{ loading_point }}" placeholder="Например, Буфер № 2" data-eo-loading-point{% if not open_shift %} disabled{% endif %}>
-                    </label>
-                    <label class="mobile-shift__field mobile-face__setting" data-eo-coordinate-field{% if loading_point %} hidden{% endif %}>
+                    <label class="mobile-shift__field mobile-face__setting">
                         <span class="mobile-shift__field-label"><span>Горизонт</span></span>
-                        <span class="mobile-shift__metric-value"><input type="number" inputmode="numeric" pattern="[0-9]*" name="loading_horizon" value="{{ face_horizon }}" placeholder="75" data-eo-face-horizon{% if not open_shift %} disabled aria-disabled="true"{% endif %}></span>
+                        <span class="mobile-shift__metric-value"><input type="number" inputmode="numeric" pattern="[0-9]*" name="loading_horizon" value="{{ face_horizon }}" placeholder="75" data-eo-face-horizon{% if not open_shift or loading_point_id %} disabled aria-disabled="true"{% endif %}></span>
                     </label>
-                    <label class="mobile-shift__field mobile-face__setting" data-eo-coordinate-field{% if loading_point %} hidden{% endif %}>
+                    <label class="mobile-shift__field mobile-face__setting">
                         <span class="mobile-shift__field-label"><span>Блок</span></span>
-                        <span class="mobile-shift__metric-value"><input type="number" inputmode="numeric" pattern="[0-9]*" name="loading_block" value="{{ face_block }}" placeholder="52" data-eo-face-block{% if not open_shift %} disabled aria-disabled="true"{% endif %}></span>
+                        <span class="mobile-shift__metric-value"><input type="number" inputmode="numeric" pattern="[0-9]*" name="loading_block" value="{{ face_block }}" placeholder="52" data-eo-face-block{% if not open_shift or loading_point_id %} disabled aria-disabled="true"{% endif %}></span>
                     </label>
                     <label class="mobile-shift__field mobile-face__setting mobile-face__setting--rock">
                         <span class="mobile-shift__field-label"><span>Порода</span></span>

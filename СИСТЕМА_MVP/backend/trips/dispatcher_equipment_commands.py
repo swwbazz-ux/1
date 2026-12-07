@@ -82,12 +82,13 @@ def execute_dispatcher_equipment_settings(
             .select_related('equipment_type')
             .get(pk=equipment.pk)
         )
-        previous = ExcavatorPlacement.objects.select_related('work_rock_type').filter(excavator=equipment).first()
+        previous = ExcavatorPlacement.objects.select_related('work_rock_type', 'loading_point_ref').filter(excavator=equipment).first()
         try:
-            loading_point = resolve_loading_point(payload, previous.loading_point if previous else '')
+            loading_point_ref = resolve_loading_point(payload, previous)
         except ValueError:
             return error_response('invalid_loading_point', status=400)
-        if loading_point:
+        loading_point = loading_point_ref.name if loading_point_ref else ''
+        if loading_point_ref:
             loading_horizon = loading_block = ''
         if access.role.code == 'dispatcher':
             before = duty_settings_summary(build_settings(equipment, previous, rock_types=(), dump_points=()),
@@ -99,7 +100,7 @@ def execute_dispatcher_equipment_settings(
             dump_points=dump_points,
             loading_horizon=loading_horizon,
             loading_block=loading_block,
-            loading_point=loading_point,
+            loading_point_ref=loading_point_ref,
             destination_settings=destinations,
         )
         settings = build_settings(equipment, placement, rock_types=RockType.objects.filter(is_active=True).order_by('name'),
