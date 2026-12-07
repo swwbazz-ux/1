@@ -119,20 +119,22 @@ test("new styles are additive and the map geometry is untouched", () => {
     assert.doesNotMatch(CSS, /--settlement-bed-card-min-height:\s*\d+px/);
 });
 
-test("check-in, map, preparation and clerk shift assets are versioned and load in order", () => {
+test("check-in, map, watch plan, preparation and clerk shift assets are versioned and load in order", () => {
     const mapIndex = TEMPLATE.indexOf("js/settlement-clerk.js");
     const shiftIndex = TEMPLATE.indexOf("js/settlement-clerk-shift.js");
     const externalIndex = TEMPLATE.indexOf("js/settlement-external-residents.js");
     assert.ok(mapIndex > 0 && shiftIndex > mapIndex, "shift panel loads after the map");
     assert.ok(externalIndex > shiftIndex, "external residents stay last");
     const checkinIndex = TEMPLATE.indexOf("js/settlement-bed-checkin.js");
+    const watchIndex = TEMPLATE.indexOf("js/settlement-housing-watch.js");
     const prepIndex = TEMPLATE.indexOf("js/settlement-temporary-placement.js");
     assert.ok(checkinIndex >= 0 && checkinIndex < mapIndex);
-    assert.ok(mapIndex < prepIndex && prepIndex < shiftIndex);
+    assert.ok(mapIndex < watchIndex && watchIndex < prepIndex && prepIndex < shiftIndex);
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
-    assert.equal(versionedScripts?.length, 7);
+    assert.equal(versionedScripts?.length, 8);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v7-project/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v49-project-checkin/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v50-housing-watch/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v1/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v40-project-preview/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v39/);
 });

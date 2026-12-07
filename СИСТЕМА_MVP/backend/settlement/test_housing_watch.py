@@ -1,0 +1,202 @@
+from datetime import timedelta
+from io import BytesIO
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlsplit
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, TestCase
+from django.urls import reverse
+from django.utils import timezone
+from openpyxl import Workbook
+
+from assignments import test_deputy_arrival_roster_routing as routing_fixture
+from core.production_time import business_localtime, production_work_date
+from references.models import Dormitory
+from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion
+from shifts.models import WatchPeriod
+from users.models import EmployeeAccess, PersonnelPosition, WatchComposition
+
+from .housing_watch import operator_plan, watch_slots
+from .models import EmployeeBedOccupancy, PhysicalBed, PhysicalRoom, SettlementWatchTemplate, WatchHousingPlan
+
+
+class HousingWatchScenario:
+    fixture = routing_fixture.DeputyArrivalRosterRoutingQueueTests
+    _employee = fixture._employee
+    _insert = fixture._insert
+    _confirmed_batch = fixture._confirmed_batch
+    _routing_row = fixture._routing_row
+
+    def seed(self, *, starts_offset=0):
+        self.fixture.setUp(self)
+        self.position.settlement_category = PersonnelPosition.SettlementCategory.WORKER
+        self.position.save(update_fields=['settlement_category'])
+        day = production_work_date()
+        incoming = WatchComposition.objects.create(code='qa-next-crew', name='Следующий состав QA')
+        outgoing = WatchPeriod.objects.create(
+            name='Действующая QA', watch_composition=self.composition,
+            starts_on=day - timedelta(days=14), ends_on=day + timedelta(days=starts_offset - 1),
+        )
+        self.target = WatchPeriod.objects.create(
+            name='Следующая QA', watch_composition=incoming,
+            starts_on=day + timedelta(days=starts_offset), ends_on=day + timedelta(days=14),
+        )
+        self.outgoing = outgoing
+        # Prepare before the calendar changes, then exercise the handover on the day of arrival.
+        self.moment = timezone.now()
+        self.before = self.moment - timedelta(days=1)
+        self.today = business_localtime(self.moment).date()
+        self.version, self.incoming_batch = self._confirmed_batch(self.target)
+        self.access = EmployeeAccess.objects.create(
+            employee=self._employee('Делопроизводитель Тестовый Стенд', phone='+79007770071'),
+            role=self.clerk_role, status=EmployeeAccess.Status.ACTIVATED, access_code='471862',
+        )
+        for name, composition in [('Арбузов Тестовый Руководитель', self.composition),
+                                  ('Косарев Тестовый Руководитель', incoming)]:
+            EmployeeAccess.objects.create(
+                employee=self._employee(name, watch_composition=composition), role=self.deputy_role,
+                status=EmployeeAccess.Status.ACTIVATED, access_code=composition.code,
+            )
+        self.person = self._employee(
+            'Возвратов Тестовый Сотрудник', personnel_number='77001', sex='male',
+            personnel_position=self.position, watch_composition=incoming,
+        )
+        self.unnumbered = self._employee(
+            'Сверкин Тестовый Сотрудник', personnel_number='77002', sex='male',
+            personnel_position=self.position, watch_composition=incoming,
+        )
+        old = self._employee('Выездов Тестовый Сотрудник', sex='male',
+                             personnel_position=self.position, watch_composition=self.composition)
+        for person in (self.person, self.unnumbered):
+            route = self._routing_row(employee=person, batch=self.incoming_batch)
+            ArrivalRosterRoutingRow._base_manager.filter(pk=route.pk).update(dates_snapshot={
+                'arrival_on': (self.today + timedelta(days=starts_offset)).isoformat(),
+                'departure_on': self.target.ends_on.isoformat(),
+            })
+        room = PhysicalRoom.objects.create(
+            dormitory=Dormitory.objects.create(number='5'), floor=1, number=1, capacity=6,
+            transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+            corridor_side='left', side_position=1, sex_restriction='male_only',
+        )
+        self.beds = [
+            PhysicalBed.objects.create(room=room, stable_id=f'KIS5-F1-R01-A{index}', block='A', position=index)
+            for index in (1, 2, 3)
+        ]
+        self.stay = EmployeeBedOccupancy.objects.create(
+            resident=self._routing_row(employee=old).resident, physical_bed=self.beds[0],
+            watch_period=outgoing, assignment_type='temporary', settled_by=self.access.employee,
+            starts_at=self.before - timedelta(days=5),
+        )
+
+    def workbook(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = 'КИС 5'
+        for col, title in {'C': 'Номер кровати', 'J': 'Ф.И.О. сотрудника', 'K': 'Смена',
+                           'O': 'Дата заселения', 'P': 'Дата выезда', 'Q': 'Табельный номер'}.items():
+            sheet[f'{col}2'] = title
+        past = self.today - timedelta(days=30)
+        for index, person in enumerate((self.person, self.unnumbered), start=1):
+            row = index + 2
+            sheet[f'B{row}'] = 1
+            sheet[f'C{row}'] = f'01А-{index}'
+            sheet[f'J{row}'] = person.full_name
+            sheet[f'K{row}'] = 'Ночь'
+            sheet[f'O{row}'] = past - timedelta(days=5)
+            sheet[f'P{row}'] = past + timedelta(days=5)
+        sheet['Q3'] = self.person.personnel_number
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+        return data.getvalue()
+
+
+class HousingWatchTests(TestCase, HousingWatchScenario):
+    def setUp(self):
+        self.seed()
+        self.enterContext(self.settings(PORTAL_PRIVATE_MEDIA_ROOT=self.enterContext(TemporaryDirectory())))
+        session = self.client.session
+        session['employee_access_id'] = self.access.pk
+        session.save()
+        opened = self.client.post(reverse('settlement_clerk_shift_open'), {}, content_type='application/json')
+        self.assertEqual(opened.status_code, 200, opened.content)
+        acquired = self.client.post(reverse('settlement_control_acquire'))
+        self.assertEqual(acquired.status_code, 200, acquired.content)
+
+    def prepare(self):
+        url = reverse('next_housing_import')
+        response = self.client.post(url, {
+            'action': 'preview', 'as_of': self.today - timedelta(days=30),
+            'workbook': SimpleUploadedFile('qa-housing.xlsx', self.workbook()),
+        }, follow=True)
+        self.assertContains(response, self.person.full_name)
+        response = self.client.post(url, {
+            'action': 'save', 'name': 'Койки предыдущей вахты QA', 'revision': response.context['draft'].revision,
+        })
+        self.assertEqual(response.status_code, 302)
+        # Freeze the calendar date only: the control lease still uses a real timestamp.
+        with self.mock_calendar_yesterday():
+            response = self.change('prepare', template=SettlementWatchTemplate.objects.get().pk, revision=0)
+            self.assertContains(response, 'План подготовлен')
+        return WatchHousingPlan.objects.get()
+
+    def mock_calendar_yesterday(self):
+        from unittest.mock import patch
+        return patch('settlement.housing_watch.production_work_date', return_value=production_work_date(self.before))
+
+    def change(self, action, **payload):
+        return self.client.post(reverse('settlement_housing_watch_change'), {
+            'action': action, 'period': self.target.pk, **payload,
+        }, follow=True)
+
+    def test_excel_activation_preserves_evidence_until_checkout(self):
+        initial = list(EmployeeBedOccupancy.objects.values())
+        plan = self.prepare()
+        self.assertEqual(plan.beds, {str(self.person.pk): self.beds[0].stable_id})
+        view = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+        self.assertContains(view, 'Вахта · Арбузов')
+        self.assertContains(view, 'Вахта · Косарев')
+        self.assertContains(view, 'Койка занята в эти даты')
+        self.assertContains(view, f'В Excel {self.unnumbered.full_name}')
+        self.assertContains(self.change('activate', revision=plan.revision), 'Подтвердите активацию')
+        plan.refresh_from_db()
+        self.assertIsNone(plan.activated_at)
+        self.assertContains(self.change('activate', revision=plan.revision, confirm=1), 'Косарев действует')
+        self.assertContains(self.change('activate', revision=plan.revision, confirm=1), 'уже действует')
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), initial)
+        plan.refresh_from_db()
+        self.assertEqual(watch_slots(timezone.now())[0], self.target)
+        row = operator_plan(plan, timezone.now())['rows'][0]
+        self.assertNotIn('checkin_url', row)
+        released = self.client.post(reverse('settlement_occupancy_create'), {
+            'action': 'release', 'occupancy_id': self.stay.pk, 'bed_stable_id': self.beds[0].stable_id,
+        }, content_type='application/json')
+        self.assertEqual(released.status_code, 200, released.content)
+        self.stay.refresh_from_db()
+        self.assertIsNotNone(self.stay.terminated_at)
+        row = operator_plan(plan, timezone.now())['rows'][0]
+        token = parse_qs(urlsplit(row['checkin_url']).query)['arrival_project'][0]
+        self.assertContains(self.client.get(row['checkin_url']), self.person.full_name)
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 1)
+        response = self.client.post(reverse('settlement_bed_checkin'), {
+            'arrival_project': token, 'subject': f'employee:{self.person.pk}', 'bed_stable_id': self.beds[0].stable_id,
+            'arrival': self.today.isoformat(), 'departure': self.target.ends_on.isoformat(),
+        }, content_type='application/json')
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(EmployeeBedOccupancy.objects.filter(physical_bed=self.beds[0]).count(), 2)
+
+    def test_stale_roster_does_not_activate_or_erase_edits(self):
+        plan = self.prepare()
+        self.assertContains(self.change('move', revision=plan.revision, employee=self.unnumbered.pk,
+                                        bed=self.beds[2].stable_id), 'Койка в плане обновлена')
+        self.assertContains(self.change('activate', revision=plan.revision, confirm=1), 'План уже изменился')
+        plan.refresh_from_db()
+        ArrivalRosterVersion._base_manager.filter(pk=plan.roster_id).update(
+            status=ArrivalRosterVersion.Status.SUPERSEDED, superseded_at=timezone.now(),
+        )
+        self.assertContains(self.change('activate', revision=plan.revision, confirm=1), 'актуальная версия списка')
+        self.assertEqual(self.change('activate', revision=plan.revision, confirm=1).status_code, 200)
+        plan.refresh_from_db()
+        self.assertIsNone(plan.activated_at)
+        self.assertEqual(plan.beds[str(self.unnumbered.pk)], self.beds[2].stable_id)
+        self.assertEqual(Client().post(reverse('settlement_housing_watch_change'), {'action': 'activate'}).status_code, 403)
