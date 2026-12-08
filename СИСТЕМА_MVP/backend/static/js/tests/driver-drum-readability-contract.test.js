@@ -173,14 +173,22 @@ test("without an open shift, the top drum keeps its full three-card shape and ou
     // is-drum-empty-center — не .is-center, чтобы не словить жёлтую CSS-подсветку,
     // но контур её всё равно находит (driver-downtime-drum-v1.js). Пойман на реальном
     // полевом тесте 26-27.09.2026.
-    const emptyBlock = POINT_TEMPLATE.split("{% empty %}")[1].split("{% endfor %}")[0];
+    const emptyInclude = '{% include "includes/driver_point_drum_empty.html" %}';
+    const emptyBranch = POINT_TEMPLATE.split("{% empty %}")[1].split("{% endfor %}")[0];
+    assert.ok(emptyBranch.includes(emptyInclude));
+    const refreshTemplate = POINT_TEMPLATE.match(/<template data-driver-point-drum-empty>(.*?)<\/template>/s);
+    assert.ok(refreshTemplate?.[1].includes(emptyInclude));
+    const emptyBlock = fs.readFileSync(
+        path.resolve(__dirname, "../../../templates/includes/driver_point_drum_empty.html"),
+        "utf8"
+    );
     const emptyCardCount = (emptyBlock.match(/driver-drum-card driver-drum-card-empty/g) || []).length;
     assert.equal(emptyCardCount, 3);
     assert.match(emptyBlock, /is-drum-empty-center/);
     assert.doesNotMatch(emptyBlock, /driver-drum-card-empty is-center/);
     assert.match(emptyBlock, /--card-angle:\s*calc\(-1 \* var\(--drum-step\)\)/);
     assert.match(emptyBlock, /--card-angle:\s*var\(--drum-step\)/);
-    assert.match(POINT_TEMPLATE, /\{% if open_shift %\}[\s\S]*?Экскаватору не назначены точки разгрузки/);
+    assert.match(emptyBlock, /\{% if open_shift %\}[\s\S]*?Экскаватору не назначены точки разгрузки/);
 });
 
 test("the keyhole outline still finds the top drum's empty center card", () => {
