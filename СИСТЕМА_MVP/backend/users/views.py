@@ -862,7 +862,12 @@ def get_current_access(request):
         return None
     role_app = get_role_app_for_request(request)
     if access and role_app and access.role.code != role_app.role_code:
-        access = None
+        if not (
+            role_app.role_code == 'oup'
+            and access.role.code == 'admin'
+            and role_session_state(request, access)['is_active']
+        ):
+            access = None
     if access and is_machine_actor(access.employee) and not role_session_state(request, access)['is_active']:
         return None
     if access and not employee_has_effective_access_role(access.employee, access.role.code):
@@ -1025,7 +1030,7 @@ def _phone_access_conflict_response(
     )
 
 
-def _own_catalog_apps(employee, *, include_admin_clerk=True):
+def _own_catalog_apps(employee, *, include_admin_workplaces=True):
     """Доступные приложения сотрудника и запись для входа в каждое из них."""
     accesses = {
         access.role.code: access
@@ -1040,9 +1045,10 @@ def _own_catalog_apps(employee, *, include_admin_clerk=True):
         )
         if employee_has_effective_access_role(access.employee, access.role.code)
     }
-    # Администратор уже допущен к /clerk/ со своей записью доступа.
-    if include_admin_clerk and 'admin' in accesses:
+    # Администратор открывает эти приложения со своей записью доступа.
+    if include_admin_workplaces and 'admin' in accesses:
         accesses.setdefault('settlement_clerk', accesses['admin'])
+        accesses.setdefault('oup', accesses['admin'])
     result = []
     for role_code in PUBLIC_APP_CATALOG_ROLE_CODES:
         app = get_role_app(role_code)
@@ -1070,7 +1076,7 @@ def app_choose_view(request):
             messages.error(request, 'Это приложение вам не назначено.')
             return redirect('app_choose')
         app, target = selected
-        if app.role_code == 'settlement_clerk' and access.role.code == 'admin':
+        if app.role_code in {'settlement_clerk', 'oup'} and access.role.code == 'admin':
             return redirect(app.start_url)
         if app.role_code != target.role.code and target.pk == access.pk:
             return redirect(app.start_url)
@@ -1291,6 +1297,8 @@ def login_view(
         and not rating_tv_reauthentication_required
         and not targeted_role_reauthentication_required
     ):
+        if role_app and role_app.role_code == 'oup' and current_access.role.code == 'admin':
+            return redirect(next_url or reverse('oup_employees'))
         return redirect(next_url or _role_landing_url(current_access))
     if (
         request.method == 'GET'
@@ -1612,7 +1620,7 @@ def login_view(
                 not next_url
                 and role_app is None
                 and not allowed_role_codes
-                and len(_own_catalog_apps(locked_access.employee, include_admin_clerk=bool(phone))) > 1
+                and len(_own_catalog_apps(locked_access.employee, include_admin_workplaces=bool(phone))) > 1
             ):
                 landing_url = reverse('app_choose')
             response = _login_redirect_response(request, landing_url)

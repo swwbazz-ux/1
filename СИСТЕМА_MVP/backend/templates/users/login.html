@@ -119,7 +119,7 @@ is-app-installed внутри нативного приложения: экра�
 display-mode: browser, поэтому нужна серверная проверка (см.
 _is_native_app в users/context_processors.py — метка в User-Agent).
 {% endcomment %}
-{% block body_class %}login-page dispatcher-shell dispatcher-night unified-login-screen{% if not login_role_app %} login-unified-v2{% endif %}{% if request.GET.form %} is-login-form-forced{% endif %}{% if is_native_app %} is-app-installed{% endif %}{% if request.GET.install and not is_ios %} is-pwa-install-intent{% endif %}{% if login_role_app %} login-role-{{ login_role_app.role_code }}{% if login_role_app.role_code == 'driver' or login_role_app.role_code == 'excavator_operator' or login_role_app.role_code == 'mining_master' %} login-fullscreen{% endif %}{% endif %}{% if combined_mobile_login %} login-combined login-step-{{ login_step|default:'phone' }}{% endif %}{% endblock %}
+{% block body_class %}login-page dispatcher-shell dispatcher-night unified-login-screen{% if not login_role_app %} login-unified-v2{% endif %}{% if request.GET.form or request.resolver_match.url_name == 'oup_admin_login' %} is-login-form-forced{% endif %}{% if is_native_app %} is-app-installed{% endif %}{% if request.GET.install and not is_ios %} is-pwa-install-intent{% endif %}{% if login_role_app %} login-role-{{ login_role_app.role_code }}{% if login_role_app.role_code == 'driver' or login_role_app.role_code == 'excavator_operator' or login_role_app.role_code == 'mining_master' %} login-fullscreen{% endif %}{% endif %}{% if combined_mobile_login %} login-combined login-step-{{ login_step|default:'phone' }}{% endif %}{% endblock %}
 
 {% block body %}
 {% if role_app and login_role_app %}
@@ -604,6 +604,9 @@ _is_native_app в users/context_processors.py — метка в User-Agent).
     <form method="post" data-validated-login{% if combined_mobile_login %} data-login-combined="true" data-login-step="{{ login_step|default:'phone' }}"{% endif %}{% if phone_is_prefill_only %} data-phone-prefill-only{% endif %} class="app-confirm-content unified-login-form{% if login_step == 'pin' %} is-pin-step{% elif login_step == 'consent' %} is-consent-step{% elif combined_mobile_login %} is-phone-step{% endif %}{% if combined_mobile_login %} is-combined-login{% endif %}">
         {% csrf_token %}
         {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+        {% if request.resolver_match.url_name == 'oup_admin_login' %}
+            <p class="login-v2__kicker">Вход администратора в ОУП</p>
+        {% endif %}
         {% if login_role_app %}
         <div class="unified-login-role-identity">
             <img src="{{ login_role_app.icon_180_url }}" width="72" height="72" alt="">
@@ -620,6 +623,9 @@ _is_native_app в users/context_processors.py — метка в User-Agent).
         {% else %}
         <h2>{% if login_role_app.role_code == 'driver' or login_role_app.role_code == 'excavator_operator' or login_role_app.role_code == 'mining_master' %}Вход в приложение{% elif login_role_app %}{{ login_role_app.name }}{% else %}Единый вход{% endif %}</h2>
         {% if login_role_app.role_code == 'driver' or login_role_app.role_code == 'excavator_operator' or login_role_app.role_code == 'mining_master' %}<p class="mobile-role-login__lead">{% if login_step == 'pin' %}Для этого номера PIN уже создан{% else %}Введите номер — система сама определит следующий шаг{% endif %}</p>{% endif %}
+        {% endif %}
+        {% if login_role_app.role_code == 'oup' and request.resolver_match.url_name != 'oup_admin_login' %}
+            <a href="{% url 'oup_admin_login' %}">Войти как администратор</a>
         {% endif %}
         <label class="shared-shift-login-field" for="login-phone">
             <span>Номер телефона</span>

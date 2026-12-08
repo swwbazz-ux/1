@@ -247,6 +247,7 @@ class ActiveRoleSessionMiddleware:
         '/excavator/push/native/',
         '/logout/',
         '/clerk/login/',
+        '/oup/login/admin/',
         '/settlement/login/',
         '/timekeeper/login/',
         '/timekeeper/logout/',

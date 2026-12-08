@@ -1,9 +1,15 @@
 <header class="admin-console-header oup-console-header" aria-label="Рабочая шапка отдела управления персоналом">
     <section class="admin-console-identity">
-        <span class="admin-console-avatar" aria-hidden="true">{{ access.employee.full_name|default:"О"|first }}</span>
+        <span class="admin-console-avatar" aria-hidden="true">
+            {% if oup_parallel_administrator and access.employee.photo %}
+                <img src="{{ access.employee.photo.url }}" alt="">
+            {% else %}
+                {{ access.employee.full_name|default:"О"|first }}
+            {% endif %}
+        </span>
         <span>
             <strong>{{ access.employee.full_name|default:"Специалист ОУП" }}</strong>
-            <em>Отдел управления персоналом</em>
+            <em>{% if oup_parallel_administrator %}Администратор{% else %}Отдел управления персоналом{% endif %}</em>
         </span>
     </section>
 

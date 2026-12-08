@@ -80,6 +80,12 @@
                   data-card-mode="{{ page_mode }}"
                   data-card-schema="employee-card-v1">
                 {% csrf_token %}
+                {% if employee_revision %}
+                    <input type="hidden" name="employee_revision" value="{{ employee_revision }}">
+                {% endif %}
+                {% if stale_employee_card %}
+                    <a class="admin-button admin-button-secondary" href="{% url 'oup_employee_detail' employee.id %}">Открыть актуальную карточку</a>
+                {% endif %}
                 {{ form.position }}
                 {{ form.work_category }}
 

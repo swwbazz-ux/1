@@ -134,6 +134,7 @@ class OupWatchProfilePermissionsTests(TestCase):
             'birth_date': '',
             'sex': self.employee.sex,
             'personnel_number': self.employee.personnel_number,
+            'employee_revision': self.employee.updated_at.isoformat(),
             'phone': self.employee.phone,
             'personnel_position': str(self.employee.personnel_position_id or ''),
             'base_specialization': str(self.employee.base_specialization_id or ''),

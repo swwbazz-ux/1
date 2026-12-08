@@ -8,6 +8,7 @@ from django.db.models import Count, Q
 from django.core.paginator import Paginator
 from django.forms.models import construct_instance
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
@@ -16,6 +17,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from assignments.services import WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, get_active_equipment_assignment
 from shifts.services import find_other_role_open_shift, other_role_shift_flag, other_role_shift_prompt
 
+from .active_role import role_session_state
 from .employee_access_locks import (
     EmployeeAccessLockPlanError,
     build_employee_access_lock_plan,
@@ -33,6 +35,7 @@ from .models import (
 )
 from .live_monitor import attach_application_presence, application_presence_by_employee_ids
 from .redaction import looks_like_access_code, redact_log_values
+from .role_apps import get_role_app
 from .oup_excel import NUMBER_PATTERN, build_preview, read_export, save_preview
 from .oup_forms import (
     OupAccessRoleForm,
@@ -58,6 +61,7 @@ from .oup_services import (
     lock_current_crew_drafts,
     lock_open_oup_shift,
     lock_oup_write_context,
+    lock_oup_write_role,
     open_oup_shift,
 )
 from .oup_undo import (
@@ -68,7 +72,7 @@ from .oup_undo import (
     employee_created_undo_payload,
     state_change_payload,
 )
-from .views import get_current_access
+from .views import get_current_access, login_view
 from .work_profiles import (
     effective_specialization,
     resolve_temporary_work_transfer,
@@ -100,17 +104,41 @@ def _oup_action_values(filter_value):
 
 def require_oup_access(request):
     access = get_current_access(request)
-    if not access or access.role.code != 'oup':
+    if not access or access.role.code not in {OUP_ROLE_CODE, PROTECTED_OUP_ROLE_CODE}:
+        return None
+    if access.role.code == PROTECTED_OUP_ROLE_CODE and not role_session_state(request, access)['is_active']:
         return None
     return access
 
 
+def _administrator_access_id(access):
+    return access.pk if access.role.code == PROTECTED_OUP_ROLE_CODE else None
+
+
+def _lock_oup_request_write(access):
+    return lock_oup_write_context(
+        employee=access.employee, administrator_access_id=_administrator_access_id(access),
+    )
+
+
+def oup_admin_login_view(request):
+    return login_view(
+        request,
+        allowed_role_codes=(PROTECTED_OUP_ROLE_CODE,),
+        target_role_app=get_role_app(OUP_ROLE_CODE),
+        forced_next_url=reverse('oup_employees'),
+    )
+
+
 def _oup_base_context(access, *, active_nav):
     active_period = get_active_oup_period()
-    owns_period = bool(active_period and active_period.employee_id == access.employee_id)
+    administrator = _administrator_access_id(access) is not None
+    owns_period = bool(
+        not administrator and active_period and active_period.employee_id == access.employee_id
+    )
     other_role_shift = (
         find_other_role_open_shift(access.employee, workplace_code=OUP_ROLE_CODE, for_update=False)
-        if active_period is None
+        if active_period is None and not administrator
         else None
     )
     return {
@@ -119,9 +147,14 @@ def _oup_base_context(access, *, active_nav):
         'active_oup_period': active_period,
         'open_oup_shift': active_period if owns_period else None,
         'owns_oup_period': owns_period,
-        'oup_period_is_occupied': bool(active_period and not owns_period),
-        'can_start_oup_period': active_period is None,
-        'can_change_employees': owns_period,
+        'oup_parallel_administrator': administrator,
+        'oup_offer_admin_login': not administrator and access.employee.accesses.filter(
+            role__code=PROTECTED_OUP_ROLE_CODE, role__is_active=True,
+            is_active=True, status=EmployeeAccess.Status.ACTIVATED,
+        ).exists(),
+        'oup_period_is_occupied': bool(active_period and not owns_period and not administrator),
+        'can_start_oup_period': active_period is None and not administrator,
+        'can_change_employees': owns_period or administrator,
         'other_role_shift_prompt': (
             other_role_shift_prompt(other_role_shift, target_workplace_code=OUP_ROLE_CODE)
             if other_role_shift
@@ -131,7 +164,7 @@ def _oup_base_context(access, *, active_nav):
 
 
 def _require_open_shift(request, access):
-    if get_open_oup_shift(access.employee):
+    if _administrator_access_id(access) is not None or get_open_oup_shift(access.employee):
         return True
     messages.error(request, 'Сначала включите редактирование кадровых данных.')
     return False
@@ -321,7 +354,7 @@ def oup_employee_excel_view(request):
             else:
                 if action == 'apply':
                     with transaction.atomic():
-                        actor, _shift = lock_oup_write_context(employee=access.employee)
+                        actor, _shift = _lock_oup_request_write(access)
                         lock_current_crew_drafts()
                         items, stamp = build_preview(draft, lock=True)
                         if request.POST.get('stamp') != stamp:
@@ -384,7 +417,7 @@ def oup_employee_create_view(request):
         if form.is_valid():
             try:
                 with transaction.atomic():
-                    actor, _shift = lock_oup_write_context(employee=access.employee)
+                    actor, _shift = _lock_oup_request_write(access)
                     personnel_number = form.cleaned_data.get('personnel_number', '')
                     if personnel_number and Employee.objects.filter(personnel_number__iexact=personnel_number).exists():
                         raise ValidationError(
@@ -451,12 +484,22 @@ def oup_employee_create_view(request):
     return render(request, 'users/employee_card.html', context)
 
 
+def _validate_employee_card_revision(expected, employee):
+    if expected != employee.updated_at.isoformat():
+        raise ValidationError(
+            'Карточка уже изменилась. Откройте свежие данные и повторите правку.',
+            code='stale_oup_employee_card',
+        )
+
+
 def oup_employee_detail_view(request, employee_id):
     access = require_oup_access(request)
     if not access:
         return redirect('role_home')
     employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
     is_dismissed = _employee_is_read_only(employee)
+    employee_revision = request.POST.get('employee_revision')
+    stale_employee_card = False
 
     if request.method == 'POST':
         if is_dismissed:
@@ -468,13 +511,14 @@ def oup_employee_detail_view(request, employee_id):
             old_photo_name = ''
             try:
                 with transaction.atomic():
-                    actor, _shift = lock_oup_write_context(employee=access.employee)
+                    actor, _shift = _lock_oup_request_write(access)
                     locked_employee = Employee.objects.select_for_update().get(pk=employee.pk)
                     if _employee_is_read_only(locked_employee):
                         raise ValidationError(
                             'Карточка уволенного сотрудника доступна только для просмотра.',
                             code='employee_read_only',
                         )
+                    _validate_employee_card_revision(employee_revision, locked_employee)
                     old_photo_name = locked_employee.photo.name if locked_employee.photo else ''
                     if old_photo_name:
                         before_state = employee_card_undo_state(locked_employee)
@@ -503,7 +547,7 @@ def oup_employee_detail_view(request, employee_id):
             new_specialization = form.cleaned_data.get('base_specialization')
             try:
                 with transaction.atomic():
-                    actor, _shift = lock_oup_write_context(employee=access.employee)
+                    actor, _shift = _lock_oup_request_write(access)
                     lock_current_crew_drafts()
                     locked_employee = Employee.objects.select_for_update().get(pk=employee.pk)
                     if _employee_is_read_only(locked_employee):
@@ -511,6 +555,7 @@ def oup_employee_detail_view(request, employee_id):
                             'Карточка уволенного сотрудника доступна только для просмотра.',
                             code='employee_read_only',
                         )
+                    _validate_employee_card_revision(employee_revision, locked_employee)
                     form.validate_protected_profile(locked_employee)
                     specialization_changed = (
                         locked_employee.base_specialization_id
@@ -560,6 +605,7 @@ def oup_employee_detail_view(request, employee_id):
                     emit_employee_changed(saved_employee, 'updated')
             except ValidationError as error:
                 error_code = getattr(error, 'code', '')
+                stale_employee_card = error_code == 'stale_oup_employee_card'
                 field_name = {
                     'work_specialization_blocked': 'base_specialization',
                     'duplicate_personnel_number': 'personnel_number',
@@ -575,8 +621,9 @@ def oup_employee_detail_view(request, employee_id):
     else:
         form = OupEmployeeForm(instance=employee)
 
-    open_oup_shift = get_open_oup_shift(access.employee)
-    if is_dismissed or not open_oup_shift:
+    context = _oup_base_context(access, active_nav='dismissed' if is_dismissed else 'employees')
+    can_edit_card = context['can_change_employees'] and not (is_dismissed or stale_employee_card)
+    if not can_edit_card:
         for field in form.fields.values():
             field.disabled = True
 
@@ -604,7 +651,6 @@ def oup_employee_detail_view(request, employee_id):
         if active_equipment_assignment
         else getattr(employee_accesses.first(), 'role', None)
     )
-    context = _oup_base_context(access, active_nav='dismissed' if is_dismissed else 'employees')
     context.update({
         'form': form,
         'employee': employee,
@@ -618,7 +664,9 @@ def oup_employee_detail_view(request, employee_id):
         'employee_card_access': employee_card_access,
         'has_protected_admin_access': employee.accesses.filter(role__code='admin').exists(),
         'employee_card_context': 'oup',
-        'can_submit_employee_card': bool(open_oup_shift and not is_dismissed),
+        'can_submit_employee_card': can_edit_card,
+        'employee_revision': employee_revision if employee_revision is not None else employee.updated_at.isoformat(),
+        'stale_employee_card': stale_employee_card,
         'active_equipment_assignment': active_equipment_assignment,
         'work_assignment_role': work_assignment_role,
         'work_assignment_supports_equipment': bool(
@@ -638,7 +686,7 @@ def oup_employee_detail_view(request, employee_id):
             .order_by('-requested_at')[:8]
         ),
         'transfer_review_form': TemporaryWorkTransferReviewForm(),
-        'can_review_temporary_transfers': bool(open_oup_shift and not is_dismissed),
+        'can_review_temporary_transfers': can_edit_card,
     })
     return render(request, 'users/employee_card.html', context)
 
@@ -666,7 +714,7 @@ def oup_temporary_work_transfer_review_view(request, transfer_id, action):
 
     try:
         with transaction.atomic():
-            actor, _shift = lock_oup_write_context(employee=access.employee)
+            actor, _shift = _lock_oup_request_write(access)
             lock_current_crew_drafts()
             transfer, target_access = resolve_temporary_work_transfer(
                 transfer=transfer,
@@ -731,7 +779,7 @@ def oup_employee_access_issue_view(request, employee_id):
     if form.is_valid():
         try:
             with transaction.atomic():
-                actor, _shift = lock_oup_write_context(employee=access.employee)
+                actor, _shift = _lock_oup_request_write(access)
                 employee = Employee.objects.select_for_update().get(pk=employee.pk)
                 employee_access, code, created = issue_employee_access(
                     employee=employee,
@@ -755,7 +803,7 @@ def _stale_access_deactivation_error():
     return ValidationError('Доступ сотрудника уже изменен. Повторите действие.')
 
 
-def _lock_access_deactivation_context(*, actor_access_id, target_access_id):
+def _lock_access_deactivation_context(*, actor_access_id, target_access_id, expected_actor_role_id):
     access_ids = tuple(sorted({actor_access_id, target_access_id}))
     expected_rows = tuple(
         EmployeeAccess.objects
@@ -789,8 +837,12 @@ def _lock_access_deactivation_context(*, actor_access_id, target_access_id):
     ):
         raise _stale_access_deactivation_error()
 
-    if not actor_access.role.is_active or actor_access.role.code != OUP_ROLE_CODE:
-        raise ValidationError('Роль ОУП не настроена.', code='oup_role_unavailable')
+    if (
+        actor_access.role_id != expected_actor_role_id
+        or not actor_access.role.is_active
+        or actor_access.role.code not in {OUP_ROLE_CODE, PROTECTED_OUP_ROLE_CODE}
+    ):
+        raise ValidationError('Активированный доступ к кадровым изменениям не найден.', code='oup_role_unavailable')
     if not actor.is_active or actor.status != Employee.Status.ACTIVE:
         raise ValidationError('Сотрудник ОУП неактивен или уволен.')
     if (
@@ -829,11 +881,14 @@ def oup_employee_access_deactivate_view(request, access_id):
         return redirect('oup_employee_detail', employee_id=employee_id)
     try:
         with transaction.atomic():
+            lock_oup_write_role()
             actor, employee_access = _lock_access_deactivation_context(
                 actor_access_id=access.pk,
                 target_access_id=employee_access.pk,
+                expected_actor_role_id=access.role_id,
             )
-            lock_open_oup_shift(employee=actor)
+            if _administrator_access_id(access) is None:
+                lock_open_oup_shift(employee=actor)
             deactivate_employee_access(employee_access=employee_access, actor=actor)
     except ValidationError as error:
         messages.error(request, '; '.join(error.messages))
@@ -866,6 +921,7 @@ def oup_employee_dismiss_view(request, employee_id):
                     actor=access.employee,
                     dismissed_at=form.cleaned_data['dismissed_at'],
                     reason=form.cleaned_data['reason'],
+                    administrator_access_id=_administrator_access_id(access),
                 )
             except ValidationError as error:
                 form.add_error(None, error)
@@ -950,6 +1006,8 @@ def oup_shift_start_view(request):
     access = require_oup_access(request)
     if not access:
         return redirect('role_home')
+    if _administrator_access_id(access) is not None:
+        return redirect(_safe_return_target(request))
     try:
         _shift, created = open_oup_shift(
             actor_access_id=access.pk,
@@ -970,6 +1028,8 @@ def oup_shift_close_view(request):
     access = require_oup_access(request)
     if not access:
         return redirect('role_home')
+    if _administrator_access_id(access) is not None:
+        return redirect(_safe_return_target(request))
     try:
         close_oup_shift(actor_access_id=access.pk)
     except ValidationError as error:
