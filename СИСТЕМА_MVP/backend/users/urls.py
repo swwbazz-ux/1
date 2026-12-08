@@ -14,6 +14,7 @@ from .pwa_views import (
 )
 from .oup_views import (
     oup_employee_create_view,
+    oup_employee_excel_view,
     oup_employee_access_deactivate_view,
     oup_employee_access_issue_view,
     oup_employee_detail_view,
@@ -116,6 +117,7 @@ urlpatterns = [
     path('oup/', oup_home_view, name='oup_home'),
     path('oup/employees/', oup_employees_view, name='oup_employees'),
     path('oup/employees/new/', oup_employee_create_view, name='oup_employee_create'),
+    path('oup/employees/import-1c/', oup_employee_excel_view, name='oup_employee_excel'),
     path('oup/employees/<int:employee_id>/', oup_employee_detail_view, name='oup_employee_detail'),
     path('oup/employees/<int:employee_id>/access/issue/', oup_employee_access_issue_view, name='oup_employee_access_issue'),
     path('oup/accesses/<int:access_id>/deactivate/', oup_employee_access_deactivate_view, name='oup_employee_access_deactivate'),

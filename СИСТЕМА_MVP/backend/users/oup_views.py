@@ -1,3 +1,6 @@
+from collections import Counter
+from uuid import uuid4
+
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -7,7 +10,8 @@ from django.forms.models import construct_instance
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_POST
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_POST
 
 from assignments.services import WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, get_active_equipment_assignment
 from shifts.services import find_other_role_open_shift, other_role_shift_flag, other_role_shift_prompt
@@ -29,6 +33,7 @@ from .models import (
 )
 from .live_monitor import attach_application_presence, application_presence_by_employee_ids
 from .redaction import looks_like_access_code, redact_log_values
+from .oup_excel import NUMBER_PATTERN, build_preview, read_export, save_preview
 from .oup_forms import (
     OupAccessRoleForm,
     OupDismissEmployeeForm,
@@ -251,6 +256,120 @@ def oup_employees_view(request, scope='active'):
         'dismissed_total': _employees_queryset('dismissed').count(),
     })
     return render(request, 'users/oup_employees.html', context)
+
+
+OUP_EXCEL_DRAFT = 'oup_excel_draft'
+OUP_EXCEL_LIFETIME = 2 * 60 * 60
+
+
+def _oup_excel_draft(request, access):
+    draft = request.session.get(OUP_EXCEL_DRAFT)
+    if draft and draft['access'] == access.pk and draft['expires'] > timezone.now().timestamp():
+        return draft
+    request.session.pop(OUP_EXCEL_DRAFT, None)
+    return None
+
+
+def _edit_excel_review(request, draft, items, action):
+    line = request.POST.get('line', '')
+    item = next((row for row in items if str(row['line']) == line), None)
+    if item is None:
+        raise ValidationError('Строка не найдена. Откройте свежий предпросмотр.')
+    if action == 'approve' and item['status'] == 'review':
+        draft['confirmed'][line] = item['approval']
+    elif action == 'number' and item['status'] in {'blocked', 'review'}:
+        number = request.POST.get('personnel_number', '').strip()
+        if not NUMBER_PATTERN.fullmatch(number):
+            raise ValidationError('Введите табельный номер цифрами.')
+        draft['numbers'][line] = number
+        draft['confirmed'].pop(line, None)
+    elif action == 'skip' and item['status'] != 'skipped':
+        draft['skipped'].append(line)
+        draft['confirmed'].pop(line, None)
+    elif action == 'restore' and item['status'] == 'skipped':
+        draft['skipped'].remove(line)
+    else:
+        raise ValidationError('Решение больше недоступно. Проверьте обновлённый список.')
+
+
+@never_cache
+@require_http_methods(['GET', 'POST'])
+def oup_employee_excel_view(request):
+    access = require_oup_access(request)
+    if not access:
+        return redirect('role_home')
+    draft = _oup_excel_draft(request, access)
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        target_group = 'review'
+        try:
+            if action == 'upload':
+                upload = request.FILES.get('workbook')
+                if upload is None:
+                    raise ValidationError('Выберите выгрузку из 1С в формате .xlsx.')
+                draft = {
+                    'id': uuid4().hex, 'access': access.pk, 'filename': upload.name,
+                    'expires': timezone.now().timestamp() + OUP_EXCEL_LIFETIME,
+                    'rows': read_export(upload), 'numbers': {}, 'confirmed': {}, 'skipped': [],
+                }
+                target_group = ''
+            elif not draft or request.POST.get('draft') != draft['id']:
+                raise ValidationError('Предпросмотр уже закрыт или заменён другим файлом. Откройте актуальный список.')
+            elif action == 'discard':
+                request.session.pop(OUP_EXCEL_DRAFT, None)
+                return redirect('oup_employee_excel')
+            else:
+                if action == 'apply':
+                    with transaction.atomic():
+                        actor, _shift = lock_oup_write_context(employee=access.employee)
+                        lock_current_crew_drafts()
+                        items, stamp = build_preview(draft, lock=True)
+                        if request.POST.get('stamp') != stamp:
+                            raise ValidationError('Карточки изменились после предпросмотра. Проверьте обновлённый список и повторите применение.')
+                        result = save_preview(items, actor)
+                        if not result:
+                            raise ValidationError('В списке нет готовых изменений.')
+                    draft['result'] = dict(result)
+                    target_group = ''
+                else:
+                    items, stamp = build_preview(draft)
+                    if request.POST.get('stamp') != stamp:
+                        raise ValidationError('Список изменился. Проверьте строку ещё раз.')
+                    _edit_excel_review(request, draft, items, action)
+                    if action == 'skip':
+                        messages.success(request, 'Строка пропущена.')
+                    elif action == 'approve':
+                        messages.success(request, 'Строка готова к применению.')
+            request.session[OUP_EXCEL_DRAFT] = draft
+        except ValidationError as error:
+            messages.error(request, error.messages[0])
+        response = redirect('oup_employee_excel')
+        if target_group:
+            response['Location'] += f'?group={target_group}#oup-excel-rows'
+        return response
+
+    context = _oup_base_context(access, active_nav='employees')
+    context.update({'draft': draft, 'screen_title': 'Сотрудники'})
+    if draft:
+        items, stamp = build_preview(draft)
+        counts = Counter(item['status'] for item in items)
+        groups = {
+            'review': [item for item in items if item['status'] in {'blocked', 'review'}],
+            'ready': [item for item in items if item['status'] in {'created', 'updated'}],
+            'notes': [item for item in items if item['status'] == 'unchanged' and item['notes']],
+            'skipped': [item for item in items if item['status'] == 'skipped'],
+        }
+        default_group = next((group for group, rows in groups.items() if rows), 'ready')
+        group = request.GET.get('group', default_group)
+        if group not in groups:
+            group = default_group
+        context.update({
+            'stamp': stamp, 'created': counts['created'], 'updated': counts['updated'],
+            'unchanged': counts['unchanged'], 'ready': len(groups['ready']), 'review': len(groups['review']),
+            'notes': len(groups['notes']), 'skipped': counts['skipped'], 'group': group,
+            'page': Paginator(groups[group], 20).get_page(request.GET.get('page')),
+        })
+    return render(request, 'users/oup_employee_excel.html', context)
 
 
 def oup_employee_create_view(request):
