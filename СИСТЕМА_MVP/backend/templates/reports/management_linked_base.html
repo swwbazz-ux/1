@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+
+{% block extra_head %}
+{% if not request.mining_master_tablet_control and access.role.code != 'dispatcher' and access.role.code != 'mechanic' %}
+    {% include "reports/includes/management_workplace_assets.html" %}
+{% endif %}
+{% endblock %}

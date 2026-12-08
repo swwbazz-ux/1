@@ -1,57 +1,16 @@
-{% extends "base.html" %}
+{% extends "reports/management_linked_base.html" %}
 
 {% block title %}Витрина руководства{% endblock %}
 {% block body_class %}dispatcher-control-screen{% endblock %}
 {% block extra_head %}
+{{ block.super }}
 {% include "includes/role_app_pwa_head.html" with role_code="manager" manifest_url="/management.webmanifest" service_worker_url="/management-sw.js" legacy_scope="/reports/management/" theme_color="#5058A4" apple_title="Руководство" icon_180="img/pwa/management-180.png" %}
 {% endblock %}
 
 {% block body %}
 <main class="dispatcher-shell dispatcher-analytics-shell" data-dispatcher-theme>
     <section class="dispatcher-analytics-board management-dashboard-board" aria-label="Витрина руководства">
-        <header class="management-dashboard-header">
-            <div class="management-dashboard-header-title">
-                <span>Руководство MVP</span>
-                <h1>Витрина руководства</h1>
-                <p>Оперативный срез по производственному контуру.</p>
-            </div>
-            <div class="management-dashboard-header-meta" aria-label="Параметры витрины">
-                <div>
-                    <span>Дата среза</span>
-                    <strong>{{ selected_date|date:"d.m.Y" }}</strong>
-                </div>
-                <div>
-                    <span>Сформировано</span>
-                    <strong>{{ current_date }} {{ current_time }}</strong>
-                </div>
-            </div>
-            <div class="management-dashboard-header-actions">
-                <button type="button" class="management-dashboard-theme" data-dispatcher-theme-toggle data-theme-icon="moon" aria-label="Включить дневную тему" title="Дневной режим"></button>
-                <a href="{% url 'role_home' %}">Главная</a>
-                <a href="{% url 'logout' %}">Выйти</a>
-            </div>
-        </header>
-
-        <div class="dispatcher-analytics-toolbar">
-            <nav class="dispatcher-subnav" aria-label="Разделы витрины руководства">
-                <a class="is-active" href="{% url 'management_dashboard' %}?date={{ selected_date|date:'Y-m-d' }}">Сводка</a>
-                {% if access.role.code == 'manager' or access.role.code == 'admin' %}
-                    <a href="{% url 'management_registration_dashboard' %}">Подключение</a>
-                {% endif %}
-                <a href="{% url 'shift_analytics_report' %}?date={{ selected_date|date:'Y-m-d' }}">Смена</a>
-                <a href="{% url 'management_dynamics' %}?date_from={{ selected_date|date:'Y-m-d' }}&date_to={{ selected_date|date:'Y-m-d' }}">Динамика</a>
-                <a href="{% url 'customer_daily_report' %}?date={{ selected_date|date:'Y-m-d' }}">Сутки</a>
-                <a href="{% url 'volume_report' %}">Объемы</a>
-                <a href="{% url 'downtime_report' %}">Простои</a>
-                <a href="{% url 'mechanic_dashboard' %}">Механики</a>
-                <a href="{% url 'pilot_report_checklist' %}">Пилот</a>
-                <a href="{% url 'pilot_feedback' %}">Замечания</a>
-            </nav>
-            <div class="dispatcher-report-actions">
-                <a href="{% url 'management_dashboard_export' %}?date={{ selected_date|date:'Y-m-d' }}">Excel</a>
-                <button type="button" onclick="window.print()">Печать</button>
-            </div>
-        </div>
+        {% include "reports/includes/management_report_header.html" with active="summary" %}
         <div hidden>
             Выгрузить витрину в Excel
             Чеклист пилотной проверки
@@ -403,29 +362,5 @@
     </section>
 </main>
 
-<script>
-document.addEventListener("DOMContentLoaded", function () {
-    var shell = document.querySelector("[data-dispatcher-theme]");
-    var saved = localStorage.getItem("dispatcher-theme") || "night";
-    function setTheme(theme) {
-        if (!shell) return;
-        shell.classList.toggle("dispatcher-night", theme === "night");
-        shell.classList.toggle("dispatcher-day", theme !== "night");
-        localStorage.setItem("dispatcher-theme", theme);
-        localStorage.setItem("dispatcherTheme", theme);
-        document.querySelectorAll("[data-dispatcher-theme-toggle]").forEach(function (toggle) {
-            toggle.textContent = "";
-            toggle.dataset.themeIcon = theme === "night" ? "moon" : "sun";
-            toggle.title = theme === "night" ? "Дневной режим" : "Ночной режим";
-            toggle.setAttribute("aria-label", theme === "night" ? "Включить дневную тему" : "Включить ночную тему");
-        });
-    }
-    setTheme(saved);
-    document.querySelectorAll("[data-dispatcher-theme-toggle]").forEach(function (toggle) {
-        toggle.addEventListener("click", function () {
-            setTheme(shell.classList.contains("dispatcher-night") ? "day" : "night");
-        });
-    });
-});
-</script>
+{% include "reports/includes/management_report_theme.html" %}
 {% endblock %}
