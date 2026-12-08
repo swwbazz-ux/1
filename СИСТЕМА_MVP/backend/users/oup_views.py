@@ -1,4 +1,3 @@
-from collections import Counter
 from uuid import uuid4
 
 from django.contrib import messages
@@ -36,7 +35,7 @@ from .models import (
 from .live_monitor import attach_application_presence, application_presence_by_employee_ids
 from .redaction import looks_like_access_code, redact_log_values
 from .role_apps import get_role_app
-from .oup_excel import NUMBER_PATTERN, build_preview, read_export, save_preview
+from .oup_excel import NUMBER_PATTERN, build_dismissal_preview, build_preview, read_export, save_preview
 from .oup_forms import (
     OupAccessRoleForm,
     OupDismissEmployeeForm,
@@ -340,10 +339,11 @@ def oup_employee_excel_view(request):
                 upload = request.FILES.get('workbook')
                 if upload is None:
                     raise ValidationError('Выберите выгрузку из 1С в формате .xlsx.')
+                rows, report_error = read_export(upload)
                 draft = {
                     'id': uuid4().hex, 'access': access.pk, 'filename': upload.name,
                     'expires': timezone.now().timestamp() + OUP_EXCEL_LIFETIME,
-                    'rows': read_export(upload), 'numbers': {}, 'confirmed': {}, 'skipped': [],
+                    'rows': rows, 'report_error': report_error, 'numbers': {}, 'confirmed': {}, 'skipped': [],
                 }
                 target_group = ''
             elif not draft or request.POST.get('draft') != draft['id']:
@@ -351,28 +351,48 @@ def oup_employee_excel_view(request):
             elif action == 'discard':
                 request.session.pop(OUP_EXCEL_DRAFT, None)
                 return redirect('oup_employee_excel')
-            else:
-                if action == 'apply':
-                    with transaction.atomic():
-                        actor, _shift = _lock_oup_request_write(access)
-                        lock_current_crew_drafts()
-                        items, stamp = build_preview(draft, lock=True)
-                        if request.POST.get('stamp') != stamp:
-                            raise ValidationError('Карточки изменились после предпросмотра. Проверьте обновлённый список и повторите применение.')
-                        result = save_preview(items, actor)
-                        if not result:
-                            raise ValidationError('В списке нет готовых изменений.')
-                    draft['result'] = dict(result)
-                    target_group = ''
-                else:
-                    items, stamp = build_preview(draft)
+            elif action == 'apply':
+                target_group = 'ready'
+                with transaction.atomic():
+                    actor, _shift = _lock_oup_request_write(access)
+                    items, stamp = build_preview(draft, lock=True)
                     if request.POST.get('stamp') != stamp:
-                        raise ValidationError('Список изменился. Проверьте строку ещё раз.')
-                    _edit_excel_review(request, draft, items, action)
-                    if action == 'skip':
-                        messages.success(request, 'Строка пропущена.')
-                    elif action == 'approve':
-                        messages.success(request, 'Строка готова к применению.')
+                        raise ValidationError('Карточки изменились после проверки. Проверьте обновлённый список.')
+                    created_count = save_preview(items, actor)
+                    if not created_count:
+                        raise ValidationError('В списке нет новых карточек, готовых к добавлению.')
+                messages.success(request, f'Добавлено сотрудников — {created_count}.')
+                target_group = ''
+            elif action == 'dismiss':
+                target_group = 'missing'
+                if request.POST.get('confirm_full_roster') != 'yes':
+                    raise ValidationError('Подтвердите, что загрузили актуальный полный список штатных сотрудников.')
+                with transaction.atomic():
+                    actor, _shift = _lock_oup_request_write(access)
+                    lock_current_crew_drafts()
+                    dismissal = build_dismissal_preview(draft, actor.pk, lock=True)
+                    if dismissal['error']:
+                        raise ValidationError(dismissal['error'])
+                    if request.POST.get('dismissal_stamp') != dismissal['stamp']:
+                        raise ValidationError('Список отсутствующих изменился. Проверьте его заново.')
+                    if not dismissal['ready']:
+                        raise ValidationError('В списке нет сотрудников, готовых к переводу в уволенные.')
+                    for employee in dismissal['ready']:
+                        dismiss_employee(
+                            employee=employee, actor=actor, dismissed_at=None,
+                            reason='Подтверждена сверка полного списка штатных сотрудников из 1С.',
+                            administrator_access_id=_administrator_access_id(access),
+                        )
+                messages.success(request, f'Переведено в уволенные — {len(dismissal["ready"])}.')
+            else:
+                items, stamp = build_preview(draft)
+                if request.POST.get('stamp') != stamp:
+                    raise ValidationError('Список изменился. Проверьте строку ещё раз.')
+                _edit_excel_review(request, draft, items, action)
+                if action == 'skip':
+                    messages.success(request, 'Строка пропущена.')
+                elif action == 'approve':
+                    messages.success(request, 'Новая карточка готова к добавлению.')
             request.session[OUP_EXCEL_DRAFT] = draft
         except ValidationError as error:
             messages.error(request, error.messages[0])
@@ -385,21 +405,25 @@ def oup_employee_excel_view(request):
     context.update({'draft': draft, 'screen_title': 'Сотрудники'})
     if draft:
         items, stamp = build_preview(draft)
-        counts = Counter(item['status'] for item in items)
+        dismissal = build_dismissal_preview(draft, access.employee_id)
         groups = {
+            'ready': [item for item in items if item['status'] == 'created'],
+            'missing': dismissal['rows'],
             'review': [item for item in items if item['status'] in {'blocked', 'review'}],
-            'ready': [item for item in items if item['status'] in {'created', 'updated'}],
-            'notes': [item for item in items if item['status'] == 'unchanged' and item['notes']],
+            'existing': [item for item in items if item['status'] == 'existing'],
             'skipped': [item for item in items if item['status'] == 'skipped'],
         }
-        default_group = next((group for group, rows in groups.items() if rows), 'ready')
+        default_group = next((group for group in ('ready', 'review', 'missing', 'existing', 'skipped') if groups[group]), 'ready')
         group = request.GET.get('group', default_group)
         if group not in groups:
             group = default_group
         context.update({
-            'stamp': stamp, 'created': counts['created'], 'updated': counts['updated'],
-            'unchanged': counts['unchanged'], 'ready': len(groups['ready']), 'review': len(groups['review']),
-            'notes': len(groups['notes']), 'skipped': counts['skipped'], 'group': group,
+            'stamp': stamp, 'dismissal_stamp': dismissal['stamp'], 'dismissal_error': dismissal['error'],
+            'dismissal_ready': len(dismissal['ready']),
+            'dismissal_blocked': len(groups['missing']) - len(dismissal['ready']),
+            'ready': len(groups['ready']), 'review': len(groups['review']),
+            'existing': len(groups['existing']), 'missing': len(groups['missing']),
+            'skipped': len(groups['skipped']), 'group': group,
             'page': Paginator(groups[group], 20).get_page(request.GET.get('page')),
         })
     return render(request, 'users/oup_employee_excel.html', context)

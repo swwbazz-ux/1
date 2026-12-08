@@ -552,9 +552,9 @@ def dismiss_employee(*, employee, actor, dismissed_at, reason='', administrator_
         Employee.Status.DELETED,
     }:
         raise ValidationError('Сотрудник уже выведен из рабочих списков.')
-    if dismissed_at > timezone.localdate():
+    if dismissed_at is not None and dismissed_at > timezone.localdate():
         raise ValidationError('Будущее увольнение в этой версии не поддерживается.')
-    if employee.hired_at and dismissed_at < employee.hired_at:
+    if dismissed_at is not None and employee.hired_at and dismissed_at < employee.hired_at:
         raise ValidationError('Дата увольнения не может быть раньше даты приема.')
 
     blockers = employee_dismissal_blockers(employee)
@@ -647,7 +647,10 @@ def dismiss_employee(*, employee, actor, dismissed_at, reason='', administrator_
         employee,
         action_code=OUP_ACTION_EMPLOYEE_DISMISSED,
         old_value=f'Статус: Работает; {format_employee_changes(before, after)}',
-        new_value=f'Уволен с {dismissed_at:%d.%m.%Y}; исключен из рабочих списков',
+        new_value=(
+            f'Уволен с {dismissed_at:%d.%m.%Y}; исключен из рабочих списков'
+            if dismissed_at is not None else 'Переведён в уволенные без даты увольнения'
+        ),
         comment=reason,
         undo_payload=dismissal_undo_payload(
             employee_before=employee_before_state,

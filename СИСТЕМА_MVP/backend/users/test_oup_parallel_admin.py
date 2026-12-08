@@ -8,7 +8,7 @@ from openpyxl import Workbook
 
 from shifts.models import EmployeeShift
 
-from .models import AdminActionLog, Employee, EmployeeAccess, Role
+from .models import AdminActionLog, Employee, EmployeeAccess, PersonnelDepartment, PersonnelPosition, Role
 
 
 @override_settings(ALLOWED_HOSTS=['testserver', 'oup.localhost'])
@@ -105,9 +105,12 @@ class OupParallelAdministratorTests(TestCase):
 
     def test_admin_applies_excel_and_specialist_stays_writable(self):
         self.sign_in(self.admin, self.admin_access, administrator=True)
+        department = PersonnelDepartment.objects.create(code='qa-import', name='Участок испытаний')
+        position = PersonnelPosition.objects.create(code='qa-import', name='Специалист стенда')
         workbook = Workbook()
-        workbook.active.append(['Сотрудник', 'Табельный номер', 'Мобильный телефон'])
+        workbook.active.append(['Сотрудник', 'Табельный номер', 'Мобильный телефон', 'Должность', 'Подразделение', 'Дата приёма'])
         workbook.active.append([self.employee.full_name, self.employee.personnel_number, '+79000000504'])
+        workbook.active.append(['Новый Сотрудник', '90514', None, position.name, department.name, '01.12.2026'])
         buffer = BytesIO()
         workbook.save(buffer)
         workbook.close()
@@ -115,15 +118,16 @@ class OupParallelAdministratorTests(TestCase):
         preview = self.admin.post(url, {
             'action': 'upload', 'workbook': SimpleUploadedFile('staff.xlsx', buffer.getvalue()),
         }, follow=True)
-        self.assertContains(preview, 'Применить готовые изменения (1)')
+        self.assertContains(preview, 'Добавить сотрудников (1)')
         self.assertEqual(self.employee.phone, '+79000000503')
         result = self.admin.post(url, {
             'action': 'apply', 'draft': preview.context['draft']['id'], 'stamp': preview.context['stamp'],
         }, follow=True)
-        self.assertContains(result, 'Изменения применены')
+        self.assertContains(result, 'Добавлено сотрудников — 1')
         self.employee.refresh_from_db()
-        self.assertEqual(self.employee.phone, '+79000000504')
-        self.assertTrue(AdminActionLog.objects.filter(actor=self.administrator, object_id=str(self.employee.pk)).exists())
+        self.assertEqual(self.employee.phone, '+79000000503')
+        new_employee = Employee.objects.get(personnel_number='90514')
+        self.assertTrue(AdminActionLog.objects.filter(actor=self.administrator, object_id=str(new_employee.pk)).exists())
         self.period.refresh_from_db()
         self.assertIsNone(self.period.closed_at)
         self.assertTrue(self.oup.get(self.detail).context['can_submit_employee_card'])
