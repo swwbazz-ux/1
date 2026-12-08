@@ -31,13 +31,17 @@
 .oup-excel-upload {
     display: grid;
     grid-template-columns: minmax(0, 1fr) max-content;
-    align-items: end;
+    align-items: center;
     gap: 12px;
 }
 
-.oup-excel-upload .field {
+.oup-excel-file {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
     min-width: 0;
-    margin: 0;
 }
 
 .oup-excel-upload input[type="file"] {
@@ -50,13 +54,27 @@
 
 .oup-excel-upload input::file-selector-button {
     margin-inline-end: 8px;
-    padding: 7px 10px;
-    border: 1px solid var(--admin-border);
-    border-radius: 7px;
-    background: var(--admin-surface);
-    color: inherit;
     font: inherit;
     cursor: pointer;
+}
+
+.oup-excel-upload.is-enhanced input[type="file"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    padding: 0;
+    opacity: 0;
+}
+
+.oup-excel-file input:focus-visible + label {
+    outline: 2px solid var(--admin-green, #158450);
+    outline-offset: 3px;
+}
+
+.oup-excel-upload button:disabled {
+    opacity: .55;
+    cursor: not-allowed;
 }
 
 .oup-excel-heading-actions {
@@ -65,6 +83,19 @@
     justify-content: space-between;
     align-items: center;
     gap: 10px 16px;
+}
+
+.oup-excel-next {
+    display: grid;
+    gap: 10px;
+    padding-block: 10px;
+    border-block: 1px solid var(--admin-border);
+    scroll-margin-top: 12px;
+}
+
+.oup-excel-next .admin-button {
+    max-width: 100%;
+    white-space: normal;
 }
 
 .oup-excel-confirm {
@@ -190,10 +221,6 @@
     .oup-excel-upload {
         grid-template-columns: minmax(0, 1fr);
         justify-items: start;
-    }
-
-    .oup-excel-upload .field {
-        width: 100%;
     }
 
     .oup-excel-changes > div {
