@@ -1,3 +1,2 @@
-СИСТЕМА_MVP/backend/static/css/oup-excel-v1.css
-СИСТЕМА_MVP/backend/static/js/oup-excel-upload.js
-СИСТЕМА_MVP/backend/templates/users/oup_employee_excel.html
+СИСТЕМА_MVP/backend/static/css/employee-card-unified.css
+СИСТЕМА_MVP/backend/templates/users/employee_card.html
