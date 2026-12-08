@@ -44,6 +44,34 @@ DATA_MODES = {"verify_data", "apply_data"}
 RECEIVER_MODES = {"verify_receiver", "update_receiver"}
 FCM_MODES = {"verify_fcm", "configure_fcm"}
 DIAGNOSTIC_MODES = {"diagnose"}
+ARCHIVE_MODE = "export_backup"
+ARCHIVE_DEADLINE = datetime(2026, 12, 10, tzinfo=timezone.utc)
+ARCHIVE_CERTIFICATE = b"""-----BEGIN CERTIFICATE-----
+MIIEPTCCAqWgAwIBAgIUICtw6URYlOKLl55geXMTd8gyjEEwDQYJKoZIhvcNAQEL
+BQAwLjEsMCoGA1UEAwwjQ29wcGVyIFJlc291cmNlcyBBcmNoaXZlIDIwMjYtMTIt
+MDgwHhcNMjYxMjA4MDAzMDQwWhcNMzYxMjA1MDAzMDQwWjAuMSwwKgYDVQQDDCND
+b3BwZXIgUmVzb3VyY2VzIEFyY2hpdmUgMjAyNi0xMi0wODCCAaIwDQYJKoZIhvcN
+AQEBBQADggGPADCCAYoCggGBAPV8ck3vXGFjRrh4ZDlJAUQ1H+amdUP00xErW6XZ
+nUUFNTODlDemRPKsSsVe6KavBbzcW1PrpC/g20sPNH6qgmP/H2Vbr26197EVy2sz
+UIHNYU8lIOVIY9OIsGU8Co73Hlrw7Mua7SOTkqsmiQspb1J96CO3D93DLsJ7KCY/
+yTec20D4c0hGpGFc/D9Pf1VXY8c50Wd1ban0t0NKShOfHXgLbCuycHohulEAlyC2
+b5rC9kVVZVi13Y/Od+1ylpB48WN0GHg45ihq/E0xEZ63rKijNQF+fEHDVa2A+tWC
+7fxX7TxdWvvpryeiLaaYH2KFtyBOTfSjsNggsd+BxUEByw/kybocMysv5DVrHCTe
+4LMxG8/IijsG4gt74RLaCyjcGZ6jkYxYc8uuvKUKYt6E0qopKBrzJKXdh+Jpg+gG
+ZjB0ytxDSdtrotb4DRetf6jGjznHajNSZcXMv3VtPfh2W/b69byz0h2YBFmrij9C
+VcTigvq/buyl5nVzeDLPZ55wGwIDAQABo1MwUTAdBgNVHQ4EFgQUL1s8iXEqBed2
+CuWRjG+EzWtrXS0wHwYDVR0jBBgwFoAUL1s8iXEqBed2CuWRjG+EzWtrXS0wDwYD
+VR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAXWFVG5hW/TcoRsgicevn
+zSiYhTsXJ65n4M+AChiMoQ2K88tcMacSu2hY5gw6EXYGzDPDSGBglo1ePn1/gKxM
+7Rmp1LqjeX9QWVwSZ4mff/5oAWimE6i2tfWmXtinmSKgRZZIlyf3DTvjkGEk2ZCg
+f8ctyvQ1E5iXG3kxcIuPKfsKfCWEay3U/jj+rzcxjFXNKQ3juPdQVbqXySFnE6Xa
+9twfbFVcSy6Y+I2HrtaQiZd7He6M4lPr3S8Z56F76ojq2Y4FNfZHvtUjBM3uTnnZ
+gPZzJX+7BVlrnpfwgfmXA0FlXIpK0XTWn2HVOwbiPIo9g++NI3b+Fb5t/YtqYo1a
+Cr80619QYFNQVPrERXASthENdJlQz+eg9sASE3Ky2hsfI52H+LpLSeqy3dxEKaee
+vW2lcnro5ciHQGcHzq+ClVNyoPDoBQLTXFk+nM7uvB33qjZehkGv7e+lcgPqz3Vq
+GfUdkNyVrFgvQU/IpN8N70HSLrHEDZ7T93YONKkPcgxq
+-----END CERTIFICATE-----
+"""
 SSE_PRODUCTION_MODES = {"verify_sse_production", "enable_sse_production", "rollback_sse_production"}
 MASTER_SSE_MODES = {"verify_master_sse_production", "enable_master_sse_production", "rollback_master_sse_production"}
 MASTER_SSE_PREFIX = "deploy/master-sse/"
@@ -95,7 +123,7 @@ SSE_QA_MODES = {
 } | SSE_QA_SEED_FIX_MODES
 ALL_MODES = (
     CODE_MODES | MIGRATION_MODES | APK_MODES | DATA_MODES | RECEIVER_MODES | FCM_MODES
-    | DIAGNOSTIC_MODES | SSE_QA_MODES | SSE_PRODUCTION_MODES | MASTER_SSE_MODES | {"rollback"}
+    | DIAGNOSTIC_MODES | SSE_QA_MODES | SSE_PRODUCTION_MODES | MASTER_SSE_MODES | {"rollback", ARCHIVE_MODE}
 )
 VERIFY_MODES = {"verify", "verify_migrations", "verify_apk", "verify_data", "verify_receiver", "verify_fcm"}
 RECEIVER_PAYLOAD = "deploy/receiver/accounting_github_deploy_receiver.py"
@@ -4064,8 +4092,8 @@ def validate_target(value: str, mode: str) -> PurePosixPath:
     path = PurePosixPath(value)
     if path.is_absolute() or not path.parts or ".." in path.parts:
         raise ReleaseError(f"unsafe target path: {value}")
-    if mode in DIAGNOSTIC_MODES:
-        raise ReleaseError("diagnostic mode does not accept payload targets")
+    if mode in DIAGNOSTIC_MODES or mode == ARCHIVE_MODE:
+        raise ReleaseError("read-only mode does not accept payload targets")
     if mode in MASTER_SSE_MODES:
         if mode == "rollback_master_sse_production" or value not in MASTER_SSE_PAYLOADS:
             raise ReleaseError("master SSE target is not allowed")
@@ -4165,7 +4193,9 @@ def load_release(package: Path) -> tuple[dict[str, Any], dict[str, bytes]]:
         entries = manifest.get("files")
         if not isinstance(entries, list) or len(entries) > 750:
             raise ReleaseError("invalid release file list")
-        empty_modes = {"rollback", "diagnose", "rollback_sse_production", "rollback_master_sse_production"}
+        empty_modes = {
+            "rollback", "diagnose", "rollback_sse_production", "rollback_master_sse_production", ARCHIVE_MODE,
+        }
         if mode not in empty_modes and not entries:
             raise ReleaseError("release file list is empty")
         if mode in empty_modes and entries:
@@ -4305,6 +4335,9 @@ def validate_mode_contract(manifest: dict[str, Any], payload: dict[str, bytes]) 
                 or str(network) != allow_cidr
             ):
                 raise ReleaseError("invalid SSE QA HTTPS allow_cidr")
+    elif mode == ARCHIVE_MODE:
+        if payload or metadata:
+            raise ReleaseError("backup export accepts no payload or parameters")
     elif mode in DIAGNOSTIC_MODES:
         if payload:
             raise ReleaseError("diagnostic package cannot contain payload files")
@@ -4468,6 +4501,96 @@ def backup_database(backup: Path) -> Path:
     run(["pg_restore", "--list", str(target)])
     (backup / "database.sha256").write_text(f"{digest(target.read_bytes())}  database.dump\n")
     return target
+
+
+def export_backup(commit: str, output: Any) -> None:
+    if datetime.now(timezone.utc) >= ARCHIVE_DEADLINE:
+        raise ReleaseError("one-time backup export window has expired")
+
+    # The remote caller can select the operation only. No path, command,
+    # recipient or DB argument is taken from the package or runner.
+    required_files = (APP / "manage.py", APP_ENV_PATH, Path("/etc/systemd/system/accounting-mvp.service"))
+    required_directories = (APP, APP / "media", APP / "media/apk", Path("/etc/nginx"))
+    if not all(path.is_file() for path in required_files) or not all(
+        path.is_dir() and not path.is_symlink() for path in required_directories
+    ):
+        raise ReleaseError("a required production backup source is unavailable")
+    private_media = APP / "private_media"
+    if private_media.is_symlink() or (private_media.exists() and not private_media.is_dir()):
+        raise ReleaseError("private media must be included as an actual directory")
+    optional = (
+        Path("/etc/accounting-mvp"), Path("/etc/letsencrypt"), Path("/etc/redis/redis.conf"),
+        Path("/etc/postgresql/16/main"), Path("/etc/os-release"),
+        Path("/home/deploy/accounting-secrets"), RECEIVER_PATH,
+    )
+    units = tuple(sorted(Path("/etc/systemd/system").glob("accounting-mvp*")))
+    sources = (APP, Path("/etc/nginx"), *units, *(path for path in optional if path.exists()))
+
+    with tempfile.TemporaryDirectory(prefix="copper-archive-", dir="/var/tmp") as directory:
+        staging = Path(directory)
+        dump = staging / "database.dump"
+        config = database_settings()
+        db_env = {
+            **os.environ, "PGPASSWORD": config["PASSWORD"],
+            "PGOPTIONS": "-c default_transaction_read_only=on",
+        }
+        try:
+            subprocess.run(
+                ["nice", "-n", "10", "pg_dump", *pg_args(config), "--format=custom",
+                 "--lock-wait-timeout=5000", "--no-password", "--file", str(dump),
+                 "--dbname", config["NAME"]],
+                env=db_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                check=True, timeout=600,
+            )
+            subprocess.run(["pg_restore", "--list", str(dump)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=True, timeout=30)
+        except (subprocess.SubprocessError, OSError):
+            raise ReleaseError("production database dump or validation failed") from None
+
+        with dump.open("rb") as handle:
+            dump_sha = hashlib.file_digest(handle, "sha256").hexdigest()
+        (staging / "database.sha256").write_text(f"{dump_sha}  database.dump\n", encoding="ascii")
+        (staging / "manifest.json").write_text(json.dumps({
+            "schema": 1,
+            "created_utc": datetime.now(timezone.utc).isoformat(),
+            "control_commit": commit,
+            "database_format": "pg_dump custom",
+            "database_size_bytes": dump.stat().st_size,
+            "database_sha256": dump_sha,
+            "sources": [str(path) for path in sources],
+            "missing_optional_sources": [
+                str(path) for path in (*optional, private_media) if not path.exists()
+            ],
+        }, indent=2) + "\n", encoding="utf-8")
+        certificate = staging / "recipient.pem"
+        certificate.write_bytes(ARCHIVE_CERTIFICATE)
+        archive_command = [
+            "nice", "-n", "10", "tar", "--create", "--gzip", "--file=-",
+            "--exclude=srv/accounting-mvp/.git", "--exclude=srv/accounting-mvp/.venv*",
+            "--exclude=srv/accounting-mvp/backups", "--exclude=srv/accounting-mvp/logs",
+            "--exclude=srv/accounting-mvp/db.sqlite3*", "--exclude=__pycache__",
+            "-C", directory, "manifest.json", "database.sha256", "database.dump", "-C", "/",
+            *(path.relative_to("/").as_posix() for path in sources),
+        ]
+        stream_encrypted_backup(archive_command, certificate, output)
+
+
+def stream_encrypted_backup(command: list[str], certificate: Path, output: Any) -> None:
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as archive:
+        try:
+            encrypted = subprocess.run(
+                [str(DIAGNOSTIC_OPENSSL), "cms", "-encrypt", "-binary", "-stream",
+                 "-outform", "DER", "-aes-256-gcm", str(certificate)],
+                stdin=archive.stdout, stdout=output, stderr=subprocess.DEVNULL, timeout=1200,
+            )
+            if encrypted.returncode or archive.wait(timeout=10):
+                raise ReleaseError("archive creation or encryption failed")
+        except (subprocess.SubprocessError, OSError):
+            raise ReleaseError("archive streaming failed") from None
+        finally:
+            archive.stdout.close()
+            if archive.poll() is None:
+                archive.kill()
 
 
 def restore_database(backup: Path) -> None:
@@ -6233,12 +6356,15 @@ def main() -> int:
         manifest, payload = load_release(package)
         mode = manifest["mode"]
         with LOCK.open("w") as lock_handle:
-            lock_flags = fcntl.LOCK_EX | (fcntl.LOCK_NB if mode == "diagnose" else 0)
+            lock_flags = fcntl.LOCK_EX | (fcntl.LOCK_NB if mode in {"diagnose", ARCHIVE_MODE} else 0)
             try:
                 fcntl.flock(lock_handle, lock_flags)
             except BlockingIOError as exc:
                 raise ReleaseError("production receiver is busy") from exc
             package_sha = digest(package.read_bytes())
+            if mode == ARCHIVE_MODE:
+                export_backup(manifest["commit"], sys.stdout.buffer)
+                return 0
             if mode == "diagnose":
                 report = run_diagnostic(manifest)
                 envelope = encrypt_diagnostic_report(report)

@@ -42,6 +42,7 @@ on:
           - remove_sse_qa
           - repair_sse_qa_seed
           - diagnose
+          - export_backup
           - rollback
       expected_commit:
         description: "Full 40-character commit SHA selected for this run"
@@ -154,7 +155,7 @@ jobs:
             [[ "$MODE" == "verify" || "$MODE" == "deploy" || "$MODE" == "verify_migrations" || "$MODE" == "deploy_migrations" ]]
             [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           fi
-          if [[ "$MODE" == "update_receiver" || "$MODE" == "diagnose" || "$MODE" == *fcm || "$MODE" == *sse_qa* || "$MODE" == *sse_production ]]; then
+          if [[ "$MODE" == "update_receiver" || "$MODE" == "diagnose" || "$MODE" == "export_backup" || "$MODE" == *fcm || "$MODE" == *sse_qa* || "$MODE" == *sse_production ]]; then
             test "$GITHUB_REF_NAME" = "codex/github-production-deploy-20260916"
           fi
           case "$MODE" in
@@ -191,6 +192,7 @@ jobs:
             remove_sse_qa) expected=REMOVE_SSE_QA ;;
             repair_sse_qa_seed) expected=REPAIR_SSE_QA_SEED ;;
             diagnose) expected=DIAGNOSE ;;
+            export_backup) expected=EXPORT_BACKUP ;;
             rollback) expected=ROLLBACK ;;
             *) exit 2 ;;
           esac
@@ -313,16 +315,16 @@ jobs:
           python-version: "3.12"
 
       - name: Install project dependencies
-        if: ${{ !contains(inputs.mode, 'apk') && !contains(inputs.mode, 'receiver') && !contains(inputs.mode, 'fcm') && !contains(inputs.mode, 'sse_qa') && inputs.mode != 'rollback' && inputs.mode != 'diagnose' }}
+        if: ${{ !contains(inputs.mode, 'apk') && !contains(inputs.mode, 'receiver') && !contains(inputs.mode, 'fcm') && !contains(inputs.mode, 'sse_qa') && inputs.mode != 'rollback' && inputs.mode != 'diagnose' && inputs.mode != 'export_backup' }}
         run: python -m pip install -r "СИСТЕМА_MVP/backend/requirements.txt"
 
       - name: Prepare runtime directories for checks
-        if: ${{ !contains(inputs.mode, 'apk') && !contains(inputs.mode, 'receiver') && !contains(inputs.mode, 'fcm') && !contains(inputs.mode, 'sse_qa') && inputs.mode != 'rollback' && inputs.mode != 'diagnose' }}
+        if: ${{ !contains(inputs.mode, 'apk') && !contains(inputs.mode, 'receiver') && !contains(inputs.mode, 'fcm') && !contains(inputs.mode, 'sse_qa') && inputs.mode != 'rollback' && inputs.mode != 'diagnose' && inputs.mode != 'export_backup' }}
         working-directory: СИСТЕМА_MVP/backend
         run: mkdir -p media/employee_photos
 
       - name: Run Django release checks
-        if: ${{ !contains(inputs.mode, 'apk') && !contains(inputs.mode, 'receiver') && !contains(inputs.mode, 'fcm') && !contains(inputs.mode, 'sse_qa') && inputs.mode != 'rollback' && inputs.mode != 'diagnose' }}
+        if: ${{ !contains(inputs.mode, 'apk') && !contains(inputs.mode, 'receiver') && !contains(inputs.mode, 'fcm') && !contains(inputs.mode, 'sse_qa') && inputs.mode != 'rollback' && inputs.mode != 'diagnose' && inputs.mode != 'export_backup' }}
         working-directory: СИСТЕМА_MVP/backend
         env:
           DJANGO_SECRET_KEY: github-production-release-check
@@ -625,7 +627,7 @@ jobs:
           chmod 0600 "$HOME/.ssh/known_hosts"
 
       - name: Send release to the restricted production receiver
-        if: ${{ inputs.mode != 'diagnose' }}
+        if: ${{ inputs.mode != 'diagnose' && inputs.mode != 'export_backup' }}
         env:
           PROD_HOST: ${{ secrets.PROD_HOST }}
           PROD_USER: ${{ secrets.PROD_USER }}
@@ -635,6 +637,43 @@ jobs:
             ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o ConnectTimeout=20 -i "$HOME/.ssh/production_deploy" \
               "$PROD_USER@$PROD_HOST"
+
+      - name: Download server-encrypted backup
+        if: ${{ inputs.mode == 'export_backup' }}
+        timeout-minutes: 22
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USER: ${{ secrets.PROD_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ulimit -f 8388608
+          cd "$RUNNER_TEMP"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+            -i "$HOME/.ssh/production_deploy" "$PROD_USER@$PROD_HOST" \
+            < accounting-release.tar.gz > copper-resources-backup.cms \
+            2> copper-resources-backup.stderr || { echo "Encrypted backup receiver failed"; exit 1; }
+          test -s copper-resources-backup.cms
+          python - <<'PY'
+          with open("copper-resources-backup.cms", "rb") as backup:
+              header = backup.read(15).hex()
+          if header != "3080060b2a864886f70d0109100117":
+              raise SystemExit("response is not a CMS AuthEnvelopedData archive")
+          PY
+          sha256sum copper-resources-backup.cms > copper-resources-backup.sha256
+
+      - name: Upload encrypted backup
+        if: ${{ inputs.mode == 'export_backup' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: copper-resources-backup-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/copper-resources-backup.cms
+            ${{ runner.temp }}/copper-resources-backup.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
       - name: Send diagnostic request without logging plaintext
         id: diagnostic_receiver
@@ -1036,4 +1075,7 @@ jobs:
         if: ${{ always() }}
         run: |
           set -euo pipefail
-          rm -f -- "$RUNNER_TEMP/accounting-release.tar.gz"
+          rm -f -- "$RUNNER_TEMP/accounting-release.tar.gz" \
+            "$RUNNER_TEMP/copper-resources-backup.cms" \
+            "$RUNNER_TEMP/copper-resources-backup.sha256" \
+            "$RUNNER_TEMP/copper-resources-backup.stderr"
