@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
     <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
     <link rel="stylesheet" href="{% static 'css/oup-responsive-layout-v2.css' %}?v=20260718-2">
-    <link rel="stylesheet" href="{% static 'css/oup-excel-v1.css' %}?v=roster-review-3">
+    <link rel="stylesheet" href="{% static 'css/oup-excel-v1.css' %}?v=roster-review-4">
 {% endblock %}
 
 {% block body %}
@@ -67,33 +67,53 @@
                     <h2>Сотрудники, которых нет в 1С</h2>
                     {% if dismissal_error %}
                         <p class="oup-excel-warning">{{ dismissal_error }}</p>
-                    {% elif dismissal_ready %}
-                        <p>К переводу в уволенные — <strong>{{ dismissal_ready }}</strong>.{% if dismissal_blocked %} Требуют сверки — <strong>{{ dismissal_blocked }}</strong>.{% endif %}</p>
-                        {% if can_change_employees %}
-                            <form method="post" class="oup-excel-confirm">
-                                {% csrf_token %}
-                                <input type="hidden" name="draft" value="{{ draft.id }}">
-                                <input type="hidden" name="dismissal_stamp" value="{{ dismissal_stamp }}">
-                                <p id="oup-dismissal-hint">У сотрудников из готового списка отключатся доступы к приложениям. Дата увольнения останется пустой.</p>
-                                <label><input type="checkbox" name="confirm_full_roster" value="yes" required><span>Это актуальный полный список штатных сотрудников компании</span></label>
-                                <div class="oup-excel-actions">
-                                    <button class="admin-button admin-button-danger" name="action" value="dismiss" type="submit" aria-describedby="oup-dismissal-hint">Перевести в уволенные ({{ dismissal_ready }})</button>
-                                </div>
-                            </form>
-                        {% else %}
+                    {% elif missing %}
+                        <p>На решение — <strong>{{ dismissal_ready }}</strong>. Оставлены в штате — <strong>{{ dismissal_kept }}</strong>. Требуют сверки — <strong>{{ dismissal_blocked }}</strong>.</p>
+                        {% if dismissal_ready and can_change_employees %}
+                            <details class="oup-excel-bulk">
+                                <summary>Подтвердить списком ({{ dismissal_ready }})</summary>
+                                <form method="post" class="oup-excel-confirm">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="draft" value="{{ draft.id }}">
+                                    <input type="hidden" name="dismissal_stamp" value="{{ dismissal_stamp }}">
+                                    <p id="oup-dismissal-hint">Сотрудники со статусом «На решение» перейдут в «Уволенные». Доступы отключатся, дата увольнения останется пустой.</p>
+                                    <label><input type="checkbox" name="confirm_full_roster" value="yes" required><span>Это актуальный полный список штатных сотрудников компании</span></label>
+                                    <div class="oup-excel-actions">
+                                        <button class="admin-button admin-button-danger" name="action" value="dismiss" type="submit" aria-describedby="oup-dismissal-hint">Перевести в уволенные ({{ dismissal_ready }})</button>
+                                    </div>
+                                </form>
+                            </details>
+                        {% elif not can_change_employees %}
                             {% include 'includes/oup_editing_access.html' %}
                         {% endif %}
-                    {% elif not dismissal_blocked %}
+                    {% else %}
                         <p>Все действующие штатные сотрудники есть в выгрузке.</p>
                     {% endif %}
                     {% for row in page %}
-                        <article class="oup-excel-row">
+                        <article class="oup-excel-row" id="missing-employee-{{ row.employee.pk }}">
                             <div class="oup-excel-row-heading">
                                 <h3><a href="{% url 'oup_employee_detail' row.employee.pk %}">{{ row.employee.full_name }}</a></h3>
                                 <span>Таб. № {{ row.employee.personnel_number|default:'—' }}</span>
-                                {% if not row.reason %}<strong>К переводу в уволенные</strong>{% endif %}
+                                {% if row.status == 'ready' %}<strong>На решение</strong>{% endif %}
+                                {% if row.status == 'kept' %}<strong>Оставлен в штате</strong>{% endif %}
                             </div>
+                            {% if row.status != 'blocked' %}<p>{{ row.basis }}</p>{% endif %}
                             {% if row.reason %}<p class="oup-excel-warning">{{ row.reason }}</p>{% endif %}
+                            {% if can_change_employees and row.status != 'blocked' %}
+                                <form method="post" class="oup-excel-actions">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="draft" value="{{ draft.id }}">
+                                    <input type="hidden" name="dismissal_stamp" value="{{ dismissal_stamp }}">
+                                    <input type="hidden" name="employee" value="{{ row.employee.pk }}">
+                                    {% if row.status == 'ready' %}
+                                        <button class="admin-button admin-button-secondary" name="action" value="keep_employee" type="submit">Оставить в штате</button>
+                                        <button class="admin-button admin-button-danger" name="action" value="dismiss_one" type="submit"
+                                                data-confirm="Перевести в уволенные сотрудника {{ row.employee.full_name }} (таб. № {{ row.employee.personnel_number }})? Доступы к приложениям отключатся. Дата увольнения останется пустой.">Подтвердить увольнение</button>
+                                    {% else %}
+                                        <button class="admin-button admin-button-secondary" name="action" value="review_employee" type="submit">Вернуть на сверку</button>
+                                    {% endif %}
+                                </form>
+                            {% endif %}
                         </article>
                     {% endfor %}
                 {% else %}

@@ -365,7 +365,7 @@ def build_preview(draft, *, lock=False):
 
 
 def build_dismissal_preview(draft, actor_id, *, lock=False):
-    empty = {'error': '', 'stamp': '', 'rows': [], 'ready': []}
+    empty = {'error': '', 'stamp': '', 'rows': [], 'ready': [], 'kept': 0, 'blocked': 0}
     report_error = draft.get('report_error', 'Загрузите файл заново, чтобы сверить отсутствующих.')
     if report_error:
         return {**empty, 'error': report_error}
@@ -394,6 +394,7 @@ def build_dismissal_preview(draft, actor_id, *, lock=False):
         missing = missing.select_for_update(of=('self',))
     employees = list(missing)
     database_numbers = Counter(employee.personnel_number for employee in employees)
+    kept_ids = set(draft.get('kept_employees', []))
     rows = []
     ready = []
     for employee in employees:
@@ -411,14 +412,24 @@ def build_dismissal_preview(draft, actor_id, *, lock=False):
             blockers = employee_dismissal_blockers(employee)
             if blockers:
                 reason = ' '.join(f"{blocker['title']}. {blocker['detail']}" for blocker in blockers)
-        rows.append({'employee': employee, 'reason': reason})
-        if not reason:
-            ready.append(employee)
+        status = 'kept' if employee.pk in kept_ids else 'blocked' if reason else 'ready'
+        basis = ''
+        if NUMBER_PATTERN.fullmatch(number):
+            basis = f'Табельного номера {number} нет в полной выгрузке 1С «{draft["filename"]}».'
+        row = {'employee': employee, 'reason': reason, 'status': status, 'basis': basis}
+        rows.append(row)
+        if status == 'ready':
+            ready.append(row)
     stamp = _digest([draft['id'], [
-        (row['employee'].pk, row['employee'].personnel_number, row['employee'].updated_at.isoformat(), row['reason'])
+        (row['employee'].pk, row['employee'].personnel_number, row['employee'].updated_at.isoformat(), row['reason'], row['status'])
         for row in rows
     ]])
-    return {'error': '', 'stamp': stamp, 'rows': rows, 'ready': ready}
+    rows = sorted(rows, key=lambda row: ('ready', 'kept', 'blocked').index(row['status']))
+    return {
+        'error': '', 'stamp': stamp, 'rows': rows, 'ready': ready,
+        'kept': sum(row['status'] == 'kept' for row in rows),
+        'blocked': sum(row['status'] == 'blocked' for row in rows),
+    }
 
 
 def save_preview(items, actor):
