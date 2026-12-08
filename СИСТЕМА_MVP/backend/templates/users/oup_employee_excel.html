@@ -1,113 +1,151 @@
 {% extends 'base.html' %}
 {% load static %}
-{% block title %}Обновить сотрудников из 1С · ОУП{% endblock %}
+{% block title %}Сверка сотрудников с 1С · ОУП{% endblock %}
 {% block body_class %}oup-workplace-screen{% endblock %}
 {% block extra_head %}
     {% include 'includes/role_app_pwa_head.html' with role_code='oup' manifest_url='/oup.webmanifest' service_worker_url='/oup-sw.js' legacy_scope='/oup/' theme_color='#A64778' apple_title='ОУП' icon_180='img/pwa/oup-180.png' %}
     <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
     <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
     <link rel="stylesheet" href="{% static 'css/oup-responsive-layout-v2.css' %}?v=20260718-2">
-    <link rel="stylesheet" href="{% static 'css/oup-excel-v1.css' %}">
+    <link rel="stylesheet" href="{% static 'css/oup-excel-v1.css' %}?v=roster-review-3">
 {% endblock %}
 
 {% block body %}
 <div class="admin-shell admin-exports-shell admin-day oup-shell" data-admin-theme>
     {% include 'includes/oup_header.html' %}
-    <main class="admin-console-page oup-page oup-excel">
+    <main class="admin-console-page oup-page oup-excel{% if not draft %} oup-excel--upload{% endif %}">
         <a class="admin-button admin-button-secondary oup-excel-back" href="{% url 'oup_employees' %}">← К сотрудникам</a>
         {% for message in messages %}
             <div class="message {{ message.tags|default:'success' }}" role="status">{{ message }}</div>
         {% endfor %}
 
         <section class="oup-register-card oup-excel-panel">
-            <h1>Обновить сотрудников из 1С</h1>
             {% if not draft %}
-                <p>Выберите выгрузку «Штатные сотрудники». Сначала появится список изменений.</p>
-                <form method="post" enctype="multipart/form-data" class="oup-excel-actions">
+                <h1>Загрузить список сотрудников из 1С</h1>
+                <p>Выберите выгрузку «Штатные сотрудники». Сначала появится результат сверки.</p>
+                <form method="post" enctype="multipart/form-data" class="oup-excel-upload">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="upload">
                     <div class="field">
-                        <label for="workbook">Выгрузка из 1С (.xlsx)</label>
+                        <label for="workbook">Выгрузка 1С (.xlsx)</label>
                         <input type="file" id="workbook" name="workbook" accept=".xlsx" required>
                     </div>
                     <button class="admin-button admin-button-primary" type="submit">Проверить файл</button>
                 </form>
             {% else %}
-                <p class="oup-excel-filename">{{ draft.filename }} · {{ draft.rows|length }} строк</p>
-                {% if draft.result %}
-                    <p class="message success" role="status">Изменения применены. Обновлено {{ draft.result.updated|default:0 }}, добавлено {{ draft.result.created|default:0 }}.</p>
-                {% endif %}
-                <div class="oup-metrics oup-excel-metrics" aria-label="Результат проверки файла">
-                    <div class="oup-metric is-primary"><span>Обновятся</span><strong>{{ updated }}</strong></div>
-                    <div class="oup-metric is-success"><span>Добавятся</span><strong>{{ created }}</strong></div>
-                    <div class="oup-metric is-warning"><span>На сверку</span><strong>{{ review }}</strong></div>
-                    <div class="oup-metric is-neutral"><span>Без изменений</span><strong>{{ unchanged }}</strong></div>
-                </div>
-                {% if ready %}
-                    {% if can_change_employees %}
-                        {% if review %}<p>Строки на сверке останутся в списке. Можно применить готовые сейчас.</p>{% endif %}
-                        <div class="oup-excel-actions">
-                            <form method="post">
-                                {% csrf_token %}
-                                <input type="hidden" name="draft" value="{{ draft.id }}">
-                                <input type="hidden" name="stamp" value="{{ stamp }}">
-                                <button class="admin-button admin-button-primary" name="action" value="apply" type="submit">Применить готовые изменения ({{ ready }})</button>
-                            </form>
-                            <form method="post">
-                                {% csrf_token %}
-                                <input type="hidden" name="draft" value="{{ draft.id }}">
-                                <button class="admin-button admin-button-secondary" name="action" value="discard" type="submit">Выбрать другой файл</button>
-                            </form>
-                        </div>
-                    {% else %}
-                        {% include 'includes/oup_editing_access.html' %}
-                    {% endif %}
-                {% endif %}
-                {% if not ready or not can_change_employees %}
-                    <form method="post" class="oup-excel-actions">
+                <div class="oup-excel-heading-actions">
+                    <div>
+                        <h1>Результат сверки с 1С</h1>
+                        <p class="oup-excel-filename">{{ draft.filename }} · строк в файле {{ draft.rows|length }}</p>
+                    </div>
+                    <form method="post">
                         {% csrf_token %}
                         <input type="hidden" name="draft" value="{{ draft.id }}">
                         <button class="admin-button admin-button-secondary" name="action" value="discard" type="submit">Выбрать другой файл</button>
                     </form>
-                {% endif %}
+                </div>
+                <nav class="oup-metrics oup-excel-metrics" aria-label="Результат проверки файла">
+                    <a class="oup-metric is-success" href="?group=ready#oup-excel-rows"{% if group == 'ready' %} aria-current="page"{% endif %}>
+                        <span>Новые</span><strong>{{ ready }}</strong>
+                    </a>
+                    <a class="oup-metric is-neutral" href="?group=existing#oup-excel-rows"{% if group == 'existing' %} aria-current="page"{% endif %}>
+                        <span>Уже в базе</span><strong>{{ existing }}</strong>
+                    </a>
+                    <a class="oup-metric is-warning" href="?group=missing#oup-excel-rows"{% if group == 'missing' %} aria-current="page"{% endif %}>
+                        <span>Нет в 1С</span><strong>{% if dismissal_error %}—{% else %}{{ missing }}{% endif %}</strong>
+                    </a>
+                    <a class="oup-metric is-warning" href="?group=review#oup-excel-rows"{% if group == 'review' %} aria-current="page"{% endif %}>
+                        <span>На сверку</span><strong>{{ review }}</strong>
+                    </a>
+                </nav>
             {% endif %}
         </section>
 
         {% if draft %}
-            <section id="oup-excel-rows" class="oup-register-card oup-excel-panel" aria-label="Строки выгрузки">
-                <nav class="oup-excel-actions oup-excel-tabs" aria-label="Отбор строк">
-                    <a class="admin-button {% if group == 'ready' %}admin-button-primary{% else %}admin-button-secondary{% endif %}"
-                       {% if group == 'ready' %}aria-current="page"{% endif %} href="?group=ready#oup-excel-rows">Готовы {{ ready }}</a>
-                    <a class="admin-button {% if group == 'review' %}admin-button-primary{% else %}admin-button-secondary{% endif %}"
-                       {% if group == 'review' %}aria-current="page"{% endif %} href="?group=review#oup-excel-rows">На сверку {{ review }}</a>
-                    {% if notes %}
-                        <a class="admin-button {% if group == 'notes' %}admin-button-primary{% else %}admin-button-secondary{% endif %}"
-                           {% if group == 'notes' %}aria-current="page"{% endif %} href="?group=notes#oup-excel-rows">Примечания {{ notes }}</a>
-                    {% endif %}
-                    {% if skipped %}
-                        <a class="admin-button {% if group == 'skipped' %}admin-button-primary{% else %}admin-button-secondary{% endif %}"
-                           {% if group == 'skipped' %}aria-current="page"{% endif %} href="?group=skipped#oup-excel-rows">Пропущены {{ skipped }}</a>
-                    {% endif %}
-                </nav>
-                {% for item in page %}
-                    <article class="oup-excel-row" id="excel-row-{{ item.line }}">
-                        <div class="oup-excel-row-heading">
-                            <h2>{{ item.full_name|default:'ФИО отсутствует' }}</h2>
-                            <span>Таб. № {{ item.personnel_number|default:'—' }} · строка {{ item.line }}</span>
-                        </div>
-                        {% if item.status == 'skipped' %}
-                            <form method="post" class="oup-excel-actions">
+            <section id="oup-excel-rows" class="oup-register-card oup-excel-panel" aria-label="Результаты сверки">
+                {% if group == 'missing' %}
+                    <h2>Сотрудники, которых нет в 1С</h2>
+                    {% if dismissal_error %}
+                        <p class="oup-excel-warning">{{ dismissal_error }}</p>
+                    {% elif dismissal_ready %}
+                        <p>К переводу в уволенные — <strong>{{ dismissal_ready }}</strong>.{% if dismissal_blocked %} Требуют сверки — <strong>{{ dismissal_blocked }}</strong>.{% endif %}</p>
+                        {% if can_change_employees %}
+                            <form method="post" class="oup-excel-confirm">
                                 {% csrf_token %}
                                 <input type="hidden" name="draft" value="{{ draft.id }}">
-                                <input type="hidden" name="stamp" value="{{ stamp }}">
-                                <input type="hidden" name="line" value="{{ item.line }}">
-                                <button class="admin-button admin-button-secondary" name="action" value="restore" type="submit">Вернуть на проверку</button>
+                                <input type="hidden" name="dismissal_stamp" value="{{ dismissal_stamp }}">
+                                <p id="oup-dismissal-hint">У сотрудников из готового списка отключатся доступы к приложениям. Дата увольнения останется пустой.</p>
+                                <label><input type="checkbox" name="confirm_full_roster" value="yes" required><span>Это актуальный полный список штатных сотрудников компании</span></label>
+                                <div class="oup-excel-actions">
+                                    <button class="admin-button admin-button-danger" name="action" value="dismiss" type="submit" aria-describedby="oup-dismissal-hint">Перевести в уволенные ({{ dismissal_ready }})</button>
+                                </div>
                             </form>
                         {% else %}
-                            {% if item.reason %}<p class="oup-excel-warning">{{ item.reason }}</p>{% endif %}
-                            {% for reason in item.review %}<p class="oup-excel-warning">{{ reason }}</p>{% endfor %}
-                            {% if item.status == 'created' %}<p>Будет создана карточка сотрудника.</p>{% endif %}
-                            {% if item.status == 'blocked' or item.status == 'review' %}
+                            {% include 'includes/oup_editing_access.html' %}
+                        {% endif %}
+                    {% elif not dismissal_blocked %}
+                        <p>Все действующие штатные сотрудники есть в выгрузке.</p>
+                    {% endif %}
+                    {% for row in page %}
+                        <article class="oup-excel-row">
+                            <div class="oup-excel-row-heading">
+                                <h3><a href="{% url 'oup_employee_detail' row.employee.pk %}">{{ row.employee.full_name }}</a></h3>
+                                <span>Таб. № {{ row.employee.personnel_number|default:'—' }}</span>
+                                {% if not row.reason %}<strong>К переводу в уволенные</strong>{% endif %}
+                            </div>
+                            {% if row.reason %}<p class="oup-excel-warning">{{ row.reason }}</p>{% endif %}
+                        </article>
+                    {% endfor %}
+                {% else %}
+                    <div class="oup-excel-heading-actions">
+                        {% if group == 'ready' %}
+                            <h2>Новые сотрудники</h2>
+                            {% if ready and can_change_employees %}
+                                <form method="post">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="draft" value="{{ draft.id }}">
+                                    <input type="hidden" name="stamp" value="{{ stamp }}">
+                                    <button class="admin-button admin-button-primary" name="action" value="apply" type="submit">Добавить сотрудников ({{ ready }})</button>
+                                </form>
+                            {% endif %}
+                        {% elif group == 'existing' %}
+                            <h2>Сотрудники, которые уже есть в базе</h2>
+                        {% elif group == 'skipped' %}
+                            <h2>Пропущенные строки</h2>
+                        {% else %}
+                            <h2>Строки, которые нужно сверить</h2>
+                            {% if skipped %}<a href="?group=skipped#oup-excel-rows">Пропущены {{ skipped }}</a>{% endif %}
+                        {% endif %}
+                    </div>
+                    {% if group == 'existing' %}
+                        <p>Карточки, телефоны и доступы этих сотрудников сохраняются.</p>
+                    {% elif group == 'ready' and ready and not can_change_employees %}
+                        {% include 'includes/oup_editing_access.html' %}
+                    {% endif %}
+                    {% for item in page %}
+                        <article class="oup-excel-row" id="excel-row-{{ item.line }}">
+                            <div class="oup-excel-row-heading">
+                                <h3>
+                                    {% if item.status == 'existing' %}
+                                        <a href="{% url 'oup_employee_detail' item.employee.pk %}">{{ item.employee.full_name }}</a>
+                                    {% else %}
+                                        {{ item.full_name|default:'ФИО отсутствует' }}
+                                    {% endif %}
+                                </h3>
+                                <span>Таб. № {{ item.personnel_number|default:'—' }} · строка {{ item.line }}</span>
+                                {% if item.status == 'existing' %}<span>{{ item.employee.get_status_display }}</span>{% endif %}
+                            </div>
+                            {% if item.status == 'skipped' %}
+                                <form method="post" class="oup-excel-actions">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="draft" value="{{ draft.id }}">
+                                    <input type="hidden" name="stamp" value="{{ stamp }}">
+                                    <input type="hidden" name="line" value="{{ item.line }}">
+                                    <button class="admin-button admin-button-secondary" name="action" value="restore" type="submit">Вернуть на проверку</button>
+                                </form>
+                            {% elif item.status == 'blocked' or item.status == 'review' %}
+                                {% if item.reason %}<p class="oup-excel-warning">{{ item.reason }}</p>{% endif %}
+                                {% for reason in item.review %}<p class="oup-excel-warning">{{ reason }}</p>{% endfor %}
                                 {% if item.source_birth or item.source_position or item.source_department %}
                                     <p>Из файла · {{ item.source_birth }}{% if item.source_position %} · {{ item.source_position }}{% endif %}{% if item.source_department %} · {{ item.source_department }}{% endif %}</p>
                                 {% endif %}
@@ -119,23 +157,13 @@
                                         {% endfor %}
                                     </ul>
                                 {% endif %}
-                            {% endif %}
-                            {% if item.changes %}
-                                <dl class="oup-excel-changes">
-                                    {% for label, before, after in item.changes %}
-                                        <div><dt>{{ label }}</dt><dd>{% if before != '—' %}<span>{{ before }} → </span>{% endif %}<strong>{{ after }}</strong></dd></div>
-                                    {% endfor %}
-                                </dl>
-                            {% endif %}
-                            {% for note in item.notes %}<p>{{ note }}</p>{% endfor %}
-                            {% if item.status == 'blocked' or item.status == 'review' %}
                                 <form method="post" class="oup-excel-actions">
                                     {% csrf_token %}
                                     <input type="hidden" name="draft" value="{{ draft.id }}">
                                     <input type="hidden" name="stamp" value="{{ stamp }}">
                                     <input type="hidden" name="line" value="{{ item.line }}">
                                     {% if item.status == 'review' %}
-                                        <button class="admin-button admin-button-primary" name="action" value="approve" type="submit">{% if item.employee %}Подтвердить изменения{% else %}Подтвердить новую карточку{% endif %}</button>
+                                        <button class="admin-button admin-button-primary" name="action" value="approve" type="submit">Подтвердить новую карточку</button>
                                     {% endif %}
                                     <button class="admin-button admin-button-secondary" name="action" value="skip" type="submit">Пропустить</button>
                                 </form>
@@ -154,12 +182,21 @@
                                     </form>
                                 </details>
                             {% endif %}
-                        {% endif %}
-                    </article>
-                {% empty %}
-                    <p>В этом списке нет строк.</p>
-                {% endfor %}
-
+                            {% if item.details %}
+                                <details class="oup-excel-number">
+                                    <summary>Данные новой карточки</summary>
+                                    <dl class="oup-excel-changes">
+                                        {% for label, value in item.details %}
+                                            <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+                                        {% endfor %}
+                                    </dl>
+                                </details>
+                            {% endif %}
+                        </article>
+                    {% empty %}
+                        {% if group == 'ready' %}<p>Новых сотрудников нет.</p>{% else %}<p>В этом списке нет строк.</p>{% endif %}
+                    {% endfor %}
+                {% endif %}
                 {% if page.has_other_pages %}
                     <nav class="oup-excel-actions" aria-label="Страницы списка">
                         {% if page.has_previous %}<a class="admin-button admin-button-secondary" href="?group={{ group }}&amp;page={{ page.previous_page_number }}#oup-excel-rows">Назад</a>{% endif %}

@@ -1,13 +1,20 @@
 from datetime import date
 from io import BytesIO
+from unittest.mock import patch
 
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 from openpyxl import Workbook
 
+from shifts.models import EmployeeShift
+
+from . import oup_views
+
 from .models import AdminActionLog, Employee, EmployeeAccess, PersonnelDepartment, PersonnelPosition, Role
-from .oup_undo import OUP_ACTION_BULK_EMPLOYEE_CREATED, OUP_ACTION_BULK_EMPLOYEE_UPDATED
+from .oup_undo import OUP_ACTION_BULK_EMPLOYEE_CREATED, OUP_ACTION_BULK_EMPLOYEE_UPDATED, OUP_ACTION_EMPLOYEE_DISMISSED
 
 
 HEADERS = (
@@ -40,12 +47,15 @@ class OupExcelTests(TestCase):
         session.save()
         self.url = reverse('oup_employee_excel')
 
-    def upload(self, *rows, start=True):
+    def upload(self, *rows, start=True, declared_count=None):
         if start:
             self.client.post(reverse('oup_shift_start'))
         book = Workbook()
         sheet = book.active
         sheet['A2'] = 'Штатные сотрудники'
+        if declared_count is not None:
+            sheet['A7'] = 'Всего сотрудников'
+            sheet['E7'] = declared_count
         # As in the supplied export, headers start after the report metadata.
         for col, value in enumerate(HEADERS, start=2):
             sheet.cell(row=9, column=col * 2, value=value)
@@ -63,50 +73,59 @@ class OupExcelTests(TestCase):
 
     def action(self, response, action, **data):
         return self.client.post(self.url, {
-            'action': action, 'draft': response.context['draft']['id'], 'stamp': response.context['stamp'], **data,
+            'action': action, 'draft': response.context['draft']['id'], 'stamp': response.context['stamp'],
+            'dismissal_stamp': response.context['dismissal_stamp'], **data,
         }, follow=True)
 
-    def test_preview_apply_and_repeat_with_stable_identity(self):
+    def test_existing_card_and_access_are_preserved_while_new_staff_are_added(self):
+        access = EmployeeAccess.objects.create(
+            employee=self.employee, role=self.access.role,
+            status=EmployeeAccess.Status.ACTIVATED, access_code='836299',
+        )
         row = (
             self.employee.full_name, '0412', 'Мужской', '05.03.1991', None, '+7 (900) 0000012',
             self.position.name, self.department.name, 'График из файла', 'Болезнь', 'СЕКРЕТ-ТЕСТА', 999999,
         )
+        new_row = (
+            'Новый Тестовый Сотрудник', '9911', None, None, '01.12.2026', None,
+            self.position.name, self.department.name,
+        )
         page = self.client.get(reverse('oup_employees'))
         self.assertContains(page, self.url)
-        preview = self.upload(row)
-        self.assertEqual(preview.context['updated'], 1)
-        self.assertContains(preview, '+79000000011')
-        self.assertContains(preview, '+79000000012')
+        preview = self.upload(row, new_row)
+        self.assertEqual(preview.context['existing'], 1)
+        self.assertEqual(preview.context['ready'], 1)
+        self.assertNotContains(preview, '+79000000012')
         self.assertNotContains(preview, 'СЕКРЕТ-ТЕСТА')
         self.assertNotIn('СЕКРЕТ-ТЕСТА', str(self.client.session.get('oup_excel_draft')))
-        self.employee.refresh_from_db()
-        self.assertEqual(self.employee.phone, '+79000000011')
 
+        # A manual edit made after the preview survives and does not block the new hire.
+        self.employee.phone = '+79000000013'
+        self.employee.save(update_fields=['phone', 'updated_at'])
         saved = self.action(preview, 'apply')
-        self.assertContains(saved, 'Изменения применены')
+        self.assertContains(saved, 'Добавлено сотрудников — 1')
         self.employee.refresh_from_db()
-        self.assertEqual(self.employee.phone, '+79000000012')
+        access.refresh_from_db()
+        self.assertEqual(self.employee.phone, '+79000000013')
         self.assertEqual(self.employee.rotation, 'Действующий график')
         self.assertEqual(self.employee.hr_data, 'Существующая запись')
         self.assertEqual(self.employee.status, Employee.Status.ACTIVE)
-        self.assertEqual(self.employee.sex, Employee.Sex.MALE)
-        self.assertTrue(AdminActionLog.objects.filter(
-            actor=self.actor, action_code=OUP_ACTION_BULK_EMPLOYEE_UPDATED, object_id=str(self.employee.pk),
-        ).exists())
+        self.assertEqual(self.employee.sex, Employee.Sex.UNKNOWN)
+        self.assertEqual(access.access_code, '836299')
+        self.assertEqual(access.status, EmployeeAccess.Status.ACTIVATED)
+        self.assertFalse(AdminActionLog.objects.filter(action_code=OUP_ACTION_BULK_EMPLOYEE_UPDATED).exists())
 
-        repeated = self.upload(row, start=False)
+        repeated = self.upload(row, new_row, start=False)
         self.assertEqual(repeated.context['ready'], 0)
-        self.assertEqual(repeated.context['unchanged'], 1)
-        self.assertEqual(AdminActionLog.objects.filter(
-            object_id=str(self.employee.pk), action_code=OUP_ACTION_BULK_EMPLOYEE_UPDATED,
-        ).count(), 1)
+        self.assertEqual(repeated.context['existing'], 2)
+        self.assertEqual(Employee.objects.filter(personnel_number='9911').count(), 1)
 
     def test_new_employee_has_no_access_and_missing_staff_stay_in_directory(self):
         preview = self.upload((
             'Новый Тестовый Сотрудник', '9911', None, None, '01.12.2026', None,
             self.position.name, self.department.name,
         ))
-        self.assertEqual(preview.context['created'], 1)
+        self.assertEqual(preview.context['ready'], 1)
         self.assertFalse(Employee.objects.filter(personnel_number='9911').exists())
         self.action(preview, 'apply')
         new_staff = Employee.objects.get(personnel_number='9911')
@@ -133,33 +152,31 @@ class OupExcelTests(TestCase):
         self.assertContains(preview, self.employee.personnel_number)
         self.assertNotContains(preview, 'Подтвердить новую карточку')
         checked = self.action(preview, 'number', line=11, personnel_number='8732')
-        checked = self.action(checked, 'approve', line=11)
-        self.assertEqual(checked.context['ready'], 1)
-        self.action(checked, 'apply')
+        self.assertEqual(checked.context['existing'], 1)
+        self.assertEqual(checked.context['ready'], 0)
         another.refresh_from_db()
         self.employee.refresh_from_db()
-        self.assertEqual(another.phone, '+79000000019')
+        self.assertEqual(another.phone, '+79000000018')
         self.assertEqual(self.employee.phone, '+79000000011')
         self.assertFalse(Employee.objects.filter(personnel_number='8112').exists())
 
-    def test_duplicate_rows_are_blocked_until_one_is_skipped(self):
-        preview = self.upload(
-            (self.employee.full_name, '0412', None, None, None, '89000000012'),
-            (self.employee.full_name, '0412', None, None, None, '89000000013'),
-        )
+    def test_duplicate_new_rows_are_blocked_until_one_is_skipped(self):
+        row = ('Новый Тестовый Сотрудник', '9911', None, None, '01.12.2026', None,
+               self.position.name, self.department.name)
+        preview = self.upload(row, row, declared_count=2)
         self.assertEqual(preview.context['review'], 2)
         self.assertEqual(preview.context['ready'], 0)
         selected = self.action(preview, 'skip', line=12)
         self.assertEqual(selected.context['ready'], 1)
         self.assertEqual(selected.context['skipped'], 1)
+        self.assertIn('повторяющиеся табельные номера', selected.context['dismissal_error'])
         self.action(selected, 'apply')
-        self.employee.refresh_from_db()
-        self.assertEqual(self.employee.phone, '+79000000012')
+        self.assertEqual(Employee.objects.filter(personnel_number='9911').count(), 1)
 
     def test_differing_names_and_birthdates_cannot_be_confirmed(self):
         preview = self.upload(('Петров Пётр Петрович', '0412', None, '04.03.1991', None, '89000000012'))
         self.assertEqual(preview.context['review'], 1)
-        self.assertContains(preview, 'дата рождения не подтверждает совпадение')
+        self.assertContains(preview, 'ФИО в карточке и в файле различаются')
         approved = self.action(preview, 'approve', line=11)
         self.assertEqual(approved.context['ready'], 0)
         self.assertEqual(approved.context['review'], 1)
@@ -175,19 +192,117 @@ class OupExcelTests(TestCase):
         self.assertContains(preview, 'Кадровое состояние в файле')
         self.assertEqual(preview.context['review'], 2)
 
-    def test_stale_preview_and_closed_period_refuse_to_write(self):
-        row = (self.employee.full_name, '0412', None, None, None, '89000000012')
+    def test_stale_preview_and_closed_period_refuse_to_create(self):
+        row = ('Новый Тестовый Сотрудник', '9911', None, None, '01.12.2026', None,
+               self.position.name, self.department.name)
         preview = self.upload(row, start=False)
         self.assertEqual(preview.context['ready'], 1)
         rejected = self.action(preview, 'apply')
-        self.assertNotContains(rejected, 'Изменения применены')
+        self.assertNotContains(rejected, 'Добавлено сотрудников')
         self.client.post(reverse('oup_shift_start'))
-        self.employee.phone = '+79000000013'
-        self.employee.save(update_fields=['phone', 'updated_at'])
+        Employee.objects.create(full_name=row[0], personnel_number='9911', status=Employee.Status.ACTIVE)
         rejected = self.action(preview, 'apply')
-        self.assertContains(rejected, 'Карточки изменились после предпросмотра')
+        self.assertContains(rejected, 'Карточки изменились после проверки')
+        self.assertEqual(Employee.objects.filter(personnel_number='9911').count(), 1)
+
+    def test_complete_report_dismisses_confirmed_batch_without_date(self):
+        missing = [
+            Employee.objects.create(full_name=name, personnel_number=number, status=Employee.Status.ACTIVE)
+            for name, number in [('Отсутствующий Первый', '1001'), ('Отсутствующий Второй', '1002')]
+        ]
+        access = EmployeeAccess.objects.create(
+            employee=missing[0], role=self.access.role,
+            status=EmployeeAccess.Status.ACTIVATED, access_code='836266',
+        )
+        occupied = Employee.objects.create(
+            full_name='Отсутствующий со сменой', personnel_number='1003', status=Employee.Status.ACTIVE,
+        )
+        shift = EmployeeShift.objects.create(
+            employee=occupied, workplace_code='driver', shift_type='day', opened_at=timezone.now(), opened_by=occupied,
+        )
+        preview = self.upload((self.employee.full_name, '0412'), declared_count=1)
+        self.assertEqual(preview.context['dismissal_ready'], 2)
+        self.assertFalse(Employee.objects.filter(pk__in=[e.pk for e in missing], status=Employee.Status.DISMISSED).exists())
+        absence_tab = self.client.get(self.url, {'group': 'missing'})
+        self.assertContains(absence_tab, 'Перевести в уволенные (2)')
+        self.assertContains(absence_tab, 'Открыта рабочая смена')
+        self.assertContains(self.action(preview, 'dismiss'), 'Подтвердите, что загрузили актуальный полный список')
+        result = self.action(preview, 'dismiss', confirm_full_roster='yes')
+        self.assertContains(result, 'Переведено в уволенные — 2')
+        for person in missing:
+            person.refresh_from_db()
+            self.assertEqual(person.status, Employee.Status.DISMISSED)
+            self.assertFalse(person.is_active)
+            self.assertIsNone(person.dismissed_at)
+            self.assertTrue(AdminActionLog.objects.filter(
+                actor=self.actor, object_id=str(person.pk), action_code=OUP_ACTION_EMPLOYEE_DISMISSED,
+            ).exists())
+        access.refresh_from_db()
+        self.assertFalse(access.is_active)
+        self.assertEqual(access.status, EmployeeAccess.Status.DEACTIVATED)
+        shift.refresh_from_db()
+        self.assertIsNone(shift.closed_at)
+        occupied.refresh_from_db()
+        self.assertEqual(occupied.status, Employee.Status.ACTIVE)
+        self.assertContains(self.client.get(reverse('oup_dismissed_employees')), missing[0].full_name)
+        self.assertEqual(result.context['dismissal_ready'], 0)
+
+    def test_unreconciled_report_never_moves_staff_to_dismissed(self):
+        preview = self.upload(('Несогласованная Строка', '9111'), declared_count=8)
+        self.assertIn('прочитано 1 строк', preview.context['dismissal_error'])
+        self.action(preview, 'dismiss', confirm_full_roster='yes')
         self.employee.refresh_from_db()
-        self.assertEqual(self.employee.phone, '+79000000013')
+        self.assertEqual(self.employee.status, Employee.Status.ACTIVE)
+
+    def test_absence_compares_only_unambiguous_staff_numbers(self):
+        recent = Employee.objects.create(
+            full_name='Второй Штатный', personnel_number='7001', status=Employee.Status.ACTIVE,
+        )
+        reappeared = Employee.objects.create(
+            full_name='Ранее Уволенный', personnel_number='8467', status=Employee.Status.DISMISSED, is_active=False,
+        )
+        preview = self.upload(
+            (self.employee.full_name, '1412', None, '05.03.1991'), (reappeared.full_name, '8467'),
+            declared_count=2,
+        )
+        self.assertEqual(preview.context['existing'], 1)
+        self.assertEqual(preview.context['dismissal_ready'], 1)
+        tab = self.client.get(self.url, {'group': 'missing'})
+        self.assertContains(tab, 'В файле есть такое ФИО с другим номером')
+        self.assertContains(tab, recent.full_name)
+        self.action(preview, 'dismiss', confirm_full_roster='yes')
+        self.employee.refresh_from_db()
+        reappeared.refresh_from_db()
+        self.assertEqual(self.employee.status, Employee.Status.ACTIVE)
+        self.assertEqual(reappeared.status, Employee.Status.DISMISSED)
+
+    def test_changed_dismissal_batch_requires_fresh_review(self):
+        preview = self.upload(('Иной Сотрудник', '9111'), declared_count=1)
+        self.assertEqual(preview.context['dismissal_ready'], 1)
+        Employee.objects.create(full_name='Ещё один сотрудник', personnel_number='2001', status=Employee.Status.ACTIVE)
+        self.assertContains(self.action(preview, 'dismiss', confirm_full_roster='yes'), 'Список отсутствующих изменился')
+        self.employee.refresh_from_db()
+        self.assertEqual(self.employee.status, Employee.Status.ACTIVE)
+
+    def test_batch_dismissal_rolls_back_if_an_employee_becomes_unavailable(self):
+        another = Employee.objects.create(
+            full_name='Последний для сверки', personnel_number='4001', status=Employee.Status.ACTIVE,
+        )
+        preview = self.upload(('Иной Сотрудник', '9111'), declared_count=1)
+        self.assertEqual(preview.context['dismissal_ready'], 2)
+        real_dismiss = oup_views.dismiss_employee
+
+        def fail_second(**kwargs):
+            if kwargs['employee'].pk == another.pk:
+                raise ValidationError('Сотрудник недоступен для увольнения.')
+            return real_dismiss(**kwargs)
+
+        with patch.object(oup_views, 'dismiss_employee', side_effect=fail_second):
+            result = self.action(preview, 'dismiss', confirm_full_roster='yes')
+        self.assertContains(result, 'Сотрудник недоступен для увольнения')
+        self.employee.refresh_from_db()
+        self.assertEqual(self.employee.status, Employee.Status.ACTIVE)
+        self.assertFalse(AdminActionLog.objects.filter(action_code=OUP_ACTION_EMPLOYEE_DISMISSED).exists())
 
     def test_other_role_cannot_open_import(self):
         self.client.session.flush()
