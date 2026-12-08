@@ -1,6 +1,10 @@
-СИСТЕМА_MVP/backend/static/css/oup-excel-v1.css
-СИСТЕМА_MVP/backend/templates/users/oup_employee_excel.html
-СИСТЕМА_MVP/backend/templates/users/oup_employees.html
-СИСТЕМА_MVP/backend/users/oup_excel.py
+СИСТЕМА_MVP/backend/templates/includes/oup_editing_access.html
+СИСТЕМА_MVP/backend/templates/includes/oup_header.html
+СИСТЕМА_MVP/backend/templates/users/employee_card.html
+СИСТЕМА_MVP/backend/templates/users/login.html
+СИСТЕМА_MVP/backend/users/live_monitor.py
+СИСТЕМА_MVP/backend/users/middleware.py
+СИСТЕМА_MVP/backend/users/oup_services.py
 СИСТЕМА_MVP/backend/users/oup_views.py
 СИСТЕМА_MVP/backend/users/urls.py
+СИСТЕМА_MVP/backend/users/views.py

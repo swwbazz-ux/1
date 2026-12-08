@@ -302,12 +302,16 @@ def lock_open_oup_shift(*, employee):
     return shift
 
 
-def _lock_oup_actor(*, employee):
+def lock_oup_write_role():
+    # A short transaction lock shared by both roles. It never acquires the OUP period.
     try:
-        oup_role = Role.objects.select_for_update().get(code=OUP_ROLE_CODE, is_active=True)
+        return Role.objects.select_for_update().get(code=OUP_ROLE_CODE, is_active=True)
     except Role.DoesNotExist as error:
         raise ValidationError('Роль ОУП не настроена.', code='oup_role_unavailable') from error
 
+
+def _lock_oup_actor(*, employee):
+    oup_role = lock_oup_write_role()
     employee = Employee.objects.select_for_update().get(pk=employee.pk)
     if not employee.is_active or employee.status != Employee.Status.ACTIVE:
         raise ValidationError('Сотрудник ОУП неактивен или уволен.')
@@ -332,7 +336,7 @@ def _exact_oup_access_error():
     return ValidationError('Активированный доступ ОУП не найден.')
 
 
-def _lock_exact_oup_actor(*, actor_access_id):
+def _lock_exact_oup_actor(*, actor_access_id, expected_role_code=OUP_ROLE_CODE):
     expected_access = (
         EmployeeAccess.objects
         .filter(pk=actor_access_id)
@@ -361,7 +365,7 @@ def _lock_exact_oup_actor(*, actor_access_id):
         or actor_access.role_id != expected_role_id
     ):
         raise _exact_oup_access_error()
-    if not actor_access.role.is_active or actor_access.role.code != OUP_ROLE_CODE:
+    if not actor_access.role.is_active or actor_access.role.code != expected_role_code:
         raise ValidationError('Роль ОУП не настроена.', code='oup_role_unavailable')
     if not actor.is_active or actor.status != Employee.Status.ACTIVE:
         raise ValidationError('Сотрудник ОУП неактивен или уволен.')
@@ -373,7 +377,16 @@ def _lock_exact_oup_actor(*, actor_access_id):
     return actor, actor_access
 
 
-def lock_oup_write_context(*, employee):
+def lock_oup_write_context(*, employee, administrator_access_id=None):
+    if administrator_access_id is not None:
+        lock_oup_write_role()
+        actor, _access = _lock_exact_oup_actor(
+            actor_access_id=administrator_access_id, expected_role_code=PROTECTED_OUP_ROLE_CODE,
+        )
+        if actor.pk != employee.pk:
+            raise ValidationError('Административная сессия изменилась. Войдите заново.')
+        return actor, None
+
     employee = _lock_oup_actor(employee=employee)
     shift = lock_open_oup_shift(employee=employee)
     return employee, shift
@@ -526,8 +539,8 @@ def employee_dismissal_blockers(employee):
 
 
 @transaction.atomic
-def dismiss_employee(*, employee, actor, dismissed_at, reason=''):
-    actor, _shift = lock_oup_write_context(employee=actor)
+def dismiss_employee(*, employee, actor, dismissed_at, reason='', administrator_access_id=None):
+    actor, _shift = lock_oup_write_context(employee=actor, administrator_access_id=administrator_access_id)
     draft_plan_ids = lock_current_crew_drafts()
 
     employee = Employee.objects.select_for_update().get(pk=employee.pk)

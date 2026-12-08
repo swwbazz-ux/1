@@ -13,6 +13,7 @@ from .pwa_views import (
     system_admin_service_worker_view,
 )
 from .oup_views import (
+    oup_admin_login_view,
     oup_employee_create_view,
     oup_employee_excel_view,
     oup_employee_access_deactivate_view,
@@ -115,6 +116,7 @@ urlpatterns = [
     path('interfaces/', interface_map_view, name='interface_map'),
     path('home/', role_home_view, name='role_home'),
     path('oup/', oup_home_view, name='oup_home'),
+    path('oup/login/admin/', oup_admin_login_view, name='oup_admin_login'),
     path('oup/employees/', oup_employees_view, name='oup_employees'),
     path('oup/employees/new/', oup_employee_create_view, name='oup_employee_create'),
     path('oup/employees/import-1c/', oup_employee_excel_view, name='oup_employee_excel'),

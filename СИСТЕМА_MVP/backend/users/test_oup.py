@@ -271,7 +271,8 @@ class OupWorkplaceTests(TestCase):
         )
         self.assertEqual(lock_calls[employee_lock_index][1], ('self',))
         self.assertEqual(lock_calls[access_lock_index][1], ('self',))
-        self.assertNotIn(Role, locked_models)
+        self.assertEqual(locked_models.count(Role), 1)
+        self.assertLess(locked_models.index(Role), employee_lock_index)
 
     def test_access_deactivation_rejects_stale_employee_mapping_without_writes(self):
         target_employee, target_access = self.create_access_deactivation_target(
@@ -529,16 +530,16 @@ class OupWorkplaceTests(TestCase):
                 self.assertNotIn('employee_access_id', self.client.session)
 
     def test_oup_pages_reject_other_role(self):
-        admin_role = Role.objects.create(code='admin', name='Администратор')
-        admin_employee = Employee.objects.create(full_name='Администратор', status=Employee.Status.ACTIVE)
-        admin_access = EmployeeAccess.objects.create(
-            employee=admin_employee,
-            role=admin_role,
+        role, _ = Role.objects.update_or_create(code='timekeeper', defaults={'name': 'Табельщик', 'is_active': True})
+        employee = Employee.objects.create(full_name='Тестовый Табельщик', status=Employee.Status.ACTIVE)
+        access = EmployeeAccess.objects.create(
+            employee=employee,
+            role=role,
             access_code='100000',
             status=EmployeeAccess.Status.ACTIVATED,
         )
         session = self.client.session
-        session['employee_access_id'] = admin_access.id
+        session['employee_access_id'] = access.id
         session.save()
         response = self.client.get(reverse('oup_employees'))
         self.assertRedirects(response, reverse('role_home'), fetch_redirect_response=False)
@@ -1261,6 +1262,7 @@ class OupWorkplaceTests(TestCase):
         response = self.client.post(
             reverse('oup_employee_detail', args=[employee.id]),
             self.employee_payload(
+                employee_revision=employee.updated_at.isoformat(),
                 full_name='Новое Имя Сотрудника',
                 personnel_number='CR-2001',
                 sex=Employee.Sex.FEMALE,
@@ -1318,6 +1320,7 @@ class OupWorkplaceTests(TestCase):
         response = self.client.post(
             reverse('oup_employee_detail', args=[employee.id]),
             self.employee_payload(
+                employee_revision=employee.updated_at.isoformat(),
                 full_name='Подложно Изменённое Имя',
                 personnel_number=employee.personnel_number,
                 phone=employee.phone,
@@ -1372,6 +1375,7 @@ class OupWorkplaceTests(TestCase):
             response = self.client.post(
                 reverse('oup_employee_detail', args=[employee.id]),
                 self.employee_payload(
+                    employee_revision=employee.updated_at.isoformat(),
                     full_name='Несохраненное Новое Имя',
                     personnel_number=employee.personnel_number,
                 ),
@@ -1397,7 +1401,7 @@ class OupWorkplaceTests(TestCase):
         ):
             response = self.client.post(
                 reverse('oup_employee_detail', args=[employee.id]),
-                {'remove_photo': '1'},
+                {'remove_photo': '1', 'employee_revision': employee.updated_at.isoformat()},
             )
 
         self.assertRedirects(
@@ -1430,6 +1434,7 @@ class OupWorkplaceTests(TestCase):
             response = self.client.post(
                 reverse('oup_employee_detail', args=[employee.id]),
                 self.employee_payload(
+                    employee_revision=employee.updated_at.isoformat(),
                     full_name='Имя Не Должно Сохраниться',
                     personnel_number=employee.personnel_number,
                 ),
@@ -1459,7 +1464,7 @@ class OupWorkplaceTests(TestCase):
         with patch('users.oup_views._require_open_shift', side_effect=archive_target_after_outer_guard):
             response = self.client.post(
                 reverse('oup_employee_detail', args=[employee.id]),
-                {'remove_photo': '1'},
+                {'remove_photo': '1', 'employee_revision': employee.updated_at.isoformat()},
             )
 
         self.assertRedirects(
@@ -1499,6 +1504,7 @@ class OupWorkplaceTests(TestCase):
         response = self.client.post(
             reverse('oup_employee_detail', args=[employee.id]),
             self.employee_payload(
+                employee_revision=employee.updated_at.isoformat(),
                 full_name=employee.full_name,
                 personnel_number=employee.personnel_number,
                 work_category=Employee.WorkCategory.EXCAVATOR_OPERATOR,
