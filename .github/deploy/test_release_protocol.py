@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import sqlite3
 import ssl
 import subprocess
@@ -2343,9 +2344,71 @@ class ReleaseProtocolTests(unittest.TestCase):
         self.assertNotIn("SYSTEMD_HOST_CREDENTIAL_KEY", remove_source)
         self.assertNotIn("credential.secret", remove_source)
 
+    def test_backup_export_request_accepts_no_remote_arguments_or_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "export.tar.gz"
+            subprocess.run(
+                [sys.executable, str(ROOT / ".github/deploy/build_release.py"), "--root", str(ROOT),
+                 "--files", str(ROOT / ".github/deploy/production-files.txt"), "--output", str(output),
+                 "--commit", "a" * 40, "--mode", receiver.ARCHIVE_MODE],
+                check=True, capture_output=True,
+            )
+            manifest, payload = receiver.load_release(output)
+            self.assertEqual(manifest["mode"], receiver.ARCHIVE_MODE)
+            self.assertEqual(manifest["metadata"], {})
+            self.assertFalse(payload)
+            with self.assertRaises(receiver.ReleaseError):
+                receiver.validate_mode_contract({**manifest, "metadata": {"source": "/etc/shadow"}}, {})
+            with self.assertRaises(receiver.ReleaseError):
+                receiver.validate_target("export/files", receiver.ARCHIVE_MODE)
+        with mock.patch.object(receiver, "ARCHIVE_DEADLINE", receiver.datetime.min.replace(
+            tzinfo=receiver.timezone.utc
+        )), mock.patch.object(receiver, "database_settings") as database_settings:
+            with self.assertRaisesRegex(receiver.ReleaseError, "window has expired"):
+                receiver.export_backup("a" * 40, io.BytesIO())
+            database_settings.assert_not_called()
+
+    def test_backup_stream_is_authenticated_and_fails_if_source_fails(self):
+        openssl = shutil.which("openssl")
+        if openssl is None and os.name == "nt":
+            candidate = Path("C:/Program Files/Git/usr/bin/openssl.exe")
+            if candidate.is_file():
+                openssl = str(candidate)
+        if openssl is None:
+            self.skipTest("OpenSSL is unavailable")
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(
+            receiver, "DIAGNOSTIC_OPENSSL", Path(openssl)
+        ):
+            base = Path(temporary)
+            cert, key = base / "owner.pem", base / "key.pem"
+            subprocess.run(
+                [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                 "-subj", "/CN=Backup protocol test", "-keyout", str(key), "-out", str(cert)],
+                check=True, capture_output=True,
+            )
+            encrypted = base / "backup.cms"
+            payload = b"example backup data" * 100
+            source = [sys.executable, "-c", f"import sys; sys.stdout.buffer.write({payload!r})"]
+            with encrypted.open("wb") as stream:
+                receiver.stream_encrypted_backup(source, cert, stream)
+            ciphertext = encrypted.read_bytes()
+            self.assertTrue(ciphertext.startswith(bytes.fromhex("3080060b2a864886f70d0109100117")))
+            self.assertNotIn(payload, ciphertext)
+            decrypt = [openssl, "cms", "-decrypt", "-binary", "-inform", "DER",
+                       "-recip", str(cert), "-inkey", str(key), "-in", str(encrypted)]
+            self.assertEqual(subprocess.check_output(decrypt), payload)
+            tampered = bytearray(ciphertext)
+            tampered[len(tampered) - 25] ^= 1
+            encrypted.write_bytes(tampered)
+            self.assertNotEqual(subprocess.run(decrypt, capture_output=True).returncode, 0)
+            with encrypted.open("wb") as stream, self.assertRaisesRegex(
+                receiver.ReleaseError, "archive creation or encryption failed"
+            ):
+                receiver.stream_encrypted_backup([sys.executable, "-c", "raise SystemExit(3)"], cert, stream)
+
     def test_sensitive_modes_require_control_branch_and_actions_are_sha_pinned(self):
         workflow = (ROOT / ".github" / "workflows" / "production-deploy.yml").read_text(encoding="utf-8")
-        self.assertIn('[[ "$MODE" == "update_receiver" || "$MODE" == "diagnose" || "$MODE" == *fcm || "$MODE" == *sse_qa* || "$MODE" == *sse_production ]]', workflow)
+        self.assertIn('[[ "$MODE" == "update_receiver" || "$MODE" == "diagnose" || "$MODE" == "export_backup" || "$MODE" == *fcm || "$MODE" == *sse_qa* || "$MODE" == *sse_production ]]', workflow)
         self.assertIn('test "$GITHUB_REF_NAME" = "codex/github-production-deploy-20260916"', workflow)
         uses_lines = [line.strip() for line in workflow.splitlines() if line.strip().startswith("uses:")]
         self.assertTrue(uses_lines)

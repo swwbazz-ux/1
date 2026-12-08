@@ -48,6 +48,7 @@ MODES = {
     "remove_sse_qa",
     "repair_sse_qa_seed",
     "diagnose",
+    "export_backup",
     "rollback",
 }
 
@@ -361,6 +362,8 @@ def main() -> None:
             raise SystemExit("rollback mode requires --rollback-id github-...")
         paths: list[tuple[PurePosixPath, Path]] = []
         metadata["rollback_id"] = args.rollback_id
+    elif args.mode == "export_backup":
+        paths = []
     elif args.mode == "diagnose":
         if not args.event_file:
             raise SystemExit("diagnose mode requires --event-file")
