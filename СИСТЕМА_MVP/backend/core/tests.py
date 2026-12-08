@@ -219,14 +219,24 @@ class OperationalStateVersionViewTests(TestCase):
     def test_equipment_save_bumps_operational_state_version(self):
         equipment_type = EquipmentType.objects.create(name='Экскаватор')
 
-        Equipment.objects.create(equipment_type=equipment_type, garage_number='Э-99', is_active=True)
+        equipment = Equipment.objects.create(equipment_type=equipment_type, garage_number='Э-99', is_active=True)
 
         state = OperationalStateVersion.objects.get(key='production')
-        self.assertGreaterEqual(state.version, 1)
-        self.assertEqual(state.reason, 'Equipment:save')
-        event = OperationalStateEvent.objects.filter(event_type='equipment_changed').latest('version')
+        event = OperationalStateEvent.objects.get(
+            key=state.key,
+            event_type='equipment_changed',
+            object_id=str(equipment.pk),
+        )
+        self.assertEqual(event.reason, 'Equipment:save')
         self.assertEqual(event.object_type, 'Equipment')
         self.assertEqual(event.payload['action'], 'save')
+
+        catalog_event = OperationalStateEvent.objects.get(key=state.key, version=state.version)
+        self.assertLess(event.version, catalog_event.version)
+        self.assertEqual(state.reason, 'DriverExcavatorCatalog:changed')
+        self.assertEqual(catalog_event.reason, state.reason)
+        self.assertEqual(catalog_event.event_type, 'driver_catalog_changed')
+        self.assertEqual(catalog_event.payload, {'role_code': 'driver'})
 
     def test_assignment_event_carries_assignment_id_in_object_id(self):
         """Экран Водителя склеивает раннее событие и разметку по этому номеру.

@@ -55,6 +55,7 @@
                 <div class="employee-list-actions">
                     <span class="admin-chip" data-oup-visible-count>{{ employees|length }} найдено</span>
                     {% if scope != 'dismissed' %}
+                        <a class="admin-button admin-button-secondary" href="{% url 'oup_employee_excel' %}">Обновить из 1С</a>
                         {% if can_change_employees %}
                             <a class="admin-button admin-button-primary" href="{% url 'oup_employee_create' %}">Создать сотрудника</a>
                         {% else %}
