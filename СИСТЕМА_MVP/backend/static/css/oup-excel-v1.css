@@ -67,6 +67,19 @@
     gap: 10px 16px;
 }
 
+.oup-excel-next {
+    display: grid;
+    gap: 10px;
+    padding-block: 10px;
+    border-block: 1px solid var(--admin-border);
+    scroll-margin-top: 12px;
+}
+
+.oup-excel-next .admin-button {
+    max-width: 100%;
+    white-space: normal;
+}
+
 .oup-excel-confirm {
     display: grid;
     gap: 10px;

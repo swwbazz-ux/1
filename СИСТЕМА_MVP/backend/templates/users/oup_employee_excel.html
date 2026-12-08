@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
     <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
     <link rel="stylesheet" href="{% static 'css/oup-responsive-layout-v2.css' %}?v=20260718-2">
-    <link rel="stylesheet" href="{% static 'css/oup-excel-v1.css' %}?v=roster-review-4">
+    <link rel="stylesheet" href="{% static 'css/oup-excel-v1.css' %}?v=roster-review-5">
 {% endblock %}
 
 {% block body %}
@@ -44,6 +44,36 @@
                         <button class="admin-button admin-button-secondary" name="action" value="discard" type="submit">Выбрать другой файл</button>
                     </form>
                 </div>
+                <div id="oup-excel-rows" class="oup-excel-next">
+                    {% if ready %}
+                        <div class="oup-excel-heading-actions">
+                            <p>{% if can_change_employees %}Одна кнопка добавит все готовые карточки из файла.{% else %}Готовы к добавлению — {{ ready }}. Для записи нужны права редактирования.{% endif %}</p>
+                            {% if can_change_employees %}
+                                <form method="post" class="oup-excel-actions">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="draft" value="{{ draft.id }}">
+                                    <input type="hidden" name="stamp" value="{{ stamp }}">
+                                    <button class="admin-button admin-button-primary" name="action" value="apply" type="submit">Добавить сотрудников ({{ ready }})</button>
+                                </form>
+                            {% endif %}
+                        </div>
+                        {% if not can_change_employees %}
+                            {% include 'includes/oup_editing_access.html' %}
+                        {% endif %}
+                    {% elif review %}
+                        <div class="oup-excel-heading-actions">
+                            <p>Чтобы закончить импорт, проверьте строки, отмеченные для сверки.</p>
+                            <a class="admin-button admin-button-primary" href="?group=review#oup-excel-list">Перейти к сверке ({{ review }})</a>
+                        </div>
+                    {% elif skipped %}
+                        <div class="oup-excel-heading-actions">
+                            <p>Готовых к добавлению сотрудников нет. Пропущенные строки можно вернуть на сверку.</p>
+                            <a class="admin-button admin-button-secondary" href="?group=skipped#oup-excel-list">Пропущенные строки ({{ skipped }})</a>
+                        </div>
+                    {% else %}
+                        <p>Все сотрудники из файла уже есть в базе.</p>
+                    {% endif %}
+                </div>
                 <nav class="oup-metrics oup-excel-metrics" aria-label="Результат проверки файла">
                     <a class="oup-metric is-success" href="?group=ready#oup-excel-rows"{% if group == 'ready' %} aria-current="page"{% endif %}>
                         <span>Новые</span><strong>{{ ready }}</strong>
@@ -62,7 +92,7 @@
         </section>
 
         {% if draft %}
-            <section id="oup-excel-rows" class="oup-register-card oup-excel-panel" aria-label="Результаты сверки">
+            <section id="oup-excel-list" class="oup-register-card oup-excel-panel" aria-label="Результаты сверки">
                 {% if group == 'missing' %}
                     <h2>Сотрудники, которых нет в 1С</h2>
                     {% if dismissal_error %}
@@ -83,7 +113,7 @@
                                     </div>
                                 </form>
                             </details>
-                        {% elif not can_change_employees %}
+                        {% elif not can_change_employees and not ready %}
                             {% include 'includes/oup_editing_access.html' %}
                         {% endif %}
                     {% else %}
@@ -120,14 +150,6 @@
                     <div class="oup-excel-heading-actions">
                         {% if group == 'ready' %}
                             <h2>Новые сотрудники</h2>
-                            {% if ready and can_change_employees %}
-                                <form method="post">
-                                    {% csrf_token %}
-                                    <input type="hidden" name="draft" value="{{ draft.id }}">
-                                    <input type="hidden" name="stamp" value="{{ stamp }}">
-                                    <button class="admin-button admin-button-primary" name="action" value="apply" type="submit">Добавить сотрудников ({{ ready }})</button>
-                                </form>
-                            {% endif %}
                         {% elif group == 'existing' %}
                             <h2>Сотрудники, которые уже есть в базе</h2>
                         {% elif group == 'skipped' %}
@@ -139,8 +161,6 @@
                     </div>
                     {% if group == 'existing' %}
                         <p>Карточки, телефоны и доступы этих сотрудников сохраняются.</p>
-                    {% elif group == 'ready' and ready and not can_change_employees %}
-                        {% include 'includes/oup_editing_access.html' %}
                     {% endif %}
                     {% for item in page %}
                         <article class="oup-excel-row" id="excel-row-{{ item.line }}">
