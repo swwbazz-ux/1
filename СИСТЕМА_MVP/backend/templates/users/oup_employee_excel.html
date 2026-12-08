@@ -7,7 +7,10 @@
     <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
     <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
     <link rel="stylesheet" href="{% static 'css/oup-responsive-layout-v2.css' %}?v=20260718-2">
-    <link rel="stylesheet" href="{% static 'css/oup-excel-v1.css' %}?v=roster-review-5">
+    <link rel="stylesheet" href="{% static 'css/oup-excel-v1.css' %}?v=roster-review-6">
+    {% if not draft %}
+        <script src="{% static 'js/oup-excel-upload.js' %}?v=1" defer></script>
+    {% endif %}
 {% endblock %}
 
 {% block body %}
@@ -21,14 +24,17 @@
 
         <section class="oup-register-card oup-excel-panel">
             {% if not draft %}
-                <h1>Загрузить список сотрудников из 1С</h1>
-                <p>Выберите выгрузку «Штатные сотрудники». Сначала появится результат сверки.</p>
-                <form method="post" enctype="multipart/form-data" class="oup-excel-upload">
+                <h1>Сверка сотрудников с 1С</h1>
+                <p id="oup-excel-upload-hint">Нужна выгрузка «Штатные сотрудники» в формате .xlsx. После проверки увидите, кого можно добавить и какие строки требуют сверки.</p>
+                <form method="post" enctype="multipart/form-data" class="oup-excel-upload" data-oup-excel-upload>
                     {% csrf_token %}
                     <input type="hidden" name="action" value="upload">
-                    <div class="field">
-                        <label for="workbook">Выгрузка 1С (.xlsx)</label>
-                        <input type="file" id="workbook" name="workbook" accept=".xlsx" required>
+                    <div class="oup-excel-file">
+                        <input type="file" id="workbook" name="workbook" accept=".xlsx" required
+                               aria-labelledby="oup-excel-picker" aria-describedby="oup-excel-upload-hint">
+                        <label for="workbook" id="oup-excel-picker" class="admin-button admin-button-primary"
+                               data-replace-label="Выбрать другой файл" hidden>Выбрать Excel-файл</label>
+                        <span class="oup-excel-filename" data-selected-file role="status" hidden>Файл не выбран</span>
                     </div>
                     <button class="admin-button admin-button-primary" type="submit">Проверить файл</button>
                 </form>
