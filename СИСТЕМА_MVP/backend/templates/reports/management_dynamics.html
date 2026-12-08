@@ -1,13 +1,13 @@
-{% extends "base.html" %}
+{% extends "reports/management_linked_base.html" %}
 
 {% block title %}Динамика экскаваторов{% endblock %}
 {% block body_class %}dispatcher-control-screen management-dynamics-page{% endblock %}
 
 {% block body %}
 <main class="dispatcher-shell dispatcher-analytics-shell management-linked-report" data-dispatcher-theme>
-    <section class="dispatcher-analytics-board management-dashboard-board management-linked-report-board" aria-label="Динамика экскаваторов" data-management-dynamics-refresh-root>
+    <section class="dispatcher-analytics-board management-dashboard-board management-linked-report-board" aria-label="Динамика экскаваторов"{% if access.role.code == 'dispatcher' or access.role.code == 'mechanic' or request.mining_master_tablet_control %} data-management-dynamics-refresh-root{% endif %}>
         {% include "reports/includes/management_report_header.html" with active="dynamics" title="Динамика экскаваторов" subtitle="Выработка экскаваторов по периоду, сменам, часам и месяцам." section_label="Динамика" %}
-        <div class="management-linked-report-content management-dynamics-content">
+        <div class="management-linked-report-content management-dynamics-content"{% if access.role.code != 'dispatcher' and access.role.code != 'mechanic' and not request.mining_master_tablet_control %} data-management-dynamics-refresh-root{% endif %}>
             <form id="management-dynamics-filter-form" class="dispatcher-report-filters management-dashboard-filters management-dynamics-filters" method="get" data-auto-filter-form>
                 <label>
                     <span>С даты</span>
@@ -218,9 +218,10 @@
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script>
+<script data-management-tab-script>
 (function () {
     "use strict";
+    var lifetime = window.ManagementTabs?.signal;
 
     function initAutoFilterForm(form) {
         if (!form || form.dataset.managementDynamicsAutoFilterBound === "1") {
@@ -439,7 +440,7 @@
             if (event.key === "Escape") {
                 setSelectorOpen(false);
             }
-        });
+        }, {signal: lifetime});
 
         if (selectorClose) {
             selectorClose.addEventListener("click", function () {
@@ -454,7 +455,7 @@
             if (!form.contains(event.target)) {
                 setSelectorOpen(false);
             }
-        });
+        }, {signal: lifetime});
 
         form.querySelectorAll("input").forEach(function (input) {
             var inputType = (input.getAttribute("type") || "text").toLowerCase();
@@ -788,7 +789,8 @@
         if (!root || !window.fetch || !window.DOMParser) {
             return Promise.resolve({deferred: true, reason: "management_dynamics_refresh_unavailable"});
         }
-        var url = new URL(window.location.href);
+        var requestedPage = window.location.href;
+        var url = new URL(requestedPage);
         url.searchParams.set("_management_dynamics_refresh", String(Date.now()));
 
         return window.fetch(url.toString(), {
@@ -802,6 +804,9 @@
             }
             return response.text();
         }).then(function (html) {
+            if (!root.isConnected || window.location.href !== requestedPage) {
+                return {deferred: true, reason: "management_dynamics_filters_changed"};
+            }
             var doc = new DOMParser().parseFromString(html, "text/html");
             var fresh = doc.querySelector("[data-management-dynamics-refresh-root]");
             if (!fresh) {
@@ -812,6 +817,10 @@
                 closeManagementDynamicsChartOverlay(false);
             }
             root.innerHTML = fresh.innerHTML;
+            if (window.ManagementTabs) {
+                var headerSelector = "[data-management-workplace-header]";
+                window.ManagementTabs.updateHeader(document.querySelector(headerSelector), doc.querySelector(headerSelector));
+            }
             rebindManagementDynamicsControls(root);
             if (reopenChartOverlay) {
                 window.__managementDynamicsReopenChartOverlay = false;
@@ -836,6 +845,11 @@
         });
     }
 
+    lifetime?.addEventListener("abort", function () {
+        closeManagementDynamicsChartOverlay(false);
+        window.__managementDynamicsReopenChartOverlay = false;
+        delete window.refreshManagementDynamicsFromServer;
+    }, {once: true});
     rebindManagementDynamicsControls(document);
     window.refreshManagementDynamicsFromServer = refreshManagementDynamicsFromServer;
     window.applyOperationalStateRefresh = function () {

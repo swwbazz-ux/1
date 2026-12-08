@@ -1,6 +1,8 @@
 (function () {
     "use strict";
 
+    var lifetime = window.ManagementTabs?.signal;
+
     function normalizeSearchValue(value) {
         return String(value || "")
             .toLocaleLowerCase("ru-RU")
@@ -62,7 +64,7 @@
         });
 
         if (typeof compactQuery.addEventListener === "function") {
-            compactQuery.addEventListener("change", syncDisclosure);
+            compactQuery.addEventListener("change", syncDisclosure, {signal: lifetime});
         } else if (typeof compactQuery.addListener === "function") {
             compactQuery.addListener(syncDisclosure);
         }
@@ -336,7 +338,7 @@
             }
             if (tooltip && typeof tooltip.hide === "function") tooltip.hide();
             setChartPosition(committedIndex, false);
-        });
+        }, {signal: lifetime});
 
         control.addEventListener("keydown", function (event) {
             var targetIndex = committedIndex;
@@ -404,8 +406,9 @@
             var observer = new window.ResizeObserver(measureAlignment);
             observer.observe(control);
             observer.observe(histogram);
+            lifetime?.addEventListener("abort", function () { observer.disconnect(); }, {once: true});
         } else {
-            window.addEventListener("resize", measureAlignment, { passive: true });
+            window.addEventListener("resize", measureAlignment, {passive: true, signal: lifetime});
         }
     }
 
@@ -493,9 +496,9 @@
         });
         document.addEventListener("keydown", function (event) {
             if (event.key === "Escape") hideTooltip();
-        });
-        window.addEventListener("resize", hideTooltip, { passive: true });
-        window.addEventListener("scroll", hideTooltip, { passive: true, capture: true });
+        }, {signal: lifetime});
+        window.addEventListener("resize", hideTooltip, {passive: true, signal: lifetime});
+        window.addEventListener("scroll", hideTooltip, {passive: true, capture: true, signal: lifetime});
         return { showAt: showAt, hide: hideTooltip };
     }
 
@@ -525,5 +528,5 @@
     }
     window.addEventListener("pageshow", function () {
         document.querySelectorAll("[data-registration-dashboard]").forEach(clearLoading);
-    });
+    }, {signal: lifetime});
 })();

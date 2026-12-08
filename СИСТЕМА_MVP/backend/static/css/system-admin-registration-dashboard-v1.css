@@ -1837,43 +1837,6 @@ button.adoption-executive-card {
 }
 
 @media (max-width: 980px) {
-    .management-registration-shell .management-dashboard-header {
-        grid-template-columns: minmax(0, 1fr) auto !important;
-        gap: 10px !important;
-        min-height: 0 !important;
-        padding: 12px 14px !important;
-    }
-
-    .management-registration-shell .management-dashboard-header-title h1 {
-        font-size: clamp(24px, 4.6vw, 34px);
-        white-space: normal;
-    }
-
-    .management-registration-shell .management-dashboard-header-title p {
-        font-size: 12px;
-        white-space: normal;
-    }
-
-    .management-registration-shell .management-dashboard-header-meta {
-        grid-column: 1 / -1;
-        grid-row: 2;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .management-registration-shell .management-dashboard-header-actions {
-        grid-column: 2;
-        grid-row: 1;
-        grid-template-columns: 44px repeat(2, 94px);
-        gap: 6px;
-        width: auto;
-    }
-
-    .management-registration-shell .management-dashboard-header-actions a,
-    .management-registration-shell .management-dashboard-header-actions button {
-        min-height: 44px;
-        padding: 0 8px;
-    }
-
     .adoption-period-switcher a,
     .adoption-period-switcher span,
     .adoption-state-tabs a,
@@ -2058,28 +2021,6 @@ button.adoption-executive-card {
         padding: 6px;
         overflow-x: hidden;
         overflow-y: auto;
-    }
-
-    .management-registration-shell .management-dashboard-header {
-        grid-template-columns: 1fr !important;
-        padding: 10px !important;
-    }
-
-    .management-registration-shell .management-dashboard-header-title h1 {
-        font-size: clamp(24px, 8vw, 31px);
-        line-height: 1;
-    }
-
-    .management-registration-shell .management-dashboard-header-title p,
-    .management-registration-shell .management-dashboard-header-meta {
-        display: none;
-    }
-
-    .management-registration-shell .management-dashboard-header-actions {
-        grid-column: 1;
-        grid-row: 2;
-        grid-template-columns: 44px repeat(2, minmax(0, 1fr));
-        width: 100%;
     }
 
     .management-registration-page {
@@ -2285,54 +2226,6 @@ button.adoption-executive-card {
         padding: 5px;
         overflow-x: hidden;
         overflow-y: auto;
-    }
-
-    .management-registration-shell .management-dashboard-header {
-        grid-template-columns: minmax(0, 1fr) auto !important;
-        gap: 7px !important;
-        padding: 7px 9px !important;
-    }
-
-    .management-registration-shell .management-dashboard-header-title {
-        gap: 3px;
-    }
-
-    .management-registration-shell .management-dashboard-header-title span {
-        font-size: 9px;
-    }
-
-    .management-registration-shell .management-dashboard-header-title h1 {
-        font-size: 21px;
-        white-space: nowrap;
-    }
-
-    .management-registration-shell .management-dashboard-header-title p,
-    .management-registration-shell .management-dashboard-header-meta {
-        display: none;
-    }
-
-    .management-registration-shell .management-dashboard-header-actions {
-        grid-column: 2;
-        grid-row: 1;
-        grid-template-columns: 44px repeat(2, 78px);
-        gap: 5px;
-    }
-
-    .management-registration-shell .management-dashboard-header-actions a,
-    .management-registration-shell .management-dashboard-header-actions button {
-        min-height: 44px;
-        padding-inline: 5px;
-        font-size: 10px;
-    }
-
-    .management-registration-shell .dispatcher-analytics-toolbar {
-        gap: 6px;
-        padding: 2px 0;
-    }
-
-    .management-registration-shell .dispatcher-subnav a,
-    .management-registration-shell .dispatcher-report-actions button {
-        min-height: 44px;
     }
 
     .management-registration-page {

@@ -1115,6 +1115,11 @@ class ShiftAnalyticsReportTests(TestCase):
             completed_at=night_at,
         )
 
+        # Close the fixture before comparing separate snapshots of the same shift.
+        downtime = DowntimeEvent.objects.get(equipment=self.excavator, reason=self.downtime_reason)
+        downtime.ended_at = downtime.started_at + timedelta(minutes=10)
+        downtime.save(update_fields=['ended_at'])
+
         source = load_shift_analytics_data(self.date)
         standalone_day = build_shift_analytics(self.date, 'day')
         standalone_night = build_shift_analytics(self.date, 'night')
@@ -1203,6 +1208,33 @@ class ShiftAnalyticsReportTests(TestCase):
         self.assertEqual(summary['Рейсы за сутки'], context['daily_trip_count'])
         self.assertEqual(summary['Факт за 7 дней, м3'], context['trend_total_volume'])
         self.assertEqual(summary['Рейсы за 7 дней'], context['trend_trip_count'])
+
+    def test_management_tabs_share_header_and_mark_the_current_report(self):
+        routes = {
+            'summary': 'management_dashboard',
+            'registrations': 'management_registration_dashboard',
+            'shift_analytics': 'shift_analytics_report',
+            'dynamics': 'management_dynamics',
+            'daily': 'customer_daily_report',
+            'volume': 'volume_report',
+            'downtime': 'downtime_report',
+            'mechanic': 'mechanic_dashboard',
+            'pilot': 'pilot_report_checklist',
+            'feedback': 'pilot_feedback',
+        }
+
+        for tab, route in routes.items():
+            with self.subTest(tab=tab):
+                response = self.client.get(reverse(route), {'date': self.date.isoformat()})
+                self.assertContains(response, 'data-management-workplace-header data-management-role=', count=1)
+                self.assertContains(response, 'js/management-tabs-v1.js', count=1)
+                for key in routes:
+                    self.assertContains(response, f'data-management-tab="{key}"', count=1)
+                self.assertContains(response, 'class="is-active" aria-current="page"', count=1)
+                self.assertRegex(
+                    response.content.decode(),
+                    rf'data-management-tab="{tab}"[^>]+aria-current="page"',
+                )
 
     def test_management_dashboard_page_renders_shift_analytics_flow(self):
         response = self.client.get(reverse('management_dashboard'), {'date': self.date.strftime('%Y-%m-%d')})
