@@ -292,6 +292,7 @@ def oup_employees_view(request, scope='active'):
 
 OUP_EXCEL_DRAFT = 'oup_excel_draft'
 OUP_EXCEL_LIFETIME = 2 * 60 * 60
+OUP_EXCEL_DISMISSAL_ACTIONS = {'keep_employee', 'review_employee', 'dismiss_one', 'dismiss'}
 
 
 def _oup_excel_draft(request, access):
@@ -322,6 +323,64 @@ def _edit_excel_review(request, draft, items, action):
         draft['skipped'].remove(line)
     else:
         raise ValidationError('Решение больше недоступно. Проверьте обновлённый список.')
+
+
+@transaction.atomic
+def _apply_excel_dismissal(request, access, action):
+    actor, _shift = _lock_oup_request_write(access)
+    # Read decisions again under the write lock so a second tab cannot
+    # confirm an older list after the operator has chosen to keep someone.
+    draft = request.session.load().get(OUP_EXCEL_DRAFT)
+    if (
+        not draft or draft['id'] != request.POST.get('draft') or draft['access'] != access.pk
+        or draft['expires'] <= timezone.now().timestamp()
+    ):
+        raise ValidationError('Предпросмотр уже закрыт или заменён другим файлом. Откройте актуальный список.')
+    writing = action in {'dismiss_one', 'dismiss'}
+    if writing:
+        lock_current_crew_drafts()
+    dismissal = build_dismissal_preview(draft, actor.pk, lock=writing)
+    if dismissal['error']:
+        raise ValidationError(dismissal['error'])
+    if request.POST.get('dismissal_stamp') != dismissal['stamp']:
+        raise ValidationError('Список отсутствующих изменился. Проверьте его заново.')
+
+    if action == 'dismiss':
+        if request.POST.get('confirm_full_roster') != 'yes':
+            raise ValidationError('Подтвердите, что загрузили актуальный полный список штатных сотрудников.')
+        rows = dismissal['ready']
+        if not rows:
+            raise ValidationError('В списке нет сотрудников, готовых к переводу в уволенные.')
+    else:
+        employee_id = request.POST.get('employee')
+        row = next((row for row in dismissal['rows'] if str(row['employee'].pk) == employee_id), None)
+        expected_status = 'kept' if action == 'review_employee' else 'ready'
+        if row is None or row['status'] != expected_status:
+            raise ValidationError('Это решение по сотруднику больше недоступно. Проверьте список.')
+        employee = row['employee']
+        if not writing:
+            kept = draft.setdefault('kept_employees', [])
+            if action == 'keep_employee':
+                kept.append(employee.pk)
+                message = f'Оставлен в штате: {employee.full_name}.'
+            else:
+                kept.remove(employee.pk)
+                message = f'Возвращён на сверку: {employee.full_name}.'
+            request.session[OUP_EXCEL_DRAFT] = draft
+            request.session.save()
+            request.session.modified = False
+            return message
+        rows = [row]
+
+    for row in rows:
+        dismiss_employee(
+            employee=row['employee'], actor=actor, dismissed_at=None,
+            reason=f'ОУП подтвердил перевод. {row["basis"]}',
+            administrator_access_id=_administrator_access_id(access),
+        )
+    if action == 'dismiss_one':
+        return f'Переведён в уволенные: {employee.full_name}.'
+    return f'Переведено в уволенные — {len(rows)}.'
 
 
 @never_cache
@@ -363,27 +422,9 @@ def oup_employee_excel_view(request):
                         raise ValidationError('В списке нет новых карточек, готовых к добавлению.')
                 messages.success(request, f'Добавлено сотрудников — {created_count}.')
                 target_group = ''
-            elif action == 'dismiss':
+            elif action in OUP_EXCEL_DISMISSAL_ACTIONS:
                 target_group = 'missing'
-                if request.POST.get('confirm_full_roster') != 'yes':
-                    raise ValidationError('Подтвердите, что загрузили актуальный полный список штатных сотрудников.')
-                with transaction.atomic():
-                    actor, _shift = _lock_oup_request_write(access)
-                    lock_current_crew_drafts()
-                    dismissal = build_dismissal_preview(draft, actor.pk, lock=True)
-                    if dismissal['error']:
-                        raise ValidationError(dismissal['error'])
-                    if request.POST.get('dismissal_stamp') != dismissal['stamp']:
-                        raise ValidationError('Список отсутствующих изменился. Проверьте его заново.')
-                    if not dismissal['ready']:
-                        raise ValidationError('В списке нет сотрудников, готовых к переводу в уволенные.')
-                    for employee in dismissal['ready']:
-                        dismiss_employee(
-                            employee=employee, actor=actor, dismissed_at=None,
-                            reason='Подтверждена сверка полного списка штатных сотрудников из 1С.',
-                            administrator_access_id=_administrator_access_id(access),
-                        )
-                messages.success(request, f'Переведено в уволенные — {len(dismissal["ready"])}.')
+                messages.success(request, _apply_excel_dismissal(request, access, action))
             else:
                 items, stamp = build_preview(draft)
                 if request.POST.get('stamp') != stamp:
@@ -393,7 +434,8 @@ def oup_employee_excel_view(request):
                     messages.success(request, 'Строка пропущена.')
                 elif action == 'approve':
                     messages.success(request, 'Новая карточка готова к добавлению.')
-            request.session[OUP_EXCEL_DRAFT] = draft
+            if action not in OUP_EXCEL_DISMISSAL_ACTIONS:
+                request.session[OUP_EXCEL_DRAFT] = draft
         except ValidationError as error:
             messages.error(request, error.messages[0])
         response = redirect('oup_employee_excel')
@@ -420,7 +462,7 @@ def oup_employee_excel_view(request):
         context.update({
             'stamp': stamp, 'dismissal_stamp': dismissal['stamp'], 'dismissal_error': dismissal['error'],
             'dismissal_ready': len(dismissal['ready']),
-            'dismissal_blocked': len(groups['missing']) - len(dismissal['ready']),
+            'dismissal_blocked': dismissal['blocked'], 'dismissal_kept': dismissal['kept'],
             'ready': len(groups['ready']), 'review': len(groups['review']),
             'existing': len(groups['existing']), 'missing': len(groups['missing']),
             'skipped': len(groups['skipped']), 'group': group,

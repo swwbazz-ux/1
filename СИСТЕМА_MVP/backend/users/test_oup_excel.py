@@ -247,6 +247,92 @@ class OupExcelTests(TestCase):
         self.assertContains(self.client.get(reverse('oup_dismissed_employees')), missing[0].full_name)
         self.assertEqual(result.context['dismissal_ready'], 0)
 
+    def test_individual_decisions_show_basis_and_protect_kept_employee_from_batch(self):
+        kept, individual, remaining = [
+            Employee.objects.create(full_name=name, personnel_number=number, status=Employee.Status.ACTIVE)
+            for name, number in [('Оставляемый Первый', '1001'), ('Проверенный Второй', '1002'), ('Проверенный Третий', '1003')]
+        ]
+        kept_access, individual_access = [
+            EmployeeAccess.objects.create(employee=person, role=self.access.role, status=EmployeeAccess.Status.ACTIVATED)
+            for person in (kept, individual)
+        ]
+        preview = self.upload((self.employee.full_name, '0412'), declared_count=1)
+        absence_tab = self.client.get(self.url, {'group': 'missing'})
+        self.assertContains(absence_tab, 'Табельного номера 1001 нет в полной выгрузке 1С «1c.xlsx».')
+        self.assertContains(absence_tab, 'Оставить в штате')
+        self.assertContains(absence_tab, 'Подтвердить увольнение')
+        self.assertEqual(absence_tab.context['page'][0]['status'], 'ready')
+
+        result = self.action(preview, 'keep_employee', employee=kept.pk)
+        self.assertContains(result, 'Оставлен в штате')
+        self.assertEqual(result.context['dismissal_kept'], 1)
+        self.assertEqual(result.context['dismissal_ready'], 2)
+        stale = self.action(preview, 'dismiss', confirm_full_roster='yes')
+        self.assertContains(stale, 'Список отсутствующих изменился')
+        malicious = self.action(result, 'dismiss_one', employee=kept.pk)
+        self.assertContains(malicious, 'Это решение по сотруднику больше недоступно')
+
+        result = self.action(result, 'dismiss_one', employee=individual.pk)
+        self.assertContains(result, f'Переведён в уволенные: {individual.full_name}.')
+        individual.refresh_from_db()
+        individual_access.refresh_from_db()
+        remaining.refresh_from_db()
+        self.assertEqual(individual.status, Employee.Status.DISMISSED)
+        self.assertIsNone(individual.dismissed_at)
+        self.assertFalse(individual_access.is_active)
+        self.assertEqual(remaining.status, Employee.Status.ACTIVE)
+        self.assertTrue(AdminActionLog.objects.filter(
+            actor=self.actor, object_id=str(individual.pk), action_code=OUP_ACTION_EMPLOYEE_DISMISSED,
+            comment__contains='Табельного номера 1002 нет в полной выгрузке 1С «1c.xlsx».',
+        ).exists())
+
+        applied = self.action(result, 'dismiss', confirm_full_roster='yes')
+        self.assertContains(applied, 'Переведено в уволенные — 1')
+        remaining.refresh_from_db()
+        kept.refresh_from_db()
+        kept_access.refresh_from_db()
+        self.assertEqual(remaining.status, Employee.Status.DISMISSED)
+        self.assertEqual(kept.status, Employee.Status.ACTIVE)
+        self.assertTrue(kept_access.is_active)
+        self.assertEqual(applied.context['dismissal_kept'], 1)
+
+    def test_kept_employee_can_be_reviewed_again_and_is_specific_to_the_upload(self):
+        employee = Employee.objects.create(
+            full_name='Сотрудник Для Сверки', personnel_number='1008', status=Employee.Status.ACTIVE,
+        )
+        rows = ((self.employee.full_name, '0412'),)
+        preview = self.upload(*rows, declared_count=1)
+        kept = self.action(preview, 'keep_employee', employee=employee.pk)
+        reloaded = self.client.get(self.url, {'group': 'missing'})
+        self.assertEqual(reloaded.context['dismissal_kept'], 1)
+        self.assertContains(reloaded, 'Вернуть на сверку')
+        restored = self.action(kept, 'review_employee', employee=employee.pk)
+        self.assertEqual(restored.context['dismissal_ready'], 1)
+        self.assertEqual(restored.context['dismissal_kept'], 0)
+        self.action(restored, 'keep_employee', employee=employee.pk)
+        replacement = self.upload(*rows, start=False, declared_count=1)
+        self.assertEqual(replacement.context['dismissal_kept'], 0)
+        self.assertEqual(replacement.context['dismissal_ready'], 1)
+
+    def test_individual_actions_respect_blockers_and_editing_permissions(self):
+        employee = Employee.objects.create(
+            full_name='Занятый Сотрудник', personnel_number='1008', status=Employee.Status.ACTIVE,
+        )
+        EmployeeShift.objects.create(
+            employee=employee, workplace_code='driver', shift_type='day', opened_at=timezone.now(), opened_by=employee,
+        )
+        preview = self.upload((self.employee.full_name, '0412'), declared_count=1)
+        self.assertContains(self.action(preview, 'dismiss_one', employee=employee.pk), 'Это решение по сотруднику больше недоступно')
+        self.client.post(reverse('oup_shift_close'))
+        EmployeeShift.objects.filter(employee=employee).update(closed_at=timezone.now())
+        absence_tab = self.client.get(self.url, {'group': 'missing'})
+        self.assertNotContains(absence_tab, 'Оставить в штате')
+        self.assertNotContains(absence_tab, 'Подтвердить увольнение')
+        rejected = self.action(absence_tab, 'dismiss_one', employee=employee.pk)
+        self.assertNotContains(rejected, 'Переведён в уволенные')
+        employee.refresh_from_db()
+        self.assertEqual(employee.status, Employee.Status.ACTIVE)
+
     def test_unreconciled_report_never_moves_staff_to_dismissed(self):
         preview = self.upload(('Несогласованная Строка', '9111'), declared_count=8)
         self.assertIn('прочитано 1 строк', preview.context['dismissal_error'])
