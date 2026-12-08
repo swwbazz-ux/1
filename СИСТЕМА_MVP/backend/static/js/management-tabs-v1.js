@@ -91,7 +91,8 @@
         const board = header.parentElement;
         const main = header.closest("main");
         const status = header.querySelector("[data-management-tab-status]");
-        const pageClasses = body => [...body.classList].filter(name => name.endsWith("-screen"));
+        const pageClasses = body => [...body.classList].filter(name =>
+            name.endsWith("-screen") || name === "management-dynamics-page");
         let screenClasses = pageClasses(document.body);
         let renderedUrl = location.href;
         let pending;
