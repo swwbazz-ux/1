@@ -18,8 +18,17 @@
     border-radius: 6px;
 }
 
-.settlement-housing-watch-cards small {
-    font-weight: normal;
+.settlement-housing-watch-cards :is(small, strong) {
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.settlement-housing-watch-cards small { font-size: .85em; font-weight: normal; }
+
+@media (min-width: 721px) {
+    .settlement-map-entry .settlement-housing-watch-cards [data-map-mode] { min-inline-size: 8.5rem; }
 }
 
 .settlement-map-entry .settlement-housing-watch-cards [draggable="true"] { cursor: grab; padding-inline-end: 1.5rem; }
@@ -176,6 +185,8 @@
 
 .settlement-map-entry .settlement-housing-watch-cards .settlement-watch-activation-shortcut {
     flex: 0 0 auto;
+    align-self: center;
+    justify-items: center;
     min-inline-size: 34px;
     padding-inline: 8px;
     text-align: center;

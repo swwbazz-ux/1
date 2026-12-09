@@ -5,9 +5,9 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v8-operator">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v10-focus">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v5">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v6">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -58,15 +58,17 @@
         {% endif %}
         <div class="settlement-map-entry">
             <nav class="settlement-map-modes settlement-housing-watch-cards" aria-label="Вахты расселения">
+                {% firstof housing_preparation.current_label housing_watches.current_title "Текущая карта" as current_watch_label %}
+                {% firstof housing_preparation.next_label housing_watches.next_title "Подготовительная карта" as next_watch_label %}
                 <button type="button" class="is-active" data-map-mode="current" aria-pressed="true" data-watch-drop-slot>
                     <small>Действующая вахта</small>
-                    <strong>{% firstof housing_preparation.current_label housing_watches.current_title "Текущая карта" %}</strong>
+                    <strong title="{{ current_watch_label }}">{{ current_watch_label|cut:"Вахта · " }}</strong>
                 </button>
                 <button type="button" data-map-mode="next" aria-pressed="false"
                         {% if housing_preparation.draft or housing_watches.draft and not housing_watches.draft.error %}draggable="true" data-watch-drag
                             title="Перетащите карточку в действующую вахту, чтобы открыть подтверждение"{% endif %}>
                     <small>Следующий заезд</small>
-                    <strong>{% firstof housing_preparation.next_label housing_watches.next_title "Подготовительная карта" %}</strong>
+                    <strong title="{{ next_watch_label }}">{{ next_watch_label|cut:"Вахта · " }}</strong>
                     {% if housing_preparation.draft or housing_watches.draft and not housing_watches.draft.error %}
                         <span class="settlement-housing-watch__grip" aria-hidden="true">⠿</span>
                     {% endif %}
@@ -78,21 +80,21 @@
                 {% endif %}
             </nav>
             <div class="settlement-map-entry__excel" data-current-excel role="group" aria-label="Файлы и шаблон текущей вахты">
-                <a href="{% url 'settlement_current_housing_import' %}"
-                   data-preparation-href="{% url 'next_housing_import' %}" title="Выбрать файл для проверки и загрузки расселения">
+                <a class="settlement-excel-icon" href="{% url 'settlement_current_housing_import' %}"
+                   data-preparation-href="{% url 'next_housing_import' %}"
+                   aria-label="Загрузить из Excel" title="Загрузить из Excel">
                     <svg viewBox="0 0 30 26" aria-hidden="true" focusable="false">
                         <path d="M3 2h11l5 5v17H3z M14 2v5h5 M6 11h10v8H6z M6 15h10 M11 11v8"/>
-                        <path d="M21 14h7m-4-4 4 4-4 4"/>
+                        <path d="M25 18V8m-4 4 4-4 4 4"/>
                     </svg>
-                    <span>Загрузить из Excel</span>
                 </a>
-                <a href="{% url 'settlement_current_housing_export' %}"
-                   data-preparation-href="{% url 'settlement_current_housing_export' %}?mode=next" title="Скачать текущее расселение КИС-5 и КИС-6">
+                <a class="settlement-excel-icon" href="{% url 'settlement_current_housing_export' %}"
+                   data-preparation-href="{% url 'settlement_current_housing_export' %}?mode=next"
+                   aria-label="Скачать в Excel" title="Скачать в Excel">
                     <svg viewBox="0 0 30 26" aria-hidden="true" focusable="false">
                         <path d="M3 2h11l5 5v17H3z M14 2v5h5 M6 11h10v8H6z M6 15h10 M11 11v8"/>
                         <path d="M25 12v10m-4-4 4 4 4-4"/>
                     </svg>
-                    <span>Скачать в Excel</span>
                 </a>
                 <button type="button" class="settlement-template-trigger" data-watch-template-open
                         title="Сохранить текущее расселение как шаблон вахты"
@@ -236,7 +238,7 @@
                     Внешние жильцы
                 </button>
                 <details class="settlement-watch-extensions" data-watch-extensions>
-                    <summary>На продлении <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></summary>
+                    <summary><span>На продлении</span> <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></summary>
                     <div class="settlement-watch-extensions__content">
                         <ul data-watch-extension-list aria-label="Жильцы на продлении">
                             {% for entry in watch_extensions.entries %}
@@ -1259,7 +1261,7 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v7-project"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v54-operator"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v56-room-alert"></script>
 <script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v5"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

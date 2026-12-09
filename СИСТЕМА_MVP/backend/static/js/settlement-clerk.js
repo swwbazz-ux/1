@@ -2828,7 +2828,8 @@
             setControlState("busy", error.message);
             return;
         }
-        setControlState("free", error.message);
+        const freeMessage = error.controlCode === "settlement.control.not_held" ? "" : error.message;
+        setControlState("free", freeMessage);
     }
 
     function scheduleHeartbeatRetry() {
@@ -3351,7 +3352,12 @@
                 messages.push("Заселение с исключением");
             }
             var header = room.querySelector("[data-room-open]");
-            if (header) header.title = messages.join(". ");
+            if (header) {
+                var description = messages.join(". ");
+                header.title = description;
+                if (description) header.setAttribute("aria-description", description);
+                else header.removeAttribute("aria-description");
+            }
         });
     }
 
