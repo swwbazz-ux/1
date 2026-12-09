@@ -12,12 +12,12 @@
             <div>
                 <span>Утверждённый состав заезда</span>
                 <h2 id="settlement-routing-title">Готово к расселению</h2>
-                <p>Здесь показаны только строки, чья передача и назначение проверены сервером.</p>
+                <p>У каждого заезда указано, какие сведения уже готовы и чего ещё ждёт расселение.</p>
             </div>
         </header>
 
         <section aria-labelledby="settlement-cohort-title">
-            <h3 id="settlement-cohort-title">Формирование состава расселения</h3>
+            <h3 id="settlement-cohort-title">Заезды и следующие действия</h3>
             <div class="admin-console-table-wrap">
                 <table>
                     <thead>
@@ -25,15 +25,13 @@
                             <th>Период вахты</th>
                             <th>Готовность</th>
                             <th>Участники</th>
-                            <th>Действие</th>
+                            <th>Следующий шаг</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for item, preview_cohort_id in cohort_preview_rows %}
                         <tr>
-                            <td>{{ item.watch_period_name }}<br><small>{{ item.watch_period_dates }}</small><br>
-                                <a href="{% url 'settlement_provisional_plan' item.watch_period_id %}">Рассчитать по готовым</a>
-                            </td>
+                            <td>{{ item.watch_period_name }}<br><small>{{ item.watch_period_dates }}</small></td>
                             {% if item.is_created %}
                             <td>Состав расселения сформирован</td>
                             <td>
@@ -51,6 +49,7 @@
                                 {% else %}
                                 Требуется проверка исходных данных
                                 {% endif %}
+                                <div><a href="{% url 'settlement_provisional_plan' item.watch_period_id %}">Открыть предварительный расчёт</a></div>
                             </td>
                             {% elif item.can_create %}
                             <td>Готово к формированию</td>
@@ -67,6 +66,7 @@
                                 {% else %}
                                 Формирование доступно делопроизводителю
                                 {% endif %}
+                                <div><a href="{% url 'settlement_provisional_plan' item.watch_period_id %}">Открыть предварительный расчёт</a></div>
                             </td>
                             {% else %}
                             <td>Требуется проверка</td>
@@ -80,6 +80,7 @@
                                 {% empty %}
                                 <div>Данные состава требуют дополнительной проверки.</div>
                                 {% endfor %}
+                                <div><a href="{% url 'settlement_provisional_plan' item.watch_period_id %}">Посмотреть, каких данных ждём</a></div>
                             </td>
                             {% endif %}
                         </tr>
@@ -102,7 +103,8 @@
         {% endif %}
         {% if routing_queue.pending %}
         <section aria-labelledby="settlement-pending-title">
-            <h3 id="settlement-pending-title">Ожидает расстановки</h3>
+            <h3 id="settlement-pending-title">Ожидают публикации расстановки</h3>
+            <p>Замначальника участка публикует технику и смену. После публикации сотрудники появятся в списке готовых.</p>
             <ul>{% for item in routing_queue.pending %}
                 <li>{{ item.name }} {% if item.personnel_number %}· Таб. № {{ item.personnel_number }}{% endif %}
                     · {{ item.watch_period }} · {{ item.arrival_on }} — {{ item.departure_on }}</li>
@@ -110,7 +112,8 @@
         </section>
         {% endif %}
         <section aria-labelledby="settlement-ready-title">
-            <h3 id="settlement-ready-title">Готово к расселению</h3>
+            <h3 id="settlement-ready-title">Сотрудники, которым можно подбирать койки · {{ routing_queue.ready|length }}</h3>
+            {% if routing_queue.ready %}
             <div class="admin-console-table-wrap">
                 <table>
                     <thead>
@@ -135,16 +138,18 @@
                             <td>{{ item.readiness_source }}</td>
                             <td>{% if item.equipment %}{{ item.equipment }} · {{ item.shift }}{% else %}Не назначается заместителем{% endif %}</td>
                         </tr>
-                        {% empty %}
-                        <tr><td colspan="7">Нет строк, готовых к расселению.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
+            {% else %}
+            <p>Пока нет готовых сотрудников. Причина ожидания указана напротив нужного заезда.</p>
+            {% endif %}
         </section>
 
         <section aria-labelledby="settlement-review-title">
-            <h3 id="settlement-review-title">Требуется проверка</h3>
+            <h3 id="settlement-review-title">Требуют проверки · {{ routing_queue.review|length }}</h3>
+            {% if routing_queue.review %}
             <div class="admin-console-table-wrap">
                 <table>
                     <thead>
@@ -167,12 +172,13 @@
                             <td>Участвует: {{ item.arrival_on }} — {{ item.departure_on }}</td>
                             <td>{{ item.reason }}</td>
                         </tr>
-                        {% empty %}
-                        <tr><td colspan="6">Строк, требующих проверки, нет.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
+            {% else %}
+            <p>Строк, требующих проверки, нет.</p>
+            {% endif %}
         </section>
     </section>
 </main>

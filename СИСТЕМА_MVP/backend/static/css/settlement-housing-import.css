@@ -84,6 +84,32 @@
     font: inherit;
 }
 
+.housing-import__form input[type="file"]::file-selector-button {
+    margin-inline-end: 0.6rem;
+    padding: 0.4rem 0.65rem;
+    border: 1px solid var(--admin-green);
+    border-radius: 0.3rem;
+    background: var(--admin-panel);
+    color: var(--admin-ink);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.settlement-template-free-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-block: 0.35rem 0.75rem;
+    padding: 0.3rem 0;
+    cursor: pointer;
+}
+
+.settlement-template-free-toggle:not(:has(input:checked)) + .settlement-template-table .settlement-template-free,
+.settlement-template-free-toggle:has(input:checked) + .settlement-template-table .settlement-template-empty {
+    display: none;
+}
+
 .housing-import__form button,
 .housing-import__apply button {
     width: auto;

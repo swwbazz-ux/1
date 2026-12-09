@@ -90,8 +90,20 @@ def _previous_places(payload, filename, as_of):
             room_options = rooms[row.building, row.room_number]
             room = room_options[0] if len(room_options) == 1 else None
             bed = _bed_for_row(room, row, beds) if room else None
-            code = bed.stable_id if bed and room.is_transferred and room.dormitory.is_active else ''
-            place = {'code': code, 'label': row.place,
+            if not room_options:
+                unavailable = 'Комната из Excel не найдена в жилфонде.'
+            elif not room:
+                unavailable = 'В жилфонде несколько комнат с этим номером.'
+            elif not room.dormitory.is_active:
+                unavailable = 'Общежитие отключено в жилфонде.'
+            elif not room.is_transferred:
+                unavailable = 'Комната не передана для расселения.'
+            elif not bed:
+                unavailable = 'Койка из Excel не найдена в этой комнате.'
+            else:
+                unavailable = ''
+            code = '' if unavailable else bed.stable_id
+            place = {'code': code, 'label': row.place, 'unavailable': unavailable,
                      'review': bool(row.other_room or row.review_notes or row.invalid_excel_dates),
                      'number': row.workbook_personnel_number}
             old = result[key].get(row.bed_key)
@@ -159,7 +171,7 @@ def build_preparation_import(*, arrivals, housing, filename, as_of):
         elif len(suggestions) > 1:
             reason = 'В Excel указано несколько коек. Выберите место.'
         elif not previous['code']:
-            reason = 'Прежняя койка недоступна на карте.'
+            reason = previous['unavailable']
         elif previous['review']:
             reason = 'К прежней койке есть противоречивая пометка в Excel.'
         elif not employee['number']:

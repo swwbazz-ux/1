@@ -653,7 +653,9 @@
     if (startWorkButton) {
         startWorkButton.addEventListener("click", function () {
             closeModal();
-            var acquire = root.querySelector("[data-control-acquire]");
+            var acquire = [root.querySelector("[data-clerk-shift-open]"), root.querySelector("[data-control-acquire]")]
+                .find(button => button && !button.disabled && button.getClientRects().length);
+            acquire = acquire || root.querySelector("[data-clerk-shift-label]");
             if (acquire && acquire.focus) {
                 acquire.focus();
                 if (acquire.scrollIntoView) acquire.scrollIntoView({block: "center"});

@@ -156,6 +156,36 @@
 
 .settlement-map-entry__excel svg { width: 20px; height: 20px; }
 
+.settlement-map-entry .settlement-map-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.settlement-map-links a {
+    display: grid;
+    place-items: center;
+    min-height: var(--bar-control-size);
+    padding: 3px 8px;
+    color: var(--admin-ink);
+    text-underline-offset: 3px;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.settlement-unsettled-list { align-content: start; }
+
+.settlement-resident-card-hint {
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    border-inline-start: 2px solid var(--settlement-accent);
+    background: var(--admin-panel);
+    color: var(--admin-ink);
+    font-size: 13px;
+}
+
 .settlement-map-entry .settlement-template-trigger {
     width: auto;
     height: auto;
@@ -198,6 +228,7 @@
     color: var(--settlement-accent);
 }
 .settlement-template-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settlement-template-actions :is(a, button) { width: auto; }
 .settlement-template-actions a { display: inline-flex; align-items: center; text-decoration: none; }
 
 .settlement-map-entry .settlement-control-panel {
@@ -300,7 +331,7 @@
 .settlement-shift-info .settlement-clerk-shift-copy small { font-size: 13px; }
 
 .settlement-page .settlement-toolbar {
-    grid-template-columns: auto auto auto minmax(15rem, 1fr) auto;
+    grid-template-columns: auto auto auto minmax(12rem, 1fr) auto;
     align-items: center;
 }
 
@@ -345,7 +376,9 @@
 
 .settlement-resident-lists {
     position: relative;
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    inline-size: clamp(32rem, 45vw, 38rem);
     align-items: center;
     gap: 4px;
     min-width: 0;
@@ -367,12 +400,23 @@
     text-transform: none;
     border-radius: 6px;
     cursor: pointer;
+    justify-content: center;
+    text-align: center;
+    white-space: normal;
+    line-height: 1.15;
+}
+
+.settlement-resident-lists [data-preparation-queue-open] {
+    display: flex;
+    align-items: center;
+    text-decoration: none;
 }
 
 [data-showing-preparation] .settlement-resident-lists:has([data-preparation-queue-open]) [data-unsettled-panel-toggle],
 .settlement-resident-lists [data-preparation-queue-open][hidden] { display: none; }
 .settlement-resident-lists .settlement-work-badge i { display: none; }
 .settlement-resident-lists .settlement-work-badge b { background: var(--admin-gray-soft); color: var(--admin-ink); }
+.settlement-resident-lists .settlement-watch-extensions summary { white-space: normal; }
 .settlement-resident-lists .settlement-watch-extensions summary b { margin: 0; }
 .settlement-resident-lists :is([data-unsettled-toggle-count], [data-watch-extension-count]) {
     min-inline-size: calc(3ch + .8rem);
@@ -450,7 +494,7 @@
         grid-template-columns: auto auto auto minmax(0, 1fr);
     }
     .settlement-toolbar .settlement-map-searches { grid-column: 4; }
-    .settlement-resident-lists { grid-column: 1 / -1; padding: 0; border: 0; }
+    .settlement-resident-lists { grid-column: 1 / -1; inline-size: 100%; padding: 0; border: 0; }
     .settlement-page > .settlement-map-mode-panel { flex: none; }
 }
 
@@ -475,17 +519,19 @@
     [data-settlement-root] .clerk-console-actions .admin-theme-button { width: 44px; }
     .settlement-page .settlement-toolbar,
     .settlement-page .settlement-map-entry { --bar-control-size: 44px; padding: 4px; gap: 4px; }
-    .settlement-page .settlement-map-entry { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .settlement-page .settlement-map-entry { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .settlement-map-entry .settlement-map-modes,
     .settlement-map-entry .settlement-map-entry__excel { width: 100%; }
-    .settlement-map-entry .settlement-map-modes button { flex: 1; }
-    .settlement-map-entry .settlement-map-entry__excel {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        padding: 0;
-        border: 0;
+    .settlement-map-entry .settlement-map-modes,
+    .settlement-map-entry .settlement-control-panel { grid-column: 1 / -1; }
+    .settlement-map-entry .settlement-map-entry__excel:not([hidden]) { display: contents; }
+    .settlement-map-entry .settlement-map-links { grid-column: 4; justify-content: center; }
+    .settlement-map-entry .settlement-map-entry__excel[hidden] + .settlement-map-links {
+        grid-column: 1 / -1;
+        justify-content: start;
     }
-    .settlement-map-entry .settlement-map-entry__excel :is(button, a) { padding: 4px; font-size: 13px; }
+    .settlement-map-entry .settlement-map-entry__excel :is(button, a) { padding: 4px; font-size: 12px; }
+    .settlement-map-links a { min-height: 32px; }
     .settlement-map-entry__excel svg { width: 16px; }
     .settlement-map-entry .settlement-control-panel {
         display: grid;
@@ -508,6 +554,12 @@
         padding-inline: 5px;
     }
     .settlement-shift-info .settlement-clerk-shift-copy { inset-inline: 0 auto; max-width: 100%; }
+    .settlement-resident-lists .settlement-watch-extensions__content {
+        position: static;
+        width: auto;
+        margin-block-start: 4px;
+        box-shadow: none;
+    }
 }
 
 @media (max-width: 350px) {

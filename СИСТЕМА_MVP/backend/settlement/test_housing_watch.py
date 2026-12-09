@@ -227,6 +227,21 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertContains(response, 'пустая карта готова')
         return HousingPreparation.objects.get()
 
+    def test_create_board_and_go_directly_to_arrival_excel(self):
+        before = list(EmployeeBedOccupancy.objects.values())
+        response = self.client.post(self.url, {
+            'outgoing_deputy': self.outgoing_deputy.pk,
+            'incoming_deputy': self.incoming_deputy.pk,
+            'arrival_from': self.today + timedelta(days=6),
+            'arrival_until': self.today + timedelta(days=7),
+            'next_step': 'excel',
+        })
+        self.assertRedirects(response, reverse('next_housing_import') + '?upload=1')
+        board = HousingPreparation.objects.get()
+        self.assertEqual(board.state, HousingPreparation.State.DRAFT)
+        self.assertEqual(board.beds, {})
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), before)
+
     def test_fill_empty_map_without_calendar_or_checkout(self):
         initial = list(EmployeeBedOccupancy.objects.values())
         board = self.create_board()

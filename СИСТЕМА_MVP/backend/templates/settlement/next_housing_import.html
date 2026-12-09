@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}Подготовить расселение · Следующий заезд{% endblock %}
 {% block clerk_extra_head %}
-<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v12-arrival">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v13-arrival">
 {% endblock %}
 {% block clerk_content %}
 <main class="admin-console-page housing-import arrival-import">
@@ -20,7 +20,7 @@
   <ol class="arrival-import__steps" aria-label="Шаги подготовки расселения">
     <li{% if show_upload or not preparation_queue %} aria-current="step"{% endif %}>Загрузить Excel</li>
     <li{% if preparation_queue and not show_upload %} aria-current="step"{% endif %}>Проверить места</li>
-    <li>Расселить остальных на карте</li>
+    <li>Выбрать остальные койки</li>
   </ol>
   {% endif %}
 
@@ -54,7 +54,7 @@
     {% elif preparation_queue.remaining %}
     <div class="arrival-import__actions">
       <a class="arrival-import__primary" href="{% url 'settlement_map' %}?mode=next#preparation-queue">Разобрать нерасселённых ({{ preparation_queue.remaining }})</a>
-      <p>В списке будет причина и кнопка выбора сотрудника или койки.</p>
+      <p>Откройте список, чтобы увидеть причину для каждого сотрудника и выбрать действие.</p>
     </div>
     {% else %}
     <div class="arrival-import__actions">

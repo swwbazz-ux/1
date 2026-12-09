@@ -146,10 +146,8 @@
             results.replaceChildren();
             error.textContent = "";
             remove.hidden = relocate.hidden = Boolean(queueSelection) || !form.elements.employee.value;
-            title.textContent = "Блок " + bed.dataset.blockLabel + " · " + bed.dataset.positionLabel;
+            title.textContent = (bed.dataset.occupantId ? "Изменить назначение на койку " : "Назначить койку ") + bed.dataset.bedNumber;
             address.textContent = [bed.dataset.dormitoryLabel, bed.dataset.floorLabel, bed.dataset.roomLabel].join(" · ");
-            dialog.querySelector("[data-preparation-action-title]").textContent =
-                bed.dataset.occupantId ? "Редактировать жильца" : "Заселение на койку " + bed.dataset.bedNumber;
             if (!dialog.open) dialog.showModal();
         }
 
@@ -246,7 +244,7 @@
             moveSource = bed;
             dialog.close();
             movePicker.querySelector("[data-move-person]").textContent = bed.dataset.occupantName;
-            movePicker.querySelector("[data-move-hint]").textContent = "Выберите койку для переселения или обмена.";
+            movePicker.querySelector("[data-move-hint]").textContent = "Выберите новую койку в подготовительной карте.";
             movePicker.hidden = false;
         });
         root.addEventListener("settlement:preparation-move", event => confirmMove(event.detail.source, event.detail.target));
@@ -256,12 +254,12 @@
             clearMove();
             const location = ({dataset: d}) => [d.dormitoryLabel, d.floorLabel, d.roomLabel, d.bedNumber].join(" · ");
             const swap = target.dataset.occupied === "true";
-            const heading = swap ? "Поменять жильцов местами?" : "Переселить сотрудника?";
+            const heading = swap ? "Поменять койки в плане?" : "Изменить койку в плане?";
             const message = source.dataset.occupantName + " · " + location(source) + "\n" +
                 (swap ? target.dataset.occupantName + " · " : "") + location(target);
             const submit = () => saveSeat(false, source, target);
             if (typeof window.openAppConfirmDialog === "function") {
-                window.openAppConfirmDialog(message, submit, 0, swap ? "Поменять местами" : "Переселить", {title: heading});
+                window.openAppConfirmDialog(message, submit, 0, swap ? "Поменять места в плане" : "Изменить в плане", {title: heading});
             } else if (window.confirm(heading + "\n" + message)) submit();
         }
 

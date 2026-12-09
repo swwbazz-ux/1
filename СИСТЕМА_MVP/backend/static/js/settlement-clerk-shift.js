@@ -143,7 +143,7 @@
         if (openButton) {
             var startsWork = needsShiftForCheckin() && root.dataset.controlState !== "held";
             openButton.classList.toggle("is-start-action", startsWork);
-            openButton.textContent = startsWork ? "Открыть смену и начать работу" : "Открыть смену";
+            openButton.title = startsWork ? "Открыть смену и начать работу" : "";
             setHidden(openButton, mode !== "open");
             openButton.disabled = mode !== "open";
         }

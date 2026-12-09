@@ -90,7 +90,7 @@ test("control (lease) loss is shown without inventing client-side lease state", 
     assert.match(JS, /root\.dataset\.controlState === "held"/);
     assert.match(JS, /String\(body\.code \|\| ""\)\.indexOf\("settlement\.control\."\) === 0/);
     assert.match(JS, /setControlLocked\(body\.error \|\| "Управление расселением не активно\."\)/);
-    assert.match(TEMPLATE, /Создание доступно при активном управлении\. Нажмите «Начать работу» на карте\./);
+    assert.match(TEMPLATE, /Для создания карточки откройте смену или начните работу на карте\./);
     assert.match(TEMPLATE, /data-external-residents-start-work/);
 });
 

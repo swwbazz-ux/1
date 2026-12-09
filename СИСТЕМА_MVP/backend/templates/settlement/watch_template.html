@@ -1,4 +1,8 @@
 {% extends "clerk/base.html" %}
+{% load static %}
+{% block clerk_extra_head %}
+<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v12-operator">
+{% endblock %}
 
 {% block clerk_content %}
 <main class="admin-console-page settlement-page settlement-routing-page">
@@ -22,7 +26,9 @@
             {% else %}<a href="{% url 'settlement_map' %}">На карту расселения</a>{% endif %}
         </header>
         {% if watch_template.snapshot.source_kind == 'next_excel' %}{% include "settlement/next_housing_rows.html" with snapshot=watch_template.snapshot %}
-        {% else %}<div class="admin-console-table-wrap">
+        {% else %}
+        <label class="settlement-template-free-toggle"><input type="checkbox" id="settlement-template-show-free"> Показать свободные койки</label>
+        <div class="admin-console-table-wrap settlement-template-table">
             <table>
                 <thead>
                     <tr>
@@ -34,14 +40,17 @@
                     </tr>
                 </thead>
                 <tbody>
+                    {% if not watch_template.snapshot.occupied_beds %}
+                    <tr class="settlement-template-empty"><td colspan="5">В шаблоне нет назначенных жильцов.</td></tr>
+                    {% endif %}
                     {% for room in watch_template.snapshot.rooms %}
                         {% for bed in room.beds %}
-                        <tr>
+                        <tr{% if not bed.resident and bed.status == 'Свободно' and not bed.flags %} class="settlement-template-free"{% endif %}>
                             <td>КИС-{{ room.dormitory }} · {{ room.floor }} этаж · комната {{ room.number }} · {{ bed.block }}-{{ bed.position }}</td>
                             <td>
                                 {% if bed.resident %}
                                     {{ bed.resident.full_name }}
-                                    {% if bed.resident.personnel_number %}<small>Таб. № {{ bed.resident.personnel_number }}</small>{% endif %}
+                                    {% include "settlement/_personnel_number.html" with number=bed.resident.personnel_number only %}
                                     {% if bed.status == 'На продлении' %}<br><strong>{{ bed.status }}</strong>{% endif %}
                                 {% else %}
                                     {{ bed.status }}
