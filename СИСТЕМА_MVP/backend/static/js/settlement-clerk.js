@@ -3352,7 +3352,12 @@
                 messages.push("Заселение с исключением");
             }
             var header = room.querySelector("[data-room-open]");
-            if (header) header.title = messages.join(". ");
+            if (header) {
+                var description = messages.join(". ");
+                header.title = description;
+                if (description) header.setAttribute("aria-description", description);
+                else header.removeAttribute("aria-description");
+            }
         });
     }
 

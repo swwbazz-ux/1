@@ -20,7 +20,7 @@
     <button type="button"
             class="settlement-room-number"
             data-room-open
-            aria-label="{% if picker %}Показать только комнату{% else %}Открыть комнату{% endif %} {{ room.number }}">{{ room.number }}</button>
+            aria-label="{% if picker %}Показать только комнату{% else %}Открыть комнату{% endif %} {{ room.number }}">{{ room.number }}{% if not picker %}<span class="settlement-room-alert" aria-hidden="true">!</span>{% endif %}</button>
     <span class="settlement-room-content" style="--settlement-block-count: {{ room.view_blocks|length }};">
         {% for block in room.view_blocks %}
             <span class="settlement-bed-block"
