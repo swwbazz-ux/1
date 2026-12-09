@@ -217,3 +217,108 @@
 [data-preparation-status] { margin: 0; }
 [data-preparation-status]:empty { display: none; }
 .settlement-preparation-editor form[hidden] { display: none; }
+
+@media (min-width: 1181px) {
+    .settlement-page > [data-map-mode-panel="current"]:has(> [data-preparation-queue-pick]:not([hidden])) {
+        grid-template-rows: auto auto minmax(0, 1fr);
+    }
+}
+
+.settlement-preparation-pick:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 6px 10px;
+    border: 1px solid var(--admin-line);
+    border-inline-start: 3px solid var(--settlement-accent);
+    border-radius: 6px;
+    background: var(--admin-panel);
+}
+
+.settlement-preparation-pick-person {
+    display: grid;
+    min-width: 0;
+    margin-inline-end: auto;
+    overflow-wrap: anywhere;
+}
+
+.settlement-preparation-pick-person > span,
+.settlement-preparation-fit-summary {
+    font-size: .86em;
+    color: var(--admin-muted);
+}
+
+.settlement-preparation-pick label:not([hidden]) {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    margin: 0;
+}
+
+.settlement-preparation-pick select {
+    padding: 4px 8px;
+    min-height: 34px;
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    background: var(--admin-panel-soft);
+    color: var(--admin-ink);
+    font: inherit;
+}
+
+.settlement-preparation-pick button { width: auto; }
+
+[data-preparation-fit-count]:not([hidden]) {
+    margin-inline-start: .2em;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+#settlement-map-list .settlement-bed[data-preparation-fit="blocked"] {
+    opacity: .25;
+    animation: none;
+}
+
+#settlement-map-list .settlement-bed[data-preparation-fit="ready"] {
+    border-color: var(--settlement-accent);
+    background: var(--settlement-accent-soft);
+    color: var(--settlement-accent);
+}
+
+#settlement-map-list .settlement-bed:is([data-preparation-fit="warning"], [data-preparation-fit="unknown"]) {
+    border-color: var(--admin-yellow);
+    background: var(--admin-yellow-soft);
+    color: var(--admin-ink);
+}
+
+#settlement-map-list .settlement-bed:is([data-preparation-fit="warning"], [data-preparation-fit="unknown"])::after {
+    content: "!";
+    position: absolute;
+    inset: 3px 4px auto auto;
+    color: var(--admin-ink);
+    pointer-events: none;
+}
+
+#settlement-map-list .settlement-bed.is-free:is([data-preparation-fit="ready"], [data-preparation-fit="warning"], [data-preparation-fit="unknown"]) .settlement-bed-visual {
+    display: none;
+}
+
+#settlement-map-list .settlement-bed.is-free:is([data-preparation-fit="ready"], [data-preparation-fit="warning"], [data-preparation-fit="unknown"]) .settlement-bed-position {
+    display: grid !important;
+    inset: 0;
+    border: 0;
+    background: transparent;
+    pointer-events: none;
+}
+
+.settlement-preparation-editor [data-preparation-query-label][hidden],
+.settlement-preparation-editor [data-preparation-fit-warning][hidden] { display: none; }
+
+.settlement-preparation-fit-warning {
+    margin: 0;
+    padding: 8px 10px;
+    border-inline-start: 3px solid var(--admin-yellow);
+    border-radius: 4px;
+    background: var(--admin-yellow-soft);
+    color: var(--admin-ink);
+}

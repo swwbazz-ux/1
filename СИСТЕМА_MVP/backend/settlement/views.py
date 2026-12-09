@@ -1971,6 +1971,9 @@ def settlement_preparation_bed_view(request, board_id):
         if data['arrival_key']:
             board = get_object_or_404(HousingPreparation, pk=board_id, state=HousingPreparation.State.DRAFT)
             with preparation_import_storage(board).locked():
+                board.refresh_from_db(fields=('revision', 'beds', 'state'))
+                if board.state != HousingPreparation.State.DRAFT or board.revision != data['revision']:
+                    raise ValidationError('Карта изменилась в другой вкладке. Обновите её и повторите.')
                 queue = preparation_queue(board)
                 if not queue or queue['revision'] != data['arrival_revision']:
                     raise ValidationError('Список заезда изменился. Откройте свежий список на карте.')

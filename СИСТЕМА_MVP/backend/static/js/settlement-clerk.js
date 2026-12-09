@@ -653,6 +653,7 @@
         });
         if (activeRoom && !panel.hidden && !selectedFloorRooms().includes(activeRoom)) closePanel();
         updateSelectionSummary();
+        if (showingPreparation) root.dispatchEvent(new Event("settlement:map-floor-updated"));
     }
 
     function highlightRooms() {

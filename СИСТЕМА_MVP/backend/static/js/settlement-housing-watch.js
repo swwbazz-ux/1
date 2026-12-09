@@ -73,6 +73,8 @@
         const results = dialog.querySelector("[data-preparation-results]");
         const selection = dialog.querySelector("[data-preparation-selected]");
         const error = dialog.querySelector("[data-preparation-error]");
+        const fitWarning = dialog.querySelector("[data-preparation-fit-warning]");
+        const submitButton = dialog.querySelector("[data-preparation-submit]");
         const remove = dialog.querySelector("[data-preparation-remove]");
         const relocate = dialog.querySelector("[data-preparation-relocate]");
         let bed, moveSource, timer, queueSelection, requestNumber = 0, saving = false;
@@ -80,13 +82,107 @@
         const queueCounter = root.querySelector("[data-preparation-queue-count]");
         const queuePicker = root.querySelector("[data-preparation-queue-pick]");
         const queueTitle = queuePicker?.querySelector("[data-preparation-queue-pick-title]");
+        const queueCaption = queuePicker?.querySelector("[data-preparation-queue-caption]");
+        const queueNext = queuePicker?.querySelector("[data-preparation-queue-next]");
+        const queueShift = queuePicker?.querySelector("[data-preparation-fit-shift]");
+        const queueShiftLabel = queuePicker?.querySelector("[data-preparation-fit-shift-label]");
+        const fitSummary = queuePicker?.querySelector("[data-preparation-fit-summary]");
+        const fitCounters = root.querySelectorAll("[data-preparation-fit-count]");
+        const map = root.querySelector("#settlement-map-list");
+
+        function fitForBed(target, shift) {
+            if (!shift) return {kind: "vacant"};
+            const block = target.closest("[data-bed-block-size]");
+            const occupants = Array.from(block.querySelectorAll('[data-occupied="true"]')).filter(item => item !== target);
+            const sameShift = occupants.filter(item => item.dataset.preparationShift === shift).length;
+            if (sameShift >= 2) {
+                const shiftLabel = shift === "day" ? "дневную" : "ночную";
+                return {kind: "warning", message: `В блоке ${target.dataset.blockLabel} уже ${sameShift} чел. в ${shiftLabel} смену. После назначения будет ${sameShift + 1}.`};
+            }
+            if (sameShift + occupants.filter(item => !item.dataset.preparationShift).length >= 2) {
+                return {kind: "unknown", message: "У части жильцов блока не указана смена. Проверьте, сколько человек будут работать в одну смену."};
+            }
+            return {kind: "ready"};
+        }
+
+        function renderQueueFit() {
+            const choosing = Boolean(queueSelection && root.hasAttribute("data-showing-preparation"));
+            const counting = choosing && !queueSelection.queueAssigned;
+            root.toggleAttribute("data-preparation-picking", choosing);
+            const counts = new Map();
+            const warnings = new Map();
+            const add = (table, key) => table.set(key, (table.get(key) || 0) + 1);
+            for (const target of map.querySelectorAll(choosing ? "[data-preparation-bed]" : "[data-preparation-fit]")) {
+                if (!choosing) {
+                    delete target.dataset.preparationFit;
+                    target.removeAttribute("aria-description");
+                    target.inert = false;
+                    continue;
+                }
+                const room = target.closest("[data-room-card]");
+                const eligible = room.dataset.transferStatus === "transferred" && canChooseQueuedBed(target);
+                const fit = eligible ? fitForBed(target, queueShift.value) : {kind: "blocked"};
+                target.dataset.preparationFit = fit.kind;
+                target.inert = !eligible;
+                if (fit.message) target.setAttribute("aria-description", fit.message);
+                else target.removeAttribute("aria-description");
+                if (!counting || !eligible) continue;
+                const table = fit.message ? warnings : counts;
+                add(table, room.dataset.dormitory);
+                add(table, room.dataset.dormitory + ":" + room.dataset.floor);
+            }
+            const dormitory = root.querySelector('[data-dorm-filter][aria-pressed="true"]')?.dataset.dormFilter;
+            const floor = root.querySelector('[data-floor-filter][aria-pressed="true"]')?.dataset.floorFilter;
+            for (const counter of fitCounters) {
+                const button = counter.closest("button");
+                const key = button.dataset.dormFilter || dormitory + ":" + button.dataset.floorFilter;
+                counter.hidden = !counting;
+                if (counting) counter.textContent = " · " + (counts.get(key) || 0);
+            }
+            if (!fitSummary) return;
+            if (!counting) {
+                fitSummary.textContent = choosing ? "Выберите уже назначенную койку." : "";
+                return;
+            }
+            const key = dormitory + ":" + floor;
+            const count = counts.get(key) || 0;
+            const warned = warnings.get(key) || 0;
+            fitSummary.textContent = queueShift.value
+                ? `Койки на этаже · ${count} подходят по смене · ${warned} с предупреждением`
+                : `На этаже ${count} свободных · выберите смену для проверки`;
+        }
+
+        function clearQueuePick() {
+            queueSelection = null;
+            if (!queuePicker) return;
+            queuePicker.hidden = true;
+            renderQueueFit();
+        }
+
+        function updateBedFitWarning() {
+            const fit = queueSelection ? fitForBed(bed, form.elements.shift.value) : null;
+            fitWarning.textContent = fit?.message || "";
+            fitWarning.hidden = !fit?.message;
+            submitButton.textContent = fit?.kind === "warning" ? "Сохранить с исключением" : "Сохранить в плане";
+        }
+
         if (queue) {
             const openQueue = () => {
                 if (!queue.open) queue.showModal();
             };
-            const clearQueuePick = () => {
-                queueSelection = null;
-                queuePicker.hidden = true;
+            const pickResident = (choice) => {
+                clearMove();
+                queueSelection = choice.dataset;
+                queueTitle.textContent = queueSelection.queueName;
+                queueTitle.append(" ", window.settlementPersonnelNumber(queueSelection.queueNumber));
+                queueCaption.textContent = queueSelection.queueAssigned ? "Подтвердите койку жильца" : "Подбор койки";
+                queueShift.value = "";
+                queueShiftLabel.hidden = Boolean(queueSelection.queueAssigned);
+                queueNext.hidden = true;
+                queuePicker.hidden = false;
+                if (queue.open) queue.close();
+                renderQueueFit();
+                if (!queueShiftLabel.hidden) queueShift.focus({preventScroll: true});
             };
             root.querySelector("[data-preparation-queue-open]").addEventListener("click", () => {
                 clearMove();
@@ -97,19 +193,29 @@
                 clearQueuePick();
                 openQueue();
             });
+            queuePicker.querySelector("[data-preparation-queue-done]").addEventListener("click", () => {
+                clearQueuePick();
+                root.querySelector("[data-preparation-queue-open]").focus();
+            });
+            queueNext.addEventListener("click", () => {
+                const next = queue.querySelector("[data-preparation-queue-row]")?.querySelector("[data-queue-next]");
+                if (next) pickResident(next);
+                else {
+                    clearQueuePick();
+                    openQueue();
+                }
+            });
+            queueShift.addEventListener("change", renderQueueFit);
+            root.addEventListener("settlement:map-floor-updated", () => {
+                if (queueSelection) renderQueueFit();
+            });
             root.addEventListener("settlement:map-mode-changed", () => {
                 clearQueuePick();
                 if (queue.open) queue.close();
             });
             queue.addEventListener("click", (event) => {
                 const choice = event.target.closest("[data-queue-key]");
-                if (!choice) return;
-                clearMove();
-                queueSelection = choice.dataset;
-                const hint = queueSelection.queueAssigned ? "Подтвердите койку жильца" : "Выберите свободную койку";
-                queueTitle.textContent = hint + " · " + queueSelection.queueName;
-                queuePicker.hidden = false;
-                queue.close();
+                if (choice) pickResident(choice);
             });
             if (window.location.hash === "#preparation-queue") openQueue();
         }
@@ -132,7 +238,7 @@
             roomPanel.hidden = true;
             form.elements.bed.value = bed.dataset.preparationBed;
             form.elements.employee.value = bed.dataset.occupantId;
-            form.elements.shift.value = bed.dataset.preparationShift;
+            form.elements.shift.value = queueSelection && !queueSelection.queueAssigned ? queueShift.value : bed.dataset.preparationShift;
             form.elements.arrival_key.value = queueSelection?.queueKey || "";
             form.elements.arrival_revision.value = queueSelection?.queueRevision || "";
             selection.textContent = bed.dataset.occupantName;
@@ -141,13 +247,15 @@
                 selection.textContent = queueSelection.queueName;
                 selection.append(" ", window.settlementPersonnelNumber(queueSelection.queueNumber));
             }
-            if (bed.dataset.occupantId) selection.append(" ", window.settlementPersonnelNumber(bed.dataset.personnelNumber));
+            if (bed.dataset.occupantId && !queueSelection?.queuePerson) selection.append(" ", window.settlementPersonnelNumber(bed.dataset.personnelNumber));
+            query.closest("[data-preparation-query-label]").hidden = Boolean(queueSelection?.queuePerson);
             query.value = "";
             results.replaceChildren();
             error.textContent = "";
             remove.hidden = relocate.hidden = Boolean(queueSelection) || !form.elements.employee.value;
             title.textContent = (bed.dataset.occupantId ? "Изменить назначение на койку " : "Назначить койку ") + bed.dataset.bedNumber;
             address.textContent = [bed.dataset.dormitoryLabel, bed.dataset.floorLabel, bed.dataset.roomLabel].join(" · ");
+            updateBedFitWarning();
             if (!dialog.open) dialog.showModal();
         }
 
@@ -182,6 +290,11 @@
         dialog.addEventListener("close", () => {
             window.clearTimeout(timer);
             requestNumber++;
+        });
+        form.elements.shift.addEventListener("change", () => {
+            if (queueSelection && !queueSelection.queueAssigned) queueShift.value = form.elements.shift.value;
+            updateBedFitWarning();
+            if (queueSelection) renderQueueFit();
         });
         query.addEventListener("input", () => {
             window.clearTimeout(timer);
@@ -286,7 +399,7 @@
                 dialog.dataset.preparationRevision = payload.revision;
                 root.querySelector("[data-preparation-confirm-revision]").value = payload.revision;
                 root.querySelector("[data-preparation-confirm-count]").textContent = payload.assigned;
-                status.textContent = person ? "Койка сохранена в плане." : "Койка освобождена в плане.";
+                status.textContent = queueSelection ? "" : person ? "Койка сохранена в плане." : "Койка освобождена в плане.";
                 dialog.close();
                 if (queue && payload.remaining !== null && payload.queue_rows) {
                     queueCounter.textContent = payload.remaining;
@@ -294,8 +407,12 @@
                 }
                 if (queueSelection) {
                     queueSelection = null;
-                    queuePicker.hidden = true;
-                    queue.showModal();
+                    renderQueueFit();
+                    queueCaption.textContent = "Койка сохранена в плане";
+                    queueTitle.textContent = person.name + " · " + [target.dataset.dormitoryLabel, target.dataset.roomLabel, target.dataset.bedNumber].join(" · ");
+                    queueShiftLabel.hidden = true;
+                    queueNext.hidden = !payload.remaining;
+                    (queueNext.hidden ? queuePicker.querySelector("[data-preparation-queue-done]") : queueNext).focus({preventScroll: true});
                 }
             } catch (failure) {
                 const message = failure.message || "Не удалось сохранить койку.";
