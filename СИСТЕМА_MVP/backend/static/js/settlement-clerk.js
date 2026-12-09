@@ -50,6 +50,7 @@
     var residentEditButton = root.querySelector("[data-resident-card-edit]");
     var residentBedActions = root.querySelector("[data-resident-bed-actions]");
     var residentMoveButton = root.querySelector("[data-resident-move]");
+    var residentWorkHint = root.querySelector("[data-resident-work-hint]");
     var residentSwapButton = root.querySelector("[data-resident-swap]");
     var residentSourceBed = null;
     var residentEditForm = root.querySelector("[data-resident-card-form]");
@@ -1334,7 +1335,7 @@
         room.dataset.freeBeds = String(counts.free);
         var roomLabel = "Комната " + room.dataset.roomNumber;
         panel.dataset.panelView = selectedBed ? "bed" : "room";
-        panelKind.textContent = selectedBed ? "Койко-место" : "Комната";
+        panelKind.textContent = selectedBed ? "Действующее расселение" : "Комната";
         panelTitle.textContent = selectedBed ? bedLabel(selectedBed) : roomLabel;
         panelRoomLink.hidden = !selectedBed;
         panelRoomLink.textContent = roomLabel;
@@ -1623,10 +1624,10 @@
         const preparationQueue = root.querySelector("[data-preparation-queue-open]");
         if (preparationQueue) {
             preparationQueue.hidden = !showingPreparation;
-            root.querySelector("[data-unsettled-panel-toggle]").hidden = showingPreparation;
+            root.querySelector(".settlement-resident-lists [data-unsettled-panel-toggle]").hidden = showingPreparation;
         }
         if (currentExcel) currentExcel.hidden = activeMapMode === "next" && !showingPreparation;
-        const housingWork = root.querySelector("[data-housing-active-work]");
+        const housingWork = root.querySelector("#housing-watch-work");
         if (housingWork) housingWork.hidden = activeMapMode === "next";
         if (watchExtensionDetails) {
             watchExtensionDetails.hidden = activeMapMode === "next" && !showingPreparation;
@@ -2393,6 +2394,7 @@
         employeePanelTitle.textContent = "Карточка жильца";
         residentCardActions.hidden = residentEditButton.hidden = residentBedActions.hidden = true;
         residentMoveButton.hidden = residentSwapButton.hidden = true;
+        residentWorkHint.hidden = true;
         employeePanel.hidden = employeePanelBackdrop.hidden = false;
         employeePanel.setAttribute("aria-hidden", "false");
         employeePanelClose.focus();
@@ -2410,10 +2412,11 @@
 
     function syncResidentCardControls() {
         var bed = residentSourceBed;
-        var canMove = controlHeld && !saving && residentCardActions.hidden && bed?.isConnected
-            && isTransferredBed(bed) && bed.dataset.occupied === "true"
+        var hasMovableBed = bed?.isConnected && isTransferredBed(bed) && bed.dataset.occupied === "true"
             && Number(bed.dataset.residentId) === openedResident?.id;
+        var canMove = controlHeld && !saving && residentCardActions.hidden && hasMovableBed;
         residentMoveButton.hidden = residentSwapButton.hidden = !canMove;
+        residentWorkHint.hidden = controlHeld || !residentCardActions.hidden || !hasMovableBed;
         if (!residentCardActions || residentCardActions.hidden) return;
         var submit = residentEditForm.querySelector("[type=submit]");
         submit.hidden = !controlHeld;

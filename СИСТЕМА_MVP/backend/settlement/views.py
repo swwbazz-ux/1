@@ -1951,6 +1951,8 @@ def settlement_preparation_create_view(request):
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
         else:
+            if request.POST.get('next_step') == 'excel':
+                return redirect(reverse('next_housing_import') + '?upload=1')
             messages.success(request, f'{watch_label(board.incoming_deputy)} · пустая карта готова.')
     else:
         messages.error(request, ' '.join(message for field in form.errors.values() for message in field))
@@ -2015,7 +2017,7 @@ def settlement_preparation_activate_view(request, board_id):
         messages.error(request, ' '.join(error.messages))
         return redirect(reverse('settlement_map') + '?mode=next')
     messages.success(request, f'{watch_label(board.incoming_deputy)} действует. Проверьте расселение по плану.')
-    return redirect(reverse('settlement_map') + '?housing_plan=1')
+    return redirect(reverse('settlement_map') + '?housing_plan=1#housing-watch-work')
 
 
 class WatchHousingChangeForm(forms.Form):

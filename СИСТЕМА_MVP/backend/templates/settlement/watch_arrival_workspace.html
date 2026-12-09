@@ -12,7 +12,7 @@
 <div class="admin-shell admin-exports-shell admin-day">
   <main class="admin-console-page watch-arrival">
     <header>
-      {% if workspace == 'clerk' %}<a href="{% url 'settlement_map' %}">← Расселение</a>
+      {% if workspace == 'clerk' %}<a href="{% url 'settlement_map' %}?mode=next">← Следующий заезд</a>
       {% elif workspace == 'deputy' %}<a href="{% url 'deputy_mining_manager_placement' %}">← Расстановка</a>
       {% else %}<a href="{% url 'arrival_roster_index' %}">← Списки заезда</a>{% endif %}
       <h1>Архив вахт и проекты заезда</h1>
@@ -194,7 +194,7 @@
     {% endif %}
     {% if workspace == 'clerk' or workspace == 'timekeeper' %}
       <section id="watch-selection">
-        <details{% if not draft and not archive or selection.errors %} open{% endif %}>
+        <details{% if selection.errors or workspace == 'clerk' and error or workspace == 'timekeeper' and not draft and not archive %} open{% endif %}>
         <summary>{% if workspace == 'clerk' %}Сохранить снимок текущей бригады{% else %}Создать заезд на основе архива{% endif %}</summary>
         <form method="post" class="watch-arrival-form">
           {% csrf_token %}

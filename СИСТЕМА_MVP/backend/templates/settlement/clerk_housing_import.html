@@ -4,7 +4,7 @@
 {% block title %}Загрузка текущего расселения{% endblock %}
 
 {% block clerk_extra_head %}
-<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v11">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v12-operator">
 {% endblock %}
 
 {% block clerk_content %}
@@ -24,7 +24,7 @@
             {% endif %}
             <div class="housing-import__inputs">
                 <div>
-                    {{ form.workbook.label_tag }}
+                    <label for="{{ form.workbook.id_for_label }}">Выбрать Excel-файл (.xlsx)</label>
                     {{ form.workbook }}
                 </div>
                 <div>
@@ -67,11 +67,12 @@
                 <p role="status">Перенесено на карту — {{ application.placed }}. Создано карточек жильцов — {{ application.residents }}. Освобождено коек — {{ released_count }}.</p>
             {% else %}
             <h2>Предпросмотр на {{ as_of|date:"d.m.Y" }}</h2>
-            <p>Голубые строки учтены как межвахта. Карта расселения не менялась.</p>
+            <p>{% if review_cases %}Разберите вопросы в списке ниже. {% endif %}{% if receipt %}Чтобы перенести проверенные места, нажмите «Перенести на действующую карту».{% elif not review_cases %}На выбранную дату нет строк, готовых к переносу.{% endif %}</p>
+            <p>Голубая отметка означает межвахту.</p>
             {% if receipt %}
                 <input type="hidden" name="receipt" value="{{ receipt }}" form="housing-import-form">
                 <div class="housing-import__apply">
-                    <button type="submit" name="action" value="apply" form="housing-import-form">Применить</button>
+                    <button type="submit" name="action" value="apply" form="housing-import-form">Перенести на действующую карту</button>
                     <span>{% if applicable_count %}Проверенных строк — {{ applicable_count }}. Недостающие карточки жильцов будут созданы.{% endif %}{% if release_count %} Коек к освобождению — {{ release_count }}.{% endif %}</span>
                 </div>
             {% endif %}
@@ -95,7 +96,7 @@
                                             <small>На межвахте · отмечено при сверке</small>
                                         {% endif %}
                                         {% if row.interwatch_occupancy and not application %}
-                                            <small>Освободится после «Применить» · {{ row.interwatch_release_place }}</small>
+                                            <small>Освободится при переносе на действующую карту · {{ row.interwatch_release_place }}</small>
                                         {% endif %}
                                         <small>{% if row.external_label %}{{ row.external_label }}{% else %}{{ row.category_label }}{% endif %}{% if row.shift %} · {{ row.shift }}{% endif %}</small>
                                     </div>

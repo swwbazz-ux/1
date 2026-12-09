@@ -4,10 +4,10 @@
 {% block clerk_extra_head %}
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v2-swap-picker-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v7-arrival-queue">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v8-operator">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v4">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v5">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -74,7 +74,7 @@
                 {% if housing_preparation.draft %}
                     <button type="button" class="settlement-watch-activation-shortcut" data-watch-activate
                             aria-label="Активировать вахту" aria-haspopup="dialog"
-                            aria-controls="settlement-watch-activation" title="Активировать вахту">⇄</button>
+                            aria-controls="settlement-watch-activation" title="Активировать следующую вахту">Активировать</button>
                 {% endif %}
             </nav>
             <div class="settlement-map-entry__excel" data-current-excel role="group" aria-label="Файлы и шаблон текущей вахты">
@@ -98,6 +98,12 @@
                         title="Сохранить текущее расселение как шаблон вахты"
                         aria-haspopup="dialog" aria-controls="settlement-watch-template-dialog">Сохранить шаблон</button>
             </div>
+            <nav class="settlement-map-links" aria-label="Архив и планы расселения">
+                <a href="{% url 'clerk_watch_arrivals' %}">Архив вахт</a>
+                {% if housing_preparation.active or housing_watches.active %}
+                <a href="{% url 'settlement_map' %}?housing_plan=1#housing-watch-work">Заселение по плану</a>
+                {% endif %}
+            </nav>
             <section class="settlement-control-panel"
                      data-control-panel
                      data-control-state="free"
@@ -134,24 +140,9 @@
         <p class="settlement-swap-notice" data-swap-notice role="status" hidden></p>
         <p class="settlement-swap-notice" data-preparation-status role="status"></p>
         {{ watch_extensions|json_script:"settlement-watch-extension-state" }}
-        <div id="housing-watch-work">
-            {% for message in messages %}
-                <p class="settlement-placement-feedback{% if message.level_tag == 'error' %} is-error{% endif %}" role="status">{{ message }}</p>
-            {% endfor %}
-            {% if housing_preparation.active %}
-                <details class="settlement-housing-watch" data-housing-active-work
-                         {% if request.GET.housing_plan and request.GET.mode != 'next' %}open{% endif %}>
-                    <summary>План действующей вахты</summary>
-                    {% include "settlement/_preparation_map.html" with board=housing_preparation.active dormitories=dormitories only %}
-                </details>
-            {% elif housing_watches.active %}
-                <details class="settlement-housing-watch" data-housing-active-work
-                         {% if request.GET.housing_plan and request.GET.mode != 'next' %}open{% endif %}>
-                    <summary>Заселение по плану · {{ housing_watches.current_title }}</summary>
-                    {% include "settlement/_housing_watch_plan.html" with housing=housing_watches.active mode="current" %}
-                </details>
-            {% endif %}
-        </div>
+        {% for message in messages %}
+            <p class="settlement-placement-feedback{% if message.level_tag == 'error' %} is-error{% endif %}" role="status">{{ message }}</p>
+        {% endfor %}
 
         <section class="settlement-map-mode-panel" data-map-mode-panel="current">
         <section class="settlement-toolbar" aria-label="Фильтры карты">
@@ -273,20 +264,24 @@
             {% if not housing_preparation.draft %}
             <section class="settlement-housing-watch" aria-labelledby="preparation-create-title">
                 <header class="settlement-housing-watch__header">
-                    <h2 id="preparation-create-title">Пустая карта следующей вахты</h2>
+                    <h2 id="preparation-create-title">Подготовить карту следующей вахты</h2>
                 </header>
+                <p class="settlement-preparation-intro">Укажите вахты и даты заезда, чтобы загрузить список сотрудников и предложить им прежние койки.</p>
                 <form method="post" class="settlement-housing-watch__form settlement-preparation-setup"
                       action="{% url 'settlement_preparation_create' %}">
                     {% csrf_token %}
                     {% for field in housing_preparation.setup_form %}
                         <label>{{ field.label }} {{ field }}</label>
                     {% endfor %}
-                    <button class="settlement-place-button" type="submit">Создать пустую карту</button>
+                    <div class="settlement-housing-watch__actions">
+                        <button class="settlement-place-button" name="next_step" value="excel" type="submit">Создать карту и загрузить Excel</button>
+                        <button class="settlement-auto-preview-trigger" type="submit">Создать пустую карту</button>
+                    </div>
                 </form>
             </section>
             {% endif %}
             <details class="settlement-preparation-other"{% if housing_watches.excel_preview %} open{% endif %}>
-                <summary>Excel и расселение по списку заезда</summary>
+                <summary>Прошлые шаблоны и расчёт по утверждённому списку</summary>
             <section class="settlement-housing-watch" aria-label="Подготовительное расселение">
                 <header class="settlement-housing-watch__header">
                     <h2>{{ housing_watches.next_title|default:"Подготовительное расселение" }}</h2>
@@ -350,8 +345,7 @@
                 <div>
                     <span>План без изменения фактического проживания</span>
                     <h2>Следующий заезд</h2>
-                    <a class="settlement-auto-preview-trigger" href="{% url 'clerk_watch_arrivals' %}">Архив вахт</a>
-                    <a class="settlement-auto-preview-trigger" href="{% url 'settlement_provisional_period' %}">Рассчитать по готовым</a>
+                    <a class="settlement-auto-preview-trigger" href="{% url 'settlement_provisional_period' %}">Открыть предварительный расчёт</a>
                 </div>
                 <fieldset class="settlement-filter-group">
                     <legend>Общежитие</legend>
@@ -422,6 +416,24 @@
             </details>
             {% endif %}
         </section>
+
+        {% if housing_preparation.active or housing_watches.active %}
+        <section id="housing-watch-work" aria-label="Заселение по плану вахты">
+            {% if housing_preparation.active %}
+                <details class="settlement-housing-watch" data-housing-active-work
+                         {% if request.GET.housing_plan and request.GET.mode != 'next' %}open{% endif %}>
+                    <summary>План действующей вахты</summary>
+                    {% include "settlement/_preparation_map.html" with board=housing_preparation.active dormitories=dormitories only %}
+                </details>
+            {% elif housing_watches.active %}
+                <details class="settlement-housing-watch" data-housing-active-work
+                         {% if request.GET.housing_plan and request.GET.mode != 'next' %}open{% endif %}>
+                    <summary>Заселение по плану · {{ housing_watches.current_title }}</summary>
+                    {% include "settlement/_housing_watch_plan.html" with housing=housing_watches.active mode="current" %}
+                </details>
+            {% endif %}
+        </section>
+        {% endif %}
 
     </main>
 
@@ -610,7 +622,7 @@
             </p>
 
             <p class="settlement-external-residents-lease-hint" data-external-residents-lease-hint hidden>
-                Создание доступно при активном управлении. Нажмите «Начать работу» на карте.
+                Для создания карточки откройте смену или начните работу на карте.
             </p>
 
             <p class="settlement-external-residents-feedback"
@@ -770,9 +782,9 @@
 
         <footer class="settlement-external-residents-footer">
             <button type="button"
-                    class="settlement-external-residents-secondary"
+                    class="settlement-place-button"
                     data-external-residents-start-work
-                    hidden>Закрыть и начать работу</button>
+                    hidden>К началу работы</button>
             <button type="button"
                     class="settlement-relocation-cancel"
                     data-external-residents-close>Закрыть</button>
@@ -1130,6 +1142,7 @@
         </header>
         <div class="settlement-employee-panel-body">
             <p class="settlement-resident-card-feedback" data-resident-card-feedback role="status" hidden></p>
+            <p class="settlement-resident-card-hint" data-resident-work-hint hidden>Чтобы переселить жильца или обменять койки, начните работу на карте.</p>
             <form class="settlement-resident-card-form" data-resident-card-form>
                 <div data-employee-panel-body></div>
                 <div class="settlement-resident-card-actions" data-resident-card-actions hidden>
@@ -1166,7 +1179,7 @@
             <p data-template-stats></p>
             <div class="settlement-template-actions">
                 <a class="settlement-place-button" data-template-link>Открыть шаблон</a>
-                <button type="button" class="settlement-template-trigger" data-template-done>Вернуться на карту</button>
+                <button type="button" class="settlement-bed-prep-secondary" data-template-done>Вернуться на карту</button>
             </div>
         </section>
         <section data-watch-template-history aria-label="Последние шаблоны" hidden>
@@ -1246,11 +1259,11 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v7-project"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v53-arrival-queue"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v4"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v54-operator"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v5"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
-<script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v39-parallel-admin-v1-header-v1"></script>
-<script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v39-resident-personnel-v1"></script>
+<script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
+<script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
 <script src="{% static 'js/settlement-one-button-v1.js' %}?v={{ static_asset_release }}-settlement-one-button-v1-personnel"></script>
 <script src="{% static 'js/settlement-special-fund-v1.js' %}?v={{ static_asset_release }}-settlement-special-fund-v1"></script>
 {% endblock %}

@@ -3,7 +3,7 @@
         aria-labelledby="preparation-seat-title">
     <header class="settlement-room-panel-header">
         <div>
-            <span>Койко-место</span>
+            <span>Подготовительная карта · {{ board.incoming_deputy.full_name }}</span>
             <h2 id="preparation-seat-title" data-preparation-title></h2>
             <p data-preparation-place-label></p>
         </div>
@@ -22,7 +22,6 @@
                 <input type="hidden" name="employee">
                 <input type="hidden" name="arrival_key">
                 <input type="hidden" name="arrival_revision">
-                <h3 data-preparation-action-title></h3>
                 <label>Фамилия или табельный номер
                     <input type="search" data-preparation-query autocomplete="off">
                 </label>
@@ -37,9 +36,9 @@
                 </label>
                 <p data-preparation-error role="status"></p>
                 <div class="settlement-housing-watch__actions">
-                    <button class="settlement-place-button" type="submit">Сохранить</button>
-                    <button class="settlement-auto-preview-trigger" type="button" data-preparation-relocate>Переселить</button>
-                    <button class="settlement-auto-preview-trigger" type="button" data-preparation-remove>Освободить койку</button>
+                    <button class="settlement-place-button" type="submit">Сохранить в плане</button>
+                    <button class="settlement-auto-preview-trigger" type="button" data-preparation-relocate>Сменить койку в плане</button>
+                    <button class="settlement-auto-preview-trigger" type="button" data-preparation-remove>Убрать из плана</button>
                     <button class="settlement-auto-preview-trigger" type="button" data-watch-dialog-close>Отмена</button>
                 </div>
             </form>
