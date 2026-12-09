@@ -22,7 +22,7 @@
                 <input type="hidden" name="employee">
                 <input type="hidden" name="arrival_key">
                 <input type="hidden" name="arrival_revision">
-                <label>Фамилия или табельный номер
+                <label data-preparation-query-label>Фамилия или табельный номер
                     <input type="search" data-preparation-query autocomplete="off">
                 </label>
                 <div data-preparation-results class="settlement-preparation-results"></div>
@@ -34,9 +34,10 @@
                         <option value="night">Ночь</option>
                     </select>
                 </label>
+                <p class="settlement-preparation-fit-warning" data-preparation-fit-warning role="status" hidden></p>
                 <p data-preparation-error role="status"></p>
                 <div class="settlement-housing-watch__actions">
-                    <button class="settlement-place-button" type="submit">Сохранить в плане</button>
+                    <button class="settlement-place-button" type="submit" data-preparation-submit>Сохранить в плане</button>
                     <button class="settlement-auto-preview-trigger" type="button" data-preparation-relocate>Сменить койку в плане</button>
                     <button class="settlement-auto-preview-trigger" type="button" data-preparation-remove>Убрать из плана</button>
                     <button class="settlement-auto-preview-trigger" type="button" data-watch-dialog-close>Отмена</button>

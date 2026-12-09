@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
 <link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v10-focus">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v6">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v7-bed-fit">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -166,16 +166,16 @@
             <fieldset class="settlement-filter-group">
                 <legend>Общежитие</legend>
                 <div class="settlement-filter-buttons">
-                    <button type="button" class="is-active" data-dorm-filter="5" aria-pressed="true">КИС-5</button>
-                    <button type="button" data-dorm-filter="6" aria-pressed="false">КИС-6</button>
+                    <button type="button" class="is-active" data-dorm-filter="5" aria-pressed="true">КИС-5<span data-preparation-fit-count hidden></span></button>
+                    <button type="button" data-dorm-filter="6" aria-pressed="false">КИС-6<span data-preparation-fit-count hidden></span></button>
                 </div>
             </fieldset>
 
             <fieldset class="settlement-filter-group">
                 <legend>Этаж</legend>
                 <div class="settlement-filter-buttons compact">
-                    <button type="button" class="is-active" data-floor-filter="1" aria-pressed="true">1 этаж</button>
-                    <button type="button" data-floor-filter="2" aria-pressed="false">2 этаж</button>
+                    <button type="button" class="is-active" data-floor-filter="1" aria-pressed="true">1 этаж<span data-preparation-fit-count hidden></span></button>
+                    <button type="button" data-floor-filter="2" aria-pressed="false">2 этаж<span data-preparation-fit-count hidden></span></button>
                 </div>
             </fieldset>
 
@@ -251,6 +251,25 @@
             </div>
         </section>
 
+        {% if housing_preparation.draft and preparation_queue %}
+        <section class="settlement-preparation-pick" data-preparation-queue-pick hidden aria-label="Подбор койки">
+            <div class="settlement-preparation-pick-person">
+                <span data-preparation-queue-caption>Подбор койки</span>
+                <strong data-preparation-queue-pick-title></strong>
+            </div>
+            <label data-preparation-fit-shift-label>Смена
+                <select data-preparation-fit-shift>
+                    <option value="">Не указана</option>
+                    <option value="day">День</option>
+                    <option value="night">Ночь</option>
+                </select>
+            </label>
+            <div class="settlement-preparation-fit-summary" data-preparation-fit-summary aria-live="polite"></div>
+            <button type="button" data-preparation-queue-next class="settlement-place-button" hidden>Следующий нерасселённый</button>
+            <button type="button" data-preparation-queue-cancel class="settlement-auto-preview-trigger">К списку</button>
+            <button type="button" data-preparation-queue-done class="settlement-auto-preview-trigger">Закрыть подбор</button>
+        </section>
+        {% endif %}
         <section class="settlement-map-list" id="settlement-map-list" aria-label="Карта общежитий">
             {% include "settlement/_clerk_map_floors.html" with dormitories=dormitories only %}
         </section>
@@ -452,10 +471,6 @@
                 {% include "settlement/_preparation_queue_rows.html" %}
             </div>
         </dialog>
-        <div class="settlement-move-picker" data-preparation-queue-pick hidden aria-live="polite">
-            <strong data-preparation-queue-pick-title></strong>
-            <button type="button" data-preparation-queue-cancel class="settlement-auto-preview-trigger">К списку</button>
-        </div>
         {% endif %}
         <dialog id="settlement-watch-activation" class="settlement-housing-watch-dialog" data-watch-confirm aria-labelledby="housing-watch-confirm-title">
             <form method="post" action="{% url 'settlement_preparation_activate' housing_preparation.draft.pk %}">
@@ -1261,8 +1276,8 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v7-project"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v56-room-alert"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v5"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v57-preparation-floor"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v6-bed-fit"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

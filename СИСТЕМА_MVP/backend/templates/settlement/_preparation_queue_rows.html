@@ -9,7 +9,7 @@
     <button type="button" class="settlement-auto-preview-trigger"
             data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
             data-queue-person="{{ row.employee.id }}" data-queue-name="{{ row.employee.name }}"
-            data-queue-number="{{ row.employee.number }}">Выбрать койку</button>
+            data-queue-number="{{ row.employee.number }}" data-queue-next>Подобрать койку</button>
     {% elif row.choices %}
     {% for person in row.choices %}
     <button type="button" class="settlement-auto-preview-trigger"
