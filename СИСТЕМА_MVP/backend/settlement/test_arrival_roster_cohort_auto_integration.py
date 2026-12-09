@@ -315,7 +315,7 @@ class ArrivalRosterCohortAutoIntegrationTests(TestCase):
         preview_url = reverse('settlement_provisional_plan', args=[self.period.pk])
         self.assertContains(deputy.get(deputy_url), '4202')
         self.assertNotContains(deputy.get(deputy_url), '4201')
-        self.assertContains(clerk.get(clerk_url), 'Ожидает расстановки')
+        self.assertContains(clerk.get(clerk_url), 'Ожидают публикации расстановки')
         self.assertContains(clerk.get(clerk_url), '4202')
         self.assertEqual(clerk.get(preview_url).context['waiting'][0][0].employee_id, driver.pk)
         self.assertEqual(deputy.get(clerk_url).status_code, 302)
