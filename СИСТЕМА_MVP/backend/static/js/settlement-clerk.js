@@ -2828,7 +2828,8 @@
             setControlState("busy", error.message);
             return;
         }
-        setControlState("free", error.message);
+        const freeMessage = error.controlCode === "settlement.control.not_held" ? "" : error.message;
+        setControlState("free", freeMessage);
     }
 
     function scheduleHeartbeatRetry() {
