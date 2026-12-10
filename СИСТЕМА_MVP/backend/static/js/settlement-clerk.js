@@ -1354,6 +1354,7 @@
     function openRoom(room, bed) {
         closeUnsettledPanel(false);
         if (activeRoom !== room || panel.hidden) showRoomTransferMessage("");
+        if (!bed) room.removeAttribute("data-room-conflict-unseen");
         if (panel.hidden) panelTrigger = bed || room.querySelector("[data-room-open]");
         activeRoom = room;
         selectBed(bed);
@@ -3311,6 +3312,7 @@
     function updateShiftConflicts(previousShifts) {
         root.querySelectorAll("[data-room-card]").forEach(function (room) {
             var messages = [];
+            var conflicts = [];
             room.querySelectorAll("[data-bed-block-size]").forEach(function (block) {
                 var beds = Array.from(block.querySelectorAll("[data-bed]"));
                 var occupied = beds.filter(bed => bed.dataset.occupied === "true");
@@ -3325,6 +3327,9 @@
                 });
                 beds.forEach(function (bed) {
                     var reason = reasons.get(bed) || "";
+                    if (reason || bed.dataset.categoryException) {
+                        conflicts.push([bed.dataset.bedId, bed.dataset.residentId, reason, bed.dataset.categoryException]);
+                    }
                     var before = previousShifts && previousShifts.get(bed.dataset.occupancyId);
                     var changed = before && (before === "День" || before === "Ночь") && before !== bed.dataset.shiftLabel;
                     if (!reason || bed.dataset.causeOccupancy !== bed.dataset.occupancyId) {
@@ -3351,6 +3356,15 @@
             room.classList.toggle("has-shift-conflict", messages.length > 0);
             if (room.querySelector('[data-category-exception]:not([data-category-exception=""])')) {
                 messages.push("Заселение с исключением");
+            }
+            var signature = conflicts.length ? JSON.stringify(conflicts) : "";
+            if (signature !== (room.dataset.conflictSignature || "")) {
+                if (room.hasAttribute("data-room-conflict-unseen")) {
+                    room.removeAttribute("data-room-conflict-unseen");
+                    if (signature && !room.hidden) void room.offsetWidth;
+                }
+                room.dataset.conflictSignature = signature;
+                room.toggleAttribute("data-room-conflict-unseen", Boolean(signature));
             }
             var header = room.querySelector("[data-room-open]");
             if (header) {
