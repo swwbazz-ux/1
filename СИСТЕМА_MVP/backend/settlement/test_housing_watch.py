@@ -318,6 +318,80 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(board.beds, expected)
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
 
+    def extension_upload(self, board, rows, *, headers=None, preparation_id=None):
+        workbook = Workbook()
+        workbook.active.append(headers or ['ФИО', 'Дата окончания продления', 'Согласование', 'Таб. №'])
+        for row in rows:
+            workbook.active.append(row)
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+        return self.client.post(reverse('next_housing_import'), {
+            'action': 'preview_extensions',
+            'extension-preparation_id': preparation_id or board.pk,
+            'extension-workbook': SimpleUploadedFile('extensions.xlsx', data.getvalue()),
+        }, follow=True)
+
+    def test_extension_excel_is_independent_and_flags_rows_for_review(self):
+        board = self.create_board()
+        original = list(EmployeeBedOccupancy.objects.values())
+        board.beds = {self.beds[1].stable_id: {'employee': self.unnumbered.pk, 'shift': 'day'}}
+        board.save(update_fields=['beds'])
+
+        workbook = Workbook()
+        workbook.active.append(['ФИО', 'Табельный номер'])
+        workbook.active.append([self.person.full_name, self.person.personnel_number])
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+        url = reverse('next_housing_import')
+        arrival = self.client.post(url, {
+            'action': 'preview',
+            'arrivals': SimpleUploadedFile('arrival.xlsx', data.getvalue()),
+        }, follow=True)
+        arrival_revision = arrival.context['preparation_queue']['revision']
+
+        employee = self._employee('Продлёнов Тестовый Сотрудник', personnel_number='77210')
+        uncertain = self._employee('Неполный Тестовый Сотрудник', personnel_number='77211')
+        end = board.arrival_from + timedelta(days=14)
+        checked = self.extension_upload(board, [
+            ['Продлёнов Т. С.', f'до {end:%d.%m.%y} дней', 'согласован', employee.personnel_number],
+            [uncertain.full_name, 'на вахту', 'согласовано', ''],
+            [self.person.full_name, end, 'согласован', self.person.personnel_number],
+            [self.unnumbered.full_name, end, 'согласован', self.unnumbered.personnel_number],
+            ['Отказов Тестовый Сотрудник', end, 'не согласован', ''],
+            ['Пробелов', end, 'согласован', ''],
+        ])
+        self.assertRedirects(checked, url + '#preparation-extensions')
+        self.assertEqual(checked.context['preparation_queue']['revision'], arrival_revision)
+        self.assertEqual(checked.context['extension_review']['counts'],
+                         {'ready': 1, 'review': 3, 'placed': 1, 'declined': 1})
+        first = checked.context['extension_review']['rows'][0]
+        self.assertEqual(first['person']['id'], employee.pk)
+        self.assertEqual(first['ends_on'], end)
+        self.assertContains(checked, 'Укажите точную дату окончания.')
+        self.assertContains(checked, 'Сверьте ФИО и табельный номер с карточкой ОУП.')
+        self.assertContains(checked, 'Сотрудник уже есть в списке заезда.')
+        board.refresh_from_db()
+        self.assertEqual(board.beds, {self.beds[1].stable_id: {'employee': self.unnumbered.pk, 'shift': 'day'}})
+        self.assertEqual(board.state, HousingPreparation.State.DRAFT)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+
+    def test_extension_import_rejects_stale_board_and_bad_headers_without_losing_review(self):
+        board = self.create_board()
+        good = [[self.person.full_name, board.arrival_from, 'согласован']]
+        initial = self.extension_upload(board, good)
+        self.assertEqual(initial.context['extension_review']['counts'], {'ready': 1})
+        bad = self.extension_upload(board, good, headers=['ФИО', 'Дата прилёта', 'Должность'])
+        self.assertContains(bad, 'Дата окончания продления', status_code=400)
+        self.assertEqual(bad.context['extension_review']['counts'], {'ready': 1})
+        stale = self.extension_upload(board, good, preparation_id=board.pk + 1)
+        self.assertContains(stale, 'Карта следующего заезда изменилась', status_code=400)
+        self.assertEqual(stale.context['extension_review']['counts'], {'ready': 1})
+        fresh = self.extension_upload(board, good + good)
+        self.assertEqual(fresh.context['extension_review']['counts'], {'review': 2})
+        self.assertContains(fresh, 'Сотрудник указан несколько раз.', count=2)
+
     def test_arrival_excel_copies_clear_beds_and_guides_exceptions(self):
         board = self.create_board()
         original = list(EmployeeBedOccupancy.objects.values())

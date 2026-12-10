@@ -1,0 +1,186 @@
+"""Read the extension list for a preparation map without approving a watch extension."""
+
+from collections import Counter, defaultdict
+from datetime import date
+from io import BytesIO
+from itertools import islice
+import re
+
+from django.core.exceptions import ValidationError
+from openpyxl import load_workbook
+
+from rotations.arrival_roster_parser import validate_xlsx_archive
+from users.models import Employee
+
+from .current_housing_draft import CurrentHousingDraftStorage
+from .current_housing_import import _date, _name_key, _short_date, _text
+
+
+_DATE_TOKEN = r'(?<!\d)\d{1,2}\.\d{1,2}(?:\.\d{4}|\.\d{2})?(?!\d)'
+_APPROVED = {'согласован', 'согласована', 'согласовано', 'одобрен', 'одобрено'}
+_DECLINED = {'не согласован', 'не согласована', 'не согласовано', 'не сласован', 'отказ', 'отказано', 'отклонено'}
+
+
+def preparation_extension_storage(board):
+    return CurrentHousingDraftStorage(board.pk, extensions=True)
+
+
+def _header_columns(row):
+    labels = [re.sub(r'[\W_]+', '', _name_key(_text(value))) for value in row]
+    aliases = {
+        'name': {'фио', 'фиосотрудника'},
+        'number': {'таб', 'табno', 'табномер', 'табельныйno', 'табельныйномер'},
+        'period': {'датаокончанияпродления', 'датаокончания', 'окончаниепродления', 'продлениедо', 'периодпродления'},
+        'approval': {'согласование', 'статуссогласования', 'решение'},
+    }
+    return {
+        key: next((index for index, label in enumerate(labels) if label in choices), None)
+        for key, choices in aliases.items()
+    }
+
+
+def _local_date(token, reference):
+    if token.count('.') == 2:
+        return _short_date(token, reference.year)
+    nearby = [
+        candidate
+        for year in range(max(1, reference.year - 1), min(9999, reference.year + 1) + 1)
+        if (candidate := _short_date(token, year))
+    ]
+    return min(nearby, key=lambda candidate: abs(candidate - reference), default=None)
+
+
+def _extension_dates(value, reference):
+    if end := _date(value):
+        return None, end
+    text = _name_key(_text(value))
+    if date_range := re.fullmatch(rf'(?:продление\s+)?({_DATE_TOKEN})\s*[-–—]\s*({_DATE_TOKEN})', text):
+        start = _local_date(date_range[1], reference)
+        end = _local_date(date_range[2], max(reference, start) if start else reference)
+        return (start, end) if start and end and start <= end else (None, None)
+    if single := re.fullmatch(_DATE_TOKEN, text):
+        return None, _local_date(single[0], reference)
+    mentions = re.findall(_DATE_TOKEN, text)
+    if len(mentions) == 1 and re.search(rf'\bдо\s+{_DATE_TOKEN}', text):
+        return None, _local_date(mentions[0], reference)
+    return None, None
+
+
+def read_preparation_extensions(payload, arrival_from):
+    validate_xlsx_archive(payload)
+    try:
+        book = load_workbook(BytesIO(payload), read_only=True, data_only=True, keep_links=False)
+    except Exception as error:
+        raise ValidationError('Не удалось открыть список продлёнщиков. Выберите книгу .xlsx.') from error
+    rows = []
+    try:
+        for sheet in book:
+            if (sheet.max_row or 0) > 6000 or (sheet.max_column or 0) > 256:
+                raise ValidationError('В списке продлёнщиков слишком много строк или колонок.')
+            content = enumerate(sheet.values, 1)
+            columns = None
+            for _, row in islice(content, 15):
+                candidate = _header_columns(row)
+                if all(candidate[key] is not None for key in ('name', 'period', 'approval')):
+                    columns = candidate
+                    break
+            if columns is None:
+                continue
+            for line, values in content:
+                if line > 6000 or len(rows) >= 6000 or len(values) > 256:
+                    raise ValidationError('В списке продлёнщиков слишком много строк или колонок.')
+                fields = {
+                    key: values[index] if index is not None and index < len(values) else None
+                    for key, index in columns.items()
+                }
+                name = _text(fields['name'])[:250]
+                has_extension_fields = any(fields[key] for key in ('number', 'period', 'approval'))
+                if not name or (len(name.split()) < 2 and not has_extension_fields):
+                    continue
+                start, end = _extension_dates(fields['period'], arrival_from)
+                rows.append({
+                    'name': name, 'number': _text(fields['number'])[:64],
+                    'approval': _text(fields['approval'])[:120], 'period': _text(fields['period'])[:240],
+                    'start': start.isoformat() if start else '',
+                    'end': end.isoformat() if end else '',
+                    'sheet': sheet.title, 'line': line,
+                })
+    finally:
+        book.close()
+    if not rows:
+        raise ValidationError('В файле нужны строки сотрудников и столбцы «ФИО», «Дата окончания продления» и «Согласование».')
+    return rows
+
+
+def _fits_name(employee_name, workbook_name, number_given):
+    employee_parts = _name_key(employee_name).split()
+    workbook_parts = _name_key(workbook_name).replace('.', ' ').split()
+    if employee_parts == workbook_parts:
+        return True
+    return (
+        number_given and len(employee_parts) >= len(workbook_parts) >= 2
+        and employee_parts[0] == workbook_parts[0]
+        and all(part == full or (len(part) == 1 and full.startswith(part))
+                for part, full in zip(workbook_parts[1:], employee_parts[1:]))
+    )
+
+
+def preparation_extension_review(board, draft, arrivals):
+    if not draft:
+        return None
+    directory = defaultdict(list)
+    by_number = defaultdict(list)
+    people = Employee.objects.filter(is_active=True, status=Employee.Status.ACTIVE).values(
+        'id', 'full_name', 'personnel_number', 'brigade_number',
+    )
+    for person in people.iterator():
+        directory[_name_key(person['full_name'])].append(person)
+        if person['personnel_number']:
+            by_number[person['personnel_number'].strip()].append(person)
+
+    rows = []
+    for source in draft.review['extensions']:
+        number, name = source['number'], source['name']
+        if number:
+            candidates = by_number[number]
+            person = candidates[0] if len(candidates) == 1 and _fits_name(candidates[0]['full_name'], name, True) else None
+        else:
+            candidates = directory[_name_key(name)]
+            person = candidates[0] if len(candidates) == 1 else None
+        rows.append({**source, 'person': person})
+
+    occurrences = Counter(row['person']['id'] for row in rows if row['person'])
+    arriving = {
+        row['employee']['id'] for row in arrivals.review.get('rows', []) if row['employee']
+    } if arrivals and arrivals.review.get('guided') else set()
+    placed = {seat['employee'] for seat in board.beds.values()}
+    counts = Counter()
+    for row in rows:
+        approval = _name_key(row['approval']).rstrip('.')
+        person = row['person']
+        status, reason = 'review', ''
+        if approval in _DECLINED:
+            status, reason = 'declined', 'В файле указан отказ.'
+        elif approval not in _APPROVED:
+            reason = 'Уточните согласование.'
+        elif not person:
+            reason = 'Сверьте ФИО и табельный номер с карточкой ОУП.'
+        elif occurrences[person['id']] > 1:
+            reason = 'Сотрудник указан несколько раз.'
+        elif person['id'] in arriving:
+            reason = 'Сотрудник уже есть в списке заезда. Уточните, по какому списку его учитывать.'
+        elif not row['end']:
+            reason = 'Укажите точную дату окончания.'
+        elif row['end'] < board.arrival_from.isoformat():
+            reason = 'Продление заканчивается до начала заезда.'
+        elif person['id'] in placed:
+            status, reason = 'placed', 'Койка уже указана в плане.'
+        else:
+            status, reason = 'ready', 'Можно учитывать при подборе койки.'
+        row.update(
+            status=status, reason=reason,
+            starts_on=date.fromisoformat(row['start']) if row['start'] else None,
+            ends_on=date.fromisoformat(row['end']) if row['end'] else None,
+        )
+        counts[status] += 1
+    return {'filename': draft.filename, 'rows': rows, 'counts': dict(counts)}

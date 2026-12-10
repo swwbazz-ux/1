@@ -2695,6 +2695,7 @@ window.AppRealtimeConfig = {
         {name: "deputy-dispatcher-control", role: "deputy_mining_manager", mode: "custom", path: "^/deputy-mining-manager/dispatcher/?$", customRefresh: true},
         {name: "dispatcher-control", role: "dispatcher", mode: "custom", path: "^/dispatcher/control/?$", customRefresh: true},
         {name: "dispatcher-shift-report", role: "dispatcher", mode: "custom", path: "^/dispatcher/shift-reports/(?:trucks|excavation|hourly-grid|hourly)/?$", customRefresh: true},
+        {name: "dispatcher-catalog", role: "dispatcher", mode: "connection", path: "^/dispatcher/catalog(?:/|$)", persistDeliveryCursor: false},
         {name: "dispatcher-reports", role: "dispatcher", mode: "manual", path: "^/dispatcher/"},
         {name: "mining-master", role: "mining_master", mode: "custom", path: "^/mining-master/(?!tablet/)", customRefresh: true},
         {name: "excavator", role: "excavator_operator", mode: "custom", path: "^/excavator/work/?$", customRefresh: true, foregroundReconcile: true, pollIntervalMs: 2000},
