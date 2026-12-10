@@ -2126,9 +2126,9 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen).is-equipment-se
     z-index: 4;
     pointer-events: none;
     border-radius: inherit;
-    border: 2px solid #e03636;
-    box-shadow: inset 0 0 10px rgba(255, 54, 54, .38);
-    animation: dispatcher-loading-warning-pulse 1.6s ease-in-out infinite;
+    border: 3px solid #d3313d;
+    box-shadow: inset 0 0 6px rgba(255, 59, 70, .2);
+    animation: dispatcher-loading-warning-pulse 1.5s ease-in-out infinite;
 }
 
 .dispatcher-complex-card .complex-loading-warning {
@@ -2148,8 +2148,10 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen).is-equipment-se
 
 @keyframes dispatcher-loading-warning-pulse {
     50% {
-        border-color: #ff6868;
-        box-shadow: inset 0 0 20px rgba(255, 59, 59, .82);
+        border-color: #ff6972;
+        box-shadow:
+            inset 0 0 0 3px rgba(255, 74, 86, .75),
+            inset 0 0 24px rgba(255, 50, 64, .75);
     }
 }
 
