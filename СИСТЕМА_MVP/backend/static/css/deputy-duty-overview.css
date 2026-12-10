@@ -168,5 +168,4 @@ summary.duty-row-head:hover, .deputy-duty-row details[open] { background: var(--
 }
 @media (max-width: 460px) {
     .deputy-duty-screen .deputy-shell .deputy-console-header { grid-template-rows: auto auto; }
-    .deputy-duty-screen .deputy-shell .admin-console-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

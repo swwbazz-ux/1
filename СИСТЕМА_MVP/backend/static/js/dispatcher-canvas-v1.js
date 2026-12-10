@@ -157,9 +157,13 @@
         ).matches;
         var usePhoneShellFit = isPhoneLandscape
             && canvas.hasAttribute("data-dispatcher-phone-fit");
-        if (isMiningMasterMobile || isPhoneLandscape) {
+        var deputyViewer = canvas.hasAttribute("data-deputy-dispatcher-canvas");
+        var deputyNarrow = deputyViewer && window.matchMedia(
+            "(max-width: 720px), (max-width: 1000px) and (max-height: 600px)"
+        ).matches;
+        if (isMiningMasterMobile || deputyNarrow || (!deputyViewer && isPhoneLandscape)) {
             disableDispatcherCanvas(canvas);
-            fitDispatcherPhoneShell(shell, usePhoneShellFit);
+            fitDispatcherPhoneShell(shell, usePhoneShellFit && !deputyViewer);
             return;
         }
         fitDispatcherPhoneShell(shell, false);

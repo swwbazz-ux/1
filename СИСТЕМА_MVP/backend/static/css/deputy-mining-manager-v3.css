@@ -192,6 +192,34 @@
     gap: 6px 12px;
 }
 
+.deputy-view-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 14px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    background: var(--admin-panel);
+    color: var(--admin-muted);
+    font-size: 13px;
+}
+
+.deputy-view-context a,
+.deputy-context-link {
+    color: var(--admin-green);
+    font-weight: 750;
+}
+
+.deputy-duty-navigation { display: grid; gap: 6px; min-width: 0; }
+.deputy-slot-unassigned { padding: 5px 0; color: var(--admin-muted); font-size: 13px; }
+
+[data-deputy-snapshot] .deputy-planning-workspace { grid-template-columns: minmax(0, 1fr); }
+[data-deputy-snapshot] :is(.deputy-employee-pool, .deputy-brigade-switch, .deputy-autosave-state),
+.deputy-mobile-shifts,
+.deputy-mobile-duty,
+.deputy-transfer-button[hidden],
 .deputy-workspaces[hidden],
 .deputy-publish-button[hidden],
 .deputy-dialog-actions [hidden] {
@@ -2354,6 +2382,53 @@ button.deputy-avatar {
     max-height: 100%;
 }
 
+.deputy-arrival-list { display: flex; flex-direction: column; }
+.deputy-arrival-list section { min-width: 0; }
+.deputy-arrival-list section h3 { margin: 0 0 6px; font-size: 15px; }
+.deputy-arrival-review {
+    padding: 10px 12px;
+    border-inline-start: 3px solid var(--admin-yellow);
+    background: var(--admin-yellow-soft);
+    color: var(--admin-ink);
+}
+.deputy-arrival-review ul { margin-block: 4px; padding-inline-start: 20px; }
+.deputy-arrival-list .deputy-publication-row {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+    margin-block-end: 6px;
+}
+.deputy-arrival-list .deputy-publication-row strong,
+.deputy-arrival-list .admin-chip {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.deputy-arrival-list .admin-chip { max-width: 100%; }
+
+.deputy-watch-projects .watch-arrival { align-content: start; }
+
+.deputy-import-page .deputy-publications-list { gap: 0; }
+.deputy-import-page .deputy-import-instructions {
+    padding: 10px 12px;
+    border-inline-start: 3px solid var(--admin-green);
+    border-radius: 4px;
+    background: var(--admin-panel-soft);
+}
+.deputy-import-page .deputy-import-instructions p { margin: 4px 0 0; }
+.deputy-import-page .deputy-import-factual {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-block: 10px;
+}
+.deputy-import-page .deputy-import-factual input[type="checkbox"] {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--admin-green);
+}
+
 .deputy-import-page .deputy-dialog-actions {
     justify-content: flex-start;
     padding: 8px 0 0;
@@ -2477,8 +2552,26 @@ button.deputy-avatar {
     }
 
     .deputy-shell .deputy-console-header {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto auto;
         height: auto;
+        min-height: 0;
         max-height: none;
+    }
+
+    .deputy-shell .admin-console-identity {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    .deputy-shell .admin-console-actions {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .deputy-shell .admin-console-main {
+        grid-column: 1 / -1;
+        grid-row: 2;
     }
 
     .deputy-server-messages {
@@ -2533,9 +2626,9 @@ button.deputy-avatar {
 
     .deputy-shell .deputy-console-header {
         grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-rows: 56px 52px;
+        grid-template-rows: auto auto;
         height: auto;
-        min-height: var(--admin-console-header-height);
+        min-height: 0;
         max-height: none;
     }
 
@@ -2572,8 +2665,9 @@ button.deputy-avatar {
 
     .deputy-shell .admin-console-nav {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         width: 100%;
+        max-height: none;
         gap: 4px;
     }
 
@@ -2643,6 +2737,20 @@ button.deputy-avatar {
         grid-column: 1 / -1;
         width: max-content;
     }
+
+    .deputy-mobile-duty {
+        display: inline-flex;
+        justify-self: end;
+        align-items: center;
+        grid-column: 2;
+        grid-row: 1;
+        min-height: 32px;
+        padding: 0 7px;
+        color: var(--admin-green);
+        font-weight: 750;
+    }
+
+    .deputy-planning-page .deputy-category-nav [data-off-equipment-link] { display: none; }
 
     .deputy-work-date span {
         display: none;
@@ -2723,20 +2831,34 @@ button.deputy-avatar {
         min-height: 470px;
     }
 
-    .deputy-board-scroll[data-found-shift] table {
+    .deputy-mobile-shifts {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px;
+        padding: 6px;
+    }
+
+    .deputy-mobile-shifts .admin-button { min-width: 0; min-height: 42px; }
+    .deputy-mobile-shifts .admin-button[aria-pressed="true"] {
+        border-color: var(--admin-green);
+        background: var(--admin-green-soft);
+        color: var(--admin-green);
+    }
+
+    .deputy-board-scroll[data-visible-shift] table {
         min-width: 0;
     }
 
-    .deputy-board-scroll[data-found-shift="day"] :is(th,td):nth-child(3),
-    .deputy-board-scroll[data-found-shift="night"] :is(th,td):nth-child(2) {
+    .deputy-board-scroll[data-visible-shift="day"] :is(th,td):nth-child(3),
+    .deputy-board-scroll[data-visible-shift="night"] :is(th,td):nth-child(2) {
         display: none;
     }
 
-    .deputy-board-scroll[data-found-shift] th:not(:first-child) {
+    .deputy-board-scroll[data-visible-shift] th:not(:first-child) {
         width: 76%;
     }
 
-    .deputy-board-scroll[data-found-shift] .deputy-equipment-cell {
+    .deputy-board-scroll[data-visible-shift] .deputy-equipment-cell {
         grid-template-columns: minmax(0, 1fr);
     }
 
@@ -2753,6 +2875,9 @@ button.deputy-avatar {
     .deputy-assignment-table tbody td:first-child {
         z-index: 2;
     }
+
+    .deputy-arrival-list .deputy-publication-row { grid-template-columns: minmax(0, 1fr); }
+    .deputy-arrival-list .deputy-publication-row > * { grid-column: auto; }
 
     .deputy-dialog-actions {
         flex-wrap: wrap;

@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% if history_is_deputy %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261125-dispatcher-nav">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-audit">
 {% else %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% endif %}
@@ -58,6 +58,7 @@
                 <span><i data-shift-state="closed" aria-hidden="true"></i> Смена закрыта</span>
                 <span><i data-shift-state="activity" aria-hidden="true"></i> Есть записи</span>
                 <span title="Серый — погрузки или рейсы без смены техники, зелёный — план по смене">Рейсы слева, % плана справа</span>
+                {% if history_is_deputy %}<span>Выберите машину, чтобы открыть подробности смены.</span>{% endif %}
             </span>
         </form>
 

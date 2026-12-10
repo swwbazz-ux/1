@@ -5,36 +5,37 @@
 {% block body_class %}deputy-mining-manager-screen deputy-reports-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261125-dispatcher-nav">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-audit">
 {% endblock %}
 
 {% block body %}
 <div class="admin-shell admin-exports-shell deputy-shell admin-day" data-admin-theme>
     {% include "includes/deputy_mining_manager_header.html" with active_section="arrival_roster_routing" screen_title="Реестр заезда" screen_subtitle="Производственные сотрудники, ожидающие назначения техники и смены." %}
 
-    <main class="admin-console-page deputy-reports-page">
+    <main class="admin-console-page deputy-reports-page deputy-arrival-page">
         <section class="deputy-publications-card" aria-labelledby="arrival-routing-title">
             <header>
                 <div>
-                    <span>Очередь на расстановку</span>
-                    <h2 id="arrival-routing-title">Утверждённые реестры заезда</h2>
+                    <h2 id="arrival-routing-title">Ожидают расстановки</h2>
                 </div>
+                <a class="admin-button admin-button-secondary" href="{% url 'deputy_mining_manager_placement' %}">К расстановке</a>
             </header>
 
-            {% if routing_queue.removed %}
-                <h3>Проверьте опубликованные назначения</h3>
-                <ul>{% for item in routing_queue.removed %}
-                    <li>{{ item.name }} {% if item.personnel_number %}· Таб. № {{ item.personnel_number }}{% endif %}
-                        · {{ item.watch_period }} · Исключён из заезда</li>
-                {% endfor %}</ul>
-            {% endif %}
-            {% if routing_queue.groups %}
-                <div class="deputy-publications-list" role="list">
+            {% if routing_queue.removed or routing_queue.groups %}
+                <div class="deputy-publications-list deputy-arrival-list">
+                    {% if routing_queue.removed %}
+                        <section class="deputy-arrival-review">
+                            <h3>Исключены из заезда после назначения</h3>
+                            <ul>{% for item in routing_queue.removed %}
+                                <li>{{ item.name }} {% if item.personnel_number %}· Таб. № {{ item.personnel_number }}{% endif %} · {{ item.watch_period }}</li>
+                            {% endfor %}</ul>
+                        </section>
+                    {% endif %}
                     {% for group in routing_queue.groups %}
                         <section role="group" aria-label="{{ group.watch_period }}: {{ group.role }}">
                             <h3>{{ group.watch_period }} · {{ group.role }}</h3>
                             {% for item in group.items %}
-                                <article class="deputy-publication-row" role="listitem">
+                                <article class="deputy-publication-row">
                                     <div>
                                         <span>Сотрудник</span>
                                         <strong>{{ item.full_name }}</strong>
@@ -44,12 +45,14 @@
                                         <span>Даты заезда</span>
                                         <strong>{{ item.arrival_on }} — {{ item.departure_on }}</strong>
                                     </div>
-                                    <div class="deputy-publication-status">
+                                    <div class="deputy-arrival-status">
                                         <span class="admin-chip {% if item.is_blocked %}admin-chip-warning{% else %}admin-chip-ok{% endif %}">{{ item.status }}</span>
                                     </div>
                                 </article>
                             {% endfor %}
                         </section>
+                    {% empty %}
+                        <p>Очередь на назначение техники пуста.</p>
                     {% endfor %}
                 </div>
             {% else %}
@@ -62,5 +65,6 @@
     </main>
 </div>
 
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-audit" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

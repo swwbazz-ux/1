@@ -2,20 +2,26 @@
 {% load static %}
 {% block title %}Архив вахт и проекты заезда{% endblock %}
 {% block extra_head %}
-{% if workspace == 'timekeeper' %}
+{% if workspace == 'deputy' %}
+{% include "includes/deputy_mining_manager_pwa_head.html" %}
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-audit">
+{% elif workspace == 'timekeeper' %}
 {% include "includes/role_app_pwa_head.html" with role_code="timekeeper" manifest_url="/timekeeper.webmanifest" service_worker_url="/timekeeper-sw.js" legacy_scope="/timekeeper/" theme_color="#176B73" apple_title="Табельщик" icon_180="img/pwa/timekeeper-180.png" %}
 {% endif %}
 <link rel="stylesheet" href="{% static 'css/rotation-workplace-v2.css' %}?v=3">
 <link rel="stylesheet" href="{% static 'css/watch-arrival.css' %}?v=2">
 {% endblock %}
 {% block body %}
-<div class="admin-shell admin-exports-shell admin-day">
+<div class="admin-shell admin-exports-shell admin-day{% if workspace == 'deputy' %} deputy-shell deputy-watch-projects{% endif %}"{% if workspace == 'deputy' %} data-admin-theme{% endif %}>
+  {% if workspace == 'deputy' %}
+    {% include "includes/deputy_mining_manager_header.html" with active_section="reports" screen_title="Проекты заезда" screen_subtitle="Назначения на технику по утверждённым спискам." %}
+  {% endif %}
   <main class="admin-console-page watch-arrival">
     <header>
       {% if workspace == 'clerk' %}<a href="{% url 'settlement_map' %}?mode=next">← Следующий заезд</a>
-      {% elif workspace == 'deputy' %}<a href="{% url 'deputy_mining_manager_placement' %}">← Расстановка</a>
+      {% elif workspace == 'deputy' %}<a href="{% url 'deputy_mining_manager_reports' %}">← К отчётам</a>
       {% else %}<a href="{% url 'arrival_roster_index' %}">← Списки заезда</a>{% endif %}
-      <h1>Архив вахт и проекты заезда</h1>
+      {% if workspace == 'deputy' %}<h2>Проекты заезда по бригадам</h2>{% else %}<h1>Архив вахт и проекты заезда</h1>{% endif %}
       <nav class="watch-arrival-actions" aria-label="Разделы архива">
         {% if draft %}<a href="#watch-project">Открытый проект</a>{% endif %}
         <a href="#watch-projects">Проекты заезда</a>
@@ -216,4 +222,8 @@
     </section>
   </main>
 </div>
+{% if workspace == 'deputy' %}
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-audit" defer></script>
+<script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
+{% endif %}
 {% endblock %}

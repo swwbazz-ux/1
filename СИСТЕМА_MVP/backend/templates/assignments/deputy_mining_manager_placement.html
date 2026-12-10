@@ -5,14 +5,21 @@
 {% block body_class %}deputy-mining-manager-screen deputy-placement-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-watch-cards">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-audit">
 {% endblock %}
 
 {% block body %}
 <div class="admin-shell admin-exports-shell deputy-shell admin-day" data-admin-theme>
     {% include "includes/deputy_mining_manager_header.html" with active_section="placement" screen_title="Расстановка" screen_subtitle="Расстановка сотрудников по технике на две смены." %}
 
-    <main class="admin-console-page deputy-planning-page" data-deputy-planning-root>
+    <main class="admin-console-page deputy-planning-page" data-deputy-planning-root{% if placement_snapshot %} data-deputy-snapshot{% endif %}>
+        {% if placement_snapshot %}
+        <div class="deputy-view-context">
+            <a href="{% url 'deputy_mining_manager_reports' %}">← К опубликованным расстановкам</a>
+            <strong>{{ planning_payload.role.category_label }} · Версия {{ planning_payload.plan.revision }} · {{ selected_date|date:"d.m.Y" }}</strong>
+            <span>Только просмотр</span>
+        </div>
+        {% else %}
         <section class="deputy-workspaces" data-deputy-watch-workspaces aria-label="Расстановки по вахтам"{% if not source_board %} hidden{% endif %}>
             {% if source_board %}
                 <nav class="deputy-watch-cards" aria-label="Выбрать расстановку">
@@ -63,6 +70,7 @@
                 {% endif %}
             {% endif %}
         </section>
+        {% endif %}
         <section class="deputy-planning-toolbar" aria-label="Управление расстановкой">
             <nav class="deputy-category-nav" data-category-nav data-placement-url="{% url 'deputy_mining_manager_placement_data' %}"
                  data-off-equipment-url="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}"
@@ -84,6 +92,9 @@
                     <button type="button" data-brigade-filter="{{ brigade }}" aria-pressed="false">{{ brigade }}</button>
                     {% endfor %}
                 </div>
+                {% if not placement_snapshot %}
+                <a class="deputy-mobile-duty" href="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}">Без техники</a>
+                {% endif %}
             </div>
 
             <div class="deputy-search-field">
@@ -108,21 +119,21 @@
                    aria-label="Скачать расстановку в Excel для печати"
                    aria-disabled="true"
                    title="Скачать Excel для печати">Скачать Excel</a>
-                {% if housing %}
+                {% if housing and not placement_snapshot %}
                     <button class="admin-button admin-button-secondary deputy-import-button" type="button" disabled title="Импорт доступен в текущей расстановке">Импорт расстановки</button>
-                {% elif selected_date == current_production_date %}
+                {% elif not placement_snapshot and selected_date == current_production_date %}
                     <a class="admin-button admin-button-secondary deputy-import-button"
                        href="{% url 'deputy_mining_manager_import' %}">Импорт расстановки</a>
                 {% endif %}
                 <button class="admin-button admin-button-secondary deputy-transfer-button"
                         type="button"
-                        data-temporary-transfer-open
+                        data-temporary-transfer-open{% if placement_snapshot %} hidden{% endif %}
                         title="Запросить ОУП временный перевод сотрудника на эту вахту">
                     Запросить перевод
                 </button>
                 <button class="admin-button admin-button-primary deputy-publish-button"
                         type="button"
-                        data-publish-button{% if housing %} hidden{% endif %}>Опубликовать</button>
+                        data-publish-button{% if housing or placement_snapshot %} hidden{% endif %}>Опубликовать</button>
             </div>
             <section class="deputy-search-results" id="deputy-search-results" aria-label="Результаты поиска" hidden>
                 <div role="status" data-search-status></div>
@@ -177,7 +188,11 @@
             </aside>
 
             <section class="deputy-assignment-board" aria-label="Техника и смены">
-                <div class="deputy-board-scroll" data-assignment-board>
+                <div class="deputy-mobile-shifts" aria-label="Показать смену" role="group">
+                    <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="day" aria-pressed="true">Первая смена</button>
+                    <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="night" aria-pressed="false">Вторая смена</button>
+                </div>
+                <div class="deputy-board-scroll" data-assignment-board data-visible-shift="day">
                     <p class="deputy-loading-state">Загрузка техники…</p>
                 </div>
                 <p class="deputy-empty-state deputy-board-empty" data-board-empty hidden>По выбранному фильтру техника не найдена.</p>
@@ -381,6 +396,6 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-watch-cards" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-audit" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

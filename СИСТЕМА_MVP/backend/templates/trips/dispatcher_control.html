@@ -43,6 +43,49 @@
                 width: auto;
                 padding-inline: 1em;
             }
+            .deputy-complexes-empty { display: none; }
+            @media (max-width: 720px), (max-width: 1000px) and (max-height: 600px) {
+                body.dispatcher-control-screen:has([data-deputy-dispatcher-canvas]) {
+                    overflow-y: auto;
+                }
+                [data-deputy-dispatcher-canvas] > .dispatcher-shell {
+                    width: 100%;
+                    height: auto;
+                    min-height: 100dvh;
+                    transform: none;
+                    overflow: visible;
+                }
+                [data-deputy-dispatcher-canvas] .dispatcher-board {
+                    height: auto;
+                    grid-template-columns: minmax(0, 1fr);
+                    grid-template-areas: none;
+                }
+                [data-deputy-dispatcher-canvas] .dispatcher-board > :is(header, aside, section) {
+                    grid-column: 1;
+                    grid-row: auto;
+                    min-width: 0;
+                }
+                [data-deputy-dispatcher-canvas] .dispatcher-command-actions.deputy-board-navigation {
+                    justify-content: flex-start;
+                    padding: 6px 8px;
+                }
+                [data-deputy-dispatcher-canvas] .dispatcher-complex-card.status-empty {
+                    display: none;
+                }
+                [data-deputy-dispatcher-canvas] .dispatcher-zone-grid:not(:has(.dispatcher-complex-card:not(.status-empty))) {
+                    display: block;
+                }
+                [data-deputy-dispatcher-canvas] .dispatcher-zone-grid:not(:has(.dispatcher-complex-card:not(.status-empty))) .deputy-complexes-empty {
+                    display: block;
+                    margin: 0;
+                    padding: 10px 8px;
+                    font-size: 13px;
+                }
+                [data-deputy-dispatcher-canvas] .deputy-board-navigation .dispatcher-utility-link {
+                    min-height: 42px;
+                    font-size: 13px;
+                }
+            }
         </style>
     {% else %}
         <link rel="manifest" href="{% url 'dispatcher_manifest' %}">
@@ -59,7 +102,7 @@
 {% block body %}
 {% spaceless %}
 {# Холст пульта: содержимое масштабируется под окно целиком, как картинка (скрипт ниже). #}
-<div class="dispatcher-canvas" data-dispatcher-canvas="off" data-dispatcher-phone-fit>
+<div class="dispatcher-canvas" data-dispatcher-canvas="off"{% if deputy_dispatcher_viewer %} data-deputy-dispatcher-canvas{% else %} data-dispatcher-phone-fit{% endif %}>
 <main
     class="dispatcher-shell"
     data-dispatcher-theme
@@ -616,7 +659,7 @@
 {% endspaceless %}
 {% if not mining_master_mobile_enabled %}
 {# Холст: общий скрипт диспетчерских экранов (static/js/dispatcher-canvas-v1.js). #}
-<script src="{% static 'js/dispatcher-canvas-v1.js' %}?v=dispatcher-desktop-shell-v171"></script>
+<script src="{% static 'js/dispatcher-canvas-v1.js' %}?v={% if deputy_dispatcher_viewer %}20261210-deputy-fit{% else %}dispatcher-desktop-shell-v171{% endif %}"></script>
 {% else %}
 <script>
 (function () {

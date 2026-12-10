@@ -1504,6 +1504,7 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             'source_board': source_board, 'source_placement_url': source_url,
             'other_board': other_board, 'other_placement_url': other_url,
             'current_placement_url': housing_crew_url(role.code),
+            'placement_snapshot': bool(requested_plan_id),
             'watch_shift_changes': [] if housing else watch_shift_changes_for_display(today, brigades=watch_scope),
             'watch_shift_viewer': 'deputy',
         },

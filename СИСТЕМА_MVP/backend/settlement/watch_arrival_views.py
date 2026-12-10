@@ -188,7 +188,7 @@ def watch_arrival_workspace(request, workspace):
             if before != after:
                 changes.append({'name': (after or before)['name'], 'states': (before, after)})
     return render(request, 'settlement/watch_arrival_workspace.html', {
-        'workspace': workspace, 'selection': selection, 'draft': draft, 'archive': archive,
+        'workspace': workspace, 'access': access, 'selection': selection, 'draft': draft, 'archive': archive,
         'archives': available_archives[:40], 'drafts': drafts.order_by('-target__starts_on', 'brigade_number')[:40],
         'project_rows': project_rows, 'newcomers': newcomers, 'vacancies': vacancies, 'equipment': equipment, 'housing': housing, 'error': error,
         'approval': approval, 'approval_versions': approval_versions, 'changes': changes,

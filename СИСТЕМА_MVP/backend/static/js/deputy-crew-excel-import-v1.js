@@ -49,6 +49,12 @@
                 employeeChoice.focus();
             } else if (result.querySelector("[name=draft_confirmation]")) {
                 result.querySelector("button[type=submit]").focus();
+            } else {
+                const message = result.querySelector("[data-crew-import-message]:not([hidden])");
+                if (message) {
+                    message.tabIndex = -1;
+                    message.focus();
+                }
             }
         } catch {
             announce("Нет ответа от сервера. Проверь результат в расстановке перед повторной загрузкой.");

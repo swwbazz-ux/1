@@ -5,33 +5,40 @@
 {% block body_class %}deputy-mining-manager-screen deputy-reports-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261125-employee-choice">
-<script src="{% static 'js/deputy-crew-excel-import-v1.js' %}?v=20261125-employee-choice" defer></script>
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-audit">
+<script src="{% static 'js/deputy-crew-excel-import-v1.js' %}?v=20261210-audit" defer></script>
 {% endblock %}
 
 {% block body %}
 <div class="admin-shell admin-exports-shell deputy-shell admin-day" data-admin-theme>
-    {% include "includes/deputy_mining_manager_header.html" with active_section="placement" screen_title="Импорт" %}
+    {% include "includes/deputy_mining_manager_header.html" with active_section="placement" screen_title="Импорт Excel" screen_subtitle="Загрузка назначений для текущей расстановки." %}
 
     <main class="admin-console-page deputy-reports-page deputy-import-page">
         <section class="deputy-publications-card" aria-labelledby="crew-import-title">
             <header>
                 <div>
+                    <a class="deputy-context-link" href="{% url 'deputy_mining_manager_placement' %}">← К расстановке</a>
                     <h2 id="crew-import-title">Загрузить расстановку</h2>
-                    <p>Техника на {{ work_date|date:"d.m.Y" }}</p>
+                    <p>Производственные сутки <strong>{{ work_date|date:"d.m.Y" }}</strong></p>
                 </div>
             </header>
             <div class="deputy-publications-list">
                 <form method="post" enctype="multipart/form-data" data-crew-import-form>
                     {% csrf_token %}
                     <input type="hidden" name="work_date" value="{{ work_date|date:'Y-m-d' }}">
-                    <p>Данные берутся с «Лист1». Пустые ячейки сохраняют назначения. Чтобы снять экипаж, впиши «Снять».</p>
+                    <div class="deputy-import-instructions">
+                        <strong>Если проверка пройдёт, назначения будут опубликованы сразу</strong>
+                        <p>Используется «Лист1». Пустые ячейки сохраняют назначения. Чтобы снять экипаж, введите «Снять».</p>
+                    </div>
                     <p>
                         <label for="deputy-crew-workbook">Файл .xlsx до 2 МБ</label>
                         <input type="file" id="deputy-crew-workbook" name="workbook"
                                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
                     </p>
-                    <label><input type="checkbox" name="factual" value="1"{% if factual %} checked{% endif %}> Сохранить фактический состав при расхождении специализации на основном месте</label>
+                    <label class="deputy-import-factual">
+                        <input type="checkbox" name="factual" value="1"{% if factual %} checked{% endif %}>
+                        <span>Разрешить назначение с предупреждением о специализации</span>
+                    </label>
                     <div data-crew-import-result>
                         {% if draft_confirmation %}
                             <div class="message info" role="status" data-crew-import-message>
@@ -113,7 +120,6 @@
                                     data-upload-label="Загрузить и опубликовать">
                                 {% if draft_confirmation %}Заменить черновик и опубликовать{% elif employee_choices %}Продолжить публикацию{% else %}Загрузить и опубликовать{% endif %}
                             </button>
-                            <a class="admin-button admin-button-secondary" href="{% url 'deputy_mining_manager_placement' %}">К расстановке</a>
                         </div>
                     </div>
                     <p data-crew-import-feedback role="status" hidden></p>
@@ -122,4 +128,5 @@
         </section>
     </main>
 </div>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-audit" defer></script>
 {% endblock %}

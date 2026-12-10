@@ -1041,7 +1041,7 @@
     }
 
     function renderCategories() {
-        if (!categoryNav) return;
+        if (!categoryNav || root.hasAttribute("data-deputy-snapshot")) return;
         categoryNav.replaceChildren();
         categoryNav.hidden = false;
         state.categories.forEach(function (category) {
@@ -1687,6 +1687,8 @@
                 });
                 button.appendChild(editButton);
             }
+        } else if (root.hasAttribute("data-deputy-snapshot")) {
+            button.appendChild(createElement("span", "deputy-slot-unassigned", isSecondary ? "Свободно" : "Не назначен"));
         } else {
             var emptyAction = createElement("button", "deputy-slot-empty", isSecondary ? "Добавить" : "Назначить");
             emptyAction.type = "button";
@@ -1850,7 +1852,7 @@
                 : (saving ? "Дождитесь завершения сохранения" : "Экспорт недоступен");
         }
         if (!publishButton) return;
-        publishButton.hidden = Boolean(state.plan.housing_preparation);
+        publishButton.hidden = Boolean(state.plan.housing_preparation || root.hasAttribute("data-deputy-snapshot"));
         if (publishButton.hidden) return;
         var conflicts = Number(state.summary.conflict_count || 0);
         var canPublish = Boolean(
@@ -2293,6 +2295,26 @@
         });
     });
 
+    var mobileShiftButtons = Array.from(root.querySelectorAll("[data-mobile-shift]"));
+
+    function showBoardShift(shift) {
+        board.setAttribute("data-visible-shift", shift);
+        mobileShiftButtons.forEach(function (button) {
+            button.setAttribute("aria-pressed", String(button.dataset.mobileShift === shift));
+        });
+    }
+
+    mobileShiftButtons.forEach(function (button) {
+        button.addEventListener("click", function () {
+            if (peopleSearch && board.hasAttribute("data-found-shift")
+                && board.getAttribute("data-found-shift") !== button.dataset.mobileShift) {
+                peopleSearch.clear(true);
+                renderSearch();
+            }
+            showBoardShift(button.dataset.mobileShift);
+        });
+    });
+
     function markSearchBadge() {
         if (!peopleSearch) return;
         board.removeAttribute("data-found-shift");
@@ -2338,7 +2360,10 @@
             badge.classList.add("is-person-search-hit");
             var name = badge.querySelector(".deputy-employee-main strong");
             if (name) peopleSearch.highlight(name, currentQuery());
-            if (hit.place.equipment) board.setAttribute("data-found-shift", hit.place.shift);
+            if (hit.place.equipment) {
+                board.setAttribute("data-found-shift", hit.place.shift);
+                showBoardShift(hit.place.shift);
+            }
         }
         return badge;
     }

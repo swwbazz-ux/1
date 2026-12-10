@@ -37,12 +37,13 @@ function makeStyle() {
     };
 }
 
-function runCanvas({width, height, phone = false, phoneFit = true}) {
+function runCanvas({width, height, phone = false, phoneFit = true, deputy = false}) {
     const listeners = {};
     const viewportListeners = {};
     const shell = {style: makeStyle()};
     const attributes = new Map([["data-dispatcher-canvas", "off"]]);
     if (phoneFit) attributes.set("data-dispatcher-phone-fit", "");
+    if (deputy) attributes.set("data-deputy-dispatcher-canvas", "");
     const canvas = {
         style: makeStyle(),
         hasAttribute(name) {
@@ -62,7 +63,10 @@ function runCanvas({width, height, phone = false, phoneFit = true}) {
     const window = {
         innerWidth: width,
         innerHeight: height,
-        matchMedia() {
+        matchMedia(query) {
+            if (query.includes("max-width: 720px")) {
+                return {matches: this.innerWidth <= 720 || (this.innerWidth <= 1000 && this.innerHeight <= 600)};
+            }
             return {matches: state.phone};
         },
         addEventListener(name, handler) {
@@ -120,6 +124,19 @@ test("report canvas does not inherit the control phone transform", () => {
     assert.equal(runtime.attributes.get("data-dispatcher-canvas"), "off");
     assert.equal(runtime.shell.style.width, "");
     assert.equal(runtime.shell.style.transform, "");
+});
+
+test("deputy viewer uses readable flow on narrow displays and keeps desktop canvas at 1152px", () => {
+    const portrait = runCanvas({width: 390, height: 900, deputy: true, phoneFit: false});
+    assert.equal(portrait.attributes.get("data-dispatcher-canvas"), "off");
+    assert.equal(portrait.shell.style.transform, "");
+
+    const landscape = runCanvas({width: 900, height: 430, deputy: true, phone: true, phoneFit: false});
+    assert.equal(landscape.attributes.get("data-dispatcher-canvas"), "off");
+    assert.equal(landscape.shell.style.transform, "");
+
+    const desktop = runCanvas({width: 1152, height: 900, deputy: true, phone: true, phoneFit: false});
+    assert.equal(desktop.attributes.get("data-dispatcher-canvas"), "on");
 });
 
 test("control template delegates desktop and phone fitting to the canvas module", () => {
