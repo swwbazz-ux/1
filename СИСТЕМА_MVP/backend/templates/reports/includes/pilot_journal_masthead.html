@@ -1,0 +1,16 @@
+<header class="pilot-masthead">
+  <p class="pilot-company">ООО «Коппер Рисорсез»</p>
+  <p class="pilot-site">Горный участок № 2, площадка АО «Амур Минералс»</p>
+  {% if public %}
+    <h1 id="pilot-journal-title">Журнал опытной эксплуатации</h1>
+  {% else %}
+    <h2 id="pilot-journal-title">Журнал опытной эксплуатации</h2>
+  {% endif %}
+  <div class="pilot-document-meta">
+    <p>Период с <strong>{{ date_from|date:"d.m.Y" }}</strong> по <strong>{{ date_to|date:"d.m.Y" }}</strong></p>
+    {% if generated_at %}<p>Сформировано {{ generated_at|date:"d.m.Y H:i" }} (Владивосток)</p>{% endif %}
+  </div>
+  {% if not public %}
+    <p class="pilot-responsible">Ответственный за опытную эксплуатацию — Сергеев В. В.</p>
+  {% endif %}
+</header>

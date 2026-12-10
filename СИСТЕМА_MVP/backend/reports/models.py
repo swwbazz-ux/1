@@ -732,3 +732,34 @@ class DriverShiftPassportCaptureRequest(models.Model):
 
     def __str__(self):
         return f'Смена {self.shift_id}: {self.status}'
+
+class PilotJournalEntry(models.Model):
+    work_date = models.DateField('Дата')
+    shift_type = models.CharField('Смена', max_length=16, choices=[('day', 'День'), ('night', 'Ночь')])
+    master_note = models.TextField('Горный мастер', blank=True, max_length=500)
+    dispatcher_note = models.TextField('Горный диспетчер', blank=True, max_length=500)
+    driver_count = models.PositiveIntegerField('Жалоб от водителей', null=True, blank=True)
+    excavator_count = models.PositiveIntegerField('Жалоб от экскаваторщиков', null=True, blank=True)
+    complaints = models.TextField('Содержание жалоб', blank=True, max_length=1000)
+    measures = models.TextField('Сбои, предложения и меры', blank=True, max_length=800)
+    conclusion = models.TextField('Вывод за смену', blank=True, max_length=500)
+    updated_by = models.ForeignKey('users.Employee', on_delete=models.PROTECT)
+    updated_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('work_date', 'shift_type'), name='reports_pilot_journal_day_shift_unique'),
+        ]
+
+
+class PilotJournalShare(models.Model):
+    token_digest = models.CharField(max_length=64, unique=True)
+    date_from = models.DateField()
+    date_to = models.DateField()
+    days = models.JSONField()
+    summary = models.TextField(blank=True, max_length=1000)
+    created_by = models.ForeignKey('users.Employee', on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)

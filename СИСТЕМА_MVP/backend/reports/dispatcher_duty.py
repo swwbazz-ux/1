@@ -442,7 +442,7 @@ def duty_feed(*, now, before=None, since=None, history_from=None):
 def management_duty_access(view):
     @never_cache
     @wraps(view)
-    def protected(request):
+    def protected(request, *args, **kwargs):
         if not request.session.get('employee_access_id'):
             login_url = reverse('login', query={'form': '1', 'next': request.get_full_path()})
             return redirect(login_url)
@@ -451,7 +451,7 @@ def management_duty_access(view):
         if (not auth['authenticated'] or not auth['is_active'] or auth['access'].role.code != 'manager'
                 or (app and app.role_code != 'manager') or getattr(request, 'observer_mode', False)):
             return HttpResponseForbidden('Для просмотра требуется роль руководства.')
-        return view(request, auth['access'])
+        return view(request, auth['access'], *args, **kwargs)
     return protected
 
 
