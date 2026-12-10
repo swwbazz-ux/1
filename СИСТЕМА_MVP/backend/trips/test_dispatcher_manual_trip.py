@@ -18,6 +18,9 @@ from assignments.models import AssignmentStatus, ExcavatorPlacement, HaulAssignm
 from core.models import OperationalStateEvent
 from core.production_time import production_shift_bounds, production_shift_context
 from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentType, RockType, TruckCapacityRule
+from reports.dispatcher_shift_forms import build_dispatcher_shift_report
+from reports.hourly_grid import build_hourly_grid
+from reports.shift_analytics import build_shift_analytics
 from shifts.models import EmployeeShift
 from trips.models import DispatcherActionLog, DispatcherActionType, Trip, TripStatus
 from trips.trip_creation import TRIP_CAPACITY_UNRESOLVED_MESSAGE
@@ -212,6 +215,55 @@ class DispatcherManualTripTests(TestCase):
         self.assertEqual(trip.transport_distance_km, Decimal('2.50'))
         self.assertEqual(self.manual_events().get().payload['excavator_id'], other.pk)
         self.assertEqual(HaulAssignment.objects.get(truck=self.truck).excavator, self.excavator)
+
+    def test_selected_excavator_with_overdue_shift_goes_into_current_report(self):
+        other = Equipment.objects.create(equipment_type=self.excavator.equipment_type, garage_number='5')
+        operator = Employee.objects.create(
+            full_name='Машинист с прошлой сменой', status=Employee.Status.ACTIVE, is_active=True,
+        )
+        old_shift = EmployeeShift.objects.create(
+            employee=operator, equipment=other, shift_type=self.truck_shift.shift_type,
+            opened_at=self.truck_shift.opened_at - timedelta(days=1),
+        )
+        response = self.post_manual_trip(excavator_id=other.pk, trips_count=2)
+        self.assertIn('добавлено 2 рейса', self.messages_text(response))
+        trips = list(Trip.objects.all())
+        self.assertEqual(len(trips), 2)
+        self.assertEqual({trip.excavator_id for trip in trips}, {other.pk})
+        self.assertEqual({trip.loading_shift_id for trip in trips}, {None})
+        self.assertEqual({trip.unloading_shift_id for trip in trips}, {self.truck_shift.id})
+        old_shift.refresh_from_db()
+        self.assertIsNone(old_shift.closed_at)
+
+        context = production_shift_context(trips[0].completed_at)
+        date, shift_type = context.production_date, context.shift_type
+        report = build_dispatcher_shift_report(date, shift_type)
+        self.assertEqual(
+            [(row['excavator'].pk, row['trip_count'], row['volume']) for row in report['excavation_rows']],
+            [(other.pk, 2, Decimal('160'))],
+        )
+        truck_row = next(row for row in report['truck_rows'] if row['equipment'].pk == self.truck.pk)
+        self.assertEqual(truck_row['trip_count'], 2)
+        hourly = {row['equipment'].pk: row['trip_count'] for row in report['hourly']['rows']}
+        self.assertEqual((hourly[other.pk], hourly[self.excavator.pk]), (2, 0))
+
+        grid = build_hourly_grid(date, shift_type)
+        grid_counts = {row['id']: row['trips'] for row in grid['rows']}
+        self.assertEqual((grid_counts[other.pk], grid_counts[self.excavator.pk]), (2, 0))
+        analytics = build_shift_analytics(date, shift_type)
+        self.assertEqual(
+            [(row['group_key'], row['trip_count'], row['volume_m3']) for row in analytics['excavator_rows']],
+            [(other.pk, 2, Decimal('160'))],
+        )
+        previous = build_dispatcher_shift_report(date - timedelta(days=1), shift_type)
+        self.assertFalse(previous['trips'])
+
+    def test_current_time_manual_trip_rejects_overdue_driver_shift(self):
+        self.truck_shift.opened_at -= timedelta(days=1)
+        self.truck_shift.save(update_fields=['opened_at'])
+        response = self.post_manual_trip()
+        self.assertIn('смена водителя уже закончилась', self.messages_text(response))
+        self.assertFalse(Trip.objects.exists())
 
     def test_manual_trip_accepts_explicit_time_in_business_timezone(self):
         stamp = business_minute_inside_shift(self.truck_shift.opened_at).astimezone(BUSINESS_TZ)

@@ -7497,6 +7497,7 @@ def dispatcher_manual_trip_view(request, equipment_id):
         equipment_id,
         lock_mutation_access=lock_dispatcher_mutation_access,
         format_datetime=format_dispatcher_datetime,
+        shift_deadline=shift_auto_close_at,
         action_logger=log_dispatcher_action,
     )
 

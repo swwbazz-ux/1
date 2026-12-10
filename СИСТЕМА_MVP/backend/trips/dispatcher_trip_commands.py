@@ -347,6 +347,7 @@ def execute_dispatcher_manual_trip(
     *,
     lock_mutation_access,
     format_datetime,
+    shift_deadline,
     action_logger,
 ):
     """Создать сразу выполненные рейсы водителю открытой смены самосвала."""
@@ -385,6 +386,7 @@ def execute_dispatcher_manual_trip(
     now = command_time(request)
     tablet_request = is_tablet_control_request(request)
     raw_completed_at = request.POST.get('completed_at', '').strip()
+    dispatcher_current_time = not tablet_request and not raw_completed_at
     try:
         completed_at = parse_dispatcher_manual_trip_time(raw_completed_at, now=now)
     except ValueError as error:
@@ -427,6 +429,9 @@ def execute_dispatcher_manual_trip(
             request,
             f'{truck}: нет открытой смены водителя — рейс некому записать.',
         )
+        return redirect(redirect_url)
+    if dispatcher_current_time and completed_at >= shift_deadline(truck_shift):
+        messages.error(request, f'{truck}: смена водителя уже закончилась. Для ручного рейса нужна текущая смена.')
         return redirect(redirect_url)
     if truck_shift.opened_at and completed_at < truck_shift.opened_at:
         messages.error(
@@ -509,12 +514,16 @@ def execute_dispatcher_manual_trip(
         .order_by('-opened_at')
         .first()
     )
+    if dispatcher_current_time and loading_shift:
+        if not loading_shift.opened_at <= completed_at < shift_deadline(loading_shift):
+            # A stale link makes shift reports assign this new trip to an old period.
+            loading_shift = None
     actor_label = 'горным мастером' if tablet_request else 'диспетчером'
     note = f'Добавлен {actor_label} вручную: {reason}'[:1000]
     created = []
     for index in range(trips_count):
         trip_time = completed_at
-        if tablet_request or raw_completed_at:
+        if not dispatcher_current_time:
             trip_time = completed_at - timedelta(seconds=trips_count - 1 - index)
         trip = Trip.objects.create(
             excavator=excavator,

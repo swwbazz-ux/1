@@ -138,6 +138,7 @@ class DispatcherTripFacadeDelegationTests(TestCase):
             17,
             lock_mutation_access=trips_views.lock_dispatcher_mutation_access,
             format_datetime=trips_views.format_dispatcher_datetime,
+            shift_deadline=trips_views.shift_auto_close_at,
             action_logger=trips_views.log_dispatcher_action,
         )
 
