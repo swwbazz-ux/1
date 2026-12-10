@@ -87,6 +87,12 @@
     var availableCount = root.querySelector("[data-available-count]");
     var board = root.querySelector("[data-assignment-board]");
     var boardEmpty = root.querySelector("[data-board-empty]");
+    var seatGuide = root.querySelector("[data-seat-guide]");
+    var seatPerson = root.querySelector("[data-seat-person]");
+    var seatStatus = root.querySelector("[data-seat-status]");
+    var seatRemove = root.querySelector("[data-seat-remove]");
+    var seatCancel = root.querySelector("[data-seat-cancel]");
+    var seatConfirmDialog = document.querySelector("[data-seat-confirm-dialog]");
     var filterButtons = Array.prototype.slice.call(root.querySelectorAll("[data-row-filter]"));
     var brigadeButtons = Array.prototype.slice.call(root.querySelectorAll("[data-brigade-filter]"));
     var summaryCounts = Array.prototype.slice.call(root.querySelectorAll("[data-summary-count]"));
@@ -155,6 +161,10 @@
     var saving = false;
     var toastTimer = null;
     var dragPayload = null;
+    var pickedSeat = null;
+    var seatTargets = new WeakMap();
+    var hoveredSeat = null;
+    var pendingSeatChange = null;
     var dragPreview = null;
     var dragPreviewFrame = null;
     var dragPreviewPoint = null;
@@ -631,6 +641,12 @@
         autosaveText.textContent = message;
     }
 
+    function savedPlacementLabel() {
+        if (root.hasAttribute("data-deputy-snapshot")) return "Опубликованная версия";
+        var label = state.plan.housing_preparation ? "План сохранён" : "Черновик сохранён";
+        return state.plan.updated_at_label ? label + " · " + state.plan.updated_at_label : label;
+    }
+
     function currentQuery() {
         return normalizeSearch(searchInput && searchInput.value);
     }
@@ -683,6 +699,190 @@
             ? employee.eligible_positions
             : ["primary"];
         return positions.indexOf(position) !== -1;
+    }
+
+    function seatOccupant(target) {
+        return target.position === "secondary" ? target.slot.secondary_employee
+            : target.slot.employee || reportedOccupant(target.slot)
+                || (target.slot.reported_name ? { full_name: target.slot.reported_name, reported: true } : null);
+    }
+
+    function sourceSeat(employee) {
+        var assignment = sourceForEmployee(employee);
+        if (!assignment.source_equipment_id) return null;
+        var source = findSlot(assignment.source_equipment_id, assignment.source_shift_type, assignment.source_position);
+        var occupant = source && seatOccupant(source);
+        return occupant && occupant.id && textValue(occupant.id) === textValue(employee.id) ? source : null;
+    }
+
+    function seatLabel(target) {
+        var equipment = target.row.equipment;
+        var role = target.position === "secondary"
+            ? target.slot.secondary_label || state.secondary_employee_label
+            : state.role.primary_label || state.role.label;
+        return [equipment.type_label, equipment.label].filter(Boolean).join(" ")
+            + " · " + target.slot.label + (role ? " · " + role : "");
+    }
+
+    function seatBlockReason(choice, target) {
+        var employee = choice.employee;
+        var occupant = seatOccupant(target);
+        if (occupant && occupant.id && textValue(occupant.id) === textValue(employee.id)) {
+            return "Сотрудник уже на этом месте.";
+        }
+        if (employee.reported && (target.position !== "primary" || occupant)) {
+            return "Для сотрудника с пометкой выберите свободное основное место.";
+        }
+        if (!choice.factual && !choice.specializationId && !employeeCanFillPosition(employee, target.position)) {
+            return "Специализация сотрудника не подходит для этого места.";
+        }
+        if (choice.source && occupant && !occupant.reported && !employeeCanFillPosition(occupant, choice.source.position)) {
+            return employeeName(occupant) + " не подходит на исходное место. Выберите свободное место.";
+        }
+        return "";
+    }
+
+    function seatVerb(choice, target) {
+        var occupant = seatOccupant(target);
+        if (occupant) return choice.source && !occupant.reported && !choice.factual ? "Поменять местами" : "Заменить";
+        return choice.source ? "Пересадить" : "Назначить";
+    }
+
+    function updateSeatGuide(message) {
+        if (!seatGuide) return;
+        var choice = pickedSeat || dragPayload;
+        seatGuide.hidden = !planEditable();
+        seatGuide.classList.toggle("has-choice", Boolean(choice));
+        seatPerson.hidden = !choice;
+        seatPerson.textContent = choice ? employeeName(choice.employee) : "";
+        seatStatus.textContent = message || (choice
+            ? (choice.source && pickedSeat ? "Сейчас: " + seatLabel(choice.source) + ". Выберите новое место."
+                : "Укажите место в смене. Подходящие места подсвечены.")
+            : "Нажмите «Выбрать» у сотрудника и укажите место в смене. Карточку также можно перетащить.");
+        seatRemove.hidden = !(pickedSeat && pickedSeat.source);
+        seatCancel.hidden = !pickedSeat;
+    }
+
+    function updateSeatTargets() {
+        var choice = pickedSeat || dragPayload;
+        root.querySelectorAll(".deputy-crew-position").forEach(function (node) {
+            var target = seatTargets.get(node);
+            var available = Boolean(choice && target && !seatBlockReason(choice, target));
+            node.classList.toggle("is-seat-target", available);
+            node.classList.toggle("is-seat-unavailable", Boolean(choice) && !available);
+            var action = node.querySelector(".deputy-slot-action");
+            if (!action) return;
+            var label = pickedSeat ? (available ? seatVerb(choice, target) : "Недоступно") : target.actionLabel;
+            action.textContent = label === "Поменять местами" ? "Поменять" : label;
+            action.setAttribute("aria-label", pickedSeat
+                ? label + " · " + seatLabel(target) : target.actionDescription);
+        });
+        updateSeatGuide();
+    }
+
+    function clearPickedSeat(restoreFocus) {
+        if (!pickedSeat) return;
+        var control = pickedSeat.control;
+        pickedSeat = null;
+        control.setAttribute("aria-pressed", "false");
+        updateSeatTargets();
+        if (restoreFocus && control.isConnected) control.focus({ preventScroll: true });
+    }
+
+    function pickSeatEmployee(employee, control, keyboard) {
+        if (!planEditable() || saving || categoryRequest) return;
+        if (pickedSeat && pickedSeat.control === control) {
+            clearPickedSeat(false);
+            return;
+        }
+        clearPickedSeat(false);
+        pickedSeat = { employee: employee, source: sourceSeat(employee), control: control };
+        if (currentQuery() || currentFilter !== "all") {
+            if (peopleSearch) peopleSearch.clear(true);
+            else if (searchInput) searchInput.value = "";
+            currentFilter = "all";
+            filterButtons.forEach(function (button) {
+                var active = button.getAttribute("data-row-filter") === "all";
+                button.classList.toggle("is-active", active);
+                button.setAttribute("aria-pressed", String(active));
+            });
+            renderSearch();
+        }
+        control.setAttribute("aria-pressed", "true");
+        updateSeatTargets();
+        if (keyboard && board) {
+            var targets = Array.from(board.querySelectorAll(".is-seat-target .deputy-slot-action")).filter(function (action) {
+                return action.getClientRects().length > 0;
+            });
+            var firstTarget = targets.find(function (action) {
+                return action.classList.contains("deputy-slot-empty");
+            }) || targets[0];
+            if (firstTarget) firstTarget.focus();
+        }
+    }
+
+    function choiceStillAvailable(choice) {
+        return choice.source ? Boolean(sourceSeat(choice.employee)) : inDeputyRoster(choice.employee);
+    }
+
+    function showSeatConfirmation(title, outcomes, action, callback) {
+        if (!seatConfirmDialog) return;
+        var content = seatConfirmDialog.querySelector("[data-seat-confirm-content]");
+        seatConfirmDialog.querySelector("[data-seat-confirm-title]").textContent = title;
+        seatConfirmDialog.querySelector("[data-seat-confirm-submit]").textContent = action;
+        content.replaceChildren();
+        outcomes.forEach(function (outcome) {
+            var row = createElement("div", "deputy-seat-outcome");
+            row.appendChild(createElement("strong", "", employeeName(outcome.employee)));
+            row.appendChild(createElement("span", "", outcome.destination));
+            content.appendChild(row);
+        });
+        content.appendChild(createElement("p", "deputy-seat-write-note",
+            state.plan.housing_preparation ? "Изменение сохранится в плане вахты." : "Изменение сохранится в черновике. Для ввода в работу опубликуйте его."));
+        pendingSeatChange = { planId: state.plan.id, version: state.plan.version, run: callback };
+        openDialog(seatConfirmDialog);
+    }
+
+    function requestSeatChange(choice, target) {
+        if (!planEditable() || saving || categoryRequest || !choiceStillAvailable(choice)) return;
+        var reason = seatBlockReason(choice, target);
+        if (reason) {
+            showNotice(reason);
+            return;
+        }
+        var employee = choice.employee;
+        var occupant = seatOccupant(target);
+        var action = seatVerb(choice, target);
+        var source = sourceForEmployee(employee);
+        source.move_reported = Boolean(employee.reported);
+        function commit() {
+            setActiveEquipmentRow(target.row);
+            saveSlot(target.row, target.slot, employee.id, source, target.position, choice.factual,
+                choice.specializationId, employeeName(employee) + " → " + seatLabel(target));
+        }
+        if (!occupant) {
+            commit();
+            return;
+        }
+        var displacedDestination = action === "Поменять местами" ? seatLabel(choice.source)
+            : (occupant.reported ? "Запись о фактическом составе будет снята."
+                : "Назначение будет снято. Сотрудник освободится.");
+        showSeatConfirmation(action + "?", [
+            { employee: employee, destination: seatLabel(target) },
+            { employee: occupant, destination: displacedDestination }
+        ], action, commit);
+    }
+
+    function requestSeatRemoval(target) {
+        var occupant = seatOccupant(target);
+        if (!planEditable() || saving || !occupant) return;
+        showSeatConfirmation("Снять с техники?", [
+            { employee: occupant, destination: seatLabel(target) + " — место освободится." }
+        ], "Снять с техники", function () {
+            setActiveEquipmentRow(target.row);
+            saveSlot(target.row, target.slot, null, null, target.position, false, null,
+                employeeName(occupant) + " — назначение снято.");
+        });
     }
 
     function openPhoto(employee) {
@@ -846,14 +1046,12 @@
         appendRecordField("Производственная специализация", "Выбранная специализация сохранится в карточке сотрудника для следующих смен.", "is-summary");
         choices.forEach(function (choice) {
             addReviewAction("Сохранить «" + choice.name + "» и назначить", function () {
-                setActiveEquipmentRow(target.row);
-                saveSlot(target.row, target.slot, employee.id, null, target.position, false, choice.id);
+                requestSeatChange({ employee: employee, source: sourceSeat(employee), specializationId: choice.id }, target);
             }, choices.length === 1);
         });
         if (target.position === "primary") {
             addReviewAction("Назначить на смену без сохранения специализации", function () {
-                setActiveEquipmentRow(target.row);
-                saveSlot(target.row, target.slot, employee.id, null, target.position, true);
+                requestSeatChange({ employee: employee, source: sourceSeat(employee), factual: true }, target);
             });
         }
         openDialog(recordDialog);
@@ -967,6 +1165,8 @@
     }
 
     async function switchCategory(url, fromHistory) {
+        finishDrag();
+        clearPickedSeat(false);
         if (categoryRequest) categoryRequest.abort();
         var controller = new AbortController();
         categoryRequest = controller;
@@ -997,7 +1197,7 @@
             hideNotice();
             applyPayload(payload, false);
             if (!fromHistory && url.href !== location.href) history.pushState(null, "", url.href);
-            updateAutosave("saved", state.plan.updated_at_label ? "Сохранено · " + state.plan.updated_at_label : "Все изменения сохранены");
+            updateAutosave("saved", savedPlacementLabel());
             return true;
         } catch (error) {
             if (controller !== categoryRequest || controller.signal.aborted) return;
@@ -1048,10 +1248,12 @@
             var link = createElement("a", "", "");
             link.href = category.url || "#";
             link.appendChild(createElement("strong", "", category.label || category.code));
+            var statusLabel = state.plan.housing_preparation ? "План"
+                : (category.status === "published" ? "Публикация" : category.status_label || "Черновик");
             var categoryStatus = createElement(
                 "small",
                 "deputy-category-status",
-                (category.status_label || "Черновик") + " · r" + textValue(category.revision || 1)
+                statusLabel + " · r" + textValue(category.revision || 1)
             );
             var categoryDetail = categoryStatus.textContent;
             if (category.published_at_label) categoryDetail += " · " + category.published_at_label;
@@ -1103,8 +1305,8 @@
         dragPreviewFrame = null;
         if (!dragPreview || !dragPreviewPoint) return;
         var padding = 8;
-        var left = Math.min(dragPreviewPoint.x - dragPreviewWidth / 2, window.innerWidth - dragPreviewWidth - padding);
-        var top = Math.min(dragPreviewPoint.y - dragPreviewHeight / 2, window.innerHeight - dragPreviewHeight - padding);
+        var left = Math.min(dragPreviewPoint.x + 16, window.innerWidth - dragPreviewWidth - padding);
+        var top = Math.min(dragPreviewPoint.y + 16, window.innerHeight - dragPreviewHeight - padding);
         dragPreview.style.transform = "translate3d(" + Math.max(padding, left) + "px, " + Math.max(padding, top) + "px, 0)";
     }
 
@@ -1156,6 +1358,8 @@
         syncEquipmentRowState(previousSourceId);
         removeDragPreview();
         dragPayload = null;
+        hoveredSeat = null;
+        updateSeatTargets();
     }
 
     function createDragPreview(employee, event) {
@@ -1190,24 +1394,27 @@
         node.classList.toggle("is-disabled", !node.draggable && Boolean(employee.disabled || employee.busy));
         if (!node.draggable) return;
         node.addEventListener("dragstart", function (event) {
-            if (!canDrag() || saving) {
+            if (!canDrag() || saving || categoryRequest) {
                 if (event.preventDefault) event.preventDefault();
                 finishDrag();
                 return;
             }
-            var source = sourceForEmployee(employee);
+            clearPickedSeat(false);
+            var source = sourceSeat(employee);
+            if (assigned && !source) {
+                event.preventDefault();
+                return;
+            }
             dragPayload = {
-                employeeId: employee.id,
-                sourceEquipmentId: source.source_equipment_id,
-                sourceShiftType: source.source_shift_type,
-                sourcePosition: source.source_position
+                employee: employee,
+                source: source
             };
-            dragSourceEquipmentId = textValue(source.source_equipment_id);
+            dragSourceEquipmentId = source ? equipmentRowId(source.row) : "";
             syncEquipmentRowState(dragSourceEquipmentId);
             node.classList.add("is-dragging");
+            updateSeatTargets();
             if (event.dataTransfer) {
                 event.dataTransfer.effectAllowed = "move";
-                event.dataTransfer.setData("application/json", JSON.stringify(dragPayload));
                 event.dataTransfer.setData("text/plain", textValue(employee.id));
                 event.dataTransfer.setDragImage(createDragPreview(employee, event), 0, 0);
             }
@@ -1223,7 +1430,13 @@
         var canAssign = inDeputyRoster(employee);
         card.appendChild(createAvatar(employee));
         var main = createElement("span", "deputy-employee-main");
-        main.appendChild(createElement("strong", "", employeeName(employee)));
+        var details = createElement(canAssign ? "button" : "strong", canAssign ? "deputy-employee-details" : "", employeeName(employee));
+        if (canAssign) {
+            details.type = "button";
+            details.setAttribute("aria-label", "Открыть карточку сотрудника: " + employeeName(employee));
+            details.addEventListener("click", function () { openEmployeeRecord(employee); });
+        }
+        main.appendChild(details);
         var positionLabel = employeeMeta(employee) || "Сотрудник";
         var position = createElement("small", "", positionLabel);
         position.title = positionLabel;
@@ -1234,21 +1447,24 @@
             main.appendChild(createElement("small", "", "Бригада " + employee.brigade_code + " · только просмотр"));
             return card;
         }
-        card.tabIndex = 0;
-        card.title = "Двойной клик — открыть карточку сотрудника";
         main.appendChild(createPresenceBadge(employee, false));
-        card.appendChild(createElement("span", "deputy-drag-mark", "⠿"));
         bindDragSource(card, employee);
-        card.addEventListener("dblclick", function (event) {
-            event.preventDefault();
-            openEmployeeRecord(employee);
-        });
-        card.addEventListener("keydown", function (event) {
-            if (event.key !== "Enter") return;
-            event.preventDefault();
-            openEmployeeRecord(employee);
-        });
+        if (card.draggable) card.appendChild(createSeatChoice(employee, "Выбрать", "deputy-employee-pick"));
         return card;
+    }
+
+    function createSeatChoice(employee, label, className) {
+        var control = createElement("button", "deputy-seat-choice " + className);
+        control.type = "button";
+        control.setAttribute("data-seat-select", "");
+        control.setAttribute("aria-pressed", "false");
+        control.setAttribute("aria-label", label + " · " + employeeName(employee));
+        var handle = createElement("span", "deputy-seat-grip", "⠿");
+        handle.setAttribute("aria-hidden", "true");
+        control.appendChild(handle);
+        control.appendChild(createElement("span", "", label));
+        control.addEventListener("click", function (event) { pickSeatEmployee(employee, control, event.detail === 0); });
+        return control;
     }
 
     function reconcileChildren(container, nodes) {
@@ -1314,6 +1530,12 @@
 
     function refreshExpiredRoster() {
         if (Date.now() >= nextRosterExpiry && Number.isFinite(nextRosterExpiry)) {
+            if (dragPayload) {
+                window.clearTimeout(rosterExpiryTimer);
+                rosterExpiryTimer = window.setTimeout(refreshExpiredRoster, 300);
+                return;
+            }
+            if (pickedSeat && !choiceStillAvailable(pickedSeat)) clearPickedSeat(false);
             renderEmployees(true);
             if (candidateDialog && candidateDialog.open) renderCandidatePicker();
         }
@@ -1459,15 +1681,14 @@
             }
             button.addEventListener("click", function () {
                 if (button.disabled || !currentSlot) return;
-                var source = sourceForEmployee(employee);
                 var target = currentSlot;
+                var choice = { employee: employee, source: sourceSeat(employee), factual: showFactual };
+                closeDialog(candidateDialog, { preserveEquipmentActive: true });
                 if (choices.length) {
                     openSpecializationChoice(employee, target, choices);
                     return;
                 }
-                closeDialog(candidateDialog, { preserveEquipmentActive: true });
-                setActiveEquipmentRow(target.row);
-                saveSlot(target.row, target.slot, employee.id, source, target.position, showFactual);
+                requestSeatChange(choice, target);
             });
             candidateList.appendChild(button);
         });
@@ -1507,14 +1728,10 @@
         if (!planEditable() || saving || !candidateDialog || !candidateList) return;
         position = position === "secondary" ? "secondary" : "primary";
         var employeeKey = position === "secondary" ? "secondary_employee" : "employee";
-        var positionLabel = position === "secondary"
-            ? (slot.secondary_label || state.secondary_employee_label || "Дополнительный участник")
-            : (state.role.primary_label || (state.role.code === "driver" ? "Водитель" : "Машинист"));
         currentSlot = { row: row, slot: slot, position: position };
         setActiveEquipmentRow(row);
         if (candidateContext) {
-            candidateContext.textContent = [row.equipment && row.equipment.label, slot.label, positionLabel]
-                .filter(Boolean).join(" · ");
+            candidateContext.textContent = seatLabel(currentSlot);
         }
         var candidatesById = new Map();
         state.employees.filter(function (employee) {
@@ -1548,6 +1765,8 @@
         }
         if (candidateSearchInput) candidateSearchInput.value = "";
         renderCandidatePicker();
+        var candidateTitle = candidateDialog.querySelector("#deputy-candidate-title");
+        candidateTitle.textContent = seatOccupant(currentSlot) ? "Кого назначить вместо сотрудника?" : "Кого назначить?";
         if (clearSlotButton) clearSlotButton.hidden = !(slot[employeeKey] || (position === "primary" && slot.reported_name));
         openDialog(candidateDialog);
         var coarseMobilePointer = window.matchMedia
@@ -1555,24 +1774,6 @@
         if (candidateSearchInput && !coarseMobilePointer && typeof candidateSearchInput.focus === "function") {
             candidateSearchInput.focus({ preventScroll: true });
         }
-    }
-
-    function dropPayloadFromEvent(event) {
-        var payload = dragPayload;
-        if (!payload && !event.dataTransfer) return null;
-        try {
-            payload = payload || JSON.parse(event.dataTransfer.getData("application/json") || "null");
-        } catch (error) {
-            var employeeId = event.dataTransfer.getData("text/plain");
-            payload = employeeId ? { employeeId: employeeId } : null;
-        }
-        if (!payload) return null;
-        return {
-            employeeId: payload.employeeId || payload.employee_id || null,
-            sourceEquipmentId: payload.sourceEquipmentId || payload.source_equipment_id || null,
-            sourceShiftType: payload.sourceShiftType || payload.source_shift_type || null,
-            sourcePosition: payload.sourcePosition || payload.source_position || null
-        };
     }
 
     function findSlot(equipmentId, shiftType, position) {
@@ -1610,6 +1811,23 @@
             ? (slot.secondary_label || state.secondary_employee_label || "Дополнительный участник")
             : (state.role.primary_label || (state.role.code === "driver" ? "Водитель" : "Машинист"));
         var button = createElement("div", "deputy-crew-position is-" + position);
+        button.setAttribute("data-seat-key", slot.shift_type + ":" + position);
+        var target = { row: row, slot: slot, position: position };
+        seatTargets.set(button, target);
+        function actOnSeat() {
+            if (!pickedSeat) {
+                openCandidatePicker(row, slot, position);
+                return;
+            }
+            var reason = seatBlockReason(pickedSeat, target);
+            if (reason) {
+                updateSeatGuide(reason);
+                return;
+            }
+            var choice = pickedSeat;
+            clearPickedSeat(false);
+            requestSeatChange(choice, target);
+        }
         if (occupant) {
             button.setAttribute("data-search-employee", employee ? employee.id : review.employee_id);
             button.setAttribute("data-search-equipment", row.equipment.id);
@@ -1656,61 +1874,56 @@
             if (conflict) flags.appendChild(createElement("span", "deputy-slot-flag is-conflict", "!"));
             person.appendChild(flags);
             button.appendChild(person);
-            if (occupant.id) {
-                bindDragSource(button, Object.assign({}, occupant, {
+            var moveEmployee = occupant.id
+                ? Object.assign({}, occupant, {
                     source_equipment_id: row.equipment && row.equipment.id,
                     source_shift_type: slot.shift_type,
                     source_position: position
-                }));
-            }
+                }) : null;
+            if (moveEmployee) bindDragSource(button, moveEmployee);
             if (employee) {
                 var equipmentLabel = [row.equipment.type_label, row.equipment.label].filter(Boolean).join(" ");
                 var assignmentLabel = [equipmentLabel, slot.label, positionLabel].filter(Boolean).join(" · ");
-                button.title = person.title = "Двойной клик — открыть карточку сотрудника";
-                person.addEventListener("click", function (event) {
-                    if (event.detail === 0) {
-                        openEmployeeRecord(employee, assignmentLabel, slot.shift_type);
-                    }
-                });
-                person.addEventListener("dblclick", function (event) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    openEmployeeRecord(employee, assignmentLabel, slot.shift_type);
-                });
-                button.addEventListener("dblclick", function (event) {
-                    event.preventDefault();
-                    openEmployeeRecord(employee, assignmentLabel, slot.shift_type);
-                });
+                person.addEventListener("click", function () { openEmployeeRecord(employee, assignmentLabel, slot.shift_type); });
             }
             if (planEditable()) {
-                var editButton = createElement("button", "deputy-slot-edit", "Сменить");
+                var controls = createElement("div", "deputy-slot-controls");
+                if (button.draggable) controls.appendChild(createSeatChoice(moveEmployee, "Пересадить", "deputy-slot-move"));
+                target.actionLabel = "Заменить";
+                target.actionDescription = "Заменить сотрудника · " + seatLabel(target);
+                var editButton = createElement("button", "deputy-slot-edit deputy-slot-action", target.actionLabel);
                 editButton.type = "button";
-                editButton.setAttribute("aria-label", "Изменить назначение: " + textValue(slot.label));
-                editButton.addEventListener("click", function (event) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    openCandidatePicker(row, slot, position);
-                });
-                button.appendChild(editButton);
+                editButton.setAttribute("aria-label", target.actionDescription);
+                editButton.addEventListener("click", actOnSeat);
+                controls.appendChild(editButton);
+                button.appendChild(controls);
             }
         } else if (root.hasAttribute("data-deputy-snapshot")) {
             button.appendChild(createElement("span", "deputy-slot-unassigned", isSecondary ? "Свободно" : "Не назначен"));
         } else {
-            var emptyAction = createElement("button", "deputy-slot-empty", isSecondary ? "Добавить" : "Назначить");
+            target.actionLabel = isSecondary ? "Добавить" : "Назначить";
+            target.actionDescription = "Назначить сотрудника: " + textValue(slot.label) + " · " + positionLabel
+                + " · " + row.equipment.label;
+            var emptyAction = createElement("button", "deputy-slot-empty deputy-slot-action", target.actionLabel);
             emptyAction.type = "button";
             emptyAction.disabled = !planEditable();
-            emptyAction.setAttribute("aria-label", "Назначить сотрудника: " + textValue(slot.label) + " · " + positionLabel);
-            emptyAction.addEventListener("click", function () {
-                openCandidatePicker(row, slot, position);
-            });
+            emptyAction.setAttribute("aria-label", target.actionDescription);
+            emptyAction.addEventListener("click", actOnSeat);
             button.appendChild(emptyAction);
         }
         if (issue) button.appendChild(createElement("span", "deputy-slot-issue", issue));
+        button.addEventListener("click", function (event) {
+            if (pickedSeat && !event.target.closest("button")) actOnSeat();
+        });
         button.addEventListener("dragover", function (event) {
-            if (!planEditable() || saving) return;
+            if (!dragPayload || !planEditable() || saving) return;
+            if (hoveredSeat !== button) {
+                hoveredSeat = button;
+                updateSeatGuide(seatBlockReason(dragPayload, target) || seatVerb(dragPayload, target) + " · " + seatLabel(target));
+            }
+            if (!button.classList.contains("is-seat-target")) return;
             event.preventDefault();
             if (!button.classList.contains("is-drag-over")) button.classList.add("is-drag-over");
-            setActiveEquipmentRow(row);
             setDragTargetEquipmentRow(row);
             if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
         });
@@ -1718,46 +1931,18 @@
             if (event.relatedTarget && button.contains(event.relatedTarget)) return;
             button.classList.remove("is-drag-over");
             clearDragTargetEquipmentRow(row);
+            if (hoveredSeat === button) {
+                hoveredSeat = null;
+                updateSeatGuide();
+            }
         });
         button.addEventListener("drop", function (event) {
-            if (!planEditable() || saving) return;
+            if (!dragPayload || !planEditable() || saving) return;
             event.preventDefault();
-            button.classList.remove("is-drag-over");
-            var payload = dropPayloadFromEvent(event);
-            if (!payload || !payload.employeeId) {
-                finishDrag();
-                return;
-            }
-            var source = findSlot(payload.sourceEquipmentId, payload.sourceShiftType, payload.sourcePosition);
-            var assignedEmployee = source && (source.position === "primary"
-                ? source.slot.employee || reportedOccupant(source.slot) : source.slot.secondary_employee);
-            var fromCrew = assignedEmployee && textValue(assignedEmployee.id) === textValue(payload.employeeId);
-            var employee = fromCrew ? assignedEmployee : state.employees.find(function (candidate) {
-                return textValue(candidate.id) === textValue(payload.employeeId);
-            });
-            if (!employee || (!fromCrew && !inDeputyRoster(employee))) {
-                finishDrag();
-                return;
-            }
-            if (!employeeCanFillPosition(employee, position)) {
-                showNotice("Специализация сотрудника не подходит для этого места в экипаже.");
-                finishDrag();
-                return;
-            }
-            if (
-                textValue(payload.sourceEquipmentId) === textValue(row.equipment && row.equipment.id)
-                && textValue(payload.sourceShiftType) === textValue(slot.shift_type)
-                && textValue(payload.sourcePosition || "primary") === textValue(position)
-            ) {
-                finishDrag();
-                return;
-            }
+            var choice = dragPayload;
+            var reason = seatBlockReason(choice, target);
             finishDrag();
-            saveSlot(row, slot, payload.employeeId, {
-                source_equipment_id: payload.sourceEquipmentId,
-                source_shift_type: payload.sourceShiftType,
-                move_reported: Boolean(employee.reported)
-            }, position);
+            if (!reason) requestSeatChange(choice, target);
         });
         return button;
     }
@@ -1891,6 +2076,7 @@
         renderEmployees(reuseNodes, context);
         scheduleRosterExpiry();
         renderBoard(reuseNodes, context);
+        updateSeatTargets();
         markSearchBadge();
         updatePublishButton();
         updateTemporaryTransferButton();
@@ -1945,7 +2131,7 @@
         root.dispatchEvent(new Event("deputy:placement-changed"));
     }
 
-    async function saveSlot(row, slot, employeeId, source, position, allowFactual, specializationId) {
+    async function saveSlot(row, slot, employeeId, source, position, allowFactual, specializationId, feedback) {
         if (
             saving
             || !mutationAllowed()
@@ -1968,13 +2154,20 @@
         if (source && source.move_reported) body.move_reported = true;
         if (source && source.source_equipment_id) body.source_equipment_id = source.source_equipment_id;
         if (source && source.source_shift_type) body.source_shift_type = source.source_shift_type;
+        var focusedControl = document.activeElement;
+        var hadBoardFocus = Boolean(focusedControl && board && board.contains(focusedControl));
         try {
             var payload = await postJson(state.endpoints.slot, body);
             applyPayload(payload, true);
             hideNotice();
-            var savedLabel = state.plan.updated_at_label ? "Сохранено · " + state.plan.updated_at_label : "Все изменения сохранены";
-            updateAutosave("saved", savedLabel);
-            if (specializationId) showToast("Специализация сохранена. Сотрудник назначен.", false);
+            updateAutosave("saved", savedPlacementLabel());
+            if (feedback) showToast(feedback + (specializationId ? ". Специализация сохранена." : ""), false);
+            if (hadBoardFocus && !focusedControl.isConnected && document.activeElement === document.body) {
+                var rowEntry = equipmentRowNodes.get(equipmentRowId(row));
+                var updatedSeat = rowEntry && rowEntry.node.querySelector('[data-seat-key="' + slot.shift_type + ":" + body.position + '"]');
+                var nextControl = updatedSeat && updatedSeat.querySelector(".deputy-slot-action");
+                if (nextControl) nextControl.focus({ preventScroll: true });
+            }
         } catch (error) {
             if (error.payload) applyPayload(error.payload);
             updateAutosave("error", "Не сохранено");
@@ -1985,7 +2178,10 @@
             showNotice(error.message, {
                 title: title,
                 actionLabel: shouldReload ? "Обновить данные" : "",
-                action: shouldReload ? function () { window.location.reload(); } : null
+                action: shouldReload ? function () {
+                    if (categoryNav && window.AbortController) switchCategory(new URL(location.href), false);
+                    else window.location.reload();
+                } : null
             });
         } finally {
             saving = false;
@@ -2280,6 +2476,7 @@
                 item.setAttribute("aria-pressed", active ? "true" : "false");
             });
             renderBoard();
+            if (pickedSeat) updateSeatTargets();
         });
     });
 
@@ -2378,6 +2575,7 @@
         var context = searchContext();
         renderEmployees(true, context);
         renderBoard(true, context);
+        if (pickedSeat) updateSeatTargets();
         markSearchBadge();
         root.dispatchEvent(new Event("deputy:placement-rendered"));
     }
@@ -2413,7 +2611,7 @@
         peopleSearch = window.deputyPeopleSearch({
             root: shell || root,
             input: searchInput, query: currentQuery, normalize: normalizeSearch, role: function () { return state.role.code; },
-            quickSearchBlocked: function () { return saving || Boolean(categoryRequest || dragPayload); },
+            quickSearchBlocked: function () { return saving || Boolean(categoryRequest || dragPayload || pickedSeat); },
             load: loadSearchPeople, render: renderSearch, findBadge: markSearchBadge, busy: function () { return saving; },
             isSnapshot: function () { return new URL(location.href).searchParams.has("plan"); },
             categoryLabel: function (code) { return categoryFor(code)?.label || code; },
@@ -2469,41 +2667,65 @@
         });
     }
 
+    if (seatCancel) seatCancel.addEventListener("click", function () { clearPickedSeat(true); });
+    if (seatRemove) {
+        seatRemove.addEventListener("click", function () {
+            if (!pickedSeat || !pickedSeat.source) return;
+            var source = sourceSeat(pickedSeat.employee);
+            var control = pickedSeat.control;
+            clearPickedSeat(false);
+            if (source) {
+                if (control.isConnected) control.focus({ preventScroll: true });
+                requestSeatRemoval(source);
+            }
+        });
+    }
+    if (seatConfirmDialog) {
+        seatConfirmDialog.querySelector("[data-seat-confirm-cancel]").addEventListener("click", function () {
+            closeDialog(seatConfirmDialog);
+        });
+        seatConfirmDialog.addEventListener("close", function () {
+            if (!seatConfirmDialog.open) pendingSeatChange = null;
+        });
+        seatConfirmDialog.querySelector("[data-seat-confirm-submit]").addEventListener("click", function () {
+            var change = pendingSeatChange;
+            pendingSeatChange = null;
+            closeDialog(seatConfirmDialog);
+            if (change && change.planId === state.plan.id && change.version === state.plan.version && planEditable()) {
+                change.run();
+            }
+        });
+    }
+    document.addEventListener("keydown", function (event) {
+        if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
+        if (pickedSeat) {
+            event.preventDefault();
+            clearPickedSeat(true);
+        }
+    });
+
     if (employeePool) {
         employeePool.addEventListener("dragover", function (event) {
-            var payload = dragPayload;
-            if (
-                !planEditable()
-                || saving
-                || !payload
-                || !payload.sourceEquipmentId
-                || !payload.sourceShiftType
-            ) return;
+            if (!planEditable() || saving || !dragPayload || !dragPayload.source) return;
             event.preventDefault();
-            if (!employeePool.classList.contains("is-drag-over")) employeePool.classList.add("is-drag-over");
+            if (!employeePool.classList.contains("is-drag-over")) {
+                employeePool.classList.add("is-drag-over");
+                updateSeatGuide("Снять с техники · " + seatLabel(dragPayload.source));
+            }
             if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
         });
         employeePool.addEventListener("dragleave", function (event) {
             if (!event.relatedTarget || !employeePool.contains(event.relatedTarget)) {
                 employeePool.classList.remove("is-drag-over");
+                if (dragPayload) updateSeatGuide();
             }
         });
         employeePool.addEventListener("drop", function (event) {
-            if (!planEditable() || saving) return;
-            var payload = dropPayloadFromEvent(event);
-            if (!payload || !payload.sourceEquipmentId || !payload.sourceShiftType) return;
+            if (!planEditable() || saving || !dragPayload || !dragPayload.source) return;
             event.preventDefault();
-            employeePool.classList.remove("is-drag-over");
-            var source = findSlot(payload.sourceEquipmentId, payload.sourceShiftType, payload.sourcePosition);
-            if (!source) {
-                showNotice("Исходное назначение не найдено. Обновите данные и повторите действие.", {
-                    title: "Назначение не изменено",
-                    actionLabel: "Обновить данные",
-                    action: function () { window.location.reload(); }
-                });
-                return;
-            }
-            saveSlot(source.row, source.slot, null, null, source.position);
+            var source = sourceSeat(dragPayload.employee);
+            finishDrag();
+            if (source) requestSeatRemoval(source);
         });
     }
 
@@ -2535,8 +2757,7 @@
             if (!currentSlot) return;
             var target = currentSlot;
             closeDialog(candidateDialog, { preserveEquipmentActive: true });
-            setActiveEquipmentRow(target.row);
-            saveSlot(target.row, target.slot, null, null, target.position);
+            requestSeatRemoval(target);
         });
     }
     bindWatchWorkspaces();
@@ -2642,14 +2863,17 @@
         lastMutationAllowed = allowed;
         if (!allowed) {
             finishDrag();
+            clearPickedSeat(false);
             currentSlot = null;
             closeDialog(candidateDialog);
+            closeDialog(seatConfirmDialog);
             clearActiveEquipmentRow();
             closeDialog(publishDialog);
             closeDialog(temporaryTransferDialog);
         }
         renderEmployees();
         renderBoard();
+        updateSeatTargets();
         updatePublishButton();
         updateTemporaryTransferButton();
     }
@@ -2667,9 +2891,6 @@
         if (!document.hidden && Date.now() >= nextRosterExpiry) refreshExpiredRoster();
     });
 
-    var initialSavedLabel = state.plan.updated_at_label
-        ? "Сохранено · " + state.plan.updated_at_label
-        : "Все изменения сохранены";
-    updateAutosave("saved", initialSavedLabel);
+    updateAutosave("saved", savedPlacementLabel());
     renderAll();
 })();

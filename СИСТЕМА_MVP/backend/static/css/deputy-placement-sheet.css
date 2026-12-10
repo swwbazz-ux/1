@@ -452,6 +452,131 @@
 .deputy-dialog { font-family: var(--placement-font); }
 .deputy-dialog-head h2, .deputy-dialog-head strong { font-family: var(--placement-font); font-weight: 600; }
 
+.deputy-working-copy {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--admin-muted);
+    white-space: nowrap;
+}
+
+.deputy-planning-workspace:has(.deputy-seat-guide:not([hidden])) {
+    grid-template-rows: auto minmax(0, 1fr);
+}
+
+.deputy-seat-guide {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    min-height: 36px;
+    padding: 3px 8px;
+    border: 1px solid var(--admin-line);
+    border-inline-start: 3px solid transparent;
+    border-radius: 6px;
+    background: var(--admin-panel);
+    color: var(--admin-muted);
+    font-size: 13px;
+}
+
+.deputy-seat-guide.has-choice {
+    border-inline-start-color: var(--admin-green);
+    background: var(--admin-green-soft);
+    color: var(--admin-ink);
+}
+
+.deputy-seat-message { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
+.deputy-seat-message strong { font-weight: 650; }
+.deputy-seat-tools { display: flex; gap: 4px; flex-shrink: 0; }
+.deputy-seat-tools .admin-button { min-height: 28px; padding: 0 8px; font-size: 12px; }
+.deputy-seat-guide[hidden], .deputy-seat-guide [hidden], .deputy-seat-tools:not(:has(button:not([hidden]))) { display: none; }
+
+.deputy-employee-card { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px; }
+.deputy-employee-card > .deputy-avatar { width: 32px; height: 32px; }
+.deputy-employee-details {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--admin-ink);
+    font: 600 14px/1.3 var(--placement-font);
+    text-align: start;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.deputy-employee-details:hover, .deputy-slot-person:not(.has-specialization-review):hover strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.deputy-slot-controls {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    grid-column: 3;
+    gap: 2px;
+}
+
+.deputy-seat-choice {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 27px;
+    padding: 0 5px;
+    border: 1px solid var(--admin-line);
+    border-radius: 4px;
+    background: var(--admin-panel-soft);
+    color: var(--admin-ink);
+    font: 550 12px/1.2 var(--placement-font);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.deputy-seat-choice:hover, .deputy-seat-choice[aria-pressed="true"] {
+    border-color: var(--admin-green);
+    background: var(--admin-green-soft);
+    color: var(--admin-green);
+}
+
+.deputy-seat-grip { color: var(--admin-muted); font: 700 14px/1 sans-serif; cursor: grab; }
+.deputy-employee-card:has([aria-pressed="true"]), .deputy-crew-position:has([aria-pressed="true"]) {
+    background: var(--admin-green-soft);
+    box-shadow: inset 0 0 0 1px var(--admin-green);
+}
+
+.deputy-crew-position.is-seat-target {
+    background: color-mix(in srgb, var(--admin-green) 5%, var(--admin-panel));
+    box-shadow: inset 2px 0 color-mix(in srgb, var(--admin-green) 45%, transparent);
+}
+.deputy-crew-position.is-seat-target.is-drag-over {
+    background: var(--admin-green-soft);
+    outline: 2px solid var(--admin-green);
+    outline-offset: -2px;
+}
+.deputy-seat-guide.has-choice ~ .deputy-assignment-board .deputy-slot-move:not([aria-pressed="true"]) {
+    background: transparent;
+    color: var(--admin-muted);
+}
+.deputy-planning-workspace:has(.deputy-seat-guide.has-choice) .is-seat-target .deputy-slot-action {
+    border-color: var(--admin-green);
+    background: var(--admin-green-soft);
+    color: var(--admin-green);
+}
+.deputy-crew-position.is-seat-unavailable .deputy-slot-action { opacity: .68; cursor: default; }
+.deputy-crew-position .deputy-slot-action { min-height: 25px; padding-inline: 5px; }
+.deputy-slot-controls .deputy-slot-action { white-space: nowrap; }
+.deputy-crew-position.is-primary:not(.has-employee) .deputy-slot-action { justify-self: start; }
+
+.deputy-seat-confirm { width: min(520px, calc(100vw - 24px)); }
+.deputy-seat-confirm-content { display: grid; gap: 0; padding: 4px 20px 14px; }
+.deputy-seat-outcome { display: grid; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--admin-line-soft); }
+.deputy-seat-outcome strong { font-size: 16px; }
+.deputy-seat-outcome span, .deputy-seat-write-note { font-size: 14px; line-height: 1.4; }
+.deputy-seat-write-note { margin: 12px 0 0; color: var(--admin-muted); }
+.deputy-seat-confirm .deputy-dialog-actions { justify-content: flex-end; }
 
 @media (max-width: 780px) {
     .deputy-shell .deputy-console-header {
@@ -487,13 +612,31 @@
     .deputy-brigade-switch { order: 3; }
     .deputy-toolbar-actions { min-height: 36px; justify-content: flex-end; }
     .deputy-autosave-state { margin-inline-end: auto; }
+    .deputy-autosave-state [data-autosave-text] { white-space: normal; font-size: 11px; }
     .deputy-planning-workspace { grid-template-columns: minmax(0, 1fr); }
-    .deputy-employee-list { grid-auto-columns: minmax(184px, 60vw); gap: 4px; }
+    .deputy-planning-workspace:has(.deputy-seat-guide:not([hidden])) { grid-template-rows: auto; }
+    .deputy-seat-guide { min-height: 48px; }
+    .deputy-seat-guide.has-choice { position: sticky; top: 0; z-index: 4; flex-wrap: wrap; }
+    .deputy-seat-tools .admin-button { min-height: 36px; }
+    .deputy-seat-message { font-size: 12px; }
+    .deputy-employee-list { grid-auto-columns: minmax(215px, 76vw); gap: 4px; }
     .deputy-employee-card { border: 0; border-inline-end: 1px solid var(--admin-line-soft); }
+    .deputy-seat-choice, .deputy-crew-position .deputy-slot-action { min-height: 42px; }
+    .deputy-crew-position.has-employee { grid-template-columns: 32px minmax(0, 1fr); align-items: start; }
+    .deputy-crew-position .deputy-slot-controls {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+        grid-column: 1 / -1;
+        margin-top: 3px;
+    }
     .deputy-crew-position-label, .deputy-slot-edit { font-size: 11px; }
     .deputy-board-scroll[data-visible-shift] th:first-child { width: 24%; }
     .deputy-board-scroll[data-visible-shift] th:not(:first-child) { width: 76%; }
     .deputy-equipment-cell { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (pointer: coarse) {
+    .deputy-seat-grip { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

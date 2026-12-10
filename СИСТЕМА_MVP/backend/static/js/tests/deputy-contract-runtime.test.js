@@ -431,13 +431,13 @@ function createDeputyRuntime(options = {}) {
     });
 
     const instrumentedSource = deputyScript.replace(
-        "    var initialSavedLabel = state.plan.updated_at_label",
+        "    updateAutosave(\"saved\", savedPlacementLabel());\n    renderAll();",
         "    window.__deputyContractTestHooks = {"
             + " postJson: postJson,"
             + " saveSlot: saveSlot,"
             + " planEditable: planEditable"
             + " };\n"
-            + "    var initialSavedLabel = state.plan.updated_at_label"
+            + "    updateAutosave(\"saved\", savedPlacementLabel());\n    renderAll();"
     );
     assert.notEqual(
         instrumentedSource,
@@ -663,6 +663,19 @@ test("unlocked deputy drag-and-drop persists exactly once", async () => {
         runtime.board.querySelector(".deputy-slot-person"),
         "server payload was not applied after the single unlocked POST"
     );
+});
+
+test("foreign drag data cannot change a seat in an editable plan", async () => {
+    const runtime = createDeputyRuntime({locked: false});
+    const seat = runtime.board.querySelector(".deputy-crew-position");
+    const foreign = {employeeId: 101};
+    const over = dragEvent("dragover", foreign);
+    seat.dispatchEvent(over);
+    assert.equal(over.defaultPrevented, false);
+    assert.equal(seat.classList.contains("is-drag-over"), false);
+    seat.dispatchEvent(dragEvent("drop", foreign));
+    await flushPromises();
+    assert.equal(runtime.fetchCalls.length, 0);
 });
 
 test("scoped deputy can drag an existing crew member from another watch", async () => {

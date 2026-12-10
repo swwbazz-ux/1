@@ -126,7 +126,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertContains(prepared, 'Действующая вахта')
         self.assertContains(prepared, '<strong>Арбузов</strong>', html=True)
         self.assertContains(prepared, '<strong>Косарев</strong>', html=True)
-        self.assertContains(prepared, 'Перетащите «Следующий заезд» на «Действующую вахту»')
+        self.assertContains(prepared, 'План также можно перетащить на «Действующую вахту».')
         self.assertNotContains(prepared, 'Проекты заезда')
         self.assertContains(self.client.get(reverse('deputy_mining_manager_reports')), 'Проекты заезда по бригадам')
         live_payload = regular.context['planning_payload']

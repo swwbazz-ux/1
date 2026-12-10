@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-audit">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=1">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=2">
 {% endblock %}
 
 {% block body %}
@@ -48,10 +48,10 @@
                 </nav>
                 {% if source_placement_url %}
                     <button class="admin-button admin-button-secondary deputy-watch-transfer" type="button" data-deputy-watch-transfer
-                            aria-haspopup="dialog" aria-controls="deputy-watch-transfer-dialog">Перенести</button>
+                            aria-haspopup="dialog" aria-controls="deputy-watch-transfer-dialog">Перенести план</button>
                     <div class="deputy-watch-instructions">
                         <p id="deputy-watch-instructions">
-                            Перетащите {% if source_board.state == 'draft' %}«Следующий заезд»{% else %}«Подготовленный план»{% endif %} на «Действующую вахту» или нажмите «Перенести».
+                            Переносит назначения выбранной категории техники в текущий черновик. План также можно перетащить на «Действующую вахту».
                         </p>
                         {% if source_board.state == 'draft' %}
                             <small>Перенос доступен после активации карты расселения и начала заезда.</small>
@@ -81,6 +81,9 @@
                     <span>Дата</span>
                     <strong data-work-date>{{ selected_date|date:"d.m.Y" }}</strong>
                 </div>
+                {% if not placement_snapshot %}
+                <strong class="deputy-working-copy">{% if housing %}План вахты{% else %}Рабочий черновик{% endif %}</strong>
+                {% endif %}
                 <div class="deputy-brigade-switch" role="group" aria-label="Фильтр сотрудников по бригаде">
                     <span>Бригада</span>
                     {% if planning_payload.brigades|length == 2 %}
@@ -167,6 +170,18 @@
         {% endif %}
 
         <section class="deputy-planning-workspace" aria-label="Рабочая область расстановки">
+            {% if not placement_snapshot %}
+            <div class="deputy-seat-guide" data-seat-guide hidden>
+                <div class="deputy-seat-message" role="status" aria-atomic="true">
+                    <strong data-seat-person hidden></strong>
+                    <span data-seat-status></span>
+                </div>
+                <div class="deputy-seat-tools">
+                    <button type="button" class="admin-button admin-button-secondary" data-seat-remove hidden>Снять с техники</button>
+                    <button type="button" class="admin-button admin-button-secondary" data-seat-cancel hidden>Отменить выбор</button>
+                </div>
+            </div>
+            {% endif %}
             <aside class="deputy-employee-pool"
                    data-employee-pool-drop
                    aria-labelledby="deputy-employee-pool-title">
@@ -237,10 +252,27 @@
     </label>
     <div class="deputy-candidate-list" id="deputy-candidate-list" data-candidate-list></div>
     <div class="deputy-dialog-actions">
-        <button type="button" class="admin-button admin-button-secondary" data-clear-slot hidden>Снять назначение</button>
+        <button type="button" class="admin-button admin-button-secondary" data-clear-slot hidden>Снять с техники</button>
         <button type="button" class="admin-button admin-button-secondary" data-dialog-close>Отмена</button>
     </div>
 </dialog>
+
+{% if not placement_snapshot %}
+<dialog class="deputy-dialog deputy-seat-confirm" data-seat-confirm-dialog
+        aria-labelledby="deputy-seat-confirm-title" aria-describedby="deputy-seat-confirm-content">
+    <div class="deputy-dialog-head">
+        <div>
+            <h2 id="deputy-seat-confirm-title" data-seat-confirm-title></h2>
+            <p>После подтверждения</p>
+        </div>
+    </div>
+    <div class="deputy-seat-confirm-content" id="deputy-seat-confirm-content" data-seat-confirm-content></div>
+    <div class="deputy-dialog-actions">
+        <button type="button" class="admin-button admin-button-secondary" data-seat-confirm-cancel autofocus>Отмена</button>
+        <button type="button" class="admin-button admin-button-primary" data-seat-confirm-submit></button>
+    </div>
+</dialog>
+{% endif %}
 
 <dialog class="deputy-dialog deputy-photo-dialog" data-photo-dialog aria-labelledby="deputy-photo-title">
     <button type="button" class="deputy-dialog-close" data-photo-close aria-label="Закрыть">×</button>
@@ -394,6 +426,6 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-sheet" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-seat-actions" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}
