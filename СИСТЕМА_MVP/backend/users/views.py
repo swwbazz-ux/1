@@ -4641,7 +4641,7 @@ def driver_prefixed_context_value(prefix, value):
 
 def build_driver_free_bucket_catalog(*, current_assignment, version, generated_at):
     """Build the shared live and offline-cached excavator catalogue."""
-    from trips.loading_source import missing_loading_fields
+    from trips.loading_source import missing_excavator_loading_fields
 
     primary_excavator_id = current_assignment.excavator_id if current_assignment else None
     placements = list(
@@ -4689,14 +4689,7 @@ def build_driver_free_bucket_catalog(*, current_assignment, version, generated_a
                     if placement.transport_distance_km is not None else ''
                 ),
             })
-        missing_fields = missing_loading_fields(
-            horizon=placement.effective_loading_horizon, block=placement.effective_loading_block, loading_point=placement.loading_point,
-            rock_name=placement.work_rock_type.name if placement.work_rock_type_id else '',
-        )
-        if not placement.work_rock_type_id or not placement.work_rock_type.is_active:
-            missing_fields.append('rock_type')
-        if not dump_points:
-            missing_fields.append('dump_points')
+        missing_fields = missing_excavator_loading_fields(placement, has_dump_points=bool(dump_points))
         catalog_missing_fields.update(missing_fields)
         excavators.append({
             'id': placement.excavator_id,

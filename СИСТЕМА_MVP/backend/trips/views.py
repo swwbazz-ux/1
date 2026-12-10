@@ -7,7 +7,9 @@ from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from trips.loading_source import loading_point_choices, resolve_loading_point
+from trips.loading_source import (
+    loading_fields_label, loading_point_choices, missing_excavator_loading_fields, resolve_loading_point,
+)
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -2653,7 +2655,9 @@ def build_dispatcher_dashboard_context(
             else (rock_values[0] if rock_values else '')
         )
         active_downtime = downtime_by_equipment_id.get(excavator.id)
+        loading_settings_missing = missing_excavator_loading_fields(placement)
         complex_cards.append({
+            'loading_settings_warning': loading_fields_label(loading_settings_missing),
             'id': complex_label,
             'zone_key': f'equipment-{excavator.id}',
             'excavator_slot': complex_label[2:],

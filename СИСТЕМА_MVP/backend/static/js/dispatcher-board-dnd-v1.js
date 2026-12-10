@@ -131,6 +131,9 @@
             var kind = tile.dataset.dispatcherDrag;
             var destination = target.dataset.dispatcherDrop;
             if (destination === "complex") {
+                if (target.dataset.loadingSettingsBlocked === "true" && (kind === "complex" || kind === "truck")) {
+                    return false;
+                }
                 if (kind === "complex") {
                     return Boolean(target.dataset.truckTransferStates && tile.dataset.equipmentId !== target.dataset.equipmentId &&
                         tile.dataset.truckTransferStates && tile.dataset.truckTransferStates !== "{}");

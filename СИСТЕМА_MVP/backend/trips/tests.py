@@ -7961,6 +7961,10 @@ class DispatcherAssignmentRealtimeTests(TestCase):
         ExcavatorPlacement.objects.create(
             excavator=other_excavator,
             zone=ExcavatorPlacement.Zone.ACTIVE,
+            loading_horizon='135',
+            loading_block='1',
+            work_rock_type=RockType.objects.create(name='Сульфидная руда'),
+            work_dump_point=DumpPoint.objects.create(name='ККД'),
         )
         first = self.client.post(
             reverse('dispatcher_assign_truck'),
@@ -8003,6 +8007,10 @@ class DispatcherAssignmentRealtimeTests(TestCase):
         ExcavatorPlacement.objects.create(
             excavator=other_excavator,
             zone=ExcavatorPlacement.Zone.ACTIVE,
+            loading_horizon='135',
+            loading_block='1',
+            work_rock_type=RockType.objects.create(name='Сульфидная руда'),
+            work_dump_point=DumpPoint.objects.create(name='ККД'),
         )
         moved = self.client.post(
             reverse('dispatcher_assign_truck'),

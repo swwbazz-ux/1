@@ -2,6 +2,7 @@
 
 from functools import partial
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -17,7 +18,7 @@ from assignments.complex_transfer import (
     RESTORE_ACTION, TRANSFER_ACTION, TRANSFER_STATE_KEY, deactivate_complex_transfer,
     open_complex_transfers, remaining_transfer_assignments,
 )
-from assignments.models import ExcavatorPlacement, HaulAssignment, HaulAssignmentAction
+from assignments.models import AssignmentStatus, ExcavatorPlacement, HaulAssignment, HaulAssignmentAction
 from .dispatcher_dashboard_projection import dispatcher_complex_label
 from assignments.services import (
     HaulAssignmentStateConflict,
@@ -37,7 +38,32 @@ from .dispatcher_guards import (
     dispatcher_shift_required_response,
 )
 from .tablet_control import get_control_shift
+from .loading_source import loading_fields_label, missing_excavator_loading_fields
 from .models import DispatcherActionType
+
+
+class ExcavatorLoadingSettingsRequired(ValidationError):
+    pass
+
+
+def assignment_loading_placement(excavator):
+    return (
+        ExcavatorPlacement.objects.select_for_update(of=('self',))
+        .select_related('work_rock_type', 'work_dump_point', 'loading_point_ref')
+        .prefetch_related('dump_point_settings__dump_point')
+        .filter(excavator=excavator)
+        .first()
+    )
+
+
+def require_assignment_loading_settings(excavator, placement):
+    missing = missing_excavator_loading_fields(placement)
+    if missing:
+        label = loading_fields_label(missing)
+        raise ExcavatorLoadingSettingsRequired(
+            f'{dispatcher_complex_label(excavator)} недоступен для новых назначений. '
+            f'Заполните настройки погрузки. Не указаны: {label}.'
+        )
 
 
 def required_assignment_state_id(payload):
@@ -234,7 +260,6 @@ def change_complex_truck_assignments(payload, *, employee, now, action_logger, e
             raise ClientActionRequired('Самосвалы уже переназначены. Возвращать нечего.')
         origin = Equipment.objects.get(pk=snapshot.response_payload[TRANSFER_STATE_KEY]['target_id'])
         destination = source
-        deactivate_complex_transfer(snapshot)
     else:
         origin = source
         destination = get_object_or_404(active_excavators.exclude(pk=source.pk), pk=payload['target_excavator_id'])
@@ -242,6 +267,10 @@ def change_complex_truck_assignments(payload, *, employee, now, action_logger, e
         if not source_assignments:
             raise ClientActionRequired('В комплексе нет назначенных самосвалов.')
         assignments = source_assignments
+
+    require_assignment_loading_settings(destination, assignment_loading_placement(destination))
+    if returning:
+        deactivate_complex_transfer(snapshot)
 
     new_assignments = []
     for assignment in assignments:
@@ -333,6 +362,8 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
                 payload, employee=access.employee, now=now,
                 action_logger=action_logger, equipment_label=equipment_label,
             )
+        except ExcavatorLoadingSettingsRequired as error:
+            return dispatcher_client_action_error(payload, error, code='loading_settings_required')
         except (ClientActionRequired, HaulAssignmentStateConflict) as error:
             return dispatcher_client_action_error(payload, error, code='state_conflict')
         response_payload = {'ok': True, 'moved': count, 'client_action_id': client_action_id}
@@ -449,7 +480,20 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
         equipment_type__name__icontains='Экскаватор',
         is_active=True,
     )
-    placement, _ = ExcavatorPlacement.objects.get_or_create(excavator=excavator)
+    placement = assignment_loading_placement(excavator)
+    if access.role.code in {'dispatcher', 'admin', 'manager'}:
+        already_assigned = HaulAssignment.objects.filter(
+            truck=truck, excavator=excavator, ended_at__isnull=True,
+            action=HaulAssignmentAction.ASSIGN,
+            status__in=(AssignmentStatus.ACCEPTED, AssignmentStatus.PENDING),
+        ).exists()
+        if not already_assigned:
+            try:
+                require_assignment_loading_settings(excavator, placement)
+            except ExcavatorLoadingSettingsRequired as error:
+                return dispatcher_client_action_error(payload, error, code='loading_settings_required')
+    if placement is None:
+        placement = ExcavatorPlacement.objects.create(excavator=excavator)
     if placement.zone != ExcavatorPlacement.Zone.ACTIVE:
         placement.zone = ExcavatorPlacement.Zone.ACTIVE
         placement.changed_by = access.employee

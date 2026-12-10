@@ -15,7 +15,7 @@ from assignments.models import (
 )
 from assignments.complex_transfer import open_complex_transfers
 from assignments.services import projected_haul_assignments
-from references.models import DumpPoint, Equipment, EquipmentType, RockType
+from references.models import DumpPoint, Equipment, EquipmentType, LoadingPoint, RockType
 from shifts.models import EmployeeShift, ShiftClientAction
 from users.models import Employee, EmployeeAccess, Role
 
@@ -136,10 +136,14 @@ class DispatcherMoveExcavatorCommandTests(TestCase):
             equipment_type=excavator_type,
             garage_number='TOPOLOGY-EXCAVATOR',
         )
+        self.rock = RockType.objects.create(name='Сульфидная руда')
+        self.dump = DumpPoint.objects.create(name='ККД')
         self.placement = ExcavatorPlacement.objects.create(
             excavator=self.excavator,
             zone=ExcavatorPlacement.Zone.ACTIVE,
             changed_by=self.dispatcher,
+            loading_horizon='135', loading_block='1',
+            work_rock_type=self.rock, work_dump_point=self.dump,
         )
         self.assignment = HaulAssignment.objects.create(
             truck=self.truck,
@@ -212,9 +216,13 @@ class DispatcherMoveExcavatorCommandTests(TestCase):
             content_type='application/json',
         )
 
-    def make_target(self, number):
+    def make_target(self, number, *, ready=True):
         target = Equipment.objects.create(equipment_type=self.excavator.equipment_type, garage_number=number)
-        ExcavatorPlacement.objects.create(excavator=target, zone=ExcavatorPlacement.Zone.ACTIVE)
+        ExcavatorPlacement.objects.create(
+            excavator=target, zone=ExcavatorPlacement.Zone.ACTIVE,
+            **({'loading_horizon': '135', 'loading_block': '1',
+                'work_rock_type': self.rock, 'work_dump_point': self.dump} if ready else {}),
+        )
         return target
 
     def transfer_to(self, target, assignments):
@@ -222,6 +230,35 @@ class DispatcherMoveExcavatorCommandTests(TestCase):
             'transfer_complex', excavator_id=self.excavator.id, target_excavator_id=target.id,
             expected_assignment_states={str(item.truck_id): item.pk for item in assignments},
         )
+
+    def test_unconfigured_complex_warns_and_blocks_new_assignments_until_ready(self):
+        target = self.make_target('ОРС-40', ready=False)
+        dashboard = self.client.get(reverse('dispatcher_control'))
+        self.assertContains(dashboard, 'Экскаватор недоступен водителям')
+        blocked_card = next(
+            card for card in dashboard.context['dispatcher_dashboard']['complex_zones']
+            if card.get('equipment_card_id') == str(target.pk)
+        )
+        self.assertEqual(blocked_card['loading_settings_warning'], 'горизонт, блок, порода, точка разгрузки')
+
+        command = {'truck_id': self.truck.pk, 'excavator_id': target.pk,
+                   'expected_assignment_state_id': self.assignment.pk}
+        single = self.post_assignment('assign', **command)
+        batch = self.transfer_to(target, [self.assignment])
+        for response in (single, batch):
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()['code'], 'loading_settings_required')
+        self.assertEqual(projected_haul_assignments()[self.truck.pk].excavator_id, self.excavator.pk)
+        self.assertFalse(HaulAssignment.objects.filter(excavator=target).exists())
+
+        ExcavatorPlacement.objects.filter(excavator=target).update(
+            loading_point_ref=LoadingPoint.objects.create(name='Буфер'),
+            work_rock_type=self.rock, work_dump_point=self.dump,
+        )
+        dashboard = self.client.get(reverse('dispatcher_control'))
+        self.assertNotContains(dashboard, 'Экскаватор недоступен водителям')
+        single = self.post_assignment('assign', **command)
+        self.assertEqual(single.status_code, 200, single.content)
 
     def test_transfer_and_restore_leave_active_trip_and_later_assignments_intact(self):
         target = self.make_target('2')
@@ -249,6 +286,14 @@ class DispatcherMoveExcavatorCommandTests(TestCase):
             expected_assignment_state_id=before[second_truck.id].id,
         )
         self.assertEqual(response.status_code, 200, response.content)
+        self.placement.work_rock_type = None
+        self.placement.save(update_fields=['work_rock_type'])
+        blocked = self.post_assignment('restore_complex', excavator_id=self.excavator.id, transfer_id=snapshot.id)
+        self.assertEqual(blocked.json()['code'], 'loading_settings_required')
+        self.assertTrue(open_complex_transfers([self.excavator.pk]).exists())
+
+        self.placement.work_rock_type = self.rock
+        self.placement.save(update_fields=['work_rock_type'])
         response = self.post_assignment('restore_complex', excavator_id=self.excavator.id, transfer_id=snapshot.id)
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()['moved'], 1)

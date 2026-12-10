@@ -13,6 +13,38 @@ def missing_loading_fields(*, horizon, block, rock_name, loading_point=''):
     return missing
 
 
+LOADING_FIELD_LABELS = {
+    'loading_horizon': 'горизонт',
+    'loading_block': 'блок',
+    'rock_type': 'порода',
+    'dump_points': 'точка разгрузки',
+}
+
+
+def missing_excavator_loading_fields(placement, *, has_dump_points=None):
+    """Report the same missing parameters on the board and in the driver catalog."""
+    rock = placement.work_rock_type if placement and placement.work_rock_type_id else None
+    missing = missing_loading_fields(
+        horizon=placement.effective_loading_horizon if placement else '',
+        block=placement.effective_loading_block if placement else '',
+        rock_name=rock.name if rock else '',
+        loading_point=placement.loading_point if placement else '',
+    )
+    if not rock or not rock.is_active:
+        missing.append('rock_type')
+    if has_dump_points is None and placement:
+        has_dump_points = bool(placement.work_dump_point_id and placement.work_dump_point.is_active)
+        if not has_dump_points:
+            has_dump_points = any(row.dump_point.is_active for row in placement.dump_point_settings.all())
+    if not has_dump_points:
+        missing.append('dump_points')
+    return missing
+
+
+def loading_fields_label(missing):
+    return ', '.join(LOADING_FIELD_LABELS[field] for field in missing)
+
+
 def loading_point_choices(*current_ids):
     from django.db.models import Q
     from references.models import LoadingPoint
