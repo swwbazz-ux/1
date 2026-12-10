@@ -1,0 +1,222 @@
+"""Вкладка испытаний и отдельная страница просмотра опубликованного отчёта."""
+
+import hashlib
+import re
+import secrets
+from datetime import timedelta
+
+from django import forms
+from django.contrib import messages
+from django.db.models import F
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
+from django.views.decorators.vary import vary_on_cookie
+
+from core.production_time import production_shift_bounds, production_work_date
+
+from .dispatcher_duty import management_duty_access, management_duty_view
+from .models import PilotJournalEntry, PilotJournalShare
+from .pilot_journal_data import PILOT_END, PILOT_START, SHIFT_LABELS, journal_days, public_days
+from .pilot_journal_export import journal_workbook_response
+
+
+def date_field(label):
+    return forms.DateField(
+        label=label, input_formats=['%Y-%m-%d'],
+        widget=forms.DateInput(format='%Y-%m-%d', attrs={
+            'type': 'date', 'min': PILOT_START.isoformat(), 'max': PILOT_END.isoformat(),
+        }),
+    )
+
+
+class PeriodForm(forms.Form):
+    date_from = date_field('С')
+    date_to = date_field('По')
+
+    def clean(self):
+        data = super().clean()
+        first, last = data.get('date_from'), data.get('date_to')
+        if first and last and not PILOT_START <= first <= last <= PILOT_END:
+            raise forms.ValidationError('Укажите даты в пределах испытаний. Начальная дата должна быть первой.')
+        return data
+
+
+class EntryForm(forms.ModelForm):
+    revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+
+    class Meta:
+        model = PilotJournalEntry
+        fields = (
+            'master_note', 'dispatcher_note', 'driver_count', 'excavator_count',
+            'complaints', 'measures', 'conclusion',
+        )
+        widgets = {
+            field: forms.Textarea(attrs={'rows': 2})
+            for field in ('master_note', 'dispatcher_note', 'complaints', 'measures', 'conclusion')
+        }
+
+
+class ShareForm(forms.Form):
+    duration = forms.TypedChoiceField(
+        label='Срок действия', coerce=int, initial=7,
+        choices=[(1, '1 день'), (7, '7 дней'), (30, '30 дней')],
+    )
+    summary = forms.CharField(label='Комментарий для получателя', required=False, max_length=1000,
+                              widget=forms.Textarea(attrs={'rows': 3}))
+
+
+def selected_period(request, now):
+    today = min(PILOT_END, max(PILOT_START, production_work_date(now)))
+    defaults = {'date_from': max(PILOT_START, today - timedelta(days=6)), 'date_to': today}
+    supplied = any(key in request.GET for key in defaults)
+    form = PeriodForm(request.GET if supplied else None, initial=defaults, label_suffix='')
+    if supplied:
+        return form, form.cleaned_data if form.is_valid() else None
+    return form, defaults
+
+
+def report_url(name, period, fragment=None, **kwargs):
+    query = {key: value.isoformat() for key, value in period.items()}
+    return reverse(name, kwargs=kwargs, query=query, fragment=fragment)
+
+
+@management_duty_view
+def journal(request, access):
+    now = timezone.now()
+    period_form, period = selected_period(request, now)
+    days = journal_days(**period, now=now) if period else []
+    if period:
+        for day in days:
+            for slot in day['slots']:
+                if slot['editable']:
+                    slot['edit_url'] = report_url('management_pilot_journal_edit', period,
+                                                  day=day['date'].isoformat(), shift=slot['kind'])
+    context = {
+        'access': access, 'period_form': period_form, 'days': days,
+        'selected_date': period['date_to'] if period else production_work_date(now),
+        'export_url': report_url('management_pilot_journal_export', period) if period else '',
+        'share_url': report_url('management_pilot_journal_share', period) if period else '',
+    }
+    return render(request, 'reports/pilot_journal.html', context, status=200 if period else 400)
+
+
+@management_duty_view
+def export(request, access):
+    now = timezone.now()
+    _, period = selected_period(request, now)
+    if period is None:
+        return redirect('management_pilot_journal')
+    return journal_workbook_response(journal_days(**period, now=now), **period)
+
+
+@require_http_methods(['GET', 'POST'])
+@management_duty_access
+def edit(request, access, day, shift):
+    try:
+        work_date = parse_date(day)
+    except ValueError:
+        work_date = None
+    now = timezone.now()
+    if (work_date is None or not PILOT_START <= work_date <= PILOT_END or shift not in SHIFT_LABELS
+            or production_shift_bounds(work_date, shift)[0] > now):
+        raise Http404
+
+    _, period = selected_period(request, now)
+    period = period or {'date_from': work_date, 'date_to': work_date}
+    back_url = report_url('management_pilot_journal', period, fragment=f'day-{work_date}')
+    key = {'work_date': work_date, 'shift_type': shift}
+    entry = PilotJournalEntry.objects.filter(**key).first()
+    submitted = request.method == 'POST'
+    form = EntryForm(request.POST if submitted else None, instance=entry,
+                     initial={'revision': entry.revision if entry else 0}, label_suffix='')
+    status = 200
+    if submitted:
+        status = 400
+        if form.is_valid():
+            revision = form.cleaned_data['revision']
+            changes = {field: form.cleaned_data[field] for field in EntryForm.Meta.fields}
+            changes.update(updated_by=access.employee, updated_at=now)
+            if revision == 0:
+                _, saved = PilotJournalEntry.objects.get_or_create(**key, defaults=changes)
+            else:
+                saved = PilotJournalEntry.objects.filter(**key, revision=revision).update(
+                    **changes, revision=F('revision') + 1,
+                )
+            if saved:
+                messages.success(request, 'Запись за смену сохранена.')
+                return redirect(back_url)
+            form.add_error(None, 'Запись изменилась. Откройте свежую версию перед сохранением.')
+            status = 409
+    return render(request, 'reports/pilot_journal_edit.html', {
+        'access': access, 'form': form, 'work_date': work_date, 'shift_label': SHIFT_LABELS[shift],
+        'back_url': back_url, 'selected_date': work_date,
+    }, status=status)
+
+
+def token_digest(token):
+    return hashlib.sha256(token.encode('ascii')).hexdigest()
+
+
+@require_http_methods(['GET', 'POST'])
+@management_duty_access
+def share(request, access):
+    now = timezone.now()
+    _, period = selected_period(request, now)
+    if period is None:
+        return redirect('management_pilot_journal')
+    days = public_days(journal_days(**period, now=now))
+    submitted = request.method == 'POST'
+    form = ShareForm(request.POST if submitted else None, label_suffix='')
+    context = {
+        'access': access, 'form': form, 'preview_days': days,
+        'selected_date': period['date_to'], 'back_url': report_url('management_pilot_journal', period),
+    }
+    status = 200
+    if submitted:
+        status = 400
+        if form.is_valid():
+            token = secrets.token_urlsafe(32)
+            PilotJournalShare.objects.create(
+                **period, days=days, token_digest=token_digest(token), created_by=access.employee,
+                summary=form.cleaned_data['summary'], expires_at=now + timedelta(days=form.cleaned_data['duration']),
+            )
+            context['shared_url'] = request.build_absolute_uri(reverse('pilot_journal_shared', kwargs={'token': token}))
+            status = 201
+    links = PilotJournalShare.objects.filter(revoked_at__isnull=True, expires_at__gt=now).order_by('-created_at')
+    context['active_links'] = [
+        {'link': link, 'revoke_url': report_url('management_pilot_journal_revoke', period, share_id=link.pk)}
+        for link in links.defer('days', 'summary', 'token_digest').select_related('created_by')
+    ]
+    return render(request, 'reports/pilot_journal_share.html', context, status=status)
+
+
+@require_POST
+@management_duty_access
+def revoke(request, access, share_id):
+    now = timezone.now()
+    updated = PilotJournalShare.objects.filter(pk=share_id, revoked_at__isnull=True).update(revoked_at=now)
+    if updated:
+        messages.success(request, 'Ссылка отключена.')
+    _, period = selected_period(request, now)
+    return redirect(report_url('management_pilot_journal_share', period) if period else 'management_pilot_journal_share')
+
+
+@require_safe
+@never_cache
+@vary_on_cookie
+def shared(request, token):
+    if not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
+        raise Http404
+    link = get_object_or_404(
+        PilotJournalShare, token_digest=token_digest(token),
+        revoked_at__isnull=True, expires_at__gt=timezone.now(),
+    )
+    response = render(request, 'reports/pilot_journal_public.html', {'link': link, 'days': link.days})
+    response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response

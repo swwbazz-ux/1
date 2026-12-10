@@ -1,0 +1,21 @@
+{% extends "reports/management_linked_base.html" %}
+{% load static management_workplace %}
+
+{% block title %}Журнал испытаний{% endblock %}
+{% block body_class %}dispatcher-control-screen pilot-journal-screen{% endblock %}
+{% block extra_head %}
+{{ block.super }}
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/pilot-journal-v1.css' %}">
+{% endblock %}
+{% block body %}
+<main class="dispatcher-shell dispatcher-analytics-shell management-linked-report pilot-journal-shell" data-dispatcher-theme>
+  <section class="dispatcher-analytics-board management-dashboard-board management-linked-report-board">
+    {% management_workplace_header 'pilot_journal' export_url %}
+    <section class="pilot-journal" aria-labelledby="pilot-journal-title">
+      {% for message in messages %}<p role="status" class="pilot-message">{{ message }}</p>{% endfor %}
+      {% block journal_content %}{% endblock %}
+    </section>
+  </section>
+</main>
+{% include 'reports/includes/management_report_theme.html' %}
+{% endblock %}

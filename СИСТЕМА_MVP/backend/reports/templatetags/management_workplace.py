@@ -43,30 +43,4 @@ def management_workplace_header(context, active, export_url=''):
         links.append(item('shift_history', 'История смен', 'management_shift_history', {}))
         links.append(item('dispatcher_duty', 'Диспетчера', 'management_dispatcher_duty', {}))
         links.append(item('master_tablet_usage', 'Мастера', 'management_master_tablet_usage', {}))
-    if can_review_watch_extensions(request, access):
-        queue_route = 'rotation_site_manager_queue' if site_manager else 'management_extensions'
-        links.append(item('extensions', 'Продлёнка', queue_route))
-    if access.role.code in {'manager', 'admin'}:
-        links.append(item('registrations', 'Подключение', 'management_registration_dashboard', {'date': date_value}))
-    links.extend((
-        item('shift_analytics', 'Смена', 'shift_analytics_report', {'date': date_value}),
-        item('dynamics', 'Динамика', 'management_dynamics', {'date_from': date_value, 'date_to': date_value}),
-        item('daily', 'Сутки', 'customer_daily_report', {'date': date_value}),
-        item('volume', 'Объемы', 'volume_report', {'date_from': date_value, 'date_to': date_value}),
-        item('downtime', 'Простои', 'downtime_report', {'date_from': date_value, 'date_to': date_value}),
-    ))
-    if not site_manager:
-        links.extend((
-            item('mechanic', 'Механики', 'mechanic_dashboard'),
-            item('pilot', 'Пилот', 'pilot_report_checklist'),
-            item('feedback', 'Замечания', 'pilot_feedback'),
-        ))
-    if active == 'summary':
-        export_url = f"{reverse('management_dashboard_export')}?{urlencode({'date': date_value})}"
-    return {
-        'links': links,
-        'role_code': access.role.code,
-        'overview_date': date,
-        'generated_at': timezone.localtime(),
-        'export_url': export_url,
-    }
+        links.append(item('pilot_journal', 'Журнал испытаний', 'management_pilot_journal', {}))

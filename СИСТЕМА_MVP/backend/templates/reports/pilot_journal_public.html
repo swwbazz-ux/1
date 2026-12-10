@@ -1,0 +1,30 @@
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="referrer" content="no-referrer">
+  <title>Журнал испытаний · Горный участок № 2</title>
+  <link rel="stylesheet" href="{% static 'css/pilot-journal-v1.css' %}">
+</head>
+<body class="pilot-public">
+  <main class="pilot-journal" aria-labelledby="pilot-journal-title">
+    <header class="pilot-heading">
+      <div>
+        <h1 id="pilot-journal-title">Журнал испытаний</h1>
+        <p>Горный участок № 2 · {{ link.date_from|date:"d.m.Y" }}–{{ link.date_to|date:"d.m.Y" }}</p>
+      </div>
+      <p>Сформировано {{ link.created_at|date:"d.m.Y H:i" }}</p>
+    </header>
+    {% if link.summary %}
+      <section class="pilot-link-panel">
+        <h2>Комментарий к отчёту</h2>
+        <p class="pilot-note">{{ link.summary }}</p>
+      </section>
+    {% endif %}
+    {% include 'reports/includes/pilot_journal_table.html' with public=True %}
+  </main>
+</body>
+</html>

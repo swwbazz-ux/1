@@ -1,0 +1,139 @@
+from datetime import date, datetime, timedelta
+from io import BytesIO
+from unittest.mock import patch
+
+from django.test import Client, TestCase
+from django.urls import reverse
+from openpyxl import load_workbook
+
+from core.production_time import BUSINESS_TIME_ZONE
+from shifts.models import EmployeeShift
+from trips.models import DispatcherActionLog, DispatcherActionType, DispatcherDutyTracking
+from users.models import Employee, EmployeeAccess, Role
+
+from .models import PilotJournalEntry, PilotJournalShare
+
+
+class PilotJournalTests(TestCase):
+    at = datetime(2026, 12, 6, 11, tzinfo=BUSINESS_TIME_ZONE)
+    night = datetime(2026, 12, 5, 19, 3, tzinfo=BUSINESS_TIME_ZONE)
+    work_date = date(2026, 12, 5)
+    period = {'date_from': '2026-12-05', 'date_to': '2026-12-06'}
+
+    @classmethod
+    def setUpTestData(cls):
+        def access(code, name):
+            role, _ = Role.objects.get_or_create(code=code, defaults={'name': code})
+            employee = Employee.objects.create(full_name=name, status=Employee.Status.ACTIVE)
+            return EmployeeAccess.objects.create(employee=employee, role=role, access_code='333333',
+                                                 status=EmployeeAccess.Status.ACTIVATED)
+
+        cls.manager = access('manager', 'Руководитель журнала')
+        cls.dispatcher = access('dispatcher', 'Иванов Диспетчер')
+        cls.master = access('mining_master', 'Петров Горный Мастер')
+        DispatcherDutyTracking.objects.update_or_create(pk=1, defaults={'started_at': cls.night - timedelta(days=1)})
+        dispatcher_shift = EmployeeShift.objects.create(
+            employee=cls.dispatcher.employee, workplace_code='dispatcher', shift_type='night',
+            opened_at=cls.night, closed_at=cls.night + timedelta(hours=12),
+        )
+        log = DispatcherActionLog.objects.create(
+            actor=cls.dispatcher.employee, actor_role_code='dispatcher', duty_shift=dispatcher_shift,
+            action_type=DispatcherActionType.CANCEL_ASSIGNMENT, target_summary='Внутренняя операция',
+        )
+        DispatcherActionLog.objects.filter(pk=log.pk).update(created_at=cls.night + timedelta(hours=6))
+        EmployeeShift.objects.create(
+            employee=cls.master.employee, workplace_code='mining_master', shift_type='night', opened_at=cls.night,
+            closed_at=cls.night + timedelta(hours=12), is_service_closed=True,
+        )
+
+    def setUp(self):
+        self.patcher = patch('reports.pilot_journal.timezone.now', return_value=self.at)
+        self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+        self.authorize(self.client, self.manager)
+        self.journal_url = reverse('management_pilot_journal', query=self.period)
+        self.edit_url = reverse('management_pilot_journal_edit',
+                                kwargs={'day': '2026-12-05', 'shift': 'night'}, query=self.period)
+
+    def authorize(self, client, access):
+        session = client.session
+        session['employee_access_id'] = access.pk
+        session.save()
+
+    def save_entry(self):
+        return self.client.post(self.edit_url, {
+            'revision': 0, 'driver_count': 2, 'excavator_count': 0,
+            'complaints': 'Внутренний текст жалобы — Иванов',
+            'master_note': 'Отмечен пропуск передачи расстановки',
+            'conclusion': '=HYPERLINK("https://example.test")',
+        })
+
+    def test_journal_uses_the_production_night_and_excel_exports_literal_text(self):
+        self.assertEqual(self.save_entry().status_code, 302)
+        page = self.client.get(self.journal_url)
+        self.assertContains(page, 'Горные мастера')
+        self.assertContains(page, '19:03')
+        self.assertContains(page, 'Служебное закрытие 07:03')
+        self.assertContains(page, 'Операций в журнале 1')
+        self.assertContains(page, 'Экскаваторщики — 0')
+        self.assertContains(page, 'Отмечен пропуск передачи расстановки')
+        day = next(row for row in page.context['days'] if row['date'] == self.work_date)
+        self.assertEqual(day['slots'][1]['dispatcher'][0]['name'], 'Иванов Диспетчер')
+        xlsx = self.client.get(reverse('management_pilot_journal_export', query=self.period))
+        workbook = load_workbook(BytesIO(xlsx.content))
+        self.assertEqual(workbook.sheetnames, ['Журнал испытаний'])
+        self.assertEqual(workbook.active.max_row, 3)
+        self.assertEqual(workbook.active['A3'].value.date(), self.work_date)
+        self.assertIn('Жалобы', workbook.active['D1'].value)
+        self.assertIn('Экскаваторщики — 0', workbook.active['D3'].value)
+        self.assertIn('=HYPERLINK', workbook.active['F3'].value)
+        self.assertEqual(workbook.active['F3'].data_type, 's')
+
+    def test_access_validation_and_parallel_edit(self):
+        self.assertEqual(Client().get(self.journal_url).status_code, 302)
+        other = Client()
+        self.authorize(other, self.dispatcher)
+        self.assertEqual(other.get(self.journal_url).status_code, 403)
+        self.assertEqual(other.post(self.edit_url, {'revision': 0}).status_code, 403)
+        csrf_client = Client(enforce_csrf_checks=True)
+        self.authorize(csrf_client, self.manager)
+        self.assertEqual(csrf_client.post(self.edit_url, {'revision': 0}).status_code, 403)
+        self.assertEqual(self.client.post(self.edit_url, {'revision': 0, 'driver_count': -1}).status_code, 400)
+        self.assertEqual(self.save_entry().status_code, 302)
+        self.assertEqual(self.client.post(self.edit_url, {'revision': 0}).status_code, 409)
+        self.assertEqual(self.client.post(self.edit_url, {'revision': 1, 'driver_count': 3}).status_code, 302)
+        self.assertEqual(PilotJournalEntry.objects.get().driver_count, 3)
+        self.assertEqual(self.client.get(reverse('management_pilot_journal_edit',
+                                                kwargs={'day': '2026-12-03', 'shift': 'day'})).status_code, 404)
+
+    def test_anonymous_snapshot_omits_internal_data_and_can_be_revoked(self):
+        self.assertEqual(self.save_entry().status_code, 302)
+        share_url = reverse('management_pilot_journal_share', query=self.period)
+        preview = self.client.get(share_url)
+        self.assertContains(preview, 'Предпросмотр отчёта')
+        self.assertNotContains(preview, 'Иванов Диспетчер')
+        response = self.client.post(share_url, {'duration': 7, 'summary': 'Текст для получателя'})
+        self.assertEqual(response.status_code, 201)
+        url = response.context['shared_url']
+        external = Client()
+        posted = external.get(url)
+        self.assertContains(posted, 'Текст для получателя')
+        self.assertContains(posted, 'Водители — 2')
+        self.assertContains(posted, '05.12.2026')
+        self.assertNotContains(posted, 'Внутренний текст')
+        self.assertNotContains(posted, 'Иванов')
+        self.assertNotContains(posted, 'Петров')
+        self.assertNotContains(posted, 'Дополнить')
+        self.assertEqual(posted.headers['Referrer-Policy'], 'no-referrer')
+        self.assertIn('no-store', posted.headers['Cache-Control'])
+        self.assertEqual(external.post(url).status_code, 405)
+        self.client.post(self.edit_url, {'revision': 1, 'driver_count': 5})
+        self.assertContains(external.get(url), 'Водители — 2')
+        share = PilotJournalShare.objects.get()
+        self.assertNotIn(url.rstrip('/').split('/')[-1], share.token_digest)
+        with patch('reports.pilot_journal.timezone.now', return_value=self.at + timedelta(days=8)):
+            self.assertEqual(external.get(url).status_code, 404)
+        revoke = reverse('management_pilot_journal_revoke', kwargs={'share_id': share.pk})
+        self.assertEqual(self.client.get(revoke).status_code, 405)
+        self.assertEqual(self.client.post(revoke).status_code, 302)
+        self.assertEqual(external.get(url).status_code, 404)

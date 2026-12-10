@@ -1,0 +1,29 @@
+{% extends "reports/pilot_journal_base.html" %}
+
+{% block journal_content %}
+<header class="pilot-heading">
+  <div>
+    <h2 id="pilot-journal-title">Дополнить журнал</h2>
+    <p>{{ work_date|date:"d.m.Y" }} · {{ shift_label }}</p>
+  </div>
+  <a class="pilot-button" href="{{ back_url }}">К журналу</a>
+</header>
+
+<form method="post" class="pilot-form">
+  {% csrf_token %}
+  {{ form.revision }}
+  {{ form.revision.errors }}
+  {{ form.non_field_errors }}
+  <div class="pilot-fields">
+    <div>{{ form.master_note.label_tag }} {{ form.master_note }} {{ form.master_note.errors }}</div>
+    <div>{{ form.dispatcher_note.label_tag }} {{ form.dispatcher_note }} {{ form.dispatcher_note.errors }}</div>
+    <div>{{ form.driver_count.label_tag }} {{ form.driver_count }} {{ form.driver_count.errors }}</div>
+    <div>{{ form.excavator_count.label_tag }} {{ form.excavator_count }} {{ form.excavator_count.errors }}</div>
+    <p class="pilot-wide pilot-muted">Введите 0, если за смену жалоб не было. Пустое поле означает, что сведения ещё не внесены.</p>
+    <div class="pilot-wide">{{ form.complaints.label_tag }} {{ form.complaints }} {{ form.complaints.errors }}</div>
+    <div>{{ form.measures.label_tag }} {{ form.measures }} {{ form.measures.errors }}</div>
+    <div>{{ form.conclusion.label_tag }} {{ form.conclusion }} {{ form.conclusion.errors }}</div>
+  </div>
+  <button class="pilot-button pilot-primary" type="submit">Сохранить</button>
+</form>
+{% endblock %}
