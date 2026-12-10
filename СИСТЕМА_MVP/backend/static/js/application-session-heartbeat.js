@@ -5,6 +5,22 @@
     var endpoint = "/session-heartbeat/";
     var intervalMs = 30000;
     var requestTimeoutMs = 8000;
+    var tabletScreen = /^\/mining-master\/tablet\/(?:$|(?:dispatcher|reports)\/)/.test(window.location.pathname);
+    var lastTabletInteraction = 0;
+    var tabletInteractionSequence = 0;
+    var acknowledgedInteraction = 0;
+
+    function rememberTabletInteraction(event) {
+        if (event.isTrusted && !event.repeat && document.hidden !== true) {
+            lastTabletInteraction = Date.now();
+            tabletInteractionSequence += 1;
+        }
+    }
+
+    if (tabletScreen) {
+        document.addEventListener("pointerdown", rememberTabletInteraction, {capture: true, passive: true});
+        document.addEventListener("keydown", rememberTabletInteraction, {capture: true});
+    }
     var timer = 0;
     var timeoutTimer = 0;
     var generation = 0;
@@ -173,6 +189,15 @@
         var body = new URLSearchParams();
         if (window.DispatcherDutyRecorder) window.DispatcherDutyRecorder.attach(body);
         body.set("path", window.location.pathname);
+        var sentInteraction = 0;
+        if (tabletScreen) {
+            body.set("tablet_usage", "1");
+            if (tabletInteractionSequence > acknowledgedInteraction
+                    && lastAttemptAt - lastTabletInteraction <= intervalMs + requestTimeoutMs) {
+                sentInteraction = tabletInteractionSequence;
+                body.set("tablet_interaction", "1");
+            }
+        }
         body.set("client_kind", clientKind());
         body.set("client_version", document.body?.dataset.nativeClientVersion || "");
         body.set("installation_id", installationId);
@@ -221,6 +246,7 @@
                 diagnostic(response && response.status ? "http_" + response.status : "invalid_response", owner);
                 return;
             }
+            acknowledgedInteraction = Math.max(acknowledgedInteraction, sentInteraction);
             state.lastSuccessAtMs = Date.now();
             state.lastRttMs = Math.max(0, state.lastSuccessAtMs - requestStartedAt);
             window.dispatchEvent(new window.CustomEvent("web-heartbeat-success", {detail: {
