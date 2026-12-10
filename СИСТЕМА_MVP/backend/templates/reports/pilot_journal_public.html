@@ -12,15 +12,26 @@
 <body class="pilot-public">
   <main class="pilot-journal" aria-labelledby="pilot-journal-title">
     <article class="pilot-document">
-      {% include 'reports/includes/pilot_journal_masthead.html' with date_from=link.date_from date_to=link.date_to generated_at=link.created_at public=True only %}
+      {% include 'reports/includes/pilot_journal_masthead.html' with date_from=date_from date_to=date_to generated_at=generated_at public=True only %}
       {% if link.summary %}
         <section class="pilot-public-summary">
           <h2>Комментарий к отчёту</h2>
           <p class="pilot-note">{{ link.summary }}</p>
         </section>
       {% endif %}
-      <p class="pilot-document-note">Внешняя копия журнала по состоянию на дату формирования.</p>
-      {% include 'reports/includes/pilot_journal_table.html' with public=True %}
+      {% if live %}
+        <div class="pilot-toolbar pilot-no-print">
+          <p>Актуальный журнал испытаний</p>
+          <a class="pilot-button" href="{{ request.path }}">Обновить данные</a>
+        </div>
+      {% else %}
+        <p class="pilot-document-note">Внешняя копия журнала по состоянию на дату формирования.</p>
+      {% endif %}
+      {% if days %}
+        {% include 'reports/includes/pilot_journal_table.html' with public=True %}
+      {% else %}
+        <p>Испытания ещё не начались.</p>
+      {% endif %}
     </article>
   </main>
 </body>

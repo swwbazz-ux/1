@@ -192,6 +192,7 @@ urlpatterns = [
          name='management_pilot_journal_revoke'),
     path('reports/management/pilot-journal/<str:day>/<str:shift>/', pilot_journal.edit,
          name='management_pilot_journal_edit'),
+    path('reports/pilot-journal/live/<int:share_id>/<str:token>/', pilot_journal.live, name='pilot_journal_live'),
     path('reports/pilot-journal/shared/<str:token>/', pilot_journal.shared, name='pilot_journal_shared'),
     path('reports/management/master-tablets/', management_master_tablet_usage, name='management_master_tablet_usage'),
     path('reports/management/dispatcher-shifts/', management_dispatcher_duty, name='management_dispatcher_duty'),

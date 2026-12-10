@@ -761,5 +761,13 @@ class PilotJournalShare(models.Model):
     summary = models.TextField(blank=True, max_length=1000)
     created_by = models.ForeignKey('users.Employee', on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField(db_index=True)
+    expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['date_from'], condition=models.Q(expires_at__isnull=True, revoked_at__isnull=True),
+                name='reports_pilot_journal_live_unique',
+            ),
+        ]

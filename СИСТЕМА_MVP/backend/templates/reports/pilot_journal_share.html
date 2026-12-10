@@ -3,23 +3,52 @@
 
 {% block extra_head %}
 {{ block.super }}
-<script data-management-tab-script defer src="{% static 'js/pilot-journal-share-v1.js' %}"></script>
+<script data-management-tab-script defer src="{% static 'js/pilot-journal-share-v1.js' %}?v=2"></script>
 {% endblock %}
 
 {% block journal_content %}
 <header class="pilot-heading">
   <div>
     <h2 id="pilot-journal-title">Поделиться журналом</h2>
-    <p>{{ period.date_from|date:"d.m.Y" }}–{{ period.date_to|date:"d.m.Y" }}. Отчёт откроется по ссылке без входа.</p>
+    <p>Получатель открывает ссылку без логина и пароля.</p>
   </div>
   <a class="pilot-button" href="{{ back_url }}">К журналу</a>
 </header>
 
+<section class="pilot-link-panel">
+  <h3>Постоянная ссылка на журнал</h3>
+  <p>По этой ссылке всегда видны актуальные сведения и новые смены. Ссылка действует, пока вы её не отключите.</p>
+  <p class="pilot-muted">Гости увидят отметки ЕКИС без имён сотрудников и количество жалоб.</p>
+  {% if live_url %}
+    <div data-pilot-copy-panel>
+      <label for="pilot-live-url">Гостевая ссылка</label>
+      <div class="pilot-filter">
+        <input id="pilot-live-url" class="pilot-share-url" type="url" readonly data-pilot-url value="{{ live_url }}">
+        <button class="pilot-button pilot-primary" type="button" data-pilot-copy>Скопировать постоянную ссылку</button>
+        <a class="pilot-button" href="{{ live_url }}" target="_blank" rel="noopener noreferrer">Открыть гостевой журнал</a>
+      </div>
+      <p data-pilot-copy-status role="status"></p>
+    </div>
+    <form method="post" action="{{ live_revoke_url }}">
+      {% csrf_token %}
+      <button class="pilot-button" type="submit">Отключить постоянную ссылку</button>
+    </form>
+  {% else %}
+    <form method="post">
+      {% csrf_token %}
+      <button class="pilot-button pilot-primary" type="submit" name="action" value="enable_live">Создать постоянную ссылку</button>
+    </form>
+  {% endif %}
+</section>
+
+<details class="pilot-preview"{% if shared_url or form.errors %} open{% endif %}>
+<summary>Снимок за выбранный период</summary>
+<p>{{ period.date_from|date:"d.m.Y" }}–{{ period.date_to|date:"d.m.Y" }}</p>
 {% if shared_url %}
-  <section class="pilot-link-panel">
+  <section class="pilot-link-panel" data-pilot-copy-panel>
     <label for="pilot-share-url">Ссылка готова</label>
     <div class="pilot-filter">
-      <input id="pilot-share-url" class="pilot-share-url" type="url" readonly value="{{ shared_url }}">
+      <input id="pilot-share-url" data-pilot-url class="pilot-share-url" type="url" readonly value="{{ shared_url }}">
       <button class="pilot-button pilot-primary" type="button" data-pilot-copy>Скопировать</button>
       <a class="pilot-button" href="{{ shared_url }}" target="_blank" rel="noopener noreferrer">Открыть отчёт</a>
     </div>
@@ -57,4 +86,5 @@
     <p>Действующих ссылок нет.</p>
   {% endfor %}
 </section>
+</details>
 {% endblock %}

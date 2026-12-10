@@ -196,6 +196,44 @@ class PilotJournalTests(TestCase):
         self.assertEqual(self.client.get(reverse('management_pilot_journal_edit',
                                                 kwargs={'day': '2026-12-03', 'shift': 'day'})).status_code, 404)
 
+    def test_public_live_journal_has_one_link_and_reads_current_data_without_login(self):
+        self.assertEqual(self.save_entry().status_code, 302)
+        setup = reverse('management_pilot_journal_share', query=self.period)
+        self.assertEqual(Client().post(setup, {'action': 'enable_live'}).status_code, 302)
+        self.assertRedirects(self.client.post(setup, {'action': 'enable_live'}), setup)
+        url = self.client.get(setup).context['live_url']
+        self.assertRedirects(self.client.post(setup, {'action': 'enable_live'}), setup)
+        self.assertEqual(self.client.get(setup).context['live_url'], url)
+
+        guest = Client()
+        page = guest.get(url)
+        self.assertContains(page, 'Актуальный журнал испытаний')
+        self.assertContains(page, '04.12.2026')
+        self.assertContains(page, '06.12.2026')
+        self.assertNotContains(page, '07.12.2026')
+        self.assertContains(page, 'Водители — 2')
+        self.assertNotContains(page, 'Внутренний текст')
+        self.assertNotContains(page, 'Иванов')
+        self.assertIn('no-store', page.headers['Cache-Control'])
+        self.assertEqual(page.headers['Referrer-Policy'], 'no-referrer')
+        self.assertEqual(guest.post(url).status_code, 405)
+        self.assertEqual(guest.get(url.rsplit('/', 2)[0] + '/' + '0' * 64 + '/').status_code, 404)
+
+        self.assertEqual(self.client.post(self.edit_url, {'revision': 1, 'driver_count': 9}).status_code, 302)
+        with patch('reports.pilot_journal.timezone.now', return_value=self.at + timedelta(days=1)):
+            updated = guest.get(url)
+            self.assertContains(updated, '07.12.2026')
+            self.assertContains(updated, 'Водители — 9')
+
+        link = PilotJournalShare.objects.get()
+        self.assertIsNone(link.expires_at)
+        revoke = reverse('management_pilot_journal_revoke', kwargs={'share_id': link.pk})
+        self.assertEqual(self.client.post(revoke).status_code, 302)
+        self.assertEqual(guest.get(url).status_code, 404)
+        self.client.post(setup, {'action': 'enable_live'})
+        self.assertNotEqual(self.client.get(setup).context['live_url'], url)
+        self.assertEqual(guest.get(url).status_code, 404)
+
     def test_anonymous_snapshot_omits_internal_data_and_can_be_revoked(self):
         self.assertEqual(self.save_entry().status_code, 302)
         share_url = reverse('management_pilot_journal_share', query=self.period)

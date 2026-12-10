@@ -13,6 +13,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 from django.views.decorators.vary import vary_on_cookie
@@ -249,6 +250,10 @@ def edit(request, access, day, shift):
     }, status=status)
 
 
+def live_token(link):
+    return salted_hmac('reports.pilot_journal.live', f'{link.pk}:{link.token_digest}', algorithm='sha256').hexdigest()
+
+
 def token_digest(token):
     return hashlib.sha256(token.encode('ascii')).hexdigest()
 
@@ -260,6 +265,14 @@ def share(request, access):
     _, period = selected_period(request, now)
     if period is None:
         return redirect('management_pilot_journal')
+    live_links = PilotJournalShare.objects.filter(date_from=PILOT_START, expires_at__isnull=True, revoked_at__isnull=True)
+    if request.method == 'POST' and request.POST.get('action') == 'enable_live':
+        live_links.get_or_create(date_from=PILOT_START, defaults={
+            'date_to': PILOT_END, 'days': [], 'created_by': access.employee,
+            'token_digest': secrets.token_hex(32),
+        })
+        return redirect(report_url('management_pilot_journal_share', period))
+    live_link = live_links.first()
     days = public_days(journal_days(**period, now=now))
     submitted = request.method == 'POST'
     form = ShareForm(request.POST if submitted else None, label_suffix='')
@@ -267,6 +280,11 @@ def share(request, access):
         'access': access, 'form': form, 'period': period,
         'selected_date': period['date_to'], 'back_url': report_url('management_pilot_journal', period),
     }
+    if live_link:
+        context['live_url'] = request.build_absolute_uri(reverse(
+            'pilot_journal_live', kwargs={'share_id': live_link.pk, 'token': live_token(live_link)},
+        ))
+        context['live_revoke_url'] = report_url('management_pilot_journal_revoke', period, share_id=live_link.pk)
     status = 200
     if submitted:
         status = 400
@@ -308,9 +326,30 @@ def shared(request, token):
         PilotJournalShare, token_digest=token_digest(token),
         revoked_at__isnull=True, expires_at__gt=timezone.now(),
     )
-    response = render(request, 'reports/pilot_journal_public.html', {
-        'link': link, 'days': mark_public_complaint_counts(link.days),
-    })
+    return render_guest(request, {'link': link, 'days': mark_public_complaint_counts(link.days),
+                                  'date_from': link.date_from, 'date_to': link.date_to,
+                                  'generated_at': business_localtime(link.created_at)})
+
+
+@require_safe
+@never_cache
+@vary_on_cookie
+def live(request, share_id, token):
+    if not re.fullmatch(r'[0-9a-f]{64}', token):
+        raise Http404
+    link = get_object_or_404(PilotJournalShare, pk=share_id, expires_at__isnull=True, revoked_at__isnull=True)
+    if not constant_time_compare(token, live_token(link)):
+        raise Http404
+    now = timezone.now()
+    day = min(PILOT_END, production_work_date(now))
+    days = public_days(journal_days(PILOT_START, day, now=now)) if day >= PILOT_START else []
+    return render_guest(request, {'live': True, 'days': mark_public_complaint_counts(days),
+                                  'date_from': PILOT_START, 'date_to': max(PILOT_START, day),
+                                  'generated_at': business_localtime(now)})
+
+
+def render_guest(request, context):
+    response = render(request, 'reports/pilot_journal_public.html', context)
     response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     response.headers['Referrer-Policy'] = 'no-referrer'
     return response
