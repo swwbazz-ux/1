@@ -1053,9 +1053,11 @@
                 "deputy-category-status",
                 (category.status_label || "Черновик") + " · r" + textValue(category.revision || 1)
             );
-            if (category.published_at_label) {
-                categoryStatus.textContent += " · " + category.published_at_label;
-            }
+            var categoryDetail = categoryStatus.textContent;
+            if (category.published_at_label) categoryDetail += " · " + category.published_at_label;
+            link.title = categoryDetail;
+            link.setAttribute("aria-label", (category.label || category.code) + " · " + categoryDetail);
+            link.setAttribute("data-category-status", category.status || "");
             link.appendChild(categoryStatus);
             var isActive = Boolean(category.active || category.is_active || category.code === state.role.code);
             link.classList.toggle("is-active", isActive);
@@ -1626,7 +1628,7 @@
             person.setAttribute("aria-label", "Открыть карточку сотрудника: " + employeeName(occupant));
             var main = createElement("span", "deputy-employee-main");
             main.appendChild(createElement("strong", "", employeeName(occupant)));
-            main.appendChild(createElement("small", "", employeeMeta(occupant) || positionLabel));
+            main.appendChild(createElement("small", "", isSecondary ? positionLabel : employeeMeta(occupant) || positionLabel));
             appendExtensionBadge(main, occupant.extension_until);
             person.appendChild(main);
             var flags = createElement("span", "deputy-slot-flags");
@@ -1646,7 +1648,11 @@
             } else {
                 flags.appendChild(createPresenceBadge(employee));
             }
-            if (changed) flags.appendChild(createElement("span", "deputy-slot-flag", "ИЗМ"));
+            if (changed) {
+                var changeFlag = createElement("span", "deputy-slot-flag", "Изм.");
+                changeFlag.title = "Назначение изменено";
+                flags.appendChild(changeFlag);
+            }
             if (conflict) flags.appendChild(createElement("span", "deputy-slot-flag is-conflict", "!"));
             person.appendChild(flags);
             button.appendChild(person);
@@ -2534,6 +2540,22 @@
         });
     }
     bindWatchWorkspaces();
+    var auxActions = root.querySelector("[data-deputy-aux-actions]");
+    if (auxActions) {
+        auxActions.addEventListener("keydown", function (event) {
+            if (event.key !== "Escape" || !auxActions.open) return;
+            event.stopPropagation();
+            auxActions.open = false;
+            auxActions.querySelector("summary").focus();
+        });
+        document.addEventListener("click", function (event) {
+            if (auxActions.open && !auxActions.contains(event.target)) auxActions.open = false;
+        });
+        auxActions.addEventListener("click", function (event) {
+            var action = event.target.closest("a, button");
+            if (action && action.getAttribute("aria-disabled") !== "true") auxActions.open = false;
+        });
+    }
     if (publishButton) publishButton.addEventListener("click", openPublishConfirmation);
     if (temporaryTransferOpenButton) {
         temporaryTransferOpenButton.addEventListener("click", openTemporaryTransferDialog);

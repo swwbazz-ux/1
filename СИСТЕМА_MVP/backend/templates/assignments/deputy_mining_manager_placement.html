@@ -6,11 +6,12 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-audit">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=1">
 {% endblock %}
 
 {% block body %}
 <div class="admin-shell admin-exports-shell deputy-shell admin-day" data-admin-theme>
-    {% include "includes/deputy_mining_manager_header.html" with active_section="placement" screen_title="Расстановка" screen_subtitle="Расстановка сотрудников по технике на две смены." %}
+    {% include "includes/deputy_mining_manager_header.html" with active_section="placement" screen_title="Расстановка" compact_placement=True %}
 
     <main class="admin-console-page deputy-planning-page" data-deputy-planning-root{% if placement_snapshot %} data-deputy-snapshot{% endif %}>
         {% if placement_snapshot %}
@@ -53,7 +54,7 @@
                             Перетащите {% if source_board.state == 'draft' %}«Следующий заезд»{% else %}«Подготовленный план»{% endif %} на «Действующую вахту» или нажмите «Перенести».
                         </p>
                         {% if source_board.state == 'draft' %}
-                            <small>Подготовьте назначения. Перенос станет доступен после активации карты расселения и начала заезда.</small>
+                            <small>Перенос доступен после активации карты расселения и начала заезда.</small>
                         {% elif source_board.arrival_from > current_production_date %}
                             <small>Перенос станет доступен {{ source_board.arrival_from|date:"d.m.Y" }}.</small>
                         {% else %}
@@ -77,7 +78,7 @@
                  data-access-id="{{ access.pk }}" data-current-date="{{ current_production_date|date:'Y-m-d' }}" aria-label="Категории техники" hidden></nav>
             <div class="deputy-planning-scope">
                 <div class="deputy-work-date" aria-label="Выбранные производственные сутки">
-                    <span>Производственные сутки</span>
+                    <span>Дата</span>
                     <strong data-work-date>{{ selected_date|date:"d.m.Y" }}</strong>
                 </div>
                 <div class="deputy-brigade-switch" role="group" aria-label="Фильтр сотрудников по бригаде">
@@ -103,7 +104,7 @@
                        type="search"
                        autocomplete="off"
                        spellcheck="false"
-                       placeholder="Введите ФИО или номер машины"
+                       placeholder="ФИО или номер машины"
                        data-people-url="{% url 'deputy_placement_people' %}?date={{ selected_date|date:'Y-m-d' }}{% if housing %}&amp;housing={{ housing.pk }}{% endif %}"
                        aria-controls="deputy-search-results" data-planning-search>
                 <output class="deputy-search-announcement" aria-live="polite" data-search-announcement></output>
@@ -113,24 +114,21 @@
                     <span class="deputy-autosave-dot" aria-hidden="true"></span>
                     <span data-autosave-text>Все изменения сохранены</span>
                 </span>
-                <a class="admin-button admin-button-secondary deputy-export-button"
-                   href="#"
-                   data-export-excel
-                   aria-label="Скачать расстановку в Excel для печати"
-                   aria-disabled="true"
-                   title="Скачать Excel для печати">Скачать Excel</a>
-                {% if housing and not placement_snapshot %}
-                    <button class="admin-button admin-button-secondary deputy-import-button" type="button" disabled title="Импорт доступен в текущей расстановке">Импорт расстановки</button>
-                {% elif not placement_snapshot and selected_date == current_production_date %}
-                    <a class="admin-button admin-button-secondary deputy-import-button"
-                       href="{% url 'deputy_mining_manager_import' %}">Импорт расстановки</a>
-                {% endif %}
-                <button class="admin-button admin-button-secondary deputy-transfer-button"
-                        type="button"
-                        data-temporary-transfer-open{% if placement_snapshot %} hidden{% endif %}
-                        title="Запросить ОУП временный перевод сотрудника на эту вахту">
-                    Запросить перевод
-                </button>
+                <details class="deputy-aux-actions" data-deputy-aux-actions>
+                    <summary class="admin-button admin-button-secondary">Действия</summary>
+                    <div class="deputy-aux-options">
+                        <a class="deputy-export-button" href="#" data-export-excel
+                           aria-label="Скачать расстановку в Excel для печати"
+                           aria-disabled="true" title="Скачать Excel для печати">Скачать Excel</a>
+                        {% if not housing and not placement_snapshot and selected_date == current_production_date %}
+                        <a href="{% url 'deputy_mining_manager_import' %}">Импорт из Excel</a>
+                        {% endif %}
+                        {% if not housing and not placement_snapshot %}
+                        <button type="button" data-temporary-transfer-open
+                                title="Запросить ОУП временный перевод сотрудника на эту вахту">Запросить перевод</button>
+                        {% endif %}
+                    </div>
+                </details>
                 <button class="admin-button admin-button-primary deputy-publish-button"
                         type="button"
                         data-publish-button{% if housing or placement_snapshot %} hidden{% endif %}>Опубликовать</button>
@@ -396,6 +394,6 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-audit" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-sheet" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

@@ -11,9 +11,9 @@
 
     <section class="admin-console-main">
         <div class="admin-console-title">
-            <span>Производственный контур</span>
+            {% if not compact_placement %}<span>Производственный контур</span>{% endif %}
             <h1>{{ screen_title|default:"Расстановка" }}</h1>
-            <p>{{ screen_subtitle|default:"Расстановка сотрудников по технике на две смены." }}</p>
+            {% if not compact_placement %}<p>{{ screen_subtitle|default:"Расстановка сотрудников по технике на две смены." }}</p>{% endif %}
         </div>
         <nav class="admin-console-nav" aria-label="Разделы профиля">
             <a class="{% if active_section == 'placement' %}is-active{% endif %}"

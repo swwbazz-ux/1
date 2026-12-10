@@ -1482,22 +1482,13 @@ class DeputyPlanningViewTests(TestCase):
         self.authenticate(self.client, admin_access)
         self.assertRedirects(self.client.get(url), reverse('role_home'), fetch_redirect_response=False)
 
-    def test_deputy_pages_expose_standard_header_subtitles(self):
-        expected_subtitles = {
-            'deputy_mining_manager_placement': (
-                'Расстановка сотрудников по технике на две смены.'
-            ),
-            'deputy_mining_manager_reports': (
-                'История опубликованных расстановок по технике.'
-            ),
-        }
+    def test_deputy_placement_has_compact_header_and_reports_keep_subtitle(self):
+        placement = self.client.get(reverse('deputy_mining_manager_placement'), HTTP_HOST='localhost')
+        self.assertContains(placement, '<h1>Расстановка</h1>', html=True)
+        self.assertNotContains(placement, 'Расстановка сотрудников по технике на две смены.')
 
-        for view_name, subtitle in expected_subtitles.items():
-            with self.subTest(view_name=view_name):
-                response = self.client.get(reverse(view_name), HTTP_HOST='localhost')
-
-                self.assertEqual(response.status_code, 200)
-                self.assertContains(response, f'<p>{subtitle}</p>', html=True)
+        reports = self.client.get(reverse('deputy_mining_manager_reports'), HTTP_HOST='localhost')
+        self.assertContains(reports, '<p>История опубликованных расстановок по технике.</p>', html=True)
 
     def test_deputy_can_submit_bounded_transfer_request_for_oup_review(self):
         haul_specialization = ProductionSpecialization.objects.get(code='haul_truck_driver')
