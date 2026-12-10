@@ -20,7 +20,10 @@
         <nav class="dispatcher-catalog-sections" aria-label="Разделы справочников">
             {% for key, entry in sections.items %}
                 <a href="{% url 'dispatcher_catalog_section' key %}"{% if key == section_key %} aria-current="page"{% endif %}>
-                    {% include "includes/dispatcher_catalog_icon.html" with icon=key %}
+                    <span class="dispatcher-catalog-section-icon" aria-hidden="true">
+                        <span class="dispatcher-catalog-manage-sign">+/−</span>
+                        {% include "includes/dispatcher_catalog_icon.html" with icon=key %}
+                    </span>
                     {{ entry.title }}
                 </a>
             {% endfor %}
