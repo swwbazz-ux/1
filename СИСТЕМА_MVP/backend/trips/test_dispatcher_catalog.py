@@ -50,6 +50,15 @@ class DispatcherCatalogTests(TestCase):
     def url(section):
         return reverse('dispatcher_catalog_section', args=[section])
 
+    def test_catalog_uses_connection_mode_before_the_dispatcher_reports_fallback(self):
+        response = self.client.get(self.url('downtimes'))
+        catalog_mode = '{name: "dispatcher-catalog", role: "dispatcher", mode: "connection"'
+        fallback_mode = '{name: "dispatcher-reports", role: "dispatcher", mode: "manual"'
+        self.assertContains(response, catalog_mode)
+        self.assertContains(response, fallback_mode)
+        html = response.content.decode()
+        self.assertLess(html.index(catalog_mode), html.index(fallback_mode))
+
     def test_creates_downtime_for_chosen_workplace_and_single_dump_point(self):
         upsert_default_equipment_states()
         waiting = EquipmentState.objects.get(code='waiting')

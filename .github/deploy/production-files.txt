@@ -1,9 +1,5 @@
-СИСТЕМА_MVP/backend/reports/migrations/0014_pilot_journal_live_link.py
-СИСТЕМА_MVP/backend/reports/migrations/0015_publish_pilot_journal_live.py
-СИСТЕМА_MVP/backend/reports/models.py
-СИСТЕМА_MVP/backend/reports/pilot_journal.py
-СИСТЕМА_MVP/backend/reports/urls.py
-СИСТЕМА_MVP/backend/static/js/pilot-journal-share-v1.js
-СИСТЕМА_MVP/backend/templates/reports/pilot_journal_daily.html
-СИСТЕМА_MVP/backend/templates/reports/pilot_journal_public.html
-СИСТЕМА_MVP/backend/templates/reports/pilot_journal_share.html
+СИСТЕМА_MVP/backend/settlement/current_housing_draft.py
+СИСТЕМА_MVP/backend/settlement/preparation_extensions.py
+СИСТЕМА_MVP/backend/settlement/views.py
+СИСТЕМА_MVP/backend/templates/settlement/_preparation_extensions.html
+СИСТЕМА_MVP/backend/templates/settlement/next_housing_import.html

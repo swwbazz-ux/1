@@ -1,0 +1,71 @@
+<section id="preparation-extensions" class="arrival-import__panel" aria-labelledby="preparation-extensions-title">
+  <div class="arrival-import__panel-heading">
+    <div>
+      <h2 id="preparation-extensions-title">Кто остаётся на следующую вахту</h2>
+      <p>Проверьте продлёнщиков. Подбирайте им койки после основного списка заезда.</p>
+    </div>
+  </div>
+  {% if extension_error %}<p class="arrival-import__alert" role="alert">{{ extension_error }}</p>{% endif %}
+  {% if extension_review %}
+  <details class="arrival-import__options"{% if extension_error or extension_form.errors %} open{% endif %}>
+    <summary>Заменить список продлёнщиков</summary>
+  {% endif %}
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    {{ extension_form.preparation_id }}{{ extension_form.preparation_id.errors }}
+    <div class="arrival-import__files">
+      <div class="arrival-import__file">
+        <label for="{{ extension_form.workbook.id_for_label }}">Список продлёнщиков (.xlsx)</label>
+        <p>Нужны ФИО, дата окончания продления и согласование. Табельный номер поможет сверить тёзок и записи с инициалами.</p>
+        {{ extension_form.workbook }}{{ extension_form.workbook.errors }}
+      </div>
+    </div>
+    <div class="arrival-import__actions">
+      <button class="arrival-import__primary" name="action" value="preview_extensions">Проверить список продлёнщиков</button>
+    </div>
+  </form>
+  {% if extension_review %}
+  </details>
+  <p role="status"><strong>Список проверен</strong> · {{ extension_review.filename }}</p>
+  <dl class="arrival-import__counts">
+    <div><dt>К подбору койки</dt><dd>{{ extension_review.counts.ready|default:0 }}</dd></div>
+    <div><dt>Требуют сверки</dt><dd>{{ extension_review.counts.review|default:0 }}</dd></div>
+    <div><dt>Койка уже в плане</dt><dd>{{ extension_review.counts.placed|default:0 }}</dd></div>
+    <div><dt>Отказ по файлу</dt><dd>{{ extension_review.counts.declined|default:0 }}</dd></div>
+  </dl>
+  {% if extension_review.counts.ready %}
+  <div class="arrival-import__actions">
+    <a class="arrival-import__secondary" href="{% url 'settlement_map' %}?mode=next">Открыть подготовительную карту</a>
+  </div>
+  {% endif %}
+  {% if extension_review.counts.review %}
+  <p>Исправьте спорные строки в Excel и выберите «Заменить список продлёнщиков».</p>
+  {% endif %}
+  <div class="admin-console-table-wrap">
+    <table aria-label="Результат сверки продлёнщиков">
+      <thead><tr><th>Сотрудник</th><th>Срок продления</th><th>Согласование в Excel</th><th>Результат</th></tr></thead>
+      <tbody>
+        {% for row in extension_review.rows %}
+        <tr>
+          <td>
+            <strong>{{ row.person.full_name|default:row.name }}</strong>
+            {% if row.person.personnel_number %}{% include "settlement/_personnel_number.html" with number=row.person.personnel_number only %}{% endif %}
+            {% if row.person.brigade_number %}<small>Бригада №{{ row.person.brigade_number }}</small>{% endif %}
+            <br><small>{{ row.sheet }} · строка {{ row.line }}</small>
+          </td>
+          <td>
+            {% if row.ends_on %}
+              {% if row.starts_on %}{{ row.starts_on|date:"d.m.Y" }} — {% else %}до {% endif %}{{ row.ends_on|date:"d.m.Y" }}
+            {% else %}
+              {{ row.period|default:"Срок не указан" }}
+            {% endif %}
+          </td>
+          <td>{{ row.approval|default:"Нет отметки" }}</td>
+          <td>{{ row.reason }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>

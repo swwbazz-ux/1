@@ -86,6 +86,9 @@ from rotations.models import ArrivalRosterRoutingBatch, ArrivalRosterVersion
 from .resolver import resolve_ready_arrivals
 from .cohort_readiness import build_arrival_roster_cohort_overview, build_arrival_roster_cohort_readiness
 from .current_housing_draft import CurrentHousingDraft, CurrentHousingDraftStorage
+from .preparation_extensions import (
+    preparation_extension_review, preparation_extension_storage, read_preparation_extensions,
+)
 from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
 from .current_housing_export import build_current_housing_export
 from .watch_templates import active_template_periods, save_preparation_template, save_watch_template, store_watch_snapshot
@@ -1648,6 +1651,15 @@ class PreviousHousingWorkbookForm(CurrentHousingWorkbookForm):
         return data
 
 
+class PreparationExtensionWorkbookForm(CurrentHousingWorkbookForm):
+    as_of = None
+    workbook = forms.FileField(
+        label='Список продлёнщиков (.xlsx)',
+        widget=forms.FileInput(attrs={'accept': '.xlsx'}),
+    )
+    preparation_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+
+
 @never_cache
 @require_http_methods(['GET', 'POST'])
 def next_housing_import_view(request):
@@ -1658,6 +1670,41 @@ def next_housing_import_view(request):
     uploading = action == 'preview'
     form = PreviousHousingWorkbookForm(request.POST if uploading else None, request.FILES if uploading else None)
     board = HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).first()
+    uploading_extensions = action == 'preview_extensions'
+    extension_form = PreparationExtensionWorkbookForm(
+        request.POST if uploading_extensions else None,
+        request.FILES if uploading_extensions else None,
+        initial={'preparation_id': board.pk} if board else None, prefix='extension',
+    )
+    extension_draft = None
+    extension_error = ''
+    extension_status = 200
+    try:
+        if uploading_extensions and extension_form.is_valid():
+            if not board or extension_form.cleaned_data['preparation_id'] != board.pk:
+                raise ValidationError('Карта следующего заезда изменилась. Откройте свежий экран загрузки.')
+            file = extension_form.cleaned_data['workbook']
+            payload = file.read(MAX_FILE_SIZE + 1)
+            rows = read_preparation_extensions(payload, board.arrival_from)
+            extension_storage = preparation_extension_storage(board)
+            with extension_storage.locked():
+                extension_storage.save(
+                    CurrentHousingDraft.from_workbook(file.name, payload, board.arrival_from)
+                    .with_review({'extensions': rows})
+                )
+            return redirect(reverse('next_housing_import') + '#preparation-extensions')
+    except ValidationError as exc:
+        extension_error = ' '.join(exc.messages)
+        extension_status = 400
+    except OSError:
+        extension_error = 'Не удалось сохранить список продлёнщиков. Повторите попытку.'
+        extension_status = 503
+    if board:
+        try:
+            extension_draft = preparation_extension_storage(board).load()
+        except OSError:
+            extension_error = extension_error or 'Не удалось открыть список продлёнщиков.'
+            extension_status = 503
     legacy = CurrentHousingDraftStorage(access.pk, next_arrival=True)
     storage = preparation_import_storage(board) if board else legacy
     error = ''
@@ -1731,7 +1778,9 @@ def next_housing_import_view(request):
         'already_prepared': queue['total'] - queue['remaining'] if queue else 0,
         'show_previous': request.GET.get('previous') == '1' or action in ('apply_to_preparation', 'save'),
         'show_upload': request.GET.get('upload') == '1' or uploading,
-    }, status=400 if form.errors else status)
+        'extension_form': extension_form, 'extension_error': extension_error,
+        'extension_review': preparation_extension_review(board, extension_draft, draft) if board else None,
+    }, status=400 if form.errors or extension_form.errors else max(status, extension_status))
 
 
 def _watch_template_link(template):
