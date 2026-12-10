@@ -43,7 +43,7 @@ def management_workplace_header(context, active, export_url=''):
         links.append(item('shift_history', 'История смен', 'management_shift_history', {}))
         links.append(item('dispatcher_duty', 'Диспетчера', 'management_dispatcher_duty', {}))
         links.append(item('master_tablet_usage', 'Мастера', 'management_master_tablet_usage', {}))
-        links.append(item('pilot_journal', 'Журнал испытаний', 'management_pilot_journal', {}))
+        links.append(item('pilot_journal', 'Журнал испытаний', 'management_pilot_journal_daily', {}))
     if can_review_watch_extensions(request, access):
         queue_route = 'rotation_site_manager_queue' if site_manager else 'management_extensions'
         links.append(item('extensions', 'Продлёнка', queue_route))

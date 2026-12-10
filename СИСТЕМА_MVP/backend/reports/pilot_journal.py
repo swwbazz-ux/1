@@ -147,6 +147,42 @@ def journal(request, access):
     return render(request, 'reports/pilot_journal.html', context, status=200 if period else 400)
 
 
+class DailyForm(forms.Form):
+    day = date_field('Дата доклада')
+
+    def clean_day(self):
+        day = self.cleaned_data['day']
+        if not PILOT_START <= day <= PILOT_END:
+            raise forms.ValidationError('Дата должна входить в период испытаний.')
+        return day
+
+
+@management_duty_view
+def daily(request, access):
+    now = timezone.now()
+    today = min(PILOT_END, max(PILOT_START, production_work_date(now)))
+    form = DailyForm(request.GET if 'day' in request.GET else None, initial={'day': today}, label_suffix='')
+    context = {'access': access, 'form': form, 'selected_date': today,
+               'journal_url': reverse('management_pilot_journal')}
+    if form.is_bound and not form.is_valid():
+        return render(request, 'reports/pilot_journal_daily.html', context, status=400)
+    day = form.cleaned_data['day'] if form.is_bound else today
+    period = {'date_from': day, 'date_to': day}
+    slots = journal_days(day, day, now=now)[0]['slots']
+    for slot in slots:
+        if slot['editable']:
+            slot['edit_url'] = reverse('management_pilot_journal_edit',
+                kwargs={'day': day.isoformat(), 'shift': slot['kind']}, query={'from': 'daily'})
+    context.update(
+        selected_date=day, slots=slots, generated_at=business_localtime(now),
+        journal_url=report_url('management_pilot_journal', {
+            'date_from': max(PILOT_START, day - timedelta(days=6)), 'date_to': day,
+        }), export_url=report_url('management_pilot_journal_export', period),
+        share_url=report_url('management_pilot_journal_share', period),
+    )
+    return render(request, 'reports/pilot_journal_daily.html', context)
+
+
 @management_duty_view
 def export(request, access):
     now = timezone.now()
@@ -170,7 +206,9 @@ def edit(request, access, day, shift):
 
     _, period = selected_period(request, now)
     period = period or {'date_from': work_date, 'date_to': work_date}
-    back_url = report_url('management_pilot_journal', period, fragment=f'day-{work_date}')
+    from_daily = request.GET.get('from') == 'daily'
+    back_url = (reverse('management_pilot_journal_daily', query={'day': work_date.isoformat()})
+                if from_daily else report_url('management_pilot_journal', period, fragment=f'day-{work_date}'))
     key = {'work_date': work_date, 'shift_type': shift}
     entry = PilotJournalEntry.objects.filter(**key).first()
     submitted = request.method == 'POST'
@@ -194,9 +232,10 @@ def edit(request, access, day, shift):
                 return redirect(back_url)
             form.add_error(None, 'Запись изменилась. Откройте свежую версию перед сохранением.')
             status = 409
+    tab_query = {'from': 'daily'} if from_daily else {key: value.isoformat() for key, value in period.items()}
     shift_tabs = [
-        {'label': label, 'active': kind == shift, 'url': report_url(
-            'management_pilot_journal_edit', period, day=work_date.isoformat(), shift=kind,
+        {'label': label, 'active': kind == shift, 'url': reverse(
+            'management_pilot_journal_edit', kwargs={'day': work_date.isoformat(), 'shift': kind}, query=tab_query,
         )}
         for kind, label in SHIFT_LABELS.items() if production_shift_bounds(work_date, kind)[0] <= now
     ]
@@ -206,7 +245,7 @@ def edit(request, access, day, shift):
         'saved_entry': entry,
         'saved_at': business_localtime(entry.updated_at) if entry else None,
         'access': access, 'form': form, 'work_date': work_date, 'shift_label': SHIFT_LABELS[shift],
-        'shift_tabs': shift_tabs, 'back_url': back_url, 'selected_date': work_date,
+        'shift_tabs': shift_tabs, 'from_daily': from_daily, 'back_url': back_url, 'selected_date': work_date,
     }, status=status)
 
 

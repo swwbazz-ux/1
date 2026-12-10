@@ -7,6 +7,7 @@
 СИСТЕМА_MVP/backend/reports/templatetags/management_workplace.py
 СИСТЕМА_MVP/backend/reports/urls.py
 СИСТЕМА_MVP/backend/static/css/pilot-journal-v1.css
+СИСТЕМА_MVP/backend/static/js/pilot-journal-daily.js
 СИСТЕМА_MVP/backend/static/js/pilot-journal-edit-v1.js
 СИСТЕМА_MVP/backend/static/js/pilot-journal-share-v1.js
 СИСТЕМА_MVP/backend/templates/reports/includes/pilot_journal_masthead.html
@@ -14,6 +15,7 @@
 СИСТЕМА_MVP/backend/templates/reports/includes/pilot_journal_table.html
 СИСТЕМА_MVP/backend/templates/reports/pilot_journal.html
 СИСТЕМА_MVP/backend/templates/reports/pilot_journal_base.html
+СИСТЕМА_MVP/backend/templates/reports/pilot_journal_daily.html
 СИСТЕМА_MVP/backend/templates/reports/pilot_journal_edit.html
 СИСТЕМА_MVP/backend/templates/reports/pilot_journal_public.html
 СИСТЕМА_MVP/backend/templates/reports/pilot_journal_share.html

@@ -302,3 +302,34 @@
     .pilot-document .pilot-complaint-col { width: 28%; }
     .pilot-document .pilot-slot + .pilot-slot { padding-top: 4px; margin-top: 4px; }
 }
+
+.pilot-daily-tools, .pilot-daily-edits { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.pilot-modes { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; }
+.pilot-modes a { color: var(--pilot-accent); }
+.pilot-modes strong { border-bottom: 2px solid currentColor; padding-bottom: 4px; }
+.pilot-daily-tools .pilot-modes, .pilot-toolbar .pilot-modes { flex-basis: 100%; }
+.pilot-daily { width: 100%; max-width: 930px; margin-inline: auto; }
+.pilot-letterhead { border-bottom: 2px solid #294c62; padding-bottom: 10px; }
+.pilot-letterhead h2 { font-size: clamp(1.35rem, 3vw, 2rem); margin-block: 9px 2px; line-height: 1.15; }
+.pilot-report-date { color: #37566a; font-size: 1.08em; }
+.pilot-addressee, .pilot-issued, .pilot-auto-line, .pilot-unfilled { color: #455867; }
+.pilot-document .pilot-addressee { margin-top: 6px; font-size: .9em; }
+.pilot-daypart { padding-block: 12px; border-bottom: 1px solid var(--pilot-line); }
+.pilot-daypart h3 { font-size: 1.12em; color: #233b50; margin-bottom: 6px; }
+.pilot-account { display: grid; grid-template-columns: minmax(8em, 10em) minmax(0, 1fr); gap: 5px 16px; margin: 0; }
+.pilot-account dt { color: #3e5261; font-weight: 600; }
+.pilot-account dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.pilot-outcome { font-weight: 650; }
+.pilot-document .pilot-issued { margin-top: 8px; font-size: .86em; }
+@media screen and (max-width: 570px) {
+    .pilot-account { grid-template-columns: 1fr; gap: 0; }
+    .pilot-account dt:not(:first-child) { margin-top: 9px; }
+}
+@media print {
+    html:has(.pilot-daily) { page: pilot-daily-page; }
+    @page pilot-daily-page { size: A4 portrait; }
+    .pilot-daily .pilot-daypart h3, .pilot-daily .pilot-account dt { break-after: avoid; }
+    .pilot-daily .pilot-account { display: block; }
+    .pilot-daily .pilot-account dt { margin-top: 3pt; }
+    .pilot-daily .pilot-account dd { margin-inline-start: 10pt; }
+}

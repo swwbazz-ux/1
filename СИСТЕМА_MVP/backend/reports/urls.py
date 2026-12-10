@@ -185,6 +185,7 @@ urlpatterns = [
     path('reports/downtimes/export/', downtime_report_export_view, name='downtime_report_export'),
     path('reports/management/', management_dashboard_view, name='management_dashboard'),
     path('reports/management/pilot-journal/', pilot_journal.journal, name='management_pilot_journal'),
+    path('reports/management/pilot-journal/daily/', pilot_journal.daily, name='management_pilot_journal_daily'),
     path('reports/management/pilot-journal/export/', pilot_journal.export, name='management_pilot_journal_export'),
     path('reports/management/pilot-journal/share/', pilot_journal.share, name='management_pilot_journal_share'),
     path('reports/management/pilot-journal/share/<int:share_id>/revoke/', pilot_journal.revoke,

@@ -141,6 +141,24 @@ class PilotJournalTests(TestCase):
         day = next(row for row in self.client.get(self.journal_url).context['days'] if row['date'] == self.work_date)
         self.assertIn('/night/', day['edit_url'])
 
+    def test_daily_memo_includes_both_shifts_and_returns_after_edit(self):
+        self.save_entry()
+        url = reverse('management_pilot_journal_daily', query={'day': '2026-12-05'})
+        page = self.client.get(url)
+        self.assertContains(page, 'Доклад о ходе испытаний')
+        self.assertContains(page, 'Последняя в 01:03 — изменение расстановки.')
+        self.assertContains(page, 'Ночная смена')
+        self.assertContains(page, 'Отмечен пропуск передачи расстановки')
+        self.assertContains(page, 'Водители — 2.')
+        self.assertContains(page, 'Экскаваторщики — 0.')
+        self.assertContains(page, 'Итог, меры и сведения о жалобах пока не внесены.')
+        night_edit = page.context['slots'][1]['edit_url']
+        self.assertContains(self.client.get(night_edit), 'К докладу')
+        self.assertRedirects(self.client.post(night_edit, {'revision': 1, 'measures': 'Запросил пояснения'}), url)
+        self.assertContains(self.client.get(url), 'Запросил пояснения')
+        self.assertEqual(self.client.get(reverse('management_pilot_journal_daily', query={'day': '2027-03-01'})).status_code, 400)
+        self.assertEqual(Client().get(url).status_code, 302)
+
     def test_long_excel_notes_remain_printable_without_adding_rows_to_the_table(self):
         for kind, marker in [('day', 'КОНЕЦДНЕВНОЙЗАПИСИ'), ('night', 'КОНЕЦНОЧНОЙЗАПИСИ')]:
             PilotJournalEntry.objects.create(

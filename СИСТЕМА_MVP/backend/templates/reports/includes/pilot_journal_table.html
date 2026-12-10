@@ -18,7 +18,7 @@
           {% if public %}
             <time datetime="{{ day.date }}">{{ day.display_date }}</time>
           {% else %}
-            <time datetime="{{ day.date|date:'Y-m-d' }}">{{ day.date|date:'d.m.Y' }}</time>
+            <a href="{% url 'management_pilot_journal_daily' %}?day={{ day.date|date:'Y-m-d' }}" aria-label="Доклад за {{ day.date|date:'d.m.Y' }}"><time datetime="{{ day.date|date:'Y-m-d' }}">{{ day.date|date:'d.m.Y' }}</time></a>
             {% if day.edit_url %}
               <a class="pilot-edit-link pilot-no-print" href="{{ day.edit_url }}"
                  aria-label="Дополнить запись за {{ day.date|date:'d.m.Y' }}, {{ day.edit_label }}">Дополнить {{ day.edit_label }}</a>

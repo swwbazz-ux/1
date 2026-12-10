@@ -117,11 +117,11 @@ def master_observations(shifts, now):
 def dispatcher_observations(shifts, now, tracking):
     details = {}
     counts = Counter()
+    latest = {}
     if not shifts:
-        return details, counts
+        return details, counts, latest
     first = min(shift.opened_at for shift in shifts)
     last = min(now, max(shift.closed_at or now for shift in shifts))
-    latest = {}
     known_titles = {*DispatcherActionType.labels, 'Изменение расстановки'}
     observed_shifts = shifts
     requested_ids = {shift.pk for shift in shifts}
@@ -146,7 +146,7 @@ def dispatcher_observations(shifts, now, tracking):
         if not tracking or shift.opened_at < tracking:
             lines.append('Полнота учёта операций за смену не подтверждена')
         details[shift.pk] = lines
-    return details, counts
+    return details, counts, latest
 
 
 def role_evidence(shifts, activity, phase, *, covered=False):
@@ -170,7 +170,7 @@ def journal_days(date_from, date_to, *, now=None):
     dispatchers = list(dispatcher_shift_queryset(open_only=False).filter(**bounds).order_by('opened_at', 'pk'))
     masters = list(mining_master_reporting_shift_queryset().filter(**bounds).order_by('opened_at', 'pk'))
     tracking = DispatcherDutyTracking.objects.filter(pk=1).values_list('started_at', flat=True).first()
-    dispatcher_details, dispatcher_counts = dispatcher_observations(dispatchers, now, tracking)
+    dispatcher_details, dispatcher_counts, last_operations = dispatcher_observations(dispatchers, now, tracking)
     last = min(now, max((shift.closed_at or now for shift in masters), default=now))
     master_counts = master_assignment_counts(masters, last)
     screen_seen, tablet_minutes = master_observations(masters, now)
@@ -215,7 +215,11 @@ def journal_days(date_from, date_to, *, now=None):
                 master_action = ('Действия на планшете', f'{minutes} мин с действиями')
             dispatch_count = sum(dispatcher_counts[s.pk] for s in dispatcher_shifts[key])
             dispatcher_action = ('Есть операции в пульте', f'Операций — {dispatch_count}') if dispatch_count else None
+            last_operation = max((last_operations[s.pk] for s in dispatcher_shifts[key] if s.pk in last_operations),
+                                 default=None)
             slots.append({
+                'last_operation': (f'{clock(last_operation[0])} — {last_operation[1].lower()}'
+                                   if last_operation else ''),
                 'kind': kind,
                 'label': label,
                 'editable': begins <= now,

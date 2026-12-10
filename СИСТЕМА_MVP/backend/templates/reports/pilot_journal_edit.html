@@ -12,7 +12,7 @@
     <h2 id="pilot-journal-title">Дополнить журнал</h2>
     <p>{{ work_date|date:"d.m.Y" }} · {{ shift_label }}</p>
   </div>
-  <a class="pilot-button" href="{{ back_url }}">К журналу</a>
+  <a class="pilot-button" href="{{ back_url }}">{% if from_daily %}К докладу{% else %}К журналу{% endif %}</a>
 </header>
 
 {% if shift_tabs|length > 1 %}

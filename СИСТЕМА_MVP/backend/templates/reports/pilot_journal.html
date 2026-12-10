@@ -2,6 +2,10 @@
 
 {% block journal_content %}
 <div class="pilot-toolbar pilot-no-print" aria-label="Действия с журналом">
+  <nav class="pilot-modes" aria-label="Вид отчёта">
+    <a href="{% url 'management_pilot_journal_daily' %}?day={{ selected_date|date:'Y-m-d' }}">Доклад за день</a>
+    <strong aria-current="page">Журнал за период</strong>
+  </nav>
   <form method="get" class="pilot-filter">
     {{ period_form.non_field_errors }}
     {% for field in period_form %}
