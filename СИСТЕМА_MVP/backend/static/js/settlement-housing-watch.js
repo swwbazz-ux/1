@@ -222,6 +222,7 @@
 
         const roomPanel = dialog.querySelector("[data-preparation-room]");
         const roomBeds = dialog.querySelector("[data-preparation-room-beds]");
+        const roomConflict = dialog.querySelector("[data-preparation-room-conflict]");
         const title = dialog.querySelector("[data-preparation-title]");
         const address = dialog.querySelector("[data-preparation-place-label]");
 
@@ -268,12 +269,15 @@
                 else selectBed(target);
                 return;
             }
-            const room = event.target.closest("[data-room-open]")?.closest("[data-room-card]");
+            const roomButton = event.target.closest("[data-room-open]");
+            const room = roomButton?.closest("[data-room-card]");
             if (!room) return;
             form.hidden = true;
             roomPanel.hidden = false;
             title.textContent = "Комната " + room.dataset.roomNumber;
             address.textContent = ["КИС-" + room.dataset.dormitory, room.dataset.floor + " этаж"].join(" · ");
+            roomConflict.textContent = roomButton.getAttribute("aria-description") || "";
+            roomConflict.hidden = !roomConflict.textContent;
             roomBeds.replaceChildren(...Array.from(room.querySelectorAll("[data-preparation-bed]"), (item) => {
                 const button = document.createElement("button");
                 button.type = "button";
@@ -285,6 +289,7 @@
                 return button;
             }));
             dialog.showModal();
+            room.removeAttribute("data-room-conflict-unseen");
         });
 
         dialog.addEventListener("close", () => {

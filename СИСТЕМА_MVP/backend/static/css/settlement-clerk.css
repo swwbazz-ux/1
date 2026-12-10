@@ -5064,8 +5064,38 @@ body.settlement-temporary-relocation-armed .settlement-bed.is-free:not(:disabled
     font: bold 11px/1 sans-serif;
 }
 
-.settlement-room:is(.has-shift-conflict, :has([data-category-exception]:not([data-category-exception=""]))) {
-    border-color: color-mix(in srgb, var(--admin-red) 58%, var(--admin-line));
+#settlement-map-list .settlement-room:is(.has-shift-conflict, :has([data-category-exception]:not([data-category-exception=""])))::after {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    background: var(--admin-red);
+    opacity: .055;
+    pointer-events: none;
+    content: "";
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    #settlement-map-list .settlement-room[data-room-conflict-unseen]::after {
+        animation: settlement-conflict-blush 3s ease-in-out 2,
+                   settlement-conflict-reminder 10s ease-in-out 6s infinite;
+    }
+}
+
+@keyframes settlement-conflict-blush {
+    50% { opacity: .24; }
+}
+
+@keyframes settlement-conflict-reminder {
+    0%, 30%, 100% { opacity: .055; }
+    15% { opacity: .24; }
+}
+
+.is-focusing-vacancies #settlement-map-list .settlement-room[data-room-conflict-unseen]::after,
+[data-preparation-picking] #settlement-map-list .settlement-room[data-room-conflict-unseen]::after,
+#settlement-map-list .settlement-floor:has(.is-resident-match, .is-room-match) .settlement-room[data-room-conflict-unseen]::after {
+    visibility: hidden;
+    animation-play-state: paused;
 }
 
 .settlement-room:is(.has-shift-conflict, :has([data-category-exception]:not([data-category-exception=""])))
