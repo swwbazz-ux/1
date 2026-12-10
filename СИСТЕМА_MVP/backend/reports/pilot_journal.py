@@ -128,13 +128,13 @@ def journal(request, access):
                 day['edit_label'] = editable['label'].lower()
                 day['edit_url'] = report_url('management_pilot_journal_edit', period,
                                              day=day['date'].isoformat(), shift=editable['kind'])
-    latest_conclusion = next((
+    latest_brief = next((
         slot for day in days for slot in reversed(day['slots'])
-        if slot['entry'] and slot['entry'].conclusion
-    ), None) if len(days) > 1 else None
+        if slot['entry'] and (slot['entry'].conclusion or slot['entry'].measures)
+    ), None)
     today = production_work_date(now)
     context = {
-        'latest_conclusion': latest_conclusion,
+        'latest_brief': latest_brief,
         'access': access, 'period_form': period_form, 'days': days, 'period': period,
         'generated_at': business_localtime(now),
         'summary': period_summary(days),

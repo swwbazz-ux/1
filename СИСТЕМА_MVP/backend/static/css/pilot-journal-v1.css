@@ -197,8 +197,8 @@
     margin-block: 12px 9px;
     padding-block: 9px;
 }
-.pilot-journal .pilot-overview h3 { font-size: .99em; color: #233b50; }
-.pilot-overview h3 span { margin-inline-start: .4em; }
+.pilot-overview summary { cursor: pointer; color: #37566a; font-weight: 600; }
+.pilot-overview .pilot-document-note { margin: 6px 0 0 !important; }
 .pilot-overview dl {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -207,10 +207,22 @@
 }
 .pilot-overview dt { color: #475b69; font-size: .88em; }
 .pilot-overview dd { margin: 2px 0 0; font-size: 1.08em; font-weight: 680; }
-.pilot-latest { margin-top: 9px; padding: 6px 10px; border-left: 3px solid #7998aa; background: #f3f6f8; }
-.pilot-latest h4 { font-size: .88em; margin: 0 0 2px; color: #37566a; }
-.pilot-latest a { color: inherit; }
-.pilot-latest p { overflow-wrap: anywhere; }
+.pilot-latest {
+    padding: 10px 14px;
+    background: #f3f6f8;
+    border-inline-start: 3px solid #416479;
+    overflow-wrap: anywhere;
+}
+.pilot-latest header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.pilot-latest h3 { font-size: 1.1em; }
+.pilot-latest a { color: #37566a; font-size: .93em; }
+.pilot-latest dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; margin: 7px 0 0; }
+.pilot-latest dt { color: #37566a; font-weight: 650; font-size: .88em; }
+.pilot-latest dd { margin: 1px 0 0; white-space: pre-line; }
+.pilot-latest p { margin-top: 5px; }
+@media screen and (max-width: 650px) {
+    .pilot-latest dl { grid-template-columns: 1fr; }
+}
 .pilot-evidence { margin: 0; }
 .pilot-evidence summary { cursor: pointer; color: var(--pilot-accent); padding-block: 2px; }
 .pilot-evidence small { display: block; font-size: .95em; color: var(--pilot-ink); }
@@ -235,6 +247,8 @@
 }
 @media print {
     .pilot-overview { margin: 2mm 0; padding-block: 1mm; }
+    .pilot-overview::details-content { content-visibility: visible; display: block; }
+    .pilot-overview summary { display: block; }
     .pilot-overview dl { display: flex; gap: 5mm; margin: 0; }
     .pilot-overview dt, .pilot-overview dd { display: inline; font-size: 8pt; }
     .pilot-overview dd { margin-left: 1mm; }

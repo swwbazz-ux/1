@@ -109,12 +109,23 @@ class PilotJournalTests(TestCase):
         self.assertEqual(page.context['summary'], {
             'finished': 2, 'master': 1, 'dispatcher': 1, 'measures': 0, 'conclusions': 1,
         })
-        self.assertEqual(page.context['latest_conclusion']['entry'].shift_type, 'night')
+        self.assertEqual(page.context['latest_brief']['entry'].shift_type, 'night')
         archived = next(day for day in page.context['days'] if day['date'] == self.work_date)
         self.assertIn('/day/', archived['edit_url'])
         self.assertContains(page, 'Итог не внесён')
         self.assertContains(page, 'Смена идёт')
         self.assertContains(page, 'Смена предстоит')
+
+    def test_latest_shift_with_measures_is_visible_before_its_conclusion(self):
+        self.save_entry()
+        url = reverse('management_pilot_journal_edit', kwargs={'day': '2026-12-06', 'shift': 'day'})
+        self.client.post(url, {'revision': 0, 'measures': 'Запросил расстановку у мастера'})
+        for query in (self.period, {'date_from': '2026-12-06', 'date_to': '2026-12-06'}):
+            page = self.client.get(reverse('management_pilot_journal', query=query))
+            brief = page.context['latest_brief']
+            self.assertEqual(brief['entry'].measures, 'Запросил расстановку у мастера')
+            self.assertEqual(brief['entry'].conclusion, '')
+            self.assertContains(page, 'Итог ещё не внесён.')
 
     def test_edit_opens_current_night_or_first_unfinished_archived_entry(self):
         self.client.post(reverse('management_pilot_journal_edit',

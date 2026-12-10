@@ -16,8 +16,22 @@
 {% if days %}
   <article class="pilot-document" aria-labelledby="pilot-journal-title">
     {% include 'reports/includes/pilot_journal_masthead.html' with date_from=period.date_from date_to=period.date_to %}
-    <section class="pilot-overview" aria-labelledby="pilot-period-overview">
-      <h3 id="pilot-period-overview">Завершённых смен за период — <span>{{ summary.finished }}</span></h3>
+    <section class="pilot-latest pilot-no-print" aria-labelledby="pilot-brief-title">
+      <header>
+        <h3 id="pilot-brief-title">Ход испытаний</h3>
+        {% if latest_brief %}<a href="#day-{{ latest_brief.entry.work_date|date:'Y-m-d' }}">{{ latest_brief.entry.work_date|date:"d.m.Y" }} · {% if latest_brief.kind == 'night' %}ночная смена{% else %}дневная смена{% endif %}</a>{% endif %}
+      </header>
+      {% if latest_brief %}
+        <dl>
+          <div><dt>Итог смены</dt><dd>{{ latest_brief.entry.conclusion|default:"Итог ещё не внесён." }}</dd></div>
+          <div><dt>Что сделал ответственный</dt><dd>{{ latest_brief.entry.measures|default:"Меры за эту смену не указаны." }}</dd></div>
+        </dl>
+      {% else %}
+        <p>За выбранный период выводы и меры ещё не внесены.</p>
+      {% endif %}
+    </section>
+    <details class="pilot-overview"{% if not latest_brief %} open{% endif %}>
+      <summary>Сведения за период · завершённых смен — {{ summary.finished }}</summary>
       {% if summary.finished %}
         <dl>
           <div><dt>С действиями мастера</dt><dd>{{ summary.master }} из {{ summary.finished }}</dd></div>
@@ -26,14 +40,8 @@
           <div><dt>С итогом смены</dt><dd>{{ summary.conclusions }} из {{ summary.finished }}</dd></div>
         </dl>
       {% endif %}
-      {% if latest_conclusion %}
-        <div class="pilot-latest pilot-no-print">
-          <h4>Последний записанный итог · <a href="#day-{{ latest_conclusion.entry.work_date|date:'Y-m-d' }}">{{ latest_conclusion.entry.work_date|date:"d.m.Y" }} · {{ latest_conclusion.label }}</a></h4>
-          <p>{{ latest_conclusion.entry.conclusion|truncatechars:180 }}</p>
-        </div>
-      {% endif %}
-    </section>
-    <p class="pilot-document-note">ЕКИС показывает зарегистрированные действия. При перебоях связи возможны пропуски. <span class="pilot-no-print">Подробности открываются по отметке за смену. </span>Причины задержек и меры записывает ответственный.</p>
+      <p class="pilot-document-note">ЕКИС показывает зарегистрированные действия. При перебоях связи возможны пропуски. Причины задержек и меры записывает ответственный.</p>
+    </details>
     {% include 'reports/includes/pilot_journal_table.html' %}
   </article>
 {% endif %}

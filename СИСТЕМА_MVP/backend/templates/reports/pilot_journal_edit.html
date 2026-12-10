@@ -51,7 +51,7 @@
     <div class="pilot-wide">{{ form.complaints.label_tag }} {{ form.complaints }} {{ form.complaints.errors }}</div>
     <h3 class="pilot-wide">Меры и результат</h3>
     <div>{{ form.measures.label_tag }}<p class="pilot-hint" id="pilot-measures-hint">Что сделали, когда и кому сообщили о проблеме.</p> {{ form.measures }} {{ form.measures.errors }}</div>
-    <div>{{ form.conclusion.label_tag }}<p class="pilot-hint" id="pilot-conclusion-hint">Что удалось проверить, что задерживает испытания и от кого нужен следующий шаг.</p> {{ form.conclusion }} {{ form.conclusion.errors }}</div>
+    <div>{{ form.conclusion.label_tag }}<p class="pilot-hint" id="pilot-conclusion-hint">Укажите результат. При задержке — этап, причину, ответственного руководителя и какое решение от него требуется.</p> {{ form.conclusion }} {{ form.conclusion.errors }}</div>
   </div>
   {% if saved_entry %}<p class="pilot-hint">Последнее изменение · {{ saved_at|date:"d.m.Y H:i" }} · {{ saved_entry.updated_by.full_name }}</p>{% endif %}
   <button class="pilot-button pilot-primary" type="submit">Сохранить</button>
