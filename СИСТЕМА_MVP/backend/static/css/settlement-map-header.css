@@ -529,7 +529,8 @@
     scale: 1;
 }
 
-#settlement-map-list .settlement-floor:has(.is-resident-match) .settlement-room:not(:has(.is-resident-match)) {
+#settlement-map-list .settlement-floor:has(.is-resident-match)
+.settlement-room:not(.has-shift-conflict, :has(.is-resident-match, [data-category-exception]:not([data-category-exception=""]))) {
     opacity: .17;
     filter: grayscale(.85);
 }
@@ -539,7 +540,9 @@
     filter: none;
 }
 
-#settlement-map-list .settlement-room:has(.is-resident-match) .settlement-bed:not(.is-resident-match) {
+#settlement-map-list .settlement-floor:has(.is-resident-match)
+.settlement-room:is(.has-shift-conflict, :has(.is-resident-match, [data-category-exception]:not([data-category-exception=""])))
+.settlement-bed:not(.is-resident-match) {
     opacity: .22;
     filter: grayscale(.85);
 }
