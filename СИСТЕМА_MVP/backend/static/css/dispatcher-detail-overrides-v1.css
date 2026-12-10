@@ -578,7 +578,7 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-she
 
 @media (prefers-reduced-motion: no-preference) {
     .dispatcher-shell .gd-equipment-detail [data-gd-required-fields] [aria-invalid="true"] {
-        animation: gd-required-field-pulse 1.1s ease-in-out 3;
+        animation: gd-required-field-pulse 1.1s ease-in-out infinite;
     }
 }
 
