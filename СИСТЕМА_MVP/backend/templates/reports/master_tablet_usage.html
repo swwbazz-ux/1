@@ -1,0 +1,100 @@
+{% extends "reports/management_linked_base.html" %}
+{% load static l10n management_workplace %}
+
+{% block title %}Планшеты горных мастеров{% endblock %}
+{% block body_class %}dispatcher-control-screen{% endblock %}
+{% block extra_head %}
+{{ block.super }}
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/dispatcher-duty-report.css' %}?v=9-tabs1">
+{% endblock %}
+
+{% block body %}
+<main class="dispatcher-shell dispatcher-analytics-shell management-linked-report" data-dispatcher-theme>
+  <section class="dispatcher-analytics-board management-dashboard-board management-linked-report-board" aria-label="Планшеты горных мастеров">
+    {% management_workplace_header "master_tablet_usage" %}
+    <section class="duty-report">
+      <div class="duty-heading">
+        <h2>Планшеты горных мастеров</h2>
+        <span class="duty-as-of">По Владивостоку · Данные на <time datetime="{{ as_of|date:'c' }}">{{ as_of|date:"d.m.Y H:i" }}</time></span>
+      </div>
+      <form class="duty-history-controls" method="get" action="{% url 'management_master_tablet_usage' %}">
+        <div>
+          <label for="master-tablet-date">Производственные сутки</label>
+          <input id="master-tablet-date" type="date" name="date" required value="{{ selected_date|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}">
+        </div>
+        <button type="submit">Показать</button>
+        {% if previous_date %}<a class="duty-period-link" href="?date={{ previous_date|date:'Y-m-d' }}">Предыдущие сутки</a>{% endif %}
+        {% if next_date %}<a class="duty-period-link" href="?date={{ next_date|date:'Y-m-d' }}">Следующие сутки</a>{% endif %}
+      </form>
+      <div class="duty-legend" aria-label="Обозначения">
+        <span><i class="duty-on" aria-hidden="true"></i>Экран подтверждён</span>
+        <span><i class="duty-diamond" aria-hidden="true"></i>Минута с действием</span>
+        <span><i class="duty-unknown" aria-hidden="true"></i>Нет данных</span>
+        <span><i class="duty-no-shift" aria-hidden="true"></i>Вне открытой смены</span>
+        <span><i class="duty-future" aria-hidden="true"></i>Предстоит</span>
+      </div>
+      <p class="duty-archive-note">Отчёт учитывает подтверждённые сервером сигналы из открытой смены. Касания и клавиши учитываются по минутам. Вне связи и за периоды до начала сбора данных могут быть пропуски.</p>
+
+      {% for group in groups %}
+        <section class="duty-day" aria-labelledby="master-tablet-{{ group.key }}">
+          <h3 class="duty-day-heading" id="master-tablet-{{ group.key }}">{{ group.label }} · {{ group.start|date:"H:i" }}–{{ group.end|date:"H:i" }}</h3>
+          {% for row in group.rows %}
+            <article class="duty-slot">
+              <div class="duty-slot-head">
+                <h4>{{ row.employee }}</h4>
+                <span class="duty-as-of">Смена в этом интервале {{ row.opened|date:"H:i" }}–{{ row.closed|date:"H:i" }}</span>
+              </div>
+
+              <div class="duty-totals">
+                {% if row.has_signals %}
+                  <span>Экран подтверждён <b>{{ row.screen_duration }}</b></span>
+                  <span>Минут с действиями <b>{{ row.interaction_minutes }}</b></span>
+                  <span>Последний сигнал <b>{{ row.last_signal|date:"H:i:s" }}</b></span>
+                {% else %}
+                  <span>Нет данных с планшета</span>
+                {% endif %}
+              </div>
+
+              <div aria-hidden="true">
+                <span class="duty-strip">
+                  {% for part in row.parts %}
+                    <span class="duty-part duty-{{ part.state }}" style="width:{{ part.width|unlocalize }}%"></span>
+                  {% endfor %}
+                </span>
+                <span class="duty-marks">
+                  {% for mark in row.marks %}
+                    <i class="duty-diamond" style="left:{{ mark.left|unlocalize }}%" title="{{ mark.time|date:'H:i' }}"></i>
+                  {% endfor %}
+                </span>
+                <span class="duty-axis">
+                  <span style="left:0%">{{ group.start|date:"H:i" }}</span>
+                  <span style="left:100%">{{ group.end|date:"H:i" }}</span>
+                </span>
+              </div>
+
+              {% if row.has_signals %}
+                <details class="duty-history">
+                  <summary>Интервалы и отметки</summary>
+                  <dl>
+                    <dt>Подтверждённые интервалы экрана</dt>
+                    {% for start, end in row.screen_intervals %}
+                      <dd>{{ start|date:"H:i:s" }}–{{ end|date:"H:i:s" }}</dd>
+                    {% empty %}
+                      <dd>Подтверждён одиночный сигнал</dd>
+                    {% endfor %}
+                    <dt>Минуты с действиями</dt>
+                    <dd>{% for mark in row.marks %}{{ mark.time|date:"H:i" }}{% if not forloop.last %}, {% endif %}{% empty %}Нет подтверждённых действий{% endfor %}</dd>
+                  </dl>
+                </details>
+              {% endif %}
+            </article>
+          {% empty %}
+            <p class="duty-archive-note">{% if group.future %}Смена предстоит{% else %}Нет записей об открытых сменах горных мастеров за этот период{% endif %}</p>
+          {% endfor %}
+        </section>
+      {% endfor %}
+    </section>
+  </section>
+</main>
+{% include "reports/includes/management_report_theme.html" %}
+{% endblock %}

@@ -1,5 +1,8 @@
-СИСТЕМА_MVP/backend/static/js/dispatcher-detail-v1.js
-СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
-СИСТЕМА_MVP/backend/templates/trips/includes/dispatcher_equipment_detail.html
-СИСТЕМА_MVP/backend/trips/dispatcher_trip_commands.py
-СИСТЕМА_MVP/backend/trips/views.py
+СИСТЕМА_MVP/backend/assignments/tablet_usage.py
+СИСТЕМА_MVP/backend/reports/master_tablet_usage.py
+СИСТЕМА_MVP/backend/reports/templatetags/management_workplace.py
+СИСТЕМА_MVP/backend/reports/urls.py
+СИСТЕМА_MVP/backend/static/js/application-session-heartbeat.js
+СИСТЕМА_MVP/backend/templates/base.html
+СИСТЕМА_MVP/backend/templates/reports/master_tablet_usage.html
+СИСТЕМА_MVP/backend/users/live_monitor_views.py

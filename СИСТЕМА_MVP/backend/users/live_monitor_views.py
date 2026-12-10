@@ -8,6 +8,7 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from assignments.tablet_usage import record_tablet_usage
 from shifts.models import EmployeeShift
 from shifts.services import equipment_is_truck
 from trips.dispatcher_duty import record_foreground_heartbeat
@@ -60,6 +61,7 @@ def application_session_heartbeat_view(request):
     ):
         return HttpResponse(status=401)
     record_foreground_heartbeat(request)
+    record_tablet_usage(request)
     response = HttpResponse(status=204)
     response['Cache-Control'] = 'private, no-store'
     return response

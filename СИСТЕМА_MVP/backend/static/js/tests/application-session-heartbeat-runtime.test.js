@@ -10,7 +10,7 @@ const source = fs.readFileSync(
 );
 
 function runHeartbeat({
-    userAgent = "Mozilla/5.0", nativeApp = false, nativeVersion = "",
+    userAgent = "Mozilla/5.0", nativeApp = false, nativeVersion = "", pathname = "/driver/",
     standalone = false, iosStandalone = false, hidden = false, deferred = false,
     nativeInstallationId = "", nativeIdentityNeverResolves = false,
 } = {}) {
@@ -32,7 +32,7 @@ function runHeartbeat({
         addEventListener(name, handler) {listeners.set(name, handler);},
     };
     const window = {
-        location: {pathname: "/driver/"},
+        location: {pathname},
         navigator: {userAgent, standalone: iosStandalone, onLine: true},
         AbortController,
         CustomEvent: function (type, options) {this.type = type; this.detail = options.detail;},
@@ -251,4 +251,34 @@ test("repeated visible focus events cannot accelerate the thirty-second heartbea
     assert.equal(r.pendingTimers(30000), 1);
     r.advance(2000); r.runTimers(30000); await settle();
     assert.equal(r.requests.length, 2);
+});
+
+
+test("the foreground tablet heartbeat reports one recent interaction without client input details", async () => {
+    const r = runHeartbeat({pathname: "/mining-master/tablet/reports/shift-analytics/"});
+    assert.equal(r.requests[0].body.get("tablet_usage"), "1");
+    assert.equal(r.requests[0].body.has("tablet_interaction"), false);
+    await settle();
+
+    r.listeners.get("pointerdown")({isTrusted: false, clientX: 10, clientY: 20});
+    r.advance(30000);
+    r.runTimers(30000);
+    await settle();
+    assert.equal(r.requests[1].body.has("tablet_interaction"), false);
+
+    r.listeners.get("keydown")({isTrusted: true, repeat: false, key: "secret example"});
+    r.advance(30000);
+    r.runTimers(30000);
+    await settle();
+    assert.equal(r.requests[2].body.get("tablet_interaction"), "1");
+    assert.doesNotMatch(r.requests[2].options.body, /secret|key=|clientX|clientY/);
+
+    r.advance(30000);
+    r.runTimers(30000);
+    await settle();
+    assert.equal(r.requests[3].body.has("tablet_interaction"), false);
+
+    const mobile = runHeartbeat({pathname: "/mining-master/"});
+    assert.equal(mobile.requests[0].body.has("tablet_usage"), false);
+    assert.equal(mobile.listeners.has("pointerdown"), false);
 });
