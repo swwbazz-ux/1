@@ -101,7 +101,7 @@
 .pilot-public main { margin: 0 auto; max-width: 1200px; }
 .pilot-public .pilot-link-panel { background: var(--pilot-panel); }
 
-@media screen and (max-width: 760px) {
+@media screen and (max-width: 900px) {
     .pilot-fields { grid-template-columns: minmax(0, 1fr); }
     .pilot-table, .pilot-table tbody, .pilot-table tr, .pilot-table th, .pilot-table td { display: block; }
     .pilot-table { border: 0; background: transparent; }
@@ -182,7 +182,7 @@
 }
 .pilot-public-summary h2 { font-size: 1rem; margin-bottom: 4px; }
 
-@media screen and (max-width: 760px) {
+@media screen and (max-width: 900px) {
     .pilot-document { padding: 12px; }
     .pilot-document .pilot-table tr { display: flex; flex-direction: column; margin-bottom: 12px; }
     .pilot-document .pilot-table tbody th { order: -2; }
@@ -191,7 +191,56 @@
     .pilot-document .pilot-table td::before { color: #233b50; }
     .pilot-document .pilot-table tbody th { border-radius: 5px 5px 0 0; }
 }
+/* В отчёте сначала видна отметка, первичные данные раскрываются по запросу. */
+.pilot-overview {
+    border-block: 1px solid var(--pilot-line);
+    margin-block: 12px 9px;
+    padding-block: 9px;
+}
+.pilot-journal .pilot-overview h3 { font-size: .99em; color: #233b50; }
+.pilot-overview h3 span { margin-inline-start: .4em; }
+.pilot-overview dl {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px 18px;
+    margin: 8px 0 0;
+}
+.pilot-overview dt { color: #475b69; font-size: .88em; }
+.pilot-overview dd { margin: 2px 0 0; font-size: 1.08em; font-weight: 680; }
+.pilot-latest { margin-top: 9px; padding: 6px 10px; border-left: 3px solid #7998aa; background: #f3f6f8; }
+.pilot-latest h4 { font-size: .88em; margin: 0 0 2px; color: #37566a; }
+.pilot-latest a { color: inherit; }
+.pilot-latest p { overflow-wrap: anywhere; }
+.pilot-evidence { margin: 0; }
+.pilot-evidence summary { cursor: pointer; color: var(--pilot-accent); padding-block: 2px; }
+.pilot-evidence small { display: block; font-size: .95em; color: var(--pilot-ink); }
+.pilot-verdict { font-weight: 600; }
+.pilot-document .pilot-verdict-activity { color: #235b4c; }
+.pilot-document .pilot-verdict-missing, .pilot-document .pilot-pending { color: #78501b; }
+.pilot-document .pilot-verdict-unknown, .pilot-document .pilot-verdict-opening { color: #425563; }
+.pilot-trace { margin: 4px 0 3px; }
+.pilot-source { display: inline-block; margin-top: 8px; color: var(--pilot-accent); font-size: .89em; }
+.pilot-form { width: 100%; }
+.pilot-form .pilot-fields > h3 { margin-top: 7px; padding-top: 9px; border-top: 1px solid var(--pilot-line); }
+.pilot-form h3 { font-size: 1.04em; }
+.pilot-auto { width: 100%; padding: 10px 12px; border: 1px solid var(--pilot-line); border-radius: 6px; }
+.pilot-auto-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-top: 8px; }
+.pilot-auto-grid .pilot-slot { padding: 0; margin: 0; border: 0; }
+.pilot-hint { font-size: .9em; }
+.pilot-fields .pilot-hint { margin-bottom: 5px; }
+@media screen and (max-width: 900px) {
+    .pilot-overview dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pilot-auto-grid { grid-template-columns: 1fr; }
+    .pilot-evidence summary { padding-block: 7px; }
+}
 @media print {
+    .pilot-overview { margin: 2mm 0; padding-block: 1mm; }
+    .pilot-overview dl { display: flex; gap: 5mm; margin: 0; }
+    .pilot-overview dt, .pilot-overview dd { display: inline; font-size: 8pt; }
+    .pilot-overview dd { margin-left: 1mm; }
+    .pilot-document .pilot-evidence::details-content { content-visibility: visible; display: block; }
+    .pilot-document .pilot-evidence summary { display: none; }
+    .pilot-document .pilot-trace { margin: 0; }
     @page {
         size: A4 landscape;
         margin: 11mm 12mm 13mm;
@@ -236,6 +285,6 @@
     .pilot-document .pilot-table tr.pilot-long-row { break-inside: auto; }
     .pilot-document .pilot-table th, .pilot-document .pilot-table td { padding: 5px; }
     .pilot-document .pilot-date-col { width: 79px; }
-    .pilot-document .pilot-complaint-col { width: 24%; }
+    .pilot-document .pilot-complaint-col { width: 28%; }
     .pilot-document .pilot-slot + .pilot-slot { padding-top: 4px; margin-top: 4px; }
 }

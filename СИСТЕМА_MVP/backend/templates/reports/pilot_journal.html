@@ -16,7 +16,24 @@
 {% if days %}
   <article class="pilot-document" aria-labelledby="pilot-journal-title">
     {% include 'reports/includes/pilot_journal_masthead.html' with date_from=period.date_from date_to=period.date_to %}
-    <p class="pilot-document-note">Отметки о сменах и операциях получены из ЕКИС. Пояснения, жалобы, меры и выводы внесены в журнал вручную.</p>
+    <section class="pilot-overview" aria-labelledby="pilot-period-overview">
+      <h3 id="pilot-period-overview">Завершённых смен за период — <span>{{ summary.finished }}</span></h3>
+      {% if summary.finished %}
+        <dl>
+          <div><dt>С действиями мастера</dt><dd>{{ summary.master }} из {{ summary.finished }}</dd></div>
+          <div><dt>С операциями диспетчера</dt><dd>{{ summary.dispatcher }} из {{ summary.finished }}</dd></div>
+          <div><dt>С записью в графе мер</dt><dd>{{ summary.measures }} из {{ summary.finished }}</dd></div>
+          <div><dt>С итогом смены</dt><dd>{{ summary.conclusions }} из {{ summary.finished }}</dd></div>
+        </dl>
+      {% endif %}
+      {% if latest_conclusion %}
+        <div class="pilot-latest pilot-no-print">
+          <h4>Последний записанный итог · <a href="#day-{{ latest_conclusion.entry.work_date|date:'Y-m-d' }}">{{ latest_conclusion.entry.work_date|date:"d.m.Y" }} · {{ latest_conclusion.label }}</a></h4>
+          <p>{{ latest_conclusion.entry.conclusion|truncatechars:180 }}</p>
+        </div>
+      {% endif %}
+    </section>
+    <p class="pilot-document-note">ЕКИС показывает зарегистрированные действия. При перебоях связи возможны пропуски. <span class="pilot-no-print">Подробности открываются по отметке за смену. </span>Причины задержек и меры записывает ответственный.</p>
     {% include 'reports/includes/pilot_journal_table.html' %}
   </article>
 {% endif %}

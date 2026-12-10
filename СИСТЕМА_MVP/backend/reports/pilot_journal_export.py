@@ -5,13 +5,15 @@ from textwrap import TextWrapper
 from django.http import HttpResponse
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.cell.rich_text import CellRichText, TextBlock
+from openpyxl.cell.text import InlineFont
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.page import PageMargins
 
 
 HEADERS = ('Дата', 'Горные мастера', 'Горные диспетчеры', 'Жалобы водителей и экскаваторщиков',
-           'Сбои, предложения и меры', 'Итог дня')
+           'Меры ответственного', 'Итог дня')
 WIDTHS = (15, 33, 33, 33, 30, 34)
 HEADER_ROW = 7
 MAX_TABLE_LINES = 24
@@ -26,6 +28,20 @@ def write_text(cell, text, *, color='233B50', bold=False):
     cell.data_type = 's'
     cell.font = Font(name='Arial', size=11, color=color, bold=bold)
     cell.alignment = Alignment(vertical='top', wrap_text=True, indent=1)
+
+
+def emphasize_role_status(cell, source, index):
+    """Выделить подтверждённый статус каждой смены внутри общей дневной ячейки."""
+    status_font = InlineFont(rFont='Arial', b=True, sz=11, color='233B50')
+    rich_text = CellRichText()
+    for label, texts in source:
+        heading, separator, detail = ILLEGAL_CHARACTERS_RE.sub('', texts[index]).partition('\n')
+        if rich_text:
+            rich_text.append('\n')
+        rich_text.append(TextBlock(status_font, f'{label}. {heading}'))
+        if detail:
+            rich_text.append(separator + detail)
+    cell.value = rich_text
 
 
 def append_long_notes(sheet, expanded):
@@ -55,16 +71,24 @@ def slot_text(slot):
     entry = slot['entry']
 
     def work(role):
-        facts = ' '.join(f"{fact['name']} — {fact['text']}" if fact['name'] else fact['text']
-                         for fact in slot[role])
+        evidence = slot[f'{role}_evidence']
+        assessment = evidence['label']
+        lines = [assessment]
+        for fact in slot[role]:
+            if fact['name']:
+                lines.append(f"{fact['name']} — {fact['text']}")
+            elif evidence['code'] not in ('future', 'missing') and fact['text'].rstrip('.') != assessment.rstrip('.'):
+                lines.append(fact['text'])
         note = getattr(entry, f'{role}_note', '')
-        return f'{facts}\n{note}' if note else facts
+        if note:
+            lines.append(f'Пояснение — {note}')
+        return '\n'.join(lines)
 
     driver = slot['driver_count']
     excavator = slot['excavator_count']
     complaint_text = ''
     if slot['has_complaints']:
-        if driver == 0 and excavator == 0:
+        if driver == 0 and excavator == 0 and not entry.complaints:
             complaint_text = 'Жалоб нет.'
         else:
             complaint_text = (
@@ -74,9 +98,15 @@ def slot_text(slot):
         if entry.complaints:
             complaint_text += '\n' + entry.complaints
 
+    if not complaint_text and slot['phase'] == 'finished':
+        complaint_text = 'Сведения не внесены'
+
+    conclusion = entry.conclusion if entry else ''
+    if not conclusion and slot['phase'] == 'finished':
+        conclusion = 'Итог не внесён'
     return (
         work('master'), work('dispatcher'), complaint_text,
-        entry.measures if entry else '', entry.conclusion if entry else '',
+        entry.measures if entry else '', conclusion,
     )
 
 
@@ -94,7 +124,8 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
         ('Журнал опытной эксплуатации', 16, True, 25),
         (f'Период с {date_from:%d.%m.%Y} по {date_to:%d.%m.%Y}', 11, True, 19),
         ('Ответственный за опытную эксплуатацию — Сергеев В. В.', 10, False, 17),
-        (f'Сформировано {generated_at:%d.%m.%Y %H:%M} (Владивосток)', 10, False, 20),
+        (f'Сформировано {generated_at:%d.%m.%Y %H:%M} (Владивосток). '
+         'Смены и операции — из ЕКИС. Пояснения, жалобы, меры и итоги внесены вручную.', 10, False, 20),
     )
     for row, (text, size, bold, height) in enumerate(title_lines, 1):
         sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=len(HEADERS))
@@ -112,7 +143,7 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
     sheet.row_dimensions[HEADER_ROW].height = 36
 
     wrappers = [TextWrapper(width=int(width * .86)) for width in WIDTHS[1:]]
-    empty = ('', '', 'Сведения не внесены', '—', 'Итог не внесён')
+    empty = ('', '', 'Сведения не внесены', '—', '—')
     expanded = []
     for day in days:
         source = [(slot['label'], slot_text(slot)) for slot in day['slots']]
@@ -136,7 +167,11 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
                 label = f"{day['date']:%d.%m.%Y}. {HEADERS[column - 1]}"
                 expanded.append((cell, label, cleaned))
                 preview = ' '.join(cleaned.split()[:10])[:88].rstrip() + '…'
-                if column == 4:
+                if column in (2, 3):
+                    role = 'master' if column == 2 else 'dispatcher'
+                    preview = '\n'.join(f"{slot['label']}. {slot[f'{role}_evidence']['label']}"
+                                        for slot in day['slots'])
+                elif column == 4:
                     preview = '\n'.join(
                         f"{slot['label']}. Водители — {slot['driver_count'] if slot['driver_count'] is not None else 'нет сведений'}. "
                         f"Экскаваторщики — {slot['excavator_count'] if slot['excavator_count'] is not None else 'нет сведений'}."
@@ -146,6 +181,8 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
                 write_text(cell, cleaned, color='1C5773')
             else:
                 write_text(cell, cleaned)
+                if column in (2, 3):
+                    emphasize_role_status(cell, source, column - 2)
             cell.border = Border(bottom=line)
             line_counts.append(count_lines(cleaned, wrapper))
         sheet.row_dimensions[row].height = max(48, 14 * max(line_counts) + 10)

@@ -19,7 +19,7 @@ from django.views.decorators.vary import vary_on_cookie
 
 from core.production_time import business_localtime, production_shift_bounds, production_work_date
 
-from .dispatcher_duty import management_duty_access, management_duty_view
+from .dispatcher_duty import dispatcher_history_start, management_duty_access, management_duty_view
 from .models import PilotJournalEntry, PilotJournalShare
 from .pilot_journal_data import (
     PILOT_END, PILOT_START, SHIFT_LABELS, journal_days, mark_public_complaint_counts, public_days,
@@ -57,9 +57,17 @@ class EntryForm(forms.ModelForm):
             'master_note', 'dispatcher_note', 'driver_count', 'excavator_count',
             'complaints', 'measures', 'conclusion',
         )
+        labels = {
+            'master_note': 'Пояснение по работе мастера',
+            'dispatcher_note': 'Пояснение по работе диспетчера',
+            'measures': 'Меры ответственного за испытания',
+        }
         widgets = {
-            field: forms.Textarea(attrs={'rows': 2})
-            for field in ('master_note', 'dispatcher_note', 'complaints', 'measures', 'conclusion')
+            'master_note': forms.Textarea(attrs={'rows': 2}),
+            'dispatcher_note': forms.Textarea(attrs={'rows': 2}),
+            'complaints': forms.Textarea(attrs={'rows': 2}),
+            'measures': forms.Textarea(attrs={'rows': 3, 'aria-describedby': 'pilot-measures-hint'}),
+            'conclusion': forms.Textarea(attrs={'rows': 3, 'aria-describedby': 'pilot-conclusion-hint'}),
         }
 
 
@@ -87,21 +95,49 @@ def report_url(name, period, fragment=None, **kwargs):
     return reverse(name, kwargs=kwargs, query=query, fragment=fragment)
 
 
+def period_summary(days):
+    finished = [slot for day in days for slot in day['slots'] if slot['phase'] == 'finished']
+    return {
+        'finished': len(finished),
+        'master': sum(slot['master_evidence']['code'] == 'activity' for slot in finished),
+        'dispatcher': sum(slot['dispatcher_evidence']['code'] == 'activity' for slot in finished),
+        'measures': sum(bool(slot['entry'] and slot['entry'].measures) for slot in finished),
+        'conclusions': sum(bool(slot['entry'] and slot['entry'].conclusion) for slot in finished),
+    }
+
+
 @management_duty_view
 def journal(request, access):
     now = timezone.now()
     period_form, period = selected_period(request, now)
     days = journal_days(**period, now=now) if period else []
     if period:
+        history_from = dispatcher_history_start()
         for day in days:
-            editable = next((slot for slot in day['slots'] if slot['editable']), None)
+            started = [slot for slot in day['slots'] if slot['editable']]
+            live = next((slot for slot in started if slot['phase'] == 'live'), None)
+            incomplete = next((slot for slot in started if not (slot['entry'] and slot['entry'].conclusion)), None)
+            editable = live or incomplete or next(iter(started), None)
+            if (started and (not history_from or day['date'] >= history_from)
+                    and any(slot['dispatcher_evidence']['code'] in ('activity', 'opening', 'missing') for slot in started)):
+                day['dispatcher_url'] = reverse(
+                    'management_dispatcher_duty', query={'before': (day['date'] + timedelta(days=1)).isoformat()},
+                    fragment=f"duty-day-{day['date']}",
+                )
             if editable:
+                day['edit_label'] = editable['label'].lower()
                 day['edit_url'] = report_url('management_pilot_journal_edit', period,
                                              day=day['date'].isoformat(), shift=editable['kind'])
+    latest_conclusion = next((
+        slot for day in days for slot in reversed(day['slots'])
+        if slot['entry'] and slot['entry'].conclusion
+    ), None) if len(days) > 1 else None
     today = production_work_date(now)
     context = {
+        'latest_conclusion': latest_conclusion,
         'access': access, 'period_form': period_form, 'days': days, 'period': period,
         'generated_at': business_localtime(now),
+        'summary': period_summary(days),
         'today_url': report_url('management_pilot_journal', {'date_from': today, 'date_to': today})
         if PILOT_START <= today <= PILOT_END else '',
         'selected_date': period['date_to'] if period else production_work_date(now),
@@ -164,7 +200,11 @@ def edit(request, access, day, shift):
         )}
         for kind, label in SHIFT_LABELS.items() if production_shift_bounds(work_date, kind)[0] <= now
     ]
+    slots = journal_days(work_date, work_date, now=now)[0]['slots']
     return render(request, 'reports/pilot_journal_edit.html', {
+        'slot': next(slot for slot in slots if slot['kind'] == shift),
+        'saved_entry': entry,
+        'saved_at': business_localtime(entry.updated_at) if entry else None,
         'access': access, 'form': form, 'work_date': work_date, 'shift_label': SHIFT_LABELS[shift],
         'shift_tabs': shift_tabs, 'back_url': back_url, 'selected_date': work_date,
     }, status=status)

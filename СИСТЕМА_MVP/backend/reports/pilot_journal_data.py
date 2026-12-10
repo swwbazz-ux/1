@@ -7,6 +7,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from assignments.models import HaulAssignment
+from assignments.tablet_usage import TABLET_FOREGROUND, TABLET_INTERACTION
+from assignments.views import mining_master_reporting_shift_queryset
 from core.production_time import (
     assigned_shift_open_bounds,
     business_localtime,
@@ -15,10 +17,10 @@ from core.production_time import (
 )
 from shifts.models import EmployeeShift, ShiftType
 from trips.dispatcher_header import dispatcher_shift_queryset
-from trips.models import DispatcherDutyTracking
+from trips.models import DispatcherActionType, DispatcherDutyTracking, DispatcherDutyWindow
+from users.models import EmployeeAccess
 
 from .dispatcher_duty import operations
-from .master_tablet_usage import master_tablet_usage_report
 from .models import PilotJournalEntry
 
 
@@ -31,7 +33,7 @@ def clock(value):
     return business_localtime(value).strftime('%H:%M')
 
 
-def shift_facts(shifts, counts, count_label, now, start, end, tracking=None):
+def shift_facts(shifts, details, now, start, end, tracking=None):
     if not shifts:
         if start > now:
             status = 'Смена ещё не началась.'
@@ -45,12 +47,11 @@ def shift_facts(shifts, counts, count_label, now, start, end, tracking=None):
     for shift in shifts:
         parts = [f'Открытие {clock(shift.opened_at)}']
         if shift.closed_at and shift.closed_at <= now:
-            action = 'Служебное закрытие' if shift.is_service_closed else 'закрытие'
+            action = 'Служебное закрытие' if shift.is_service_closed else 'Закрытие'
             parts.append(f'{action} {clock(shift.closed_at)}')
         else:
-            parts.append('закрытие не зарегистрировано' if now >= end else 'смена открыта')
-        if shift.pk in counts:
-            parts.append(f'{count_label} {counts[shift.pk]}')
+            parts.append('Закрытие не зарегистрировано' if now >= end else 'Смена открыта')
+        parts.extend(details.get(shift.pk, ()))
         facts.append({'name': shift.employee.full_name, 'text': '. '.join(parts) + '.'})
     return facts
 
@@ -70,13 +71,18 @@ def master_assignment_counts(masters, now):
     for employee_id, opened, closed in EmployeeShift.objects.filter(
         employee_id__in=by_employee, opened_at__lte=now,
     ).filter(Q(closed_at__gt=first) | Q(closed_at__isnull=True)).exclude(
-        workplace_code='mining_master',
+        pk__in=[shift.pk for shift in masters],
     ).values_list('employee_id', 'opened_at', 'closed_at'):
         other_shifts[employee_id].append((opened, closed))
 
+    # Эти роли могут менять расстановку через пульт без смены мастера.
+    # У назначения нет поля с ролью автора, поэтому сомнительную запись пропускаем.
+    other_access = EmployeeAccess.objects.filter(
+        employee_id__in=by_employee, role__code__in=('admin', 'manager', 'dispatcher'),
+    ).values_list('employee_id', flat=True)
     for employee_id, at in HaulAssignment.objects.filter(
         assigned_by_id__in=by_employee, assigned_at__range=(first, now),
-    ).values_list('assigned_by_id', 'assigned_at'):
+    ).exclude(assigned_by_id__in=other_access).values_list('assigned_by_id', 'assigned_at'):
         if any(opened <= at and (closed is None or at < closed) for opened, closed in other_shifts[employee_id]):
             continue
         owners = [
@@ -88,28 +94,95 @@ def master_assignment_counts(masters, now):
     return counts
 
 
+def master_observations(shifts, now):
+    """Запись планшета уже привязана к рабочей смене, в том числе при пересменке."""
+    shifts_by_id = {shift.pk: shift for shift in shifts}
+    screen_seen = set()
+    minutes = defaultdict(set)
+    rows = DispatcherDutyWindow.objects.filter(
+        shift_id__in=shifts_by_id, state=DispatcherDutyWindow.State.VISIBLE,
+        window_id__in=(TABLET_FOREGROUND, TABLET_INTERACTION), started_at__lte=now,
+    ).order_by().values_list('shift_id', 'window_id', 'started_at')
+    for pk, kind, at in rows:
+        shift = shifts_by_id[pk]
+        if at < shift.opened_at or (shift.closed_at and at >= shift.closed_at):
+            continue
+        if kind == TABLET_INTERACTION:
+            minutes[pk].add(at.replace(second=0, microsecond=0))
+        else:
+            screen_seen.add(pk)
+    return screen_seen, minutes
+
+
+def dispatcher_observations(shifts, now, tracking):
+    details = {}
+    counts = Counter()
+    if not shifts:
+        return details, counts
+    first = min(shift.opened_at for shift in shifts)
+    last = min(now, max(shift.closed_at or now for shift in shifts))
+    latest = {}
+    known_titles = {*DispatcherActionType.labels, 'Изменение расстановки'}
+    observed_shifts = shifts
+    requested_ids = {shift.pk for shift in shifts}
+    if tracking and first < tracking:
+        # У старых операций нет ссылки на смену. Дежурства за границей периода
+        # тоже могут пересечься, и тогда автора нельзя связать с одной сменой.
+        observed_shifts = list(dispatcher_shift_queryset(open_only=False).filter(
+            employee_id__in={s.employee_id for s in shifts}, opened_at__lte=last,
+        ).filter(Q(closed_at__isnull=True) | Q(closed_at__gt=first)))
+    for at, event, pk in operations(first, last + timedelta(microseconds=1), tracking, observed_shifts):
+        if pk not in requested_ids:
+            continue
+        counts[pk] += 1
+        latest[pk] = (at, event['title'] if event['title'] in known_titles else 'Операция в пульте')
+    for shift in shifts:
+        lines = []
+        if counts[shift.pk] or (tracking and tracking <= shift.opened_at):
+            lines.append(f'Операций в журнале {counts[shift.pk]}')
+        if shift.pk in latest:
+            at, title = latest[shift.pk]
+            lines.append(f'{clock(at)} — {title}')
+        if not tracking or shift.opened_at < tracking:
+            lines.append('Полнота учёта операций за смену не подтверждена')
+        details[shift.pk] = lines
+    return details, counts
+
+
+def role_evidence(shifts, activity, phase, *, covered=False):
+    if activity:
+        label, brief = activity
+        return {'code': 'activity', 'label': label, 'brief': brief}
+    if shifts:
+        return {'code': 'opening', 'label': 'Есть запись о смене'}
+    if phase == 'future':
+        return {'code': 'future', 'label': 'Смена предстоит'}
+    if covered:
+        return {'code': 'missing', 'label': 'Нет записи об открытии'}
+    return {'code': 'unknown', 'label': 'Недостаточно данных'}
+
+
 def journal_days(date_from, date_to, *, now=None):
     now = now or timezone.now()
     start, _ = assigned_shift_open_bounds(date_from, ShiftType.DAY)
     _, end = assigned_shift_open_bounds(date_to, ShiftType.NIGHT)
     bounds = {'opened_at__gte': start, 'opened_at__lt': end, 'opened_at__lte': now}
     dispatchers = list(dispatcher_shift_queryset(open_only=False).filter(**bounds).order_by('opened_at', 'pk'))
-    masters = list(EmployeeShift.objects.filter(workplace_code='mining_master', **bounds)
-                   .select_related('employee').order_by('opened_at', 'pk'))
+    masters = list(mining_master_reporting_shift_queryset().filter(**bounds).order_by('opened_at', 'pk'))
     tracking = DispatcherDutyTracking.objects.filter(pk=1).values_list('started_at', flat=True).first()
-    # Сдача дежурства может завершиться позже номинальной границы смены.
-    _, nominal_end = production_shift_bounds(date_to, ShiftType.NIGHT)
-    operation_end = min(now, nominal_end + timedelta(days=1)) + timedelta(microseconds=1)
-    dispatcher_counts = Counter({
-        shift.pk: 0 for shift in dispatchers if tracking and tracking <= shift.opened_at
-    })
-    dispatcher_counts.update(duty_id for _, _, duty_id in operations(start, operation_end, tracking, dispatchers))
-    master_counts = master_assignment_counts(masters, operation_end - timedelta(microseconds=1))
-    tablet_report = master_tablet_usage_report(date_to, now, oldest=date_from)
-    tablet_counts = {
-        (day['date'], slot['key']): slot['count']
-        for day in tablet_report['days'] for slot in day['slots'] if slot['count']
-    }
+    dispatcher_details, dispatcher_counts = dispatcher_observations(dispatchers, now, tracking)
+    last = min(now, max((shift.closed_at or now for shift in masters), default=now))
+    master_counts = master_assignment_counts(masters, last)
+    screen_seen, tablet_minutes = master_observations(masters, now)
+    master_details = defaultdict(list)
+    for shift in masters:
+        pk = shift.pk
+        if master_counts[pk]:
+            master_details[pk].append(f'Изменений назначений от сотрудника — {master_counts[pk]}')
+        if tablet_minutes[pk]:
+            master_details[pk].append(f'Минут с действиями на планшете: {len(tablet_minutes[pk])}')
+        elif pk in screen_seen:
+            master_details[pk].append('Получен сигнал экрана планшета. Действия на планшете не зарегистрированы')
 
     def by_day(shifts):
         result = defaultdict(list)
@@ -132,17 +205,28 @@ def journal_days(date_from, date_to, *, now=None):
             key = day, kind
             begins, ends = production_shift_bounds(day, kind)
             entry = entries.get(key)
-            master_facts = shift_facts(master_shifts[key], master_counts, 'Назначений от сотрудника',
-                                       now, begins, ends)
-            if minutes := tablet_counts.get(key):
-                master_facts.append({'name': '', 'text': f'Минут с действиями на планшете: {minutes}.'})
+            phase = 'future' if now < begins else ('live' if now < ends else 'finished')
+            assignments = sum(master_counts[s.pk] for s in master_shifts[key])
+            minutes = len(set().union(*(tablet_minutes[s.pk] for s in master_shifts[key])))
+            master_action = None
+            if assignments:
+                master_action = ('Сотрудник менял назначения', f'Изменений назначений — {assignments}')
+            elif minutes:
+                master_action = ('Действия на планшете', f'{minutes} мин с действиями')
+            dispatch_count = sum(dispatcher_counts[s.pk] for s in dispatcher_shifts[key])
+            dispatcher_action = ('Есть операции в пульте', f'Операций — {dispatch_count}') if dispatch_count else None
             slots.append({
                 'kind': kind,
                 'label': label,
                 'editable': begins <= now,
-                'master': master_facts,
-                'dispatcher': shift_facts(dispatcher_shifts[key], dispatcher_counts, 'Операций в журнале',
-                                          now, begins, ends, tracking),
+                'phase': phase,
+                'master_evidence': role_evidence(master_shifts[key], master_action, phase),
+                'dispatcher_evidence': role_evidence(
+                    dispatcher_shifts[key], dispatcher_action, phase,
+                    covered=tracking is not None and tracking <= begins,
+                ),
+                'master': shift_facts(master_shifts[key], master_details, now, begins, ends),
+                'dispatcher': shift_facts(dispatcher_shifts[key], dispatcher_details, now, begins, ends, tracking),
                 'entry': entry,
                 'driver_count': entry.driver_count if entry else None,
                 'excavator_count': entry.excavator_count if entry else None,
@@ -174,6 +258,9 @@ def public_days(days):
             'slots': [
                 {
                     'label': slot['label'],
+                    'phase': slot['phase'],
+                    'master_evidence': slot['master_evidence'],
+                    'dispatcher_evidence': slot['dispatcher_evidence'],
                     'master': [{'text': fact['text']} for fact in slot['master']],
                     'dispatcher': [{'text': fact['text']} for fact in slot['dispatcher']],
                     'driver_count': slot['driver_count'],

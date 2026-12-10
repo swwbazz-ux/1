@@ -103,6 +103,33 @@ class PilotJournalTests(TestCase):
         self.assertIn('=HYPERLINK', workbook.active['F9'].value)
         self.assertEqual(workbook.active['F9'].data_type, 's')
 
+    def test_period_summary_counts_finished_shifts_and_identifies_an_unwritten_conclusion(self):
+        self.save_entry()
+        page = self.client.get(self.journal_url)
+        self.assertEqual(page.context['summary'], {
+            'finished': 2, 'master': 1, 'dispatcher': 1, 'measures': 0, 'conclusions': 1,
+        })
+        self.assertEqual(page.context['latest_conclusion']['entry'].shift_type, 'night')
+        archived = next(day for day in page.context['days'] if day['date'] == self.work_date)
+        self.assertIn('/day/', archived['edit_url'])
+        self.assertContains(page, 'Итог не внесён')
+        self.assertContains(page, 'Смена идёт')
+        self.assertContains(page, 'Смена предстоит')
+
+    def test_edit_opens_current_night_or_first_unfinished_archived_entry(self):
+        self.client.post(reverse('management_pilot_journal_edit',
+                                 kwargs={'day': '2026-12-05', 'shift': 'day'}), {
+            'revision': 0, 'conclusion': 'Дневная проверка завершена',
+        })
+        during_night = self.at.replace(hour=1)
+        with patch('reports.pilot_journal.timezone.now', return_value=during_night):
+            page = self.client.get(self.journal_url)
+            self.assertEqual(page.context['summary']['finished'], 1)
+            day = next(row for row in page.context['days'] if row['date'] == self.work_date)
+            self.assertIn('/night/', day['edit_url'])
+        day = next(row for row in self.client.get(self.journal_url).context['days'] if row['date'] == self.work_date)
+        self.assertIn('/night/', day['edit_url'])
+
     def test_long_excel_notes_remain_printable_without_adding_rows_to_the_table(self):
         for kind, marker in [('day', 'КОНЕЦДНЕВНОЙЗАПИСИ'), ('night', 'КОНЕЦНОЧНОЙЗАПИСИ')]:
             PilotJournalEntry.objects.create(
