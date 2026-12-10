@@ -6,9 +6,10 @@ from django.test import Client, TestCase
 from django.urls import reverse
 from openpyxl import load_workbook
 
+from assignments.tablet_usage import TABLET_INTERACTION
 from core.production_time import BUSINESS_TIME_ZONE
 from shifts.models import EmployeeShift
-from trips.models import DispatcherActionLog, DispatcherActionType, DispatcherDutyTracking
+from trips.models import DispatcherActionLog, DispatcherActionType, DispatcherDutyTracking, DispatcherDutyWindow
 from users.models import Employee, EmployeeAccess, Role
 
 from .models import PilotJournalEntry, PilotJournalShare
@@ -41,9 +42,15 @@ class PilotJournalTests(TestCase):
             action_type=DispatcherActionType.CANCEL_ASSIGNMENT, target_summary='Внутренняя операция',
         )
         DispatcherActionLog.objects.filter(pk=log.pk).update(created_at=cls.night + timedelta(hours=6))
-        EmployeeShift.objects.create(
+        master_shift = EmployeeShift.objects.create(
             employee=cls.master.employee, workplace_code='mining_master', shift_type='night', opened_at=cls.night,
             closed_at=cls.night + timedelta(hours=12), is_service_closed=True,
+        )
+        after_midnight = cls.night + timedelta(hours=6)
+        DispatcherDutyWindow.objects.create(
+            shift=master_shift, window_id=TABLET_INTERACTION, session_digest='test-tablet',
+            state=DispatcherDutyWindow.State.VISIBLE, started_at=after_midnight, last_seen_at=after_midnight,
+            last_sequence=1,
         )
 
     def setUp(self):
@@ -75,6 +82,9 @@ class PilotJournalTests(TestCase):
         self.assertContains(page, '19:03')
         self.assertContains(page, 'Служебное закрытие 07:03')
         self.assertContains(page, 'Операций в журнале 1')
+        self.assertContains(page, 'Минут с действиями на планшете: 1.')
+        self.assertContains(page, 'Диспетчера')
+        self.assertContains(page, 'Мастера')
         self.assertContains(page, 'Экскаваторщики — 0')
         self.assertContains(page, 'Отмечен пропуск передачи расстановки')
         day = next(row for row in page.context['days'] if row['date'] == self.work_date)
@@ -88,6 +98,7 @@ class PilotJournalTests(TestCase):
         self.assertEqual(workbook.active.print_title_rows, '$7:$7')
         self.assertEqual(workbook.active['A9'].value.date(), self.work_date)
         self.assertIn('Жалобы', workbook.active['D7'].value)
+        self.assertIn('Минут с действиями на планшете: 1.', workbook.active['B9'].value)
         self.assertIn('Экскаваторщики — 0', workbook.active['D9'].value)
         self.assertIn('=HYPERLINK', workbook.active['F9'].value)
         self.assertEqual(workbook.active['F9'].data_type, 's')
@@ -122,6 +133,7 @@ class PilotJournalTests(TestCase):
         posted = external.get(url)
         self.assertContains(posted, 'Текст для получателя')
         self.assertContains(posted, 'Водители — 2')
+        self.assertContains(posted, 'Минут с действиями на планшете: 1.')
         self.assertContains(posted, '05.12.2026')
         self.assertNotContains(posted, 'Внутренний текст')
         self.assertNotContains(posted, 'Иванов')

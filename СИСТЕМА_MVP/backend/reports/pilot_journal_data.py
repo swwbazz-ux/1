@@ -18,6 +18,7 @@ from trips.dispatcher_header import dispatcher_shift_queryset
 from trips.models import DispatcherDutyTracking
 
 from .dispatcher_duty import operations
+from .master_tablet_usage import master_tablet_usage_report
 from .models import PilotJournalEntry
 
 
@@ -104,6 +105,11 @@ def journal_days(date_from, date_to, *, now=None):
     })
     dispatcher_counts.update(duty_id for _, _, duty_id in operations(start, operation_end, tracking, dispatchers))
     master_counts = master_assignment_counts(masters, operation_end - timedelta(microseconds=1))
+    tablet_report = master_tablet_usage_report(date_to, now, oldest=date_from)
+    tablet_counts = {
+        (day['date'], slot['key']): slot['count']
+        for day in tablet_report['days'] for slot in day['slots'] if slot['count']
+    }
 
     def by_day(shifts):
         result = defaultdict(list)
@@ -126,12 +132,15 @@ def journal_days(date_from, date_to, *, now=None):
             key = day, kind
             begins, ends = production_shift_bounds(day, kind)
             entry = entries.get(key)
+            master_facts = shift_facts(master_shifts[key], master_counts, 'Назначений от сотрудника',
+                                       now, begins, ends)
+            if minutes := tablet_counts.get(key):
+                master_facts.append({'name': '', 'text': f'Минут с действиями на планшете: {minutes}.'})
             slots.append({
                 'kind': kind,
                 'label': label,
                 'editable': begins <= now,
-                'master': shift_facts(master_shifts[key], master_counts, 'Назначений от сотрудника',
-                                      now, begins, ends),
+                'master': master_facts,
                 'dispatcher': shift_facts(dispatcher_shifts[key], dispatcher_counts, 'Операций в журнале',
                                           now, begins, ends, tracking),
                 'entry': entry,
