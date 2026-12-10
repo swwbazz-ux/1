@@ -78,13 +78,14 @@ class MasterTabletUsageTests(TestCase):
         )
 
         results = master_tablet_usage_report(self.day, self.start + timedelta(minutes=5))
-        rows = {row["employee"]: row for row in results[1]["rows"]}
-        master = rows[self.master.employee.full_name]
-        self.assertEqual(master["screen_duration"], "1 мин")
-        self.assertEqual(master["interaction_minutes"], 2)
-        self.assertEqual(len(master["screen_intervals"]), 1)
-        self.assertIn("unknown", {part["state"] for part in master["parts"]})
-        self.assertFalse(rows[self.other.employee.full_name]["has_signals"])
+        night, _ = results["days"][0]["slots"]
+        staff = {row["person"]: row for row in night["staff"]}
+        self.assertIn("Экран подтверждён 1 мин", staff[self.master.employee.full_name]["summary"])
+        self.assertIn("Минут с действиями 2", staff[self.master.employee.full_name]["summary"])
+        self.assertEqual(staff[self.other.employee.full_name]["summary"], "Нет данных с планшета")
+        self.assertEqual(night["count"], 2)
+        self.assertIn("unknown", {part["overview_state"] for part in night["parts"]})
+        self.assertEqual(sum(event["title"] == "Экран подтверждён" for event in night["events"]), 1)
 
     def test_ignores_regular_master_app_other_roles_and_closed_shifts(self):
         self.sign_in(self.master, tablet=False)
@@ -108,10 +109,17 @@ class MasterTabletUsageTests(TestCase):
                     return_value=self.start + timedelta(seconds=seconds),
                 ):
                     save_tablet_observation(self.master.employee_id, session * 64, interaction=True)
-        _, night = master_tablet_usage_report(self.day, self.start + timedelta(minutes=2))
-        row = next(row for row in night["rows"] if row["has_signals"])
-        self.assertEqual(row["screen_duration"], "1 мин")
-        self.assertEqual(row["interaction_minutes"], 2)
+        save_at = self.start + timedelta(minutes=1)
+        with patch("assignments.tablet_usage.timezone.now", return_value=save_at):
+            save_tablet_observation(self.other.employee_id, "c" * 64, interaction=True)
+        results = master_tablet_usage_report(self.day, self.start + timedelta(minutes=2))
+        night, _ = results["days"][0]["slots"]
+        screen = next(total for total in night["overview_totals"] if total["state"] == "on")
+        self.assertEqual(screen["exact_duration"], "1 мин")
+        self.assertEqual(night["count"], 2)
+        last_action = [event for event in night["events"] if event["kind"] == "operation"][-1]
+        self.assertIn(self.master.employee.full_name, last_action["person"])
+        self.assertIn(self.other.employee.full_name, last_action["person"])
 
     def test_management_report_tab_and_access(self):
         url = reverse("management_master_tablet_usage")
@@ -125,7 +133,14 @@ class MasterTabletUsageTests(TestCase):
             return_value=self.start + timedelta(minutes=10),
         ):
             response = self.client.get(url, {"date": self.day.isoformat()})
+            partial = self.client.get(url, {"date": self.day.isoformat(), "partial": "1"})
         self.assertContains(response, 'data-management-tab="master_tablet_usage"')
-        self.assertContains(response, "Планшеты горных мастеров")
+        self.assertContains(response, "Смены горных мастеров")
+        self.assertContains(response, "Журнал смены", count=3)
+        self.assertContains(response, 'data-duty-lane="shift"')
+        self.assertContains(response, 'data-duty-lane="window"')
+        self.assertContains(partial, f'data-duty-day="{self.day.isoformat()}"')
+        self.assertContains(partial, "Журнал смены", count=2)
+        self.assertNotContains(partial, "Витрина руководства")
         self.assertContains(response, self.master.employee.full_name)
         self.assertContains(response, "Нет данных с планшета")

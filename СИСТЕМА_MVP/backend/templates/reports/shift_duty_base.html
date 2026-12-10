@@ -1,0 +1,48 @@
+{% extends "reports/management_linked_base.html" %}
+{% load static management_workplace %}
+{% block title %}{{ duty_title }}{% endblock %}
+{% block body_class %}dispatcher-control-screen dispatcher-duty-screen{% endblock %}
+{% block extra_head %}
+{{ block.super }}
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/dispatcher-duty-report.css' %}?v=9-tabs1">
+<script data-management-tab-script src="{% static 'js/dispatcher-duty-report.js' %}?v=7-tabs1" defer></script>
+{% endblock %}
+{% block body %}
+<main class="dispatcher-shell dispatcher-analytics-shell management-linked-report" data-dispatcher-theme data-duty-report>
+  <section class="dispatcher-analytics-board management-dashboard-board management-linked-report-board">
+    {% management_workplace_header duty_tab %}
+    <section class="duty-report">
+      <div class="duty-heading">
+        <h2>{{ duty_title }}</h2>
+        <div class="duty-heading-tools"><span class="duty-as-of">По Владивостоку · Обновлено <time data-duty-as-of>{{ report.as_of|date:"d.m.Y H:i" }}</time></span>
+          {% block duty_heading_action %}{% endblock %}</div>
+      </div>
+      {% block duty_tools %}{% endblock %}
+      {% if archive_page %}<a class="duty-return" href="{% url duty_archive_route|default:'management_dispatcher_duty' %}">К последним сменам</a>{% endif %}
+      {% include "reports/includes/dispatcher_duty_slots.html" %}
+      <span class="duty-refresh-status" role="status"></span>
+    </section>
+  </section>
+  <dialog class="duty-dialog" aria-labelledby="duty-journal-title">
+    <div class="duty-dialog-head">
+      <div><small data-duty-period></small><h2 id="duty-journal-title">Журнал смены</h2></div>
+      <button type="button" data-duty-close autofocus>Закрыть</button>
+    </div>
+    <div class="duty-dialog-content">
+      <div data-duty-overview></div>
+      <div class="duty-journal-summary"><p data-duty-staff></p></div>
+      <div class="duty-log-heading">
+        <h3>Лента событий</h3>
+        <label class="duty-filter"><span class="duty-visually-hidden">Показать</span>
+          <select data-duty-filter><option value="all">Все события</option><option value="operation">{{ duty_activity_filter|default:'Только операции' }}</option><option value="duty">Смена и связь</option></select>
+        </label>
+      </div>
+      <div class="duty-selection" data-duty-selection hidden><p data-duty-selection-text></p><button type="button" data-duty-jump hidden>К записи</button></div>
+      <div class="duty-band-selection" data-duty-band-selection hidden><span data-duty-band-label="{{ duty_activity|default:'Операции' }}"></span><button type="button" data-duty-clear-band>Сбросить период</button></div>
+      <p data-duty-none hidden>За этот период событий нет.</p>
+      <div data-duty-log></div>
+    </div>
+  </dialog>
+</main>
+{% include 'reports/includes/management_report_theme.html' %}
+{% endblock %}

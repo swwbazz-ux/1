@@ -14,6 +14,7 @@
     const bandSelection = dialog.querySelector("[data-duty-band-selection]");
     const bandLabel = bandSelection.querySelector("[data-duty-band-label]");
     const status = root.querySelector(".duty-refresh-status");
+    const historyField = root.querySelector(".duty-history input[name=history_from]");
     const history = root.querySelector(".duty-history");
     const feed = root.querySelector("[data-duty-slots]");
     const paging = feed.querySelector("[data-duty-paging]");
@@ -30,7 +31,7 @@
             band.setAttribute("aria-pressed", String(band === button));
         }
         bandSelection.hidden = !button;
-        bandLabel.textContent = button ? "Операции · " + button.dataset.bandHours : "";
+        bandLabel.textContent = button ? bandLabel.dataset.dutyBandLabel + " · " + button.dataset.bandHours : "";
     }
 
     function applyFilter() {
@@ -80,7 +81,7 @@
         selectedEvent?.classList.add("is-selected");
         dialog.showModal();
         dialogContent.scrollTop = 0;
-    });
+    }, {signal: lifetime});
     dialog.querySelector("[data-duty-close]").addEventListener("click", () => dialog.close());
     filter.addEventListener("change", () => {
         setBand(null);
@@ -165,7 +166,8 @@
     async function refresh() {
         const first = feed.querySelector("[data-duty-day]");
         if (!first || fetching || !canUpdate()) return;
-        const url = new URL(location.pathname, location.origin);
+        const url = new URL(location.href);
+        url.searchParams.delete("before");
         const visible = Array.from(feed.querySelectorAll("[data-duty-day]")).filter(day => {
             const rect = day.getBoundingClientRect();
             return rect.bottom > 0 && rect.top < window.innerHeight;
@@ -202,10 +204,9 @@
                 updatePaging(next);
             }
             feed.dataset.historyFrom = next.dataset.historyFrom;
-            if (history) {
-                const field = history.querySelector('input[name="history_from"]');
-                field.max = next.dataset.date;
-                if (historyChanged) field.value = next.dataset.historyFrom;
+            if (historyField) {
+                historyField.max = next.dataset.date;
+                if (historyChanged) historyField.value = next.dataset.historyFrom;
             }
             if (focusIndex >= 0 && !focus.isConnected) {
                 const day = days.find(item => item.dataset.dutyDay === focusedDate);
@@ -250,7 +251,7 @@
         pointerDown = false;
         loadVisibleHistory();
     }
-    root.addEventListener("pointerdown", () => { pointerDown = true; });
+    root.addEventListener("pointerdown", () => { pointerDown = true; }, {signal: lifetime});
     window.addEventListener("pointerup", endPointerInteraction, {signal: lifetime});
     window.addEventListener("pointercancel", endPointerInteraction, {signal: lifetime});
     window.addEventListener("blur", () => { pointerDown = false; }, {signal: lifetime});

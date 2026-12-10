@@ -1,34 +1,34 @@
 {% load l10n %}
 <section class="duty-overview" aria-label="Обзор смены">
   <dl class="duty-metrics">
-    <div class="duty-metric duty-metric-operations"><dt>Операции</dt><dd>{{ slot.count }}</dd></div>
+    <div class="duty-metric duty-metric-operations"><dt>{{ duty_activity|default:'Операции' }}</dt><dd>{{ slot.count }}</dd></div>
     {% for total in slot.overview_totals %}{% if total.state != 'no-shift' %}
       <div class="duty-metric duty-metric-{{ total.state }}"><dt>{{ total.label }}</dt><dd>{{ total.duration }}</dd></div>
     {% endif %}{% endfor %}
   </dl>
   <div class="duty-overview-chart">
     <div class="duty-scale">
-      <h3 class="duty-visually-hidden">Время смены и состояние пульта</h3>
+      <h3 class="duty-visually-hidden">Время смены и состояние {{ duty_device_genitive|default:'пульта' }}</h3>
       {% include "reports/includes/dispatcher_duty_tracks.html" %}
       <div class="duty-axis duty-scale-axis" aria-hidden="true">
         {% for tick in slot.ticks %}<span style="left:{{ tick.left|unlocalize }}%">{{ tick.label }}</span>{% endfor %}
       </div>
     </div>
     <div class="duty-operations-head">
-      <h3>Операции по времени</h3>
-      {% if slot.last_op %}<p>Последняя в {{ slot.last_op }}{% if slot.last_op_age %} · {{ slot.last_op_age }} назад{% endif %}</p>{% endif %}
+      <h3>{{ duty_activity|default:'Операции' }} по времени</h3>
+      {% if slot.last_op %}<p>{{ duty_last_activity|default:'последняя'|capfirst }} в {{ slot.last_op }}{% if slot.last_op_age %} · {{ slot.last_op_age }} назад{% endif %}</p>{% endif %}
     </div>
     <div class="duty-operation-bands">
       {% for band in slot.bands %}
         {% if band.count %}
           <button type="button" class="duty-operation-band" data-duty-band="{{ band.index }}" data-band-hours="{{ band.hours }}"
                   style="--bar-height:{{ band.height|unlocalize }}%"
-                  aria-label="{{ band.hours }} · операций {{ band.count }}. Открыть записи" aria-pressed="false" title="{{ band.hours }} · операций {{ band.count }}">
+                  aria-label="{{ band.hours }} · {{ duty_activity_count|default:'Операций'|lower }} {{ band.count }}. Открыть записи" aria-pressed="false" title="{{ band.hours }} · {{ duty_activity_count|default:'Операций'|lower }} {{ band.count }}">
             <span class="duty-bar-value">{{ band.count }}</span>
             <span class="duty-bar" aria-hidden="true"></span>
           </button>
         {% else %}
-          <span class="duty-operation-band duty-operation-empty" aria-label="{{ band.hours }} · 0 операций" role="img" title="{{ band.hours }} · 0 операций">
+          <span class="duty-operation-band duty-operation-empty" aria-label="{{ band.hours }} · {{ duty_activity_count|default:'Операций'|lower }} 0" role="img" title="{{ band.hours }} · {{ duty_activity_count|default:'Операций'|lower }} 0">
             <span class="duty-bar-value">0</span>
           </span>
         {% endif %}

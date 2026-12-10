@@ -124,7 +124,7 @@ def classify(active, tracking, at, shifts):
     return WindowState.CLOSED, 'Окна пульта закрыты', names
 
 
-def timeline(start, end, now, tracking, shifts):
+def timeline(start, end, now, tracking, shifts, *, ranges_for_shift=window_ranges):
     cutoff = min(max(now, start), end)
     # Process ends before starts at the same instant. All ranges are half-open.
     changes = defaultdict(lambda: ([], {}))
@@ -142,7 +142,7 @@ def timeline(start, end, now, tracking, shifts):
     for shift in shifts:
         stop = min(shift.closed_at or cutoff, cutoff)
         add((shift.pk,), shift.opened_at, stop, shift.employee.full_name)
-        for key, first, last, state in window_ranges(shift, stop):
+        for key, first, last, state in ranges_for_shift(shift, stop):
             add((shift.pk, *key), first, last, state)
 
     raw = []
@@ -258,7 +258,7 @@ def operations(start, end, tracking, shifts):
     return result
 
 
-def build_slot(selected_date, shift_type, now, tracking, all_shifts, day_operations):
+def build_slot(selected_date, shift_type, now, tracking, all_shifts, day_operations, *, tablet=None):
     start, end = production_shift_bounds(selected_date, shift_type)
     shifts = [s for s in all_shifts if start <= now and s.opened_at < end and (not s.closed_at or s.closed_at > start)]
     slot_operations = [op for op in day_operations if start <= op[0] < end and op[0] <= now]
@@ -282,13 +282,17 @@ def build_slot(selected_date, shift_type, now, tracking, all_shifts, day_operati
 
     totals = Counter()
     overview_seconds = Counter()
-    parts, events, marks, staff = [], [], [], []
+    parts, marks, staff = [], [], []
+    events = list(tablet['events']) if tablet else []
+    window_labels = tablet['labels'] if tablet else WINDOW_LABELS
     window_marks = []
     window_changes = set()
     for shift in shifts:
         who = shift.employee.full_name
         staff.append(dict(person=who, opened=staff_time(shift.opened_at), operations=by_shift[shift.pk],
                           closed=staff_time(shift.closed_at) if shift.closed_at and shift.closed_at <= now else None))
+        if tablet:
+            staff[-1]['summary'] = tablet['staff'].get(shift.pk, 'Нет данных с планшета')
         owns_start = start <= shift.opened_at < end
         if owns_start:
             opener = shift.opened_by.full_name if shift.opened_by_id else who
@@ -302,6 +306,8 @@ def build_slot(selected_date, shift_type, now, tracking, all_shifts, day_operati
             reason = shift.service_close_note or (shift.get_service_close_kind_display() if automatic else '')
             event['closure'] = dict(owner=who, actor=closer, reason=reason, show_reason=shift.is_service_closed or bool(reason))
             events.append(event)
+        if tablet:
+            continue
         previous_states = {}
         for point in ordered_window_observations(shift):
             if point.state == WindowState.ARCHIVE_VISIBLE and start <= point.started_at < end and point.started_at <= now:
@@ -328,15 +334,16 @@ def build_slot(selected_date, shift_type, now, tracking, all_shifts, day_operati
             window_changes.add((at, point.state, who))
 
     shift_edges = {value for s in shifts for value in (s.opened_at, s.closed_at) if value}
-    for first, last, state, reason, who in timeline(start, end, now, tracking, shifts):
+    window_intervals = tablet['timeline'] if tablet else timeline(start, end, now, tracking, shifts)
+    for first, last, state, reason, who in window_intervals:
         code = STRIP_STATES[state]
         part, rounded_seconds = interval(first, last)
         overview_state = WINDOW_STATES[state]
         totals[code] += rounded_seconds
         overview_seconds[overview_state] += rounded_seconds
         parts.append(dict(part, state=code, label=STATE_LABELS[code], reason=reason, person=who,
-                          overview_state=overview_state, overview_label=WINDOW_LABELS[overview_state]))
-        if who and first not in shift_edges and start < first < end and (first, state, who) not in window_changes:
+                          overview_state=overview_state, overview_label=window_labels[overview_state]))
+        if not tablet and who and first not in shift_edges and start < first < end and (first, state, who) not in window_changes:
             events.append(journal_event(first, 'connection', reason, who, 'Состояние рабочего окна'))
     band_counts = [0] * (12 // OPERATION_BAND_HOURS)
     for at, event, _ in slot_operations:
@@ -378,7 +385,7 @@ def build_slot(selected_date, shift_type, now, tracking, all_shifts, day_operati
                 ticks=ticks, count=len(marks), last_op=last_op, last_op_age=last_op_age, live=live, bands=bands,
                 overview_totals=[dict(state=key, label=label, duration=duration(value, exact=value < 60),
                                       exact_duration=duration(value, exact=True))
-                                 for key, label in WINDOW_LABELS.items() if (value := overview_seconds[key]) > 0],
+                                 for key, label in window_labels.items() if (value := overview_seconds[key]) > 0],
                 marker=percent(now) if live else None,
                 totals=[dict(state=k, label=STATE_LABELS[k], seconds=totals[k], duration=duration(totals[k], exact=True))
                         for k in STATE_LABELS if totals[k] > 0])
@@ -521,7 +528,7 @@ def management_dispatcher_duty(request, access):
         current = duty_feed(now=now, since=report['date'], history_from=history_from)
         report['days'] = current['days'] + report['days']
     context = {'access': access, 'selected_date': report['date'], 'report': report, 'archive_page': bool(before),
-               'history_from': history_from}
+               'history_from': history_from, 'duty_title': 'Смены диспетчеров', 'duty_tab': 'dispatcher_duty'}
     if not partial:
         context['history_form'] = HistoryStartForm(today=report['date'], initial={'history_from': history_from})
     template = 'reports/includes/dispatcher_duty_slots.html' if partial else 'reports/dispatcher_duty.html'

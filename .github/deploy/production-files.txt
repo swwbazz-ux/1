@@ -1,8 +1,10 @@
-СИСТЕМА_MVP/backend/assignments/tablet_usage.py
+СИСТЕМА_MVP/backend/reports/dispatcher_duty.py
 СИСТЕМА_MVP/backend/reports/master_tablet_usage.py
 СИСТЕМА_MVP/backend/reports/templatetags/management_workplace.py
-СИСТЕМА_MVP/backend/reports/urls.py
-СИСТЕМА_MVP/backend/static/js/application-session-heartbeat.js
-СИСТЕМА_MVP/backend/templates/base.html
+СИСТЕМА_MVP/backend/static/js/dispatcher-duty-report.js
+СИСТЕМА_MVP/backend/templates/reports/dispatcher_duty.html
+СИСТЕМА_MVP/backend/templates/reports/includes/dispatcher_duty_overview.html
+СИСТЕМА_MVP/backend/templates/reports/includes/dispatcher_duty_slots.html
+СИСТЕМА_MVP/backend/templates/reports/includes/dispatcher_duty_tracks.html
 СИСТЕМА_MVP/backend/templates/reports/master_tablet_usage.html
-СИСТЕМА_MVP/backend/users/live_monitor_views.py
+СИСТЕМА_MVP/backend/templates/reports/shift_duty_base.html

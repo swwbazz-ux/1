@@ -11,7 +11,7 @@
   </span>
 </span>
 <span class="duty-lane">
-  <span class="duty-lane-label">Пульт</span>
+  <span class="duty-lane-label">{{ duty_device|default:'Пульт' }}</span>
   <span class="duty-strip" data-duty-lane="window">
     {% for part in slot.parts %}
       <span class="duty-part duty-{{ part.overview_state }}" style="width:{{ part.width|unlocalize }}%"

@@ -27,7 +27,7 @@ def management_workplace_header(context, active, export_url=''):
         or context.get('selected_date')
         or production_work_date()
     )
-    if active == 'dispatcher_duty':
+    if active in {'dispatcher_duty', 'master_tablet_usage'}:
         date = context['selected_date']
     date_value = date.isoformat()
     shared_date = {'overview_date': date_value}
@@ -42,7 +42,7 @@ def management_workplace_header(context, active, export_url=''):
     if access.role.code == 'manager' and not getattr(request, 'observer_mode', False):
         links.append(item('shift_history', 'История смен', 'management_shift_history', {}))
         links.append(item('dispatcher_duty', 'Диспетчера', 'management_dispatcher_duty', {}))
-        links.append(item('master_tablet_usage', 'Мастера', 'management_master_tablet_usage', {'date': date_value}))
+        links.append(item('master_tablet_usage', 'Мастера', 'management_master_tablet_usage', {}))
     if can_review_watch_extensions(request, access):
         queue_route = 'rotation_site_manager_queue' if site_manager else 'management_extensions'
         links.append(item('extensions', 'Продлёнка', queue_route))

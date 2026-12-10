@@ -10,8 +10,8 @@
       <button class="duty-journal-link" type="button" data-open-duty>Журнал смены <span aria-hidden="true">›</span></button>
     </div>
     <div class="duty-staff">
-      {% for member in slot.staff %}<span><strong>{{ member.person }}</strong> · Вход {{ member.opened }}{% if member.closed %} · Завершение {{ member.closed }}{% else %} · Смена открыта{% endif %}{% if slot.staff|length > 1 %} · Операций {{ member.operations }}{% endif %}</span>
-      {% empty %}<span>{% if slot.totals.0.state == 'future' %}Дежурство предстоит{% else %}Записей об открытии смены нет{% endif %}</span>{% endfor %}
+      {% for member in slot.staff %}<span><strong>{{ member.person }}</strong> · Вход {{ member.opened }}{% if member.closed %} · Завершение {{ member.closed }}{% else %} · Смена открыта{% endif %}{% if member.summary %} · {{ member.summary }}{% elif slot.staff|length > 1 %} · Операций {{ member.operations }}{% endif %}</span>
+      {% empty %}<span>{% if slot.totals.0.state == 'future' %}{{ duty_upcoming|default:'Дежурство предстоит' }}{% else %}Записей об открытии смены нет{% endif %}</span>{% endfor %}
     </div>
     <button type="button" class="duty-plot duty-scale" data-open-duty aria-label="{{ day.date|date:'d.m.Y' }} · {{ slot.label }} {{ slot.start }}–{{ slot.end }}. Открыть журнал">
       {% if slot.live %}<span class="duty-marker-row duty-scale-axis"><span style="--left:{{ slot.marker|unlocalize }}%">{{ report.now_clock }}</span></span>{% endif %}
@@ -22,7 +22,7 @@
     </button>
     <div class="duty-totals">
       {% for total in slot.overview_totals %}{% if total.state != 'no-shift' %}<span>{{ total.label }} <b>{{ total.exact_duration }}</b></span>{% endif %}{% endfor %}
-      <span data-duty-operations>Операций <b>{{ slot.count }}</b>{% if slot.last_op %} · последняя в {{ slot.last_op }}{% if slot.last_op_age %} ({{ slot.last_op_age }} назад){% endif %}{% endif %}</span>
+      <span data-duty-operations>{{ duty_activity_count|default:'Операций' }} <b>{{ slot.count }}</b>{% if slot.last_op %} · {{ duty_last_activity|default:'последняя' }} в {{ slot.last_op }}{% if slot.last_op_age %} ({{ slot.last_op_age }} назад){% endif %}{% endif %}</span>
     </div>
     <template data-duty-entries>
       {% for event in slot.events %}
@@ -52,5 +52,5 @@
   {% endfor %}
 </section>
 {% endfor %}
-<div class="duty-paging" data-duty-paging>{% if report.next_before %}<a class="duty-older" href="{% url 'management_dispatcher_duty' %}?before={{ report.next_before }}" data-duty-older>Показать предыдущие смены</a>{% endif %}</div>
+<div class="duty-paging" data-duty-paging>{% if report.next_before %}<a class="duty-older" href="{% url duty_archive_route|default:'management_dispatcher_duty' %}?before={{ report.next_before }}" data-duty-older>Показать предыдущие смены</a>{% endif %}</div>
 </div>
