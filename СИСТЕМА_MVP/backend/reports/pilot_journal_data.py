@@ -150,8 +150,14 @@ def journal_days(date_from, date_to, *, now=None):
                     entry.driver_count is not None or entry.excavator_count is not None or bool(entry.complaints)
                 ),
             })
+        notes = [slot['entry'] for slot in slots if slot['entry']]
+        columns = (
+            '\n'.join(getattr(entry, field) for entry in notes)
+            for field in ('master_note', 'dispatcher_note', 'complaints', 'measures', 'conclusion')
+        )
+        long_text = any(len(text) > 800 or text.count('\n') > 20 for text in columns)
         days.append({
-            'date': day, 'slots': slots,
+            'date': day, 'slots': slots, 'long_text': long_text,
             'has_complaints': any(slot['has_complaints'] for slot in slots),
             'has_measures': any(slot['entry'] and slot['entry'].measures for slot in slots),
             'has_conclusion': any(slot['entry'] and slot['entry'].conclusion for slot in slots),

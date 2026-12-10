@@ -6,6 +6,7 @@ from django.http import HttpResponse
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.page import PageMargins
 
 
@@ -13,6 +14,41 @@ HEADERS = ('Дата', 'Горные мастера', 'Горные диспет
            'Сбои, предложения и меры', 'Итог дня')
 WIDTHS = (15, 33, 33, 33, 30, 34)
 HEADER_ROW = 7
+MAX_TABLE_LINES = 24
+
+
+def count_lines(text, wrapper):
+    return sum(max(1, len(wrapper.wrap(part))) for part in text.splitlines())
+
+
+def write_text(cell, text, *, color='233B50', bold=False):
+    cell.value = text
+    cell.data_type = 's'
+    cell.font = Font(name='Arial', size=11, color=color, bold=bold)
+    cell.alignment = Alignment(vertical='top', wrap_text=True, indent=1)
+
+
+def append_long_notes(sheet, expanded):
+    start = sheet.max_row + 2
+    sheet.merge_cells(start_row=start, start_column=1, end_row=start, end_column=6)
+    write_text(sheet.cell(start, 1), 'Подробные записи', bold=True)
+    sheet.row_dimensions[start].height = 23
+    wrapper = TextWrapper(width=124)
+    for number, (table_cell, label, content) in enumerate(expanded, 1):
+        header_row = sheet.max_row + 1
+        table_cell.hyperlink = Hyperlink(ref=table_cell.coordinate, location=f"'Журнал испытаний'!A{header_row}")
+        sheet.merge_cells(start_row=header_row, start_column=1, end_row=header_row, end_column=6)
+        heading = sheet.cell(header_row, 1)
+        write_text(heading, f'Примечание {number}. {label}', bold=True)
+        heading.fill = PatternFill('solid', fgColor='E8EFF4')
+        sheet.row_dimensions[header_row].height = 24
+        lines = [line for part in content.splitlines() for line in (wrapper.wrap(part) or [''])]
+        for offset in range(0, len(lines), 20):
+            group = lines[offset:offset + 20]
+            row = sheet.max_row + 1
+            sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
+            write_text(sheet.cell(row, 1), '\n'.join(group))
+            sheet.row_dimensions[row].height = 14 * len(group) + 10
 
 
 def slot_text(slot):
@@ -77,6 +113,7 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
 
     wrappers = [TextWrapper(width=int(width * .86)) for width in WIDTHS[1:]]
     empty = ('', '', 'Сведения не внесены', '—', 'Итог не внесён')
+    expanded = []
     for day in days:
         source = [(slot['label'], slot_text(slot)) for slot in day['slots']]
         values = [
@@ -94,19 +131,32 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
         line_counts = []
         for column, (value, wrapper) in enumerate(zip(values, wrappers), 2):
             cleaned = ILLEGAL_CHARACTERS_RE.sub('', value)
-            cell = sheet.cell(row, column, cleaned)
-            cell.data_type = 's'
-            cell.font = Font(name='Arial', size=11, color=ink)
-            cell.alignment = Alignment(vertical='top', wrap_text=True, indent=1)
+            cell = sheet.cell(row, column)
+            if count_lines(cleaned, wrapper) > MAX_TABLE_LINES:
+                label = f"{day['date']:%d.%m.%Y}. {HEADERS[column - 1]}"
+                expanded.append((cell, label, cleaned))
+                preview = ' '.join(cleaned.split()[:10])[:88].rstrip() + '…'
+                if column == 4:
+                    preview = '\n'.join(
+                        f"{slot['label']}. Водители — {slot['driver_count'] if slot['driver_count'] is not None else 'нет сведений'}. "
+                        f"Экскаваторщики — {slot['excavator_count'] if slot['excavator_count'] is not None else 'нет сведений'}."
+                        for slot in day['slots'] if slot['has_complaints']
+                    )
+                cleaned = f'{preview}\nПолный текст — примечание {len(expanded)}'
+                write_text(cell, cleaned, color='1C5773')
+            else:
+                write_text(cell, cleaned)
             cell.border = Border(bottom=line)
-            line_counts.append(sum(max(1, len(wrapper.wrap(part))) for part in cleaned.splitlines()))
-        sheet.row_dimensions[row].height = min(409, max(48, 14 * max(line_counts) + 10))
+            line_counts.append(count_lines(cleaned, wrapper))
+        sheet.row_dimensions[row].height = max(48, 14 * max(line_counts) + 10)
         sheet.cell(row, 6).fill = PatternFill('solid', fgColor='F6F2E8')
 
     for column, width in zip('ABCDEF', WIDTHS):
         sheet.column_dimensions[column].width = width
     sheet.freeze_panes = f'B{HEADER_ROW + 1}'
     sheet.auto_filter.ref = f'A{HEADER_ROW}:F{sheet.max_row}'
+    if expanded:
+        append_long_notes(sheet, expanded)
     sheet.print_title_rows = f'{HEADER_ROW}:{HEADER_ROW}'
     sheet.print_area = sheet.dimensions
     sheet.page_setup.orientation = 'landscape'

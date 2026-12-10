@@ -170,7 +170,7 @@
 .pilot-document .pilot-empty { color: #516371; }
 .pilot-document .pilot-manual { padding-inline-start: 7px; border-inline-start: 2px solid #8da7b7; }
 .pilot-document p.pilot-document-note {
-    margin-top: 10px;
+    margin: 0 0 10px;
     color: #475b69;
     font-size: .88em;
 }
@@ -233,7 +233,9 @@
     .pilot-document .pilot-table { font-size: 9pt; }
     .pilot-document .pilot-table thead { display: table-header-group; }
     .pilot-document .pilot-table tr { break-inside: avoid; }
+    .pilot-document .pilot-table tr.pilot-long-row { break-inside: auto; }
     .pilot-document .pilot-table th, .pilot-document .pilot-table td { padding: 5px; }
     .pilot-document .pilot-date-col { width: 79px; }
+    .pilot-document .pilot-complaint-col { width: 24%; }
     .pilot-document .pilot-slot + .pilot-slot { padding-top: 4px; margin-top: 4px; }
 }

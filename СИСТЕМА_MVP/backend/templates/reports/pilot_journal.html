@@ -16,8 +16,8 @@
 {% if days %}
   <article class="pilot-document" aria-labelledby="pilot-journal-title">
     {% include 'reports/includes/pilot_journal_masthead.html' with date_from=period.date_from date_to=period.date_to %}
-    {% include 'reports/includes/pilot_journal_table.html' %}
     <p class="pilot-document-note">Отметки о сменах и операциях получены из ЕКИС. Пояснения, жалобы, меры и выводы внесены в журнал вручную.</p>
+    {% include 'reports/includes/pilot_journal_table.html' %}
   </article>
 {% endif %}
 {% endblock %}

@@ -103,6 +103,26 @@ class PilotJournalTests(TestCase):
         self.assertIn('=HYPERLINK', workbook.active['F9'].value)
         self.assertEqual(workbook.active['F9'].data_type, 's')
 
+    def test_long_excel_notes_remain_printable_without_adding_rows_to_the_table(self):
+        for kind, marker in [('day', 'КОНЕЦДНЕВНОЙЗАПИСИ'), ('night', 'КОНЕЦНОЧНОЙЗАПИСИ')]:
+            PilotJournalEntry.objects.create(
+                work_date=self.work_date, shift_type=kind, driver_count=2, excavator_count=0,
+                complaints='Длинный текст проверенной жалобы. ' * 25 + marker,
+                updated_at=self.at, updated_by=self.manager.employee,
+            )
+        page = self.client.get(self.journal_url)
+        self.assertContains(page, 'class="pilot-long-row"')
+        response = self.client.get(reverse('management_pilot_journal_export', query=self.period))
+        workbook = load_workbook(BytesIO(response.content))
+        sheet = workbook.active
+        self.assertEqual(len(workbook.worksheets), 1)
+        self.assertEqual(sheet.auto_filter.ref, 'A7:F9')
+        self.assertIn('Полный текст — примечание 1', sheet['D9'].value)
+        self.assertTrue(sheet['D9'].hyperlink.location.endswith('!A12'))
+        full = '\n'.join(str(row[0]) for row in sheet.iter_rows(min_row=12, values_only=True))
+        self.assertIn('КОНЕЦДНЕВНОЙЗАПИСИ', full)
+        self.assertIn('КОНЕЦНОЧНОЙЗАПИСИ', full)
+
     def test_access_validation_and_parallel_edit(self):
         self.assertEqual(Client().get(self.journal_url).status_code, 302)
         other = Client()

@@ -4,7 +4,7 @@
       <th scope="col" class="pilot-date-col">Дата</th>
       <th scope="col">Горные мастера</th>
       <th scope="col">Горные диспетчеры</th>
-      <th scope="col">Жалобы водителей и экскаваторщиков</th>
+      <th scope="col" class="pilot-complaint-col">Жалобы водителей и экскаваторщиков</th>
       {% if not public %}
         <th scope="col">Сбои, предложения и меры</th>
         <th scope="col" class="pilot-conclusion">Итог дня</th>
@@ -13,7 +13,7 @@
   </thead>
   <tbody>
     {% for day in days %}
-      <tr {% if not public %}id="day-{{ day.date|date:'Y-m-d' }}"{% endif %}>
+      <tr{% if not public %} id="day-{{ day.date|date:'Y-m-d' }}"{% endif %}{% if day.long_text %} class="pilot-long-row"{% endif %}>
         <th scope="row">
           {% if public %}
             <time datetime="{{ day.date }}">{{ day.display_date }}</time>
