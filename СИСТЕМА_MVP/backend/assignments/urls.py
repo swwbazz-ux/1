@@ -19,6 +19,7 @@ from .deputy_views import (
     deputy_mining_manager_reports_view,
     deputy_mining_manager_service_worker_view,
     deputy_mining_manager_slot_view,
+    deputy_mining_manager_swap_shifts_view,
     deputy_mining_manager_temporary_transfer_request_view,
 )
 
@@ -40,6 +41,8 @@ urlpatterns = [
     path('deputy-mining-manager/import/', deputy_mining_manager_import_view, name='deputy_mining_manager_import'),
     path('deputy-mining-manager/plans/<int:plan_id>/excel/', deputy_mining_manager_export_view, name='deputy_mining_manager_export'),
     path('deputy-mining-manager/slot/', deputy_mining_manager_slot_view, name='deputy_mining_manager_slot'),
+    path('deputy-mining-manager/swap-shifts/', deputy_mining_manager_swap_shifts_view,
+         name='deputy_mining_manager_swap_shifts'),
     path(
         'deputy-mining-manager/temporary-transfer/request/',
         deputy_mining_manager_temporary_transfer_request_view,

@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=5">
 {% endblock %}
 
 {% block body %}
@@ -210,6 +210,7 @@
                 <div class="deputy-mobile-shifts" aria-label="Показать смену" role="group">
                     <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="day" aria-pressed="true">Первая смена</button>
                     <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="night" aria-pressed="false">Вторая смена</button>
+                    <button type="button" class="admin-button admin-button-secondary deputy-swap-shifts" data-swap-shifts hidden>⇄ Поменять смены</button>
                 </div>
                 <div class="deputy-board-scroll" id="deputy-seat-board" data-assignment-board data-visible-shift="day">
                     <p class="deputy-loading-state">Загрузка техники…</p>
@@ -264,6 +265,21 @@
 </dialog>
 
 {% if not placement_snapshot %}
+<dialog class="deputy-dialog deputy-seat-confirm" data-swap-shifts-dialog
+        aria-labelledby="deputy-swap-shifts-title" aria-describedby="deputy-swap-shifts-description">
+    <header class="deputy-dialog-head">
+        <div><h2 id="deputy-swap-shifts-title">Поменять смены по всей технике?</h2></div>
+    </header>
+    <div class="deputy-seat-confirm-content" id="deputy-swap-shifts-description">
+        <p><strong data-swap-shifts-scope></strong></p>
+        <p>Первая смена станет второй, вторая — первой. Экипажи останутся на своих машинах.</p>
+        <p class="deputy-seat-write-note" data-swap-shifts-note></p>
+    </div>
+    <footer class="deputy-dialog-actions">
+        <button type="button" class="admin-button admin-button-secondary" data-swap-shifts-cancel autofocus>Отмена</button>
+        <button type="button" class="admin-button admin-button-primary" data-swap-shifts-submit>Поменять смены</button>
+    </footer>
+</dialog>
 <dialog class="deputy-dialog deputy-seat-confirm" data-seat-confirm-dialog
         aria-labelledby="deputy-seat-confirm-title" aria-describedby="deputy-seat-confirm-content">
     <div class="deputy-dialog-head">
@@ -432,6 +448,6 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-seat-number" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261211-swap-shifts" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

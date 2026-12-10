@@ -295,6 +295,21 @@
 .deputy-assignment-table th { height: 36px; padding: 0 12px; }
 .deputy-assignment-table th:first-child { width: 20%; }
 .deputy-assignment-table th:not(:first-child) { width: 40%; }
+.deputy-assignment-table th.deputy-shift-exchange { position: relative; padding-inline-start: 86px; }
+.deputy-planning-page .deputy-swap-shifts { min-height: 28px; padding: 3px 8px; white-space: nowrap; }
+.deputy-planning-page .deputy-swap-shifts[hidden] { display: none; }
+.deputy-shift-exchange .deputy-swap-shifts {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 50%;
+    transform: translate(-50%, -50%);
+}
+.deputy-board-scroll > .deputy-swap-shifts { margin: 8px 12px; }
+@media (max-width: 720px) {
+    .deputy-assignment-table th.deputy-shift-exchange { padding-inline-start: 12px; }
+    .deputy-shift-exchange .deputy-swap-shifts, .deputy-board-scroll > .deputy-swap-shifts { display: none; }
+    .deputy-mobile-shifts .deputy-swap-shifts { grid-column: 1 / -1; }
+}
 .deputy-assignment-table tbody td {
     padding: 4px 8px;
     border-top: 0;

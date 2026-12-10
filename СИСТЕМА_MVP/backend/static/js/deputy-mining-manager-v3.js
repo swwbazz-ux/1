@@ -97,6 +97,8 @@
     var seatMachineFilter = root.querySelector("[data-seat-machine-filter]");
     var seatMachineCount = root.querySelector("[data-seat-machine-count]");
     var seatConfirmDialog = document.querySelector("[data-seat-confirm-dialog]");
+    var swapShiftsDialog = document.querySelector("[data-swap-shifts-dialog]");
+    var swapRequest = null;
     var filterButtons = Array.prototype.slice.call(root.querySelectorAll("[data-row-filter]"));
     var brigadeButtons = Array.prototype.slice.call(root.querySelectorAll("[data-brigade-filter]"));
     var summaryCounts = Array.prototype.slice.call(root.querySelectorAll("[data-summary-count]"));
@@ -2026,6 +2028,7 @@
         }
         if (!rows.length) {
             board.replaceChildren();
+            if (canSwapShifts()) board.appendChild(createSwapShiftsButton());
             boardBody = null;
             equipmentRowNodes = new Map();
             if (boardEmpty) boardEmpty.hidden = false;
@@ -2042,7 +2045,12 @@
             headRow.appendChild(createElement("th", "", "Техника"));
             var firstSlots = rows[0].slots || [];
             headRow.appendChild(createElement("th", "", firstSlots[0] && firstSlots[0].label || "Смена 1"));
-            headRow.appendChild(createElement("th", "", firstSlots[1] && firstSlots[1].label || "Смена 2"));
+            var nightHeading = createElement("th", "", firstSlots[1] && firstSlots[1].label || "Смена 2");
+            if (canSwapShifts()) {
+                nightHeading.classList.add("deputy-shift-exchange");
+                nightHeading.appendChild(createSwapShiftsButton());
+            }
+            headRow.appendChild(nightHeading);
             thead.appendChild(headRow);
             table.appendChild(thead);
             boardBody = document.createElement("tbody");
@@ -2096,6 +2104,10 @@
     }
 
     function updatePublishButton() {
+        root.querySelectorAll("[data-swap-shifts]").forEach(function (button) {
+            button.hidden = !canSwapShifts();
+            button.disabled = saving || Boolean(categoryRequest);
+        });
         if (recordDialog && recordDialog.open && recordDutyForm && !recordDutyForm.hidden) updateRecordDutyFields();
         if (exportButton) {
             var canExport = Boolean(state.plan.id && state.endpoints.export && !saving);
@@ -2444,6 +2456,73 @@
                 : "После публикации назначения и карточки сотрудников будут обновлены.");
         }
         openDialog(publishDialog);
+    }
+
+    function canSwapShifts() {
+        return Boolean(swapShiftsDialog && planEditable() && state.endpoints.swap_shifts
+            && !root.hasAttribute("data-deputy-snapshot"));
+    }
+
+    function createSwapShiftsButton() {
+        var button = createElement("button", "admin-button admin-button-secondary deputy-swap-shifts", "⇄ Поменять смены");
+        button.type = "button";
+        button.setAttribute("data-swap-shifts", "");
+        return button;
+    }
+
+    async function exchangeShifts(preview) {
+        if (!canSwapShifts() || saving || categoryRequest) return;
+        var endpoint = state.endpoints.swap_shifts;
+        var request = {plan_id: state.plan.id, expected_version: state.plan.version, preview: preview};
+        if (!preview) {
+            if (!swapRequest || swapRequest.planId !== request.plan_id ||
+                swapRequest.version !== request.expected_version) return;
+            request.versions = swapRequest.versions;
+            closeDialog(swapShiftsDialog);
+        }
+        saving = true;
+        updatePublishButton();
+        try {
+            var result = await postJson(endpoint, request);
+            if (preview) {
+                swapRequest = {planId: request.plan_id, version: request.expected_version, versions: result.versions};
+                swapShiftsDialog.querySelector("[data-swap-shifts-scope]").textContent = result.scope;
+                swapShiftsDialog.querySelector("[data-swap-shifts-note]").textContent = state.plan.housing_preparation
+                    ? "Смены поменяются в плане выбранной вахты."
+                    : "Смены поменяются в черновике. Для ввода в работу опубликуйте расстановку.";
+                openDialog(swapShiftsDialog);
+            } else {
+                applyPayload(result);
+                hideNotice();
+                updateAutosave("saved", savedPlacementLabel());
+                showToast("Смены поменялись по всей технике.", false);
+            }
+        } catch (error) {
+            var stale = ["stale_version", "plan_work_date_closed"].includes(error.code);
+            showNotice(error.message, {
+                title: "Обмен сменами не выполнен",
+                actionLabel: stale ? "Обновить данные" : "",
+                action: stale ? function () { window.location.reload(); } : null
+            });
+        } finally {
+            saving = false;
+            updatePublishButton();
+        }
+    }
+
+    if (swapShiftsDialog) {
+        root.addEventListener("click", function (event) {
+            if (event.target.closest("[data-swap-shifts]")) exchangeShifts(true);
+        });
+        swapShiftsDialog.querySelector("[data-swap-shifts-cancel]").addEventListener("click", function () {
+            closeDialog(swapShiftsDialog);
+        });
+        swapShiftsDialog.querySelector("[data-swap-shifts-submit]").addEventListener("click", function () {
+            exchangeShifts(false);
+        });
+        swapShiftsDialog.addEventListener("close", function () {
+            if (!swapShiftsDialog.open) swapRequest = null;
+        });
     }
 
     async function publishPlan() {

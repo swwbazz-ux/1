@@ -114,6 +114,78 @@ class DeputyPlanningViewTests(TestCase):
             'plan_id': plan.pk, 'expected_version': plan.version,
         }, content_type='application/json')
 
+    def exchange_shifts(self, plan, *, versions=None):
+        return self.client.post(reverse('deputy_mining_manager_swap_shifts'), {
+            'plan_id': plan.pk, 'expected_version': plan.version,
+            'preview': versions is None, 'versions': versions,
+        }, content_type='application/json')
+
+    def test_bulk_shift_swap_moves_full_crews_and_unopened_category_in_draft(self):
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='3')
+        operator, _ = self.create_employee_with_access(
+            'Тестовый Машинист Экскаватора', self.excavator_role,
+            phone='+79000006004', access_code='690004', position='Машинист экскаватора',
+        )
+        set_active_equipment_assignment(
+            employee=operator, role=self.excavator_role, equipment=excavator,
+            shift_type=WorkShiftType.SHIFT_2, assigned_by=self.deputy,
+        )
+        plan = self.create_draft()
+        trainee, _ = self.create_employee_with_access(
+            'Тестовый Стажёр Самосвала', self.driver_role, phone='+79000006005', access_code='690005',
+        )
+        reported, _ = self.create_employee_with_access(
+            'Фактический Тестовый Водитель', self.driver_role, phone='+79000006006', access_code='690006',
+        )
+        plan.slots.filter(equipment=self.truck_1, shift_type='day').update(secondary_employee=trainee)
+        plan.slots.filter(equipment=self.truck_1, shift_type='night').update(reported_employee=reported)
+
+        preview = self.exchange_shifts(plan)
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertFalse(CrewPlan.objects.filter(role=self.excavator_role).exists())
+        self.assertEqual(plan.slots.get(equipment=self.truck_1, shift_type='day').employee_id, self.driver.pk)
+        versions = preview.json()['payload']['versions']
+
+        swapped = self.exchange_shifts(plan, versions=versions)
+        self.assertEqual(swapped.status_code, 200, swapped.content)
+        day = plan.slots.get(equipment=self.truck_1, shift_type='day')
+        night = plan.slots.get(equipment=self.truck_1, shift_type='night')
+        self.assertEqual((day.employee_id, day.baseline_employee_id, day.reported_employee_id),
+                         (None, self.driver.pk, reported.pk))
+        self.assertEqual((night.employee_id, night.secondary_employee_id), (self.driver.pk, trainee.pk))
+        self.assertEqual(CrewPlan.objects.get(role=self.excavator_role).slots.get(
+            equipment=excavator, shift_type='day',
+        ).employee_id, operator.pk)
+        self.original_assignment.refresh_from_db()
+        self.assertEqual(self.original_assignment.shift_type, 'day')
+        self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.PUBLISHED).exists())
+        self.assertEqual(self.exchange_shifts(plan, versions=versions).status_code, 409)
+
+    def test_bulk_shift_swap_checks_other_draft_versions_and_isolates_housing(self):
+        _, future, incoming, _, outgoing_access, _ = self.housing_workspaces()
+        housing_plan = self.housing_plan(future)
+        self.assertEqual(self.set_housing_seat(housing_plan, incoming).status_code, 200)
+        housing_plan.refresh_from_db()
+        daily = self.create_draft()
+        other = get_or_create_crew_draft(role=self.excavator_role)[0]
+        preview = self.exchange_shifts(daily).json()['payload']
+        CrewPlan.objects.filter(pk=other.pk).update(version=other.version + 1)
+        self.assertEqual(self.exchange_shifts(daily, versions=preview['versions']).status_code, 409)
+        self.assertEqual(daily.slots.get(equipment=self.truck_1, shift_type='day').employee_id, self.driver.pk)
+
+        preview = self.exchange_shifts(housing_plan).json()['payload']
+        other_deputy = Client()
+        self.authenticate(other_deputy, outgoing_access)
+        denied = other_deputy.post(reverse('deputy_mining_manager_swap_shifts'), {
+            'plan_id': housing_plan.pk, 'expected_version': housing_plan.version,
+            'preview': False, 'versions': preview['versions'],
+        }, content_type='application/json')
+        self.assertEqual(denied.status_code, 404)
+        self.assertEqual(self.exchange_shifts(housing_plan, versions=preview['versions']).status_code, 200)
+        self.assertEqual(housing_plan.slots.get(equipment=self.truck_2, shift_type='day').employee_id, incoming.pk)
+        self.assertEqual(daily.slots.get(equipment=self.truck_1, shift_type='day').employee_id, self.driver.pk)
+
     def test_housing_workspace_shares_board_ui_and_scopes_search_and_access_by_housing_id(self):
         current, future, incoming, unassigned, outgoing_access, _ = self.housing_workspaces()
         url = reverse('deputy_mining_manager_placement')

@@ -43,6 +43,7 @@ from rotations.arrival_roster_routing import deputy_arrival_roster_routing_queue
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, crew_equipment_number
 from .crew_search import placement_people_index, placement_shift_conflicts
+from .crew_shift_swap import swap_crew_shifts
 from .housing_crew import (
     can_open_housing_crew, can_transfer_housing_crew, check_housing_member, get_housing_workspace,
     housing_crew_member_ids, housing_crew_url, housing_workspaces, open_housing_crew, transfer_housing_crew,
@@ -1053,6 +1054,9 @@ def build_crew_plan_payload(plan, *, deputy=None):
         'categories': _crew_category_navigation(plan.work_date, housing=housing),
         'endpoints': {
             'slot': reverse('deputy_mining_manager_slot'),
+            'swap_shifts': reverse('deputy_mining_manager_swap_shifts') if (
+                editable and (housing or plan.work_date >= today and not watch_publication)
+            ) else '',
             'publish': reverse('deputy_mining_manager_publish') if can_publish else '',
             'off_equipment_transfer': reverse('deputy_off_equipment_transfer') if not housing and plan.work_date == today else '',
             'export': reverse('deputy_mining_manager_export', args=[plan.id]),
@@ -1689,6 +1693,31 @@ def deputy_mining_manager_slot_view(request):
             return _validation_response(error)
         return JsonResponse({'ok': False, 'error': 'Обновите страницу и повторите действие.'}, status=400)
     return JsonResponse({'ok': True, 'payload': build_crew_plan_payload(plan, deputy=access.employee)})
+
+
+@require_POST
+def deputy_mining_manager_swap_shifts_view(request):
+    access = deputy_access_from_request(request)
+    if not access:
+        return JsonResponse({'ok': False, 'error': 'Недостаточно прав.'}, status=403)
+    try:
+        payload = _json_payload(request)
+        if not isinstance(payload, dict) or type(payload.get('preview')) is not bool:
+            raise ValidationError('Обновите страницу и повторите действие.')
+        plan = get_object_or_404(CrewPlan, id=payload.get('plan_id'))
+        preview = payload['preview']
+        result = swap_crew_shifts(
+            plan=plan, expected_version=int(payload.get('expected_version')), access=access,
+            preview=preview, versions=payload.get('versions'),
+        )
+    except ValidationError as error:
+        return _validation_response(error)
+    except (TypeError, ValueError):
+        return JsonResponse({'ok': False, 'error': 'Обновите страницу и повторите действие.'}, status=400)
+    return JsonResponse({
+        'ok': True,
+        'payload': result if preview else build_crew_plan_payload(result, deputy=access.employee),
+    })
 
 
 @require_POST
