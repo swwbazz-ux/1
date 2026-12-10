@@ -5,7 +5,7 @@
 {% block body_class %}deputy-mining-manager-screen deputy-reports-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261125-dispatcher-nav">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-watch-cards">
 {% endblock %}
 
 {% block body %}
@@ -19,6 +19,7 @@
                     <span>История</span>
                     <h2 id="deputy-publications-title">Опубликованные расстановки</h2>
                 </div>
+                <a class="admin-button admin-button-secondary" href="{% url 'deputy_watch_arrivals' %}">Проекты заезда по бригадам</a>
             </header>
 
             {% if publications %}

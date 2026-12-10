@@ -1035,6 +1035,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
             'editable': bool(editable),
             'watch_publication': watch_publication,
             'housing_preparation': housing.pk if housing else None,
+            'housing_state': housing.state if housing else '',
             'preparation_transferred': bool(plan.preparation_transferred_at),
             'status': plan.status,
             'work_date': plan.work_date.isoformat(),
@@ -1482,10 +1483,14 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
     current_deputy = next_housing.outgoing_deputy if next_housing else (
         active_housing.incoming_deputy if active_housing else None
     )
-    linked_housing = [
-        (board, housing_crew_url(role.code, board=board)) for board in (active_housing, next_housing)
-        if board and can_open_housing_crew(access, board)
-    ]
+    source_board = housing or next_housing or active_housing
+    other_board = active_housing if source_board == next_housing else next_housing
+    source_url = housing_crew_url(role.code, board=source_board) if (
+        source_board and can_open_housing_crew(access, source_board)
+    ) else ''
+    other_url = housing_crew_url(role.code, board=other_board) if (
+        other_board and can_open_housing_crew(access, other_board)
+    ) else ''
     return render(
         request,
         'assignments/deputy_mining_manager_placement.html',
@@ -1495,7 +1500,9 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             'selected_role': role,
             'selected_date': selected_date,
             'current_production_date': production_work_date(),
-            'housing': housing, 'current_deputy': current_deputy, 'linked_housing': linked_housing,
+            'housing': housing, 'current_deputy': current_deputy,
+            'source_board': source_board, 'source_placement_url': source_url,
+            'other_board': other_board, 'other_placement_url': other_url,
             'current_placement_url': housing_crew_url(role.code),
             'watch_shift_changes': [] if housing else watch_shift_changes_for_display(today, brigades=watch_scope),
             'watch_shift_viewer': 'deputy',

@@ -58,7 +58,7 @@
 }
 
 .deputy-planning-page {
-    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto minmax(0, 1fr);
 }
 
 .deputy-watch-shifts[hidden],
@@ -66,7 +66,12 @@
     display: none;
 }
 
-.deputy-planning-page:has(.deputy-watch-shifts[hidden]) {
+.deputy-planning-page:has(.deputy-watch-shifts[hidden]),
+.deputy-planning-page:has(.deputy-workspaces[hidden]) {
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+
+.deputy-planning-page:has(.deputy-watch-shifts[hidden]):has(.deputy-workspaces[hidden]) {
     grid-template-rows: auto auto minmax(0, 1fr);
 }
 
@@ -182,13 +187,98 @@
 .deputy-workspaces {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    min-width: 0;
+    align-items: center;
+    gap: 6px 12px;
 }
 
-.deputy-workspaces a[aria-current="page"] {
-    background: var(--admin-green-soft);
+.deputy-workspaces[hidden],
+.deputy-publish-button[hidden],
+.deputy-dialog-actions [hidden] {
+    display: none;
+}
+
+.deputy-watch-cards {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(8.5rem, 1fr);
+    gap: 5px;
+}
+
+.deputy-watch-card {
+    position: relative;
+    display: grid;
+    align-content: center;
+    justify-items: start;
+    min-height: 46px;
+    min-width: 0;
+    padding: 5px 10px;
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    background: var(--admin-panel-soft);
+    color: var(--admin-muted);
+    font-size: 13px;
+    line-height: 1.25;
+    text-decoration: none;
+}
+
+.deputy-watch-card strong { color: var(--admin-ink); }
+.deputy-watch-card small { font-size: .85em; }
+.deputy-watch-card[draggable="true"] { cursor: grab; padding-inline-end: 1.5rem; }
+.deputy-watch-card[href]:hover { border-color: var(--admin-green); }
+.deputy-watch-card[href]:focus-visible {
+    outline: 2px solid var(--admin-green);
+    outline-offset: 2px;
+}
+.deputy-watch-card[aria-current="page"] {
     border-color: var(--admin-green);
+    background: var(--admin-green);
+    color: #fff;
+}
+.deputy-watch-card[aria-current="page"] strong { color: inherit; }
+.deputy-watch-card.is-unavailable { border-style: dashed; }
+
+.deputy-watch-grip {
+    position: absolute;
+    inset-inline-end: 5px;
+    inset-block-start: 50%;
+    translate: 0 -50%;
+    font-size: 15px;
+}
+
+.deputy-watch-card.is-watch-drop-target {
+    background: var(--admin-green-soft);
     color: var(--admin-ink);
+    outline: 2px dashed var(--admin-green);
+    outline-offset: -3px;
+}
+
+.deputy-watch-instructions {
+    flex: 1 1 18rem;
+    margin: 0;
+    min-width: 0;
+    color: var(--admin-muted);
+    font-size: 13px;
+}
+.deputy-watch-instructions p { margin: 0; color: var(--admin-ink); }
+.deputy-watch-instructions small { display: block; margin-top: 2px; font-size: 12px; }
+.deputy-watch-other { color: var(--admin-ink); }
+.deputy-workspaces .deputy-watch-transfer {
+    flex: none;
+    width: auto;
+    min-width: 0;
+    padding-inline: 14px;
+}
+
+.deputy-watch-dialog [data-deputy-watch-transfer-status] {
+    font-size: 14px;
+    line-height: 1.45;
+}
+
+@media (max-width: 720px) {
+    .deputy-workspaces { display: grid; }
+    .deputy-watch-cards { grid-auto-columns: minmax(0, 1fr); }
+    .deputy-workspaces .deputy-watch-transfer { grid-row: 3; width: 100%; }
 }
 
 .deputy-planning-toolbar {
@@ -487,6 +577,11 @@
     border-color: color-mix(in srgb, var(--admin-green) 42%, var(--admin-line));
     color: var(--admin-green);
     white-space: nowrap;
+}
+
+.deputy-toolbar-actions .deputy-import-button {
+    width: auto;
+    min-width: min-content;
 }
 
 .deputy-transfer-button {
@@ -2213,6 +2308,30 @@ button.deputy-avatar {
     border-bottom: 1px solid var(--admin-line-soft);
 }
 
+.deputy-reports-page .deputy-publications-card {
+    display: flex;
+    flex-direction: column;
+}
+
+.deputy-reports-page .deputy-publications-card > header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+.deputy-reports-page .deputy-publications-card > header .admin-button {
+    width: auto;
+    min-width: 0;
+}
+
+.deputy-reports-page .deputy-publications-list {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+}
+
 .deputy-publications-card h2 {
     margin-top: 3px;
     font-size: 22px;
@@ -2557,6 +2676,8 @@ button.deputy-avatar {
         width: 100%;
         min-width: 0;
     }
+
+    .deputy-toolbar-actions .deputy-import-button { width: 100%; min-width: 0; }
 
     .deputy-export-button {
         width: 100%;

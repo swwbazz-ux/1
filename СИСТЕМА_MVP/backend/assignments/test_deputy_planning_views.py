@@ -123,8 +123,12 @@ class DeputyPlanningViewTests(TestCase):
         prepared = self.client.get(url, {'role': 'driver', 'housing': future.pk})
         self.assertTemplateUsed(regular, 'assignments/deputy_mining_manager_placement.html')
         self.assertTemplateUsed(prepared, 'assignments/deputy_mining_manager_placement.html')
-        self.assertContains(prepared, 'Текущая · Арбузов')
-        self.assertContains(prepared, 'Следующий заезд · Косарев')
+        self.assertContains(prepared, 'Действующая вахта')
+        self.assertContains(prepared, '<strong>Арбузов</strong>', html=True)
+        self.assertContains(prepared, '<strong>Косарев</strong>', html=True)
+        self.assertContains(prepared, 'Перетащите «Следующий заезд» на «Действующую вахту»')
+        self.assertNotContains(prepared, 'Проекты заезда')
+        self.assertContains(self.client.get(reverse('deputy_mining_manager_reports')), 'Проекты заезда по бригадам')
         live_payload = regular.context['planning_payload']
         future_payload = prepared.context['planning_payload']
         self.assertEqual(live_payload['summary']['equipment_total'], future_payload['summary']['equipment_total'])
@@ -147,6 +151,9 @@ class DeputyPlanningViewTests(TestCase):
 
         old_client = Client()
         self.authenticate(old_client, outgoing_access)
+        outgoing_screen = old_client.get(url)
+        self.assertContains(outgoing_screen, 'План следующего заезда готовит замначальника Косарев.')
+        self.assertNotContains(outgoing_screen, 'data-deputy-watch-source')
         self.assertEqual(old_client.get(url, {'housing': current.pk}).status_code, 200)
         for link in (url, people_url, off_equipment_url, reverse('deputy_mining_manager_placement_data')):
             self.assertEqual(old_client.get(link, {'housing': future.pk}).status_code, 404)

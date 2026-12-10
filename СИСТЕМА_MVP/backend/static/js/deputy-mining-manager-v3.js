@@ -1850,6 +1850,8 @@
                 : (saving ? "Дождитесь завершения сохранения" : "Экспорт недоступен");
         }
         if (!publishButton) return;
+        publishButton.hidden = Boolean(state.plan.housing_preparation);
+        if (publishButton.hidden) return;
         var conflicts = Number(state.summary.conflict_count || 0);
         var canPublish = Boolean(
             mutationAllowed()
@@ -1859,13 +1861,6 @@
             && conflicts === 0
         );
         publishButton.disabled = !canPublish;
-        if (state.plan.housing_preparation) {
-            publishButton.textContent = state.plan.preparation_transferred ? "Перенесено в черновик" : "Перенести в текущую";
-            publishButton.title = conflicts ? "Сначала устраните конфликты"
-                : state.plan.preparation_transferred ? "Откройте текущую расстановку"
-                : canPublish ? "Скопировать назначения в текущий черновик" : "Перенос доступен с начала заезда по действующей карте";
-            return;
-        }
         var futureDraft = state.plan.editable && !state.endpoints.publish;
         publishButton.textContent = futureDraft
             ? (state.plan.watch_publication ? "Публикация с начала вахты" : "Публикация в дату смены")
@@ -2024,6 +2019,139 @@
         }
     }
 
+    function bindWatchWorkspaces() {
+        var workspaces = root.querySelector("[data-deputy-watch-workspaces]");
+        if (!workspaces) return;
+        var source = workspaces.querySelector("[data-deputy-watch-source]");
+        var current = workspaces.querySelector("[data-deputy-watch-current]");
+        var dialog = document.querySelector("[data-deputy-watch-dialog]");
+        var dragType = "application/x-deputy-watch";
+        var transfer;
+        var opening = 0;
+
+        root.addEventListener("deputy:placement-rendered", function () {
+            if (!state.role.code) return;
+            workspaces.querySelectorAll("[data-deputy-watch-link]").forEach(function (link) {
+                var url = new URL(link.href);
+                url.searchParams.set("role", state.role.code);
+                link.href = url.href;
+            });
+        });
+        workspaces.addEventListener("click", function (event) {
+            if (!event.target.closest("[data-deputy-watch-link]") || !(saving || categoryRequest)) return;
+            event.preventDefault();
+            showToast("Дождитесь загрузки или сохранения расстановки.");
+        });
+        if (!source || !current || !dialog) return;
+
+        var status = dialog.querySelector("[data-deputy-watch-transfer-status]");
+        var confirm = dialog.querySelector("[data-deputy-watch-confirm]");
+        var sourceName = source.querySelector("strong").textContent;
+        var closeButtons = dialog.querySelectorAll("[data-deputy-watch-close]");
+        closeButtons.forEach(function (button) {
+            button.addEventListener("click", function () { if (!saving) closeDialog(dialog); });
+        });
+        dialog.addEventListener("cancel", function (event) {
+            if (saving) event.preventDefault();
+        });
+
+        async function previewTransfer() {
+            if (dialog.open || saving || categoryRequest) return;
+            var attempt = ++opening;
+            transfer = null;
+            confirm.hidden = true;
+            status.textContent = "Проверяем план вахты " + sourceName + "…";
+            openDialog(dialog);
+
+            var sourceUrl = new URL(source.href);
+            var api = new URL(categoryNav.dataset.placementUrl, location.origin);
+            api.search = sourceUrl.search;
+            try {
+                var response = await fetch(api, {credentials: "same-origin", cache: "no-store",
+                    headers: {"Accept": "application/json"}});
+                if (!dialog.open || attempt !== opening) return;
+                if (response.status === 404) {
+                    status.textContent = "Карта заезда изменилась или закрыта. Откройте свежую расстановку.";
+                    return;
+                }
+                if (!response.ok || response.redirected) throw Error();
+                var result = await response.json();
+                if (!dialog.open || attempt !== opening) return;
+                var candidate = result.payload;
+                if (textValue(result.access_id) !== categoryNav.dataset.accessId
+                    || textValue(candidate.plan.housing_preparation) !== sourceUrl.searchParams.get("housing")) {
+                    throw Error();
+                }
+
+                status.textContent = transferExplanation(candidate, result.current_date);
+                if (candidate.endpoints.publish && candidate.plan.editable && !candidate.summary.conflict_count
+                    && mutationAllowed()) {
+                    transfer = candidate;
+                    confirm.hidden = false;
+                }
+            } catch (error) {
+                if (!dialog.open || attempt !== opening) return;
+                status.textContent = "Не удалось открыть план. Проверьте связь и попробуйте ещё раз.";
+            }
+        }
+
+        function transferExplanation(candidate, date) {
+            var plan = candidate.plan;
+            if (plan.preparation_transferred) return "Эту категорию техники уже перенесли в действующую вахту.";
+            if (plan.housing_state === "draft") {
+                return "Пока можно готовить назначения. Сначала делопроизводитель активирует карту расселения.";
+            }
+            if (date < plan.work_date) return "Перенос доступен с начала заезда, " + plan.work_date_label + ".";
+            if (!candidate.endpoints.publish) return "Откройте план и назначьте сотрудников на технику этой категории.";
+            if (candidate.summary.conflict_count) return "Откройте план и устраните конфликты назначений.";
+            if (!mutationAllowed()) return "Приложение временно заблокировало изменения. Откройте его заново.";
+            return sourceName + " · " + (candidate.role.category_label || candidate.role.label)
+                + ". Назначения будут сохранены в текущем черновике. Для ввода в работу опубликуйте его.";
+        }
+
+        source.addEventListener("dragstart", function (event) {
+            if (saving || categoryRequest || !event.dataTransfer) {
+                event.preventDefault();
+                return;
+            }
+            event.dataTransfer.setData(dragType, source.href);
+            event.dataTransfer.effectAllowed = "move";
+            current.classList.add("is-watch-drop-target");
+        });
+        source.addEventListener("dragend", function () { current.classList.remove("is-watch-drop-target"); });
+        current.addEventListener("dragover", function (event) {
+            if (!event.dataTransfer?.types.includes(dragType)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+        });
+        current.addEventListener("drop", function (event) {
+            if (event.dataTransfer?.getData(dragType) !== source.href) return;
+            event.preventDefault();
+            current.classList.remove("is-watch-drop-target");
+            previewTransfer();
+        });
+        workspaces.querySelector("[data-deputy-watch-transfer]").addEventListener("click", previewTransfer);
+        confirm.addEventListener("click", async function () {
+            if (!transfer || saving || !dialog.open) return;
+            saving = true;
+            confirm.hidden = true;
+            closeButtons.forEach(function (button) { button.disabled = true; });
+            status.textContent = "Переносим назначения…";
+            try {
+                var result = await postJson(transfer.endpoints.publish, {
+                    plan_id: transfer.plan.id, expected_version: transfer.plan.version
+                });
+                location.assign(result.placement_redirect);
+            } catch (error) {
+                status.textContent = error.message || "Не удалось перенести назначения.";
+            } finally {
+                saving = false;
+                closeButtons.forEach(function (button) { button.disabled = false; });
+                transfer = null;
+            }
+        });
+    }
+
     function openPublishConfirmation() {
         if (
             !publishDialog
@@ -2033,14 +2161,6 @@
         ) return;
         var unfilled = Number(state.summary.unfilled_count || 0);
         var watch = state.plan.watch_publication;
-        if (publishConfirm) publishConfirm.textContent = state.plan.housing_preparation ? "Перенести в черновик" : "Опубликовать";
-        if (state.plan.housing_preparation) {
-            if (publishTitle) publishTitle.textContent = "Перенести назначения в текущий черновик?";
-            if (publishSummary) publishSummary.textContent =
-                "Сохранятся существующие назначения. Для ввода новой расстановки в действие опубликуйте текущий черновик.";
-            openDialog(publishDialog);
-            return;
-        }
         if (publishTitle) publishTitle.textContent = watch ? "Опубликовать расстановку на вахту?" : "Опубликовать расстановку?";
         if (publishSummary && watch) {
             publishSummary.textContent = watch.label + " · " + watch.categories
@@ -2065,7 +2185,7 @@
         ) return;
         closeDialog(publishDialog);
         saving = true;
-        updateAutosave("saving", state.plan.housing_preparation ? "Переношу…" : "Публикую…");
+        updateAutosave("saving", "Публикую…");
         updatePublishButton();
         try {
             var payload = await postJson(state.endpoints.publish, {
@@ -2388,6 +2508,7 @@
             saveSlot(target.row, target.slot, null, null, target.position);
         });
     }
+    bindWatchWorkspaces();
     if (publishButton) publishButton.addEventListener("click", openPublishConfirmation);
     if (temporaryTransferOpenButton) {
         temporaryTransferOpenButton.addEventListener("click", openTemporaryTransferDialog);
