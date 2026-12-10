@@ -5,7 +5,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import OperationalStateEvent
-from downtimes.models import DowntimeReason
+from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentType, RockType
 from trips.trip_creation import calculate_trip_volume_and_tonnage
 from users.active_role import ACTIVE_ROLE_CODE_SESSION_KEY, ACTIVE_ROLE_GENERATION_SESSION_KEY
@@ -75,6 +75,57 @@ class DispatcherCatalogTests(TestCase):
         duplicate = self.client.post(self.url('dump-points'), {'name': 'Северный отвал QA'})
         self.assertContains(duplicate, 'Такая запись уже есть в справочнике.')
         self.assertEqual(DumpPoint.objects.filter(name=point.name).count(), 1)
+
+    def test_edit_remove_and_restore_keep_recorded_downtime_and_notify_workplaces(self):
+        reason = DowntimeReason.objects.create(name='Осмотр QA', show_for_truck_driver=True)
+        truck = Equipment.objects.create(equipment_type=self.truck_type, garage_number='121')
+        event = DowntimeEvent.objects.create(equipment=truck, reason=reason, started_at=timezone.now())
+        edit_url = reverse('dispatcher_catalog_downtime_edit', args=['driver', reason.pk])
+        list_url = reverse('dispatcher_catalog_downtimes', args=['driver'])
+        self.assertContains(self.client.get(edit_url), 'Редактировать причину')
+        self.assertRedirects(self.client.post(edit_url, {'name': reason.name}), list_url)
+        self.assertRedirects(self.client.post(edit_url, {'name': 'Проверка машины', 'short_label': 'Проверка'}), list_url)
+        reason.refresh_from_db()
+        self.assertEqual(reason.name, 'Проверка машины')
+        self.assertEqual(reason.button_label, 'Проверка')
+        for action, active in [('remove', False), ('restore', True)]:
+            with self.subTest(action=action):
+                self.assertRedirects(self.client.post(edit_url, {'action': action}), list_url)
+                self.assertEqual(
+                    DowntimeReason.for_workplace('truck_driver', self.truck_type).filter(pk=reason.pk).exists(),
+                    active,
+                )
+                self.assertFalse(DowntimeReason.for_workplace('excavator_operator').filter(pk=reason.pk).exists())
+                event.refresh_from_db()
+                self.assertEqual(event.reason_id, reason.pk)
+                self.assertIsNone(event.ended_at)
+        self.assertEqual(OperationalStateEvent.objects.filter(
+            object_type='DowntimeReason', object_id=reason.pk, event_type='reference_changed',
+        ).count(), 4)
+
+    def test_cannot_manage_protected_causes_or_rename_to_a_duplicate(self):
+        ordinary = DowntimeReason.objects.create(name='Обычная причина', show_for_truck_driver=True)
+        automatic, _ = DowntimeReason.objects.update_or_create(
+            name='Ожидание погрузки',
+            defaults={'show_for_truck_driver': True, 'show_for_excavator_operator': False, 'is_active': True},
+        )
+        shared = DowntimeReason.objects.create(name='Для механика', show_for_truck_driver=True, show_for_mechanic=True)
+        for reason in (automatic, shared):
+            protected_url = reverse('dispatcher_catalog_downtime_edit', args=['driver', reason.pk])
+            self.assertEqual(self.client.get(protected_url).status_code, 403)
+            self.assertEqual(self.client.post(protected_url, {'action': 'remove'}).status_code, 403)
+            reason.refresh_from_db()
+            self.assertTrue(reason.is_active)
+        edit_url = reverse('dispatcher_catalog_downtime_edit', args=['driver', ordinary.pk])
+        self.assertEqual(self.client.get(reverse('dispatcher_catalog_downtime_edit',
+                                                 args=['common', ordinary.pk])).status_code, 404)
+        self.assertContains(self.client.post(edit_url, {'name': shared.name}), 'Такая запись уже есть')
+        self.assertContains(self.client.post(edit_url, {'name': 'перегон экскаватора'}), 'название используется системой')
+        self.set_session(self.client, self.driver)
+        self.assertEqual(self.client.post(edit_url, {'action': 'remove'}).status_code, 403)
+        ordinary.refresh_from_db()
+        self.assertEqual(ordinary.name, 'Обычная причина')
+        self.assertTrue(ordinary.is_active)
 
     def test_creates_equipment_with_model_for_its_kind_and_preserves_number_uniqueness(self):
         contractor = ContractorOrganization.objects.create(name='Подрядчик QA')

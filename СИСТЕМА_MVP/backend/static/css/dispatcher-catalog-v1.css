@@ -176,6 +176,17 @@
 
 .dispatcher-catalog tbody th { color: var(--gd-ink); }
 .dispatcher-catalog tbody small { display: block; margin-top: 2px; }
+.dispatcher-catalog .dispatcher-catalog-actions-cell { width: min(52%, 278px); text-align: right; }
+.dispatcher-catalog-row-actions,
+.dispatcher-catalog-form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.dispatcher-catalog-row-actions { justify-content: flex-end; }
+.dispatcher-catalog-row-actions form { margin: 0; }
+.dispatcher-catalog-row-actions .dispatcher-catalog-button { min-height: 34px; padding-inline: 8px; }
+.dispatcher-catalog-button.is-remove { color: var(--catalog-error-text); }
 .dispatcher-catalog-empty { margin: 0; padding: 16px; color: var(--gd-muted); overflow-wrap: anywhere; }
 
 .dispatcher-catalog-create form,

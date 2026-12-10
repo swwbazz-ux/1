@@ -3,8 +3,8 @@ from dataclasses import dataclass
 from django.contrib import messages
 from django.db import IntegrityError, connection, transaction
 from django.db.models import F, Q
-from django.http import Http404, HttpResponseForbidden
-from django.shortcuts import redirect, render
+from django.http import Http404, HttpResponseBadRequest, HttpResponseForbidden
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
@@ -12,10 +12,12 @@ from django.views.decorators.http import require_http_methods
 from core.models import OperationalStateVersion, lock_production_state
 from downtimes.models import DowntimeReason
 from references.dispatcher_forms import (
+    DowntimeCatalogEditForm,
     DowntimeCatalogForm,
     DumpPointCatalogForm,
     EquipmentCatalogForm,
     RockCatalogForm,
+    is_reserved_downtime_name,
 )
 from references.models import DumpPoint, Equipment, RockType
 from users.active_role import role_session_state
@@ -31,6 +33,15 @@ class CatalogSection:
     detail_label: str
     form_class: type
     equipment_type: str = ''
+
+
+@dataclass(frozen=True)
+class CatalogRow:
+    name: str
+    detail: object = ''
+    secondary: object = ''
+    active: bool = True
+    edit_url: str = ''
 
 
 SECTIONS = {
@@ -60,6 +71,17 @@ DOWNTIME_AUDIENCES = {
 }
 
 
+def downtime_reasons_for_audience(audience):
+    return DowntimeReason.objects.filter(
+        show_for_truck_driver=audience in {'driver', 'common'},
+        show_for_excavator_operator=audience in {'excavator', 'common'},
+    )
+
+
+def can_manage_downtime_reason(reason):
+    return not reason.show_for_mechanic and not is_reserved_downtime_name(reason.name)
+
+
 def catalog_rows(section, query, audience):
     if section.equipment_type:
         equipment = (
@@ -73,26 +95,33 @@ def catalog_rows(section, query, audience):
             .order_by('-is_active', 'garage_number')
         )
         return [
-            (item.garage_number, item.model or '—', item.contractor_organization or 'Своя техника', item.is_active)
+            CatalogRow(item.garage_number, item.model or '—', item.contractor_organization or 'Своя техника', item.is_active)
             for item in equipment
         ]
     if section.form_class is DowntimeCatalogForm:
-        reasons = DowntimeReason.objects.filter(
-            show_for_truck_driver=audience in {'driver', 'common'},
-            show_for_excavator_operator=audience in {'excavator', 'common'},
-            name__icontains=query,
-        ).order_by('-is_active', 'name')
-        return [(reason.name, '', '', reason.is_active) for reason in reasons]
+        reasons = downtime_reasons_for_audience(audience).filter(name__icontains=query).order_by('-is_active', 'name')
+        return [
+            CatalogRow(
+                name=reason.name,
+                detail=reason.short_label,
+                active=reason.is_active,
+                edit_url=(
+                    reverse('dispatcher_catalog_downtime_edit', args=[audience, reason.pk])
+                    if can_manage_downtime_reason(reason) else ''
+                ),
+            )
+            for reason in reasons
+        ]
     if section.form_class is RockCatalogForm:
         rocks = RockType.objects.filter(name__icontains=query).order_by('-is_active', 'name')
-        return [(rock.name, rock.density, rock.loosening_factor, rock.is_active) for rock in rocks]
+        return [CatalogRow(rock.name, rock.density, rock.loosening_factor, rock.is_active) for rock in rocks]
     points = DumpPoint.objects.filter(name__icontains=query).order_by('-is_active', 'name')
-    return [(point.name, '', '', point.is_active) for point in points]
+    return [CatalogRow(point.name, active=point.is_active) for point in points]
 
 
 @never_cache
 @require_http_methods(['GET', 'HEAD', 'POST'])
-def dispatcher_catalog_view(request, section_key='downtimes', audience='common'):
+def dispatcher_catalog_view(request, section_key='downtimes', audience='common', reason_id=None):
     state = role_session_state(request)
     if not state['authenticated']:
         return redirect('login')
@@ -104,12 +133,19 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common')
     if section is None:
         raise Http404
     section_url = reverse('dispatcher_catalog_section', args=[section_key])
+    form_class = section.form_class
     form_kwargs = {'equipment_type_name': section.equipment_type} if section.equipment_type else {}
     if section_key == 'downtimes':
         if audience not in DOWNTIME_AUDIENCES:
             raise Http404
         section_url = reverse('dispatcher_catalog_downtimes', args=[audience])
         form_kwargs['workplace'] = audience
+    form_url = section_url
+    if reason_id is not None:
+        form_class = DowntimeCatalogEditForm
+        form_kwargs = {}
+        form_url = reverse('dispatcher_catalog_downtime_edit', args=[audience, reason_id])
+        reasons = downtime_reasons_for_audience(audience)
     if request.method == 'POST':
         with transaction.atomic():
             if connection.vendor == 'sqlite':
@@ -120,7 +156,23 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common')
             if not access or access.role.code != 'dispatcher':
                 return HttpResponseForbidden('Сеанс диспетчера завершён. Войдите снова.')
             lock_production_state()
-            form = section.form_class(request.POST, **form_kwargs)
+            action = request.POST.get('action', 'save')
+            if reason_id is not None:
+                reason = get_object_or_404(reasons.select_for_update(), pk=reason_id)
+                if not can_manage_downtime_reason(reason):
+                    return HttpResponseForbidden('Эта причина управляется в админке.')
+                if action in {'remove', 'restore'}:
+                    active = action == 'restore'
+                    if reason.is_active != active:
+                        reason.is_active = active
+                        reason.save(update_fields=['is_active'])
+                    label = 'Причина возвращена' if active else 'Причина убрана из рабочего списка'
+                    messages.success(request, f'{label} «{reason.name}».')
+                    return redirect(section_url)
+                form_kwargs['instance'] = reason
+            if action != 'save':
+                return HttpResponseBadRequest('Неизвестное действие.')
+            form = form_class(request.POST, **form_kwargs)
             if form.is_valid():
                 try:
                     with transaction.atomic():
@@ -130,10 +182,16 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common')
                         raise
                 else:
                     label = item.garage_number if section.equipment_type else item.name
-                    messages.success(request, f'Добавлено: «{label}».')
+                    verb = 'Изменения сохранены' if reason_id is not None else 'Добавлено'
+                    messages.success(request, f'{verb}: «{label}».')
                     return redirect(section_url)
     else:
-        form = section.form_class(**form_kwargs)
+        if reason_id is not None:
+            reason = get_object_or_404(reasons, pk=reason_id)
+            if not can_manage_downtime_reason(reason):
+                return HttpResponseForbidden('Эта причина управляется в админке.')
+            form_kwargs['instance'] = reason
+        form = form_class(**form_kwargs)
 
     query = request.GET.get('q', '').strip()[:160]
     volume_models = getattr(form, 'volume_models', {})
@@ -143,6 +201,8 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common')
         'sections': SECTIONS,
         'section_key': section_key,
         'section_url': section_url,
+        'form_url': form_url,
+        'editing_reason': reason_id is not None,
         'rows': catalog_rows(section, query, audience),
         'query': query,
         'form': form,

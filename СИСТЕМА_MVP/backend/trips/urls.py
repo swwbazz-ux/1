@@ -54,6 +54,11 @@ urlpatterns = [
     path('dispatcher/control/', dispatcher_control_view, name='dispatcher_control'),
     path('dispatcher/catalog/', dispatcher_catalog_view, name='dispatcher_catalog'),
     path('dispatcher/catalog/downtimes/<slug:audience>/', dispatcher_catalog_view, name='dispatcher_catalog_downtimes'),
+    path(
+        'dispatcher/catalog/downtimes/<slug:audience>/<int:reason_id>/',
+        dispatcher_catalog_view,
+        name='dispatcher_catalog_downtime_edit',
+    ),
     path('dispatcher/catalog/<slug:section_key>/', dispatcher_catalog_view, name='dispatcher_catalog_section'),
     path('dispatcher/duty-presence/', background_presence_view, name='dispatcher_duty_presence'),
     path('dispatcher/duty-observations/', observations_view, name='dispatcher_duty_observations'),

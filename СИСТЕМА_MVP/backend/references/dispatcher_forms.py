@@ -3,6 +3,7 @@ from decimal import Decimal
 from django import forms
 from django.db.models import Q
 
+from downtimes.driver_workflow import driver_downtime_requires_empty_truck, is_workflow_downtime_reason
 from downtimes.models import DowntimeReason
 from users.models import ContractorOrganization
 
@@ -14,7 +15,7 @@ class CatalogForm(forms.ModelForm):
     duplicate_field = 'name'
 
     def duplicates(self, value):
-        return self._meta.model.objects.filter(**{f'{self.duplicate_field}__iexact': value})
+        return self._meta.model.objects.filter(**{f'{self.duplicate_field}__iexact': value}).exclude(pk=self.instance.pk)
 
     def report_duplicate(self):
         value = self.cleaned_data.get(self.duplicate_field)
@@ -29,18 +30,40 @@ class CatalogForm(forms.ModelForm):
         return cleaned_data
 
 
-class DowntimeCatalogForm(CatalogForm):
+def is_reserved_downtime_name(name):
+    return is_workflow_downtime_reason(name) or driver_downtime_requires_empty_truck(name)
+
+
+class DowntimeCatalogEditForm(CatalogForm):
     class Meta:
         model = DowntimeReason
+        fields = ('name', 'short_label')
+        labels = {'name': 'Название причины', 'short_label': 'Короткая подпись'}
+        help_texts = {'short_label': 'Если оставить пустой, в приложениях будет полное название.'}
+
+    def clean_name(self):
+        name = self.cleaned_data['name']
+        if is_reserved_downtime_name(name):
+            raise forms.ValidationError('Это название используется системой. Укажите другое.')
+        return name
+
+    def save(self):
+        reason = super().save(commit=False)
+        if self.has_changed():
+            reason.save(update_fields=['name', 'short_label'])
+        return reason
+
+
+class DowntimeCatalogForm(DowntimeCatalogEditForm):
+    class Meta(DowntimeCatalogEditForm.Meta):
         fields = ('name',)
-        labels = {'name': 'Название причины'}
 
     def __init__(self, *args, workplace, **kwargs):
         super().__init__(*args, **kwargs)
         self.workplace = workplace
 
     def save(self):
-        reason = super().save(commit=False)
+        reason = self.instance
         reason.show_for_truck_driver = self.workplace in {'driver', 'common'}
         reason.show_for_excavator_operator = self.workplace in {'excavator', 'common'}
         reason.save()
