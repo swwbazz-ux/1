@@ -33,8 +33,13 @@ class CurrentHousingDraft:
 
 
 class CurrentHousingDraftStorage:
-    def __init__(self, access_id, *, next_arrival=False, preparation=False):
-        folder = 'preparation_import' if preparation else ('next_arrival' if next_arrival else 'current_housing')
+    def __init__(self, access_id, *, next_arrival=False, preparation=False, extensions=False):
+        if extensions:
+            folder = 'preparation_extensions'
+        elif preparation:
+            folder = 'preparation_import'
+        else:
+            folder = 'next_arrival' if next_arrival else 'current_housing'
         directory = Path(settings.PORTAL_PRIVATE_MEDIA_ROOT) / 'settlement' / folder
         self.path = directory / f'{int(access_id)}.json'
 

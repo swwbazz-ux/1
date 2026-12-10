@@ -13,7 +13,10 @@
       <p>Вахта {{ preparation.incoming_deputy.full_name }} · Заезд {{ preparation.arrival_from|date:"d.m" }}–{{ preparation.arrival_until|date:"d.m.Y" }}</p>
       {% endif %}
     </div>
-    <a class="arrival-import__secondary" href="{% url 'settlement_map' %}?mode=next">Назад к карте</a>
+    <nav class="arrival-import__actions" aria-label="Действия с подготовительной картой">
+      {% if preparation %}<a class="arrival-import__secondary" href="#preparation-extensions">Продлёнщики</a>{% endif %}
+      <a class="arrival-import__secondary" href="{% url 'settlement_map' %}?mode=next">Назад к карте</a>
+    </nav>
   </header>
 
   {% if preparation %}
@@ -103,6 +106,8 @@
     </form>
   </section>
   {% endif %}
+
+  {% if preparation %}{% include "settlement/_preparation_extensions.html" %}{% endif %}
 
   {% if draft and not preparation_queue %}
   <details class="arrival-import__archive"{% if show_previous %} open{% endif %}>
