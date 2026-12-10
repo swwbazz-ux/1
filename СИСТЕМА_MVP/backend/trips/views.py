@@ -63,7 +63,7 @@ from downtimes.driver_workflow import (
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.equipment_states import DEFAULT_EQUIPMENT_STATES
 from references.models import DumpPoint, Equipment, EquipmentState, RockType, TruckCapacityRule
-from references.rock_catalog import CANONICAL_ROCK_NAMES
+from references.rock_catalog import OBSOLETE_ROCK_NAMES
 from shifts.models import EmployeeShift, ShiftClientAction
 from shifts.models import PlanAssignmentStatus, PlanCalculationMode, ShiftType
 from shifts.services import (
@@ -3775,10 +3775,10 @@ def restrict_excavator_trip_form(form, current_excavator, current_shift=None):
     else:
         form.fields['assignment'].queryset = form.fields['assignment'].queryset.none()
 
-    rock_queryset = form.fields['rock_type'].queryset.filter(
-        name__in=CANONICAL_ROCK_NAMES,
-        density__isnull=False,
-        loosening_factor__isnull=False,
+    rock_queryset = (
+        form.fields['rock_type'].queryset
+        .filter(density__gt=0, loosening_factor__gt=0)
+        .exclude(name__in=OBSOLETE_ROCK_NAMES)
     )
     assigned_model_rows = list(
         form.fields['assignment'].queryset
@@ -3791,6 +3791,7 @@ def restrict_excavator_trip_form(form, current_excavator, current_shift=None):
             continue
         supported_rock_ids = TruckCapacityRule.objects.filter(
             equipment_model_id=model_id,
+            volume_m3__gt=0,
         ).values('rock_type_id')
         rock_queryset = rock_queryset.filter(pk__in=supported_rock_ids)
     form.fields['rock_type'].queryset = rock_queryset.order_by('name')

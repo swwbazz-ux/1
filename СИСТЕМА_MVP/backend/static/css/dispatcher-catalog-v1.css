@@ -1,0 +1,226 @@
+.dispatcher-shell.dispatcher-catalog {
+    --catalog-good-text: #8fe6ac;
+    --catalog-error-text: #ffaba5;
+    height: 100dvh;
+    overflow: auto;
+    padding: 0;
+    color-scheme: dark;
+    user-select: text;
+}
+
+.dispatcher-shell.dispatcher-catalog.dispatcher-day {
+    --catalog-good-text: #155e3a;
+    --catalog-error-text: #ab2d25;
+    color-scheme: light;
+}
+
+.dispatcher-catalog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 24px;
+    flex-wrap: wrap;
+    padding: 12px clamp(14px, 3vw, 36px);
+    padding-inline-end: clamp(32px, 3vw, 42px);
+    border-bottom: 1px solid var(--gd-line);
+    background: var(--gd-top);
+}
+
+.dispatcher-catalog h1,
+.dispatcher-catalog h2 {
+    margin: 0;
+    color: var(--gd-ink);
+    font-weight: 800;
+}
+
+.dispatcher-catalog h1 { font-size: 24px; }
+.dispatcher-catalog h2 { font-size: 19px; }
+.dispatcher-catalog small { color: var(--gd-muted); }
+.dispatcher-catalog h2 small { margin-inline-start: .4em; font-weight: 500; }
+
+.dispatcher-catalog-header .dispatcher-nav {
+    width: auto;
+    flex-wrap: wrap;
+    overflow: visible;
+}
+
+.dispatcher-catalog-header .dispatcher-nav a {
+    flex: none;
+    width: auto;
+    min-height: 36px;
+    padding-inline: 12px;
+    border-radius: 6px;
+    animation: none;
+}
+
+.dispatcher-catalog-content {
+    width: min(100%, 1400px);
+    margin: 0 auto;
+    padding: clamp(14px, 3vw, 36px);
+}
+
+.dispatcher-catalog-sections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 20px;
+}
+
+.dispatcher-catalog-audiences a { min-height: 34px; }
+.dispatcher-catalog-audience-note { margin: 0; color: var(--gd-muted); }
+.dispatcher-catalog-sections a { gap: 7px; }
+.dispatcher-catalog-icon { flex: none; }
+.dispatcher-catalog-icon.is-equipment { object-fit: contain; }
+.dispatcher-day .dispatcher-catalog-icon.is-equipment { filter: brightness(.58); }
+
+.dispatcher-catalog-sections a,
+.dispatcher-catalog-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    min-height: 40px;
+    padding: 6px 12px;
+    border: 1px solid var(--gd-line);
+    border-radius: 6px;
+    background: var(--gd-panel);
+    color: var(--gd-ink);
+    font: inherit;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.dispatcher-catalog-sections a[aria-current="page"],
+.dispatcher-catalog-button.is-primary {
+    border-color: var(--gd-green);
+    background: var(--gd-green-soft);
+    color: var(--catalog-good-text);
+}
+
+.dispatcher-catalog :is(a, button, input, select):focus-visible {
+    outline: 2px solid var(--gd-cyan);
+    outline-offset: 2px;
+}
+
+.dispatcher-catalog :is(a, button):hover { border-color: var(--gd-cyan); }
+
+.dispatcher-catalog-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(290px, .62fr);
+    gap: 16px;
+    align-items: start;
+}
+
+.dispatcher-catalog-panel {
+    min-width: 0;
+    border: 1px solid var(--gd-line);
+    border-radius: 8px;
+    background: var(--gd-panel);
+}
+
+.dispatcher-catalog-list-header,
+.dispatcher-catalog-create {
+    display: grid;
+    gap: 14px;
+    padding: 16px;
+}
+
+.dispatcher-catalog-search {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.dispatcher-catalog-search input {
+    flex: 1 1 150px;
+    width: auto;
+}
+
+.dispatcher-catalog-search a { color: var(--gd-ink); }
+
+.dispatcher-catalog :is(input, select) {
+    min-width: 0;
+    min-height: 40px;
+    padding: 7px 10px;
+    border: 1px solid var(--gd-line);
+    border-radius: 5px;
+    background: var(--gd-bg);
+    color: var(--gd-ink);
+    font: inherit;
+}
+
+.dispatcher-catalog input::placeholder { color: var(--gd-muted); }
+.dispatcher-catalog [aria-invalid="true"] { border-color: var(--gd-red); }
+.dispatcher-catalog-field :is(input, select) { width: 100%; }
+
+.dispatcher-catalog table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+}
+
+.dispatcher-catalog :is(th, td) {
+    padding: 10px 16px;
+    border: 0;
+    border-top: 1px solid var(--gd-line-soft);
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.dispatcher-catalog thead th {
+    background: var(--gd-top);
+    color: var(--gd-muted);
+    font-size: .9rem;
+}
+
+.dispatcher-catalog tbody th { color: var(--gd-ink); }
+.dispatcher-catalog tbody small { display: block; margin-top: 2px; }
+.dispatcher-catalog-empty { margin: 0; padding: 16px; color: var(--gd-muted); overflow-wrap: anywhere; }
+
+.dispatcher-catalog-create form,
+.dispatcher-catalog-field,
+.dispatcher-catalog-volumes {
+    display: grid;
+    gap: 6px;
+}
+
+.dispatcher-catalog-create form { gap: 14px; }
+.dispatcher-catalog-field label { margin: 0; font-weight: 700; }
+.dispatcher-catalog-field label small { margin-inline-start: .4em; font-weight: 400; }
+
+.dispatcher-catalog-volumes {
+    min-width: 0;
+    gap: 12px;
+    padding: 12px;
+    border: 1px solid var(--gd-line);
+    border-radius: 6px;
+}
+
+.dispatcher-catalog-volumes legend { padding-inline: 5px; font-weight: 700; }
+.dispatcher-catalog-button.is-primary { justify-self: start; padding-inline: 16px; }
+.dispatcher-catalog-errors { color: var(--catalog-error-text); }
+.dispatcher-catalog-errors ul { margin: 0; padding-inline-start: 18px; }
+
+.dispatcher-catalog-feedback {
+    margin: 0 0 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--gd-line);
+    border-radius: 6px;
+    background: var(--gd-panel);
+    overflow-wrap: anywhere;
+}
+
+.dispatcher-catalog-feedback.is-success {
+    border-color: var(--gd-green);
+    background: var(--gd-green-soft);
+    color: var(--catalog-good-text);
+}
+
+@media (max-width: 700px) {
+    .dispatcher-catalog-header .dispatcher-nav { order: 1; width: 100%; justify-content: flex-start; }
+    .dispatcher-catalog-header .dispatcher-nav a { padding-inline: 8px; }
+    .dispatcher-catalog-grid { grid-template-columns: minmax(0, 1fr); }
+    .dispatcher-catalog-create { grid-row: 1; }
+    .dispatcher-catalog :is(th, td) { padding-inline: 12px; }
+}

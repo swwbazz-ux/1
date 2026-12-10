@@ -129,6 +129,11 @@ self.addEventListener("fetch", event => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/dispatcher/catalog/")) {
+    // Справочники требуют актуальных прав и данных. Не сохраняем HTML форм в PWA-кэш.
+    event.respondWith(networkOnly(request));
+    return;
+  }
   if (request.headers.get("X-Requested-With") === "XMLHttpRequest") {
     event.respondWith(networkOnly(request));
     return;

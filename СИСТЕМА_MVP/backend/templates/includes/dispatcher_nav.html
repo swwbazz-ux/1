@@ -9,9 +9,15 @@
         <a class="{% if dispatcher_nav_active == 'control' %}is-active{% endif %}" href="{% url 'dispatcher_control' %}">
             <span>Пульт</span>
         </a>
-        <a class="{% if dispatcher_nav_active == 'management' or dispatcher_nav_active == 'mining' or dispatcher_nav_active == 'transport' or dispatcher_nav_active == 'downtimes' %}is-active{% endif %}" href="{% url 'dispatcher_management' %}">
-            <span>Аналитика</span>
-        </a>
+        {% if access.role.code == 'dispatcher' and not observer_mode %}
+            <a class="{% if dispatcher_nav_active == 'catalog' %}is-active{% endif %}" href="{% url 'dispatcher_catalog' %}"{% if dispatcher_nav_active == 'catalog' %} aria-current="page"{% endif %}>
+                <span>Справочники</span>
+            </a>
+        {% else %}
+            <a class="{% if dispatcher_nav_active == 'management' or dispatcher_nav_active == 'mining' or dispatcher_nav_active == 'transport' or dispatcher_nav_active == 'downtimes' %}is-active{% endif %}" href="{% url 'dispatcher_management' %}">
+                <span>Аналитика</span>
+            </a>
+        {% endif %}
         <a class="{% if dispatcher_nav_active == 'shift_log' %}is-active{% endif %}" href="{% url 'dispatcher_shift_log' %}">
             <span>Журнал</span>
         </a>

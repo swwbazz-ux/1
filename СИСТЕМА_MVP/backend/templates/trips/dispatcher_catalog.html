@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Справочники — Горный диспетчер{% endblock %}
+{% block body_class %}dispatcher-control-screen{% endblock %}
+{% block app_stylesheets %}
+<link rel="stylesheet" href="{% static 'css/dispatcher-catalog-v1.css' %}?v={{ static_asset_release }}">
+{% endblock %}
+
+{% block body %}
+<main class="dispatcher-shell dispatcher-catalog dispatcher-night">
+    <header class="dispatcher-catalog-header">
+        <h1>Справочники</h1>
+        {% include "includes/dispatcher_nav.html" with dispatcher_nav_active="catalog" %}
+        <button class="dispatcher-catalog-button" type="button" data-catalog-theme>Дневная тема</button>
+    </header>
+
+    <div class="dispatcher-catalog-content">
+        <nav class="dispatcher-catalog-sections" aria-label="Разделы справочников">
+            {% for key, entry in sections.items %}
+                <a href="{% url 'dispatcher_catalog_section' key %}"{% if key == section_key %} aria-current="page"{% endif %}>
+                    {% include "includes/dispatcher_catalog_icon.html" with icon=key %}
+                    {{ entry.title }}
+                </a>
+            {% endfor %}
+        </nav>
+        {% if downtime_audiences %}
+            <nav class="dispatcher-catalog-sections dispatcher-catalog-audiences" aria-label="Для кого причина простоя">
+                {% for code, labels in downtime_audiences %}
+                    <a href="{% url 'dispatcher_catalog_downtimes' code %}"{% if code == audience %} aria-current="page"{% endif %}>{{ labels.0 }}</a>
+                {% endfor %}
+            </nav>
+        {% endif %}
+
+        {% for message in messages %}
+            <p class="dispatcher-catalog-feedback{% if message.level_tag == 'success' %} is-success{% endif %}" role="status">{{ message }}</p>
+        {% endfor %}
+
+        <div class="dispatcher-catalog-grid">
+            <section class="dispatcher-catalog-panel dispatcher-catalog-list" aria-labelledby="catalog-list-title">
+                <div class="dispatcher-catalog-list-header">
+                    <h2 id="catalog-list-title">{{ section.title }} <small>{{ rows|length }}</small></h2>
+                    <form class="dispatcher-catalog-search" method="get" action="{{ section_url }}" role="search" autocomplete="off">
+                        <input type="search" name="q" value="{{ query }}" placeholder="Поиск по справочнику" aria-label="Поиск по справочнику" maxlength="160">
+                        <button class="dispatcher-catalog-button" type="submit">Найти</button>
+                        {% if query %}<a href="{{ section_url }}">Сбросить</a>{% endif %}
+                    </form>
+                </div>
+                {% if rows %}
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col">{{ section.name_label }}</th>
+                                {% if section.detail_label %}<th scope="col">{{ section.detail_label }}</th>{% endif %}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for name, detail, secondary, active in rows %}
+                                <tr>
+                                    <th scope="row">
+                                        {{ name }}
+                                        {% if not active %}<small>Не используется</small>{% endif %}
+                                    </th>
+                                    {% if section.detail_label %}
+                                        <td>
+                                            {% if section_key == 'rocks' %}
+                                                {{ detail|default_if_none:"—" }}{% if detail != None %} т/м³{% endif %} / {{ secondary|default_if_none:"—" }}
+                                            {% else %}
+                                                {{ detail }}
+                                                {% if secondary %}<small>{{ secondary }}</small>{% endif %}
+                                            {% endif %}
+                                        </td>
+                                    {% endif %}
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                {% elif query %}
+                    <p class="dispatcher-catalog-empty">По запросу «{{ query }}» ничего не найдено.</p>
+                {% else %}
+                    <p class="dispatcher-catalog-empty">Записей пока нет.</p>
+                {% endif %}
+            </section>
+
+            <section class="dispatcher-catalog-panel dispatcher-catalog-create" aria-labelledby="catalog-create-title">
+                <h2 id="catalog-create-title">{{ section.add_label }}</h2>
+                {% if audience_hint %}<p class="dispatcher-catalog-audience-note">{{ audience_hint }}</p>{% endif %}
+                <form method="post" action="{{ section_url }}" autocomplete="off">
+                    {% csrf_token %}
+                    {% if form.non_field_errors %}
+                        <div class="dispatcher-catalog-errors" role="alert">{{ form.non_field_errors }}</div>
+                    {% endif %}
+                    {% for field in catalog_fields %}
+                        {% include "includes/dispatcher_catalog_field.html" %}
+                    {% endfor %}
+                    {% if volume_fields %}
+                        <fieldset class="dispatcher-catalog-volumes">
+                            <legend>Кубатура рейса для этой породы</legend>
+                            {% for field in volume_fields %}
+                                {% include "includes/dispatcher_catalog_field.html" %}
+                            {% endfor %}
+                        </fieldset>
+                    {% endif %}
+                    <button class="dispatcher-catalog-button is-primary" type="submit">{{ section.add_label }}</button>
+                </form>
+            </section>
+        </div>
+    </div>
+</main>
+<script>
+    (() => {
+        const catalog = document.querySelector(".dispatcher-catalog");
+        const button = catalog.querySelector("[data-catalog-theme]");
+        function applyTheme(theme) {
+            catalog.classList.toggle("dispatcher-night", theme === "night");
+            catalog.classList.toggle("dispatcher-day", theme === "day");
+            button.textContent = theme === "day" ? "Ночная тема" : "Дневная тема";
+        }
+        applyTheme(localStorage.getItem("dispatcher-theme") === "day" ? "day" : "night");
+        button.addEventListener("click", () => {
+            const theme = catalog.classList.contains("dispatcher-day") ? "night" : "day";
+            localStorage.setItem("dispatcher-theme", theme);
+            applyTheme(theme);
+        });
+    })();
+</script>
+{% endblock %}

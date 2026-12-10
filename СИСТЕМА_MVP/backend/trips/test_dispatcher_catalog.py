@@ -1,0 +1,140 @@
+from decimal import Decimal
+
+from django.test import Client, TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from core.models import OperationalStateEvent
+from downtimes.models import DowntimeReason
+from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentType, RockType
+from trips.trip_creation import calculate_trip_volume_and_tonnage
+from users.active_role import ACTIVE_ROLE_CODE_SESSION_KEY, ACTIVE_ROLE_GENERATION_SESSION_KEY
+from users.models import ContractorOrganization, Employee, EmployeeAccess, Role
+
+
+class DispatcherCatalogTests(TestCase):
+    def setUp(self):
+        dispatcher_role = Role.objects.create(code='dispatcher', name='Диспетчер')
+        driver_role = Role.objects.create(code='driver', name='Водитель')
+        employee = Employee.objects.create(
+            full_name='Диспетчер QA', phone='79000000801', status=Employee.Status.ACTIVE,
+        )
+        self.dispatcher = EmployeeAccess.objects.create(
+            employee=employee, role=dispatcher_role, status=EmployeeAccess.Status.ACTIVATED,
+            last_login_at=timezone.now(),
+        )
+        self.driver = EmployeeAccess.objects.create(
+            employee=employee, role=driver_role, status=EmployeeAccess.Status.ACTIVATED,
+        )
+        self.set_session(self.client, self.dispatcher)
+        self.truck_type = EquipmentType.objects.create(name='Самосвал')
+        self.excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        self.truck_model = EquipmentModel.objects.create(
+            equipment_type=self.truck_type, name='БелАЗ QA', body_volume_m3='50',
+        )
+        self.excavator_model = EquipmentModel.objects.create(
+            equipment_type=self.excavator_type, name='Экскаватор QA',
+        )
+
+    @staticmethod
+    def set_session(client, access):
+        session = client.session
+        session['employee_access_id'] = access.id
+        session[ACTIVE_ROLE_CODE_SESSION_KEY] = access.role.code
+        if access.last_login_at:
+            session[ACTIVE_ROLE_GENERATION_SESSION_KEY] = access.last_login_at.isoformat()
+        session.save()
+
+    @staticmethod
+    def url(section):
+        return reverse('dispatcher_catalog_section', args=[section])
+
+    def test_creates_downtime_for_chosen_workplace_and_single_dump_point(self):
+        driver_url = reverse('dispatcher_catalog_downtimes', args=['driver'])
+        self.assertRedirects(
+            self.client.post(driver_url, {'name': 'Проверка отвала', 'workplace': 'common'}),
+            driver_url,
+        )
+        reason = DowntimeReason.objects.get(name='Проверка отвала')
+        self.assertIn(reason, DowntimeReason.for_workplace('truck_driver', self.truck_type))
+        self.assertNotIn(reason, DowntimeReason.for_workplace('excavator_operator', self.excavator_type))
+        common_url = reverse('dispatcher_catalog_downtimes', args=['common'])
+        self.assertNotContains(self.client.get(common_url), reason.name)
+        self.assertRedirects(self.client.post(common_url, {'name': 'Общий простой QA'}), common_url)
+        common = DowntimeReason.objects.get(name='Общий простой QA')
+        self.assertIn(common, DowntimeReason.for_workplace('truck_driver', self.truck_type))
+        self.assertIn(common, DowntimeReason.for_workplace('excavator_operator', self.excavator_type))
+        self.assertRedirects(
+            self.client.post(self.url('dump-points'), {'name': 'Северный отвал QA'}),
+            self.url('dump-points'),
+        )
+        point = DumpPoint.objects.get(name='Северный отвал QA', is_active=True)
+        self.assertTrue(OperationalStateEvent.objects.filter(
+            object_type='DumpPoint', object_id=point.pk, event_type='reference_changed',
+        ).exists())
+        duplicate = self.client.post(self.url('dump-points'), {'name': 'Северный отвал QA'})
+        self.assertContains(duplicate, 'Такая запись уже есть в справочнике.')
+        self.assertEqual(DumpPoint.objects.filter(name=point.name).count(), 1)
+
+    def test_creates_equipment_with_model_for_its_kind_and_preserves_number_uniqueness(self):
+        contractor = ContractorOrganization.objects.create(name='Подрядчик QA')
+        excavator_url = self.url('excavators')
+        truck_url = self.url('trucks')
+        self.assertContains(
+            self.client.post(truck_url, {'garage_number': 'QA-12', 'model': self.excavator_model.id}),
+            'Выберите корректный вариант',
+        )
+        self.assertRedirects(
+            self.client.post(excavator_url, {'garage_number': 'QA-12', 'model': self.excavator_model.id}),
+            excavator_url,
+        )
+        self.assertRedirects(
+            self.client.post(truck_url, {
+                'garage_number': 'QA-12', 'model': self.truck_model.id,
+                'contractor_organization': contractor.id,
+            }),
+            truck_url,
+        )
+        truck = Equipment.objects.get(equipment_type=self.truck_type, garage_number='QA-12')
+        self.assertTrue(truck.is_active)
+        self.assertFalse(truck.is_own)
+        self.assertEqual(truck.contractor_organization, contractor)
+        truck.is_active = False
+        truck.save()
+        duplicate = self.client.post(truck_url, {'garage_number': 'qa-12', 'model': self.truck_model.id})
+        self.assertContains(duplicate, 'Такая запись уже есть в справочнике.')
+
+    def test_rock_requires_capacity_for_trucks_without_baseline_and_calculates_trip(self):
+        self.truck_model.body_volume_m3 = None
+        self.truck_model.save()
+        truck = Equipment.objects.create(
+            equipment_type=self.truck_type, model=self.truck_model, garage_number='QA-11',
+        )
+        rock_url = self.url('rocks')
+        data = {'name': 'Гранит QA', 'density': '2,5', 'loosening_factor': '1,4'}
+        self.assertFormError(self.client.post(rock_url, data).context['form'], f'volume_{self.truck_model.pk}',
+                             'Обязательное поле.')
+        self.assertFalse(RockType.objects.filter(name=data['name']).exists())
+        data[f'volume_{self.truck_model.pk}'] = '40,5'
+        self.assertRedirects(self.client.post(rock_url, data), rock_url)
+        rock = RockType.objects.get(name=data['name'])
+        self.assertEqual(calculate_trip_volume_and_tonnage(truck, rock), (Decimal('40.50'), Decimal('101.25')))
+        self.assertContains(
+            self.client.post(rock_url, {**data, 'name': 'Другая порода', 'density': '0'}),
+            'Введите число больше нуля.',
+        )
+
+    def test_rejects_foreign_role_stale_generation_and_post_without_csrf(self):
+        url = self.url('dump-points')
+        data = {'name': 'Не должна сохраниться'}
+        fresh = Client(enforce_csrf_checks=True)
+        self.set_session(fresh, self.dispatcher)
+        self.assertEqual(fresh.post(url, data).status_code, 403)
+        self.set_session(self.client, self.driver)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.set_session(self.client, self.dispatcher)
+        self.dispatcher.last_login_at = timezone.now()
+        self.dispatcher.save(update_fields=['last_login_at'])
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        self.assertFalse(DumpPoint.objects.filter(name=data['name']).exists())
