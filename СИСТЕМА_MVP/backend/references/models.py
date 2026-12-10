@@ -40,7 +40,7 @@ class EquipmentModel(models.Model):
 class Equipment(models.Model):
     equipment_type = models.ForeignKey(EquipmentType, verbose_name='Вид техники', on_delete=models.PROTECT)
     model = models.ForeignKey(EquipmentModel, verbose_name='Модель', on_delete=models.PROTECT, null=True, blank=True)
-    garage_number = models.CharField('Гаражный номер', max_length=64, unique=True)
+    garage_number = models.CharField('Гаражный номер', max_length=64)
     vin = models.CharField('VIN/серийный номер', max_length=128, blank=True)
     is_own = models.BooleanField('Своя техника', default=True)
     contractor_organization = models.ForeignKey(
@@ -62,6 +62,11 @@ class Equipment(models.Model):
             models.CheckConstraint(
                 condition=models.Q(archived_at__isnull=True) | models.Q(is_active=False),
                 name='equipment_archive_inactive',
+            ),
+            models.UniqueConstraint(
+                fields=('equipment_type', 'garage_number'),
+                name='equipment_type_garage_number_uniq',
+                violation_error_message='Техника этого вида с таким гаражным номером уже существует.',
             ),
         ]
 

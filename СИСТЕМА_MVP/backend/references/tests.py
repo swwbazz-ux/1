@@ -1,10 +1,12 @@
 from importlib import import_module
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.apps import apps
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 
@@ -103,7 +105,53 @@ class EquipmentStateTests(TestCase):
         )
 
 
+class EquipmentNumberTests(TestCase):
+    def test_database_rejects_duplicate_within_type_including_inactive_equipment(self):
+        truck_type = EquipmentType.objects.create(name='Самосвал')
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        Equipment.objects.create(equipment_type=truck_type, garage_number='40')
+        Equipment.objects.create(
+            equipment_type=excavator_type, garage_number='40', is_active=False, archived_at=timezone.now()
+        )
+
+        for equipment_type in (truck_type, excavator_type):
+            with self.subTest(equipment_type=equipment_type.name):
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    Equipment.objects.create(equipment_type=equipment_type, garage_number='40')
+
+
 class ReferenceLoadTests(TestCase):
+    def test_loader_preserves_both_types_with_same_garage_number_on_reimport(self):
+        stdout = StringIO()
+        with TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            trucks_csv = temp / 'sam_domain_trucks.csv'
+            trucks_csv.write_text(
+                'truck_code;model_name;ident_number;is_active\n40;БелАЗ;TRUCK-40;1\n',
+                encoding='utf-8',
+            )
+            (temp / 'excavators.csv').write_text(
+                'excavator_code;model_name;is_active\n40;Komatsu;1\n',
+                encoding='utf-8',
+            )
+            call_command('load_initial_references', source=str(temp), stdout=stdout)
+            truck = Equipment.objects.get(equipment_type__name='Самосвал', garage_number='40')
+            excavator = Equipment.objects.get(equipment_type__name='Экскаватор', garage_number='40')
+            trucks_csv.write_text(
+                'truck_code;model_name;ident_number;is_active\n40;БелАЗ;TRUCK-40-NEW;1\n',
+                encoding='utf-8',
+            )
+            call_command('load_initial_references', source=str(temp), stdout=stdout)
+
+        truck.refresh_from_db()
+        excavator.refresh_from_db()
+        self.assertEqual(truck.equipment_type.name, 'Самосвал')
+        self.assertEqual(truck.model.name, 'БелАЗ')
+        self.assertEqual(truck.vin, 'TRUCK-40-NEW')
+        self.assertEqual(excavator.equipment_type.name, 'Экскаватор')
+        self.assertEqual(excavator.model.name, 'Komatsu')
+        self.assertEqual(Equipment.objects.filter(garage_number='40').count(), 2)
+
     def test_loader_creates_only_complete_canonical_rocks(self):
         project_root = Path(__file__).resolve().parents[3]
         source = project_root / 'ПРОГРЕСС_ПРОЕКТА' / '11_ДАННЫЕ_СПРАВОЧНИКОВ_MVP'

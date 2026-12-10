@@ -120,17 +120,19 @@ def load_excavator_qa_scenario() -> ExcavatorQAScenario:
     require_excavator_qa_environment()
     operator = Employee.objects.get(personnel_number=QA_OPERATOR_NUMBER)
     dispatcher = Employee.objects.get(personnel_number=QA_DISPATCHER_NUMBER)
-    excavator = Equipment.objects.get(garage_number=QA_EXCAVATOR_GARAGE)
+    excavators = Equipment.objects.filter(equipment_type__name='Экскаватор')
+    excavator = excavators.get(garage_number=QA_EXCAVATOR_GARAGE)
     human_driver = Employee.objects.get(personnel_number=QA_HUMAN_DRIVER_NUMBER)
-    human_driver_truck = Equipment.objects.get(garage_number=QA_DRIVER_TRUCK_GARAGE)
+    truck_queryset = Equipment.objects.filter(equipment_type__name='Самосвал')
+    human_driver_truck = truck_queryset.get(garage_number=QA_DRIVER_TRUCK_GARAGE)
     driver_bot_operator = Employee.objects.get(
         personnel_number=QA_DRIVER_BOT_OPERATOR_NUMBER
     )
-    driver_bot_excavator = Equipment.objects.get(
+    driver_bot_excavator = excavators.get(
         garage_number=QA_DRIVER_EXCAVATOR_GARAGE
     )
     trucks = tuple(
-        Equipment.objects.filter(
+        truck_queryset.filter(
             garage_number__startswith=QA_TRUCK_GARAGE_PREFIX,
             is_active=True,
         ).order_by('garage_number')
@@ -220,9 +222,9 @@ def prepare_excavator_qa_scenario() -> ExcavatorQAScenario:
             },
         )
     excavator, _ = Equipment.objects.update_or_create(
+        equipment_type=excavator_type,
         garage_number=QA_EXCAVATOR_GARAGE,
         defaults={
-            'equipment_type': excavator_type,
             'model': excavator_model,
             'is_active': True,
         },
@@ -391,9 +393,9 @@ def prepare_excavator_qa_scenario() -> ExcavatorQAScenario:
     trucks = []
     for index in range(1, truck_count + 1):
         truck, _ = Equipment.objects.update_or_create(
+            equipment_type=truck_type,
             garage_number=f'{QA_TRUCK_GARAGE_PREFIX}{index:02d}',
             defaults={
-                'equipment_type': truck_type,
                 'model': truck_model,
                 'is_active': True,
             },
@@ -449,9 +451,9 @@ def prepare_excavator_qa_scenario() -> ExcavatorQAScenario:
         trucks.append(truck)
 
     human_driver_truck, _ = Equipment.objects.update_or_create(
+        equipment_type=truck_type,
         garage_number=QA_DRIVER_TRUCK_GARAGE,
         defaults={
-            'equipment_type': truck_type,
             'model': truck_model,
             'is_active': True,
         },
@@ -506,9 +508,9 @@ def prepare_excavator_qa_scenario() -> ExcavatorQAScenario:
             assign_shift_plan_snapshot(open_shift)
 
     driver_bot_excavator, _ = Equipment.objects.update_or_create(
+        equipment_type=excavator_type,
         garage_number=QA_DRIVER_EXCAVATOR_GARAGE,
         defaults={
-            'equipment_type': excavator_type,
             'model': excavator_model,
             'is_active': True,
         },

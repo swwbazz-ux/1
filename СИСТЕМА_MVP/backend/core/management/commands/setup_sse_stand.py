@@ -278,7 +278,8 @@ class Command(BaseCommand):
         employees = Employee.objects.filter(personnel_number__startswith=STAND_PREFIX)
         employee_ids = list(employees.values_list('id', flat=True))
         equipment = Equipment.objects.filter(
-            garage_number__in=(TRUCK_GARAGE_NUMBER, EXCAVATOR_GARAGE_NUMBER)
+            Q(equipment_type__name='Самосвал', garage_number=TRUCK_GARAGE_NUMBER)
+            | Q(equipment_type__name='Экскаватор', garage_number=EXCAVATOR_GARAGE_NUMBER)
         )
         equipment_ids = list(equipment.values_list('id', flat=True))
         shifts = EmployeeShift.objects.filter(employee_id__in=employee_ids)
@@ -622,9 +623,8 @@ class Command(BaseCommand):
         )
         truck, _ = self.ensure_row(
             Equipment,
-            {'garage_number': TRUCK_GARAGE_NUMBER},
+            {'equipment_type': truck_type, 'garage_number': TRUCK_GARAGE_NUMBER},
             {
-                'equipment_type': truck_type,
                 'model': truck_model,
                 'is_own': True,
                 'is_active': True,
@@ -632,9 +632,8 @@ class Command(BaseCommand):
         )
         excavator, _ = self.ensure_row(
             Equipment,
-            {'garage_number': EXCAVATOR_GARAGE_NUMBER},
+            {'equipment_type': excavator_type, 'garage_number': EXCAVATOR_GARAGE_NUMBER},
             {
-                'equipment_type': excavator_type,
                 'model': excavator_model,
                 'is_own': True,
                 'is_active': True,

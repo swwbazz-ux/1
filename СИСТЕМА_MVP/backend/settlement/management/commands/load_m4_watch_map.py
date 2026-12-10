@@ -55,6 +55,7 @@ from settlement.residents import get_or_create_employee_resident
 REQUIRED_COLUMNS = ('room', 'bed', 'position_code')
 OPTIONAL_COLUMNS = (
     'equipment_code',
+    'equipment_type',
     'personnel_number',
     'anchor_type',
     'valid_from',
@@ -239,6 +240,7 @@ class Command(BaseCommand):
         '  bed             — stable_id (KIS5-F1-R01-A1) или A1/B1/ITR1\n'
         '  position_code   — код PersonnelPosition; пусто = место общего пула\n'
         '  equipment_code  — гаражный номер техники (опционально)\n'
+        '  equipment_type  — название вида техники, если номер совпадает у разных видов\n'
         '  personnel_number— табельный номер жильца (опционально, создаёт привязку)\n'
         '  anchor_type     — equipment|function|group|protected|service|reserve\n'
         '                    (опционально; по умолчанию выводится из полей)\n'
@@ -465,12 +467,28 @@ class Command(BaseCommand):
 
             equipment = None
             equipment_code = raw.get('equipment_code', '').strip()
+            equipment_type = raw.get('equipment_type', '').strip()
+            if equipment_type and not equipment_code:
+                issues.append(CsvIssue(line, 'для equipment_type укажите гаражный номер в equipment_code'))
+                continue
             if equipment_code:
-                equipment = Equipment.objects.filter(garage_number=equipment_code).first()
-                if equipment is None:
+                candidates = Equipment.objects.filter(garage_number=equipment_code)
+                if equipment_type:
+                    candidates = candidates.filter(equipment_type__name=equipment_type)
+                try:
+                    equipment = candidates.get()
+                except Equipment.DoesNotExist:
+                    equipment_label = ' '.join(filter(None, (equipment_type, equipment_code)))
                     issues.append(CsvIssue(
                         line,
-                        f'техника «{equipment_code}» не найдена',
+                        f'техника «{equipment_label}» не найдена',
+                    ))
+                    continue
+                except Equipment.MultipleObjectsReturned:
+                    issues.append(CsvIssue(
+                        line,
+                        f'гаражный номер «{equipment_code}» есть у нескольких видов техники. '
+                        'Укажите вид техники в колонке equipment_type.',
                     ))
                     continue
 

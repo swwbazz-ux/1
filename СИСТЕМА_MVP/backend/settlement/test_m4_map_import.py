@@ -226,6 +226,25 @@ class M4MapImportFixture(TestCase):
 
 
 class M4MapImportTests(M4MapImportFixture):
+    def test_equipment_with_shared_number_requires_type(self):
+        truck_type = EquipmentType.objects.create(name='Самосвал')
+        Equipment.objects.create(equipment_type=truck_type, garage_number='EXC-001')
+
+        ambiguous = self._map_csv(['5/1/2,A2,,EXC-001,,,'])
+        report = ambiguous.with_suffix('.json')
+        with self.assertRaisesMessage(CommandError, 'Импорт карты не выполнен'):
+            self._call_map(ambiguous, apply=True, report=report)
+        errors = json.loads(report.read_text(encoding='utf-8'))['errors']
+        self.assertIn('Укажите вид техники в колонке equipment_type', errors[0])
+        self.assertFalse(AccommodationAnchor.objects.exists())
+
+        specified = self._write_csv(
+            'room,bed,position_code,equipment_code,equipment_type\n'
+            f'5/1/2,A2,,EXC-001,{self.equipment_type.name}\n',
+        )
+        self._call_map(specified, apply=True)
+        self.assertEqual(AccommodationAnchor.objects.get().equipment_id, self.equipment.pk)
+
     def test_dry_run_writes_nothing(self):
         path = self._map_csv([
             'KIS5-F1-R01,A1,driver,,,',

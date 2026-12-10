@@ -29,8 +29,8 @@ def register_equipment(kind, numbers, *, dry_run):
         key = number or kind.name
         if kind.name in {'Бульдозер', 'Колёсный бульдозер', 'Автогрейдер'} and number in {'1', '2', '3', '4'}:
             key = f'{kind.name} № {number}'
-        if Equipment.objects.filter(garage_number=key).exists():
-            raise CommandError(f'Номер {key} занят другим видом техники. Сверьте карточку {kind.name}.')
+        if Equipment.objects.filter(equipment_type_id=kind.pk, garage_number=key).exists():
+            raise CommandError(f'Номер {key} уже есть в справочнике вида «{kind.name}».')
         missing += 1
         if not dry_run:
             Equipment.objects.create(equipment_type=kind, garage_number=key)

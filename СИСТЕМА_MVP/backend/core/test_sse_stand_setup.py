@@ -57,7 +57,7 @@ from core.management.commands.setup_sse_stand import (
     TRUCK_GARAGE_NUMBER,
 )
 from core.models import OperationalStateVersion
-from references.models import DumpPoint, Equipment
+from references.models import DumpPoint, Equipment, EquipmentType
 from reports.models import (
     DriverShiftPassportCaptureRequest,
     DriverShiftPassportSnapshot,
@@ -180,7 +180,13 @@ class SetupSseStandTests(TestCase):
         )
 
     def test_reset_recreates_the_stand_without_duplicates(self):
+        excavator_type = EquipmentType.objects.get(name='Экскаватор')
+        foreign_equipment = Equipment.objects.create(
+            equipment_type=excavator_type, garage_number=TRUCK_GARAGE_NUMBER,
+        )
         call_command('setup_sse_stand', '--reset', verbosity=0)
+        foreign_equipment.refresh_from_db()
+        self.assertEqual(foreign_equipment.equipment_type_id, excavator_type.pk)
         self.assertEqual(self.stand_counts(), {
             'employees': 2,
             'accesses': 2,

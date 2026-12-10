@@ -1653,6 +1653,8 @@ class AccessLoginTests(TestCase):
             status=EmployeeAccess.Status.ACTIVATED,
         )
         excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        truck_type = EquipmentType.objects.create(name='Самосвал')
+        truck = Equipment.objects.create(equipment_type=truck_type, garage_number='40')
         contractor = ContractorOrganization.objects.create(
             name='ООО «Подрядный экскаватор»',
             short_name='Подрядный экскаватор',
@@ -1671,7 +1673,7 @@ class AccessLoginTests(TestCase):
             {
                 'action': 'save',
                 'equipment_type': str(excavator_type.id),
-                'name': 'SANY SY750H',
+                'name': 'Komatsu',
                 'body_volume_m3': '4.50',
                 'payload_tons': '',
                 'fuel_capacity_limit_l': '',
@@ -1679,29 +1681,64 @@ class AccessLoginTests(TestCase):
             },
             HTTP_HOST='localhost',
         )
-        equipment_model = EquipmentModel.objects.get(name='SANY SY750H')
+        equipment_model = EquipmentModel.objects.get(name='Komatsu')
 
+        equipment_url = '/system-admin/references/equipment/'
+        equipment_data = {
+            'action': 'save',
+            'equipment_type': str(excavator_type.id),
+            'model': str(equipment_model.id),
+            'garage_number': '40',
+            'vin': '',
+            'contractor_organization': str(contractor.id),
+            'is_active': 'on',
+        }
         equipment_response = self.client.post(
-            '/system-admin/references/equipment/',
-            {
-                'action': 'save',
-                'equipment_type': str(excavator_type.id),
-                'model': str(equipment_model.id),
-                'garage_number': 'ПОДР-SANY-01',
-                'vin': '',
-                'contractor_organization': str(contractor.id),
-                'is_active': 'on',
-            },
+            equipment_url,
+            equipment_data,
             HTTP_HOST='localhost',
         )
         self.assertEqual(equipment_response.status_code, 302)
-        equipment = Equipment.objects.get(garage_number='ПОДР-SANY-01')
+        equipment = Equipment.objects.get(equipment_type=excavator_type, garage_number='40')
 
         self.assertEqual(model_response.status_code, 302)
         self.assertEqual(equipment_model.body_volume_m3, Decimal('4.50'))
         self.assertEqual(equipment.model, equipment_model)
         self.assertFalse(equipment.is_own)
         self.assertEqual(equipment.contractor_organization, contractor)
+
+        edit_response = self.client.post(
+            equipment_url,
+            {**equipment_data, 'record_id': str(equipment.pk), 'vin': 'KOMATSU-40'},
+            HTTP_HOST='localhost',
+        )
+        self.assertEqual(edit_response.status_code, 302)
+        equipment.refresh_from_db()
+        self.assertEqual(equipment.vin, 'KOMATSU-40')
+
+        other_model = EquipmentModel.objects.create(equipment_type=excavator_type, name='SANY')
+        for duplicate_type, duplicate_model in ((truck_type, ''), (excavator_type, str(other_model.pk))):
+            with self.subTest(equipment_type=duplicate_type.name):
+                duplicate_response = self.client.post(
+                    equipment_url,
+                    {
+                        **equipment_data,
+                        'equipment_type': str(duplicate_type.pk),
+                        'model': duplicate_model,
+                        'is_own': 'on',
+                        'contractor_organization': '',
+                    },
+                    HTTP_HOST='localhost',
+                )
+                self.assertContains(
+                    duplicate_response,
+                    'Техника этого вида с таким гаражным номером уже существует.',
+                )
+
+        self.assertSetEqual(
+            set(Equipment.objects.filter(garage_number='40').values_list('pk', flat=True)),
+            {truck.pk, equipment.pk},
+        )
 
     def test_admin_saves_active_achievement_prize_image_from_reference_screen(self):
         admin_role = Role.objects.create(code='admin', name='Администратор')

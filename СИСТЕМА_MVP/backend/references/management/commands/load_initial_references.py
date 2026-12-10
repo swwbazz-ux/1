@@ -109,9 +109,9 @@ class Command(BaseCommand):
                 model.payload_tons = payload
                 model.save(update_fields=['payload_tons'])
             Equipment.objects.update_or_create(
+                equipment_type=truck_type,
                 garage_number=code,
                 defaults={
-                    'equipment_type': truck_type,
                     'model': model,
                     'vin': str(row.get('ident_number') or '').strip(),
                     'is_active': as_bool(row.get('is_active')),
@@ -138,9 +138,9 @@ class Command(BaseCommand):
                     defaults={'body_volume_m3': as_decimal(row.get('bucket_capacity_m3'))},
                 )
             Equipment.objects.update_or_create(
+                equipment_type=excavator_type,
                 garage_number=code,
                 defaults={
-                    'equipment_type': excavator_type,
                     'model': model,
                     'is_active': as_bool(row.get('is_active')),
                     'is_own': True,
