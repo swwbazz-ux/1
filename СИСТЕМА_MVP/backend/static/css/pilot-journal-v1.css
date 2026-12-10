@@ -230,7 +230,7 @@
     .pilot-document { print-color-adjust: exact; font-size: 10pt; }
     .pilot-document .pilot-masthead { break-inside: avoid; margin-bottom: 12px; }
     .pilot-masthead h1, .pilot-masthead h2 { font-size: 18pt; }
-    .pilot-document .pilot-table { font-size: 9pt; }
+    .pilot-document .pilot-table { font-size: 9pt; line-height: 1.35; }
     .pilot-document .pilot-table thead { display: table-header-group; }
     .pilot-document .pilot-table tr { break-inside: avoid; }
     .pilot-document .pilot-table tr.pilot-long-row { break-inside: auto; }
