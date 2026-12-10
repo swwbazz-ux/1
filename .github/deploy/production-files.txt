@@ -1,6 +1,8 @@
-СИСТЕМА_MVP/backend/static/css/settlement-clerk.css
-СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
-СИСТЕМА_MVP/backend/static/js/settlement-housing-watch.js
-СИСТЕМА_MVP/backend/templates/clerk/base.html
-СИСТЕМА_MVP/backend/templates/settlement/_preparation_editor.html
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
+СИСТЕМА_MVP/backend/static/css/dispatcher-adaptive-v1.css
+СИСТЕМА_MVP/backend/static/js/dispatcher-board-dnd-v1.js
+СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
+СИСТЕМА_MVP/backend/templates/trips/includes/dispatcher_board.html
+СИСТЕМА_MVP/backend/trips/dispatcher_topology_commands.py
+СИСТЕМА_MVP/backend/trips/loading_source.py
+СИСТЕМА_MVP/backend/trips/views.py
+СИСТЕМА_MVP/backend/users/views.py
