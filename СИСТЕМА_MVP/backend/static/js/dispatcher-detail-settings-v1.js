@@ -13,6 +13,7 @@
         var closeEquipmentCard = options.closeEquipmentCard || function () {};
 
         var detailSettings = document.querySelector("[data-gd-detail-settings]");
+        var highlightRequired = detailSettings && detailSettings.dataset.gdRequiredFields !== undefined;
         var detailSettingsTitle = document.querySelector("[data-gd-detail-settings-title]");
         var detailSettingsHint = document.querySelector("[data-gd-detail-settings-hint]");
         var detailSettingsStatus = document.querySelector("[data-gd-detail-settings-status]");
@@ -25,6 +26,7 @@
         var detailDestinationCount = document.querySelector("[data-gd-destination-count]");
         var detailSettingSave = document.querySelector("[data-gd-setting-save]");
         var detailDumpPointOptions = [];
+        var blockOptionalRockIds = new Set();
         var detailDestinationLabels = Object.create(null);
 
         function rememberDetailDestinationLabel(id, name) {
@@ -42,6 +44,7 @@
             var placeholder = document.createElement("option");
             placeholder.value = "";
             placeholder.textContent = defaultLabel || "Выберите";
+            placeholder.selected = true;
             select.appendChild(placeholder);
             (items || []).forEach(function (item) {
                 var option = document.createElement("option");
@@ -104,8 +107,19 @@
             return taken;
         }
 
+        function updateRequiredField(field) {
+            if (!highlightRequired || !field) return;
+            var required = field !== detailSettingBlock || !blockOptionalRockIds.has(detailSettingRock && detailSettingRock.value);
+            if (required && !field.disabled && !String(field.value || "").trim()) {
+                field.setAttribute("aria-invalid", "true");
+            } else {
+                field.removeAttribute("aria-invalid");
+            }
+        }
+
         function refreshDetailDestinationRows() {
             var rows = detailDestinationRows();
+            var chosenCount = 0;
             rows.forEach(function (row) {
                 var select = row.querySelector("[data-gd-destination-select]");
                 var remove = row.querySelector("[data-gd-destination-remove]");
@@ -117,12 +131,15 @@
                         select.value,
                         detailDestinationTakenIds(row)
                     );
+                    if (select.value) chosenCount += 1;
+                    updateRequiredField(select);
                 }
                 if (remove) remove.disabled = rows.length <= 1;
             });
             if (detailDestinationCount) {
-                detailDestinationCount.textContent = rows.length
-                    ? rows.length + " " + (rows.length === 1 ? "точка" : rows.length < 5 ? "точки" : "точек")
+                var count = highlightRequired ? chosenCount : rows.length;
+                detailDestinationCount.textContent = count
+                    ? count + " " + (count === 1 ? "точка" : count < 5 ? "точки" : "точек")
                     : "не назначены";
             }
             if (detailDestinationAdd) {
@@ -205,13 +222,22 @@
         }
 
         function showLocationFields() {
-            if (!loadingSource) return;
-            var usePoint = Boolean(loadingSource.value);
+            var usePoint = Boolean(loadingSource && loadingSource.value);
             if (detailSettingHorizon) detailSettingHorizon.disabled = usePoint;
             if (detailSettingBlock) detailSettingBlock.disabled = usePoint;
+            updateRequiredField(detailSettingHorizon);
+            updateRequiredField(detailSettingBlock);
         }
 
         if (loadingSource) loadingSource.addEventListener("change", showLocationFields);
+        if (highlightRequired) {
+            [detailSettingHorizon, detailSettingBlock, detailSettingRock].forEach(function (field) {
+                if (field) field.addEventListener(field === detailSettingRock ? "change" : "input", function () {
+                    updateRequiredField(field);
+                    if (field === detailSettingRock) updateRequiredField(detailSettingBlock);
+                });
+            });
+        }
 
         function renderDetailSettings(settings) {
             if (!detailSettings) return;
@@ -231,8 +257,12 @@
                 settings.loading_point_id,
                 "Забой"
             );
-            showLocationFields();
+            blockOptionalRockIds = new Set((settings.rock_types || []).filter(function (rock) {
+                return rock.requires_block === false;
+            }).map(function (rock) { return String(rock.id); }));
             fillDetailSettingSelect(detailSettingRock, settings.rock_types, settings.rock_type_id);
+            showLocationFields();
+            updateRequiredField(detailSettingRock);
             detailDumpPointOptions = settings.dump_points || [];
             if (detailDestinationList) detailDestinationList.innerHTML = "";
             var destinations = Array.isArray(settings.destinations) ? settings.destinations : [];
@@ -242,9 +272,14 @@
                     transport_distance_km: settings.transport_distance_km || ""
                 }];
             }
+            if (highlightRequired) {
+                var activePoints = new Set(detailDumpPointOptions.map(function (point) { return String(point.id); }));
+                destinations = destinations.filter(function (row) { return activePoints.has(String(row.dump_point_id)); });
+            }
             destinations.forEach(addDetailDestinationRow);
-            if (!destinations.length && detailDumpPointOptions.length) {
-                addDetailDestinationRow({dump_point_id: detailDumpPointOptions[0].id});
+            if (!destinations.length) {
+                if (highlightRequired) addDetailDestinationRow();
+                else if (detailDumpPointOptions.length) addDetailDestinationRow({dump_point_id: detailDumpPointOptions[0].id});
             }
             refreshDetailDestinationRows();
             if (detailSettingSave) detailSettingSave.disabled = dispatcherRoleIsReadonly() || !dispatcherShiftIsOpen();

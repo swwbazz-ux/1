@@ -169,7 +169,7 @@
                         </dialog>
                     </section>
 {% if not deputy_dispatcher_viewer %}
-                    <section class="gd-detail-settings" data-gd-detail-settings hidden>
+                    <section class="gd-detail-settings" data-gd-detail-settings{% if not mining_master_mobile_enabled %} data-gd-required-fields{% endif %} hidden>
                         <div class="gd-detail-settings-head">
                             <div>
                                 <strong data-gd-detail-settings-title>Настройки работы</strong>

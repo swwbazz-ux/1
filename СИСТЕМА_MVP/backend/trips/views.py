@@ -8,7 +8,7 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from trips.loading_source import (
-    loading_fields_label, loading_point_choices, missing_excavator_loading_fields, resolve_loading_point,
+    loading_fields_label, loading_point_choices, missing_excavator_loading_fields, missing_loading_fields, resolve_loading_point,
 )
 from django.conf import settings
 from django.contrib import messages
@@ -1145,7 +1145,16 @@ def dispatcher_excavator_settings(equipment, placement, *, rock_types, dump_poin
             }
             for row in destination_rows
         ],
-        'rock_types': [{'id': item.id, 'name': str(item)} for item in rock_types],
+        'rock_types': [
+            {
+                'id': item.id,
+                'name': str(item),
+                'requires_block': 'loading_block' in missing_loading_fields(
+                    horizon='', block='', rock_name=item.name,
+                ),
+            }
+            for item in rock_types
+        ],
         'dump_points': [{'id': item.id, 'name': str(item)} for item in dump_points],
     }
 

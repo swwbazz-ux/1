@@ -563,6 +563,30 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-she
     grid-template-columns: 96px 96px minmax(200px, 1fr);
 }
 
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-shell .gd-equipment-detail [data-gd-required-fields] .gd-detail-settings-face {
+    grid-template-columns: minmax(0, 1fr) repeat(2, minmax(66px, .55fr)) minmax(0, 1.4fr);
+}
+
+.dispatcher-shell .gd-equipment-detail [data-gd-required-fields] :is(input, select)[aria-invalid="true"] {
+    border-color: var(--gd-red);
+    background-color: color-mix(in srgb, var(--gd-red) 16%, #101f28);
+}
+
+.dispatcher-shell .gd-equipment-detail [data-gd-required-fields] label:has([aria-invalid="true"]) > span {
+    color: var(--gd-red);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .dispatcher-shell .gd-equipment-detail [data-gd-required-fields] [aria-invalid="true"] {
+        animation: gd-required-field-pulse 1.1s ease-in-out 3;
+    }
+}
+
+@keyframes gd-required-field-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 transparent; }
+    50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--gd-red) 38%, transparent); }
+}
+
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-shell .gd-equipment-detail .gd-detail-destination-row {
     grid-template-columns: minmax(200px, 1fr) 120px 32px;
 }
@@ -1416,16 +1440,34 @@ body.dispatcher-control-screen .has-truck-shift-report .gd-detail-hero-plan[hidd
 
 .gd-truck-dialog header button { flex: 0 0 auto; width: auto; min-width: 5em; }
 @media (max-width: 640px) {
-    .dispatcher-canvas:has(.has-truck-shift-report:not([hidden])) {
+    .dispatcher-canvas:has(.has-truck-shift-report:not([hidden]), .gd-equipment-detail:not([hidden]) [data-gd-required-fields]:not([hidden])) {
         inset: 0; width: 100%; height: 100dvh; transform: none;
     }
-    .dispatcher-canvas:has(.has-truck-shift-report:not([hidden])) > .dispatcher-shell {
+    .dispatcher-canvas:has(.has-truck-shift-report:not([hidden]), .gd-equipment-detail:not([hidden]) [data-gd-required-fields]:not([hidden])) > .dispatcher-shell {
         transform: none; width: 100%; height: 100%;
     }
-    body.dispatcher-control-screen:not(.mining-master-mobile-screen) .has-truck-shift-report .mm-equipment-detail-panel {
+    body.dispatcher-control-screen:not(.mining-master-mobile-screen) :is(.has-truck-shift-report, .gd-equipment-detail:has([data-gd-required-fields]:not([hidden]))) .mm-equipment-detail-panel {
         --gd-detail-zoom: 1;
         width: calc(100vw - 12px);
         max-height: calc(100dvh - 16px);
+    }
+    .gd-detail-col-work:has([data-gd-required-fields]:not([hidden])) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .gd-detail-col-work:has([data-gd-required-fields]:not([hidden])) .gd-detail-shift-report {
+        overflow-x: auto;
+    }
+}
+
+@media (max-width: 760px) {
+    body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-shell .gd-equipment-detail [data-gd-required-fields] .gd-detail-settings-face {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .dispatcher-shell .gd-equipment-detail [data-gd-required-fields] .gd-detail-settings-face label:last-child {
+        grid-column: auto;
+    }
+    body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-shell .gd-equipment-detail [data-gd-required-fields] .gd-detail-destination-row {
+        grid-template-columns: minmax(0, 1fr) 80px 28px;
     }
 }
 

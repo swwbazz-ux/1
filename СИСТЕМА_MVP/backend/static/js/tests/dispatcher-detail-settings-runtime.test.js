@@ -43,6 +43,9 @@ function fakeElement(tagName) {
         setAttribute(name, value) {
             this.attributes.set(name, String(value));
         },
+        removeAttribute(name) {
+            this.attributes.delete(name);
+        },
         addEventListener(name, handler) {
             this.listeners.set(name, handler);
         },
@@ -107,6 +110,49 @@ function loadSettingsRuntime() {
     vm.runInNewContext(SETTINGS_SOURCE, {window, document, fetch() {}}, {filename: SETTINGS_PATH});
     return {window, nodes};
 }
+
+test("dispatcher marks empty work inputs until filled and applies the rock-specific block rule", () => {
+    const {window, nodes} = loadSettingsRuntime();
+    nodes.get("[data-gd-detail-settings]").dataset.gdRequiredFields = "";
+    const loadingSource = fakeElement("select");
+    nodes.set("[data-gd-loading-source]", loadingSource);
+    const settings = window.createDispatcherDetailSettings({getShiftOpen: () => true});
+    settings.render({
+        editable: true,
+        rock_types: [
+            {id: 1, name: "Скальная порода", requires_block: true},
+            {id: 2, name: "Рыхлая порода", requires_block: false},
+        ],
+        loading_points: [{id: 4, name: "Склад"}],
+        dump_points: [{id: 5, name: "Отвал"}],
+    });
+    const rock = nodes.get("[data-gd-setting-rock]");
+    const horizon = nodes.get("[data-gd-setting-horizon]");
+    const block = nodes.get("[data-gd-setting-block]");
+    const destinations = nodes.get("[data-gd-destination-list]");
+    const dump = destinations.querySelector("[data-gd-destination-select]");
+    const distance = destinations.querySelector("[data-gd-destination-distance]");
+    for (const field of [rock, horizon, block, dump]) {
+        assert.equal(field.attributes.get("aria-invalid"), "true");
+    }
+    assert.equal(distance.attributes.has("aria-invalid"), false);
+    assert.equal(dump.value, "");
+    assert.equal(nodes.get("[data-gd-destination-count]").textContent, "не назначены");
+
+    rock.value = "2";
+    rock.listeners.get("change")();
+    assert.equal(rock.attributes.has("aria-invalid"), false);
+    assert.equal(block.attributes.has("aria-invalid"), false);
+    assert.equal(horizon.attributes.get("aria-invalid"), "true");
+    loadingSource.value = "4";
+    loadingSource.listeners.get("change")();
+    assert.equal(horizon.attributes.has("aria-invalid"), false);
+    dump.value = "5";
+    dump.listeners.get("change")();
+    assert.equal(dump.attributes.has("aria-invalid"), false);
+    assert.equal(nodes.get("[data-gd-destination-count]").textContent, "1 точка");
+});
+
 
 test("detail settings presenter renders work fields and destination rows independently", () => {
     const {window, nodes} = loadSettingsRuntime();
