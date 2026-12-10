@@ -12,9 +12,9 @@ from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from assignments.models import AssignmentStatus, HaulAssignment, HaulAssignmentHandoff
+from assignments.models import AssignmentStatus, ExcavatorPlacement, HaulAssignment, HaulAssignmentHandoff
 from core.production_time import BUSINESS_TIME_ZONE
-from references.models import Equipment, EquipmentType
+from references.models import DumpPoint, Equipment, EquipmentType, RockType
 from shifts.models import EmployeeShift
 from trips.dispatcher_duty import FOREGROUND_HEARTBEAT, SESSION_LOGOUT, WindowState, log_dispatcher_action
 from trips.models import DispatcherActionLog, DispatcherActionType, DispatcherDutyTracking, DispatcherDutyWindow
@@ -536,6 +536,12 @@ class DispatcherDutyTests(TestCase):
         truck = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Самосвал'), garage_number='10')
         excavator_type = EquipmentType.objects.create(name='Экскаватор')
         source, destination = [Equipment.objects.create(equipment_type=excavator_type, garage_number=n) for n in ('99', '4')]
+        ExcavatorPlacement.objects.create(
+            excavator=destination, zone=ExcavatorPlacement.Zone.ACTIVE,
+            loading_horizon='120', loading_block='4',
+            work_rock_type=RockType.objects.create(name='Порода контрольного назначения'),
+            work_dump_point=DumpPoint.objects.create(name='Разгрузка контрольного назначения'),
+        )
         assigned = HaulAssignment.objects.create(truck=truck, excavator=source, assigned_by=self.dispatcher.employee,
                                                  status=AssignmentStatus.ACCEPTED, accepted_at=timezone.now())
         payload = {'action': 'assign', 'truck_id': truck.pk, 'excavator_id': destination.pk,

@@ -1,0 +1,16 @@
+<div class="pilot-slot">
+  <strong class="pilot-shift">{{ label }}</strong>
+  {% if evidence and evidence.code != 'future' %}
+    <details class="pilot-evidence">
+      <summary><span class="pilot-verdict pilot-verdict-{{ evidence.code }}">{{ evidence.label }}</span>{% if evidence.brief %}<small>{{ evidence.brief }}</small>{% endif %}</summary>
+      <div class="pilot-trace">
+        {% for fact in facts %}<p>{% if fact.name %}<b>{{ fact.name }}</b><br>{% endif %}{{ fact.text }}</p>{% endfor %}
+      </div>
+    </details>
+  {% elif evidence.code == 'future' %}
+    <p class="pilot-empty">{{ evidence.label }}</p>
+  {% else %}
+    {% for fact in facts %}<p>{% if fact.name %}<b>{{ fact.name }}</b><br>{% endif %}{{ fact.text }}</p>{% endfor %}
+  {% endif %}
+  {% if note %}<p class="pilot-note pilot-manual"><b>Пояснение</b><br>{{ note }}</p>{% endif %}
+</div>

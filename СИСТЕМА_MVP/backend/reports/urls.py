@@ -1,4 +1,6 @@
 from django.urls import path
+
+from . import pilot_journal
 from .dispatcher_duty import management_dispatcher_duty, management_dispatcher_history
 from .dispatcher_duty_period import management_dispatcher_period
 from .master_tablet_usage import management_master_tablet_usage
@@ -182,6 +184,15 @@ urlpatterns = [
     path('reports/downtimes/', downtime_report_view, name='downtime_report'),
     path('reports/downtimes/export/', downtime_report_export_view, name='downtime_report_export'),
     path('reports/management/', management_dashboard_view, name='management_dashboard'),
+    path('reports/management/pilot-journal/', pilot_journal.journal, name='management_pilot_journal'),
+    path('reports/management/pilot-journal/daily/', pilot_journal.daily, name='management_pilot_journal_daily'),
+    path('reports/management/pilot-journal/export/', pilot_journal.export, name='management_pilot_journal_export'),
+    path('reports/management/pilot-journal/share/', pilot_journal.share, name='management_pilot_journal_share'),
+    path('reports/management/pilot-journal/share/<int:share_id>/revoke/', pilot_journal.revoke,
+         name='management_pilot_journal_revoke'),
+    path('reports/management/pilot-journal/<str:day>/<str:shift>/', pilot_journal.edit,
+         name='management_pilot_journal_edit'),
+    path('reports/pilot-journal/shared/<str:token>/', pilot_journal.shared, name='pilot_journal_shared'),
     path('reports/management/master-tablets/', management_master_tablet_usage, name='management_master_tablet_usage'),
     path('reports/management/dispatcher-shifts/', management_dispatcher_duty, name='management_dispatcher_duty'),
     path('reports/management/dispatcher-shifts/history/', management_dispatcher_history, name='management_dispatcher_history'),

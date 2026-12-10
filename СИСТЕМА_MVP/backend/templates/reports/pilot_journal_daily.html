@@ -1,0 +1,57 @@
+{% extends "reports/pilot_journal_base.html" %}
+{% load static %}
+{% block title %}Доклад о ходе испытаний{% endblock %}
+{% block extra_head %}
+{{ block.super }}
+<script data-management-tab-script defer src="{% static 'js/pilot-journal-daily.js' %}"></script>
+{% endblock %}
+{% block journal_content %}
+<div class="pilot-daily-tools pilot-no-print">
+  <nav class="pilot-modes" aria-label="Вид отчёта">
+    <strong aria-current="page">Доклад за день</strong>
+    <a href="{{ journal_url }}">Журнал за период</a>
+  </nav>
+  <form method="get" class="pilot-filter">
+    <div>{{ form.day.label_tag }} {{ form.day }} {{ form.day.errors }}</div>
+    <button class="pilot-button" type="submit">Показать</button>
+  </form>
+  {% if slots %}
+    <button class="pilot-button pilot-primary" type="button" data-copy-daily>Скопировать доклад</button>
+    <a class="pilot-button" href="{{ share_url }}">Внешняя копия журнала</a>
+  {% endif %}
+  <span role="status" data-daily-copy-status></span>
+</div>
+{% if slots %}
+<article class="pilot-document pilot-daily" aria-labelledby="pilot-journal-title" data-daily-report>
+  <header class="pilot-letterhead">
+    <p class="pilot-company">ООО «Коппер Рисорсез» · Горный участок № 2</p>
+    <h2 id="pilot-journal-title">Доклад о ходе испытаний</h2>
+    <p class="pilot-report-date">{{ selected_date|date:"j E Y" }} г.</p>
+    <p class="pilot-addressee">Начальнику Горного участка № 2 · Ответственный за испытания — Сергеев В. В.</p>
+  </header>
+  {% for slot in slots %}
+  <section class="pilot-daypart">
+    <h3>{% if slot.kind == 'day' %}Дневная смена{% else %}Ночная смена{% endif %}</h3>
+    {% if slot.phase == 'future' and not slot.entry and slot.master_evidence.code == 'future' and slot.dispatcher_evidence.code == 'future' %}
+      <p class="pilot-unfilled">Смена предстоит.</p>
+    {% elif not slot.entry %}
+      <p class="pilot-unfilled">Итог, меры и сведения о жалобах пока не внесены.</p>
+      <p class="pilot-auto-line">Горный мастер по ЕКИС — {{ slot.master_evidence.brief|default:slot.master_evidence.label|lower }}.<br>Диспетчер по ЕКИС — {{ slot.dispatcher_evidence.brief|default:slot.dispatcher_evidence.label|lower }}.{% if slot.last_operation %} Последняя операция в {{ slot.last_operation }}.{% endif %}</p>
+    {% else %}
+      <dl class="pilot-account">
+        <dt>Итог</dt><dd class="pilot-outcome">{{ slot.entry.conclusion|default:"Итог ещё не внесён." }}</dd>
+        <dt>Принятые меры</dt><dd>{{ slot.entry.measures|default:"Меры не указаны." }}</dd>
+        <dt>Горный мастер</dt><dd>{% if slot.entry.master_note %}{{ slot.entry.master_note }}<br>{% endif %}<span class="pilot-auto-line">{{ slot.master_evidence.brief|default:slot.master_evidence.label }} (ЕКИС).</span></dd>
+        <dt>Горный диспетчер</dt><dd>{% if slot.entry.dispatcher_note %}{{ slot.entry.dispatcher_note }}<br>{% endif %}<span class="pilot-auto-line">{{ slot.dispatcher_evidence.brief|default:slot.dispatcher_evidence.label }} (ЕКИС).{% if slot.last_operation %} Последняя в {{ slot.last_operation }}.{% endif %}</span></dd>
+        <dt>Жалобы</dt><dd>{% if slot.has_complaints %}{% if slot.driver_count == 0 and slot.excavator_count == 0 and not slot.entry.complaints %}Жалоб нет.{% else %}Водители — {{ slot.driver_count|default_if_none:"нет сведений" }}. Экскаваторщики — {{ slot.excavator_count|default_if_none:"нет сведений" }}.{% endif %}{% if slot.entry.complaints %}<br>{{ slot.entry.complaints }}{% endif %}{% else %}Сведения не внесены.{% endif %}</dd>
+      </dl>
+    {% endif %}
+  </section>
+  {% endfor %}
+  <p class="pilot-issued">Сформировано {{ generated_at|date:"d.m.Y H:i" }} (Владивосток)</p>
+</article>
+<nav class="pilot-daily-edits pilot-no-print" aria-label="Записи за смену">
+  {% for slot in slots %}{% if slot.edit_url %}<a class="pilot-button" href="{{ slot.edit_url }}">Дополнить {% if slot.kind == 'day' %}дневную{% else %}ночную{% endif %} смену</a>{% endif %}{% endfor %}
+</nav>
+{% endif %}
+{% endblock %}
