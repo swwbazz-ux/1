@@ -362,7 +362,9 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             ['Отказов Тестовый Сотрудник', end, 'не согласован', ''],
             ['Пробелов', end, 'согласован', ''],
         ])
-        self.assertRedirects(checked, url + '#preparation-extensions')
+        self.assertRedirects(checked, url + '?source=extensions')
+        self.assertContains(checked, 'К свободным койкам')
+        self.assertNotContains(checked, 'Кто заезжает')
         self.assertEqual(checked.context['preparation_queue']['revision'], arrival_revision)
         self.assertEqual(checked.context['extension_review']['counts'],
                          {'ready': 1, 'review': 3, 'placed': 1, 'declined': 1})
@@ -392,6 +394,17 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(fresh.context['extension_review']['counts'], {'review': 2})
         self.assertContains(fresh, 'Сотрудник указан несколько раз.', count=2)
 
+    def test_external_data_menu_and_board_required_message(self):
+        url = reverse('next_housing_import')
+        response = self.client.get(url, {'source': 'choose'})
+        for source in ('arrivals', 'previous', 'extensions'):
+            self.assertContains(response, f'{url}?source={source}')
+        self.assertContains(response, reverse('settlement_current_housing_import'))
+        for source in ('arrivals', 'extensions'):
+            response = self.client.get(url, {'source': source})
+            self.assertContains(response, 'Сначала создайте карту следующего заезда')
+            self.assertContains(response, 'Открыть следующий заезд')
+
     def test_arrival_excel_copies_clear_beds_and_guides_exceptions(self):
         board = self.create_board()
         original = list(EmployeeBedOccupancy.objects.values())
@@ -415,14 +428,28 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         previous.close()
 
         url = reverse('next_housing_import')
-        preview = self.client.post(url, {
+        previous_url = url + '?source=previous'
+        arrivals_url = url + '?source=arrivals'
+        previous_review = self.client.post(previous_url, {
+            'action': 'preview',
+            'workbook': SimpleUploadedFile('past.xlsx', previous_data.getvalue()),
+        }, follow=True)
+        self.assertContains(previous_review, 'Загрузить список заезда')
+        self.assertNotContains(previous_review, 'Добавить в подготовительную карту')
+        self.assertContains(self.client.get(arrivals_url), 'past.xlsx')
+        preview = self.client.post(arrivals_url, {
             'action': 'preview',
             'arrivals': SimpleUploadedFile('arrival.xlsx', roster_data.getvalue()),
-            'workbook': SimpleUploadedFile('past.xlsx', previous_data.getvalue()),
         }, follow=True)
         self.assertContains(preview, 'Перенести готовые места (1)')
         queue = preview.context['preparation_queue']
         self.assertEqual((queue['total'], queue['remaining'], queue['review_count']), (3, 3, 2))
+        self.client.post(previous_url, {
+            'action': 'preview',
+            'workbook': SimpleUploadedFile('replacement.xlsx', previous_data.getvalue()),
+        })
+        retained = self.client.get(arrivals_url).context['preparation_queue']
+        self.assertEqual(retained['revision'], queue['revision'])
         board.refresh_from_db()
         self.assertEqual(board.beds, {})
         post_data = {

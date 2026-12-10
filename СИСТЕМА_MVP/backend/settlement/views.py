@@ -736,7 +736,7 @@ def settlement_current_housing_import_view(request):
             return JsonResponse({'message': 'Черновик изменился. Обновите страницу сверки.'}, status=409)
         return JsonResponse({'results': search_housing_subjects(request.GET['identity_search'])})
     saved = None
-    context = {'access': access, 'clerk_active_section': 'settlement'}
+    context = {'access': access, 'clerk_active_section': 'external-data'}
     status = 200
     posted = request.method == 'POST'
     form = CurrentHousingWorkbookForm(request.POST if posted else None, request.FILES if posted else None)
@@ -1665,12 +1665,19 @@ class PreparationExtensionWorkbookForm(CurrentHousingWorkbookForm):
 def next_housing_import_view(request):
     access = settlement_clerk_access_from_request(request)
     if not access:
-        return redirect(f'{reverse("clerk_login")}?{urlencode({"next": request.path})}')
+        return redirect(f'{reverse("clerk_login")}?{urlencode({"next": request.get_full_path()})}')
+    source = request.GET.get('source', '')
+    if source == 'choose' and request.method == 'GET':
+        return render(request, 'settlement/external_data.html', {
+            'access': access, 'clerk_active_section': 'external-data',
+        })
     action = request.POST.get('action') if request.method == 'POST' else None
     uploading = action == 'preview'
     form = PreviousHousingWorkbookForm(request.POST if uploading else None, request.FILES if uploading else None)
     board = HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).first()
     uploading_extensions = action == 'preview_extensions'
+    if uploading_extensions:
+        source = 'extensions'
     extension_form = PreparationExtensionWorkbookForm(
         request.POST if uploading_extensions else None,
         request.FILES if uploading_extensions else None,
@@ -1692,7 +1699,7 @@ def next_housing_import_view(request):
                     CurrentHousingDraft.from_workbook(file.name, payload, board.arrival_from)
                     .with_review({'extensions': rows})
                 )
-            return redirect(reverse('next_housing_import') + '#preparation-extensions')
+            return redirect(reverse('next_housing_import') + '?source=extensions')
     except ValidationError as exc:
         extension_error = ' '.join(exc.messages)
         extension_status = 400
@@ -1706,7 +1713,10 @@ def next_housing_import_view(request):
             extension_error = extension_error or 'Не удалось открыть список продлёнщиков.'
             extension_status = 503
     legacy = CurrentHousingDraftStorage(access.pk, next_arrival=True)
-    storage = preparation_import_storage(board) if board else legacy
+    previous_storage = CurrentHousingDraftStorage(board.pk, previous=True) if board else legacy
+    arrival_storage = preparation_import_storage(board) if board else legacy
+    storage = previous_storage if source == 'previous' else arrival_storage
+    saved_previous = None
     error = ''
     status = 200
     draft = None
@@ -1714,34 +1724,50 @@ def next_housing_import_view(request):
     try:
         with storage.locked():
             draft = storage.load()
-            if draft is None and board:
+            if draft is None and board and source != 'previous':
                 draft = legacy.load()
+            if source == 'arrivals' and board:
+                saved_previous = previous_storage.load()
             if uploading and form.is_valid():
                 file = form.cleaned_data['workbook']
                 arrivals = form.cleaned_data['arrivals']
+                if source == 'previous' and not file:
+                    raise ValidationError('Выберите Excel с прежним расселением.')
+                if source == 'arrivals' and not arrivals:
+                    raise ValidationError('Выберите Excel со списком заезда.')
+                if arrivals and source == 'previous':
+                    raise ValidationError('Откройте «Список заезда» для загрузки заезжающих.')
                 if arrivals and not board:
                     raise ValidationError('Сначала создайте подготовительную карту в разделе «Следующий заезд».')
-                as_of = form.cleaned_data['as_of'] or (
-                    preparation_snapshot_date(board) if board else production_work_date(timezone.now())
-                )
-                workbook = file.read(MAX_FILE_SIZE + 1) if file else b''
+                as_of = form.cleaned_data['as_of']
+                workbook, filename = b'', ''
+                if file:
+                    workbook, filename = file.read(MAX_FILE_SIZE + 1), file.name
+                elif arrivals and saved_previous:
+                    workbook, filename = saved_previous.workbook, saved_previous.filename
+                    as_of = as_of or saved_previous.as_of
+                if as_of is None:
+                    as_of = preparation_snapshot_date(board) if board else production_work_date(timezone.now())
                 candidate = CurrentHousingDraft.from_workbook(
                     arrivals.name if arrivals else file.name, workbook, as_of,
                 )
                 if arrivals:
                     review = build_preparation_import(
                         arrivals=arrivals.read(MAX_FILE_SIZE + 1), housing=workbook,
-                        filename=file.name if file else '', as_of=as_of,
+                        filename=filename, as_of=as_of,
                     )
                 else:
                     review = next_housing_snapshot(candidate)
                 # A verification opens a new review. Existing beds are never rewritten.
                 storage.save(candidate.with_review(review))
-                return redirect(reverse('next_housing_import') + ('' if arrivals else '?previous=1'))
+                query = f'?source={source}' if source in ('arrivals', 'previous') else ('' if arrivals else '?previous=1')
+                return redirect(reverse('next_housing_import') + query)
             if action in ('apply_to_preparation', 'save'):
                 if not draft or request.POST.get('revision') != draft.revision:
                     raise ValidationError('Файл для сверки изменился. Проверьте открытый предпросмотр.')
                 if action == 'apply_to_preparation':
+                    if source == 'previous':
+                        raise ValidationError('Сначала сверьте прежние койки со списком заезда.')
                     entries = (preparation_queue(board, draft)['ready']
                                if draft.review.get('guided') and board else draft.review['entries'])
                     added, skipped = fill_preparation_from_excel(
@@ -1771,14 +1797,16 @@ def next_housing_import_view(request):
     recent = SettlementWatchTemplate.objects.filter(snapshot__source_kind='next_excel').defer('snapshot')[:20]
     queue = preparation_queue(board, draft)
     return render(request, 'settlement/next_housing_import.html', {
-        'access': access, 'clerk_active_section': 'settlement', 'form': form, 'draft': draft,
+        'access': access, 'clerk_active_section': 'external-data', 'form': form, 'draft': draft,
+        'import_source': source, 'saved_previous': saved_previous,
         'template_name': name or (draft.filename.rsplit('.', 1)[0][:128] if draft else ''),
         'recent': recent, 'error': error, 'preparation': board,
         'preparation_queue': queue,
         'already_prepared': queue['total'] - queue['remaining'] if queue else 0,
-        'show_previous': request.GET.get('previous') == '1' or action in ('apply_to_preparation', 'save'),
+        'show_previous': source == 'previous' or request.GET.get('previous') == '1' or action in ('apply_to_preparation', 'save'),
         'show_upload': request.GET.get('upload') == '1' or uploading,
         'extension_form': extension_form, 'extension_error': extension_error,
+        'show_extension_upload': request.GET.get('upload') == '1' or uploading_extensions,
         'extension_review': preparation_extension_review(board, extension_draft, draft) if board else None,
     }, status=400 if form.errors or extension_form.errors else max(status, extension_status))
 

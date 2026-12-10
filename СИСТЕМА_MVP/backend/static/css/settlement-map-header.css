@@ -45,15 +45,6 @@
 [data-settlement-root] .admin-console-identity em { font-size: 10px; }
 [data-settlement-root] .admin-console-main { display: block; grid-column: 2; grid-row: 1; }
 
-/* The role is already visible under the operator's name. Keep its heading for navigation. */
-[data-settlement-root] .admin-console-title {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-}
-
 [data-settlement-root] .admin-console-nav {
     display: flex;
     flex-wrap: wrap;
@@ -428,14 +419,14 @@
     line-height: 1.15;
 }
 
-.settlement-resident-lists [data-preparation-queue-open] {
+.settlement-resident-lists :is([data-preparation-queue-open], [data-preparation-extensions]) {
     display: flex;
     align-items: center;
     text-decoration: none;
 }
 
 [data-showing-preparation] .settlement-resident-lists:has([data-preparation-queue-open]) [data-unsettled-panel-toggle],
-.settlement-resident-lists [data-preparation-queue-open][hidden] { display: none; }
+.settlement-resident-lists :is([data-preparation-queue-open], [data-preparation-extensions])[hidden] { display: none; }
 .settlement-resident-lists .settlement-work-badge i { display: none; }
 .settlement-resident-lists .settlement-work-badge b { background: var(--admin-gray-soft); color: var(--admin-ink); }
 .settlement-resident-lists .settlement-watch-extensions summary { white-space: normal; }
@@ -617,7 +608,7 @@
 
 @media (max-width: 720px) {
     [data-settlement-root] .clerk-workplace-header { padding: 3px 6px; }
-    [data-settlement-root] .admin-console-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+    [data-settlement-root] .admin-console-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     [data-settlement-root] .admin-console-nav :is(a, button) { min-height: 44px; padding: 3px 8px; font-size: 12px; }
     [data-settlement-root] .clerk-console-actions :is(a, button) { min-height: 44px; }
     [data-settlement-root] .clerk-console-actions { grid-template-columns: 44px auto; }

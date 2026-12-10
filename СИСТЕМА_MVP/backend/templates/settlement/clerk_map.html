@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v12-search-conflict">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v13-external-data">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v7-bed-fit">
 {% endblock %}
@@ -80,14 +80,6 @@
                 {% endif %}
             </nav>
             <div class="settlement-map-entry__excel" data-current-excel role="group" aria-label="Файлы и шаблон текущей вахты">
-                <a class="settlement-excel-icon" href="{% url 'settlement_current_housing_import' %}"
-                   data-preparation-href="{% url 'next_housing_import' %}"
-                   aria-label="Загрузить из Excel" title="Загрузить из Excel">
-                    <svg viewBox="0 0 30 26" aria-hidden="true" focusable="false">
-                        <path d="M3 2h11l5 5v17H3z M14 2v5h5 M6 11h10v8H6z M6 15h10 M11 11v8"/>
-                        <path d="M25 18V8m-4 4 4-4 4 4"/>
-                    </svg>
-                </a>
                 <a class="settlement-excel-icon" href="{% url 'settlement_current_housing_export' %}"
                    data-preparation-href="{% url 'settlement_current_housing_export' %}?mode=next"
                    aria-label="Скачать в Excel" title="Скачать в Excel">
@@ -237,6 +229,10 @@
                         aria-expanded="false">
                     Внешние жильцы
                 </button>
+                {% if housing_preparation.draft %}
+                <a class="settlement-work-badge" data-preparation-extensions hidden
+                   href="{% url 'next_housing_import' %}?source=extensions">Продлёнщики</a>
+                {% endif %}
                 <details class="settlement-watch-extensions" data-watch-extensions>
                     <summary><span>На продлении</span> <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></summary>
                     <div class="settlement-watch-extensions__content">
@@ -1276,7 +1272,7 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v7-project"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v58-room-pulse"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v59-external-data"></script>
 <script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v8-crew-preview"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

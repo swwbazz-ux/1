@@ -33,8 +33,10 @@ class CurrentHousingDraft:
 
 
 class CurrentHousingDraftStorage:
-    def __init__(self, access_id, *, next_arrival=False, preparation=False, extensions=False):
-        if extensions:
+    def __init__(self, access_id, *, next_arrival=False, preparation=False, extensions=False, previous=False):
+        if previous:
+            folder = 'preparation_previous'
+        elif extensions:
             folder = 'preparation_extensions'
         elif preparation:
             folder = 'preparation_import'

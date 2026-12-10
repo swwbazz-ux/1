@@ -1,0 +1,38 @@
+{% extends "clerk/base.html" %}
+{% load static %}
+{% block title %}Загрузить внешние данные{% endblock %}
+{% block clerk_extra_head %}
+<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v14-external-data">
+{% endblock %}
+{% block clerk_content %}
+<main class="admin-console-page housing-import arrival-import">
+  <header class="arrival-import__header">
+    <div>
+      <h1>Загрузить внешние данные</h1>
+      <p>Что вы хотите загрузить?</p>
+    </div>
+  </header>
+  <section class="arrival-import__panel" aria-labelledby="external-data-next">
+    <h2 id="external-data-next">Следующий заезд</h2>
+    <div class="arrival-import__files">
+      <a class="arrival-import__file" href="{% url 'next_housing_import' %}?source=arrivals">
+        <strong>Список заезда</strong><span>Кто приедет на вахту</span>
+      </a>
+      <a class="arrival-import__file" href="{% url 'next_housing_import' %}?source=previous">
+        <strong>Прежнее расселение</strong><span>Кто на какой койке жил в прошлую вахту</span>
+      </a>
+      <a class="arrival-import__file" href="{% url 'next_housing_import' %}?source=extensions">
+        <strong>Продлёнщики</strong><span>Кто остаётся на следующую вахту</span>
+      </a>
+    </div>
+  </section>
+  <section class="arrival-import__panel" aria-labelledby="external-data-current">
+    <h2 id="external-data-current">Действующая вахта</h2>
+    <div class="arrival-import__files">
+      <a class="arrival-import__file" href="{% url 'settlement_current_housing_import' %}">
+        <strong>Действующее расселение</strong><span>Сверить текущие заселения и выезды</span>
+      </a>
+    </div>
+  </section>
+</main>
+{% endblock %}

@@ -31,6 +31,8 @@
                {% if clerk_active_section == 'routing' %}class="is-active" aria-current="page"{% endif %}>Готово к расселению</a>
             <a href="{% url 'settlement_fund' %}"
                {% if clerk_active_section == 'fund' %}class="is-active" aria-current="page"{% endif %}>Жилфонд</a>
+            <a href="{% url 'next_housing_import' %}?source=choose"
+               {% if clerk_active_section == 'external-data' %}class="is-active" aria-current="page"{% endif %}>Загрузить внешние данные</a>
         </nav>
     </section>
 

@@ -1388,6 +1388,25 @@
     background: var(--admin-panel-soft);
 }
 
+a.arrival-import__file {
+    color: var(--admin-ink);
+    text-decoration: none;
+}
+
+a.arrival-import__file span {
+    color: var(--admin-muted);
+    font-size: 0.9rem;
+}
+
+a.arrival-import__file:hover {
+    border-color: var(--admin-green);
+    background: var(--admin-green-soft);
+}
+
+a.arrival-import__file:hover strong {
+    text-decoration: underline;
+}
+
 .arrival-import__file label {
     display: flex;
     align-items: center;

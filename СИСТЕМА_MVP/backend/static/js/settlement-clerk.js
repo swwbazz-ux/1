@@ -1631,12 +1631,12 @@
         if (currentExcel) currentExcel.hidden = activeMapMode === "next" && !showingPreparation;
         const housingWork = root.querySelector("#housing-watch-work");
         if (housingWork) housingWork.hidden = activeMapMode === "next";
+        const preparationExtensions = root.querySelector("[data-preparation-extensions]");
+        if (preparationExtensions) preparationExtensions.hidden = !showingPreparation;
         if (watchExtensionDetails) {
-            watchExtensionDetails.hidden = activeMapMode === "next" && !showingPreparation;
-            watchExtensionDetails.inert = showingPreparation;
-            if (watchExtensionCount) watchExtensionCount.textContent = showingPreparation
-                ? "—" : watchExtensionList.children.length;
-            if (showingPreparation) watchExtensionDetails.open = false;
+            watchExtensionDetails.hidden = activeMapMode === "next";
+            if (watchExtensionDetails.hidden) watchExtensionDetails.open = false;
+            if (watchExtensionCount) watchExtensionCount.textContent = watchExtensionList.children.length;
         }
         if (watchTemplateButton) watchTemplateButton.hidden = activeMapMode === "next" && !showingPreparation;
         mapModeButtons.forEach(function (button) {
@@ -1656,12 +1656,14 @@
         }
     }
 
-    if (vacancyToggle) {
-        vacancyToggle.addEventListener("click", function () {
-            const active = root.classList.toggle("is-focusing-vacancies");
-            vacancyToggle.setAttribute("aria-pressed", String(active));
-        });
+    function setVacancyFocus(active) {
+        root.classList.toggle("is-focusing-vacancies", active);
+        vacancyToggle?.setAttribute("aria-pressed", String(active));
     }
+
+    vacancyToggle?.addEventListener("click", function () {
+        setVacancyFocus(!root.classList.contains("is-focusing-vacancies"));
+    });
 
     if (watchTemplateButton) {
         const dialog = root.querySelector("[data-watch-template-dialog]");
@@ -3772,6 +3774,7 @@
     applyFilters();
     var entryParams = new URLSearchParams(window.location.search);
     setMapMode(entryParams.get("mode"));
+    if (showingPreparation && entryParams.get("vacancies") === "1") setVacancyFocus(true);
     var requestedBed = entryParams.get("bed");
     if (requestedBed && activeMapMode === "current") {
         var proposedBed = root.querySelector('#settlement-map-list [data-bed-id="' + CSS.escape(requestedBed) + '"]');
