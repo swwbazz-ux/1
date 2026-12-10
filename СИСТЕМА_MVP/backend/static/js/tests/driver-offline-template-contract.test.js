@@ -48,7 +48,7 @@ test("current Driver shell precaches the durable runtime and exact authenticated
     assert.match(views, /hasValidatedCurrentShell/);
     const coreAssets = views.match(/const CORE_ASSETS = \[([\s\S]*?)\];/)[1];
     assert.doesNotMatch(coreAssets, /APP_SHELL_URL|LEGACY_SHELL_URL/);
-    assert.match(roleApps, /shell_version='driver-mobile-shell-v400'/);
+    assert.match(roleApps, /shell_version='driver-mobile-shell-v401'/);
 });
 
 test("a legacy loaded shell reloads before adopting a fragment that requires newer assets", () => {

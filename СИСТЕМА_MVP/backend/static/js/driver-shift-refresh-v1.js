@@ -130,6 +130,11 @@ window.applyOperationalStateRefresh = function (context) {
             var unchanged = freshSnapshot.full === baseSnapshot.full;
             var ownDowntimeOnly = !unchanged
                 && freshSnapshot.core === baseSnapshot.core
+                // Более свежий фрагмент может уже содержать изменения справочника,
+                // которых ещё нет среди событий запрошенной версии.
+                && targetVersion > 0
+                && Number(payload.version) === targetVersion
+                && Number(payload.snapshot_version || payload.version) === targetVersion
                 && refreshEventsAreOwnDowntime(context);
             if (unchanged || ownDowntimeOnly) {
                 window.driverAppliedFragmentSnapshot = freshSnapshot;

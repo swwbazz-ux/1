@@ -5,6 +5,7 @@
 {% block body_class %}dispatcher-control-screen{% endblock %}
 {% block app_stylesheets %}
 <link rel="stylesheet" href="{% static 'css/dispatcher-catalog-v1.css' %}?v={{ static_asset_release }}">
+{% if downtime_audiences %}<link rel="stylesheet" href="{% static 'css/downtime-state-picker-v1.css' %}?v={{ static_asset_release }}">{% endif %}
 {% endblock %}
 
 {% block body %}
@@ -27,7 +28,11 @@
         {% if downtime_audiences %}
             <nav class="dispatcher-catalog-sections dispatcher-catalog-audiences" aria-label="Для кого причина простоя">
                 {% for code, labels in downtime_audiences %}
-                    <a href="{% url 'dispatcher_catalog_downtimes' code %}"{% if code == audience %} aria-current="page"{% endif %}>{{ labels.0 }}</a>
+                    <a href="{% url 'dispatcher_catalog_downtimes' code %}"{% if code == audience %} aria-current="page"{% endif %}>
+                        {% if code != 'excavator' %}{% include 'includes/dispatcher_catalog_icon.html' with icon='trucks' %}{% endif %}
+                        {% if code != 'driver' %}{% include 'includes/dispatcher_catalog_icon.html' with icon='excavators' %}{% endif %}
+                        {{ labels.0 }}
+                    </a>
                 {% endfor %}
             </nav>
         {% endif %}
@@ -36,23 +41,27 @@
             <p class="dispatcher-catalog-feedback{% if message.level_tag == 'success' %} is-success{% endif %}" role="status">{{ message }}</p>
         {% endfor %}
 
-        <div class="dispatcher-catalog-grid">
+        <div class="dispatcher-catalog-grid{% if downtime_audiences %} dispatcher-reason-grid{% endif %}">
             <section class="dispatcher-catalog-panel dispatcher-catalog-list" aria-labelledby="catalog-list-title">
                 <div class="dispatcher-catalog-list-header">
-                    <h2 id="catalog-list-title">{{ section.title }} <small>{{ rows|length }}</small></h2>
+                    <div class="dispatcher-catalog-title">
+                        <h2 id="catalog-list-title">{{ section.title }} <small>{{ rows|length }}</small></h2>
+                        {% if downtime_audiences %}<a class="dispatcher-catalog-button" href="{% if editing_reason %}{{ section_url }}{% if query %}?q={{ query|urlencode }}{% endif %}{% endif %}#reason-editor">+ Добавить причину</a>{% endif %}
+                    </div>
                     <form class="dispatcher-catalog-search" method="get" action="{{ section_url }}" role="search" autocomplete="off">
                         <input type="search" name="q" value="{{ query }}" placeholder="Поиск по справочнику" aria-label="Поиск по справочнику" maxlength="160">
                         <button class="dispatcher-catalog-button" type="submit">Найти</button>
                         {% if query %}<a href="{{ section_url }}">Сбросить</a>{% endif %}
                     </form>
                 </div>
-                {% if rows %}
+                {% if downtime_audiences and rows %}
+                    {% include 'includes/dispatcher_downtime_rows.html' with reason_rows=rows %}
+                {% elif rows %}
                     <table>
                         <thead>
                             <tr>
                                 <th scope="col">{{ section.name_label }}</th>
                                 {% if section.detail_label %}<th scope="col">{{ section.detail_label }}</th>{% endif %}
-                                {% if downtime_audiences %}<th class="dispatcher-catalog-actions-cell" scope="col">Действия</th>{% endif %}
                             </tr>
                         </thead>
                         <tbody>
@@ -60,8 +69,7 @@
                                 <tr>
                                     <th scope="row">
                                         {{ row.name }}
-                                        {% if downtime_audiences and row.detail and row.detail != row.name %}<small>На кнопке: {{ row.detail }}</small>{% endif %}
-                                        {% if not row.active %}<small>{% if downtime_audiences %}Убрана из списка{% else %}Не используется{% endif %}</small>{% endif %}
+                                        {% if not row.active %}<small>Не используется</small>{% endif %}
                                     </th>
                                     {% if section.detail_label %}
                                         <td>
@@ -73,47 +81,41 @@
                                             {% endif %}
                                         </td>
                                     {% endif %}
-                                    {% if downtime_audiences %}
-                                        <td class="dispatcher-catalog-actions-cell">
-                                            {% if row.edit_url %}
-                                                <div class="dispatcher-catalog-row-actions">
-                                                    <a class="dispatcher-catalog-button" href="{{ row.edit_url }}">Редактировать</a>
-                                                    <form method="post" action="{{ row.edit_url }}">
-                                                        {% csrf_token %}
-                                                        {% if row.active %}
-                                                            <button class="dispatcher-catalog-button is-remove" type="submit" name="action" value="remove"
-                                                                data-confirm="Убрать причину «{{ row.name }}» из рабочего списка? Зарегистрированные простои сохранятся.">Убрать из списка</button>
-                                                        {% else %}
-                                                            <button class="dispatcher-catalog-button" type="submit" name="action" value="restore">Вернуть в список</button>
-                                                        {% endif %}
-                                                    </form>
-                                                </div>
-                                            {% else %}
-                                                <small>Управляется в админке</small>
-                                            {% endif %}
-                                        </td>
-                                    {% endif %}
                                 </tr>
                             {% endfor %}
                         </tbody>
                     </table>
                 {% elif query %}
-                    <p class="dispatcher-catalog-empty">По запросу «{{ query }}» ничего не найдено.</p>
+                    {% if not archived_rows %}<p class="dispatcher-catalog-empty">По запросу «{{ query }}» ничего не найдено.</p>{% endif %}
                 {% else %}
                     <p class="dispatcher-catalog-empty">Записей пока нет.</p>
                 {% endif %}
+                {% if archived_rows %}
+                    <details class="dispatcher-reason-archive" {% if query or editing_reason and not form.instance.is_active %}open{% endif %}>
+                        <summary>Убраны из выбора ({{ archived_rows|length }})</summary>
+                        {% include 'includes/dispatcher_downtime_rows.html' with reason_rows=archived_rows %}
+                    </details>
+                {% endif %}
             </section>
 
-            <section class="dispatcher-catalog-panel dispatcher-catalog-create" aria-labelledby="catalog-create-title">
-                <h2 id="catalog-create-title">{% if editing_reason %}Редактировать причину{% else %}{{ section.add_label }}{% endif %}</h2>
+            <section class="dispatcher-catalog-panel dispatcher-catalog-create" {% if downtime_audiences %}id="reason-editor" tabindex="-1"{% endif %} aria-labelledby="catalog-create-title">
+                <h2 id="catalog-create-title">{% if editing_reason and not form.instance.is_active %}Архивная причина{% elif editing_reason %}Редактировать причину{% else %}{{ section.add_label }}{% endif %}</h2>
                 {% if audience_hint %}<p class="dispatcher-catalog-audience-note">{{ audience_hint }}</p>{% endif %}
-                <form method="post" action="{{ form_url }}" autocomplete="off">
+                {% if editing_reason and not form.instance.is_active %}
+                    <strong class="dispatcher-reason-name">{{ form.instance.name }}</strong>
+                    <p class="dispatcher-catalog-audience-note">Убрана из выбора</p>
+                {% else %}
+                <form method="post" action="{{ form_url }}{% if query %}?q={{ query|urlencode }}{% endif %}" autocomplete="off">
                     {% csrf_token %}
                     {% if form.non_field_errors %}
                         <div class="dispatcher-catalog-errors" role="alert">{{ form.non_field_errors }}</div>
                     {% endif %}
                     {% for field in catalog_fields %}
-                        {% include "includes/dispatcher_catalog_field.html" %}
+                        {% if downtime_audiences and field.name == 'equipment_state' %}
+                            {% include 'includes/downtime_state_picker.html' with options=form.state_options %}
+                        {% else %}
+                            {% include "includes/dispatcher_catalog_field.html" %}
+                        {% endif %}
                     {% endfor %}
                     {% if volume_fields %}
                         <fieldset class="dispatcher-catalog-volumes">
@@ -123,11 +125,29 @@
                             {% endfor %}
                         </fieldset>
                     {% endif %}
+                    {% if downtime_audiences %}
+                        <div class="dispatcher-reason-preview" data-reason-preview hidden>
+                            <small>Кнопка в приложении</small>
+                            <span><i class="downtime-state-dot" aria-hidden="true"></i><b></b></span>
+                        </div>
+                    {% endif %}
                     <div class="dispatcher-catalog-form-actions">
-                        <button class="dispatcher-catalog-button is-primary" type="submit">{% if editing_reason %}Сохранить{% else %}{{ section.add_label }}{% endif %}</button>
-                        {% if editing_reason %}<a class="dispatcher-catalog-button" href="{{ section_url }}">Отмена</a>{% endif %}
+                        <button class="dispatcher-catalog-button is-primary" type="submit">{% if downtime_audiences %}Применить{% else %}{{ section.add_label }}{% endif %}</button>
+                        {% if editing_reason %}<a class="dispatcher-catalog-button" href="{{ section_url }}{% if query %}?q={{ query|urlencode }}{% endif %}">Отмена</a>{% endif %}
                     </div>
                 </form>
+                {% endif %}
+                {% if editing_reason %}
+                    <form class="dispatcher-reason-status" method="post" action="{{ form_url }}{% if query %}?q={{ query|urlencode }}{% endif %}">
+                        {% csrf_token %}
+                        {% if form.instance.is_active %}
+                            <button class="dispatcher-catalog-button is-remove" type="submit" name="action" value="remove"
+                                data-confirm="Убрать «{{ form.instance.name }}» из выбора? Записанные простои останутся в истории.">Убрать из выбора</button>
+                        {% else %}
+                            <button class="dispatcher-catalog-button is-primary" type="submit" name="action" value="restore">Вернуть в выбор</button>
+                        {% endif %}
+                    </form>
+                {% endif %}
             </section>
         </div>
     </div>
@@ -147,6 +167,21 @@
             localStorage.setItem("dispatcher-theme", theme);
             applyTheme(theme);
         });
+        const preview = catalog.querySelector("[data-reason-preview]");
+        if (preview) {
+            const form = preview.closest("form");
+            function updatePreview() {
+                const label = (form.elements.short_label?.value || form.elements.name.value).trim();
+                const selectedDot = form.querySelector(".downtime-state-choice input:checked + span i");
+                preview.hidden = !(label && selectedDot);
+                if (!preview.hidden) {
+                    preview.querySelector("i").dataset.tone = selectedDot.dataset.tone;
+                    preview.querySelector("b").textContent = label;
+                }
+            }
+            form.addEventListener("input", updatePreview);
+            updatePreview();
+        }
     })();
 </script>
 {% endblock %}

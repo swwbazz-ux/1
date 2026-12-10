@@ -9,7 +9,7 @@ from assignments.models import (
     HaulAssignment,
 )
 from downtimes.models import DowntimeEvent, DowntimeReason
-from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentType, LoadingPoint, RockType, TruckCapacityRule
+from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentState, EquipmentType, LoadingPoint, RockType, TruckCapacityRule
 from shifts.models import EmployeeShift
 from trips.models import Trip
 from users.models import Employee, EmployeeAccess, Role
@@ -24,6 +24,7 @@ PRODUCTION_STATE_MODELS = (
     Equipment,
     EquipmentType,
     EquipmentModel,
+    EquipmentState,
     RockType,
     DumpPoint,
     LoadingPoint,
@@ -43,6 +44,7 @@ EVENT_TYPE_BY_MODEL = {
     Equipment: 'equipment_changed',
     EquipmentType: 'reference_changed',
     EquipmentModel: 'reference_changed',
+    EquipmentState: 'reference_changed',
     RockType: 'reference_changed',
     DumpPoint: 'reference_changed',
     LoadingPoint: 'reference_changed',

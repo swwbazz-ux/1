@@ -10,7 +10,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -4693,7 +4693,9 @@ def downtime_report_context(request):
         'unloading_waiting_equipment_count': unloading_waiting_equipment_count,
         'unloading_waiting_reconciliation': UNLOADING_WAITING_EXCEL_RECONCILIATION,
         'equipment_choices': Equipment.objects.filter(is_active=True).order_by('equipment_type__name', 'garage_number'),
-        'reason_choices': DowntimeReason.objects.filter(is_active=True).order_by('name'),
+        'reason_choices': DowntimeReason.objects.filter(
+            Q(is_active=True) | Exists(DowntimeEvent.objects.filter(reason_id=OuterRef('pk')))
+        ).order_by('name'),
         'status_choices': [
             {'code': '', 'label': 'Все'},
             {'code': 'open', 'label': 'Открытые'},

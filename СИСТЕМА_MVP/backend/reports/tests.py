@@ -100,6 +100,15 @@ class DowntimeReportCriticalFilterTests(TestCase):
         self.assertEqual(response.context['critical_count'], 1)
         self.assertEqual(response.context['total_count'], 1)
 
+    def test_used_archived_reason_remains_selectable_in_report(self):
+        self.normal_reason.is_active = False
+        self.normal_reason.save(update_fields=['is_active'])
+        unused = DowntimeReason.objects.create(name='Убранная причина без простоев', is_active=False)
+        response = self.client.get(reverse('downtime_report'), {'reason': self.normal_reason.pk})
+        self.assertContains(response, f'{self.normal_reason.name} (в архиве)')
+        self.assertNotContains(response, unused.name)
+        self.assertEqual([row['reason'].pk for row in response.context['rows']], [self.normal_reason.pk])
+
     def test_critical_filter_no_returns_only_normal_events(self):
         response = self.client.get(reverse('downtime_report'), {'critical': 'no'})
         self.assertEqual(response.status_code, 200)

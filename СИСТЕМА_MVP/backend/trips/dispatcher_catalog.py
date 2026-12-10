@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.db import IntegrityError, connection, transaction
@@ -10,6 +11,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from core.models import OperationalStateVersion, lock_production_state
+from downtimes.catalog_forms import downtime_state_label, set_downtime_reason_active
 from downtimes.models import DowntimeReason
 from references.dispatcher_forms import (
     DowntimeCatalogEditForm,
@@ -21,6 +23,7 @@ from references.dispatcher_forms import (
 )
 from references.models import DumpPoint, Equipment, RockType
 from users.active_role import role_session_state
+from users.views import log_admin_action
 
 from .dispatcher_guards import lock_dispatcher_mutation_access
 
@@ -42,6 +45,8 @@ class CatalogRow:
     secondary: object = ''
     active: bool = True
     edit_url: str = ''
+    state_label: str = ''
+    state_color: str = ''
 
 
 SECTIONS = {
@@ -82,6 +87,10 @@ def can_manage_downtime_reason(reason):
     return not reason.show_for_mechanic and not is_reserved_downtime_name(reason.name)
 
 
+def downtime_audit_value(reason):
+    return ' · '.join(filter(None, (reason.name, reason.short_label, reason.effective_equipment_state_code)))
+
+
 def catalog_rows(section, query, audience):
     if section.equipment_type:
         equipment = (
@@ -99,12 +108,21 @@ def catalog_rows(section, query, audience):
             for item in equipment
         ]
     if section.form_class is DowntimeCatalogForm:
-        reasons = downtime_reasons_for_audience(audience).filter(name__icontains=query).order_by('-is_active', 'name')
+        reasons = (
+            downtime_reasons_for_audience(audience)
+            .filter(Q(name__icontains=query) | Q(short_label__icontains=query))
+            .select_related('equipment_state')
+            .order_by('name')
+        )
         return [
             CatalogRow(
                 name=reason.name,
                 detail=reason.short_label,
                 active=reason.is_active,
+                state_label=downtime_state_label(
+                    reason.effective_equipment_state_code, reason.equipment_state.name if reason.equipment_state_id else '',
+                ),
+                state_color=reason.effective_color_group,
                 edit_url=(
                     reverse('dispatcher_catalog_downtime_edit', args=[audience, reason.pk])
                     if can_manage_downtime_reason(reason) else ''
@@ -146,6 +164,8 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
         form_kwargs = {}
         form_url = reverse('dispatcher_catalog_downtime_edit', args=[audience, reason_id])
         reasons = downtime_reasons_for_audience(audience)
+    query = request.GET.get('q', '').strip()[:160]
+    return_url = f'{section_url}?{urlencode({"q": query})}' if query else section_url
     if request.method == 'POST':
         with transaction.atomic():
             if connection.vendor == 'sqlite':
@@ -157,18 +177,19 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
                 return HttpResponseForbidden('Сеанс диспетчера завершён. Войдите снова.')
             lock_production_state()
             action = request.POST.get('action', 'save')
+            previous_value = ''
             if reason_id is not None:
                 reason = get_object_or_404(reasons.select_for_update(), pk=reason_id)
                 if not can_manage_downtime_reason(reason):
                     return HttpResponseForbidden('Эта причина управляется в админке.')
                 if action in {'remove', 'restore'}:
                     active = action == 'restore'
-                    if reason.is_active != active:
-                        reason.is_active = active
-                        reason.save(update_fields=['is_active'])
                     label = 'Причина возвращена' if active else 'Причина убрана из рабочего списка'
+                    if set_downtime_reason_active(reason, active):
+                        log_admin_action(access.employee, label, reason, comment=DOWNTIME_AUDIENCES[audience][1])
                     messages.success(request, f'{label} «{reason.name}».')
-                    return redirect(section_url)
+                    return redirect(return_url)
+                previous_value = downtime_audit_value(reason)
                 form_kwargs['instance'] = reason
             if action != 'save':
                 return HttpResponseBadRequest('Неизвестное действие.')
@@ -181,10 +202,16 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
                     if not form.report_duplicate():
                         raise
                 else:
+                    if section_key == 'downtimes' and (not reason_id or form.has_changed()):
+                        log_admin_action(
+                            access.employee,
+                            'Изменена причина простоя' if reason_id else 'Добавлена причина простоя',
+                            item, previous_value, downtime_audit_value(item), DOWNTIME_AUDIENCES[audience][1],
+                        )
                     label = item.garage_number if section.equipment_type else item.name
                     verb = 'Изменения сохранены' if reason_id is not None else 'Добавлено'
                     messages.success(request, f'{verb}: «{label}».')
-                    return redirect(section_url)
+                    return redirect(return_url)
     else:
         if reason_id is not None:
             reason = get_object_or_404(reasons, pk=reason_id)
@@ -193,8 +220,12 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
             form_kwargs['instance'] = reason
         form = form_class(**form_kwargs)
 
-    query = request.GET.get('q', '').strip()[:160]
     volume_models = getattr(form, 'volume_models', {})
+    rows = catalog_rows(section, query, audience)
+    archived_rows = []
+    if section_key == 'downtimes':
+        archived_rows = [row for row in rows if not row.active]
+        rows = [row for row in rows if row.active]
     return render(request, 'trips/dispatcher_catalog.html', {
         'access': access,
         'section': section,
@@ -203,7 +234,8 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
         'section_url': section_url,
         'form_url': form_url,
         'editing_reason': reason_id is not None,
-        'rows': catalog_rows(section, query, audience),
+        'rows': rows,
+        'archived_rows': archived_rows,
         'query': query,
         'form': form,
         'catalog_fields': [field for field in form if field.name not in volume_models],

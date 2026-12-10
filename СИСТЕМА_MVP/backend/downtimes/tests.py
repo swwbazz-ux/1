@@ -56,6 +56,17 @@ class DowntimeReasonStateSemanticsTests(TestCase):
         self.assertEqual(reason.effective_equipment_state_code, 'breakdown')
         self.assertEqual(reason.effective_color_group, 'red')
 
+    def test_editing_shared_state_color_notifies_workplaces_and_updates_reason(self):
+        state = EquipmentState.objects.get(code='waiting')
+        reason = DowntimeReason.objects.create(name='Ожидание разрешения СВХ', equipment_state=state)
+        previous = OperationalStateEvent.objects.latest('id')
+        state.color_group = EquipmentState.ColorGroup.ORANGE
+        state.save(update_fields=['color_group'])
+        event = OperationalStateEvent.objects.get(id__gt=previous.id)
+        self.assertEqual(event.event_type, 'reference_changed')
+        self.assertEqual(event.object_type, 'EquipmentState')
+        self.assertEqual(DowntimeReason.objects.get(pk=reason.pk).effective_color_group, 'orange')
+
 
 class DriverDowntimeWorkflowTests(TestCase):
     def setUp(self):

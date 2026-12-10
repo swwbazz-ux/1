@@ -63,6 +63,10 @@ from downtimes.driver_workflow import (
     driver_downtime_start_conflict,
     driver_downtime_unavailable_message,
 )
+from downtimes.admin_forms import AdminDowntimeReasonForm
+from downtimes.catalog_forms import (
+    downtime_state_label, is_reserved_downtime_name, lock_downtime_catalog, set_downtime_reason_active,
+)
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import (
     Dormitory,
@@ -2185,6 +2189,14 @@ def system_admin_references_view(request):
     )
 
 
+ADMIN_DOWNTIME_SECTIONS = {
+    'downtime-reasons': ('Общий список простоев', None, 'common'),
+    'truck-driver-downtimes': ('Простои водителя самосвала', 'show_for_truck_driver', 'driver'),
+    'excavator-operator-downtimes': ('Простои машиниста экскаватора', 'show_for_excavator_operator', 'excavator'),
+    'mechanic-downtimes': ('Детальные простои механика', 'show_for_mechanic', 'mechanic'),
+}
+
+
 def get_system_admin_reference_configs():
     return {
         'contractor-organizations': {
@@ -2348,62 +2360,20 @@ def get_system_admin_reference_configs():
             'preview_fields': ['code', 'name', 'short_label', 'color_group', 'semantic_group'],
             'admin_url': '/admin/references/equipmentstate/',
         },
-        'downtime-reasons': {
-            'title': 'Общий список простоев',
-            'section': 'Простои',
-            'model': DowntimeReason,
-            'fields': [
-                'name',
-                'short_label',
-                'equipment_type',
-                'equipment_state',
-                'is_critical',
-                'show_for_truck_driver',
-                'show_for_excavator_operator',
-                'show_for_mechanic',
-                'sort_order',
-                'is_active',
-            ],
-            'search_fields': ['name', 'short_label', 'equipment_type__name', 'equipment_state__name'],
-            'preview_fields': ['short_label', 'equipment_type', 'equipment_state', 'show_for_truck_driver', 'show_for_excavator_operator', 'show_for_mechanic'],
-            'select_related': ['equipment_type', 'equipment_state'],
-            'admin_url': '/admin/downtimes/downtimereason/',
-        },
-        'truck-driver-downtimes': {
-            'title': 'Простои водителя самосвала',
-            'section': 'Простои',
-            'model': DowntimeReason,
-            'fields': ['name', 'short_label', 'equipment_type', 'equipment_state', 'is_critical', 'show_for_truck_driver', 'sort_order', 'is_active'],
-            'search_fields': ['name', 'short_label', 'equipment_type__name', 'equipment_state__name'],
-            'preview_fields': ['short_label', 'equipment_type', 'equipment_state', 'is_critical', 'show_for_truck_driver'],
-            'select_related': ['equipment_type', 'equipment_state'],
-            'base_filter': {'show_for_truck_driver': True},
-            'initial': {'show_for_truck_driver': True},
-            'admin_url': '/admin/downtimes/downtimereason/',
-        },
-        'excavator-operator-downtimes': {
-            'title': 'Простои машиниста экскаватора',
-            'section': 'Простои',
-            'model': DowntimeReason,
-            'fields': ['name', 'short_label', 'equipment_type', 'equipment_state', 'is_critical', 'show_for_excavator_operator', 'sort_order', 'is_active'],
-            'search_fields': ['name', 'short_label', 'equipment_type__name', 'equipment_state__name'],
-            'preview_fields': ['short_label', 'equipment_type', 'equipment_state', 'is_critical', 'show_for_excavator_operator'],
-            'select_related': ['equipment_type', 'equipment_state'],
-            'base_filter': {'show_for_excavator_operator': True},
-            'initial': {'show_for_excavator_operator': True},
-            'admin_url': '/admin/downtimes/downtimereason/',
-        },
-        'mechanic-downtimes': {
-            'title': 'Детальные простои механика',
-            'section': 'Простои',
-            'model': DowntimeReason,
-            'fields': ['name', 'short_label', 'equipment_type', 'equipment_state', 'is_critical', 'show_for_mechanic', 'sort_order', 'is_active'],
-            'search_fields': ['name', 'short_label', 'equipment_type__name', 'equipment_state__name'],
-            'preview_fields': ['short_label', 'equipment_type', 'equipment_state', 'is_critical', 'show_for_mechanic'],
-            'select_related': ['equipment_type', 'equipment_state'],
-            'base_filter': {'show_for_mechanic': True},
-            'initial': {'show_for_mechanic': True},
-            'admin_url': '/admin/downtimes/downtimereason/',
+        **{
+            code: {
+                'title': title,
+                'section': 'Простои',
+                'model': DowntimeReason,
+                'form_class': AdminDowntimeReasonForm,
+                'search_fields': ['name', 'short_label', 'equipment_type__name', 'equipment_state__name'],
+                'preview_fields': [],
+                'select_related': ['equipment_type', 'equipment_state'],
+                'base_filter': {role_flag: True} if role_flag else {},
+                'initial': {'audience': audience},
+                'admin_url': '/admin/downtimes/downtimereason/',
+            }
+            for code, (title, role_flag, audience) in ADMIN_DOWNTIME_SECTIONS.items()
         },
         'rocks': {
             'title': 'Породы',
@@ -2791,6 +2761,17 @@ def set_excavator_archived(record_id, actor, *, archived):
 
 
 def system_admin_reference_detail_view(request, reference_code, *, legacy_machine_pin_id=None):
+    if reference_code in ADMIN_DOWNTIME_SECTIONS and request.method == 'POST':
+        access = require_admin_access(request)
+        if not access or getattr(request, 'observer_mode', False) or not role_session_state(request, access)['is_active']:
+            raise Http404
+        with transaction.atomic():
+            lock_downtime_catalog()
+            return _admin_reference_detail(request, reference_code)
+    return _admin_reference_detail(request, reference_code, legacy_machine_pin_id=legacy_machine_pin_id)
+
+
+def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=None):
     from .excavator_machine_access import machine_is_eligible
     from .excavator_machine_views import apply_machine_pin_action, machine_pin_card_context
 
@@ -2819,6 +2800,7 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
         return redirect('system_admin_references')
 
     model = config['model']
+    is_downtime = model is DowntimeReason
     form_class = build_reference_form(model, config)
     query = request.GET.get('q', '').strip()
     status_filter = request.GET.get('status', '').strip()
@@ -2874,8 +2856,17 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
     elif request.method == 'POST':
         record_id = request.POST.get('record_id', '').strip()
         record = None
+        if is_downtime:
+            if action not in {'save', 'disable', 'enable'}:
+                raise Http404
+            if (record_id or action != 'save') and not (record_id.isascii() and record_id.isdecimal() and len(record_id) <= 19):
+                raise Http404
         if record_id.isdigit():
-            record = get_object_or_404(model, id=record_id)
+            if is_downtime:
+                queryset = build_reference_queryset(config).select_for_update(of=('self',))
+                record = get_object_or_404(queryset, id=record_id)
+            else:
+                record = get_object_or_404(model, id=record_id)
             selected_record = record
             if reference_code == 'equipment' and record.archived_at:
                 messages.error(request, 'Сначала верните экскаватор из архива.')
@@ -2883,7 +2874,11 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
 
         if action in {'disable', 'enable'} and record and hasattr(record, 'is_active'):
             try:
-                if reference_code == 'rating-periods':
+                if is_downtime:
+                    active = action == 'enable'
+                    if set_downtime_reason_active(record, active):
+                        log_admin_action(access.employee, 'Причина возвращена в список' if active else 'Причина убрана из списка', record)
+                elif reference_code == 'rating-periods':
                     with transaction.atomic():
                         RatingPeriod.lock_catalog()
                         record = (
@@ -3039,6 +3034,9 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
                 _add_validation_error_to_form(form, error)
             else:
                 messages.success(request, 'Запись справочника сохранена.')
+                if is_downtime and not build_reference_queryset(config).filter(pk=saved_record.pk).exists():
+                    url = reverse('system_admin_reference_detail', args=['downtime-reasons'])
+                    return redirect(f'{url}?edit={saved_record.pk}')
                 return redirect(reference_detail_redirect_url(saved_record.id))
     else:
         form_initial = None if selected_record else config.get('initial')
@@ -3070,6 +3068,9 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
             'status_label': status_label,
             'status_class': status_class,
             'preview': get_reference_record_preview(record, config),
+            'reason_type': downtime_state_label(
+                record.effective_equipment_state_code, record.equipment_state.name if record.equipment_state_id else '',
+            ) if is_downtime else '',
         })
 
     active_total = count_queryset.filter(is_active=True).count() if hasattr(model, 'is_active') else count_queryset.count()
@@ -3098,6 +3099,9 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
             'access': access,
             'reference_code': reference_code,
             'reference_config': config,
+            'is_downtime_catalog': is_downtime,
+            'protected_reason': bool(is_downtime and selected_record and selected_record.is_active
+                                     and is_reserved_downtime_name(selected_record.name)),
             'form': form,
             'selected_record': selected_record,
             'machine_pin': pin_card,

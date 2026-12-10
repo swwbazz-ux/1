@@ -96,7 +96,7 @@
                 <select id="reason" name="reason">
                     <option value="">Все</option>
                     {% for reason in reason_choices %}
-                        <option value="{{ reason.id }}" {% if filters.reason == reason.id|stringformat:"s" %}selected{% endif %}>{{ reason }}</option>
+                        <option value="{{ reason.id }}" {% if filters.reason == reason.id|stringformat:"s" %}selected{% endif %}>{{ reason }}{% if not reason.is_active %} (в архиве){% endif %}</option>
                     {% endfor %}
                 </select>
             </div>

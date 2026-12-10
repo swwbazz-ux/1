@@ -1,0 +1,29 @@
+{% extends 'admin/change_form.html' %}
+{% load static %}
+{% block extrastyle %}{{ block.super }}
+<link rel="stylesheet" href="{% static 'css/downtime-state-picker-v1.css' %}">
+{% endblock %}
+{% block field_sets %}
+    {% for fieldset in adminform %}
+        {% if fieldset.name == 'Вид простоя' %}
+            <div class="module aligned"><div class="form-row">
+                {% include 'includes/downtime_state_picker.html' with field=adminform.form.equipment_state options=adminform.form.state_options suppress_effect=True %}
+            </div></div>
+        {% else %}
+            {% include 'admin/includes/fieldset.html' with heading_level=2 prefix='fieldset' id_prefix=0 id_suffix=forloop.counter0 %}
+        {% endif %}
+    {% endfor %}
+{% endblock %}
+{% block submit_buttons_bottom %}
+    {{ block.super }}
+    {% if can_manage_reason_visibility %}
+        {% if original.is_active %}
+            <details><summary>Убрать из выбора</summary>
+                <p>Причина исчезнет из выбора в приложениях. Все записанные простои сохранятся.</p>
+                <button type="submit" name="_reason_visibility" value="remove" formnovalidate>Подтвердить</button>
+            </details>
+        {% else %}
+            <button type="submit" name="_reason_visibility" value="restore" formnovalidate>Вернуть в выбор</button>
+        {% endif %}
+    {% endif %}
+{% endblock %}

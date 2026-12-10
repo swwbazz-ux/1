@@ -263,6 +263,7 @@ test("driver refresh skips the DOM for its own confirmed downtime but not for fo
     r.window.driverAppliedFragmentSnapshot = {full: "fresh-0", core: "core"};
     r.window.driverOwnDowntimeEventIds = ["59"];
     const own = [{version: 102, type: "downtime_changed", object_id: 59, payload: {event_id: 59}}];
+    r.setVersion(102);
     const first = r.window.applyOperationalStateRefresh({version: 102, events: own, foregroundReconcile: true});
     r.resolve();
     assert.equal((await first).skipped, "own_downtime");
@@ -275,6 +276,21 @@ test("driver refresh skips the DOM for its own confirmed downtime but not for fo
     assert.equal((await second).skipped, undefined);
     assert.equal(r.replacements(), 1);
     assert.equal(r.window.driverDomBehindBaseline, false);
+});
+
+test("driver applies a newer catalog fragment delivered with an own downtime acknowledgement", async () => {
+    const r = roleRuntime("driver");
+    r.window.driverFragmentSnapshot = () => ({full: "archived-reason", core: "work"});
+    r.window.driverAppliedFragmentSnapshot = {full: "active-reason", core: "work"};
+    r.window.driverOwnDowntimeEventIds = ["59"];
+    r.setVersion(103);
+    const result = r.window.applyOperationalStateRefresh({
+        version: 102, events: [{version: 102, type: "downtime_changed", object_id: 59}]
+    });
+    r.resolve();
+    assert.equal((await result).skipped, undefined);
+    assert.equal(r.replacements(), 1);
+    assert.equal(r.applied(), 103);
 });
 
 test("driver refresh applies for real when a hidden tab was opened after an own downtime", async () => {

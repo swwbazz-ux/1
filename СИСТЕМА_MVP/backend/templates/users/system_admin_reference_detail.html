@@ -1,10 +1,16 @@
 {% extends "base.html" %}
+{% load static %}
+{% block app_stylesheets %}
+    {{ block.super }}
+    {% if is_downtime_catalog %}<link rel="stylesheet" href="{% static 'css/downtime-state-picker-v1.css' %}?v={{ static_asset_release }}">{% endif %}
+{% endblock %}
 
 {% block title %}{{ reference_config.title }}{% endblock %}
 {% block body_class %}system-admin-reference-detail-screen{% endblock %}
 
 {% block body %}
 <style>
+.reference-reason-extra summary { cursor: pointer; font-weight: 700; padding-block: .5rem; }
 .reference-machine-pin {
     flex: 0 0 auto;
     margin-block: 0 8px;
@@ -293,6 +299,12 @@
                             <span>{{ reference_config.section }}</span>
                         </div>
                         <div class="reference-record-preview">
+                            {% if is_downtime_catalog %}
+                                <span><i class="downtime-state-dot" data-tone="{{ record.object.effective_color_group }}" aria-hidden="true"></i> {{ record.reason_type }}</span>
+                                {% if record.object.show_for_truck_driver %}<span>Водителю</span>{% endif %}
+                                {% if record.object.show_for_excavator_operator %}<span>Машинисту</span>{% endif %}
+                                {% if record.object.show_for_mechanic %}<span>Механику</span>{% endif %}
+                            {% endif %}
                             {% for item in record.preview %}
                                 <span><b>{{ item.label }}:</b> {{ item.value }}</span>
                             {% endfor %}
@@ -412,6 +424,20 @@
                     {% endif %}
 
                     <div class="reference-editor-fields">
+                        {% if is_downtime_catalog %}
+                            {% include 'users/includes/downtime_reason_admin_field.html' with field=form.name %}
+                            {% include 'users/includes/downtime_reason_admin_field.html' with field=form.audience %}
+                            {% include 'includes/downtime_state_picker.html' with field=form.equipment_state options=form.state_options suppress_effect=True %}
+                            {% include 'users/includes/downtime_reason_admin_field.html' with field=form.short_label %}
+                            <details class="reference-reason-extra" {% if form.equipment_type.errors or form.critical_policy.errors or form.sort_order.errors or form.show_for_mechanic.errors %}open{% endif %}>
+                                <summary>Дополнительные настройки</summary>
+                                {% for field in form.visible_fields %}
+                                    {% if field.name in form.advanced_fields %}
+                                        {% include 'users/includes/downtime_reason_admin_field.html' %}
+                                    {% endif %}
+                                {% endfor %}
+                            </details>
+                        {% else %}
                         {% for field in form.visible_fields %}
                             <div class="employee-detail-field {% if field.name == 'equipment' or field.name == 'allowed_specializations' %}field-checkbox-list{% elif field.field.widget.input_type == 'checkbox' %}field-checkbox{% endif %}">
                                 <label for="{{ field.id_for_label }}">{{ field.label }}</label>
@@ -430,6 +456,7 @@
                                 {% endif %}
                             </div>
                         {% endfor %}
+                        {% endif %}
                     </div>
 
                     <div class="reference-editor-form-actions">
@@ -452,20 +479,20 @@
                     </div>
                     <div class="references-actions">
                         <a class="button-link button-secondary" href="{% url 'system_admin_reference_detail' reference_code %}">Новая запись</a>
-                        {% if selected_record and has_active_status and not selected_archived %}
+                        {% if selected_record and has_active_status and not selected_archived and not protected_reason %}
                             {% if selected_record.is_active %}
-                                <form method="post" data-confirm="Отключить запись справочника? Существующая история сохранится.">
+                                <form method="post" data-confirm="{% if is_downtime_catalog %}Убрать причину из выбора в приложениях? Записанные простои сохранятся.{% else %}Отключить запись справочника? Существующая история сохранится.{% endif %}">
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="disable">
                                     <input type="hidden" name="record_id" value="{{ selected_record.id }}">
-                                    <button class="button-link button-warning" type="submit">Отключить</button>
+                                    <button class="button-link button-warning" type="submit">{% if is_downtime_catalog %}Убрать из выбора{% else %}Отключить{% endif %}</button>
                                 </form>
                             {% else %}
                                 <form method="post">
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="enable">
                                     <input type="hidden" name="record_id" value="{{ selected_record.id }}">
-                                    <button class="button-link" type="submit">Вернуть в работу</button>
+                                    <button class="button-link" type="submit">{% if is_downtime_catalog %}Вернуть в выбор{% else %}Вернуть в работу{% endif %}</button>
                                 </form>
                             {% endif %}
                         {% endif %}

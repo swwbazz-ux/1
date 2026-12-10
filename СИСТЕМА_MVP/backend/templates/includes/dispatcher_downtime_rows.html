@@ -1,0 +1,19 @@
+<table class="dispatcher-reason-table">
+    <thead><tr><th scope="col">Причина</th><th scope="col">Вид простоя</th></tr></thead>
+    <tbody>
+        {% for row in reason_rows %}
+            <tr{% if editing_reason and row.edit_url == form_url %} class="is-current"{% endif %}>
+                <th scope="row">
+                    {% if row.edit_url %}
+                        <a class="dispatcher-reason-link" href="{{ row.edit_url }}{% if query %}?q={{ query|urlencode }}{% endif %}#reason-editor">{{ row.name }}</a>
+                    {% else %}
+                        {{ row.name }}
+                        <small>Управляется в админке</small>
+                    {% endif %}
+                    {% if row.detail and row.detail != row.name %}<small>На кнопке «{{ row.detail }}»</small>{% endif %}
+                </th>
+                <td><span class="dispatcher-reason-kind"><i class="downtime-state-dot" data-tone="{{ row.state_color }}" aria-hidden="true"></i>{{ row.state_label }}</span></td>
+            </tr>
+        {% endfor %}
+    </tbody>
+</table>

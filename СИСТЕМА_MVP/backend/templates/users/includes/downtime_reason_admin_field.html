@@ -1,0 +1,6 @@
+<div class="employee-detail-field {% if field.field.widget.input_type == 'checkbox' %}field-checkbox{% endif %}">
+    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+    {{ field }}
+    {% if field.help_text %}<small class="field-help">{{ field.help_text }}</small>{% endif %}
+    {% if field.errors %}<span class="field-error" role="alert">{{ field.errors|striptags }}</span>{% endif %}
+</div>
