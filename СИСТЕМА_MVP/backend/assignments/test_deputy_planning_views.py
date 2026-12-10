@@ -1675,7 +1675,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertNotIn('controllerchange', registration_script)
         self.assertNotIn('location.reload', registration_script)
 
-    def test_deputy_layout_uses_standard_header_full_scaled_viewport_and_balanced_columns(self):
+    def test_deputy_layout_uses_shared_compact_header_and_balanced_columns(self):
         stylesheet = (
             Path(__file__).resolve().parents[1]
             / 'static'
@@ -1683,22 +1683,17 @@ class DeputyPlanningViewTests(TestCase):
             / 'deputy-mining-manager-v3.css'
         ).read_text(encoding='utf-8')
 
-        self.assertIn('--admin-console-header-height: 112px;', stylesheet)
-        self.assertIn('--admin-console-header-height: 108px;', stylesheet)
+        self.assertIn('--admin-console-header-height: 64px;', stylesheet)
+        self.assertIn('--admin-console-header-height: 119px;', stylesheet)
         self.assertIn(
-            'grid-template-columns: 40px var(--admin-header-utility-width);',
+            'grid-template-columns: 36px 64px;',
             stylesheet,
         )
-        self.assertIn('justify-content: end;', stylesheet)
         self.assertIn(
-            '.deputy-shell .admin-theme-button {\n'
-            '    width: 40px;\n'
-            '    min-width: 40px;\n'
-            '    font-size: 0;',
+            '.deputy-shell .admin-theme-button { width: 36px; min-width: 36px; }',
             stylesheet,
         )
-        self.assertIn('font-size: 32px;', stylesheet)
-        self.assertIn('min-height: 44px;', stylesheet)
+        self.assertIn('grid-template-columns: repeat(3, minmax(0, 1fr));', stylesheet)
         self.assertIn(
             'top: calc(var(--admin-console-header-height) + 16px);',
             stylesheet,

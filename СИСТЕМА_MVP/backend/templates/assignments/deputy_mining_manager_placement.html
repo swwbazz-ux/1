@@ -5,8 +5,8 @@
 {% block body_class %}deputy-mining-manager-screen deputy-placement-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-audit">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=4">
 {% endblock %}
 
 {% block body %}
@@ -176,6 +176,12 @@
                     <strong data-seat-person hidden></strong>
                     <span data-seat-status></span>
                 </div>
+                <div class="deputy-seat-find" data-seat-machine-tools hidden>
+                    <label for="deputy-seat-machine">Номер техники</label>
+                    <input type="search" id="deputy-seat-machine" data-seat-machine-filter
+                           aria-controls="deputy-seat-board" placeholder="№ 24" autocomplete="off">
+                    <output for="deputy-seat-machine" data-seat-machine-count></output>
+                </div>
                 <div class="deputy-seat-tools">
                     <button type="button" class="admin-button admin-button-secondary" data-seat-remove hidden>Снять с техники</button>
                     <button type="button" class="admin-button admin-button-secondary" data-seat-cancel hidden>Отменить выбор</button>
@@ -205,7 +211,7 @@
                     <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="day" aria-pressed="true">Первая смена</button>
                     <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="night" aria-pressed="false">Вторая смена</button>
                 </div>
-                <div class="deputy-board-scroll" data-assignment-board data-visible-shift="day">
+                <div class="deputy-board-scroll" id="deputy-seat-board" data-assignment-board data-visible-shift="day">
                     <p class="deputy-loading-state">Загрузка техники…</p>
                 </div>
                 <p class="deputy-empty-state deputy-board-empty" data-board-empty hidden>По выбранному фильтру техника не найдена.</p>
@@ -426,6 +432,6 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-seat-actions" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-seat-number" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

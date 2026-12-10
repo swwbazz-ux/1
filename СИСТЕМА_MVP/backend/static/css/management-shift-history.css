@@ -11,7 +11,13 @@
     transform: none;
     overflow: visible;
 }
-.shift-history-shell.deputy-shell { --admin-interface-scale: 1; }
+.shift-history-shell[data-deputy-history-theme] {
+    --deputy-history-gutter: 8px;
+    padding: 0 var(--deputy-history-gutter) var(--deputy-history-gutter);
+}
+.shift-history-shell[data-deputy-history-theme] .deputy-console-header {
+    margin-inline: calc(-1 * var(--deputy-history-gutter));
+}
 .shift-history-shell.dispatcher-day { color-scheme: light; }
 .shift-history-shell .management-dashboard-board {
     grid-template-columns: minmax(0, 1fr);
@@ -544,6 +550,65 @@
 .shift-history-dialog #history-selection { padding: 9px; }
 .shift-history-dialog #history-selection > .shift-history-panel { margin: 0; }
 .shift-history-dialog .history-machine-header > a { display: none; }
+
+.shift-history-shell[data-deputy-history-theme] .management-dashboard-board {
+    grid-template-rows: auto auto auto;
+    align-content: start;
+}
+.shift-history-shell[data-deputy-history-theme] .shift-history-groups { align-items: start; }
+.shift-history-shell[data-deputy-history-theme] .shift-history-groups .shift-history-fleet {
+    flex: none;
+    grid-template-columns: repeat(auto-fill, minmax(min(126px, 100%), 1fr));
+    grid-auto-rows: auto;
+    gap: 6px;
+}
+.shift-history-shell[data-deputy-history-theme] .shift-history-machine {
+    container-type: normal;
+    grid-template-columns: minmax(0, 1fr) 35px;
+    grid-template-rows: auto auto auto;
+    align-content: start;
+    justify-items: start;
+    gap: 4px;
+    min-height: 78px;
+    padding: 8px;
+    line-height: 1.3;
+}
+.shift-history-shell[data-deputy-history-theme] .shift-history-machine strong {
+    grid-area: 1 / 1;
+    font: 650 1.05rem/1.2 "Segoe UI", Arial, sans-serif;
+    text-align: start;
+}
+.shift-history-shell[data-deputy-history-theme] .shift-history-machine-icon {
+    grid-area: 1 / 2;
+    inline-size: 35px;
+    block-size: 20px;
+}
+.shift-history-shell[data-deputy-history-theme] .shift-history-machine::before,
+.shift-history-shell[data-deputy-history-theme] .shift-history-machine::after { content: none; }
+.shift-history-machine-state,
+.shift-history-machine-metrics {
+    grid-column: 1 / -1;
+    font: 12px/1.3 "Segoe UI", Arial, sans-serif;
+}
+.shift-history-machine-state { color: var(--gd-muted); }
+.shift-history-machine[data-shift-state="closed"] .shift-history-machine-state { color: var(--gd-green); }
+.shift-history-machine-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 8px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.shift-history-shell[data-deputy-history-theme] .shift-history-machine:focus-visible {
+    outline: 2px solid var(--gd-green);
+    outline-offset: -2px;
+}
+.shift-history-shell[data-deputy-history-theme] .shift-history-dialog { scroll-padding-block-start: 84px; }
+
+@media (max-width: 620px) {
+    .shift-history-shell[data-deputy-history-theme] .shift-history-dialog { scroll-padding-block-start: 232px; }
+    .shift-history-shell[data-deputy-history-theme] .shift-history-dialog-close { min-height: 44px; }
+}
 
 @media print {
     .shift-history-shell:has(.shift-history-dialog[open]) .shift-history-groups,

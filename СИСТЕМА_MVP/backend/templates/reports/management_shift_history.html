@@ -6,12 +6,12 @@
 {% block extra_head %}
 {% if history_is_deputy %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-audit">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
 {% else %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% endif %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link data-management-tab-style rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-deputy1-tabs1">
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-deputy3-tabs1">
 {% endblock %}
 
 {% block body %}
@@ -55,10 +55,13 @@
             <button type="submit">Показать</button>
             <span class="shift-history-period">{{ start|date:"d.m H:i" }} — {{ end|date:"d.m H:i" }}</span>
             <span class="shift-history-status-legend">
+                {% if history_is_deputy %}
+                <span>Выберите машину, чтобы открыть отчёт за эту смену.</span>
+                {% else %}
                 <span><i data-shift-state="closed" aria-hidden="true"></i> Смена закрыта</span>
                 <span><i data-shift-state="activity" aria-hidden="true"></i> Есть записи</span>
                 <span title="Серый — погрузки или рейсы без смены техники, зелёный — план по смене">Рейсы слева, % плана справа</span>
-                {% if history_is_deputy %}<span>Выберите машину, чтобы открыть подробности смены.</span>{% endif %}
+                {% endif %}
             </span>
         </form>
 

@@ -16,8 +16,18 @@
             <span class="shift-history-machine-icon">
                 <img src="{% static icon %}" width="52" height="30" alt="">
             </span>
+            {% if history_is_deputy %}
+                <span class="shift-history-machine-state" aria-hidden="true">{{ item.history_state_label }}</span>
+                {% if item.history_trip_count != None or item.history_plan %}
+                <span class="shift-history-machine-metrics" aria-hidden="true">
+                    {% if item.history_trip_count != None %}<span>Рейсы {{ item.history_trip_count }}</span>{% endif %}
+                    {% if item.history_plan %}<span>План {{ item.history_plan.percent }}%</span>{% endif %}
+                </span>
+                {% endif %}
+            {% else %}
             {% if item.history_trip_count != None %}<span class="shift-history-trip-count" aria-hidden="true">{{ item.history_trip_count }}</span>{% endif %}
             {% if item.history_plan %}<span class="shift-history-plan-percent" aria-hidden="true">{{ item.history_plan.percent }}%</span>{% endif %}
+            {% endif %}
             {% if not item.is_active %}<small class="shift-history-archive" title="В архиве" aria-hidden="true">А</small>{% endif %}
         </a>
         {% endfor %}

@@ -4,40 +4,168 @@
 }
 
 .deputy-shell {
-    --admin-console-header-height: 112px;
+    --admin-interface-scale: 1;
+    --admin-console-header-height: 64px;
 }
+
+.deputy-console-header {
+    --deputy-header-font: "Segoe UI", system-ui, sans-serif;
+    --deputy-header-surface: #fff;
+    --deputy-header-ink: #1b2721;
+    --deputy-header-muted: #52615a;
+    --deputy-header-line: #d3dbd7;
+    --deputy-header-green: #176247;
+    --deputy-header-green-soft: #e6f2ec;
+}
+
+.admin-night .deputy-console-header {
+    --deputy-header-surface: #202723;
+    --deputy-header-ink: #ecf1ee;
+    --deputy-header-muted: #b0beb5;
+    --deputy-header-line: #48554e;
+    --deputy-header-green: #8bc7aa;
+    --deputy-header-green-soft: #2b4035;
+}
+
+.deputy-shell .deputy-console-header {
+    display: grid;
+    grid-template-columns: minmax(168px, 220px) minmax(0, 1fr) auto;
+    grid-template-rows: auto;
+    min-height: var(--admin-console-header-height);
+    align-items: stretch;
+    background: var(--deputy-header-surface);
+    border-color: var(--deputy-header-line);
+    font: 14px/1.35 var(--deputy-header-font);
+}
+
+.deputy-shell .admin-console-identity {
+    grid-area: 1 / 1;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px 12px;
+    border-color: var(--deputy-header-line);
+}
+
+.deputy-shell .deputy-console-header .admin-console-identity :is(strong, em) { white-space: nowrap; }
 
 .deputy-shell .admin-console-avatar {
-    width: 52px;
-    height: 52px;
+    width: 36px;
+    height: 36px;
+    border-radius: 6px;
+    font-size: 13px;
+    border-color: var(--deputy-header-line);
+    background: var(--deputy-header-green-soft);
+    color: var(--deputy-header-green);
 }
 
-.deputy-shell .admin-console-actions {
-    grid-template-columns: 40px var(--admin-header-utility-width);
-    gap: var(--admin-header-gap);
-    justify-content: end;
+.deputy-shell .deputy-console-header .admin-console-identity strong {
+    font: 600 13px/1.35 var(--deputy-header-font);
+    letter-spacing: 0;
+    color: var(--deputy-header-ink);
 }
 
-.deputy-shell .admin-console-title h1 {
-    max-width: 100%;
+.deputy-shell .deputy-console-header .admin-console-identity em {
+    font: 400 12px/1.35 var(--deputy-header-font);
+    text-transform: none;
+    color: var(--deputy-header-muted);
+}
+
+.deputy-shell .admin-console-main {
+    display: flex;
+    grid-area: 1 / 2;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 12px;
+    border-color: var(--deputy-header-line);
+}
+
+.deputy-shell .admin-console-title {
+    position: absolute;
+    display: block;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
     overflow: hidden;
-    font-size: 32px;
-    text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.deputy-shell .admin-console-nav a,
-.deputy-shell .admin-utility-link,
-.deputy-shell .admin-theme-button {
-    min-height: 40px;
-    font-size: 13px;
+.deputy-shell .admin-console-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    min-width: 0;
 }
 
-.deputy-shell .admin-theme-button {
-    width: 40px;
-    min-width: 40px;
-    font-size: 0;
-    line-height: 0;
+.deputy-shell .admin-console-nav a {
+    min-height: 36px;
+    padding: 0 8px;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--deputy-header-muted);
+    font-family: var(--deputy-header-font);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.deputy-shell .admin-console-nav a.is-active {
+    background: var(--deputy-header-green-soft);
+    color: var(--deputy-header-green);
+}
+
+.deputy-shell .admin-console-actions {
+    grid-area: 1 / 3;
+    grid-template-columns: 36px 64px;
+    gap: 8px;
+    padding: 8px 12px;
+}
+
+.deputy-shell .admin-theme-button,
+.deputy-shell .admin-utility-link {
+    min-height: 36px;
+    background: transparent;
+    border-color: var(--deputy-header-line);
+}
+
+.deputy-shell .deputy-console-header .admin-utility-link {
+    color: var(--deputy-header-ink);
+    font-weight: 600;
+    text-transform: none;
+}
+.deputy-console-header :is(a, button):focus-visible {
+    outline: 2px solid var(--deputy-header-green);
+    outline-offset: -2px;
+}
+.deputy-shell .admin-theme-button { width: 36px; min-width: 36px; }
+
+@media (max-width: 780px) {
+    .deputy-shell { --admin-console-header-height: 119px; }
+
+    .deputy-shell .deputy-console-header {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto auto;
+        height: auto;
+        min-height: 0;
+    }
+
+    .deputy-shell .admin-console-identity { padding: 4px 8px; border-right: 0; }
+    .deputy-shell .admin-console-actions { grid-area: 1 / 2; padding: 4px 8px; }
+    .deputy-shell .admin-console-main { grid-area: 2 / 1 / 3 / -1; padding: 0 8px 4px; }
+    .deputy-shell .admin-console-nav {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        width: 100%;
+        max-height: none;
+        overflow: visible;
+    }
+    .deputy-shell .admin-console-nav a {
+        min-height: 32px;
+        padding-inline: 4px;
+        text-align: center;
+        white-space: normal;
+    }
 }
 
 .deputy-shell .admin-console-page {
@@ -2551,29 +2679,6 @@ button.deputy-avatar {
         overflow: auto;
     }
 
-    .deputy-shell .deputy-console-header {
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-rows: auto auto;
-        height: auto;
-        min-height: 0;
-        max-height: none;
-    }
-
-    .deputy-shell .admin-console-identity {
-        grid-column: 1;
-        grid-row: 1;
-    }
-
-    .deputy-shell .admin-console-actions {
-        grid-column: 2;
-        grid-row: 1;
-    }
-
-    .deputy-shell .admin-console-main {
-        grid-column: 1 / -1;
-        grid-row: 2;
-    }
-
     .deputy-server-messages {
         position: static;
         width: 100%;
@@ -2614,91 +2719,6 @@ button.deputy-avatar {
     .deputy-search-results a {
         grid-template-columns: minmax(0, 1fr);
         min-height: 44px;
-    }
-
-    .deputy-shell {
-        --admin-console-header-height: 108px;
-    }
-
-    .deputy-mining-manager-screen {
-        overflow: auto;
-    }
-
-    .deputy-shell .deputy-console-header {
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-rows: auto auto;
-        height: auto;
-        min-height: 0;
-        max-height: none;
-    }
-
-    .deputy-shell .admin-console-identity {
-        grid-column: 1;
-        grid-row: 1;
-        grid-template-columns: 40px minmax(0, 1fr);
-        gap: 8px;
-        padding: 6px 10px;
-        border-bottom: 1px solid var(--admin-line-soft);
-    }
-
-    .deputy-shell .admin-console-avatar {
-        width: 40px;
-        height: 40px;
-        font-size: 18px;
-    }
-
-    .deputy-shell .admin-console-main {
-        grid-column: 1 / -1;
-        grid-row: 2;
-        gap: 10px;
-        padding: 4px 10px;
-        border-bottom: 1px solid var(--admin-line-soft);
-    }
-
-    .deputy-shell .admin-console-title span {
-        display: none;
-    }
-
-    .deputy-shell .admin-console-title {
-        display: none;
-    }
-
-    .deputy-shell .admin-console-nav {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        width: 100%;
-        max-height: none;
-        gap: 4px;
-    }
-
-    .deputy-shell .admin-console-nav a {
-        min-width: 0;
-        min-height: 44px;
-        padding: 0 4px;
-        font-size: 11px;
-        line-height: 1.15;
-        text-align: center;
-        white-space: normal;
-    }
-
-    .deputy-shell .admin-console-actions {
-        grid-column: 2;
-        grid-row: 1;
-        grid-template-columns: 44px var(--admin-header-utility-width);
-        gap: 6px;
-        justify-content: end;
-        padding: 6px 10px 6px 0;
-        border-bottom: 1px solid var(--admin-line-soft);
-    }
-
-    .deputy-shell .admin-theme-button,
-    .deputy-shell .admin-utility-link {
-        min-height: 44px;
-    }
-
-    .deputy-shell .admin-theme-button {
-        width: 44px;
-        min-width: 44px;
     }
 
     .deputy-shell .admin-console-page {

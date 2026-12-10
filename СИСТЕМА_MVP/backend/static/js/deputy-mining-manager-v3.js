@@ -87,11 +87,15 @@
     var availableCount = root.querySelector("[data-available-count]");
     var board = root.querySelector("[data-assignment-board]");
     var boardEmpty = root.querySelector("[data-board-empty]");
+    var boardEmptyLabel = boardEmpty ? boardEmpty.textContent : "";
     var seatGuide = root.querySelector("[data-seat-guide]");
     var seatPerson = root.querySelector("[data-seat-person]");
     var seatStatus = root.querySelector("[data-seat-status]");
     var seatRemove = root.querySelector("[data-seat-remove]");
     var seatCancel = root.querySelector("[data-seat-cancel]");
+    var seatMachineTools = root.querySelector("[data-seat-machine-tools]");
+    var seatMachineFilter = root.querySelector("[data-seat-machine-filter]");
+    var seatMachineCount = root.querySelector("[data-seat-machine-count]");
     var seatConfirmDialog = document.querySelector("[data-seat-confirm-dialog]");
     var filterButtons = Array.prototype.slice.call(root.querySelectorAll("[data-row-filter]"));
     var brigadeButtons = Array.prototype.slice.call(root.querySelectorAll("[data-brigade-filter]"));
@@ -163,6 +167,8 @@
     var dragPayload = null;
     var pickedSeat = null;
     var seatTargets = new WeakMap();
+    var seatsDecorated = false;
+    var dragExpandedBoard = false;
     var hoveredSeat = null;
     var pendingSeatChange = null;
     var dragPreview = null;
@@ -748,45 +754,96 @@
         return choice.source ? "Пересадить" : "Назначить";
     }
 
+    function machineNumberKey(value) {
+        return normalizeSearch(textValue(value).replace(/№/g, ""))
+            .replace(/\d+/g, function (digits) { return digits.replace(/^0+(?=\d)/, ""); });
+    }
+
+    function filterSeatMachines() {
+        if (!seatMachineFilter) return;
+        var query = machineNumberKey(seatMachineFilter.value);
+        var visible = 0;
+        equipmentRowNodes.forEach(function (entry) {
+            var hide = !entry.number.includes(query);
+            if (entry.node.hidden !== hide) entry.node.hidden = hide;
+            if (!hide) visible++;
+        });
+        seatMachineCount.textContent = visible + " из " + equipmentRowNodes.size;
+        if (boardEmpty) {
+            boardEmpty.textContent = query && !visible
+                ? "Техника с таким номером не найдена. Проверьте номер или очистите поле."
+                : boardEmptyLabel;
+            boardEmpty.hidden = visible > 0;
+        }
+    }
+
+    function selectedSeatControl() {
+        if (pickedSeat.control.isConnected) return pickedSeat.control;
+        // A live name search or a brigade filter can replace the original badge.
+        return root.querySelector('[data-seat-select="' + pickedSeat.employee.id + '"]');
+    }
+
     function updateSeatGuide(message) {
         if (!seatGuide) return;
         var choice = pickedSeat || dragPayload;
         seatGuide.hidden = !planEditable();
         seatGuide.classList.toggle("has-choice", Boolean(choice));
+        seatGuide.classList.toggle("is-picking-seat", Boolean(pickedSeat));
         seatPerson.hidden = !choice;
         seatPerson.textContent = choice ? employeeName(choice.employee) : "";
-        seatStatus.textContent = message || (choice
-            ? (choice.source && pickedSeat ? "Сейчас: " + seatLabel(choice.source) + ". Выберите новое место."
-                : "Укажите место в смене. Подходящие места подсвечены.")
-            : "Нажмите «Выбрать» у сотрудника и укажите место в смене. Карточку также можно перетащить.");
+        var guidance = "Нажмите «Выбрать» у сотрудника и укажите место в смене. Карточку также можно перетащить.";
+        if (dragExpandedBoard) guidance = "Показаны все машины. Отпустите карточку на нужном месте.";
+        else if (choice?.source && pickedSeat) guidance = "Сейчас: " + seatLabel(choice.source) + ". Выберите новое место.";
+        else if (choice) guidance = "Укажите место в смене. Подходящие места подсвечены.";
+        seatStatus.textContent = message || guidance;
         seatRemove.hidden = !(pickedSeat && pickedSeat.source);
         seatCancel.hidden = !pickedSeat;
+        if (seatMachineTools) seatMachineTools.hidden = !pickedSeat;
     }
 
     function updateSeatTargets() {
         var choice = pickedSeat || dragPayload;
+        updateSeatGuide();
+        if (!choice && !seatsDecorated) return;
+        seatsDecorated = Boolean(choice);
         root.querySelectorAll(".deputy-crew-position").forEach(function (node) {
             var target = seatTargets.get(node);
-            var available = Boolean(choice && target && !seatBlockReason(choice, target));
+            var reason = choice && seatBlockReason(choice, target);
+            var available = Boolean(choice && !reason);
             node.classList.toggle("is-seat-target", available);
             node.classList.toggle("is-seat-unavailable", Boolean(choice) && !available);
             var action = node.querySelector(".deputy-slot-action");
             if (!action) return;
             var label = pickedSeat ? (available ? seatVerb(choice, target) : "Недоступно") : target.actionLabel;
-            action.textContent = label === "Поменять местами" ? "Поменять" : label;
+            action.textContent = label;
             action.setAttribute("aria-label", pickedSeat
-                ? label + " · " + seatLabel(target) : target.actionDescription);
+                ? (reason || label) + " · " + seatLabel(target) : target.actionDescription);
         });
-        updateSeatGuide();
+        if (pickedSeat) {
+            var control = selectedSeatControl();
+            if (control) {
+                pickedSeat.control = control;
+                control.setAttribute("aria-pressed", "true");
+            }
+        }
     }
 
     function clearPickedSeat(restoreFocus) {
         if (!pickedSeat) return;
-        var control = pickedSeat.control;
+        var control = selectedSeatControl();
+        var previousFilter = pickedSeat.previousFilter;
         pickedSeat = null;
-        control.setAttribute("aria-pressed", "false");
+        if (control) control.setAttribute("aria-pressed", "false");
+        if (seatMachineFilter && seatMachineFilter.value) {
+            seatMachineFilter.value = "";
+            filterSeatMachines();
+        }
+        if (restoreFocus && previousFilter !== currentFilter) {
+            currentFilter = previousFilter;
+            renderSearch();
+        }
         updateSeatTargets();
-        if (restoreFocus && control.isConnected) control.focus({ preventScroll: true });
+        if (restoreFocus) (control?.isConnected ? control : searchInput)?.focus();
     }
 
     function pickSeatEmployee(employee, control, keyboard) {
@@ -796,7 +853,7 @@
             return;
         }
         clearPickedSeat(false);
-        pickedSeat = { employee: employee, source: sourceSeat(employee), control: control };
+        pickedSeat = { employee: employee, source: sourceSeat(employee), control: control, previousFilter: currentFilter };
         if (currentQuery() || currentFilter !== "all") {
             if (peopleSearch) peopleSearch.clear(true);
             else if (searchInput) searchInput.value = "";
@@ -808,16 +865,11 @@
             });
             renderSearch();
         }
-        control.setAttribute("aria-pressed", "true");
         updateSeatTargets();
-        if (keyboard && board) {
-            var targets = Array.from(board.querySelectorAll(".is-seat-target .deputy-slot-action")).filter(function (action) {
-                return action.getClientRects().length > 0;
-            });
-            var firstTarget = targets.find(function (action) {
-                return action.classList.contains("deputy-slot-empty");
-            }) || targets[0];
-            if (firstTarget) firstTarget.focus();
+        filterSeatMachines();
+        // A mouse user can type the number immediately. A tap leaves room for the shift buttons.
+        if (seatMachineFilter && (keyboard || window.matchMedia?.("(hover: hover) and (pointer: fine)").matches)) {
+            seatMachineFilter.focus();
         }
     }
 
@@ -1359,6 +1411,10 @@
         removeDragPreview();
         dragPayload = null;
         hoveredSeat = null;
+        if (dragExpandedBoard) {
+            dragExpandedBoard = false;
+            renderBoard(true);
+        }
         updateSeatTargets();
     }
 
@@ -1412,6 +1468,8 @@
             dragSourceEquipmentId = source ? equipmentRowId(source.row) : "";
             syncEquipmentRowState(dragSourceEquipmentId);
             node.classList.add("is-dragging");
+            dragExpandedBoard = equipmentRowNodes.size < state.rows.length && Boolean(currentQuery() || currentFilter !== "all");
+            if (dragExpandedBoard) renderBoard(true);
             updateSeatTargets();
             if (event.dataTransfer) {
                 event.dataTransfer.effectAllowed = "move";
@@ -1456,7 +1514,7 @@
     function createSeatChoice(employee, label, className) {
         var control = createElement("button", "deputy-seat-choice " + className);
         control.type = "button";
-        control.setAttribute("data-seat-select", "");
+        control.setAttribute("data-seat-select", employee.id);
         control.setAttribute("aria-pressed", "false");
         control.setAttribute("aria-label", label + " · " + employeeName(employee));
         var handle = createElement("span", "deputy-seat-grip", "⠿");
@@ -1961,11 +2019,17 @@
         if (context.query && (!context.employeeMode || (peopleSearch && !peopleSearch.target()))) {
             rows = context.rowMatches.map(function (match) { return match.row; });
         }
+        if (dragExpandedBoard) {
+            // Keep the grabbed row under the pointer and append the destinations hidden by search.
+            var shown = new Set(rows.map(equipmentRowId));
+            rows = rows.concat(state.rows.filter(function (row) { return !shown.has(equipmentRowId(row)); }));
+        }
         if (!rows.length) {
             board.replaceChildren();
             boardBody = null;
             equipmentRowNodes = new Map();
             if (boardEmpty) boardEmpty.hidden = false;
+            if (pickedSeat) filterSeatMachines();
             return;
         }
         if (boardEmpty) boardEmpty.hidden = true;
@@ -1994,7 +2058,7 @@
             var previous = retainTable && equipmentRowNodes.get(id);
             var entry = previous;
             if (!previous || previous.fingerprint !== fingerprint) {
-                entry = { node: createEquipmentRow(row), fingerprint: fingerprint };
+                entry = { node: createEquipmentRow(row), fingerprint: fingerprint, number: machineNumberKey(row.equipment.label) };
                 rebuiltIds.push(id);
             }
             nextRowNodes.set(id, entry);
@@ -2004,6 +2068,7 @@
         if (retainTable) reconcileChildren(boardBody, rowNodes);
         else boardBody.replaceChildren.apply(boardBody, rowNodes);
         rebuiltIds.forEach(syncEquipmentRowState);
+        if (pickedSeat) filterSeatMachines();
     }
 
     function createEquipmentRow(row) {
@@ -2125,6 +2190,7 @@
         var sameBoard = state.plan.id === nextState.plan.id
             && state.plan.editable === nextState.plan.editable
             && state.role.code === nextState.role.code;
+        if (pickedSeat && (!sameBoard || state.plan.version !== nextState.plan.version)) clearPickedSeat(false);
         if (peopleSearch && !categoryRequest && currentQuery()) peopleSearch.clear(true);
         state = nextState;
         renderAll(reuseNodes && sameBoard);
@@ -2464,6 +2530,7 @@
 
     filterButtons.forEach(function (button) {
         button.addEventListener("click", function () {
+            clearPickedSeat(false);
             currentFilter = button.getAttribute("data-row-filter") || "all";
             if (peopleSearch && currentQuery()) {
                 peopleSearch.clear(true);
@@ -2668,6 +2735,17 @@
     }
 
     if (seatCancel) seatCancel.addEventListener("click", function () { clearPickedSeat(true); });
+    if (seatMachineFilter) {
+        seatMachineFilter.addEventListener("input", filterSeatMachines);
+        seatMachineFilter.addEventListener("keydown", function (event) {
+            if (event.key !== "Enter" || event.isComposing || !pickedSeat) return;
+            event.preventDefault();
+            var targets = board.querySelectorAll("tr:not([hidden]) .is-seat-target .deputy-slot-action");
+            var first = Array.from(targets).find(function (action) { return action.getClientRects().length > 0; });
+            if (first) first.focus();
+        });
+    }
+    if (searchInput) searchInput.addEventListener("input", function () { clearPickedSeat(false); });
     if (seatRemove) {
         seatRemove.addEventListener("click", function () {
             if (!pickedSeat || !pickedSeat.source) return;
@@ -2693,6 +2771,8 @@
             closeDialog(seatConfirmDialog);
             if (change && change.planId === state.plan.id && change.version === state.plan.version && planEditable()) {
                 change.run();
+            } else if (change) {
+                showNotice("Расстановка изменилась. Выберите место ещё раз.");
             }
         });
     }

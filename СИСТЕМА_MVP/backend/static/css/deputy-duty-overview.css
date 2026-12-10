@@ -1,15 +1,5 @@
 /* The category navigation stays above a single scrollable roster. */
 .deputy-duty-page { grid-template-rows: auto minmax(0, 1fr); }
-.deputy-duty-screen .deputy-shell .admin-console-identity strong {
-    white-space: normal;
-    overflow-wrap: anywhere;
-    line-height: 1.15;
-}
-.deputy-duty-screen .deputy-shell .admin-console-identity em {
-    font: 600 13px/1.2 "Segoe UI", system-ui, sans-serif;
-    white-space: normal;
-    text-transform: none;
-}
 .duty-overview {
     --duty-columns: minmax(15rem, 1.6fr) minmax(12rem, 1fr) minmax(11rem, 1fr) 9rem;
     --duty-green: #14654b;
