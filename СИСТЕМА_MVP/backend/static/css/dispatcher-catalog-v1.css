@@ -69,6 +69,15 @@
 .dispatcher-catalog-audiences a { min-height: 34px; }
 .dispatcher-catalog-audience-note { margin: 0; color: var(--gd-muted); }
 .dispatcher-catalog-sections a { gap: 7px; }
+.dispatcher-catalog-section-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+}
+.dispatcher-catalog-manage-sign {
+    font: 700 12px/1 system-ui, sans-serif;
+}
 .dispatcher-catalog-icon { flex: none; }
 .dispatcher-catalog-icon.is-equipment { object-fit: contain; }
 .dispatcher-day .dispatcher-catalog-icon.is-equipment { filter: brightness(.58); }
