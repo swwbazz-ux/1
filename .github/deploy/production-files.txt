@@ -1,1 +1,5 @@
-СИСТЕМА_MVP/backend/templates/base.html
+СИСТЕМА_MVP/backend/settlement/current_housing_draft.py
+СИСТЕМА_MVP/backend/settlement/preparation_extensions.py
+СИСТЕМА_MVP/backend/settlement/views.py
+СИСТЕМА_MVP/backend/templates/settlement/_preparation_extensions.html
+СИСТЕМА_MVP/backend/templates/settlement/next_housing_import.html
