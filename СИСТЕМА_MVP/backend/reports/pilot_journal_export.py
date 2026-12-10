@@ -1,13 +1,18 @@
-"""Один лист Excel с теми же дневными строками, что и во вкладке."""
+"""Печатный журнал и рабочая таблица на одном листе Excel."""
+
+from textwrap import TextWrapper
 
 from django.http import HttpResponse
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.worksheet.page import PageMargins
 
 
 HEADERS = ('Дата', 'Горные мастера', 'Горные диспетчеры', 'Жалобы водителей и экскаваторщиков',
            'Сбои, предложения и меры', 'Итог дня')
+WIDTHS = (15, 33, 33, 33, 30, 34)
+HEADER_ROW = 7
 
 
 def slot_text(slot):
@@ -21,57 +26,97 @@ def slot_text(slot):
 
     driver = slot['driver_count']
     excavator = slot['excavator_count']
-    details = [
-        f"Водители — {driver if driver is not None else 'нет сведений'}",
-        f"Экскаваторщики — {excavator if excavator is not None else 'нет сведений'}",
-    ]
-    if entry and entry.complaints:
-        details.append(entry.complaints)
+    complaint_text = ''
+    if slot['has_complaints']:
+        if driver == 0 and excavator == 0:
+            complaint_text = 'Жалоб нет.'
+        else:
+            complaint_text = (
+                f"Водители — {driver if driver is not None else 'нет сведений'}\n"
+                f"Экскаваторщики — {excavator if excavator is not None else 'нет сведений'}"
+            )
+        if entry.complaints:
+            complaint_text += '\n' + entry.complaints
 
     return (
-        work('master'), work('dispatcher'), '\n'.join(details),
+        work('master'), work('dispatcher'), complaint_text,
         entry.measures if entry else '', entry.conclusion if entry else '',
     )
 
 
-def journal_workbook_response(days, date_from, date_to):
+def journal_workbook_response(days, date_from, date_to, generated_at):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = 'Журнал испытаний'
-    sheet.append(HEADERS)
-    for cell in sheet[1]:
-        cell.fill = PatternFill('solid', fgColor='233B50')
-        cell.font = Font(bold=True, color='FFFFFF')
-        cell.alignment = Alignment(vertical='center', wrap_text=True)
-    sheet.row_dimensions[1].height = 30
+    ink = '233B50'
+    line = Side(style='thin', color='B7C5CF')
+    sheet.sheet_view.showGridLines = False
 
+    title_lines = (
+        ('ООО «Коппер Рисорсез»', 11, True, 18),
+        ('Горный участок № 2, площадка АО «Амур Минералс»', 10, False, 17),
+        ('Журнал опытной эксплуатации', 16, True, 25),
+        (f'Период с {date_from:%d.%m.%Y} по {date_to:%d.%m.%Y}', 11, True, 19),
+        ('Ответственный за опытную эксплуатацию — Сергеев В. В.', 10, False, 17),
+        (f'Сформировано {generated_at:%d.%m.%Y %H:%M} (Владивосток)', 10, False, 20),
+    )
+    for row, (text, size, bold, height) in enumerate(title_lines, 1):
+        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=len(HEADERS))
+        cell = sheet.cell(row, 1, text)
+        cell.font = Font(name='Arial', color=ink, size=size, bold=bold)
+        cell.alignment = Alignment(vertical='center')
+        sheet.row_dimensions[row].height = height
+
+    for column, heading in enumerate(HEADERS, 1):
+        cell = sheet.cell(HEADER_ROW, column, heading)
+        cell.fill = PatternFill('solid', fgColor='E8EFF4' if column != 6 else 'EEE8D8')
+        cell.font = Font(name='Arial', color=ink, size=11, bold=True)
+        cell.alignment = Alignment(vertical='center', wrap_text=True, indent=1)
+        cell.border = Border(bottom=line, top=line)
+    sheet.row_dimensions[HEADER_ROW].height = 36
+
+    wrappers = [TextWrapper(width=int(width * .86)) for width in WIDTHS[1:]]
+    empty = ('', '', 'Сведения не внесены', '—', 'Итог не внесён')
     for day in days:
         source = [(slot['label'], slot_text(slot)) for slot in day['slots']]
         values = [
-            '\n\n'.join(f'{label}. {texts[i]}' for label, texts in source if texts[i])
+            '\n'.join(f'{label}. {texts[i]}' for label, texts in source if texts[i]) or empty[i]
             for i in range(len(HEADERS) - 1)
         ]
         sheet.append([day['date']])
         row = sheet.max_row
-        sheet.cell(row, 1).number_format = 'dd.mm.yyyy'
-        for column, value in enumerate(values, 2):
-            cell = sheet.cell(row, column, ILLEGAL_CHARACTERS_RE.sub('', value))
+        date_cell = sheet.cell(row, 1)
+        date_cell.number_format = 'dd.mm.yyyy'
+        date_cell.font = Font(name='Arial', size=11, color=ink, bold=True)
+        date_cell.fill = PatternFill('solid', fgColor='F3F6F8')
+        date_cell.alignment = Alignment(vertical='top', horizontal='center')
+        date_cell.border = Border(bottom=line)
+        line_counts = []
+        for column, (value, wrapper) in enumerate(zip(values, wrappers), 2):
+            cleaned = ILLEGAL_CHARACTERS_RE.sub('', value)
+            cell = sheet.cell(row, column, cleaned)
             cell.data_type = 's'
-            cell.alignment = Alignment(vertical='top', wrap_text=True)
-        sheet.cell(row, 1).alignment = Alignment(vertical='top')
-        sheet.cell(row, 6).fill = PatternFill('solid', fgColor='F6EFE3')
+            cell.font = Font(name='Arial', size=11, color=ink)
+            cell.alignment = Alignment(vertical='top', wrap_text=True, indent=1)
+            cell.border = Border(bottom=line)
+            line_counts.append(sum(max(1, len(wrapper.wrap(part))) for part in cleaned.splitlines()))
+        sheet.row_dimensions[row].height = min(409, max(48, 14 * max(line_counts) + 10))
+        sheet.cell(row, 6).fill = PatternFill('solid', fgColor='F6F2E8')
 
-    for column, width in zip('ABCDEF', (15, 41, 41, 38, 38, 42)):
+    for column, width in zip('ABCDEF', WIDTHS):
         sheet.column_dimensions[column].width = width
-    sheet.freeze_panes = 'B2'
-    sheet.auto_filter.ref = sheet.dimensions
-    sheet.sheet_view.showGridLines = False
-    sheet.print_title_rows = '1:1'
+    sheet.freeze_panes = f'B{HEADER_ROW + 1}'
+    sheet.auto_filter.ref = f'A{HEADER_ROW}:F{sheet.max_row}'
+    sheet.print_title_rows = f'{HEADER_ROW}:{HEADER_ROW}'
+    sheet.print_area = sheet.dimensions
     sheet.page_setup.orientation = 'landscape'
     sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
     sheet.page_setup.fitToWidth = 1
     sheet.page_setup.fitToHeight = 0
+    sheet.page_margins = PageMargins(left=.3, right=.3, top=.35, bottom=.4, footer=.18, header=.15)
+    sheet.oddFooter.right.text = 'Страница &P из &N'
+    sheet.oddFooter.right.size = 9
 
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     response['Content-Disposition'] = f'attachment; filename="pilot-journal-{date_from}-{date_to}.xlsx"'

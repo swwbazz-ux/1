@@ -1,17 +1,17 @@
 <td data-label="{{ label }}">
   {% for slot in day.slots %}
     <div class="pilot-slot">
-      <strong>{{ slot.label }}</strong>
+      <strong class="pilot-shift">{{ slot.label }}</strong>
       {% if role == 'master' %}
         {% for fact in slot.master %}
           <p>{% if fact.name %}<b>{{ fact.name }}</b><br>{% endif %}{{ fact.text }}</p>
         {% endfor %}
-        {% if slot.entry.master_note %}<p class="pilot-note">{{ slot.entry.master_note }}</p>{% endif %}
+        {% if slot.entry.master_note %}<p class="pilot-note pilot-manual">{{ slot.entry.master_note }}</p>{% endif %}
       {% else %}
         {% for fact in slot.dispatcher %}
           <p>{% if fact.name %}<b>{{ fact.name }}</b><br>{% endif %}{{ fact.text }}</p>
         {% endfor %}
-        {% if slot.entry.dispatcher_note %}<p class="pilot-note">{{ slot.entry.dispatcher_note }}</p>{% endif %}
+        {% if slot.entry.dispatcher_note %}<p class="pilot-note pilot-manual">{{ slot.entry.dispatcher_note }}</p>{% endif %}
       {% endif %}
     </div>
   {% endfor %}

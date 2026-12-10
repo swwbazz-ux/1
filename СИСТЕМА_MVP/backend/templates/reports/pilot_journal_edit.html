@@ -1,4 +1,10 @@
 {% extends "reports/pilot_journal_base.html" %}
+{% load static %}
+
+{% block extra_head %}
+{{ block.super }}
+<script data-management-tab-script defer src="{% static 'js/pilot-journal-edit-v1.js' %}"></script>
+{% endblock %}
 
 {% block journal_content %}
 <header class="pilot-heading">
@@ -9,12 +15,25 @@
   <a class="pilot-button" href="{{ back_url }}">К журналу</a>
 </header>
 
-<form method="post" class="pilot-form">
+{% if shift_tabs|length > 1 %}
+  <nav class="pilot-shift-tabs" aria-label="Смена">
+    {% for tab in shift_tabs %}
+      {% if tab.active %}
+        <span class="pilot-button pilot-primary" aria-current="page">{{ tab.label }}</span>
+      {% else %}
+        <a class="pilot-button" href="{{ tab.url }}">{{ tab.label }}</a>
+      {% endif %}
+    {% endfor %}
+  </nav>
+{% endif %}
+
+<form method="post" class="pilot-form" data-pilot-entry>
   {% csrf_token %}
   {{ form.revision }}
   {{ form.revision.errors }}
   {{ form.non_field_errors }}
   <div class="pilot-fields">
+    <p class="pilot-wide pilot-muted">Укажите, какая операция пропущена и чем это подтверждается.</p>
     <div>{{ form.master_note.label_tag }} {{ form.master_note }} {{ form.master_note.errors }}</div>
     <div>{{ form.dispatcher_note.label_tag }} {{ form.dispatcher_note }} {{ form.dispatcher_note.errors }}</div>
     <div>{{ form.driver_count.label_tag }} {{ form.driver_count }} {{ form.driver_count.errors }}</div>

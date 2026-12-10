@@ -17,11 +17,13 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 from django.views.decorators.vary import vary_on_cookie
 
-from core.production_time import production_shift_bounds, production_work_date
+from core.production_time import business_localtime, production_shift_bounds, production_work_date
 
 from .dispatcher_duty import management_duty_access, management_duty_view
 from .models import PilotJournalEntry, PilotJournalShare
-from .pilot_journal_data import PILOT_END, PILOT_START, SHIFT_LABELS, journal_days, public_days
+from .pilot_journal_data import (
+    PILOT_END, PILOT_START, SHIFT_LABELS, journal_days, mark_public_complaint_counts, public_days,
+)
 from .pilot_journal_export import journal_workbook_response
 
 
@@ -92,12 +94,16 @@ def journal(request, access):
     days = journal_days(**period, now=now) if period else []
     if period:
         for day in days:
-            for slot in day['slots']:
-                if slot['editable']:
-                    slot['edit_url'] = report_url('management_pilot_journal_edit', period,
-                                                  day=day['date'].isoformat(), shift=slot['kind'])
+            editable = next((slot for slot in day['slots'] if slot['editable']), None)
+            if editable:
+                day['edit_url'] = report_url('management_pilot_journal_edit', period,
+                                             day=day['date'].isoformat(), shift=editable['kind'])
+    today = production_work_date(now)
     context = {
-        'access': access, 'period_form': period_form, 'days': days,
+        'access': access, 'period_form': period_form, 'days': days, 'period': period,
+        'generated_at': business_localtime(now),
+        'today_url': report_url('management_pilot_journal', {'date_from': today, 'date_to': today})
+        if PILOT_START <= today <= PILOT_END else '',
         'selected_date': period['date_to'] if period else production_work_date(now),
         'export_url': report_url('management_pilot_journal_export', period) if period else '',
         'share_url': report_url('management_pilot_journal_share', period) if period else '',
@@ -111,7 +117,7 @@ def export(request, access):
     _, period = selected_period(request, now)
     if period is None:
         return redirect('management_pilot_journal')
-    return journal_workbook_response(journal_days(**period, now=now), **period)
+    return journal_workbook_response(journal_days(**period, now=now), generated_at=business_localtime(now), **period)
 
 
 @require_http_methods(['GET', 'POST'])
@@ -152,9 +158,15 @@ def edit(request, access, day, shift):
                 return redirect(back_url)
             form.add_error(None, 'Запись изменилась. Откройте свежую версию перед сохранением.')
             status = 409
+    shift_tabs = [
+        {'label': label, 'active': kind == shift, 'url': report_url(
+            'management_pilot_journal_edit', period, day=work_date.isoformat(), shift=kind,
+        )}
+        for kind, label in SHIFT_LABELS.items() if production_shift_bounds(work_date, kind)[0] <= now
+    ]
     return render(request, 'reports/pilot_journal_edit.html', {
         'access': access, 'form': form, 'work_date': work_date, 'shift_label': SHIFT_LABELS[shift],
-        'back_url': back_url, 'selected_date': work_date,
+        'shift_tabs': shift_tabs, 'back_url': back_url, 'selected_date': work_date,
     }, status=status)
 
 
@@ -173,7 +185,7 @@ def share(request, access):
     submitted = request.method == 'POST'
     form = ShareForm(request.POST if submitted else None, label_suffix='')
     context = {
-        'access': access, 'form': form, 'preview_days': days,
+        'access': access, 'form': form, 'period': period,
         'selected_date': period['date_to'], 'back_url': report_url('management_pilot_journal', period),
     }
     status = 200
@@ -187,6 +199,7 @@ def share(request, access):
             )
             context['shared_url'] = request.build_absolute_uri(reverse('pilot_journal_shared', kwargs={'token': token}))
             status = 201
+    context['preview_days'] = mark_public_complaint_counts(days)
     links = PilotJournalShare.objects.filter(revoked_at__isnull=True, expires_at__gt=now).order_by('-created_at')
     context['active_links'] = [
         {'link': link, 'revoke_url': report_url('management_pilot_journal_revoke', period, share_id=link.pk)}
@@ -216,7 +229,9 @@ def shared(request, token):
         PilotJournalShare, token_digest=token_digest(token),
         revoked_at__isnull=True, expires_at__gt=timezone.now(),
     )
-    response = render(request, 'reports/pilot_journal_public.html', {'link': link, 'days': link.days})
+    response = render(request, 'reports/pilot_journal_public.html', {
+        'link': link, 'days': mark_public_complaint_counts(link.days),
+    })
     response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     response.headers['Referrer-Policy'] = 'no-referrer'
     return response

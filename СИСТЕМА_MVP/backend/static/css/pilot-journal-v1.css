@@ -101,7 +101,7 @@
 .pilot-public main { margin: 0 auto; max-width: 1200px; }
 .pilot-public .pilot-link-panel { background: var(--pilot-panel); }
 
-@media (max-width: 760px) {
+@media screen and (max-width: 760px) {
     .pilot-fields { grid-template-columns: minmax(0, 1fr); }
     .pilot-table, .pilot-table tbody, .pilot-table tr, .pilot-table th, .pilot-table td { display: block; }
     .pilot-table { border: 0; background: transparent; }
@@ -117,7 +117,123 @@
     .pilot-table td::before { display: block; font-weight: 700; margin-bottom: 5px; content: attr(data-label); }
     .pilot-edit-link { display: inline-block; margin: 6px 9px 0 0; }
 }
+
+.pilot-toolbar, .pilot-document-meta, .pilot-shift-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px 14px;
+}
+.pilot-toolbar, .pilot-document-meta { justify-content: space-between; }
+.pilot-quiet { border-color: transparent; }
+.pilot-document {
+    --pilot-ink: #1d2b37;
+    --pilot-panel: #fff;
+    --pilot-line: #b7c5cf;
+    --pilot-accent: #1c5773;
+    min-width: 0;
+    padding: clamp(14px, 2.2vw, 29px);
+    border: 1px solid #d5dfe6;
+    border-radius: 6px;
+    background: var(--pilot-panel);
+    color: var(--pilot-ink);
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.48;
+}
+.pilot-document .pilot-masthead { margin-bottom: 18px; }
+.pilot-company { font-weight: 750; color: #233b50; }
+.pilot-site { color: #475b69; font-size: .92em; }
+.pilot-masthead h1, .pilot-masthead h2 {
+    margin: 14px 0 9px;
+    padding: 0 0 8px;
+    border-bottom: 2px solid #294c62;
+    font-size: clamp(1.35rem, 3vw, 1.85rem);
+    line-height: 1.16;
+    letter-spacing: -.015em;
+    font-weight: 720;
+}
+.pilot-document-meta { color: #405563; font-size: .91em; align-items: baseline; }
+.pilot-responsible { margin-top: 6px !important; color: #405563; font-size: .91em; }
+.pilot-document .pilot-table { font-size: .92em; }
+.pilot-document .pilot-table thead th { background: #e8eff4; }
+.pilot-document .pilot-table th, .pilot-document .pilot-table td { padding: 9px 10px; }
+.pilot-document .pilot-table tbody th { background: #f3f6f8; }
+.pilot-document .pilot-date-col { width: 106px; }
+.pilot-document .pilot-conclusion { background: #f6f2e8; }
+.pilot-document .pilot-table thead .pilot-conclusion { background: #eee8d8; }
+.pilot-document .pilot-shift {
+    color: #37566a;
+    font-size: .87em;
+    font-weight: 750;
+}
+.pilot-document .pilot-empty { color: #516371; }
+.pilot-document .pilot-manual { padding-inline-start: 7px; border-inline-start: 2px solid #8da7b7; }
+.pilot-document p.pilot-document-note {
+    margin-top: 10px;
+    color: #475b69;
+    font-size: .88em;
+}
+.pilot-public-summary {
+    background: #f2f6f8;
+    border-inline-start: 3px solid #7998aa;
+    margin-bottom: 14px;
+    padding: 9px 12px;
+}
+.pilot-public-summary h2 { font-size: 1rem; margin-bottom: 4px; }
+
+@media screen and (max-width: 760px) {
+    .pilot-document { padding: 12px; }
+    .pilot-document .pilot-table tr { display: flex; flex-direction: column; margin-bottom: 12px; }
+    .pilot-document .pilot-table tbody th { order: -2; }
+    .pilot-document .pilot-table td.pilot-conclusion { order: -1; border-bottom-width: 1px; }
+    .pilot-document .pilot-table:has(.pilot-conclusion) td:nth-last-child(2) { border-bottom-width: 0; }
+    .pilot-document .pilot-table td::before { color: #233b50; }
+    .pilot-document .pilot-table tbody th { border-radius: 5px 5px 0 0; }
+}
 @media print {
-    .pilot-heading > a, .pilot-filter, .pilot-edit-link { display: none; }
-    .pilot-table tr { break-inside: avoid; }
+    @page {
+        size: A4 landscape;
+        margin: 11mm 12mm 13mm;
+        @bottom-right {
+            content: "Страница " counter(page) " из " counter(pages);
+            font: 9pt "Segoe UI", Arial, sans-serif;
+            color: #455764;
+        }
+    }
+    html:has(.pilot-document), body:has(.pilot-document) {
+        height: auto !important;
+        overflow: visible !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #fff !important;
+    }
+    .pilot-journal-shell, .pilot-journal-shell .management-linked-report-board,
+    .pilot-journal, .pilot-public main, .pilot-document {
+        display: block !important;
+        width: 100% !important;
+        max-width: none !important;
+        min-width: 0 !important;
+        height: auto !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        box-shadow: none !important;
+        transform: none !important;
+        background: #fff !important;
+    }
+    .pilot-no-print, .pilot-journal-shell .management-workplace-header, .pilot-message,
+    .pilot-journal-screen .app-screen-boot { display: none !important; }
+    .pilot-document { print-color-adjust: exact; font-size: 10pt; }
+    .pilot-document .pilot-masthead { break-inside: avoid; margin-bottom: 12px; }
+    .pilot-masthead h1, .pilot-masthead h2 { font-size: 18pt; }
+    .pilot-document .pilot-table { font-size: 9pt; }
+    .pilot-document .pilot-table thead { display: table-header-group; }
+    .pilot-document .pilot-table tr { break-inside: avoid; }
+    .pilot-document .pilot-table th, .pilot-document .pilot-table td { padding: 5px; }
+    .pilot-document .pilot-date-col { width: 79px; }
+    .pilot-document .pilot-slot + .pilot-slot { padding-top: 4px; margin-top: 4px; }
 }

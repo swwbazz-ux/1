@@ -7,7 +7,7 @@
       <th scope="col">Жалобы водителей и экскаваторщиков</th>
       {% if not public %}
         <th scope="col">Сбои, предложения и меры</th>
-        <th scope="col">Итог дня</th>
+        <th scope="col" class="pilot-conclusion">Итог дня</th>
       {% endif %}
     </tr>
   </thead>
@@ -19,48 +19,62 @@
             <time datetime="{{ day.date }}">{{ day.display_date }}</time>
           {% else %}
             <time datetime="{{ day.date|date:'Y-m-d' }}">{{ day.date|date:'d.m.Y' }}</time>
-            {% for slot in day.slots %}
-              {% if slot.edit_url %}
-                <a class="pilot-edit-link" href="{{ slot.edit_url }}"
-                   aria-label="Дополнить {{ day.date|date:'d.m.Y' }}, {{ slot.label|lower }}">
-                  {{ slot.label }} · дополнить
-                </a>
-              {% endif %}
-            {% endfor %}
+            {% if day.edit_url %}
+              <a class="pilot-edit-link pilot-no-print" href="{{ day.edit_url }}"
+                 aria-label="Дополнить запись за {{ day.date|date:'d.m.Y' }}">Дополнить</a>
+            {% endif %}
           {% endif %}
         </th>
         {% include 'reports/includes/pilot_journal_role.html' with day=day role='master' label='Горные мастера' only %}
         {% include 'reports/includes/pilot_journal_role.html' with day=day role='dispatcher' label='Горные диспетчеры' only %}
         <td data-label="Жалобы водителей и экскаваторщиков">
-          {% for slot in day.slots %}
-            <div class="pilot-slot">
-              <strong>{{ slot.label }}</strong>
-              {% if slot.driver_count is None and slot.excavator_count is None %}
-                <p>Нет сведений.</p>
-              {% else %}
-                <p>Водители — {{ slot.driver_count|default_if_none:"нет сведений" }}<br>
-                  Экскаваторщики — {{ slot.excavator_count|default_if_none:"нет сведений" }}</p>
+          {% if day.has_complaints %}
+            {% for slot in day.slots %}
+              {% if slot.has_complaints %}
+                <div class="pilot-slot">
+                  <strong class="pilot-shift">{{ slot.label }}</strong>
+                  {% if slot.driver_count == 0 and slot.excavator_count == 0 %}
+                    <p>Жалоб нет.</p>
+                  {% else %}
+                    <p>Водители — {{ slot.driver_count|default_if_none:"нет сведений" }}<br>
+                      Экскаваторщики — {{ slot.excavator_count|default_if_none:"нет сведений" }}</p>
+                  {% endif %}
+                  {% if slot.entry.complaints %}<p class="pilot-note">{{ slot.entry.complaints }}</p>{% endif %}
+                </div>
               {% endif %}
-              {% if slot.entry.complaints %}<p class="pilot-note">{{ slot.entry.complaints }}</p>{% endif %}
-            </div>
-          {% endfor %}
+            {% endfor %}
+          {% else %}
+            <p class="pilot-empty">Сведения не внесены</p>
+          {% endif %}
         </td>
         {% if not public %}
           <td data-label="Сбои, предложения и меры">
-            {% for slot in day.slots %}
-              <div class="pilot-slot">
-                <strong>{{ slot.label }}</strong>
-                <p class="pilot-note">{{ slot.entry.measures|default:"—" }}</p>
-              </div>
-            {% endfor %}
+            {% if day.has_measures %}
+              {% for slot in day.slots %}
+                {% if slot.entry.measures %}
+                  <div class="pilot-slot">
+                    <strong class="pilot-shift">{{ slot.label }}</strong>
+                    <p class="pilot-note">{{ slot.entry.measures }}</p>
+                  </div>
+                {% endif %}
+              {% endfor %}
+            {% else %}
+              <p class="pilot-empty">—</p>
+            {% endif %}
           </td>
           <td class="pilot-conclusion" data-label="Итог дня">
-            {% for slot in day.slots %}
-              <div class="pilot-slot">
-                <strong>{{ slot.label }}</strong>
-                <p class="pilot-note">{{ slot.entry.conclusion|default:"—" }}</p>
-              </div>
-            {% endfor %}
+            {% if day.has_conclusion %}
+              {% for slot in day.slots %}
+                {% if slot.entry.conclusion %}
+                  <div class="pilot-slot">
+                    <strong class="pilot-shift">{{ slot.label }}</strong>
+                    <p class="pilot-note">{{ slot.entry.conclusion }}</p>
+                  </div>
+                {% endif %}
+              {% endfor %}
+            {% else %}
+              <p class="pilot-empty">Итог не внесён</p>
+            {% endif %}
           </td>
         {% endif %}
       </tr>

@@ -137,23 +137,43 @@ def journal_days(date_from, date_to, *, now=None):
                 'entry': entry,
                 'driver_count': entry.driver_count if entry else None,
                 'excavator_count': entry.excavator_count if entry else None,
+                'has_complaints': entry is not None and (
+                    entry.driver_count is not None or entry.excavator_count is not None or bool(entry.complaints)
+                ),
             })
-        days.append({'date': day, 'slots': slots})
+        days.append({
+            'date': day, 'slots': slots,
+            'has_complaints': any(slot['has_complaints'] for slot in slots),
+            'has_measures': any(slot['entry'] and slot['entry'].measures for slot in slots),
+            'has_conclusion': any(slot['entry'] and slot['entry'].conclusion for slot in slots),
+        })
     return days
 
 
 def public_days(days):
     # Строгий список полей. Свободный внутренний текст может содержать Ф. И. О.
     return [
-        {'date': day['date'].isoformat(), 'display_date': day['date'].strftime('%d.%m.%Y'), 'slots': [
-            {
-                'label': slot['label'],
-                'master': [{'text': fact['text']} for fact in slot['master']],
-                'dispatcher': [{'text': fact['text']} for fact in slot['dispatcher']],
-                'driver_count': slot['driver_count'],
-                'excavator_count': slot['excavator_count'],
-            }
-            for slot in day['slots']
-        ]}
+        {
+            'date': day['date'].isoformat(),
+            'display_date': day['date'].strftime('%d.%m.%Y'),
+            'slots': [
+                {
+                    'label': slot['label'],
+                    'master': [{'text': fact['text']} for fact in slot['master']],
+                    'dispatcher': [{'text': fact['text']} for fact in slot['dispatcher']],
+                    'driver_count': slot['driver_count'],
+                    'excavator_count': slot['excavator_count'],
+                }
+                for slot in day['slots']
+            ],
+        }
         for day in days
     ]
+
+
+def mark_public_complaint_counts(days):
+    for day in days:
+        for slot in day['slots']:
+            slot['has_complaints'] = slot['driver_count'] is not None or slot['excavator_count'] is not None
+        day['has_complaints'] = any(slot['has_complaints'] for slot in day['slots'])
+    return days

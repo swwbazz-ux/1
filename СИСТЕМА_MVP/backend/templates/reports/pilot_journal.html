@@ -1,23 +1,23 @@
 {% extends "reports/pilot_journal_base.html" %}
 
 {% block journal_content %}
-<header class="pilot-heading">
-  <div>
-    <h2 id="pilot-journal-title">Журнал испытаний</h2>
-    <p>Горный участок № 2 · 04.12.2026–28.02.2027</p>
-  </div>
-  {% if share_url %}<a class="pilot-button" href="{{ share_url }}">Поделиться журналом</a>{% endif %}
-</header>
-
-<form method="get" class="pilot-filter">
-  {{ period_form.non_field_errors }}
-  {% for field in period_form %}
-    <div>{{ field.label_tag }} {{ field }} {{ field.errors }}</div>
-  {% endfor %}
-  <button class="pilot-button" type="submit">Показать</button>
-</form>
+<div class="pilot-toolbar pilot-no-print" aria-label="Действия с журналом">
+  <form method="get" class="pilot-filter">
+    {{ period_form.non_field_errors }}
+    {% for field in period_form %}
+      <div>{{ field.label_tag }} {{ field }} {{ field.errors }}</div>
+    {% endfor %}
+    <button class="pilot-button" type="submit">Показать</button>
+    {% if today_url %}<a class="pilot-button pilot-quiet" href="{{ today_url }}">Сегодня</a>{% endif %}
+  </form>
+  {% if share_url %}<a class="pilot-button pilot-primary" href="{{ share_url }}">Поделиться журналом</a>{% endif %}
+</div>
 
 {% if days %}
-  {% include 'reports/includes/pilot_journal_table.html' %}
+  <article class="pilot-document" aria-labelledby="pilot-journal-title">
+    {% include 'reports/includes/pilot_journal_masthead.html' with date_from=period.date_from date_to=period.date_to %}
+    {% include 'reports/includes/pilot_journal_table.html' %}
+    <p class="pilot-document-note">Отметки о сменах и операциях получены из ЕКИС. Пояснения, жалобы, меры и выводы внесены в журнал вручную.</p>
+  </article>
 {% endif %}
 {% endblock %}

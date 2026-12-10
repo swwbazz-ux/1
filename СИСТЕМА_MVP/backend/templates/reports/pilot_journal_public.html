@@ -6,25 +6,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow,noarchive">
   <meta name="referrer" content="no-referrer">
-  <title>Журнал испытаний · Горный участок № 2</title>
-  <link rel="stylesheet" href="{% static 'css/pilot-journal-v1.css' %}">
+  <title>Журнал опытной эксплуатации · Горный участок № 2</title>
+  <link rel="stylesheet" href="{% static 'css/pilot-journal-v1.css' %}?v=2">
 </head>
 <body class="pilot-public">
   <main class="pilot-journal" aria-labelledby="pilot-journal-title">
-    <header class="pilot-heading">
-      <div>
-        <h1 id="pilot-journal-title">Журнал испытаний</h1>
-        <p>Горный участок № 2 · {{ link.date_from|date:"d.m.Y" }}–{{ link.date_to|date:"d.m.Y" }}</p>
-      </div>
-      <p>Сформировано {{ link.created_at|date:"d.m.Y H:i" }}</p>
-    </header>
-    {% if link.summary %}
-      <section class="pilot-link-panel">
-        <h2>Комментарий к отчёту</h2>
-        <p class="pilot-note">{{ link.summary }}</p>
-      </section>
-    {% endif %}
-    {% include 'reports/includes/pilot_journal_table.html' with public=True %}
+    <article class="pilot-document">
+      {% include 'reports/includes/pilot_journal_masthead.html' with date_from=link.date_from date_to=link.date_to generated_at=link.created_at public=True only %}
+      {% if link.summary %}
+        <section class="pilot-public-summary">
+          <h2>Комментарий к отчёту</h2>
+          <p class="pilot-note">{{ link.summary }}</p>
+        </section>
+      {% endif %}
+      {% include 'reports/includes/pilot_journal_table.html' with public=True %}
+      <p class="pilot-document-note">Внешняя копия журнала по состоянию на дату формирования.</p>
+    </article>
   </main>
 </body>
 </html>

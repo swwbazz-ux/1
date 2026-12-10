@@ -10,7 +10,7 @@
 <header class="pilot-heading">
   <div>
     <h2 id="pilot-journal-title">Поделиться журналом</h2>
-    <p>Отчёт за выбранные даты откроется по ссылке без входа.</p>
+    <p>{{ period.date_from|date:"d.m.Y" }}–{{ period.date_to|date:"d.m.Y" }}. Отчёт откроется по ссылке без входа.</p>
   </div>
   <a class="pilot-button" href="{{ back_url }}">К журналу</a>
 </header>
@@ -36,7 +36,9 @@
   </form>
   <details class="pilot-preview" open>
     <summary>Предпросмотр отчёта</summary>
-    {% include 'reports/includes/pilot_journal_table.html' with days=preview_days public=True only %}
+    <article class="pilot-document">
+      {% include 'reports/includes/pilot_journal_table.html' with days=preview_days public=True only %}
+    </article>
   </details>
 {% endif %}
 
