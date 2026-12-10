@@ -383,11 +383,10 @@ def execute_dispatcher_manual_trip(
         )
         return redirect(redirect_url)
     now = command_time(request)
+    tablet_request = is_tablet_control_request(request)
+    raw_completed_at = request.POST.get('completed_at', '').strip()
     try:
-        completed_at = parse_dispatcher_manual_trip_time(
-            request.POST.get('completed_at'),
-            now=now,
-        )
+        completed_at = parse_dispatcher_manual_trip_time(raw_completed_at, now=now)
     except ValueError as error:
         messages.error(request, str(error))
         return redirect(redirect_url)
@@ -404,6 +403,7 @@ def execute_dispatcher_manual_trip(
         messages.error(request, 'Роль неактивна — доступен только просмотр.')
         return redirect(redirect_url)
 
+    lock_production_state()
     truck = (
         Equipment.objects
         .select_for_update(of=('self',))
@@ -435,25 +435,33 @@ def execute_dispatcher_manual_trip(
             f'({format_datetime(truck_shift.opened_at)}).',
         )
         return redirect(redirect_url)
-    assignment = (
-        HaulAssignment.objects
-        .select_related('excavator')
-        .filter(
-            truck=truck,
-            excavator_id=excavator_id,
-            status__in=[AssignmentStatus.ACCEPTED, AssignmentStatus.PENDING],
-            ended_at__isnull=True,
+    if tablet_request:
+        assignment = (
+            HaulAssignment.objects
+            .select_related('excavator')
+            .filter(
+                truck=truck,
+                excavator_id=excavator_id,
+                status__in=[AssignmentStatus.ACCEPTED, AssignmentStatus.PENDING],
+                ended_at__isnull=True,
+            )
+            .order_by('-assigned_at')
+            .first()
         )
-        .order_by('-assigned_at')
-        .first()
-    )
-    if not assignment:
-        messages.error(
-            request,
-            f'{truck} больше не назначен на выбранный экскаватор — обновите пульт.',
-        )
-        return redirect(redirect_url)
-    excavator = assignment.excavator
+        if not assignment:
+            messages.error(
+                request,
+                f'{truck} больше не назначен на выбранный экскаватор — обновите пульт.',
+            )
+            return redirect(redirect_url)
+        excavator = assignment.excavator
+    else:
+        excavator = Equipment.objects.filter(
+            pk=excavator_id, equipment_type__name='Экскаватор', is_active=True,
+        ).first()
+        if not excavator:
+            messages.error(request, 'Выберите действующий экскаватор для ручного рейса.')
+            return redirect(redirect_url)
     rock_type = RockType.objects.filter(
         id=request.POST.get('rock_type_id'),
         is_active=True,
@@ -501,10 +509,13 @@ def execute_dispatcher_manual_trip(
         .order_by('-opened_at')
         .first()
     )
-    actor_label = 'горным мастером' if is_tablet_control_request(request) else 'диспетчером'
+    actor_label = 'горным мастером' if tablet_request else 'диспетчером'
     note = f'Добавлен {actor_label} вручную: {reason}'[:1000]
     created = []
     for index in range(trips_count):
+        trip_time = completed_at
+        if tablet_request or raw_completed_at:
+            trip_time = completed_at - timedelta(seconds=trips_count - 1 - index)
         trip = Trip.objects.create(
             excavator=excavator,
             truck=truck,
@@ -526,9 +537,7 @@ def execute_dispatcher_manual_trip(
             transport_distance_km=transport_distance_km,
             note=note,
             status=TripStatus.COMPLETED,
-            completed_at=(
-                completed_at - timedelta(seconds=trips_count - 1 - index)
-            ),
+            completed_at=trip_time,
             is_carryover=bool(
                 loading_shift and loading_shift.shift_type != truck_shift.shift_type
             ),
@@ -563,6 +572,6 @@ def execute_dispatcher_manual_trip(
     messages.success(
         request,
         f'{truck}: добавлено {trips_count} {count_label} вручную — '
-        f'{dump_point}, {rock_type}, водитель {truck_shift.employee}.',
+        f'{excavator} → {dump_point}, {rock_type}, водитель {truck_shift.employee}.',
     )
     return redirect(redirect_url)

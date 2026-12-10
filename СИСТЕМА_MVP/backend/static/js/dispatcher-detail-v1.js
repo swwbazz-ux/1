@@ -81,6 +81,7 @@
         var tripHistoryMessage = document.querySelector("[data-gd-trip-history-message]");
         var tripHistoryUrl = null;
         var tripHistoryRequest = null;
+        var detailManualTripExcavator = document.querySelector("[data-gd-detail-manual-trip-excavator]");
         var detailManualTripDump = document.querySelector("[data-gd-detail-manual-trip-dump]");
         var detailManualTripRock = document.querySelector("[data-gd-detail-manual-trip-rock]");
         var detailManualTripTime = document.querySelector("[data-gd-detail-manual-trip-time]");
@@ -722,7 +723,10 @@
             if (detailManualTripBody) detailManualTripBody.hidden = false;
             if (detailManualTripTime) detailManualTripTime.max = detailLocalDateTimeValue(new Date());
             var reason = detailManualTripForm.querySelector("[name=reason]");
-            if (reason) reason.focus();
+            var firstEmpty = [detailManualTripExcavator, detailManualTripDump, detailManualTripRock]
+                .find(function (field) { return field && !field.value; });
+            var focusTarget = firstEmpty || reason;
+            if (focusTarget) focusTarget.focus();
         }
 
         function resetTripConfirmation() {
@@ -857,9 +861,41 @@
             parent.appendChild(option);
         }
 
-        /* Ручной рейс: сервер отдаёт точки забоя с плечом и остальные активные
-           точки, породу по умолчанию из настроек экскаватора. Отправка — обычной
-           формой на dispatcher_manual_trip с подтверждением. */
+        function renderManualTripSettings(manual, source) {
+            var destinations = source.destinations || [];
+            var rockTypes = manual.rock_types || [];
+            if (detailManualTripDump) {
+                detailManualTripDump.innerHTML = "";
+                if (detailManualTripExcavator && !destinations.length) {
+                    appendDetailOption(detailManualTripDump, "", "Выберите точку разгрузки", true);
+                }
+                var known = {};
+                destinations.forEach(function (row, index) {
+                    known[String(row.dump_point_id)] = true;
+                    var distance = row.transport_distance_km ? " · " + String(row.transport_distance_km).replace(".", ",") + " км" : "";
+                    appendDetailOption(detailManualTripDump, row.dump_point_id, row.name + distance, index === 0);
+                });
+                var others = (manual.dump_points || []).filter(function (point) { return !known[String(point.id)]; });
+                if (others.length) {
+                    var group = document.createElement("optgroup");
+                    group.label = destinations.length ? "Другие точки" : "Точки разгрузки";
+                    others.forEach(function (point) { appendDetailOption(group, point.id, point.name, false); });
+                    detailManualTripDump.appendChild(group);
+                }
+            }
+            if (detailManualTripRock) {
+                detailManualTripRock.innerHTML = "";
+                if (detailManualTripExcavator && !rockTypes.some(function (rock) {
+                    return String(source.rock_type_id || "") === String(rock.id);
+                })) {
+                    appendDetailOption(detailManualTripRock, "", "Выберите породу", true);
+                }
+                rockTypes.forEach(function (rock) {
+                    appendDetailOption(detailManualTripRock, rock.id, rock.name, String(source.rock_type_id || "") === String(rock.id));
+                });
+            }
+        }
+
         function renderDetailManualTrip(manual) {
             if (!detailManualTrip) return;
             closeDetailManualTripForm();
@@ -873,9 +909,9 @@
             }
             detailManualTrip.hidden = false;
             if (detailManualTripHint) {
-                detailManualTripHint.textContent = manual.excavator_label
-                    ? "На экскаватор " + manual.excavator_label + " от имени водителя открытой смены."
-                    : "";
+                detailManualTripHint.textContent = detailManualTripExcavator
+                    ? ""
+                    : manual.excavator_label ? "На экскаватор " + manual.excavator_label + " от имени водителя открытой смены." : "";
             }
             var blocked = manual.blocked_reason || "";
             if (!blocked && (dispatcherRoleIsReadonly() || !dispatcherShiftIsOpen())) {
@@ -890,34 +926,30 @@
                 if (manual.url) detailManualTripForm.setAttribute("action", manual.url);
                 else detailManualTripForm.removeAttribute("action");
                 var excavatorInput = detailManualTripForm.querySelector("[name=excavator_id]");
-                if (excavatorInput) excavatorInput.value = manual.excavator_id || "";
+                if (excavatorInput && !detailManualTripExcavator) excavatorInput.value = manual.excavator_id || "";
                 var countInput = detailManualTripForm.querySelector("[name=trips_count]");
                 if (countInput) {
                     countInput.max = String(manual.max_count || 10);
                     countInput.value = "1";
                 }
             }
-            if (detailManualTripDump) {
-                detailManualTripDump.innerHTML = "";
-                var known = {};
-                (manual.destinations || []).forEach(function (row, index) {
-                    known[String(row.dump_point_id)] = true;
-                    var distance = row.transport_distance_km ? " · " + String(row.transport_distance_km).replace(".", ",") + " км" : "";
-                    appendDetailOption(detailManualTripDump, row.dump_point_id, row.name + distance, index === 0);
+            if (detailManualTripExcavator) {
+                var options = manual.excavators || [];
+                detailManualTripExcavator.replaceChildren();
+                appendDetailOption(detailManualTripExcavator, "", "Выберите экскаватор", true);
+                options.forEach(function (item) {
+                    appendDetailOption(detailManualTripExcavator, item.id, item.label, String(item.id) === String(manual.excavator_id));
                 });
-                var others = (manual.dump_points || []).filter(function (point) { return !known[String(point.id)]; });
-                if (others.length) {
-                    var group = document.createElement("optgroup");
-                    group.label = (manual.destinations || []).length ? "Другие точки" : "Точки разгрузки";
-                    others.forEach(function (point) { appendDetailOption(group, point.id, point.name, false); });
-                    detailManualTripDump.appendChild(group);
+                function selectSource() {
+                    var selected = options.find(function (item) {
+                        return String(item.id) === detailManualTripExcavator.value;
+                    });
+                    renderManualTripSettings(manual, selected || {});
                 }
-            }
-            if (detailManualTripRock) {
-                detailManualTripRock.innerHTML = "";
-                (manual.rock_types || []).forEach(function (rock) {
-                    appendDetailOption(detailManualTripRock, rock.id, rock.name, String(manual.rock_type_id || "") === String(rock.id));
-                });
+                detailManualTripExcavator.onchange = selectSource;
+                selectSource();
+            } else {
+                renderManualTripSettings(manual, manual);
             }
         }
 
@@ -1313,9 +1345,12 @@
                 var countInput = detailManualTripForm.querySelector("[name=trips_count]");
                 var count = parseInt(countInput ? countInput.value : "1", 10) || 1;
                 var dumpOption = detailManualTripDump && detailManualTripDump.selectedOptions ? detailManualTripDump.selectedOptions[0] : null;
+                var excavatorOption = detailManualTripExcavator && detailManualTripExcavator.selectedOptions[0];
+                var route = [excavatorOption && excavatorOption.textContent, dumpOption && dumpOption.textContent]
+                    .filter(Boolean).join(" → ");
                 var message = "Добавить " + count + " " + (count === 1 ? "рейс" : count < 5 ? "рейса" : "рейсов")
-                    + " самосвалу " + (card.label || (detailTitle ? detailTitle.textContent : "")) + " → " + (dumpOption ? dumpOption.textContent : "точка")
-                    + "? Рейс запишется выполненным, отменить его нельзя.";
+                    + " самосвалу " + (card.label || (detailTitle ? detailTitle.textContent : "")) + " · " + route
+                    + "? Рейсы будут записаны как завершённые.";
                 if (typeof window.openAppConfirmDialog !== "function") {
                     detailManualTripForm.submit();
                     return;

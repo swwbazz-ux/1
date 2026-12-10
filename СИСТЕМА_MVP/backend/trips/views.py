@@ -1660,34 +1660,16 @@ def dispatcher_shift_period_fields(shift, *, now=None):
     }
 
 
-def dispatcher_manual_trip_payload(truck, *, excavator, placement, truck_shift, rock_types, dump_points):
-    """Данные для ручного рейса в карточке самосвала на пульте.
-
-    Рейс создаётся сразу выполненным от имени водителя открытой смены на
-    экскаватор, к которому самосвал назначен; точки и порода берутся из
-    настроек забоя, но диспетчер может выбрать любые активные.
-    """
-    if not truck:
-        return None
-    blocked_reason = ''
-    if not excavator:
-        blocked_reason = 'Самосвал не назначен в комплекс — рейс добавить нельзя.'
-    elif not truck_shift:
-        blocked_reason = 'У самосвала нет открытой смены водителя — рейс некому записать.'
-    destination_rows = excavator_configured_destinations(placement) if placement else []
-    if not destination_rows and placement and placement.work_dump_point_id:
-        destination_rows = [{
-            'dump_point': placement.work_dump_point,
-            'transport_distance_km': placement.transport_distance_km,
-        }]
+def dispatcher_manual_trip_source(placement):
+    destinations = excavator_configured_destinations(placement) if placement else []
+    if not destinations and placement and placement.work_dump_point_id:
+        if placement.work_dump_point.is_active:
+            destinations = [{
+                'dump_point': placement.work_dump_point,
+                'transport_distance_km': placement.transport_distance_km,
+            }]
     return {
-        'url': reverse('dispatcher_manual_trip', args=[truck.id]),
-        'can_add': not blocked_reason,
-        'blocked_reason': blocked_reason,
-        'excavator_id': getattr(excavator, 'id', None),
-        'excavator_label': equipment_short_name(excavator) if excavator else '',
         'rock_type_id': getattr(placement, 'work_rock_type_id', None),
-        'rock_types': [{'id': item.id, 'name': str(item)} for item in rock_types],
         'destinations': [
             {
                 'dump_point_id': row['dump_point'].id,
@@ -1698,8 +1680,36 @@ def dispatcher_manual_trip_payload(truck, *, excavator, placement, truck_shift, 
                     else ''
                 ),
             }
-            for row in destination_rows
+            for row in destinations
         ],
+    }
+
+
+def dispatcher_manual_trip_payload(
+    truck, *, excavator, placement, truck_shift, rock_types, dump_points, excavator_options=None,
+):
+    """Форма завершённого рейса в открытую смену водителя."""
+    if not truck:
+        return None
+    blocked_reason = ''
+    if excavator_options is not None:
+        if not truck_shift:
+            blocked_reason = 'У самосвала нет открытой смены водителя — рейс некому записать.'
+        elif not excavator_options:
+            blocked_reason = 'Нет действующих экскаваторов для ручного рейса.'
+    elif not excavator:
+        blocked_reason = 'Самосвал не назначен в комплекс — рейс добавить нельзя.'
+    elif not truck_shift:
+        blocked_reason = 'У самосвала нет открытой смены водителя — рейс некому записать.'
+    return {
+        'url': reverse('dispatcher_manual_trip', args=[truck.id]),
+        'can_add': not blocked_reason,
+        'blocked_reason': blocked_reason,
+        'excavator_id': getattr(excavator, 'id', None),
+        'excavator_label': equipment_short_name(excavator) if excavator else '',
+        'excavators': excavator_options,
+        **dispatcher_manual_trip_source(placement),
+        'rock_types': [{'id': item.id, 'name': str(item)} for item in rock_types],
         'dump_points': [{'id': item.id, 'name': str(item)} for item in dump_points],
         'max_count': DISPATCHER_MANUAL_TRIP_MAX_COUNT,
     }
@@ -2415,6 +2425,17 @@ def build_dispatcher_dashboard_context(
     }
     dispatcher_rock_types = list(RockType.objects.filter(is_active=True).order_by('name'))
     dispatcher_dump_points = list(DumpPoint.objects.filter(is_active=True).order_by('name'))
+    manual_trip_excavators = None
+    if requested_equipment_card_ids and not tablet_master and not is_mining_master_reporting_period:
+        manual_trip_excavators = [
+            {
+                'id': item.id,
+                'label': dispatcher_complex_label(item),
+                **dispatcher_manual_trip_source(placement_by_excavator_id.get(item.id)),
+            }
+            for item in sorted(excavators_list, key=dispatcher_garage_number_int)
+            if item.is_active
+        ]
     dispatcher_loading_points = list(loading_point_choices(*{
         placement.loading_point_ref_id
         for placement in placement_by_excavator_id.values()
@@ -3419,6 +3440,7 @@ def build_dispatcher_dashboard_context(
                     truck_shift=open_shift_by_equipment_id.get(equipment.id),
                     rock_types=dispatcher_rock_types,
                     dump_points=dispatcher_dump_points,
+                    excavator_options=manual_trip_excavators,
                 ) if equipment else None,
                 employee_presence_label=employee_presence_label,
                 details=details,
@@ -3493,6 +3515,7 @@ def build_dispatcher_dashboard_context(
                     truck_shift=open_shift_by_equipment_id.get(equipment.id),
                     rock_types=dispatcher_rock_types,
                     dump_points=dispatcher_dump_points,
+                    excavator_options=manual_trip_excavators,
                 ),
                 details=details,
                 shift_report=dispatcher_card_shift_report(equipment, 'Самосвал'),

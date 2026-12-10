@@ -226,10 +226,16 @@
                         <p class="gd-detail-manual-trip-blocked" data-gd-detail-manual-trip-blocked hidden></p>
                         <form class="gd-detail-shift-close gd-detail-manual-trip-form" data-gd-detail-manual-trip-form method="post" action="" hidden>
                             {% csrf_token %}
-                            <input type="hidden" name="excavator_id" value="">
+                            {% if mining_master_mobile_enabled %}<input type="hidden" name="excavator_id" value="">{% endif %}
                             <div class="gd-detail-shift-close-body" data-gd-detail-manual-trip-body hidden>
                                 <p>Рейс будет записан как завершённый в текущую смену водителя и попадёт в план.</p>
                                 <div class="gd-detail-shift-close-readings gd-detail-manual-trip-fields">
+                                    {% if not mining_master_mobile_enabled %}
+                                    <label>
+                                        <span>Экскаватор</span>
+                                        <select name="excavator_id" required data-gd-detail-manual-trip-excavator></select>
+                                    </label>
+                                    {% endif %}
                                     <label>
                                         <span>Точка разгрузки</span>
                                         <select name="dump_point_id" required data-gd-detail-manual-trip-dump></select>
@@ -242,12 +248,16 @@
                                         <span>Рейсов</span>
                                         <input type="number" name="trips_count" min="1" max="10" step="1" value="1" inputmode="numeric" required>
                                     </label>
+                                    {% if mining_master_mobile_enabled %}
                                     <label>
                                         <span>Время разгрузки</span>
                                         <input type="datetime-local" name="completed_at" data-gd-detail-manual-trip-time>
                                     </label>
+                                    {% endif %}
                                 </div>
+                                {% if mining_master_mobile_enabled %}
                                 <small class="gd-detail-shift-close-hint">Время пустое — рейс запишется текущим моментом. Несколько рейсов лягут подряд на это время.</small>
+                                {% endif %}
                                 <label>
                                     <span>Причина</span>
                                     <input type="text" name="reason" maxlength="200" required placeholder="Например: водитель не отметил разгрузку, нет связи">

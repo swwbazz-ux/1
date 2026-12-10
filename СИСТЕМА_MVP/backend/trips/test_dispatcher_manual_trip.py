@@ -142,11 +142,13 @@ class DispatcherManualTripTests(TestCase):
         )
 
     def test_manual_trips_are_created_completed_for_driver_shift_and_logged(self):
-        response = self.post_manual_trip()
+        now = timezone.now()
+        with mock.patch('trips.dispatcher_trip_commands.command_time', return_value=now):
+            response = self.post_manual_trip()
 
         self.assertRedirects(response, reverse('dispatcher_control'), fetch_redirect_response=False)
         self.assertIn('добавлено 2 рейса вручную', self.messages_text(response))
-        trips = list(Trip.objects.filter(truck=self.truck).order_by('completed_at'))
+        trips = list(Trip.objects.filter(truck=self.truck).order_by('completed_at', 'pk'))
         self.assertEqual(len(trips), 2)
         for trip in trips:
             self.assertEqual(trip.status, TripStatus.COMPLETED)
@@ -161,8 +163,7 @@ class DispatcherManualTripTests(TestCase):
             self.assertEqual(trip.transport_distance_km, Decimal('4.20'))
             self.assertEqual(trip.loading_horizon, '90')
             self.assertIn('Добавлен диспетчером вручную', trip.note)
-            self.assertIsNotNone(trip.completed_at)
-        self.assertLess(trips[0].completed_at, trips[1].completed_at)
+            self.assertEqual(trip.completed_at, now)
         logs = DispatcherActionLog.objects.filter(action_type=DispatcherActionType.MANUAL_TRIP)
         self.assertEqual(logs.count(), 2)
         self.assertEqual(logs.first().actor, self.dispatcher)
@@ -184,6 +185,33 @@ class DispatcherManualTripTests(TestCase):
                 'status': TripStatus.COMPLETED,
             },
         )
+
+    def test_manual_trip_uses_selected_excavator_without_changing_truck_assignment(self):
+        other = Equipment.objects.create(equipment_type=self.excavator.equipment_type, garage_number='5')
+        other_dump = DumpPoint.objects.create(name='Склад 90')
+        ExcavatorPlacement.objects.create(
+            excavator=other, work_rock_type=self.rock, work_dump_point=other_dump,
+            transport_distance_km=Decimal('2.50'), loading_horizon='110',
+        )
+        operator = Employee.objects.create(
+            full_name='Машинист другого экскаватора', status=Employee.Status.ACTIVE, is_active=True,
+        )
+        loading_shift = EmployeeShift.objects.create(
+            employee=operator, equipment=other, shift_type=self.truck_shift.shift_type,
+            opened_at=self.truck_shift.opened_at,
+        )
+        response = self.post_manual_trip(excavator_id=other.pk, dump_point_id=other_dump.pk, trips_count=1)
+
+        self.assertIn('добавлено 1 рейс', self.messages_text(response))
+        trip = Trip.objects.get()
+        self.assertEqual(trip.excavator, other)
+        self.assertEqual(trip.loading_shift, loading_shift)
+        self.assertEqual(trip.unloading_shift, self.truck_shift)
+        self.assertEqual(trip.dump_point, other_dump)
+        self.assertEqual(trip.loading_horizon, '110')
+        self.assertEqual(trip.transport_distance_km, Decimal('2.50'))
+        self.assertEqual(self.manual_events().get().payload['excavator_id'], other.pk)
+        self.assertEqual(HaulAssignment.objects.get(truck=self.truck).excavator, self.excavator)
 
     def test_manual_trip_accepts_explicit_time_in_business_timezone(self):
         stamp = business_minute_inside_shift(self.truck_shift.opened_at).astimezone(BUSINESS_TZ)
@@ -259,7 +287,9 @@ class DispatcherManualTripTests(TestCase):
         self.assertIn('не может быть в будущем', self.messages_text(response))
 
         response = self.post_manual_trip(excavator_id=self.excavator.id + 100)
-        self.assertIn('больше не назначен', self.messages_text(response))
+        self.assertIn('Выберите действующий экскаватор', self.messages_text(response))
+        response = self.post_manual_trip(excavator_id=self.truck.pk)
+        self.assertIn('Выберите действующий экскаватор', self.messages_text(response))
         self.assertFalse(Trip.objects.exists())
 
     def test_manual_trip_rejects_invalid_count_and_time_format(self):
@@ -436,6 +466,18 @@ class DispatcherManualTripTests(TestCase):
         )
         self.assertFalse(blocked['can_add'])
         self.assertIn('не назначен в комплекс', blocked['blocked_reason'])
+
+    def test_manual_trip_payload_allows_selection_from_garage_with_open_driver_shift(self):
+        other = Equipment.objects.create(equipment_type=self.excavator.equipment_type, garage_number='5')
+        payload = dispatcher_manual_trip_payload(
+            self.truck, excavator=None, placement=None, truck_shift=self.truck_shift,
+            rock_types=[self.rock], dump_points=[self.dump_point],
+            excavator_options=[{'id': other.pk, 'label': 'K-5'}],
+        )
+        self.assertTrue(payload['can_add'])
+        self.assertIsNone(payload['excavator_id'])
+        self.assertEqual(payload['excavators'][0]['id'], other.pk)
+
 
 
 class DispatcherServiceCloseWithoutReadingsTests(TestCase):

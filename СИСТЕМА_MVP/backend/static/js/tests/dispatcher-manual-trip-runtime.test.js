@@ -58,10 +58,12 @@ test("ручной рейс: свой блок, форма POST с csrf, точ�
 test("скрипт ручного рейса: точки забоя с плечом первыми, порода по умолчанию, подтверждение перед отправкой", () => {
     assert.match(JS, /function renderDetailManualTrip\(manual\)/);
     assert.match(JS, /renderDetailManualTrip\(data\.manual_trip \|\| null\);/);
+    assert.match(JS, /detailManualTripExcavator\.onchange = selectSource;/);
+    assert.match(JS, /renderManualTripSettings\(manual, selected \|\| \{\}\);/);
     assert.match(JS, /detailManualTripToggle\.hidden = !!blocked \|\| !manual\.url;/);
     assert.match(JS, /blocked = "Нужна открытая смена диспетчера\.";/);
-    assert.match(JS, /group\.label = \(manual\.destinations \|\| \[\]\)\.length \? "Другие точки" : "Точки разгрузки";/);
-    assert.match(JS, /String\(manual\.rock_type_id \|\| ""\) === String\(rock\.id\)/);
+    assert.match(JS, /group\.label = destinations\.length \? "Другие точки" : "Точки разгрузки";/);
+    assert.match(JS, /String\(source\.rock_type_id \|\| ""\) === String\(rock\.id\)/);
     assert.match(JS, /detailManualTripTime\.max = detailLocalDateTimeValue\(new Date\(\)\);/);
     assert.match(JS, /window\.openAppConfirmDialog\(message, function \(\) \{ detailManualTripForm\.submit\(\); \}, 0, "Добавить рейс"/);
     /* Сброс при смене карточки: форма закрывается, блок прячется. */
