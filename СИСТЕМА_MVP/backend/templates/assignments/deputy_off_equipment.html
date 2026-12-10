@@ -14,11 +14,11 @@
     <main class="admin-console-page deputy-duty-page">
         <nav class="deputy-category-nav" aria-label="Категории расстановки">
             {% for category in categories %}<a href="{{ category.url }}"><strong>{{ category.label }}</strong></a>{% endfor %}
-            <a href="{% url 'deputy_off_equipment' %}" class="is-active" aria-current="page"><strong>Без техники</strong></a>
+            <a href="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}" class="is-active" aria-current="page"><strong>Без техники</strong></a>
         </nav>
         {% include 'assignments/includes/deputy_duty_overview.html' %}
     </main>
 </div>
 <script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261128-employee-duty" defer></script>
-<script src="{% static 'js/deputy-duty-overview.js' %}?v=1" defer></script>
+<script src="{% static 'js/deputy-duty-overview.js' %}?v=20261210" defer></script>
 {% endblock %}

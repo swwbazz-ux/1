@@ -301,7 +301,7 @@ def _save_crew_specialization(employee, role, position, specialization_id, actor
     emit_employee_changed(employee, 'crew_specialization_saved')
 
 
-def _validate_crew_employee(employee, role, *, position=CREW_SLOT_POSITION_PRIMARY):
+def _validate_crew_employee(employee, role, *, position=CREW_SLOT_POSITION_PRIMARY, check_live_booking=True):
     if not employee.is_active or employee.status != Employee.Status.ACTIVE:
         raise ValidationError('Сотрудник неактивен.', code='inactive_employee')
     if position not in CREW_SLOT_POSITIONS:
@@ -321,6 +321,8 @@ def _validate_crew_employee(employee, role, *, position=CREW_SLOT_POSITION_PRIMA
             f'Производственная специализация сотрудника не соответствует позиции {position_label}.',
             code='invalid_work_category',
         )
+    if not check_live_booking:
+        return
     other_assignment = (
         EquipmentAssignment.objects
         .filter(
@@ -367,9 +369,11 @@ def validate_employee_equipment_organization(employee, equipment):
 def crew_bookings_on_other_equipment(plan, employee_ids=None):
     """Other categories that reserve a worker on this production date, in any crew position."""
     bookings = {}
-    slots = CrewPlanSlot.objects.filter(
-        plan__work_date=plan.work_date, plan__status__in=(CrewPlanStatus.DRAFT, CrewPlanStatus.PUBLISHED),
-    ).exclude(plan__role_id=plan.role_id)
+    if plan.housing_preparation_id:
+        scope = {'plan__housing_preparation_id': plan.housing_preparation_id}
+    else:
+        scope = {'plan__work_date': plan.work_date, 'plan__status__in': (CrewPlanStatus.DRAFT, CrewPlanStatus.PUBLISHED)}
+    slots = CrewPlanSlot.objects.filter(**scope).exclude(plan__role_id=plan.role_id)
     assignments = EquipmentAssignment.objects.within_watch().filter(
         status=AssignmentStatus.ACCEPTED, ended_at__isnull=True, shift__isnull=True,
         role__isnull=False, shift_type__in=WorkShiftType.values,
@@ -392,7 +396,7 @@ def crew_bookings_on_other_equipment(plan, employee_ids=None):
     ):
         for employee_id in (primary, secondary, reported):
             remember(employee_id, kind, number, shift, CrewPlanStatus(status).label.lower())
-    if plan.work_date == production_work_date():
+    if not plan.housing_preparation_id and plan.work_date == production_work_date():
         for employee_id, kind, number, shift in assignments.order_by('pk').values_list(
             'employee_id', 'equipment__equipment_type__name', 'equipment__garage_number', 'shift_type',
         ):
@@ -453,7 +457,8 @@ def _sync_crew_draft_equipment_slots(plan, *, actor=None, bump_version=True):
     removed from the draft together with its slots, so its crew members return
     to the unassigned pool instead of blocking publication.
     """
-    refreshed_count = _refresh_expired_watch_seats(plan)
+    prepared = plan.housing_preparation_id is not None
+    refreshed_count = 0 if prepared else _refresh_expired_watch_seats(plan)
     equipment = list(equipment_queryset_for_work_role(plan.role.code))
     active_equipment_ids = {item.id for item in equipment}
     obsolete_slots = plan.slots.exclude(equipment_id__in=active_equipment_ids)
@@ -488,13 +493,13 @@ def _sync_crew_draft_equipment_slots(plan, *, actor=None, bump_version=True):
         .order_by('-assigned_at', '-id')
     )
     baseline_by_slot = {}
-    for assignment in active_assignments if plan.work_date <= production_work_date() else ():
+    for assignment in active_assignments if not prepared and plan.work_date <= production_work_date() else ():
         baseline_by_slot.setdefault(
             (assignment.equipment_id, assignment.shift_type),
             assignment.employee_id,
         )
 
-    published_plan = (
+    published_plan = None if prepared else (
         CrewPlan.objects.filter(
             work_date=plan.work_date,
             role=plan.role,
@@ -588,7 +593,7 @@ def get_or_create_crew_draft(*, role, work_date=None, actor=None):
         return existing, False
 
     latest_revision = (
-        CrewPlan.objects.filter(work_date=work_date, role=role)
+        CrewPlan.objects.filter(work_date=work_date, role=role, housing_preparation__isnull=True)
         .aggregate(value=Max('revision'))['value']
         or 0
     )
@@ -631,16 +636,20 @@ def update_crew_draft_slot(
     reported_source=None,
     specialization_id=None,
     watch_edit_until=None,
+    allow_preparation=False,
 ):
     if specialization_id is not None and (not employee or reported_source is not None):
         raise ValidationError('Выберите сотрудника для сохранения специализации.')
     locked_plan = _crew_plan_instance(plan, for_update=True)
     role = _crew_plan_role(locked_plan.role)
-    if locked_plan.status != CrewPlanStatus.DRAFT:
+    prepared = locked_plan.status == CrewPlanStatus.PREPARATION
+    if prepared and locked_plan.preparation_transferred_at:
+        raise ValidationError('Эта подготовительная расстановка уже перенесена в текущий черновик.')
+    if locked_plan.status != CrewPlanStatus.DRAFT and not (prepared and allow_preparation):
         raise ValidationError('Опубликованный план нельзя редактировать.', code='plan_not_draft')
-    if not watch_edit_until or production_work_date() > watch_edit_until:
+    if not prepared and (not watch_edit_until or production_work_date() > watch_edit_until):
         _validate_current_crew_plan(locked_plan, allow_future=True)
-    if locked_plan.work_date > production_work_date() and (
+    if (prepared or locked_plan.work_date > production_work_date()) and (
         allow_factual or reported_source is not None or specialization_id is not None
     ):
         raise ValidationError('До начала производственных суток можно редактировать только плановые назначения.')
@@ -678,9 +687,10 @@ def update_crew_draft_slot(
             .select_related('contractor_organization')
             .get(pk=employee.pk)
         )
-        validate_off_equipment_assignment(locked_plan.work_date, [employee.pk])
+        validate_off_equipment_assignment(max(locked_plan.work_date, production_work_date()) if prepared
+                                         else locked_plan.work_date, [employee.pk])
         if validate_new_employee is not None and (
-            specialization_id is not None or not locked_plan.slots.filter(
+            prepared or specialization_id is not None or not locked_plan.slots.filter(
                 Q(employee=employee) | Q(secondary_employee=employee) | Q(reported_employee=employee),
             ).exists()
         ):
@@ -689,7 +699,7 @@ def update_crew_draft_slot(
             _save_crew_specialization(employee, role, position, specialization_id, actor)
         record_fact = reported_source is not None
         try:
-            _validate_crew_employee(employee, role, position=position)
+            _validate_crew_employee(employee, role, position=position, check_live_booking=not prepared)
         except ValidationError as error:
             if specialization_id is not None or not (
                 (allow_factual or record_fact) and position == CREW_SLOT_POSITION_PRIMARY
@@ -772,11 +782,14 @@ def update_crew_draft_slot(
         )
         displaced_employee = getattr(target_slot, employee_field)
         if displaced_employee:
+            if prepared and validate_new_employee is not None:
+                validate_new_employee(displaced_employee, locked_plan.work_date)
             validate_other_crew_bookings(locked_plan, [displaced_employee.pk])
             _validate_crew_employee(
                 displaced_employee,
                 role,
                 position=source_position,
+                check_live_booking=not prepared,
             )
             validate_employee_equipment_organization(
                 displaced_employee,

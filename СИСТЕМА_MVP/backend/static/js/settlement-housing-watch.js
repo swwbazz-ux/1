@@ -344,6 +344,7 @@
                 occupantName: person?.name ?? "", personnelNumber: person?.personnel_number ?? "",
                 preparationShift: person?.shift ?? "", shiftLabel: person?.shift_label ?? "",
                 tooltipShiftLabel: person?.shift_label ?? "", occupantPhotoUrl: person?.photo_url ?? "",
+                tooltipWorkLabel: person?.crew_shift_label ? "По расстановке: " + person.crew_shift_label : "",
                 occupied: String(Boolean(person)),
             });
             root.dispatchEvent(new CustomEvent("settlement:preparation-updated", {detail: {bed: target}}));

@@ -5,7 +5,7 @@
 {% block body_class %}deputy-mining-manager-screen deputy-placement-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261202-watch-period">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-housing">
 {% endblock %}
 
 {% block body %}
@@ -13,10 +13,18 @@
     {% include "includes/deputy_mining_manager_header.html" with active_section="placement" screen_title="Расстановка" screen_subtitle="Расстановка сотрудников по технике на две смены." %}
 
     <main class="admin-console-page deputy-planning-page" data-deputy-planning-root>
-        <a class="admin-button admin-button-secondary" href="{% url 'deputy_watch_arrivals' %}">Проекты заезда</a>
+        <nav class="deputy-workspaces" aria-label="Расстановки по вахтам">
+            {% if current_deputy %}
+                <a class="admin-button admin-button-secondary" href="{{ current_placement_url }}"{% if not housing %} aria-current="page"{% endif %}>Текущая · {{ current_deputy.full_name.split.0 }}</a>
+            {% endif %}
+            {% for board, url in linked_housing %}
+                <a class="admin-button admin-button-secondary" href="{{ url }}"{% if housing.pk == board.pk %} aria-current="page"{% endif %}>{% if board.state == 'draft' %}Следующий заезд{% else %}План действующей вахты{% endif %} · {{ board.incoming_deputy.full_name.split.0 }}</a>
+            {% endfor %}
+            <a class="admin-button admin-button-secondary" href="{% url 'deputy_watch_arrivals' %}">Проекты заезда</a>
+        </nav>
         <section class="deputy-planning-toolbar" aria-label="Управление расстановкой">
             <nav class="deputy-category-nav" data-category-nav data-placement-url="{% url 'deputy_mining_manager_placement_data' %}"
-                 data-off-equipment-url="{% url 'deputy_off_equipment' %}"
+                 data-off-equipment-url="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}"
                  data-access-id="{{ access.pk }}" data-current-date="{{ current_production_date|date:'Y-m-d' }}" aria-label="Категории техники" hidden></nav>
             <div class="deputy-planning-scope">
                 <div class="deputy-work-date" aria-label="Выбранные производственные сутки">
@@ -44,7 +52,7 @@
                        autocomplete="off"
                        spellcheck="false"
                        placeholder="Введите ФИО или номер машины"
-                       data-people-url="{% url 'deputy_placement_people' %}?date={{ selected_date|date:'Y-m-d' }}"
+                       data-people-url="{% url 'deputy_placement_people' %}?date={{ selected_date|date:'Y-m-d' }}{% if housing %}&amp;housing={{ housing.pk }}{% endif %}"
                        aria-controls="deputy-search-results" data-planning-search>
                 <output class="deputy-search-announcement" aria-live="polite" data-search-announcement></output>
             </div>
@@ -56,10 +64,12 @@
                 <a class="admin-button admin-button-secondary deputy-export-button"
                    href="#"
                    data-export-excel
-                   aria-label="Скачать текущую расстановку в Excel для печати"
+                   aria-label="Скачать расстановку в Excel для печати"
                    aria-disabled="true"
                    title="Скачать Excel для печати">Скачать Excel</a>
-                {% if selected_date == current_production_date %}
+                {% if housing %}
+                    <button class="admin-button admin-button-secondary" type="button" disabled title="Импорт доступен в текущей расстановке">Импорт расстановки</button>
+                {% elif selected_date == current_production_date %}
                     <a class="admin-button admin-button-secondary"
                        href="{% url 'deputy_mining_manager_import' %}">Импорт расстановки</a>
                 {% endif %}
@@ -313,6 +323,6 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261203-watch-publication" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261210-housing" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

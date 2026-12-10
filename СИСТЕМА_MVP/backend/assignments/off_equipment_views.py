@@ -4,7 +4,7 @@ from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db.models import Q
-from django.http import JsonResponse
+from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -23,6 +23,7 @@ from .deputy_views import (
     _crew_category_navigation, _deputy_brigades, _in_deputy_roster, _json_payload, _validation_response,
     build_crew_plan_payload, deputy_access_from_request,
 )
+from .housing_crew import get_housing_workspace, housing_crew_member_ids, housing_crew_shifts
 from .models import OffEquipmentStatus, WorkShiftType
 from .off_equipment import booked_on_equipment_ids, off_equipment_on, off_equipment_workers, publish_off_equipment
 from .services import production_work_date
@@ -64,10 +65,13 @@ def _validate_worker(employee, workers, brigades, extensions):
         raise ValidationError('Сотрудник недоступен для изменения в вашей вахте.')
 
 
-def _overview_workers(workers, moment, entries, extensions, query):
-    housed = EmployeeBedOccupancy.objects.filter(effective_occupancy_at_q(moment)).values('resident__employee_id')
-    expected = unsettled_current_roster_employees(moment).values('pk')
-    daily_scope = Q(pk__in=entries) | Q(pk__in=extensions) | Q(pk__in=housed) | Q(pk__in=expected)
+def _overview_workers(workers, moment, entries, extensions, query, *, housing=None):
+    if housing:
+        daily_scope = Q(pk__in=housing_crew_member_ids(housing))
+    else:
+        housed = EmployeeBedOccupancy.objects.filter(effective_occupancy_at_q(moment)).values('resident__employee_id')
+        expected = unsettled_current_roster_employees(moment).values('pk')
+        daily_scope = Q(pk__in=entries) | Q(pk__in=extensions) | Q(pk__in=housed) | Q(pk__in=expected)
     if not query:
         return workers.filter(daily_scope)
 
@@ -123,10 +127,24 @@ def deputy_off_equipment_view(request):
         return redirect('role_home')
     moment = timezone.now()
     work_date = production_work_date(moment)
-    brigades = _deputy_brigades(access.employee)
-    extensions = approved_watch_extensions_on(work_date)
-    entries = {entry.employee_id: entry for entry in off_equipment_on(work_date)}
-    workers = off_equipment_workers(work_date, entries.keys())
+    housing = get_housing_workspace(access, request.GET['housing']) if 'housing' in request.GET else None
+    if housing and request.method == 'POST':
+        return HttpResponseForbidden('Подготовительная расстановка: просмотр состояний сотрудников.')
+    if housing:
+        work_date = housing.arrival_from
+        status_date = max(production_work_date(moment), work_date)
+        member_ids = housing_crew_member_ids(housing)
+        entries = {entry.employee_id: entry for entry in off_equipment_on(status_date, employee_ids=member_ids)}
+        workers = Employee.objects.filter(
+            Employee.work_eligibility_q(work_date), pk__in=member_ids, is_active=True, status=Employee.Status.ACTIVE,
+        )
+        brigades = ()
+        extensions = {}
+    else:
+        brigades = _deputy_brigades(access.employee)
+        extensions = approved_watch_extensions_on(work_date)
+        entries = {entry.employee_id: entry for entry in off_equipment_on(work_date)}
+        workers = off_equipment_workers(work_date, entries.keys())
     options = [(key, label) for key, label in OffEquipmentStatus.choices if key != OffEquipmentStatus.CLEARED]
     filters = [('all', 'Все'), ('review', 'Требует уточнения'), *options]
     active_filter = request.GET.get('status', 'all')
@@ -154,16 +172,23 @@ def deputy_off_equipment_view(request):
             error = (next(iter(form.errors.values()))[0] if form.errors
                      else 'Производственные сутки сменились. Проверьте список и повторите действие.')
 
-    workers = _overview_workers(workers, moment, entries, extensions, query)
-    assigned_ids = booked_on_equipment_ids(work_date, include_drafts=True)
+    workers = _overview_workers(workers, moment, entries, extensions, query, housing=housing)
+    housing_assignments = housing_crew_shifts([housing.pk]) if housing else {}
+    assigned_ids = (
+        {person for _, person in housing_assignments} if housing
+        else booked_on_equipment_ids(work_date, include_drafts=True)
+    )
+    housing_shifts = {seat['employee']: seat['shift'] for seat in housing.beds.values()} if housing else {}
     status_counts = {key: 0 for key, _ in filters if key != 'all'}
     professions = set()
     outside_count = 0
     rows = []
     workers = list(workers.select_related('personnel_position').order_by('full_name', 'pk'))
-    watch_shifts = watch_shifts_on(work_date, employee_ids=[worker.pk for worker in workers if worker.pk not in assigned_ids])
+    watch_shifts = {} if housing else watch_shifts_on(
+        work_date, employee_ids=[worker.pk for worker in workers if worker.pk not in assigned_ids],
+    )
     for employee in workers:
-        if not _in_deputy_roster(employee, brigades, extensions):
+        if not housing and not _in_deputy_roster(employee, brigades, extensions):
             continue
         entry = entries.get(employee.pk)
         if not entry and employee.pk in assigned_ids:
@@ -180,14 +205,21 @@ def deputy_off_equipment_view(request):
         if active_filter != 'all' and status != active_filter:
             continue
         change = watch_shifts.get(employee.pk)
-        shift = change.shift_type if change else entry.shift_type if entry and entry.work_date == work_date else ''
+        if change:
+            shift = change.shift_type
+        elif entry and entry.work_date == work_date:
+            shift = entry.shift_type
+        else:
+            shift = housing_shifts.get(employee.pk, '')
         version = entry.updated_at.isoformat() if entry else ''
         restore_input = (
             error and form.data.get('employee_id') == str(employee.pk)
             and form.data.get('expected_version', '') == version
         )
         readonly_reason = ''
-        if employee.pk in assigned_ids:
+        if housing:
+            readonly_reason = 'Подготовительная расстановка'
+        elif employee.pk in assigned_ids:
             readonly_reason = 'Есть назначение на технику'
         elif employee.is_protected:
             readonly_reason = 'Карточка только для просмотра'
@@ -212,7 +244,8 @@ def deputy_off_equipment_view(request):
     fragment = request.method == 'GET' and request.headers.get('X-Duty-Overview') == '1'
     template = 'assignments/includes/deputy_duty_overview.html' if fragment else 'assignments/deputy_off_equipment.html'
     return render(request, template, {
-        'access': access, 'work_date': work_date, 'categories': [] if fragment else _crew_category_navigation(work_date),
+        'access': access, 'work_date': work_date, 'housing': housing,
+        'categories': [] if fragment else _crew_category_navigation(work_date, housing=housing),
         'rows': rows, 'filters': filters, 'active_filter': active_filter, 'query': query,
         'summary_total': summary_total, 'status_counts': status_counts, 'status_cards': status_cards,
         'filtered_count': len(rows), 'outside_count': outside_count, 'active_profession': active_profession,

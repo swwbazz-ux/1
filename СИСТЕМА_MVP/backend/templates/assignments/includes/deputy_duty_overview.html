@@ -19,6 +19,7 @@
     </nav>
     <div class="duty-panel">
         <form class="duty-toolbar" method="get" action="{{ duty_url }}" data-duty-filters>
+            {% if housing %}<input type="hidden" name="housing" value="{{ housing.pk }}">{% endif %}
             <label class="duty-field">Поиск сотрудника
                 <span class="duty-search"><svg aria-hidden="true"><use href="{{ duty_icons }}#search"/></svg>
                 <input name="q" data-duty-search type="search" maxlength="100" value="{{ query }}" placeholder="Фамилия или табельный номер" autocomplete="off"></span>
@@ -28,7 +29,7 @@
             </label>
             <input type="hidden" name="status" value="{{ active_filter }}">
             <button type="submit" class="admin-button admin-button-secondary duty-find">Найти</button>
-            <a class="duty-reset" data-duty-reset href="{{ duty_url }}"{% if not query and not active_profession and active_filter == 'all' %} hidden{% endif %}>Сбросить фильтры</a>
+            <a class="duty-reset" data-duty-reset href="{{ duty_url }}{% if housing %}?housing={{ housing.pk }}{% endif %}"{% if not query and not active_profession and active_filter == 'all' %} hidden{% endif %}>Сбросить фильтры</a>
         </form>
         <p class="duty-request-error" data-duty-request-error role="alert" hidden></p>
         <div class="duty-results" data-duty-results>

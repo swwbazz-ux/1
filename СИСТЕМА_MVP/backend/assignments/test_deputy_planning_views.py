@@ -27,6 +27,8 @@ from references.models import (
     EquipmentType,
 )
 from rotations.models import RotationCollectionCycle, RotationResponse, WatchExtensionCase
+from settlement.housing_preparation import activate_preparation, preparation_context
+from settlement.models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom
 from shifts.models import EmployeeShift, EmployeeWatchShiftChange, WatchPeriod
 from users.active_role import ACTIVE_ROLE_GENERATION_SESSION_KEY
 from users.live_monitor import create_observer_token
@@ -57,6 +59,158 @@ from .services import (
 
 
 class DeputyPlanningViewTests(TestCase):
+
+    def housing_workspaces(self):
+        outgoing, outgoing_access = self.create_employee_with_access(
+            'Арбузов Тестовый Заместитель', self.deputy_role, phone='+79000006001', access_code='690001',
+        )
+        self.deputy.full_name = 'Косарев Тестовый Заместитель'
+        self.deputy.save(update_fields=['full_name'])
+        incoming, _ = self.create_employee_with_access(
+            'Входящий Тестовый Водитель', self.driver_role, phone='+79000006002',
+            access_code='690002', position='Водитель самосвала',
+        )
+        unassigned, _ = self.create_employee_with_access(
+            'Свободный Тестовый Водитель', self.driver_role, phone='+79000006003',
+            access_code='690003', position='Водитель самосвала',
+        )
+        day = production_work_date()
+        room = PhysicalRoom.objects.create(
+            dormitory=Dormitory.objects.create(number='601'), floor=1, number=1, capacity=3,
+            transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED, corridor_side='left', side_position=1,
+        )
+        beds = [
+            PhysicalBed.objects.create(room=room, stable_id=f'qa-bed-{position}', block='A', position=position)
+            for position in (1, 2)
+        ]
+        current = HousingPreparation.objects.create(
+            outgoing_deputy=self.deputy, incoming_deputy=outgoing,
+            arrival_from=day, arrival_until=day, created_by=outgoing_access, state=HousingPreparation.State.ACTIVE,
+            beds={beds[0].stable_id: {'employee': self.driver.pk, 'shift': 'day'}},
+        )
+        future = HousingPreparation.objects.create(
+            outgoing_deputy=outgoing, incoming_deputy=self.deputy,
+            arrival_from=day, arrival_until=day + timedelta(days=2), created_by=outgoing_access,
+            beds={
+                beds[0].stable_id: {'employee': incoming.pk, 'shift': 'day'},
+                beds[1].stable_id: {'employee': unassigned.pk, 'shift': 'day'},
+            },
+        )
+        return current, future, incoming, unassigned, outgoing_access, room
+
+    def housing_plan(self, board):
+        response = self.client.get(reverse('deputy_mining_manager_placement_data'), {'housing': board.pk, 'role': 'driver'})
+        self.assertEqual(response.status_code, 200, response.content)
+        return CrewPlan.objects.get(pk=response.json()['payload']['plan']['id'])
+
+    def set_housing_seat(self, plan, employee, *, equipment=None, shift=WorkShiftType.SHIFT_2, **overrides):
+        return self.client.post(reverse('deputy_mining_manager_slot'), {
+            'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': (equipment or self.truck_2).pk,
+            'employee_id': employee.pk if employee else None, 'shift_type': shift, **overrides,
+        }, content_type='application/json')
+
+    def transfer_housing_plan(self, plan):
+        return self.client.post(reverse('deputy_mining_manager_publish'), {
+            'plan_id': plan.pk, 'expected_version': plan.version,
+        }, content_type='application/json')
+
+    def test_housing_workspace_shares_board_ui_and_scopes_search_and_access_by_housing_id(self):
+        current, future, incoming, unassigned, outgoing_access, _ = self.housing_workspaces()
+        url = reverse('deputy_mining_manager_placement')
+        people_url = reverse('deputy_placement_people')
+        off_equipment_url = reverse('deputy_off_equipment')
+        regular = self.client.get(url, {'role': 'driver'})
+        prepared = self.client.get(url, {'role': 'driver', 'housing': future.pk})
+        self.assertTemplateUsed(regular, 'assignments/deputy_mining_manager_placement.html')
+        self.assertTemplateUsed(prepared, 'assignments/deputy_mining_manager_placement.html')
+        self.assertContains(prepared, 'Текущая · Арбузов')
+        self.assertContains(prepared, 'Следующий заезд · Косарев')
+        live_payload = regular.context['planning_payload']
+        future_payload = prepared.context['planning_payload']
+        self.assertEqual(live_payload['summary']['equipment_total'], future_payload['summary']['equipment_total'])
+        self.assertEqual(future_payload['summary']['assigned_count'], 0)
+        plan = self.housing_plan(future)
+        self.assertEqual(plan.status, CrewPlanStatus.PREPARATION)
+        self.assertEqual(self.set_housing_seat(plan, self.driver).status_code, 400)
+        self.assertEqual(self.set_housing_seat(plan, incoming, factual=True).status_code, 400)
+        saved = self.set_housing_seat(plan, incoming)
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertEqual(self.set_housing_seat(plan, unassigned).status_code, 409)
+        self.assertEqual(EquipmentAssignment.objects.get(pk=self.original_assignment.pk).employee_id, self.driver.pk)
+        people = {row['id']: row for row in self.client.get(people_url, {'housing': future.pk}).json()['people']}
+        self.assertEqual(set(people), {incoming.pk, unassigned.pk})
+        self.assertEqual(people[incoming.pk]['places'][0]['shift'], 'night')
+        overview = self.client.get(off_equipment_url, {'housing': future.pk})
+        self.assertEqual([row['employee'].pk for row in overview.context['rows']], [unassigned.pk])
+        self.assertContains(overview, f'name="housing" value="{future.pk}"')
+        self.assertEqual(self.client.post(off_equipment_url + f'?housing={future.pk}').status_code, 403)
+
+        old_client = Client()
+        self.authenticate(old_client, outgoing_access)
+        self.assertEqual(old_client.get(url, {'housing': current.pk}).status_code, 200)
+        for link in (url, people_url, off_equipment_url, reverse('deputy_mining_manager_placement_data')):
+            self.assertEqual(old_client.get(link, {'housing': future.pk}).status_code, 404)
+        self.assertEqual(old_client.get(reverse('deputy_mining_manager_export', args=[plan.pk])).status_code, 404)
+        self.assertEqual(old_client.post(reverse('deputy_mining_manager_slot'), {
+            'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
+            'employee_id': incoming.pk, 'shift_type': 'night',
+        }, content_type='application/json').status_code, 404)
+
+    def test_housing_activation_keeps_beds_and_daily_crew_and_allows_explicit_transfer(self):
+        current, future, incoming, _, clerk_access, room = self.housing_workspaces()
+        plan = self.housing_plan(future)
+        self.assertEqual(self.set_housing_seat(plan, incoming).status_code, 200)
+        plan.refresh_from_db()
+        self.assertEqual(self.transfer_housing_plan(plan).status_code, 400)
+        rooms = list(PhysicalRoom.objects.filter(pk=room.pk).prefetch_related('beds'))
+        preparation_context(rooms, employee_photo_url=lambda _: '')
+        preview_bed = next(bed for bed in rooms[0].beds.all() if bed.stable_id == 'qa-bed-1').prepared_map_bed
+        self.assertEqual(preview_bed.preparation_shift, 'day')
+        self.assertEqual(preview_bed.tooltip_work_label, 'По расстановке: Ночь')
+        occupancy_before = EmployeeBedOccupancy.objects.count()
+        activate_preparation(board_id=future.pk, revision=future.revision, access=clerk_access)
+        current.refresh_from_db()
+        future.refresh_from_db()
+        self.assertEqual(current.state, HousingPreparation.State.ARCHIVED)
+        self.assertEqual(future.state, HousingPreparation.State.ACTIVE)
+        self.assertEqual(future.beds['qa-bed-1'], {'employee': incoming.pk, 'shift': 'day'})
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), occupancy_before)
+        self.assertFalse(CrewPlan.objects.filter(status__in=['draft', 'published']).exists())
+        self.assertEqual(EquipmentAssignment.objects.get(pk=self.original_assignment.pk).employee_id, self.driver.pk)
+
+        with patch('assignments.housing_crew.production_work_date', return_value=future.arrival_from - timedelta(days=1)):
+            self.assertEqual(self.transfer_housing_plan(plan).status_code, 400)
+        response = self.transfer_housing_plan(plan)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn('placement_redirect', response.json()['payload'])
+        daily = CrewPlan.objects.get(status=CrewPlanStatus.DRAFT)
+        self.assertEqual(daily.slots.get(equipment=self.truck_2, shift_type='night').employee_id, incoming.pk)
+        self.assertEqual(daily.slots.get(equipment=self.truck_1, shift_type='day').employee_id, self.driver.pk)
+        self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.PUBLISHED).exists())
+        self.assertFalse(EquipmentAssignment.objects.filter(employee=incoming).exists())
+        self.assertEqual(self.transfer_housing_plan(plan).status_code, 400)
+        plan.refresh_from_db()
+        self.assertIsNotNone(plan.preparation_transferred_at)
+        self.assertEqual(self.set_housing_seat(plan, None).status_code, 400)
+
+    def test_housing_transfer_rolls_back_if_it_would_overwrite_current_crew(self):
+        _, future, incoming, unassigned, clerk_access, _ = self.housing_workspaces()
+        plan = self.housing_plan(future)
+        self.assertEqual(self.set_housing_seat(plan, incoming, equipment=self.truck_1, shift='day').status_code, 200)
+        plan.refresh_from_db()
+        self.assertEqual(self.set_housing_seat(plan, unassigned).status_code, 200)
+        plan.refresh_from_db()
+        activate_preparation(board_id=future.pk, revision=future.revision, access=clerk_access)
+        daily = self.create_draft()
+        self.assertEqual(self.set_housing_seat(daily, self.driver).status_code, 200)
+        response = self.transfer_housing_plan(plan)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['code'], 'occupied_draft_slot')
+        self.assertIsNone(daily.slots.get(equipment=self.truck_1, shift_type='day').employee_id)
+        self.assertEqual(daily.slots.get(equipment=self.truck_2, shift_type='night').employee_id, self.driver.pk)
+        plan.refresh_from_db()
+        self.assertIsNone(plan.preparation_transferred_at)
+
     def test_employee_card_transfer_publishes_only_the_removal_and_preserves_other_draft_edits(self):
         original = self.create_draft()
         self.publish(original)

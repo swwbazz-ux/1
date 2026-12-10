@@ -18,6 +18,7 @@
 
     function filterUrl() {
         const url = new URL(filters.action);
+        if (filters.elements.housing) url.searchParams.set("housing", filters.elements.housing.value);
         if (search.value.trim()) url.searchParams.set("q", search.value.trim());
         if (profession.value) url.searchParams.set("profession", profession.value);
         if (status.value !== "all") url.searchParams.set("status", status.value);

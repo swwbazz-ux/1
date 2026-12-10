@@ -179,6 +179,18 @@
     box-shadow: var(--admin-shadow);
 }
 
+.deputy-workspaces {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.deputy-workspaces a[aria-current="page"] {
+    background: var(--admin-green-soft);
+    border-color: var(--admin-green);
+    color: var(--admin-ink);
+}
+
 .deputy-planning-toolbar {
     display: grid;
     grid-template-columns: minmax(500px, 1fr) minmax(250px, 340px) auto;

@@ -1,0 +1,142 @@
+"""Crew drafts for the clerk's housing preparation, separate from daily plans."""
+
+from urllib.parse import urlencode
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Q
+from django.http import Http404
+from django.urls import reverse
+from django.utils import timezone
+
+from settlement.models import HousingPreparation
+from users.active_role import active_access_for_employee_role
+
+from .models import CrewPlan, CrewPlanSlot, CrewPlanStatus
+from .services import _sync_crew_draft_equipment_slots, get_or_create_crew_draft, production_work_date, update_crew_draft_slot
+
+
+def housing_workspaces():
+    boards = {
+        board.state: board for board in HousingPreparation.objects.exclude(
+            state=HousingPreparation.State.ARCHIVED,
+        ).select_related('incoming_deputy', 'outgoing_deputy')
+    }
+    return boards.get(HousingPreparation.State.ACTIVE), boards.get(HousingPreparation.State.DRAFT)
+
+
+def can_open_housing_crew(access, board):
+    return board.incoming_deputy_id == access.employee_id or bool(active_access_for_employee_role(access.employee, 'admin'))
+
+
+def get_housing_workspace(access, value, *, lock=False):
+    if not value.isascii() or not value.isdecimal() or len(value) > 18:
+        raise Http404
+    boards = HousingPreparation.objects.exclude(state=HousingPreparation.State.ARCHIVED)
+    if lock:
+        boards = boards.select_for_update()
+    board = boards.filter(pk=value).first()
+    if board is None or not can_open_housing_crew(access, board):
+        raise Http404
+    return board
+
+
+def housing_crew_member_ids(board):
+    return {seat['employee'] for seat in board.beds.values()}
+
+
+def housing_crew_shifts(board_ids):
+    shifts = {}
+    slots = CrewPlanSlot.objects.filter(plan__housing_preparation_id__in=board_ids).filter(
+        Q(employee__isnull=False) | Q(secondary_employee__isnull=False),
+    ).values_list('plan__housing_preparation_id', 'shift_type', 'employee_id', 'secondary_employee_id')
+    for board_id, shift, employee_id, secondary_id in slots:
+        for person_id in (employee_id, secondary_id):
+            if person_id is not None:
+                shifts[board_id, person_id] = shift
+    return shifts
+
+
+def housing_crew_url(role_code, *, board=None):
+    query = {'role': role_code}
+    if board:
+        query['housing'] = board.pk
+    return reverse('deputy_mining_manager_placement') + '?' + urlencode(query)
+
+
+@transaction.atomic
+def open_housing_crew(board, *, role, actor):
+    board = HousingPreparation.objects.select_for_update().get(pk=board.pk)
+    if board.state == HousingPreparation.State.ARCHIVED:
+        raise Http404
+    plan, created = CrewPlan.objects.get_or_create(
+        housing_preparation=board, role=role,
+        defaults={
+            'work_date': board.arrival_from, 'status': CrewPlanStatus.PREPARATION,
+            'created_by': actor, 'updated_by': actor,
+        },
+    )
+    if plan.preparation_transferred_at is None:
+        _sync_crew_draft_equipment_slots(plan, actor=actor, bump_version=not created)
+    return plan
+
+
+def check_housing_member(employee, board):
+    if employee.pk not in housing_crew_member_ids(board):
+        raise ValidationError(f'{employee.full_name}: сотрудника нет в связанной карте расселения.')
+
+
+def can_transfer_housing_crew(plan, board, today):
+    return (
+        board.state == HousingPreparation.State.ACTIVE and today >= board.arrival_from
+        and plan.preparation_transferred_at is None
+    )
+
+
+@transaction.atomic
+def transfer_housing_crew(plan, *, expected_version, access):
+    board = get_housing_workspace(access, str(plan.housing_preparation_id), lock=True)
+    plan = CrewPlan.objects.select_for_update().get(pk=plan.pk)
+    today = production_work_date()
+    if not can_transfer_housing_crew(plan, board, today):
+        raise ValidationError('Перенос доступен для действующей карты расселения с начала заезда.')
+    if plan.version != expected_version:
+        raise ValidationError('Подготовительная расстановка изменилась. Обновите страницу.', code='stale_version')
+
+    slots = list(plan.slots.filter(Q(employee__isnull=False) | Q(secondary_employee__isnull=False))
+                 .select_related('employee', 'secondary_employee', 'equipment'))
+    if not slots:
+        raise ValidationError('Добавьте сотрудников на технику в подготовительной расстановке.')
+    daily, _ = get_or_create_crew_draft(role=plan.role, work_date=today, actor=access.employee)
+    # Keep the existing approved-arrival transfer and its publication contract independent.
+    from settlement.watch_arrival_transfer import transferred_project
+    if transferred_project(daily):
+        raise ValidationError('В текущем черновике уже есть проект заезда. Сначала завершите его.')
+    targets = {(slot.equipment_id, slot.shift_type): slot for slot in daily.slots.all()}
+    for slot in slots:
+        target = targets.get((slot.equipment_id, slot.shift_type))
+        if not target:
+            raise ValidationError('Состав техники изменился. Обновите подготовительную расстановку.')
+        for field, position in (('employee', 'primary'), ('secondary_employee', 'secondary')):
+            employee = getattr(slot, field)
+            if not employee:
+                continue
+            check_housing_member(employee, board)
+            existing = getattr(target, field + '_id')
+            if (position == 'primary' and target.reported_employee_id) or existing not in (None, employee.pk):
+                raise ValidationError(
+                    f'Техника № {slot.equipment.garage_number}, {slot.get_shift_type_display().lower()}. '
+                    'В текущем черновике место занято. Сверьте обе расстановки перед переносом.',
+                    code='occupied_draft_slot',
+                )
+            if existing == employee.pk:
+                continue
+            if daily.slots.filter(Q(employee=employee) | Q(secondary_employee=employee) | Q(reported_employee=employee)).exists():
+                raise ValidationError(f'{employee.full_name}: в текущем черновике уже есть другое место.')
+            daily = update_crew_draft_slot(
+                plan=daily, equipment=slot.equipment, shift_type=slot.shift_type, position=position,
+                employee=employee, expected_version=daily.version, actor=access.employee,
+            )
+    plan.preparation_transferred_at = timezone.now()
+    plan.save(update_fields=['preparation_transferred_at'])
+    return daily

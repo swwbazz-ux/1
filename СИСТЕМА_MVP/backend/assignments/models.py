@@ -16,6 +16,7 @@ class WorkShiftType(models.TextChoices):
 
 class CrewPlanStatus(models.TextChoices):
     DRAFT = 'draft', 'Черновик'
+    PREPARATION = 'preparation', 'Подготовка'
     PUBLISHED = 'published', 'Опубликован'
     SUPERSEDED = 'superseded', 'Заменен новой публикацией'
 
@@ -323,6 +324,11 @@ class CrewPlan(models.Model):
     published_at = models.DateTimeField('Опубликован', null=True, blank=True)
     created_at = models.DateTimeField('Создан', auto_now_add=True)
     updated_at = models.DateTimeField('Изменен', auto_now=True)
+    housing_preparation = models.ForeignKey(
+        'settlement.HousingPreparation', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='crew_plans',
+    )
+    preparation_transferred_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = 'План расстановки экипажей'
@@ -331,7 +337,19 @@ class CrewPlan(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=['work_date', 'role', 'revision'],
+                condition=models.Q(housing_preparation__isnull=True),
                 name='unique_crew_plan_revision',
+            ),
+            models.UniqueConstraint(
+                fields=['housing_preparation', 'role'], name='unique_housing_preparation_crew_role',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(housing_preparation__isnull=False, status=CrewPlanStatus.PREPARATION)
+                    | (models.Q(housing_preparation__isnull=True, preparation_transferred_at__isnull=True)
+                       & ~models.Q(status=CrewPlanStatus.PREPARATION))
+                ),
+                name='crew_plan_housing_preparation_scope',
             ),
             models.UniqueConstraint(
                 fields=['work_date', 'role'],

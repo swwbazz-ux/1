@@ -6,6 +6,7 @@ from users.models import Employee, Role
 from users.work_profiles import effective_specializations_by_employee_id
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS
+from .housing_crew import housing_crew_member_ids
 from .models import AssignmentStatus, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment, WorkShiftType
 from .off_equipment import BLOCKING_STATUSES, booked_on_equipment_ids, off_equipment_on, off_equipment_workers
 from .services import WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, eligible_crew_employee_ids, production_work_date
@@ -15,7 +16,7 @@ def _placement_roles():
     return set(Role.objects.filter(code__in=CATEGORY_LABELS, is_active=True).values_list('code', flat=True))
 
 
-def _placement_locations(work_date, roles, *, current, include_drafts):
+def _placement_locations(work_date, roles, *, current, include_drafts, housing=None):
     statuses = [CrewPlanStatus.PUBLISHED]
     if current and include_drafts:
         statuses.append(CrewPlanStatus.DRAFT)
@@ -24,6 +25,8 @@ def _placement_locations(work_date, roles, *, current, include_drafts):
         plan__work_date=work_date, plan__role__code__in=roles,
         plan__status__in=statuses,
     )
+    if housing:
+        slots = CrewPlanSlot.objects.filter(plan__housing_preparation=housing, plan__role__code__in=roles)
     seats = {}
     reserved_roles = defaultdict(set)
     for role, status, equipment, number, kind, shift, primary, factual, secondary, active, kind_active in slots.order_by(
@@ -94,19 +97,29 @@ def placement_shift_conflicts(work_date, changes):
     return conflicts
 
 
-def placement_people_index(work_date, *, visible_free, visible_off_equipment):
-    current = work_date == production_work_date()
+def placement_people_index(work_date, *, visible_free, visible_off_equipment, housing=None):
+    today = production_work_date()
+    current = not housing and work_date == today
+    if housing:
+        work_date = housing.arrival_from
     roles = _placement_roles()
-    locations, reserved_roles = _placement_locations(work_date, roles, current=current, include_drafts=True)
+    locations, reserved_roles = _placement_locations(work_date, roles, current=current, include_drafts=True, housing=housing)
     eligible = defaultdict(set)
     free = []
     off_equipment = {}
     entries = {}
-    if current:
-        entries = {entry.employee_id: entry for entry in off_equipment_on(work_date)}
+    if current or housing:
+        member_ids = housing_crew_member_ids(housing) if housing else None
+        entries = {entry.employee_id: entry for entry in off_equipment_on(
+            max(work_date, today), employee_ids=member_ids,
+        )}
         unavailable_ids = set(locations) | {pk for pk, entry in entries.items() if entry.status in BLOCKING_STATUSES}
-        free = list(Employee.objects.filter(Employee.work_eligibility_q(), is_active=True, status=Employee.Status.ACTIVE)
-                    .exclude(pk__in=unavailable_ids).select_related('base_specialization'))
+        workers = Employee.objects.filter(
+            Employee.work_eligibility_q(max(work_date, today)), is_active=True, status=Employee.Status.ACTIVE,
+        )
+        if housing:
+            workers = workers.filter(pk__in=member_ids)
+        free = list(workers.exclude(pk__in=unavailable_ids).select_related('base_specialization'))
         specs = effective_specializations_by_employee_id(free, infer_from_position=True)
         for role in roles.intersection({'driver', 'excavator_operator'}):
             for person in eligible_crew_employee_ids(role):
@@ -117,12 +130,11 @@ def placement_people_index(work_date, *, visible_free, visible_off_equipment):
                     eligible[person].add('excavator_operator')
                 eligible[person].update(role for role, category in AUXILIARY_CATEGORIES.items()
                                         if role in roles and category.specialization == spec.code)
-        booked = booked_on_equipment_ids(work_date, include_drafts=True)
-        off_equipment = {
-            employee.pk: employee for employee in off_equipment_workers(work_date, entries)
-            .exclude(pk__in=booked - entries.keys())
-            .only('full_name', 'personnel_number', 'brigade_number', 'rotation')
-        }
+        booked = set(locations) if housing else booked_on_equipment_ids(work_date, include_drafts=True)
+        duty_workers = workers if housing else off_equipment_workers(work_date, entries)
+        off_equipment = duty_workers.exclude(pk__in=booked - entries.keys()).only(
+            'full_name', 'personnel_number', 'brigade_number', 'rotation',
+        ).in_bulk()
 
     employees = {employee.pk: employee for employee in free}
     employees.update(Employee.objects.filter(pk__in=locations).only('full_name', 'personnel_number').in_bulk())
@@ -134,11 +146,11 @@ def placement_people_index(work_date, *, visible_free, visible_off_equipment):
         places = locations.get(employee.pk, [])
         available = sorted(role for role in eligible[employee.pk]
                            if not (reserved_roles[employee.pk] - {role}))
-        if not places and available and not visible_free(employee, extensions):
+        if not housing and not places and available and not visible_free(employee, extensions):
             available = []
         duty = ''
         if not places and employee.pk in off_equipment and (employee.pk in entries or not available):
-            if visible_off_equipment(employee, extensions):
+            if housing or visible_off_equipment(employee, extensions):
                 entry = entries.get(employee.pk)
                 duty = entry.get_status_display() if entry else 'Требует уточнения'
         if not (places or available or duty):

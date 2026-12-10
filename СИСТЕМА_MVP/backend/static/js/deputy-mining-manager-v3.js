@@ -298,7 +298,8 @@
 
     function inDeputyRoster(employee) {
         var brigades = state.brigades || [];
-        return brigades.length !== 2 || Boolean(activeRosterExtensionUntil(employee)) || brigades.includes(employee.brigade_code);
+        return Boolean(state.plan.housing_preparation) || brigades.length !== 2
+            || Boolean(activeRosterExtensionUntil(employee)) || brigades.includes(employee.brigade_code);
     }
 
     function appendExtensionBadge(container, extensionUntil) {
@@ -1858,6 +1859,13 @@
             && conflicts === 0
         );
         publishButton.disabled = !canPublish;
+        if (state.plan.housing_preparation) {
+            publishButton.textContent = state.plan.preparation_transferred ? "Перенесено в черновик" : "Перенести в текущую";
+            publishButton.title = conflicts ? "Сначала устраните конфликты"
+                : state.plan.preparation_transferred ? "Откройте текущую расстановку"
+                : canPublish ? "Скопировать назначения в текущий черновик" : "Перенос доступен с начала заезда по действующей карте";
+            return;
+        }
         var futureDraft = state.plan.editable && !state.endpoints.publish;
         publishButton.textContent = futureDraft
             ? (state.plan.watch_publication ? "Публикация с начала вахты" : "Публикация в дату смены")
@@ -2025,6 +2033,14 @@
         ) return;
         var unfilled = Number(state.summary.unfilled_count || 0);
         var watch = state.plan.watch_publication;
+        if (publishConfirm) publishConfirm.textContent = state.plan.housing_preparation ? "Перенести в черновик" : "Опубликовать";
+        if (state.plan.housing_preparation) {
+            if (publishTitle) publishTitle.textContent = "Перенести назначения в текущий черновик?";
+            if (publishSummary) publishSummary.textContent =
+                "Сохранятся существующие назначения. Для ввода новой расстановки в действие опубликуйте текущий черновик.";
+            openDialog(publishDialog);
+            return;
+        }
         if (publishTitle) publishTitle.textContent = watch ? "Опубликовать расстановку на вахту?" : "Опубликовать расстановку?";
         if (publishSummary && watch) {
             publishSummary.textContent = watch.label + " · " + watch.categories
@@ -2049,7 +2065,7 @@
         ) return;
         closeDialog(publishDialog);
         saving = true;
-        updateAutosave("saving", "Публикую…");
+        updateAutosave("saving", state.plan.housing_preparation ? "Переношу…" : "Публикую…");
         updatePublishButton();
         try {
             var payload = await postJson(state.endpoints.publish, {
@@ -2057,6 +2073,10 @@
                 expected_version: state.plan.version,
                 watch_versions: state.plan.watch_publication?.versions
             });
+            if (payload.placement_redirect) {
+                location.assign(payload.placement_redirect);
+                return;
+            }
             applyPayload(payload);
             hideNotice();
             if (payload.publication_unchanged) {
