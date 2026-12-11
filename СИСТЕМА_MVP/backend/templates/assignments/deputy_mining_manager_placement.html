@@ -6,7 +6,8 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=7">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=8">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=1">
 {% endblock %}
 
 {% block body %}
@@ -54,7 +55,7 @@
                             Переносит назначения выбранной категории техники в текущий черновик. План также можно перетащить на «Действующую вахту».
                         </p>
                         {% if source_board.state == 'draft' %}
-                            <small>Перенос доступен после активации карты расселения и начала заезда.</small>
+                            <small>Перенос — после активации карты и начала заезда.</small>
                         {% elif source_board.arrival_from > current_production_date %}
                             <small>Перенос станет доступен {{ source_board.arrival_from|date:"d.m.Y" }}.</small>
                         {% else %}
@@ -77,13 +78,15 @@
                  data-off-equipment-url="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}"
                  data-access-id="{{ access.pk }}" data-current-date="{{ current_production_date|date:'Y-m-d' }}" aria-label="Категории техники" hidden></nav>
             <div class="deputy-planning-scope">
-                <div class="deputy-work-date" aria-label="Выбранные производственные сутки">
-                    <span>Дата</span>
-                    <strong data-work-date>{{ selected_date|date:"d.m.Y" }}</strong>
+                <div class="deputy-plan-stamp">
+                    <div class="deputy-work-date" aria-label="Выбранные производственные сутки">
+                        <span>Дата</span>
+                        <strong data-work-date>{{ selected_date|date:"d.m.Y" }}</strong>
+                    </div>
+                    {% if not placement_snapshot %}
+                    <strong class="deputy-working-copy">{% if housing %}План вахты{% else %}Рабочий черновик{% endif %}</strong>
+                    {% endif %}
                 </div>
-                {% if not placement_snapshot %}
-                <strong class="deputy-working-copy">{% if housing %}План вахты{% else %}Рабочий черновик{% endif %}</strong>
-                {% endif %}
                 <div class="deputy-brigade-switch" role="group" aria-label="Фильтр сотрудников по бригаде">
                     <span>Бригада</span>
                     {% if planning_payload.brigades|length == 2 %}
@@ -96,9 +99,6 @@
                     <button type="button" data-brigade-filter="{{ brigade }}" aria-pressed="false">{{ brigade }}</button>
                     {% endfor %}
                 </div>
-                {% if not placement_snapshot %}
-                <a class="deputy-mobile-duty" href="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}">Без техники</a>
-                {% endif %}
             </div>
 
             <div class="deputy-search-field">
@@ -112,6 +112,9 @@
                        aria-controls="deputy-search-results" data-planning-search>
                 <output class="deputy-search-announcement" aria-live="polite" data-search-announcement></output>
             </div>
+            {% if not placement_snapshot %}
+            <a class="deputy-mobile-duty" href="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}">Без техники</a>
+            {% endif %}
             <div class="deputy-toolbar-actions">
                 <span class="deputy-autosave-state" data-autosave-state role="status" aria-live="polite">
                     <span class="deputy-autosave-dot" aria-hidden="true"></span>
@@ -142,24 +145,26 @@
             </section>
         </section>
 
-        {% include 'shifts/_watch_shift_changes.html' %}
-        <section class="deputy-filter-counts" aria-label="Фильтры расстановки">
-            <button type="button" class="is-active" data-row-filter="all" aria-pressed="true">
-                <span>Вся техника</span><strong data-summary-count="equipment_total">0</strong>
-            </button>
-            <button type="button" data-row-filter="assigned" aria-pressed="false">
-                <span>Назначено</span><strong data-summary-count="assigned_count">0</strong>
-            </button>
-            <button type="button" data-row-filter="unfilled" aria-pressed="false">
-                <span>Не заполнено</span><strong data-summary-count="unfilled_count">0</strong>
-            </button>
-            <button type="button" data-row-filter="conflict" aria-pressed="false">
-                <span>Конфликты</span><strong data-summary-count="conflict_count">0</strong>
-            </button>
-            <button type="button" data-row-filter="changed" aria-pressed="false">
-                <span>Изменено</span><strong data-summary-count="changed_count">0</strong>
-            </button>
-        </section>
+        <div class="deputy-board-summary">
+            <section class="deputy-filter-counts" aria-label="Фильтры расстановки">
+                <button type="button" class="is-active" data-row-filter="all" aria-pressed="true">
+                    <span>Вся техника</span><strong data-summary-count="equipment_total">0</strong>
+                </button>
+                <button type="button" data-row-filter="assigned" aria-pressed="false">
+                    <span>Назначено</span><strong data-summary-count="assigned_count">0</strong>
+                </button>
+                <button type="button" data-row-filter="unfilled" aria-pressed="false">
+                    <span>Не заполнено</span><strong data-summary-count="unfilled_count">0</strong>
+                </button>
+                <button type="button" data-row-filter="conflict" aria-pressed="false">
+                    <span>Конфликты</span><strong data-summary-count="conflict_count">0</strong>
+                </button>
+                <button type="button" data-row-filter="changed" aria-pressed="false">
+                    <span>Изменено</span><strong data-summary-count="changed_count">0</strong>
+                </button>
+            </section>
+            {% include 'shifts/_watch_shift_changes.html' %}
+        </div>
 
         {% if messages %}
             <section class="deputy-server-messages" aria-label="Сообщения системы">
