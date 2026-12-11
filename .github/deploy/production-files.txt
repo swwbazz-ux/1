@@ -1,3 +1,5 @@
-СИСТЕМА_MVP/backend/static/css/admin-watch-rules.css
-СИСТЕМА_MVP/backend/templates/users/system_admin_watch_rules.html
-СИСТЕМА_MVP/backend/users/watch_rule_views.py
+СИСТЕМА_MVP/backend/static/css/settlement-clerk.css
+СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
+СИСТЕМА_MVP/backend/templates/clerk/base.html
+СИСТЕМА_MVP/backend/templates/settlement/_map_bed.html
+СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
