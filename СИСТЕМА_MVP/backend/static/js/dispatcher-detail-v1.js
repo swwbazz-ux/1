@@ -73,6 +73,8 @@
         var detailManualTripCancel = document.querySelector("[data-gd-detail-manual-trip-cancel]");
         var cancelTripToggle = document.querySelector("[data-gd-cancel-trip-toggle]");
         var cancelTripForm = document.querySelector("[data-gd-cancel-trip-form]");
+        var tripEditIcon = document.querySelector("[data-gd-trip-edit-icon]");
+        var tripRemoveIcon = document.querySelector("[data-gd-trip-remove-icon]");
         var cancelTripBack = document.querySelector("[data-gd-cancel-trip-back]");
         var cancelTripRoute = document.querySelector("[data-gd-cancel-trip-route]");
         var cancelTripMessage = document.querySelector("[data-gd-cancel-trip-message]");
@@ -706,6 +708,7 @@
             if (!detailManualTripForm) return;
             detailManualTripForm.classList.remove("is-open");
             detailManualTripForm.hidden = true;
+            if (cancelTripToggle) detailManualTripToggle.setAttribute("aria-expanded", "false");
             if (detailManualTripBody) detailManualTripBody.hidden = true;
             var reason = detailManualTripForm.querySelector("[name=reason]");
             if (reason) reason.value = "";
@@ -719,9 +722,15 @@
         }
 
         function openDetailManualTripForm() {
-            if (!detailManualTripForm || !detailManualTripForm.getAttribute("action")) return;
+            if (!detailManualTripForm || !detailManualTripForm.getAttribute("action")
+                || detailManualTripToggle.getAttribute("aria-disabled") === "true") return;
+            if (cancelTripToggle && !detailManualTripForm.hidden) {
+                closeDetailManualTripForm();
+                return;
+            }
             closeCancelTripForm();
             detailManualTripForm.hidden = false;
+            if (cancelTripToggle) detailManualTripToggle.setAttribute("aria-expanded", "true");
             detailManualTripForm.classList.add("is-open");
             if (detailManualTripBody) detailManualTripBody.hidden = false;
             if (detailManualTripTime) detailManualTripTime.max = detailLocalDateTimeValue(new Date());
@@ -764,12 +773,30 @@
 
         function tripHistoryRow(trip) {
             var row = document.createElement("li");
-            var time = document.createElement("strong");
-            var route = document.createElement("span");
+            var excluded = trip.status === "Исключён из учёта";
+            var inProgress = trip.status === "В пути" || trip.status === "Активный";
+            row.className = "gd-trip-row";
+            row.dataset.tripState = trip.status === "Выполнен" ? "done" : inProgress ? "active" : excluded ? "excluded" : "other";
+
+            var time = document.createElement("time");
+            time.className = "gd-trip-time";
+            time.textContent = trip.time.slice(6);
+            time.title = trip.time;
+
+            var route = document.createElement("div");
+            route.className = "gd-trip-route";
+            var routeName = document.createElement("span");
+            routeName.className = "gd-trip-route-name";
+            routeName.textContent = trip.route;
+            var details = document.createElement("small");
+            details.className = "gd-trip-route-meta";
+            details.textContent = trip.rock + " · № " + trip.id;
+            route.append(routeName, details);
+
             var status = document.createElement("span");
-            time.textContent = trip.time;
-            route.textContent = trip.route + " · " + trip.rock + " · № " + trip.id;
-            status.textContent = trip.status;
+            status.className = "gd-trip-status";
+            status.textContent = excluded ? "Исключён" : trip.status;
+            status.title = trip.status;
             row.append(time, route, status);
             if (trip.cancel_url) {
                 var actions = document.createElement("div");
@@ -778,9 +805,12 @@
                     if (edit && !trip.edit_url) return;
                     var button = document.createElement("button");
                     button.type = "button";
-                    button.className = "gd-detail-shift-close-cancel" + (edit ? "" : " gd-detail-trip-remove");
-                    button.textContent = edit ? "Редактировать" : "Удалить из учёта";
-                    button.setAttribute("aria-label", button.textContent + " рейс № " + trip.id);
+                    button.className = "gd-trip-icon-button" + (edit ? "" : " gd-trip-remove");
+                    var label = edit ? "Редактировать" : "Исключить из учёта";
+                    button.title = label;
+                    button.setAttribute("aria-label", label + " · рейс № " + trip.id);
+                    var icon = edit ? tripEditIcon : tripRemoveIcon;
+                    button.append(icon.content.cloneNode(true));
                     button.addEventListener("click", function () {
                         openTripCorrection(trip, edit, button);
                     });
@@ -798,8 +828,8 @@
             cancelTripForm.toggleAttribute("data-editing", edit);
             cancelTripForm.elements.completed_marker.value = trip.completed_marker;
             cancelTripForm.elements.edit_marker.value = trip.edit_marker || "";
-            cancelTripForm.querySelector("[data-gd-trip-correction-title]").textContent = edit ? "Редактировать рейс" : "Подтвердить удаление рейса";
-            cancelTripForm.querySelector("[data-gd-trip-reason-label]").textContent = edit ? "Причина исправления" : "Причина удаления";
+            cancelTripForm.querySelector("[data-gd-trip-correction-title]").textContent = edit ? "Редактировать рейс" : "Исключить рейс из учёта";
+            cancelTripForm.querySelector("[data-gd-trip-reason-label]").textContent = edit ? "Причина исправления" : "Причина исключения";
             cancelTripForm.querySelector("[data-gd-trip-remove-hint]").hidden = edit;
             cancelTripForm.querySelector("[data-gd-trip-edit-hint]").hidden = !edit;
             cancelTripRoute.textContent = trip.time + " · " + trip.route + " · " + trip.rock + " · № " + trip.id;
@@ -821,7 +851,7 @@
             }
             var submit = cancelTripForm.querySelector('button[type="submit"]');
             submit.classList.toggle("gd-detail-manual-trip-submit", edit);
-            submit.textContent = edit ? "Сохранить изменения" : "Удалить из учёта";
+            submit.textContent = edit ? "Сохранить" : "Исключить рейс";
             tripHistory.hidden = true;
             cancelTripForm.hidden = false;
             (edit ? cancelTripForm.elements.excavator_id : cancelTripForm.elements.reason).focus();
@@ -842,7 +872,21 @@
                 var result = await response.json();
                 if (request.signal.aborted) return;
                 tripEditOptions = result.edit_options || {};
-                tripHistoryList.replaceChildren(...result.trips.map(tripHistoryRow));
+                var previousDate = "";
+                var rows = document.createDocumentFragment();
+                result.trips.forEach(function (trip) {
+                    var date = trip.time.slice(0, 5);
+                    if (date !== previousDate) {
+                        var dateLabel = document.createElement("li");
+                        dateLabel.className = "gd-trip-date";
+                        dateLabel.setAttribute("role", "presentation");
+                        dateLabel.textContent = date;
+                        rows.append(dateLabel);
+                        previousDate = date;
+                    }
+                    rows.append(tripHistoryRow(trip));
+                });
+                tripHistoryList.replaceChildren(rows);
                 tripHistoryMessage.textContent = result.trips.length ? "" : "Рейсов в текущей смене пока нет.";
             } catch (error) {
                 if (!request.signal.aborted) tripHistoryMessage.textContent = "Не удалось загрузить рейсы. Закройте список и откройте его снова.";
@@ -971,7 +1015,12 @@
                 detailManualTripBlocked.hidden = !blocked;
             }
             if (detailManualTripForm) {
-                if (detailManualTripToggle) detailManualTripToggle.hidden = !!blocked || !manual.url;
+                if (detailManualTripToggle) {
+                    detailManualTripToggle.hidden = !manual.url || (!cancelTripToggle && !!blocked);
+                    if (cancelTripToggle) {
+                        detailManualTripToggle.setAttribute("aria-disabled", blocked ? "true" : "false");
+                    }
+                }
                 if (manual.url) detailManualTripForm.setAttribute("action", manual.url);
                 else detailManualTripForm.removeAttribute("action");
                 var excavatorInput = detailManualTripForm.querySelector("[name=excavator_id]");
@@ -1384,7 +1433,10 @@
             detailManualTripToggle.addEventListener("click", openDetailManualTripForm);
         }
         if (detailManualTripCancel) {
-            detailManualTripCancel.addEventListener("click", closeDetailManualTripForm);
+            detailManualTripCancel.addEventListener("click", function () {
+                closeDetailManualTripForm();
+                if (cancelTripToggle) detailManualTripToggle.focus();
+            });
         }
         if (detailManualTripForm) {
             detailManualTripForm.addEventListener("submit", function (event) {

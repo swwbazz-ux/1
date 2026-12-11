@@ -210,7 +210,20 @@
                         </div>
                     </section>
 
-                    <section class="gd-detail-manual-trip" data-gd-detail-manual-trip hidden>
+                    <section class="gd-detail-manual-trip{% if dispatcher_can_cancel_trip %} gd-trip-workspace{% endif %}" data-gd-detail-manual-trip hidden>
+                        {% if dispatcher_can_cancel_trip %}
+                        <div class="gd-trip-toolbar">
+                            <button type="button" class="gd-trip-disclosure" data-gd-cancel-trip-toggle aria-expanded="false" aria-controls="gd-trip-history gd-trip-correction" hidden>
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>
+                                <span>Рейсы смены</span>
+                                <svg viewBox="0 0 24 24" class="gd-trip-chevron" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                            </button>
+                            <button type="button" class="gd-trip-icon-button gd-trip-add" data-gd-detail-manual-trip-toggle aria-label="Добавить рейс вручную" title="Добавить рейс вручную" aria-describedby="gd-trip-add-note" aria-controls="gd-trip-add-form" aria-expanded="false" hidden>
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                            </button>
+                            <p id="gd-trip-add-note" class="gd-detail-manual-trip-blocked" data-gd-detail-manual-trip-blocked hidden></p>
+                        </div>
+                        {% else %}
                         <div class="gd-detail-settings-head">
                             <div>
                                 <strong>Корректировка рейсов</strong>
@@ -219,12 +232,10 @@
                         </div>
                         <div class="gd-detail-trip-actions">
                             <button type="button" class="gd-detail-shift-close-toggle gd-detail-manual-trip-toggle" data-gd-detail-manual-trip-toggle hidden>+ Добавить рейс вручную</button>
-                            {% if dispatcher_can_cancel_trip %}
-                            <button type="button" class="gd-detail-shift-close-toggle" data-gd-cancel-trip-toggle aria-expanded="false" aria-controls="gd-trip-history gd-trip-correction" hidden>Список рейсов</button>
-                            {% endif %}
                         </div>
                         <p class="gd-detail-manual-trip-blocked" data-gd-detail-manual-trip-blocked hidden></p>
-                        <form class="gd-detail-shift-close gd-detail-manual-trip-form" data-gd-detail-manual-trip-form method="post" action="" hidden>
+                        {% endif %}
+                        <form id="gd-trip-add-form" class="gd-detail-shift-close gd-detail-manual-trip-form" data-gd-detail-manual-trip-form method="post" action="" hidden>
                             {% csrf_token %}
                             {% if mining_master_mobile_enabled %}<input type="hidden" name="excavator_id" value="">{% endif %}
                             <div class="gd-detail-shift-close-body" data-gd-detail-manual-trip-body hidden>
@@ -270,10 +281,15 @@
                         </form>
                         {% if dispatcher_can_cancel_trip %}
                         <div id="gd-trip-history" data-gd-trip-history hidden>
-                            <div class="gd-detail-section-title">Рейсы текущей смены</div>
                             <p data-gd-trip-history-message role="status"></p>
-                            <ul class="gd-detail-trip-history-list" data-gd-trip-history-list></ul>
+                            <ul class="gd-detail-trip-history-list" data-gd-trip-history-list aria-label="Рейсы смены" tabindex="0"></ul>
                         </div>
+                        <template data-gd-trip-edit-icon>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 1-5L16 4a2 2 0 0 1 3 3L8 18zM14 6l4 4"/></svg>
+                        </template>
+                        <template data-gd-trip-remove-icon>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-11 0V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
+                        </template>
                         <form id="gd-trip-correction" class="gd-detail-shift-close" data-gd-cancel-trip-form method="post" hidden>
                             {% csrf_token %}
                             <div class="gd-detail-shift-close-body">

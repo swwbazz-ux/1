@@ -41,8 +41,8 @@ test("чья смена: метка у заголовка, предупрежд�
 });
 
 test("ручной рейс: свой блок, форма POST с csrf, точка, порода, количество, время и причина", () => {
-    assert.match(card, /<section class="gd-detail-manual-trip" data-gd-detail-manual-trip hidden>/);
-    assert.match(card, /<form class="gd-detail-shift-close gd-detail-manual-trip-form" data-gd-detail-manual-trip-form method="post" action="" hidden>\s*\{% csrf_token %\}/);
+    assert.match(card, /<section class="gd-detail-manual-trip[^"]*" data-gd-detail-manual-trip hidden>/);
+    assert.match(card, /<form id="gd-trip-add-form" class="gd-detail-shift-close gd-detail-manual-trip-form" data-gd-detail-manual-trip-form method="post" action="" hidden>\s*\{% csrf_token %\}/);
     assert.match(card, /<input type="hidden" name="excavator_id" value="">/);
     assert.match(card, /<select name="dump_point_id" required data-gd-detail-manual-trip-dump><\/select>/);
     assert.match(card, /<select name="rock_type_id" required data-gd-detail-manual-trip-rock><\/select>/);
@@ -60,7 +60,9 @@ test("скрипт ручного рейса: точки забоя с плеч�
     assert.match(JS, /renderDetailManualTrip\(data\.manual_trip \|\| null\);/);
     assert.match(JS, /detailManualTripExcavator\.onchange = selectSource;/);
     assert.match(JS, /renderManualTripSettings\(manual, selected \|\| \{\}\);/);
-    assert.match(JS, /detailManualTripToggle\.hidden = !!blocked \|\| !manual\.url;/);
+    assert.match(JS, /detailManualTripToggle\.hidden = !manual\.url \|\| \(!cancelTripToggle && !!blocked\);/);
+    assert.match(JS, /detailManualTripToggle\.setAttribute\("aria-disabled", blocked \? "true" : "false"\);/);
+    assert.match(JS, /detailManualTripToggle\.getAttribute\("aria-disabled"\) === "true"\) return;/);
     assert.match(JS, /blocked = "Нужна открытая смена диспетчера\.";/);
     assert.match(JS, /group\.label = destinations\.length \? "Другие точки" : "Точки разгрузки";/);
     assert.match(JS, /String\(source\.rock_type_id \|\| ""\) === String\(rock\.id\)/);

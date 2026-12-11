@@ -1199,42 +1199,294 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-repo
 }
 
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-history-list {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-trip-workspace {
+    --gd-trip-tool-size: 34px;
+    min-width: 0;
+    padding: 8px 12px;
+}
+
+.gd-trip-toolbar {
     display: grid;
-    gap: 4px;
-    max-height: 16rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 3px 8px;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-trip-toolbar .gd-detail-manual-trip-blocked {
+    grid-column: 1 / -1;
+    justify-self: end;
+    font-weight: 400;
+}
+
+.gd-trip-workspace :is(.gd-trip-disclosure, .gd-trip-icon-button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: var(--gd-trip-tool-size);
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--gd-detail-muted);
+    cursor: pointer;
+    font: inherit;
+}
+
+.gd-trip-workspace :is(.gd-trip-disclosure, .gd-trip-icon-button)[hidden] {
+    display: none;
+}
+
+.gd-trip-workspace .gd-trip-disclosure {
+    justify-self: start;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 4px 7px;
+    color: var(--gd-detail-ink);
+    font-size: 14px;
+    font-weight: 650;
+}
+
+.gd-trip-disclosure .gd-trip-chevron {
+    color: var(--gd-detail-muted);
+}
+
+.gd-trip-disclosure[aria-expanded="true"] .gd-trip-chevron {
+    transform: rotate(180deg);
+}
+
+.gd-trip-workspace .gd-trip-icon-button {
+    position: relative;
+    inline-size: var(--gd-trip-tool-size);
+    block-size: var(--gd-trip-tool-size);
+    flex-shrink: 0;
+    padding: 0;
+}
+
+.gd-trip-workspace .gd-trip-icon-button svg,
+.gd-trip-workspace .gd-trip-disclosure svg {
+    inline-size: 17px;
+    block-size: 17px;
+    flex-shrink: 0;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.65;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.gd-trip-workspace .gd-trip-add {
+    grid-column: 2;
+    border: 1px solid var(--gd-detail-line);
+    color: var(--gd-detail-ink);
+}
+
+.gd-trip-workspace .gd-trip-add[aria-disabled="true"] {
+    color: var(--gd-detail-muted);
+    cursor: not-allowed;
+}
+
+.gd-trip-workspace :is(.gd-trip-disclosure, .gd-trip-icon-button):not([aria-disabled="true"]):is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--gd-detail-ink) 8%, transparent);
+    color: var(--gd-detail-ink);
+}
+
+.gd-trip-workspace .gd-trip-icon-button.gd-trip-remove:not([aria-disabled="true"]):is(:hover, :focus-visible) {
+    background: var(--gd-red-soft);
+    color: var(--gd-red);
+}
+
+.gd-trip-workspace :is(button, .gd-detail-trip-history-list):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.gd-trip-workspace .gd-trip-icon-button:focus-visible::after {
+    content: attr(title);
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-end: 100%;
+    z-index: 1;
+    padding: 4px 7px;
+    border: 1px solid var(--gd-detail-line);
+    border-radius: 4px;
+    background: var(--gd-detail-panel);
+    color: var(--gd-detail-ink);
+    font-size: 11px;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.gd-trip-workspace .gd-trip-add:focus-visible::after {
+    inset-block: 100% auto;
+}
+
+.gd-trip-workspace [data-gd-trip-history-message]:empty {
+    display: none;
+}
+
+.gd-trip-workspace .gd-detail-trip-history-list {
+    max-block-size: min(52vh, 29rem);
     overflow-y: auto;
-    margin: 0 0 8px;
+    margin: 0;
     padding: 0;
     list-style: none;
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-history-list > li {
+.gd-trip-workspace .gd-trip-date {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 6px 12px;
-    padding: 6px 0;
-    border-bottom: 1px solid var(--gd-border, #52636a);
+    gap: 10px;
+    padding: 4px 7px;
+    color: var(--gd-detail-muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.gd-trip-date::after {
+    content: "";
+    flex: 1;
+    border-block-start: 1px solid var(--gd-detail-line);
+}
+
+.gd-trip-workspace .gd-trip-row {
+    --gd-trip-marker: var(--gd-detail-muted);
+    display: grid;
+    grid-template: "time route actions" auto "status route actions" auto /
+        minmax(64px, 5.2rem) minmax(0, 1fr) calc(2 * var(--gd-trip-tool-size) + 2px);
+    align-content: center;
+    align-items: center;
+    gap: 2px 10px;
+    min-block-size: 51px;
+    padding: 4px 7px;
+    border-bottom: 1px solid var(--gd-detail-line);
+}
+
+.gd-trip-row[data-trip-state="done"] {
+    --gd-trip-marker: var(--gd-green);
+}
+
+.gd-trip-row[data-trip-state="active"] {
+    --gd-trip-marker: var(--gd-blue);
+}
+
+.gd-trip-row:is(:hover, :focus-within) {
+    background: color-mix(in srgb, var(--gd-detail-ink) 4%, transparent);
+}
+
+.gd-trip-time {
+    grid-area: time;
+    color: var(--gd-detail-ink);
+    font-size: 14px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+}
+
+.gd-trip-status {
+    grid-area: status;
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    color: var(--gd-detail-muted);
+    font-size: 10px;
+    line-height: 1.2;
     overflow-wrap: anywhere;
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-history-actions {
+.gd-trip-status::before {
+    content: "";
+    flex: 0 0 5px;
+    block-size: 5px;
+    border: 1px solid var(--gd-trip-marker);
+    border-radius: 50%;
+}
+
+[data-trip-state="done"] .gd-trip-status::before,
+[data-trip-state="active"] .gd-trip-status::before {
+    background: var(--gd-trip-marker);
+}
+
+.gd-trip-route {
+    grid-area: route;
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.gd-trip-route-name {
+    color: var(--gd-detail-ink);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+.gd-trip-row[data-trip-state="excluded"] :is(.gd-trip-time, .gd-trip-route-name),
+.gd-trip-route-meta {
+    color: var(--gd-detail-muted);
+}
+
+.gd-trip-route-meta {
+    font-size: 11px;
+    line-height: 1.3;
+}
+
+.gd-detail-trip-history-actions {
+    grid-area: actions;
+    display: flex;
+    justify-content: flex-end;
+    gap: 2px;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-trip-workspace .gd-detail-shift-close-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-inline-start: auto;
+    justify-content: flex-end;
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-history-actions > button {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-trip-workspace .gd-detail-shift-close-actions button {
     width: auto;
-    max-width: 100%;
-    min-height: 30px;
-    padding: 4px 10px;
+    padding-inline: 12px;
+    font-weight: 600;
+    text-transform: none;
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-remove {
-    color: var(--gd-red);
+@media (max-width: 640px), (pointer: coarse) {
+    body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-trip-workspace {
+        --gd-trip-tool-size: 44px;
+        padding-inline: 7px;
+    }
+
+    .gd-trip-workspace .gd-detail-trip-history-list {
+        max-block-size: none;
+        overflow: visible;
+    }
+
+    .gd-trip-workspace .gd-trip-row {
+        grid-template-columns: 59px minmax(0, 1fr) calc(2 * var(--gd-trip-tool-size) + 2px);
+        column-gap: 5px;
+        padding-inline: 4px;
+    }
+}
+
+@media (min-width: 641px) and (max-width: 1024px) {
+    .dispatcher-canvas:has(.gd-equipment-detail:not([hidden]) .gd-trip-workspace:not([hidden])) {
+        inset: 0;
+        width: 100%;
+        height: 100dvh;
+        transform: none;
+    }
+
+    .dispatcher-canvas:has(.gd-equipment-detail:not([hidden]) .gd-trip-workspace:not([hidden])) > .dispatcher-shell {
+        width: 100%;
+        height: 100%;
+        transform: none;
+    }
+
+    body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-equipment-detail:has(.gd-trip-workspace:not([hidden])) .mm-equipment-detail-panel {
+        --gd-detail-zoom: 1;
+        width: calc(100vw - 32px);
+        max-height: min(900px, calc(100dvh - 40px));
+    }
 }
 
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-edit-fields {
