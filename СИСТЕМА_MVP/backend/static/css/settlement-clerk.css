@@ -1503,6 +1503,23 @@
     display: none !important;
 }
 
+.settlement-bed-itr {
+    display: none;
+    position: absolute;
+    inset: auto auto -1px -1px;
+    z-index: 2;
+    padding: 3px 6px 2px 5px;
+    border-radius: 0 6px 0 calc(7 * var(--settlement-density-unit));
+    background: #29455a;
+    color: #fff;
+    font: 700 clamp(9px, calc(10 * var(--settlement-density-unit)), 12px)/1 sans-serif;
+    pointer-events: none;
+}
+
+#settlement-map-list .settlement-bed[data-occupied="true"][data-category-label="ИТР"] > .settlement-bed-itr {
+    display: block;
+}
+
 .settlement-bed-hover-card {
     position: absolute;
     top: 50%;

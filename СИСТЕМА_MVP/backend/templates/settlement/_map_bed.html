@@ -32,7 +32,7 @@
         data-room-label="комната {{ room.number }}"
         data-block-label="{{ block.label }}"
         data-position-label="место {{ bed.position }}"
-        aria-label="КИС-{{ room.dormitory.number }}, этаж {{ room.floor }}, комната {{ room.number }}, блок {{ block.label }}, место {{ bed.position }}{% if bed.active_occupancy %}, занято, {{ bed.occupant_name }}, смена: {{ bed.shift_label }}{% if bed.assignment_warning %}, {{ bed.assignment_warning }}{% endif %}{% if bed.on_extension %}, на продлении{% endif %}{% elif not room.is_transferred %}, недоступно{% else %}, свободно{% endif %}">
+        aria-label="КИС-{{ room.dormitory.number }}, этаж {{ room.floor }}, комната {{ room.number }}, блок {{ block.label }}, место {{ bed.position }}{% if bed.active_occupancy %}, занято, {{ bed.occupant_name }}{% if bed.category_label == "ИТР" %}, ИТР{% endif %}, смена: {{ bed.shift_label }}{% if bed.assignment_warning %}, {{ bed.assignment_warning }}{% endif %}{% if bed.on_extension %}, на продлении{% endif %}{% elif not room.is_transferred %}, недоступно{% else %}, свободно{% endif %}">
     <span class="settlement-bed-visual"
           data-bed-photo-slot{% if bed.active_occupancy and not picker %}
           data-bed-drag-handle draggable="true"{% endif %}
@@ -56,6 +56,7 @@
     <span class="settlement-bed-status"
           data-bed-status{% if bed.active_occupancy %} hidden{% endif %}>{% if room.is_transferred %}Свободна{% else %}Недоступна{% endif %}</span>
     <span class="settlement-bed-warning" aria-hidden="true">!</span>
+    {% if not picker %}<span class="settlement-bed-itr" aria-hidden="true">ИТР</span>{% endif %}
     <span class="settlement-bed-shift"
           data-bed-shift-badge{% if not bed.active_occupancy %} hidden{% endif %}>{% if bed.shift_label == "День" %}Д{% elif bed.shift_label == "Ночь" %}Н{% else %}?{% endif %}</span>
     {% if bed.active_occupancy %}

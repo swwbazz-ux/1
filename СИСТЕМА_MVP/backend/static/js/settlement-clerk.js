@@ -474,7 +474,9 @@
             bed.dataset.positionLabel
         ];
         if (occupied) {
-            label.push("занято", bed.dataset.occupantName, "смена: " + (bed.dataset.shiftLabel || "Не указано"));
+            label.push("занято", bed.dataset.occupantName);
+            if (bed.dataset.categoryLabel === "ИТР") label.push("ИТР");
+            label.push("смена: " + (bed.dataset.shiftLabel || "Не указано"));
             if (bed.dataset.shiftConflict) label.push(bed.dataset.shiftConflict);
             if (bed.dataset.assignmentWarning) label.push(bed.dataset.assignmentWarning);
             if (bed.dataset.categoryException) label.push(bed.dataset.categoryException);
