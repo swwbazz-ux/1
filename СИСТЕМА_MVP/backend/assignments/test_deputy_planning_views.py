@@ -122,10 +122,10 @@ class DeputyPlanningViewTests(TestCase):
             'preview': versions is None, 'versions': versions,
         }, content_type='application/json')
 
-    def _upload_previous_watch(self, board, workbook, confirmation=''):
+    def _upload_previous_watch(self, board, workbook, confirmation='', *, sheet=''):
         return self.client.post(reverse('deputy_mining_manager_housing_import', args=[board.pk]), {
             'workbook': SimpleUploadedFile('Прошлая расстановка.xlsx', workbook),
-            'draft_confirmation': confirmation,
+            'draft_confirmation': confirmation, 'source_sheet': sheet,
         })
 
     def test_previous_watch_import_previews_only_arrivals_and_preserves_manual_assignments(self):
@@ -181,6 +181,37 @@ class DeputyPlanningViewTests(TestCase):
         self.assertNotIn('draft_confirmation', repeat.context)
         self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.PUBLISHED).exists())
         self.assertEqual(EquipmentAssignment.objects.get(pk=self.original_assignment.pk).employee_id, self.driver.pk)
+
+    def test_previous_watch_import_chooses_dated_sheet_and_reads_both_equipment_blocks(self):
+        _, board, incoming, trainee, _, _ = self.housing_workspaces()
+        workbook = Workbook()
+        for index, name in enumerate(('14.09', '14.12')):
+            sheet = workbook.active if index == 0 else workbook.create_sheet()
+            sheet.title = name
+            sheet.append(['ГТО', 'Г/М', 'Мастер', 'Мастер', 'ГТО', 'Г/М', 'Мастер', 'Мастер'])
+            sheet.append([None, None, 1, 2, None, None, 1, 2])
+            sheet.append(['Самосвал', self.truck_1.garage_number, 'РЕМОНТ', None,
+                          'Самосвал БЕЛАЗ-7513', self.truck_2.garage_number, None,
+                          'Входящий Т.В   Свободный Т.Вмаш'])
+        data = BytesIO()
+        workbook.save(data)
+        contents = data.getvalue()
+
+        pick = self._upload_previous_watch(board, contents)
+        self.assertEqual(pick.context['source_sheets'], ['14.09', '14.12'])
+        self.assertNotIn('draft_confirmation', pick.context)
+        preview = self._upload_previous_watch(board, contents, sheet='14.09')
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual([(seat.employee.pk, seat.position, seat.address) for seat in preview.context['preview']['assignments']],
+                         [(incoming.pk, 'primary', 'H3'), (trainee.pk, 'secondary', 'H3')])
+        token = preview.context['draft_confirmation']
+        stale = self._upload_previous_watch(board, contents, token, sheet='14.12')
+        self.assertEqual(stale.status_code, 409)
+        self.assertFalse(CrewPlan.objects.filter(housing_preparation=board).exists())
+        confirmed = self._upload_previous_watch(board, contents, token, sheet='14.09')
+        self.assertEqual(confirmed.status_code, 200)
+        seat = CrewPlanSlot.objects.get(plan__housing_preparation=board, equipment=self.truck_2, shift_type='night')
+        self.assertEqual((seat.employee_id, seat.secondary_employee_id), (incoming.pk, trainee.pk))
 
     def test_previous_watch_import_accepts_downloaded_report_with_secondary_seat(self):
         from .deputy_views import build_deputy_crew_plan_workbook

@@ -12,12 +12,19 @@
         feedback.hidden = !message;
     }
 
-    file.addEventListener("change", function () {
+    function resetResult() {
         result.querySelectorAll("[data-crew-import-message], [name=draft_confirmation]")
             .forEach((element) => element.remove());
         const submit = result.querySelector("button[type=submit]");
         submit.textContent = submit.dataset.uploadLabel;
         announce("");
+    }
+
+    file.addEventListener("change", resetResult);
+    result.addEventListener("click", function (event) {
+        if (!event.target.closest("[data-crew-import-reset-sheet]") || form.getAttribute("aria-busy") === "true") return;
+        resetResult();
+        form.requestSubmit();
     });
 
     form.addEventListener("submit", async function (event) {

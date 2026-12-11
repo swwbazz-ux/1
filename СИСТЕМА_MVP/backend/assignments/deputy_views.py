@@ -53,6 +53,7 @@ from .housing_crew import (
     transfer_housing_watch,
 )
 from .crew_excel_import import (
+    CrewExcelSheetChoiceRequired,
     DraftConfirmationRequired,
     EmployeeChoiceRequired,
     MAX_FILE_SIZE,
@@ -1546,7 +1547,9 @@ def deputy_mining_manager_housing_import_view(request, board_id):
             if upload is None or not upload.name.lower().endswith('.xlsx'):
                 raise ValidationError('Выберите файл .xlsx с прошлой расстановкой.')
             contents = upload.read(MAX_FILE_SIZE + 1)
-            grouped, skipped_categories = read_crew_excel(contents, allow_export=True)
+            sheet_name = request.POST.get('source_sheet', '')
+            grouped, skipped_categories = read_crew_excel(contents, allow_export=True, sheet_name=sheet_name)
+            context['source_sheet'] = sheet_name
             confirmation = request.POST.get('draft_confirmation', '')
             with transaction.atomic():
                 board = get_housing_workspace(access, str(board_id), lock=bool(confirmation))
@@ -1560,7 +1563,8 @@ def deputy_mining_manager_housing_import_view(request, board_id):
                     extensions = _deputy_extensions(deputy, board.arrival_from, employee_ids=members)
                     members = {pk for pk in members if pk in extensions or belongs_to_deputy_watch(profiles.get(pk), scope)}
                 preview = build_housing_crew_import(board, grouped, members)
-                digest = housing_crew_import_snapshot(board, access, sha256(contents).hexdigest(), preview)
+                file_digest = f'{sha256(contents).hexdigest()}:{sheet_name}'
+                digest = housing_crew_import_snapshot(board, access, file_digest, preview)
                 context.update(preview=preview, skipped_categories=sorted(skipped_categories.items()))
                 if preview['assignments']:
                     context['draft_confirmation'] = signing.dumps(digest, salt=HOUSING_CREW_IMPORT_SALT)
@@ -1568,6 +1572,8 @@ def deputy_mining_manager_housing_import_view(request, board_id):
                     confirm_housing_crew_import(board, access, preview, snapshot=digest, confirmation=confirmation)
                     context['saved_count'] = len(preview['assignments'])
                     context.pop('draft_confirmation', None)
+        except CrewExcelSheetChoiceRequired as choice:
+            context['source_sheets'] = choice.names
         except ValidationError as error:
             status = 409 if getattr(error, 'code', '') == 'stale_version' else 400
             context['errors'] = error.messages

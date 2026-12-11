@@ -1,5 +1,6 @@
 """Copy last watch's Excel assignments into a housing preparation draft."""
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
@@ -79,9 +80,36 @@ def _exported_people(value):
     return people
 
 
+ARCHIVED_NAME = re.compile(r'(?<![\w-])([А-ЯЁ][а-яё-]+)[ \t]+([А-ЯЁ])\s*\.\s*([А-ЯЁ])\.?', re.IGNORECASE)
+ARCHIVED_CREW_NOTES = {'бел', 'д', 'бел д', 'маш', 'пом'}
+
+
+def _archived_people(value):
+    if value.strip().casefold() in {'ремонт', 'резерв', 'не назначен', '-', '—'}:
+        return []
+    matches = list(ARCHIVED_NAME.finditer(value))
+    if not matches:
+        return None
+    if len(matches) > 2:
+        raise ValidationError('В ячейке больше двух сотрудников. Проверьте экипаж.')
+    cursor = 0
+    for match in matches:
+        note = value[cursor:match.start()].strip(' \t\r\n.,;').casefold()
+        if note and note not in ARCHIVED_CREW_NOTES:
+            raise ValidationError('В ячейке есть примечание к назначению. Проверьте его вручную.')
+        cursor = match.end()
+    note = value[cursor:].strip(' \t\r\n.,;').casefold()
+    if note and note not in ARCHIVED_CREW_NOTES:
+        raise ValidationError('В ячейке есть примечание к назначению. Проверьте его вручную.')
+    return [f'{match[1]} {match[2]}.{match[3]}.' for match in matches]
+
+
+
 def _past_people(record, date):
     if record.exported:
         return _exported_people(record.value)
+    if record.archived_layout and (people := _archived_people(record.value)) is not None:
+        return people
     if TRANSITION.fullmatch(record.value):
         raise ValidationError('В ячейке указана замена. Уточните назначение вручную.')
     return _crew_values(record.value, date)

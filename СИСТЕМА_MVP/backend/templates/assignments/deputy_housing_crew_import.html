@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
-<script src="{% static 'js/deputy-crew-excel-import-v1.js' %}?v=20261210-audit" defer></script>
+<script src="{% static 'js/deputy-crew-excel-import-v1.js' %}?v=20261211-archive-sheets" defer></script>
 {% endblock %}
 
 {% block body %}
@@ -32,6 +32,21 @@
                     </p>
                     <p data-crew-import-feedback role="status" hidden></p>
                     <div data-crew-import-result>
+                        {% if source_sheets %}
+                        <p class="deputy-import-choice" data-crew-import-message>
+                            <label for="crew-source-sheet">Лист с прошлой расстановкой</label>
+                            <select id="crew-source-sheet" name="source_sheet" required>
+                                <option value="">Выберите лист по дате</option>
+                                {% for sheet in source_sheets %}<option value="{{ sheet }}">{{ sheet }}</option>{% endfor %}
+                            </select>
+                        </p>
+                        {% elif source_sheet %}
+                        <p data-crew-import-message>
+                            Лист <strong>{{ source_sheet }}</strong>
+                            <input type="hidden" name="source_sheet" value="{{ source_sheet }}">
+                            <button type="button" class="admin-button admin-button-secondary" data-crew-import-reset-sheet>Другой лист</button>
+                        </p>
+                        {% endif %}
                         {% if errors %}
                         <div class="message error" role="alert" data-crew-import-message>
                             <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>

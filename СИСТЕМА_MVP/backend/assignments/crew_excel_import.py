@@ -51,6 +51,12 @@ class ExcelSlot:
     value: str
     address: str
     exported: bool = False
+    archived_layout: bool = False
+
+
+class CrewExcelSheetChoiceRequired(Exception):
+    def __init__(self, names):
+        self.names = names
 
 
 class DraftConfirmationRequired(Exception):
@@ -78,7 +84,7 @@ def _number(value):
     return str(int(text)) if re.fullmatch(r'[0-9]+', text) else text
 
 
-def read_crew_excel(payload, *, allow_export=False):
+def read_crew_excel(payload, *, allow_export=False, sheet_name=''):
     if not payload or len(payload) > MAX_FILE_SIZE:
         raise ValidationError('Выбери файл .xlsx размером до 2 МБ.')
     try:
@@ -92,14 +98,20 @@ def read_crew_excel(payload, *, allow_export=False):
     slots = defaultdict(list)
     skipped = Counter()
     try:
-        if 'Лист1' not in workbook.sheetnames:
-            if allow_export and 'Расстановка' in workbook.sheetnames:
-                return _read_exported_crew_excel(workbook['Расстановка'])
-            raise ValidationError('В книге нужен лист «Лист1» с расстановкой.')
-        rows = workbook['Лист1'].iter_rows(max_col=4, max_row=MAX_ROWS + 1)
+        if allow_export:
+            sheet, layout = _previous_crew_sheet(workbook, sheet_name)
+            if layout == 'export':
+                return _read_exported_crew_excel(sheet)
+            if layout == 'archive':
+                return _read_archived_crew_excel(sheet)
+        else:
+            if 'Лист1' not in workbook.sheetnames:
+                raise ValidationError('В книге нужен лист «Лист1» с расстановкой.')
+            sheet = workbook['Лист1']
+        rows = sheet.iter_rows(max_col=4, max_row=MAX_ROWS + 1)
         header = next(rows)
         if [_key(_text(cell.value)) for cell in header[2:]] != ['смена 1', 'смена 2']:
-            raise ValidationError('На «Лист1» в C1 и D1 нужны заголовки «смена 1» и «смена 2».')
+            raise ValidationError('В C1 и D1 нужны заголовки «смена 1» и «смена 2».')
         for index, cells in enumerate(rows, start=2):
             category, number, *assignments = [_text(cell.value) for cell in cells]
             if not category and not number and not any(assignments):
@@ -126,15 +138,80 @@ def read_crew_excel(payload, *, allow_export=False):
                     raise ValidationError(f'{field}{index}. В ячейке слишком длинное назначение.')
                 if value:
                     slots[role_code].append(ExcelSlot(number, shift, value, f'{field}{index}'))
-    except ValidationError:
+    except (ValidationError, CrewExcelSheetChoiceRequired):
         raise
     except Exception as error:
-        raise ValidationError('Не удалось прочитать строки на «Лист1».') from error
+        raise ValidationError('Не удалось прочитать строки расстановки.') from error
     finally:
         workbook.close()
     if not slots:
         raise ValidationError('На «Лист1» нет заполненных назначений по технике.')
     return slots, skipped
+
+
+def _archived_crew_columns(sheet):
+    header = list(sheet.iter_rows(max_row=2, max_col=16, values_only=True))
+    if len(header) != 2:
+        return []
+    first, second = [tuple(_key(_text(value)) for value in row) for row in header]
+    return [
+        col for col in range(len(first) - 3)
+        if first[col:col + 2] == ('гто', 'г/м') and second[col + 2:col + 4] == ('1', '2')
+    ]
+
+
+def _previous_crew_sheet(workbook, requested):
+    recognized = {}
+    for sheet in workbook.worksheets:
+        if sheet.sheet_state != 'visible':
+            continue
+        if [_key(_text(sheet[cell].value)) for cell in ('C1', 'D1')] == ['смена 1', 'смена 2']:
+            recognized[sheet.title] = (sheet, 'standard')
+        elif [_text(sheet[f'{column}7'].value) for column in 'ACD'] == ['Техника', 'Первая смена', 'Вторая смена']:
+            recognized[sheet.title] = (sheet, 'export')
+        elif _archived_crew_columns(sheet):
+            recognized[sheet.title] = (sheet, 'archive')
+    if not recognized:
+        raise ValidationError('В книге не найдена таблица с техникой и двумя сменами.')
+    if requested not in recognized and (requested or len(recognized) > 1):
+        raise CrewExcelSheetChoiceRequired(list(recognized))
+    return recognized[requested] if requested else next(iter(recognized.values()))
+
+
+def _read_archived_crew_excel(sheet):
+    columns = _archived_crew_columns(sheet)
+    grouped = defaultdict(list)
+    skipped = Counter()
+    for row_number, row in enumerate(
+        sheet.iter_rows(min_row=3, max_row=MAX_ROWS + 1, max_col=max(columns) + 4), start=3,
+    ):
+        for col in columns:
+            cells = row[col:col + 4]
+            category, number, *assignments = [_text(cell.value) for cell in cells]
+            if not any((category, number, *assignments)):
+                continue
+            if row_number > MAX_ROWS:
+                raise ValidationError(f'Таблица расстановки должна занимать до {MAX_ROWS} строк.')
+            key = _key(category)
+            role = EXCEL_CATEGORIES.get(key)
+            if not role and key.split(' ', 1)[0] in {'самосвал', 'экскаватор', 'планировщик'}:
+                role = EXCEL_CATEGORIES[key.split(' ', 1)[0]]
+            if not role or (not number and role != 'crew_roller'):
+                if category:
+                    skipped[category] += 1
+                continue
+            if key == 'робот' and _number(number) != '53':
+                raise ValidationError(f'Строка {row_number}. Для робота ожидается номер 53.')
+            if any(cell.data_type == 'f' for cell in cells):
+                raise ValidationError(f'Строка {row_number}. Замени формулы готовыми значениями.')
+            for cell, shift, value in zip(cells[2:], SHIFT_COLUMNS, assignments):
+                if len(value) > 300:
+                    raise ValidationError(f'{cell.coordinate}. В ячейке слишком длинное назначение.')
+                if value:
+                    grouped[role].append(ExcelSlot(number, shift, value, cell.coordinate, archived_layout=True))
+    if not grouped:
+        raise ValidationError('В выбранном листе нет заполненных назначений по технике.')
+    return grouped, skipped
 
 
 def _read_exported_crew_excel(sheet):

@@ -1,6 +1,5 @@
 СИСТЕМА_MVP/backend/assignments/crew_excel_import.py
 СИСТЕМА_MVP/backend/assignments/deputy_views.py
 СИСТЕМА_MVP/backend/assignments/housing_crew_excel.py
-СИСТЕМА_MVP/backend/assignments/urls.py
+СИСТЕМА_MVP/backend/static/js/deputy-crew-excel-import-v1.js
 СИСТЕМА_MVP/backend/templates/assignments/deputy_housing_crew_import.html
-СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
