@@ -44,7 +44,7 @@
   <section class="arrival-import__panel">
     <div class="arrival-import__panel-heading">
       <div>
-        <h2>{% if preparation_queue.remaining %}Список заезда проверен{% else %}Всем заезжающим назначены места{% endif %}</h2>
+        <h2>{% if preparation_queue.remaining %}Список заезда проверен{% else %}Подбор мест завершён{% endif %}</h2>
         <p>{{ draft.filename }}</p>
       </div>
       <a class="arrival-import__secondary" href="{% url 'next_housing_import' %}?source=arrivals&amp;upload=1">Заменить список заезда</a>
@@ -55,6 +55,7 @@
       <div><dt>Уже на карте</dt><dd>{{ already_prepared }}</dd></div>
       <div><dt>Прежние места готовы</dt><dd>{{ preparation_queue.ready|length }}</dd></div>
       <div data-review-count="{{ preparation_queue.review_count }}"><dt>Нужно выбрать вручную</dt><dd>{{ preparation_queue.review_count }}</dd></div>
+      {% if preparation_queue.excluded %}<div><dt>Не заезжают</dt><dd>{{ preparation_queue.excluded|length }}</dd></div>{% endif %}
     </dl>
 
     {% if preparation_queue.ready %}

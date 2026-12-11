@@ -29,12 +29,7 @@
         <span>Прежнее место{% if row.places|length > 1 %} (варианты){% endif %} · {% for place in row.places %}{{ place.label }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</span>
     </div>
     {% endif %}
-    {% if row.employee %}
-    <button type="button" class="settlement-auto-preview-trigger settlement-queue-action"
-            data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
-            data-queue-person="{{ row.employee.id }}" data-queue-name="{{ row.employee.name }}"
-            data-queue-number="{{ row.employee.number }}" data-queue-next>Подобрать койку</button>
-    {% elif row.choices %}
+    {% if not row.employee and row.choices %}
     <div class="settlement-queue-choices" role="group" aria-label="Варианты из ОУП для {{ row.name }}">
     {% for person in row.choices %}
         <button type="button" class="settlement-auto-preview-trigger settlement-queue-choice"
@@ -46,12 +41,40 @@
         </button>
     {% endfor %}
     </div>
-    {% else %}
-    <button type="button" class="settlement-auto-preview-trigger settlement-queue-action"
-            data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
-            data-queue-name="{{ row.name }}">Найти сотрудника и выбрать койку</button>
     {% endif %}
+    <div class="settlement-queue-action">
+        {% if row.employee %}
+        <button type="button" class="settlement-auto-preview-trigger"
+                data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
+                data-queue-person="{{ row.employee.id }}" data-queue-name="{{ row.employee.name }}"
+                data-queue-number="{{ row.employee.number }}" data-queue-next>Подобрать койку</button>
+        {% elif not row.choices %}
+        <button type="button" class="settlement-auto-preview-trigger"
+                data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
+                data-queue-name="{{ row.name }}">Найти сотрудника и выбрать койку</button>
+        {% endif %}
+        <button type="button" class="settlement-queue-decision"
+                data-queue-decision="exclude" data-decision-key="{{ row.key }}"
+                data-decision-revision="{{ preparation_queue.revision }}"
+                aria-label="Не заезжает — {{ row.name }}">Не заезжает</button>
+    </div>
 </section>
 {% empty %}
-<p class="settlement-queue-empty">Всем заезжающим из списка назначены койки.</p>
+<p class="settlement-queue-empty">Нет сотрудников, которым нужно подобрать койку.</p>
 {% endfor %}
+{% if preparation_queue.excluded %}
+<details class="settlement-queue-excluded" data-queue-excluded>
+    <summary>Не заезжают ({{ preparation_queue.excluded|length }})</summary>
+    <ul>
+    {% for row in preparation_queue.excluded %}
+        <li>
+            <span>{{ row.name }}{% if row.excel_number %} · Таб. № {{ row.excel_number }}{% endif %}</span>
+            <button type="button" class="settlement-auto-preview-trigger"
+                    data-queue-decision="restore" data-decision-key="{{ row.key }}"
+                    data-decision-revision="{{ preparation_queue.revision }}"
+                    aria-label="Вернуть в список — {{ row.name }}">Вернуть в список</button>
+        </li>
+    {% endfor %}
+    </ul>
+</details>
+{% endif %}

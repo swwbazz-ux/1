@@ -80,6 +80,8 @@
         let bed, moveSource, timer, queueSelection, requestNumber = 0, saving = false;
         const queue = root.querySelector("[data-preparation-queue]");
         const queueCounter = root.querySelector("[data-preparation-queue-count]");
+        const queueRows = queue?.querySelector("[data-preparation-queue-rows]");
+        const queueFeedback = queue?.querySelector("[data-queue-feedback]");
         const queuePicker = root.querySelector("[data-preparation-queue-pick]");
         const queueTitle = queuePicker?.querySelector("[data-preparation-queue-pick-title]");
         const queueProfile = queuePicker?.querySelector("[data-preparation-pick-profile]");
@@ -176,11 +178,51 @@
             submitButton.textContent = fit?.kind === "warning" ? "Сохранить с исключением" : "Сохранить в плане";
         }
 
+        function updateQueue(payload) {
+            const expanded = queueRows.querySelector("[data-queue-excluded]")?.open;
+            queueRows.innerHTML = payload.queue_rows;
+            const excluded = queueRows.querySelector("[data-queue-excluded]");
+            if (excluded && expanded) excluded.open = true;
+            queueCounter.textContent = payload.remaining;
+        }
+
+        async function decideArrival(button) {
+            if (saving) return;
+            const {queueDecision, decisionKey, decisionRevision} = button.dataset;
+            const body = new URLSearchParams({
+                csrfmiddlewaretoken: form.elements.csrfmiddlewaretoken.value,
+                action: queueDecision,
+                key: decisionKey,
+                revision: decisionRevision,
+            });
+            saving = true;
+            button.disabled = true;
+            queueFeedback.textContent = "";
+            try {
+                const response = await fetch(queue.dataset.decisionUrl, {
+                    method: "POST", body, headers: {"X-Requested-With": "XMLHttpRequest"},
+                });
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(payload.error || "Не удалось сохранить решение.");
+                updateQueue(payload);
+                queueFeedback.textContent = queueDecision === "exclude"
+                    ? "Сотрудник отмечен в разделе «Не заезжают»."
+                    : "Сотрудник возвращён в список нерасселённых.";
+                if (queue.open) queueFeedback.focus({preventScroll: true});
+            } catch (failure) {
+                queueFeedback.textContent = failure.message || "Не удалось сохранить решение.";
+            } finally {
+                saving = false;
+                button.disabled = false;
+            }
+        }
+
         if (queue) {
             const openQueue = () => {
                 if (!queue.open) queue.showModal();
             };
             const pickResident = (choice) => {
+                if (saving) return;
                 clearMove();
                 queueSelection = choice.dataset;
                 queueTitle.textContent = queueSelection.queueName;
@@ -229,6 +271,11 @@
                 if (queue.open) queue.close();
             });
             queue.addEventListener("click", (event) => {
+                const decision = event.target.closest("[data-queue-decision]");
+                if (decision) {
+                    decideArrival(decision);
+                    return;
+                }
                 const choice = event.target.closest("[data-queue-key]");
                 if (choice) pickResident(choice);
             });
@@ -425,8 +472,7 @@
                 status.textContent = queueSelection ? "" : person ? "Койка сохранена в плане." : "Койка освобождена в плане.";
                 dialog.close();
                 if (queue && payload.remaining !== null && payload.queue_rows) {
-                    queueCounter.textContent = payload.remaining;
-                    queue.querySelector("[data-preparation-queue-rows]").innerHTML = payload.queue_rows;
+                    updateQueue(payload);
                 }
                 if (queueSelection) {
                     queueSelection = null;

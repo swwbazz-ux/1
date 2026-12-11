@@ -152,6 +152,7 @@ def preparation_extension_review(board, draft, arrivals):
     occurrences = Counter(row['person']['id'] for row in rows if row['person'])
     arriving = {
         row['employee']['id'] for row in arrivals.review.get('rows', []) if row['employee']
+        and row['key'] not in arrivals.review.get('excluded_keys', ())
     } if arrivals and arrivals.review.get('guided') else set()
     placed = {seat['employee'] for seat in board.beds.values()}
     grouped_rows = defaultdict(list)

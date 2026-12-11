@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
 <link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v13-external-data">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v8-queue-profile">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v9-queue-decision">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -459,11 +459,13 @@
         {% include "settlement/_preparation_editor.html" with board=housing_preparation.draft %}
         {% if preparation_queue %}
         <dialog class="settlement-room-panel settlement-preparation-editor" id="settlement-preparation-queue"
-                data-preparation-queue aria-labelledby="preparation-queue-title">
+                data-preparation-queue data-decision-url="{% url 'settlement_preparation_arrival_decision' housing_preparation.draft.pk %}"
+                aria-labelledby="preparation-queue-title">
             <header class="settlement-room-panel-header">
                 <h2 id="preparation-queue-title">Нерасселённые</h2>
                 <button type="button" class="settlement-room-panel-close" data-watch-dialog-close aria-label="Закрыть список">×</button>
             </header>
+            <p class="settlement-queue-feedback" data-queue-feedback role="status" tabindex="-1"></p>
             <div class="settlement-room-panel-body" data-preparation-queue-rows>
                 {% include "settlement/_preparation_queue_rows.html" %}
             </div>
@@ -1274,7 +1276,7 @@
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v7-project"></script>
 <script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v59-external-data"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v9-queue-profile"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v10-queue-decision"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
