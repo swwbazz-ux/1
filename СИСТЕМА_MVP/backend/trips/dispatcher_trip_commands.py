@@ -10,6 +10,7 @@ from django.http import JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from .tablet_control import command_time
 
 from assignments.models import (
@@ -78,7 +79,7 @@ def dispatcher_truck_shift_trips(truck_id, *, now):
 def dispatcher_trip_history_payload(truck_id, *, now):
     shift_trips = dispatcher_truck_shift_trips(truck_id, now=now)
     trips = shift_trips | Trip.objects.filter(truck_id=truck_id, status__in=OPEN_TRIP_STATUSES)
-    trips = trips.select_related('excavator', 'dump_point', 'actual_dump_point', 'assigned_dump_point')
+    trips = trips.select_related('excavator', 'rock_type', 'dump_point', 'actual_dump_point', 'assigned_dump_point')
     rows = []
     for trip in trips.order_by('-shift_trip_time', '-pk'):
         timestamp = trip.completed_at or trip.loaded_at or trip.created_at
@@ -87,15 +88,158 @@ def dispatcher_trip_history_payload(truck_id, *, now):
             'id': trip.pk,
             'time': timezone.localtime(timestamp, BUSINESS_TIME_ZONE).strftime('%d.%m %H:%M'),
             'route': f'{trip.excavator.garage_number} → {destination}',
-            'status': 'В пути' if trip.status == TripStatus.LOADED_WAITING_UNLOAD else trip.get_status_display(),
+            'rock': str(trip.rock_type),
+            'status': {
+                TripStatus.LOADED_WAITING_UNLOAD: 'В пути',
+                TripStatus.CANCELLED: 'Исключён из учёта',
+            }.get(trip.status, trip.get_status_display()),
         }
         if trip.status == TripStatus.COMPLETED:
             row.update(
                 cancel_url=reverse('dispatcher_cancel_trip', args=[trip.pk]),
                 completed_marker=timestamp.isoformat(),
+                edit_url=reverse('dispatcher_edit_trip', args=[trip.pk]),
+                edit_marker=dispatcher_trip_edit_marker(trip),
+                excavator={'id': trip.excavator_id, 'label': trip.excavator.garage_number},
+                rock_type={'id': trip.rock_type_id, 'label': str(trip.rock_type)},
+                dump_point={'id': destination.pk, 'label': str(destination)},
             )
         rows.append(row)
     return rows
+
+
+def dispatcher_trip_edit_marker(trip):
+    fields = (
+        trip.pk, trip.status, trip.completed_at.timestamp() if trip.completed_at else None,
+        trip.excavator_id, trip.loading_shift_id,
+        trip.rock_type_id, trip.volume_m3, trip.tonnage, trip.dump_point_id,
+        trip.assigned_dump_point_id, trip.actual_dump_point_id,
+    )
+    return salted_hmac('dispatcher-trip-edit', '|'.join(map(str, fields))).hexdigest()
+
+
+def dispatcher_trip_edit_references():
+    return {
+        'excavator': Equipment.objects.filter(equipment_type__name='Экскаватор', is_active=True),
+        'rock_type': RockType.objects.filter(is_active=True),
+        'dump_point': DumpPoint.objects.filter(is_active=True),
+    }
+
+
+def dispatcher_trip_edit_options():
+    return {
+        key: [{'id': item.pk, 'label': item.garage_number if key == 'excavator' else str(item)} for item in queryset]
+        for key, queryset in dispatcher_trip_edit_references().items()
+    }
+
+
+def execute_dispatcher_edit_trip(request, trip_id, *, lock_mutation_access, shift_deadline, action_logger):
+    access = (
+        EmployeeAccess.objects.select_related('employee', 'role')
+        .filter(pk=request.session.get('employee_access_id'), is_active=True).first()
+    )
+    if is_tablet_control_request(request) or not control_access_allowed(
+        request, access, role_codes={'dispatcher', 'admin'},
+    ):
+        return JsonResponse({'error': 'Редактирование рейса доступно в активном пульте диспетчера.'}, status=403)
+    if dispatcher_shift_required_redirect(request, access, get_dispatcher_control_url(request)):
+        return JsonResponse({'error': 'Откройте смену диспетчера для редактирования рейса.'}, status=403)
+    reason = request.POST.get('reason', '').strip()
+    if not reason or len(reason) > 200:
+        return JsonResponse({'error': 'Укажите причину исправления (до 200 символов).'}, status=400)
+    access = lock_mutation_access(request, access)
+    if not access:
+        return JsonResponse({'error': 'Доступен только просмотр. Войдите в пульт снова.'}, status=403)
+
+    lock_production_state()
+    trip = (
+        Trip.objects.select_for_update(of=('self',))
+        .select_related('truck__model', 'excavator', 'rock_type', 'dump_point', 'assigned_dump_point',
+                        'actual_dump_point', 'unloading_shift')
+        .filter(pk=trip_id, status=TripStatus.COMPLETED).first()
+    )
+    if not trip or not dispatcher_truck_shift_trips(trip.truck_id, now=command_time(request)).filter(pk=trip_id).exists():
+        return JsonResponse({'error': 'Выберите завершённый рейс из списка рейсов текущей смены.'}, status=409)
+    if request.POST.get('edit_marker') != dispatcher_trip_edit_marker(trip):
+        return JsonResponse({'error': 'Рейс уже изменён. Откройте список заново.'}, status=409)
+
+    previous_dump = trip.actual_dump_point or trip.assigned_dump_point or trip.dump_point
+    previous = {'excavator': trip.excavator, 'rock_type': trip.rock_type, 'dump_point': previous_dump}
+    selected = {}
+    for field, queryset in dispatcher_trip_edit_references().items():
+        selected_id = request.POST.get(f'{field}_id')
+        item = previous[field]
+        try:
+            selected[field] = item if selected_id == str(item.pk) else queryset.get(pk=selected_id)
+        except (ValueError, OverflowError, queryset.model.DoesNotExist):
+            return JsonResponse({'error': 'Выберите действующий экскаватор, породу и точку разгрузки.'}, status=400)
+
+    changed = {field for field in selected if selected[field].pk != previous[field].pk}
+    if not changed:
+        return JsonResponse({'error': 'Измените экскаватор, породу или точку разгрузки.'}, status=400)
+    fields = set()
+    labels = {'excavator': 'Экскаватор', 'rock_type': 'Порода', 'dump_point': 'Разгрузка'}
+    changes = [f'{labels[field]}: {previous[field]} → {selected[field]}' for field in selected if field in changed]
+    if 'rock_type' in changed:
+        try:
+            volume, mass = resolve_required_trip_measurements(trip.truck, selected['rock_type'])
+        except ValidationError as error:
+            return JsonResponse({'error': '; '.join(error.messages)}, status=400)
+        changes.append(f'Объём: {trip.volume_m3} → {volume} м³ · Масса: {trip.tonnage} → {mass} т')
+        trip.rock_type, trip.volume_m3, trip.tonnage = selected['rock_type'], volume, mass
+        fields.update(('rock_type', 'volume_m3', 'tonnage'))
+    if 'dump_point' in changed:
+        # Preserve the route originally communicated to the driver, including legacy rows.
+        if not trip.assigned_dump_point_id:
+            trip.assigned_dump_point = trip.dump_point
+            fields.add('assigned_dump_point')
+        trip.dump_point = trip.actual_dump_point = selected['dump_point']
+        fields.update(('dump_point', 'actual_dump_point'))
+    if 'excavator' in changed:
+        trip.excavator = selected['excavator']
+        load_time = trip.loaded_at or trip.completed_at or trip.created_at
+        shifts = EmployeeShift.objects.filter(
+            equipment=trip.excavator, opened_at__lte=load_time, workplace_code__in=('excavator_operator', ''),
+        ).filter(
+            Q(closed_at__isnull=True) | Q(closed_at__gt=load_time),
+        ).select_related('employee').order_by('-opened_at', '-pk')
+        shift = next((item for item in shifts if item.closed_at or load_time < shift_deadline(item)), None)
+        trip.loading_shift = shift
+        trip.excavator_operator = shift.employee if shift else None
+        trip.is_carryover = bool(shift and trip.unloading_shift and shift.shift_type != trip.unloading_shift.shift_type)
+        if trip.loading_location:
+            changes.append(f'Прежний забой: {trip.loading_location}')
+        # Current settings of the new excavator may not describe the original load.
+        trip.loading_horizon = trip.loading_block = trip.loading_point = ''
+        fields.update(('excavator', 'loading_shift', 'excavator_operator', 'is_carryover',
+                       'loading_horizon', 'loading_block', 'loading_point'))
+    if changed & {'excavator', 'dump_point'}:
+        if trip.transport_distance_km is not None:
+            changes.append(f'Прежнее плечо: {trip.transport_distance_km} км')
+        trip.transport_distance_km = None
+        fields.add('transport_distance_km')
+
+    try:
+        trip.clean_fields(exclude={field.name for field in trip._meta.fields} - fields)
+    except ValidationError as error:
+        return JsonResponse({'error': '; '.join(error.messages)}, status=400)
+    trip.save(update_fields=sorted(fields))
+    action_logger(
+        actor=access.employee, access=access, request=request,
+        action_type=DispatcherActionType.REPORT_SOURCE_CORRECTION, trip=trip,
+        shift=trip.loading_shift or trip.unloading_shift,
+        target_summary=f'Рейс №{trip.pk}: {" · ".join(changes)}'[:255],
+        duty_detail=' · '.join(changes), reason=reason,
+    )
+    bump_operational_state(
+        'Trip:dispatcher_edit_trip', event_type='trip_changed', object_type='Trip', object_id=trip.pk,
+        payload={
+            'action': 'dispatcher_edit_trip', 'trip_id': trip.pk, 'truck_id': trip.truck_id,
+            'excavator_id': trip.excavator_id, 'previous_excavator_id': previous['excavator'].pk,
+            'status': TripStatus.COMPLETED,
+        },
+    )
+    return JsonResponse({'ok': True})
 
 
 def execute_dispatcher_cancel_trip(
@@ -126,6 +270,7 @@ def execute_dispatcher_cancel_trip(
         return shift_error
     wants_json = request.headers.get('Accept') == 'application/json'
     completed_marker = request.POST.get('completed_marker', '')
+    edit_marker = request.POST.get('edit_marker')
     reason = request.POST.get('reason', '').strip()
     if not reason or len(reason) > 200:
         if wants_json:
@@ -157,6 +302,7 @@ def execute_dispatcher_cancel_trip(
         valid_trip = (
             trip
             and completed_marker == (trip.completed_at or trip.loaded_at or trip.created_at).isoformat()
+            and (not edit_marker or edit_marker == dispatcher_trip_edit_marker(trip))
             and dispatcher_truck_shift_trips(trip.truck_id, now=now).filter(pk=trip_id).exists()
         )
         error = 'Выберите завершённый рейс из списка рейсов текущей смены.'

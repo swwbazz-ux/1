@@ -220,7 +220,7 @@
                         <div class="gd-detail-trip-actions">
                             <button type="button" class="gd-detail-shift-close-toggle gd-detail-manual-trip-toggle" data-gd-detail-manual-trip-toggle hidden>+ Добавить рейс вручную</button>
                             {% if dispatcher_can_cancel_trip %}
-                            <button type="button" class="gd-detail-shift-close-toggle" data-gd-cancel-trip-toggle aria-expanded="false" aria-controls="gd-trip-history" hidden>Отменить рейс</button>
+                            <button type="button" class="gd-detail-shift-close-toggle" data-gd-cancel-trip-toggle aria-expanded="false" aria-controls="gd-trip-history gd-trip-correction" hidden>Список рейсов</button>
                             {% endif %}
                         </div>
                         <p class="gd-detail-manual-trip-blocked" data-gd-detail-manual-trip-blocked hidden></p>
@@ -274,20 +274,28 @@
                             <p data-gd-trip-history-message role="status"></p>
                             <ul class="gd-detail-trip-history-list" data-gd-trip-history-list></ul>
                         </div>
-                        <form class="gd-detail-shift-close" data-gd-cancel-trip-form method="post" hidden>
+                        <form id="gd-trip-correction" class="gd-detail-shift-close" data-gd-cancel-trip-form method="post" hidden>
                             {% csrf_token %}
                             <div class="gd-detail-shift-close-body">
                                 <input type="hidden" name="completed_marker">
+                                <input type="hidden" name="edit_marker">
+                                <strong data-gd-trip-correction-title></strong>
                                 <p data-gd-cancel-trip-route></p>
-                                <small class="gd-detail-shift-close-hint">Рейс будет исключён из выработки смены.</small>
+                                <small class="gd-detail-shift-close-hint" data-gd-trip-remove-hint>Рейс будет исключён из выработки смены. Причина останется в журнале.</small>
+                                <fieldset class="gd-detail-shift-close-readings gd-detail-trip-edit-fields" data-gd-trip-edit-fields hidden disabled>
+                                    <label><span>Экскаватор</span><select name="excavator_id" required></select></label>
+                                    <label><span>Порода</span><select name="rock_type_id" required></select></label>
+                                    <label><span>Точка разгрузки</span><select name="dump_point_id" required></select></label>
+                                </fieldset>
+                                <small class="gd-detail-shift-close-hint" data-gd-trip-edit-hint hidden>Смена экскаватора очищает прежний забой. Смена экскаватора или точки разгрузки очищает прежнее плечо.</small>
                                 <label>
-                                    <span>Причина отмены</span>
+                                    <span data-gd-trip-reason-label>Причина</span>
                                     <input type="text" name="reason" maxlength="200" required>
                                 </label>
                                 <p data-gd-cancel-trip-message role="status"></p>
                                 <div class="gd-detail-shift-close-actions">
-                                    <button type="button" class="gd-detail-shift-close-cancel" data-gd-cancel-trip-back>Назад</button>
-                                    <button type="submit" class="gd-detail-shift-close-submit">Подтвердить отмену</button>
+                                    <button type="button" class="gd-detail-shift-close-cancel" data-gd-cancel-trip-back>К списку</button>
+                                    <button type="submit" class="gd-detail-shift-close-submit">Удалить из учёта</button>
                                 </div>
                             </div>
                         </form>

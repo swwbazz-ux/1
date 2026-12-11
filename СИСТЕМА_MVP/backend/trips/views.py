@@ -211,9 +211,11 @@ from .dispatcher_shift_commands import (
 )
 from .dispatcher_trip_commands import (
     DISPATCHER_MANUAL_TRIP_MAX_COUNT,
+    dispatcher_trip_edit_options,
     dispatcher_trip_history_payload,
     execute_dispatcher_cancel_trip as _execute_dispatcher_cancel_trip,
     execute_dispatcher_complete_trip as _execute_dispatcher_complete_trip,
+    execute_dispatcher_edit_trip as _execute_dispatcher_edit_trip,
     execute_dispatcher_manual_trip as _execute_dispatcher_manual_trip,
     parse_dispatcher_manual_trip_time,
 )
@@ -7304,7 +7306,19 @@ def dispatcher_trip_history_view(request, equipment_id):
     equipment = Equipment.objects.select_related('equipment_type').filter(pk=equipment_id).first()
     if not equipment or not equipment_is_truck(equipment):
         return JsonResponse({'error': 'Самосвал не найден.'}, status=404)
-    return JsonResponse({'trips': dispatcher_trip_history_payload(equipment_id, now=command_time(request))})
+    trips = dispatcher_trip_history_payload(equipment_id, now=command_time(request))
+    return JsonResponse({'trips': trips, 'edit_options': dispatcher_trip_edit_options()})
+
+
+@require_POST
+@transaction.atomic
+def dispatcher_edit_trip_view(request, trip_id):
+    return _execute_dispatcher_edit_trip(
+        request, trip_id,
+        lock_mutation_access=lock_dispatcher_mutation_access,
+        shift_deadline=shift_auto_close_at,
+        action_logger=log_dispatcher_action,
+    )
 
 
 @transaction.atomic
