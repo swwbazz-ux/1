@@ -61,14 +61,19 @@ class EntryForm(forms.ModelForm):
         labels = {
             'master_note': 'Пояснение по работе мастера',
             'dispatcher_note': 'Пояснение по работе диспетчера',
-            'measures': 'Меры ответственного за испытания',
+            'conclusion': 'Итог смены',
+            'measures': 'Что сделали',
+            'driver_count': 'Водители',
+            'excavator_count': 'Экскаваторщики',
         }
         widgets = {
             'master_note': forms.Textarea(attrs={'rows': 2}),
             'dispatcher_note': forms.Textarea(attrs={'rows': 2}),
             'complaints': forms.Textarea(attrs={'rows': 2}),
+            'driver_count': forms.NumberInput(attrs={'aria-describedby': 'pilot-complaint-count-hint'}),
+            'excavator_count': forms.NumberInput(attrs={'aria-describedby': 'pilot-complaint-count-hint'}),
             'measures': forms.Textarea(attrs={'rows': 3, 'aria-describedby': 'pilot-measures-hint'}),
-            'conclusion': forms.Textarea(attrs={'rows': 3, 'aria-describedby': 'pilot-conclusion-hint'}),
+            'conclusion': forms.Textarea(attrs={'rows': 4, 'aria-describedby': 'pilot-conclusion-hint'}),
             'publish_summary': forms.CheckboxInput(attrs={'aria-describedby': 'pilot-publish-hint'}),
         }
 
@@ -246,7 +251,7 @@ def edit(request, access, day, shift):
     slots = journal_days(work_date, work_date, now=now)[0]['slots']
     return render(request, 'reports/pilot_journal_edit.html', {
         'slot': next(slot for slot in slots if slot['kind'] == shift),
-        'saved_entry': entry,
+        'saved_entry': entry, 'edit_conflict': status == 409,
         'saved_at': business_localtime(entry.updated_at) if entry else None,
         'access': access, 'form': form, 'work_date': work_date, 'shift_label': SHIFT_LABELS[shift],
         'shift_tabs': shift_tabs, 'from_daily': from_daily, 'back_url': back_url, 'selected_date': work_date,

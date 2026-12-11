@@ -1,64 +1,102 @@
 {% extends "reports/pilot_journal_base.html" %}
 {% load static %}
 
+{% block title %}Запись за смену{% endblock %}
+
 {% block extra_head %}
 {{ block.super }}
-<script data-management-tab-script defer src="{% static 'js/pilot-journal-edit-v1.js' %}"></script>
+<script data-management-tab-script defer src="{% static 'js/pilot-journal-edit-v1.js' %}?v=2"></script>
 {% endblock %}
 
 {% block journal_content %}
-<header class="pilot-heading">
-  <div>
-    <h2 id="pilot-journal-title">Дополнить журнал</h2>
-    <p>{{ work_date|date:"d.m.Y" }} · {{ shift_label }}</p>
-  </div>
-  <a class="pilot-button" href="{{ back_url }}">{% if from_daily %}К докладу{% else %}К журналу{% endif %}</a>
-</header>
-
-{% if shift_tabs|length > 1 %}
-  <nav class="pilot-shift-tabs" aria-label="Смена">
-    {% for tab in shift_tabs %}
-      {% if tab.active %}
-        <span class="pilot-button pilot-primary" aria-current="page">{{ tab.label }}</span>
-      {% else %}
-        <a class="pilot-button" href="{{ tab.url }}">{{ tab.label }}</a>
-      {% endif %}
-    {% endfor %}
-  </nav>
-{% endif %}
-
-<form method="post" class="pilot-form" data-pilot-entry>
-  {% csrf_token %}
-  {{ form.revision }}
-  {{ form.revision.errors }}
-  {{ form.non_field_errors }}
-  <section class="pilot-auto" aria-labelledby="pilot-auto-heading">
-    <h3 id="pilot-auto-heading">Что уже зафиксировала ЕКИС</h3>
-    <div class="pilot-auto-grid">
-      {% include 'reports/includes/pilot_journal_role.html' with label='Горный мастер' facts=slot.master evidence=slot.master_evidence only %}
-      {% include 'reports/includes/pilot_journal_role.html' with label='Горный диспетчер' facts=slot.dispatcher evidence=slot.dispatcher_evidence only %}
+<div class="pilot-edit-workspace">
+  <header class="pilot-heading pilot-editor-heading">
+    <div>
+      <h2 id="pilot-journal-title">Запись за смену</h2>
+      <p><time datetime="{{ work_date|date:'Y-m-d' }}">{{ work_date|date:"d.m.Y" }}</time> · {% if shift_label == 'День' %}дневная смена{% else %}ночная смена{% endif %}</p>
     </div>
-  </section>
-  <div class="pilot-fields">
-    <h3 class="pilot-wide">Ход испытаний</h3>
-    <p class="pilot-wide pilot-muted">Если возникла задержка, укажите задачу, время и источник сведений. Если причина пока неизвестна, так и запишите.</p>
-    <div>{{ form.master_note.label_tag }} {{ form.master_note }} {{ form.master_note.errors }}</div>
-    <div>{{ form.dispatcher_note.label_tag }} {{ form.dispatcher_note }} {{ form.dispatcher_note.errors }}</div>
-    <h3 class="pilot-wide">Жалобы за смену</h3>
-    <div>{{ form.driver_count.label_tag }} {{ form.driver_count }} {{ form.driver_count.errors }}</div>
-    <div>{{ form.excavator_count.label_tag }} {{ form.excavator_count }} {{ form.excavator_count.errors }}</div>
-    <p class="pilot-wide pilot-muted">Введите 0, если за смену жалоб не было. Пустое поле означает, что сведения ещё не внесены.</p>
-    <div class="pilot-wide">{{ form.complaints.label_tag }} {{ form.complaints }} {{ form.complaints.errors }}</div>
-    <h3 class="pilot-wide">Меры и результат</h3>
-    <div>{{ form.measures.label_tag }}<p class="pilot-hint" id="pilot-measures-hint">Что сделали, когда и кому сообщили о проблеме.</p> {{ form.measures }} {{ form.measures.errors }}</div>
-    <div>{{ form.conclusion.label_tag }}<p class="pilot-hint" id="pilot-conclusion-hint">Укажите результат. При задержке — этап, причину, ответственного руководителя и какое решение от него требуется.</p> {{ form.conclusion }} {{ form.conclusion.errors }}</div>
-  </div>
-  <div class="pilot-publish">
-    <div>{{ form.publish_summary }} {{ form.publish_summary.label_tag }}</div>
-    <p class="pilot-hint" id="pilot-publish-hint">По постоянной ссылке будут видны текст итога и принятых мер за эту смену. Проверьте, что в них нет данных для внутреннего пользования.</p>
-    {{ form.publish_summary.errors }}
-  </div>
-  {% if saved_entry %}<p class="pilot-hint">Последнее изменение · {{ saved_at|date:"d.m.Y H:i" }} · {{ saved_entry.updated_by.full_name }}</p>{% endif %}
-  <button class="pilot-button pilot-primary" type="submit">Сохранить</button>
-</form>
+    {% if shift_tabs|length > 1 %}
+      <nav class="pilot-shift-tabs" aria-label="Смена">
+        {% for tab in shift_tabs %}
+          {% if tab.active %}
+            <span class="pilot-button pilot-primary" aria-current="page">{{ tab.label }}</span>
+          {% else %}
+            <a class="pilot-button" href="{{ tab.url }}">{{ tab.label }}</a>
+          {% endif %}
+        {% endfor %}
+      </nav>
+    {% endif %}
+  </header>
+
+  <form method="post" class="pilot-form pilot-shift-editor" aria-labelledby="pilot-journal-title" data-pilot-entry{% if form.errors %} data-pilot-unsaved{% endif %}>
+    {% csrf_token %}
+    {{ form.revision }}
+    {% if form.revision.errors or form.non_field_errors %}
+      <div class="pilot-edit-errors" role="alert">
+        {{ form.revision.errors }}{{ form.non_field_errors }}
+        {% if edit_conflict %}<a href="{{ request.get_full_path }}">Открыть актуальную запись</a>{% endif %}
+      </div>
+    {% endif %}
+
+    <div class="pilot-editor-grid">
+      <section class="pilot-editor-main" aria-label="Итог и меры">
+        <div>
+          {{ form.conclusion.label_tag }}
+          <p class="pilot-hint" id="pilot-conclusion-hint">Что удалось проверить? Если есть задержка, укажите её причину и от кого нужен следующий шаг.</p>
+          {{ form.conclusion }} {{ form.conclusion.errors }}
+        </div>
+        <div>
+          {{ form.measures.label_tag }}
+          <p class="pilot-hint" id="pilot-measures-hint">Укажите, что сделали и кому сообщили о проблеме.</p>
+          {{ form.measures }} {{ form.measures.errors }}
+        </div>
+        <div class="pilot-publish">
+          <div>{{ form.publish_summary }} {{ form.publish_summary.label_tag }}</div>
+          <p class="pilot-hint" id="pilot-publish-hint">По постоянной ссылке будут видны итог и меры за эту смену. Проверьте текст перед публикацией.</p>
+          {{ form.publish_summary.errors }}
+        </div>
+      </section>
+
+      <section class="pilot-editor-side" aria-label="Жалобы и сведения ЕКИС">
+        <fieldset class="pilot-editor-complaints">
+          <legend>Жалобы за смену</legend>
+          <div class="pilot-complaint-inputs">
+            <div>{{ form.driver_count.label_tag }} {{ form.driver_count }} {{ form.driver_count.errors }}</div>
+            <div>{{ form.excavator_count.label_tag }} {{ form.excavator_count }} {{ form.excavator_count.errors }}</div>
+          </div>
+          <p class="pilot-hint" id="pilot-complaint-count-hint">Введите 0, если жалоб не было. Пустое поле оставьте, если сведений пока нет.</p>
+          <div>{{ form.complaints.label_tag }} {{ form.complaints }} {{ form.complaints.errors }}</div>
+        </fieldset>
+
+        <details class="pilot-editor-details">
+          <summary>Отметки из ЕКИС</summary>
+          <div class="pilot-auto-grid">
+            {% include 'reports/includes/pilot_journal_role.html' with label='Горный мастер' facts=slot.master evidence=slot.master_evidence only %}
+            {% include 'reports/includes/pilot_journal_role.html' with label='Горный диспетчер' facts=slot.dispatcher evidence=slot.dispatcher_evidence only %}
+          </div>
+        </details>
+
+        <details class="pilot-editor-details"{% if form.master_note.errors or form.dispatcher_note.errors %} open{% endif %}>
+          <summary>Служебные пояснения{% if form.master_note.value or form.dispatcher_note.value %} <span>· заполнены</span>{% endif %}</summary>
+          <div class="pilot-editor-notes">
+            <p class="pilot-hint">При задержке укажите время и источник сведений. Если причина выясняется, отметьте это.</p>
+            <div>{{ form.master_note.label_tag }} {{ form.master_note }} {{ form.master_note.errors }}</div>
+            <div>{{ form.dispatcher_note.label_tag }} {{ form.dispatcher_note }} {{ form.dispatcher_note.errors }}</div>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <footer class="pilot-editor-actions">
+      <div class="pilot-editor-save-state">
+        <p data-pilot-save-state role="status">{% if form.errors %}Изменения не сохранены{% endif %}</p>
+        {% if saved_entry %}<p class="pilot-hint">Последнее сохранение · {{ saved_at|date:"d.m.Y H:i" }} · {{ saved_entry.updated_by.full_name }}</p>{% endif %}
+      </div>
+      <div class="pilot-editor-buttons">
+        <a class="pilot-button" href="{{ back_url }}">{% if from_daily %}К докладу{% else %}К журналу{% endif %}</a>
+        <button class="pilot-button pilot-primary" type="submit">Сохранить</button>
+      </div>
+    </footer>
+  </form>
+</div>
 {% endblock %}
