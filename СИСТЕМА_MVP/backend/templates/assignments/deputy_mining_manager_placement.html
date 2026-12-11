@@ -5,8 +5,8 @@
 {% block body_class %}deputy-mining-manager-screen deputy-placement-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=8">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261211-watch">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=9">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=1">
 {% endblock %}
 
@@ -32,6 +32,7 @@
                     </a>
                     {% if source_placement_url %}
                         <a class="deputy-watch-card" href="{{ source_placement_url }}" data-deputy-watch-source data-deputy-watch-link
+                           data-watch-transfer-url="{% url 'deputy_mining_manager_watch_transfer' source_board.pk %}"
                            draggable="true" aria-describedby="deputy-watch-instructions"
                            {% if housing.pk == source_board.pk %}aria-current="page"{% endif %}>
                             <small>{% if source_board.state == 'draft' %}Следующий заезд{% else %}Подготовленный план{% endif %}</small>
@@ -48,18 +49,16 @@
                     {% endif %}
                 </nav>
                 {% if source_placement_url %}
-                    <button class="admin-button admin-button-secondary deputy-watch-transfer" type="button" data-deputy-watch-transfer
-                            aria-haspopup="dialog" aria-controls="deputy-watch-transfer-dialog">Перенести план</button>
                     <div class="deputy-watch-instructions">
                         <p id="deputy-watch-instructions">
-                            Переносит назначения выбранной категории техники в текущий черновик. План также можно перетащить на «Действующую вахту».
+                            Чтобы перенести всю расстановку, перетащите карточку вахты на «Действующую вахту».
                         </p>
                         {% if source_board.state == 'draft' %}
-                            <small>Перенос — после активации карты и начала заезда.</small>
+                            <small>Вся техника, обе смены. Перенос доступен после активации карты и начала заезда.</small>
                         {% elif source_board.arrival_from > current_production_date %}
                             <small>Перенос станет доступен {{ source_board.arrival_from|date:"d.m.Y" }}.</small>
                         {% else %}
-                            <small>Назначения выбранной категории попадут в текущий черновик. Затем его можно опубликовать.</small>
+                            <small>Вся техника, обе смены. Без перетаскивания — через меню «Действия».</small>
                         {% endif %}
                     </div>
                 {% elif source_board.state == 'draft' %}
@@ -123,6 +122,10 @@
                 <details class="deputy-aux-actions" data-deputy-aux-actions>
                     <summary class="admin-button admin-button-secondary">Действия</summary>
                     <div class="deputy-aux-options">
+                        {% if source_placement_url and not placement_snapshot %}
+                        <button type="button" data-deputy-watch-transfer aria-haspopup="dialog"
+                                aria-controls="deputy-watch-transfer-dialog">Перенести всю вахту</button>
+                        {% endif %}
                         <a class="deputy-export-button" href="#" data-export-excel
                            aria-label="Скачать расстановку в Excel для печати"
                            aria-disabled="true" title="Скачать Excel для печати">Скачать Excel</a>
@@ -382,14 +385,14 @@
     <div class="deputy-dialog-head">
         <div>
             <span>Смена вахты</span>
-            <h2 id="deputy-watch-transfer-title">Перенести в действующую вахту?</h2>
+            <h2 id="deputy-watch-transfer-title">Перенести всю расстановку в действующую вахту?</h2>
             <p data-deputy-watch-transfer-status role="status"></p>
         </div>
         <button type="button" class="deputy-dialog-close" data-deputy-watch-close aria-label="Закрыть" autofocus>×</button>
     </div>
     <div class="deputy-dialog-actions">
         <button type="button" class="admin-button admin-button-secondary" data-deputy-watch-close>Отмена</button>
-        <button type="button" class="admin-button admin-button-primary" data-deputy-watch-confirm hidden>Перенести в черновик</button>
+        <button type="button" class="admin-button admin-button-primary" data-deputy-watch-confirm hidden>Перенести всю расстановку</button>
     </div>
 </dialog>
 {% endif %}
@@ -469,6 +472,6 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261211-day-night" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261211-whole-watch" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

@@ -2316,8 +2316,7 @@
             openDialog(dialog);
 
             var sourceUrl = new URL(source.href);
-            var api = new URL(categoryNav.dataset.placementUrl, location.origin);
-            api.search = sourceUrl.search;
+            var api = source.dataset.watchTransferUrl;
             try {
                 var response = await fetch(api, {credentials: "same-origin", cache: "no-store",
                     headers: {"Accept": "application/json"}});
@@ -2331,34 +2330,25 @@
                 if (!dialog.open || attempt !== opening) return;
                 var candidate = result.payload;
                 if (textValue(result.access_id) !== categoryNav.dataset.accessId
-                    || textValue(candidate.plan.housing_preparation) !== sourceUrl.searchParams.get("housing")) {
+                    || textValue(candidate.board_id) !== sourceUrl.searchParams.get("housing")) {
                     throw Error();
                 }
 
-                status.textContent = transferExplanation(candidate, result.current_date);
-                if (candidate.endpoints.publish && candidate.plan.editable && !candidate.summary.conflict_count
-                    && mutationAllowed()) {
-                    transfer = candidate;
+                if (candidate.reason) {
+                    status.textContent = candidate.reason;
+                } else if (!mutationAllowed()) {
+                    status.textContent = "Приложение временно заблокировало изменения. Откройте его заново.";
+                } else {
+                    status.textContent = "Вахта «" + sourceName + "». В текущие черновики попадут назначения "
+                        + "на всей технике, в дневной и ночной сменах. Назначений: " + candidate.assignment_count
+                        + ". Видов техники: " + candidate.category_count + ". Публикация выполняется отдельно.";
+                    transfer = candidate.snapshot;
                     confirm.hidden = false;
                 }
             } catch (error) {
                 if (!dialog.open || attempt !== opening) return;
                 status.textContent = "Не удалось открыть план. Проверьте связь и попробуйте ещё раз.";
             }
-        }
-
-        function transferExplanation(candidate, date) {
-            var plan = candidate.plan;
-            if (plan.preparation_transferred) return "Эту категорию техники уже перенесли в действующую вахту.";
-            if (plan.housing_state === "draft") {
-                return "Пока можно готовить назначения. Сначала делопроизводитель активирует карту расселения.";
-            }
-            if (date < plan.work_date) return "Перенос доступен с начала заезда, " + plan.work_date_label + ".";
-            if (!candidate.endpoints.publish) return "Откройте план и назначьте сотрудников на технику этой категории.";
-            if (candidate.summary.conflict_count) return "Откройте план и устраните конфликты назначений.";
-            if (!mutationAllowed()) return "Приложение временно заблокировало изменения. Откройте его заново.";
-            return sourceName + " · " + (candidate.role.category_label || candidate.role.label)
-                + ". Назначения будут сохранены в текущем черновике. Для ввода в работу опубликуйте его.";
         }
 
         source.addEventListener("dragstart", function (event) {
@@ -2382,7 +2372,7 @@
             current.classList.remove("is-watch-drop-target");
             previewTransfer();
         });
-        workspaces.querySelector("[data-deputy-watch-transfer]").addEventListener("click", previewTransfer);
+        root.querySelector("[data-deputy-watch-transfer]").addEventListener("click", previewTransfer);
         confirm.addEventListener("click", async function () {
             if (!transfer || saving || !dialog.open) return;
             saving = true;
@@ -2390,10 +2380,8 @@
             closeButtons.forEach(function (button) { button.disabled = true; });
             status.textContent = "Переносим назначения…";
             try {
-                var result = await postJson(transfer.endpoints.publish, {
-                    plan_id: transfer.plan.id, expected_version: transfer.plan.version
-                });
-                location.assign(result.placement_redirect);
+                await postJson(source.dataset.watchTransferUrl, {snapshot: transfer});
+                location.assign(current.href);
             } catch (error) {
                 status.textContent = error.message || "Не удалось перенести назначения.";
             } finally {

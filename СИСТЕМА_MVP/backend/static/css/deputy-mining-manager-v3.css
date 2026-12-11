@@ -419,13 +419,6 @@
 .deputy-watch-instructions p { margin: 0; color: var(--admin-ink); }
 .deputy-watch-instructions small { display: block; margin-top: 2px; font-size: 12px; }
 .deputy-watch-other { color: var(--admin-ink); }
-.deputy-workspaces .deputy-watch-transfer {
-    flex: none;
-    width: auto;
-    min-width: 0;
-    padding-inline: 14px;
-}
-
 .deputy-watch-dialog [data-deputy-watch-transfer-status] {
     font-size: 14px;
     line-height: 1.45;
@@ -434,7 +427,6 @@
 @media (max-width: 720px) {
     .deputy-workspaces { display: grid; }
     .deputy-watch-cards { grid-auto-columns: minmax(0, 1fr); }
-    .deputy-workspaces .deputy-watch-transfer { grid-row: 3; width: 100%; }
 }
 
 .deputy-planning-toolbar {

@@ -111,7 +111,6 @@
 }
 
 .deputy-watch-card.is-watch-drop-target { outline-color: var(--admin-ink); }
-.deputy-workspaces .deputy-watch-transfer { min-height: 36px; padding-inline: 10px; }
 .deputy-watch-instructions,
 .deputy-watch-instructions small { font-size: 12px; line-height: 1.3; }
 .deputy-watch-instructions small { margin-top: 0; }
@@ -703,11 +702,9 @@
 @media (max-width: 780px) {
     .deputy-shell { overflow: visible; }
     .deputy-shell .deputy-planning-page { min-height: 0; height: auto; padding: 4px; overflow: visible; }
-    .deputy-workspaces { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 4px; column-gap: 4px; }
+    .deputy-workspaces { grid-template-columns: minmax(0, 1fr); padding-inline: 4px; column-gap: 4px; }
     .deputy-watch-cards { grid-auto-columns: minmax(0, 1fr); }
-    .deputy-workspaces .deputy-watch-transfer { grid-area: 1 / 2; width: auto; }
     .deputy-watch-instructions { grid-column: 1 / -1; padding: 0 4px 4px; }
-    .deputy-watch-instructions p { display: none; }
     .deputy-planning-toolbar { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 4px 8px; }
     .deputy-planning-scope { display: flex; flex-wrap: wrap; gap: 4px 8px; }
     .deputy-work-date { margin-inline-end: auto; }
@@ -756,7 +753,6 @@
         gap: 3px 6px;
     }
     .deputy-workspaces .deputy-watch-card { padding-inline: 6px; }
-    .deputy-workspaces .deputy-watch-transfer { padding-inline: 6px; font-size: 12px; }
     .deputy-watch-instructions { padding: 0; }
     .deputy-planning-scope, .deputy-toolbar-actions { grid-column: 1 / -1; }
     .deputy-planning-scope { justify-content: space-between; gap: 2px 6px; }
@@ -837,7 +833,7 @@
 }
 
 @media (pointer: coarse) {
-    .deputy-planning-page :is(.deputy-watch-card, .deputy-watch-transfer, .deputy-category-nav a, .deputy-brigade-switch button,
+    .deputy-planning-page :is(.deputy-watch-card, .deputy-category-nav a, .deputy-brigade-switch button,
                              .deputy-search-field input, .deputy-aux-actions summary, .deputy-publish-button, .deputy-watch-shifts summary,
                              .deputy-filter-counts button, .deputy-mobile-duty) { min-height: 44px; }
     .deputy-brigade-switch button { min-width: 44px; }

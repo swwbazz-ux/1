@@ -49,6 +49,8 @@ from .models import (
     AssignmentStatus, CrewOffEquipment, CrewPlan, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment,
     OffEquipmentStatus, WorkShiftType,
 )
+from .crew_categories import AUXILIARY_CATEGORIES
+from .housing_crew import open_housing_crew
 from .off_equipment import off_equipment_on
 from .services import (
     get_active_equipment_assignment,
@@ -198,7 +200,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertContains(prepared, 'Действующая вахта')
         self.assertContains(prepared, '<strong>Арбузов</strong>', html=True)
         self.assertContains(prepared, '<strong>Косарев</strong>', html=True)
-        self.assertContains(prepared, 'План также можно перетащить на «Действующую вахту».')
+        self.assertContains(prepared, 'Чтобы перенести всю расстановку, перетащите карточку вахты на «Действующую вахту».')
         self.assertNotContains(prepared, 'Проекты заезда')
         self.assertContains(self.client.get(reverse('deputy_mining_manager_reports')), 'Проекты заезда по бригадам')
         live_payload = regular.context['planning_payload']
@@ -271,6 +273,90 @@ class DeputyPlanningViewTests(TestCase):
         plan.refresh_from_db()
         self.assertIsNotNone(plan.preparation_transferred_at)
         self.assertEqual(self.set_housing_seat(plan, None).status_code, 400)
+
+    def _prepared_watch_with_two_crews(self):
+        _, board, driver, trainee, clerk_access, room = self.housing_workspaces()
+        plan = self.housing_plan(board)
+        plan.slots.filter(equipment=self.truck_2, shift_type='night').update(employee=driver, secondary_employee=trainee)
+        excavator = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'), garage_number='3')
+        operator, _ = self.create_employee_with_access(
+            'Тестовый машинист', self.excavator_role, phone='+79000006004', access_code='690004', position='Машинист экскаватора',
+        )
+        bed = PhysicalBed.objects.create(room=room, stable_id='qa-bed-3', block='A', position=3)
+        board.beds[bed.stable_id] = {'employee': operator.pk, 'shift': 'day'}
+        board.save(update_fields=['beds'])
+        other = open_housing_crew(board, role=self.excavator_role, actor=self.deputy)
+        other.slots.filter(equipment=excavator, shift_type='day').update(employee=operator)
+        activate_preparation(board_id=board.pk, revision=board.revision, access=clerk_access)
+        board.refresh_from_db()
+        return board, plan, other, excavator, operator
+
+    def test_watch_transfer_copies_all_ten_categories_both_shifts_and_second_seats(self):
+        board, plan, _, _, _ = self._prepared_watch_with_two_crews()
+        for code, category in AUXILIARY_CATEGORIES.items():
+            role, _ = Role.objects.get_or_create(code=code, defaults={'name': category.label})
+            kind, _ = EquipmentType.objects.get_or_create(name=category.equipment_type)
+            equipment = Equipment.objects.create(equipment_type=kind, garage_number=f'{kind.name} № {category.numbers[0]}')
+            person = Employee.objects.create(full_name=f'Тест {category.label}', status=Employee.Status.ACTIVE,
+                                             base_specialization=ProductionSpecialization.objects.get(code=category.specialization))
+            board.beds[code] = {'employee': person.pk, 'shift': 'day'}
+            prepared = open_housing_crew(board, role=role, actor=self.deputy)
+            self.assertEqual(prepared.slots.filter(equipment=equipment, shift_type='day').update(employee=person), 1)
+        board.save(update_fields=['beds'])
+        url = reverse('deputy_mining_manager_watch_transfer', args=[board.pk])
+        preview = self.client.get(url).json()['payload']
+        self.assertEqual((preview['category_count'], preview['assignment_count']), (10, 11))
+        self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.DRAFT).exists())
+        self.assertEqual(self.transfer_housing_plan(plan).status_code, 409)  # cached one-category client
+        response = self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        seats = CrewPlanSlot.objects.filter(plan__housing_preparation=board).filter(
+            models.Q(employee__isnull=False) | models.Q(secondary_employee__isnull=False),
+        )
+        for slot in seats:
+            daily = CrewPlanSlot.objects.get(plan__status=CrewPlanStatus.DRAFT, plan__role_id=slot.plan.role_id,
+                                             equipment_id=slot.equipment_id, shift_type=slot.shift_type)
+            self.assertEqual((daily.employee_id, daily.secondary_employee_id), (slot.employee_id, slot.secondary_employee_id))
+        self.assertEqual(CrewPlan.objects.filter(housing_preparation=board, preparation_transferred_at__isnull=False).count(), 10)
+        self.assertEqual(self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json').status_code, 400)
+        self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.PUBLISHED).exists())
+        self.assertEqual(EquipmentAssignment.objects.count(), 1)
+
+    def test_watch_transfer_rechecks_unopened_category_and_rolls_back_other_categories_on_conflict(self):
+        board, _, other, excavator, _ = self._prepared_watch_with_two_crews()
+        url = reverse('deputy_mining_manager_watch_transfer', args=[board.pk])
+        preview = self.client.get(url).json()['payload']
+        CrewPlan.objects.filter(pk=other.pk).update(version=models.F('version') + 1)
+        response = self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.DRAFT).exists())
+        daily, _ = get_or_create_crew_draft(role=self.excavator_role, actor=self.deputy)
+        daily.slots.filter(equipment=excavator, shift_type='day').update(employee=self.driver)
+        snapshot = self.client.get(url).json()['payload']['snapshot']
+        result = self.client.post(url, {'snapshot': snapshot}, content_type='application/json')
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(result.json()['code'], 'occupied_draft_slot')
+        self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.DRAFT, role=self.driver_role).exists())
+        self.assertFalse(CrewPlan.objects.filter(housing_preparation=board, preparation_transferred_at__isnull=False).exists())
+        self.assertEqual(daily.slots.get(equipment=excavator, shift_type='day').employee_id, self.driver.pk)
+
+    def test_watch_transfer_resumes_after_legacy_transfer_and_excludes_other_watch(self):
+        board, plan, other, excavator, operator = self._prepared_watch_with_two_crews()
+        plan.preparation_transferred_at = timezone.now()
+        plan.save(update_fields=['preparation_transferred_at'])
+        url = reverse('deputy_mining_manager_watch_transfer', args=[board.pk])
+        outgoing = Client()
+        self.authenticate(outgoing, board.created_by)
+        self.assertEqual(outgoing.get(url).status_code, 404)
+        preview = self.client.get(url).json()['payload']
+        self.assertEqual(preview['snapshot']['versions'], {str(other.pk): other.version})
+        response = outgoing.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
+        self.assertEqual(response.status_code, 404)
+        result = self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.DRAFT, role=plan.role).exists())
+        self.assertEqual(CrewPlanSlot.objects.get(plan__status=CrewPlanStatus.DRAFT,
+                                                 equipment=excavator, shift_type='day').employee_id, operator.pk)
 
     def test_housing_transfer_rolls_back_if_it_would_overwrite_current_crew(self):
         _, future, incoming, unassigned, clerk_access, _ = self.housing_workspaces()

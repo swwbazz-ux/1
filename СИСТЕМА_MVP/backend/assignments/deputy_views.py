@@ -46,7 +46,8 @@ from .crew_search import placement_people_index, placement_shift_conflicts
 from .crew_shift_swap import swap_crew_shifts
 from .housing_crew import (
     can_open_housing_crew, can_transfer_housing_crew, check_housing_member, get_housing_workspace,
-    housing_crew_member_ids, housing_crew_url, housing_workspaces, open_housing_crew, transfer_housing_crew,
+    housing_crew_member_ids, housing_crew_url, housing_watch_preview, housing_workspaces, open_housing_crew,
+    transfer_housing_watch,
 )
 from .crew_excel_import import (
     DraftConfirmationRequired,
@@ -1720,6 +1721,26 @@ def deputy_mining_manager_swap_shifts_view(request):
     })
 
 
+@never_cache
+@require_http_methods(['GET', 'POST'])
+def deputy_mining_manager_watch_transfer_view(request, board_id):
+    access = deputy_access_from_request(request)
+    if not access:
+        return JsonResponse({'ok': False, 'error': 'Недостаточно прав.'}, status=403)
+    try:
+        if request.method == 'GET':
+            board = get_housing_workspace(access, str(board_id))
+            preview = housing_watch_preview(board, production_work_date())
+        else:
+            body = _json_payload(request)
+            if not isinstance(body, dict):
+                raise ValidationError('Откройте перенос ещё раз.')
+            preview = transfer_housing_watch(board_id, access=access, snapshot=body.get('snapshot'))
+    except ValidationError as error:
+        return _validation_response(error)
+    return JsonResponse({'ok': True, 'access_id': access.pk, 'payload': preview})
+
+
 @require_POST
 def deputy_mining_manager_publish_view(request):
     from settlement.watch_arrival_transfer import publish_transferred_watch, transferred_project
@@ -1732,9 +1753,9 @@ def deputy_mining_manager_publish_view(request):
         plan = get_object_or_404(CrewPlan, id=payload.get('plan_id'))
         expected_version = int(payload.get('expected_version'))
         if plan.housing_preparation_id:
-            daily = transfer_housing_crew(plan, expected_version=expected_version, access=access)
+            transfer_housing_watch(plan.housing_preparation_id, access=access, legacy_plan={str(plan.pk): expected_version})
             return JsonResponse({'ok': True, 'payload': {
-                'placement_redirect': housing_crew_url(daily.role.code),
+                'placement_redirect': housing_crew_url(plan.role.code),
             }})
         watch = transferred_project(plan)
         if watch:

@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import Http404
 from django.urls import reverse
 from django.utils import timezone
@@ -12,6 +12,7 @@ from django.utils import timezone
 from settlement.models import HousingPreparation
 from users.active_role import active_access_for_employee_role
 
+from .crew_categories import CATEGORY_LABELS
 from .models import CrewPlan, CrewPlanSlot, CrewPlanStatus
 from .services import _sync_crew_draft_equipment_slots, get_or_create_crew_draft, production_work_date, update_crew_draft_slot
 
@@ -93,27 +94,75 @@ def can_transfer_housing_crew(plan, board, today):
     )
 
 
-@transaction.atomic
-def transfer_housing_crew(plan, *, expected_version, access):
-    board = get_housing_workspace(access, str(plan.housing_preparation_id), lock=True)
-    plan = CrewPlan.objects.select_for_update().get(pk=plan.pk)
-    today = production_work_date()
-    if not can_transfer_housing_crew(plan, board, today):
-        raise ValidationError('Перенос доступен для действующей карты расселения с начала заезда.')
-    if plan.version != expected_version:
-        raise ValidationError('Подготовительная расстановка изменилась. Обновите страницу.', code='stale_version')
+def housing_watch_preview(board, today):
+    rows = list(CrewPlan.objects.filter(
+        housing_preparation=board, status=CrewPlanStatus.PREPARATION,
+    ).annotate(
+        seats=Count('slots__employee') + Count('slots__secondary_employee') + Count('slots__reported_employee'),
+    ).values('pk', 'version', 'seats', 'preparation_transferred_at').order_by('role_id'))
+    pending = [row for row in rows if row['seats'] and row['preparation_transferred_at'] is None]
+    count = sum(row['seats'] for row in pending)
+    if board.state != HousingPreparation.State.ACTIVE:
+        reason = 'Сначала делопроизводитель должен активировать карту расселения этой вахты.'
+    elif today < board.arrival_from:
+        reason = f'Перенос доступен с начала заезда, {board.arrival_from:%d.%m.%Y}.'
+    elif not pending and any(row['preparation_transferred_at'] for row in rows):
+        reason = 'Все подготовленные назначения уже перенесены.'
+    elif not pending:
+        reason = 'В плане этой вахты пока нет назначений на технику.'
+    else:
+        reason = ''
+    return {
+        'board_id': board.pk, 'assignment_count': count, 'category_count': len(pending), 'reason': reason,
+        'snapshot': {
+            'board': board.pk, 'revision': board.revision, 'date': today.isoformat(),
+            'versions': {str(row['pk']): row['version'] for row in pending},
+        },
+    }
 
-    slots = list(plan.slots.filter(Q(employee__isnull=False) | Q(secondary_employee__isnull=False))
-                 .select_related('employee', 'secondary_employee', 'equipment'))
-    if not slots:
-        raise ValidationError('Добавьте сотрудников на технику в подготовительной расстановке.')
-    daily, _ = get_or_create_crew_draft(role=plan.role, work_date=today, actor=access.employee)
+
+@transaction.atomic
+def transfer_housing_watch(board_id, *, access, snapshot=None, legacy_plan=None):
+    board = get_housing_workspace(access, str(board_id), lock=True)
+    today = production_work_date()
+    preview = housing_watch_preview(board, today)
+    if preview['reason']:
+        raise ValidationError(preview['reason'])
+    versions = preview['snapshot']['versions']
+    # An older installed PWA confirmed only its open category.
+    if legacy_plan is not None:
+        if versions != legacy_plan:
+            raise ValidationError('Откройте свежую расстановку и подтвердите перенос всей вахты.', code='stale_version')
+    elif snapshot != preview['snapshot']:
+        raise ValidationError('План вахты изменился. Откройте перенос ещё раз.', code='stale_version')
+
+    plans = CrewPlan.objects.select_for_update(of=('self',)).select_related('role').filter(
+        housing_preparation=board, pk__in=versions,
+    ).order_by('role_id')
+    for plan in plans:
+        try:
+            _copy_housing_category(plan, board, today, access.employee)
+        except ValidationError as error:
+            category = CATEGORY_LABELS.get(plan.role.code, plan.role.name)
+            raise ValidationError(
+                f'{category}. {error.messages[0]} Перенос всей вахты отменён.', code=getattr(error, 'code', None),
+            ) from error
+    return preview
+
+
+def _copy_housing_category(plan, board, today, actor):
+    slots = plan.slots.filter(
+        Q(employee__isnull=False) | Q(secondary_employee__isnull=False) | Q(reported_employee__isnull=False),
+    ).select_related('employee', 'secondary_employee', 'equipment').order_by('equipment_id', 'shift_type')
+    daily, _ = get_or_create_crew_draft(role=plan.role, work_date=today, actor=actor)
     # Keep the existing approved-arrival transfer and its publication contract independent.
     from settlement.watch_arrival_transfer import transferred_project
     if transferred_project(daily):
         raise ValidationError('В текущем черновике уже есть проект заезда. Сначала завершите его.')
     targets = {(slot.equipment_id, slot.shift_type): slot for slot in daily.slots.all()}
     for slot in slots:
+        if slot.reported_employee_id:
+            raise ValidationError(f'Техника № {slot.equipment.garage_number}: проверьте фактическое назначение в плане вахты.')
         target = targets.get((slot.equipment_id, slot.shift_type))
         if not target:
             raise ValidationError('Состав техники изменился. Обновите подготовительную расстановку.')
@@ -135,8 +184,7 @@ def transfer_housing_crew(plan, *, expected_version, access):
                 raise ValidationError(f'{employee.full_name}: в текущем черновике уже есть другое место.')
             daily = update_crew_draft_slot(
                 plan=daily, equipment=slot.equipment, shift_type=slot.shift_type, position=position,
-                employee=employee, expected_version=daily.version, actor=access.employee,
+                employee=employee, expected_version=daily.version, actor=actor,
             )
     plan.preparation_transferred_at = timezone.now()
     plan.save(update_fields=['preparation_transferred_at'])
-    return daily
