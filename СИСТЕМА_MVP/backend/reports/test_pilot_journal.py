@@ -159,6 +159,28 @@ class PilotJournalTests(TestCase):
         self.assertEqual(self.client.get(reverse('management_pilot_journal_daily', query={'day': '2027-03-01'})).status_code, 400)
         self.assertEqual(Client().get(url).status_code, 302)
 
+    def test_daily_navigation_respects_trial_dates_and_shift_state(self):
+        url = reverse('management_pilot_journal_daily')
+        first = self.client.get(url, {'day': '2026-12-04'})
+        self.assertIsNone(first.context['previous_day'])
+        self.assertEqual(first.context['next_day'], date(2026, 12, 5))
+        self.assertTrue(first.context['today_link'])
+
+        current = self.client.get(url)
+        self.assertFalse(current.context['today_link'])
+        self.assertContains(current, 'Заполнить итог дневной смены')
+        self.assertNotContains(current, 'Заполнить итог ночной смены')
+        self.assertContains(current, 'Смена предстоит.')
+        self.save_entry()
+        recorded = self.client.get(url, {'day': '2026-12-05'})
+        self.assertContains(recorded, 'Изменить итог ночной смены')
+        journal = self.client.get(recorded.context['journal_url'])
+        self.assertEqual(journal.context['selected_date'], self.work_date)
+
+        last = self.client.get(url, {'day': '2027-02-28'})
+        self.assertEqual(last.context['previous_day'], date(2027, 2, 27))
+        self.assertIsNone(last.context['next_day'])
+
     def test_long_excel_notes_remain_printable_without_adding_rows_to_the_table(self):
         for kind, marker in [('day', 'КОНЕЦДНЕВНОЙЗАПИСИ'), ('night', 'КОНЕЦНОЧНОЙЗАПИСИ')]:
             PilotJournalEntry.objects.create(
@@ -202,8 +224,8 @@ class PilotJournalTests(TestCase):
         day = '2026-12-05'
         daily_url = reverse('management_pilot_journal_daily', query={'day': day})
         daily_page = self.client.get(daily_url)
-        self.assertContains(daily_page, 'Редактировать ночную смену')
-        self.assertContains(daily_page, 'aria-label="Поделиться журналом"')
+        self.assertContains(daily_page, 'Заполнить итог ночной смены')
+        self.assertContains(daily_page, 'Ссылка на журнал')
         setup = daily_page.context['share_url']
         self.assertRedirects(self.client.post(setup, {'action': 'enable_live'}), setup)
         sharing = self.client.get(setup)

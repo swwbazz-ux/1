@@ -169,7 +169,8 @@ class DailyForm(forms.Form):
 @management_duty_view
 def daily(request, access):
     now = timezone.now()
-    today = min(PILOT_END, max(PILOT_START, production_work_date(now)))
+    work_date = production_work_date(now)
+    today = min(PILOT_END, max(PILOT_START, work_date))
     form = DailyForm(request.GET if 'day' in request.GET else None, initial={'day': today}, label_suffix='')
     context = {'access': access, 'form': form, 'selected_date': today,
                'journal_url': reverse('management_pilot_journal')}
@@ -184,6 +185,9 @@ def daily(request, access):
                 kwargs={'day': day.isoformat(), 'shift': slot['kind']}, query={'from': 'daily'})
     context.update(
         selected_date=day, slots=slots, generated_at=business_localtime(now),
+        previous_day=day - timedelta(days=1) if day > PILOT_START else None,
+        next_day=day + timedelta(days=1) if day < PILOT_END else None,
+        today_link=PILOT_START <= work_date <= PILOT_END and day != work_date,
         journal_url=report_url('management_pilot_journal', {
             'date_from': max(PILOT_START, day - timedelta(days=6)), 'date_to': day,
         }), export_url=report_url('management_pilot_journal_export', period),

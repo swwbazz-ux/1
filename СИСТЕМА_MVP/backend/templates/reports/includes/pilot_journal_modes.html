@@ -1,0 +1,19 @@
+<div class="pilot-nav-row">
+  <nav class="pilot-modes" aria-label="Вид отчёта">
+    {% if daily %}
+      <span aria-current="page">{% include 'reports/includes/pilot_icon.html' with name='report' only %}Доклад за день</span>
+      <a href="{{ journal_url }}">{% include 'reports/includes/pilot_icon.html' with name='table' only %}Журнал за период</a>
+    {% else %}
+      <a href="{% url 'management_pilot_journal_daily' %}?day={{ selected_date|date:'Y-m-d' }}">{% include 'reports/includes/pilot_icon.html' with name='report' only %}Доклад за день</a>
+      <span aria-current="page">{% include 'reports/includes/pilot_icon.html' with name='table' only %}Журнал за период</span>
+    {% endif %}
+  </nav>
+  <div class="pilot-transfer">
+    {% if daily and slots %}
+      <button class="pilot-button pilot-copy" type="button" data-copy-daily hidden>
+        {% include 'reports/includes/pilot_icon.html' with name='copy' only %}Скопировать текст
+      </button>
+    {% endif %}
+    {% if share_url %}{% include 'reports/includes/pilot_journal_share_button.html' with share_url=share_url only %}{% endif %}
+  </div>
+</div>

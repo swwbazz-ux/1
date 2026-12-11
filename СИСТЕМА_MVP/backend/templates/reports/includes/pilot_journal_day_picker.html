@@ -1,0 +1,18 @@
+<form method="get" class="pilot-date-tools pilot-no-print" data-daily-date>
+  <label for="{{ form.day.id_for_label }}" class="pilot-sr-only">Дата доклада</label>
+  <div class="pilot-date-stepper">
+    {% if previous_day %}
+      <a href="?day={{ previous_day|date:'Y-m-d' }}" aria-label="Предыдущий день" title="Предыдущий день">{% include 'reports/includes/pilot_icon.html' with name='previous' only %}</a>
+    {% else %}
+      <button type="button" disabled aria-label="Предыдущий день">{% include 'reports/includes/pilot_icon.html' with name='previous' only %}</button>
+    {% endif %}
+    {{ form.day }}
+    {% if next_day %}
+      <a href="?day={{ next_day|date:'Y-m-d' }}" aria-label="Следующий день" title="Следующий день">{% include 'reports/includes/pilot_icon.html' with name='next' only %}</a>
+    {% else %}
+      <button type="button" disabled aria-label="Следующий день">{% include 'reports/includes/pilot_icon.html' with name='next' only %}</button>
+    {% endif %}
+  </div>
+  <button class="pilot-button" type="submit" data-date-apply>Открыть дату</button>
+  {% if today_link %}<a class="pilot-today" href="{% url 'management_pilot_journal_daily' %}">Сегодня</a>{% endif %}
+</form>
