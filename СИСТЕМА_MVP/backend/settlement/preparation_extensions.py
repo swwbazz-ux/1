@@ -154,7 +154,7 @@ def preparation_extension_review(board, draft, arrivals):
         row['employee']['id'] for row in arrivals.review.get('rows', []) if row['employee']
     } if arrivals and arrivals.review.get('guided') else set()
     placed = {seat['employee'] for seat in board.beds.values()}
-    counts = Counter()
+    grouped_rows = defaultdict(list)
     for row in rows:
         approval = _name_key(row['approval']).rstrip('.')
         person = row['person']
@@ -182,5 +182,16 @@ def preparation_extension_review(board, draft, arrivals):
             starts_on=date.fromisoformat(row['start']) if row['start'] else None,
             ends_on=date.fromisoformat(row['end']) if row['end'] else None,
         )
-        counts[status] += 1
-    return {'filename': draft.filename, 'rows': rows, 'counts': dict(counts)}
+        grouped_rows[status].append(row)
+    groups = [
+        {'status': status, 'label': label, 'rows': grouped_rows[status]}
+        for status, label in (
+            ('ready', 'Можно выбрать койку'), ('review', 'Нужно уточнить'),
+            ('placed', 'Койка уже в плане'), ('declined', 'Продление не согласовано'),
+        )
+        if status in grouped_rows
+    ]
+    return {
+        'filename': draft.filename, 'rows': rows, 'groups': groups,
+        'counts': {status: len(items) for status, items in grouped_rows.items()},
+    }

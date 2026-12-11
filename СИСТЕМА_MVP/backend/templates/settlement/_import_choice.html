@@ -1,0 +1,6 @@
+{% load static %}
+<a class="import-choice import-choice--{{ icon }}" href="{{ url }}">
+  <svg class="import-choice__scene" viewBox="0 0 96 52" aria-hidden="true" focusable="false"><use href="{% static 'img/settlement-import-scenes.svg' %}#{{ icon }}"></use></svg>
+  <span class="import-choice__body"><strong>{{ title }}</strong><span>{{ description }}</span></span>
+  <span class="import-choice__outcome">{{ outcome }} <span aria-hidden="true">→</span></span>
+</a>

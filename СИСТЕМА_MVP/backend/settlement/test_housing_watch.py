@@ -368,6 +368,8 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(checked.context['preparation_queue']['revision'], arrival_revision)
         self.assertEqual(checked.context['extension_review']['counts'],
                          {'ready': 1, 'review': 3, 'placed': 1, 'declined': 1})
+        self.assertEqual([(group['status'], len(group['rows'])) for group in checked.context['extension_review']['groups']],
+                         [('ready', 1), ('review', 3), ('placed', 1), ('declined', 1)])
         first = checked.context['extension_review']['rows'][0]
         self.assertEqual(first['person']['id'], employee.pk)
         self.assertEqual(first['ends_on'], end)

@@ -1667,14 +1667,15 @@ def next_housing_import_view(request):
     if not access:
         return redirect(f'{reverse("clerk_login")}?{urlencode({"next": request.get_full_path()})}')
     source = request.GET.get('source', '')
+    board = HousingPreparation.objects.select_related('incoming_deputy').filter(state=HousingPreparation.State.DRAFT).first()
     if source == 'choose' and request.method == 'GET':
         return render(request, 'settlement/external_data.html', {
-            'access': access, 'clerk_active_section': 'external-data',
+            'access': access, 'clerk_active_section': 'external-data', 'preparation': board,
+            'next_watch_label': watch_label(board.incoming_deputy) if board else '',
         })
     action = request.POST.get('action') if request.method == 'POST' else None
     uploading = action == 'preview'
     form = PreviousHousingWorkbookForm(request.POST if uploading else None, request.FILES if uploading else None)
-    board = HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).first()
     uploading_extensions = action == 'preview_extensions'
     if uploading_extensions:
         source = 'extensions'

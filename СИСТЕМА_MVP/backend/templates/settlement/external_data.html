@@ -2,37 +2,29 @@
 {% load static %}
 {% block title %}Загрузить внешние данные{% endblock %}
 {% block clerk_extra_head %}
-<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v14-external-data">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v15-import-guide">
 {% endblock %}
 {% block clerk_content %}
-<main class="admin-console-page housing-import arrival-import">
+<main class="admin-console-page housing-import arrival-import import-guide">
   <header class="arrival-import__header">
-    <div>
-      <h1>Загрузить внешние данные</h1>
-      <p>Что вы хотите загрузить?</p>
-    </div>
+    <div><h1>Загрузить внешние данные</h1><p>Выберите, что у вас в файле Excel.</p></div>
   </header>
-  <section class="arrival-import__panel" aria-labelledby="external-data-next">
-    <h2 id="external-data-next">Следующий заезд</h2>
-    <div class="arrival-import__files">
-      <a class="arrival-import__file" href="{% url 'next_housing_import' %}?source=arrivals">
-        <strong>Список заезда</strong><span>Кто приедет на вахту</span>
-      </a>
-      <a class="arrival-import__file" href="{% url 'next_housing_import' %}?source=previous">
-        <strong>Прежнее расселение</strong><span>Кто на какой койке жил в прошлую вахту</span>
-      </a>
-      <a class="arrival-import__file" href="{% url 'next_housing_import' %}?source=extensions">
-        <strong>Продлёнщики</strong><span>Кто остаётся на следующую вахту</span>
-      </a>
+  <section class="import-guide__section" aria-labelledby="external-data-next">
+    <header class="import-guide__heading">
+      <h2 id="external-data-next">Следующий заезд</h2>
+      {% if preparation %}<span>{{ next_watch_label }} · {{ preparation.arrival_from|date:"d.m" }}–{{ preparation.arrival_until|date:"d.m.Y" }}</span>{% endif %}
+    </header>
+    <div class="import-guide__choices">
+      {% url 'next_housing_import' as next_import %}
+      {% include "settlement/_import_choice.html" with icon="arrivals" url=next_import|add:"?source=arrivals" title="Список заезда" description="Люди, которые приедут на вахту." outcome="Увидеть, кому нужна койка" only %}
+      {% include "settlement/_import_choice.html" with icon="previous" url=next_import|add:"?source=previous" title="Прежнее расселение" description="Комнаты и койки из прошлой вахты." outcome="Подобрать прежние места заезжающим" only %}
+      {% include "settlement/_import_choice.html" with icon="extensions" url=next_import|add:"?source=extensions" title="Продлёнщики" description="Люди, которые уже здесь и остаются." outcome="Подобрать места после заезжающих" only %}
     </div>
   </section>
-  <section class="arrival-import__panel" aria-labelledby="external-data-current">
-    <h2 id="external-data-current">Действующая вахта</h2>
-    <div class="arrival-import__files">
-      <a class="arrival-import__file" href="{% url 'settlement_current_housing_import' %}">
-        <strong>Действующее расселение</strong><span>Сверить текущие заселения и выезды</span>
-      </a>
-    </div>
+  <section class="import-guide__section" aria-labelledby="external-data-current">
+    <header class="import-guide__heading"><h2 id="external-data-current">Действующая вахта</h2></header>
+    {% url 'settlement_current_housing_import' as current_import %}
+    {% include "settlement/_import_choice.html" with icon="current" url=current_import title="Действующее расселение" description="Кто где живёт сейчас." outcome="Сверить файл с действующей картой" only %}
   </section>
 </main>
 {% endblock %}

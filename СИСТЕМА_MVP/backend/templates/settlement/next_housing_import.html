@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}{% if import_source == 'extensions' %}Продлёнщики{% elif import_source == 'previous' %}Прежнее расселение{% elif import_source == 'arrivals' %}Список заезда{% else %}Подготовить расселение{% endif %} · Следующий заезд{% endblock %}
 {% block clerk_extra_head %}
-<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v14-external-data">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v15-import-guide">
 {% endblock %}
 {% block clerk_content %}
 <main class="admin-console-page housing-import arrival-import">
@@ -170,4 +170,8 @@
   {% endif %}
   {% endif %}
 </main>
+{% endblock %}
+
+{% block clerk_scripts %}
+{% if import_source == 'extensions' %}<script defer src="{% static 'js/settlement-extension-upload.js' %}?v={{ static_asset_release }}-v1"></script>{% endif %}
 {% endblock %}
