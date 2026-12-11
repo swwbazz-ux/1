@@ -14,7 +14,7 @@
     <button class="pilot-button" type="submit">Показать</button>
     {% if today_url %}<a class="pilot-button pilot-quiet" href="{{ today_url }}">Сегодня</a>{% endif %}
   </form>
-  {% if share_url %}<a class="pilot-button pilot-primary" href="{{ share_url }}">Поделиться журналом</a>{% endif %}
+  {% if share_url %}{% include 'reports/includes/pilot_journal_share_button.html' with share_url=share_url only %}{% endif %}
 </div>
 
 {% if days %}

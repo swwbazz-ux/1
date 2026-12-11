@@ -12,20 +12,20 @@
     <h2 id="pilot-journal-title">Поделиться журналом</h2>
     <p>Получатель открывает ссылку без логина и пароля.</p>
   </div>
-  <a class="pilot-button" href="{{ back_url }}">К журналу</a>
+  <a class="pilot-button" href="{{ back_url }}">{% if from_daily %}К докладу{% else %}К журналу{% endif %}</a>
 </header>
 
 <section class="pilot-link-panel">
   <h3>Постоянная ссылка на журнал</h3>
   <p>По этой ссылке всегда видны актуальные сведения и новые смены. Ссылка действует, пока вы её не отключите.</p>
-  <p class="pilot-muted">Гости увидят отметки ЕКИС без имён сотрудников и количество жалоб.</p>
+  <p class="pilot-muted">Гости увидят обезличенные отметки ЕКИС, количество жалоб и те итоги и меры, которые вы открыли для просмотра.</p>
   {% if live_url %}
     <div data-pilot-copy-panel>
       <label for="pilot-live-url">Гостевая ссылка</label>
       <div class="pilot-filter">
         <input id="pilot-live-url" class="pilot-share-url" type="url" readonly data-pilot-url value="{{ live_url }}">
         <button class="pilot-button pilot-primary" type="button" data-pilot-copy>Скопировать постоянную ссылку</button>
-        <a class="pilot-button" href="{{ live_url }}" target="_blank" rel="noopener noreferrer">Открыть гостевой журнал</a>
+        <a class="pilot-button" href="{{ live_url }}" target="_blank" rel="noopener noreferrer">Открыть как гость</a>
       </div>
       <p data-pilot-copy-status role="status"></p>
     </div>

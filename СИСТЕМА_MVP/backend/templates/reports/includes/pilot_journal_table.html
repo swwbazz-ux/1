@@ -8,6 +8,8 @@
       {% if not public %}
         <th scope="col">Меры ответственного</th>
         <th scope="col" class="pilot-conclusion">Итог дня</th>
+      {% elif has_public_report %}
+        <th scope="col" class="pilot-conclusion">Итог и меры</th>
       {% endif %}
     </tr>
   </thead>
@@ -83,6 +85,18 @@
                 {% elif slot.phase == 'live' %}<p class="pilot-empty">Смена идёт</p>
                 {% else %}<p class="pilot-empty">Смена предстоит</p>{% endif %}
               </div>
+            {% endfor %}
+          </td>
+        {% elif has_public_report %}
+          <td class="pilot-conclusion" data-label="Итог и меры">
+            {% for slot in day.slots %}
+              {% if slot.published %}
+                <div class="pilot-slot">
+                  <strong class="pilot-shift">{{ slot.label }}</strong>
+                  {% if slot.published.conclusion %}<p class="pilot-note">{{ slot.published.conclusion }}</p>{% endif %}
+                  {% if slot.published.measures %}<p class="pilot-note"><b>Меры</b> · {{ slot.published.measures }}</p>{% endif %}
+                </div>
+              {% endif %}
             {% endfor %}
           </td>
         {% endif %}

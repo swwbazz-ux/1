@@ -253,7 +253,13 @@ def journal_days(date_from, date_to, *, now=None):
     return days
 
 
-def public_days(days):
+def published_shift_summary(entry, include_report):
+    if include_report and entry and entry.publish_summary and (entry.conclusion or entry.measures):
+        return {'conclusion': entry.conclusion, 'measures': entry.measures}
+    return None
+
+
+def public_days(days, *, include_report=False):
     # Строгий список полей. Свободный внутренний текст может содержать Ф. И. О.
     return [
         {
@@ -263,6 +269,7 @@ def public_days(days):
                 {
                     'label': slot['label'],
                     'phase': slot['phase'],
+                    'published': published_shift_summary(slot['entry'], include_report),
                     'master_evidence': slot['master_evidence'],
                     'dispatcher_evidence': slot['dispatcher_evidence'],
                     'master': [{'text': fact['text']} for fact in slot['master']],

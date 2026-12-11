@@ -17,7 +17,7 @@
   </form>
   {% if slots %}
     <button class="pilot-button pilot-primary" type="button" data-copy-daily>Скопировать доклад</button>
-    <a class="pilot-button" href="{{ share_url }}">Поделиться журналом</a>
+    {% include 'reports/includes/pilot_journal_share_button.html' with share_url=share_url only %}
   {% endif %}
   <span role="status" data-daily-copy-status></span>
 </div>
@@ -31,7 +31,17 @@
   </header>
   {% for slot in slots %}
   <section class="pilot-daypart">
-    <h3>{% if slot.kind == 'day' %}Дневная смена{% else %}Ночная смена{% endif %}</h3>
+    <div class="pilot-daypart-heading">
+      <h3>{% if slot.kind == 'day' %}Дневная смена{% else %}Ночная смена{% endif %}</h3>
+      {% if slot.edit_url %}
+        <div class="pilot-shift-actions pilot-no-print">
+          {% if slot.entry.publish_summary %}
+            {% if slot.entry.conclusion or slot.entry.measures %}<span>Включено в гостевой журнал</span>{% endif %}
+          {% endif %}
+          <a class="pilot-button pilot-edit-shift pilot-no-print" href="{{ slot.edit_url }}" aria-label="Редактировать {% if slot.kind == 'day' %}дневную{% else %}ночную{% endif %} смену">Редактировать</a>
+        </div>
+      {% endif %}
+    </div>
     {% if slot.phase == 'future' and not slot.entry and slot.master_evidence.code == 'future' and slot.dispatcher_evidence.code == 'future' %}
       <p class="pilot-unfilled">Смена предстоит.</p>
     {% elif not slot.entry %}
@@ -50,8 +60,5 @@
   {% endfor %}
   <p class="pilot-issued">Сформировано {{ generated_at|date:"d.m.Y H:i" }} (Владивосток)</p>
 </article>
-<nav class="pilot-daily-edits pilot-no-print" aria-label="Записи за смену">
-  {% for slot in slots %}{% if slot.edit_url %}<a class="pilot-button" href="{{ slot.edit_url }}">Дополнить {% if slot.kind == 'day' %}дневную{% else %}ночную{% endif %} смену</a>{% endif %}{% endfor %}
-</nav>
 {% endif %}
 {% endblock %}

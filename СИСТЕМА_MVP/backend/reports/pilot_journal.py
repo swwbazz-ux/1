@@ -56,7 +56,7 @@ class EntryForm(forms.ModelForm):
         model = PilotJournalEntry
         fields = (
             'master_note', 'dispatcher_note', 'driver_count', 'excavator_count',
-            'complaints', 'measures', 'conclusion',
+            'complaints', 'measures', 'conclusion', 'publish_summary',
         )
         labels = {
             'master_note': 'Пояснение по работе мастера',
@@ -69,6 +69,7 @@ class EntryForm(forms.ModelForm):
             'complaints': forms.Textarea(attrs={'rows': 2}),
             'measures': forms.Textarea(attrs={'rows': 3, 'aria-describedby': 'pilot-measures-hint'}),
             'conclusion': forms.Textarea(attrs={'rows': 3, 'aria-describedby': 'pilot-conclusion-hint'}),
+            'publish_summary': forms.CheckboxInput(attrs={'aria-describedby': 'pilot-publish-hint'}),
         }
 
 
@@ -91,8 +92,10 @@ def selected_period(request, now):
     return form, defaults
 
 
-def report_url(name, period, fragment=None, **kwargs):
+def report_url(name, period, fragment=None, *, from_daily=False, **kwargs):
     query = {key: value.isoformat() for key, value in period.items()}
+    if from_daily:
+        query['from'] = 'daily'
     return reverse(name, kwargs=kwargs, query=query, fragment=fragment)
 
 
@@ -179,7 +182,7 @@ def daily(request, access):
         journal_url=report_url('management_pilot_journal', {
             'date_from': max(PILOT_START, day - timedelta(days=6)), 'date_to': day,
         }), export_url=report_url('management_pilot_journal_export', period),
-        share_url=report_url('management_pilot_journal_share', period),
+        share_url=report_url('management_pilot_journal_share', period, from_daily=True),
     )
     return render(request, 'reports/pilot_journal_daily.html', context)
 
@@ -265,26 +268,30 @@ def share(request, access):
     _, period = selected_period(request, now)
     if period is None:
         return redirect('management_pilot_journal')
+    from_daily = request.GET.get('from') == 'daily'
     live_links = PilotJournalShare.objects.filter(date_from=PILOT_START, expires_at__isnull=True, revoked_at__isnull=True)
     if request.method == 'POST' and request.POST.get('action') == 'enable_live':
         live_links.get_or_create(date_from=PILOT_START, defaults={
             'date_to': PILOT_END, 'days': [], 'created_by': access.employee,
             'token_digest': secrets.token_hex(32),
         })
-        return redirect(report_url('management_pilot_journal_share', period))
+        return redirect(report_url('management_pilot_journal_share', period, from_daily=from_daily))
     live_link = live_links.first()
     days = public_days(journal_days(**period, now=now))
     submitted = request.method == 'POST'
     form = ShareForm(request.POST if submitted else None, label_suffix='')
     context = {
         'access': access, 'form': form, 'period': period,
-        'selected_date': period['date_to'], 'back_url': report_url('management_pilot_journal', period),
+        'selected_date': period['date_to'],
+        'back_url': (reverse('management_pilot_journal_daily', query={'day': period['date_to'].isoformat()})
+                     if from_daily else report_url('management_pilot_journal', period)),
+        'from_daily': from_daily,
     }
     if live_link:
         context['live_url'] = request.build_absolute_uri(reverse(
             'pilot_journal_live', kwargs={'share_id': live_link.pk, 'token': live_token(live_link)},
         ))
-        context['live_revoke_url'] = report_url('management_pilot_journal_revoke', period, share_id=live_link.pk)
+        context['live_revoke_url'] = report_url('management_pilot_journal_revoke', period, from_daily=from_daily, share_id=live_link.pk)
     status = 200
     if submitted:
         status = 400
@@ -299,7 +306,7 @@ def share(request, access):
     context['preview_days'] = mark_public_complaint_counts(days)
     links = PilotJournalShare.objects.filter(revoked_at__isnull=True, expires_at__gt=now).order_by('-created_at')
     context['active_links'] = [
-        {'link': link, 'revoke_url': report_url('management_pilot_journal_revoke', period, share_id=link.pk)}
+        {'link': link, 'revoke_url': report_url('management_pilot_journal_revoke', period, from_daily=from_daily, share_id=link.pk)}
         for link in links.defer('days', 'summary', 'token_digest').select_related('created_by')
     ]
     return render(request, 'reports/pilot_journal_share.html', context, status=status)
@@ -313,7 +320,9 @@ def revoke(request, access, share_id):
     if updated:
         messages.success(request, 'Ссылка отключена.')
     _, period = selected_period(request, now)
-    return redirect(report_url('management_pilot_journal_share', period) if period else 'management_pilot_journal_share')
+    if period is None:
+        return redirect('management_pilot_journal_share')
+    return redirect(report_url('management_pilot_journal_share', period, from_daily=request.GET.get('from') == 'daily'))
 
 
 @require_safe
@@ -342,8 +351,9 @@ def live(request, share_id, token):
         raise Http404
     now = timezone.now()
     day = min(PILOT_END, production_work_date(now))
-    days = public_days(journal_days(PILOT_START, day, now=now)) if day >= PILOT_START else []
+    days = public_days(journal_days(PILOT_START, day, now=now), include_report=True) if day >= PILOT_START else []
     return render_guest(request, {'live': True, 'days': mark_public_complaint_counts(days),
+                                  'has_public_report': any(slot['published'] for day in days for slot in day['slots']),
                                   'date_from': PILOT_START, 'date_to': max(PILOT_START, day),
                                   'generated_at': business_localtime(now)})
 

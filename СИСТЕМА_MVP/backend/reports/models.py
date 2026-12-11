@@ -743,6 +743,7 @@ class PilotJournalEntry(models.Model):
     complaints = models.TextField('Содержание жалоб', blank=True, max_length=1000)
     measures = models.TextField('Сбои, предложения и меры', blank=True, max_length=800)
     conclusion = models.TextField('Вывод за смену', blank=True, max_length=500)
+    publish_summary = models.BooleanField('Показывать итог и меры по гостевой ссылке', default=False)
     updated_by = models.ForeignKey('users.Employee', on_delete=models.PROTECT)
     updated_at = models.DateTimeField()
     revision = models.PositiveIntegerField(default=1)

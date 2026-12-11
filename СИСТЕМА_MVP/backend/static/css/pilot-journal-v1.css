@@ -303,7 +303,7 @@
     .pilot-document .pilot-slot + .pilot-slot { padding-top: 4px; margin-top: 4px; }
 }
 
-.pilot-daily-tools, .pilot-daily-edits { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.pilot-daily-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
 .pilot-modes { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; }
 .pilot-modes a { color: var(--pilot-accent); }
 .pilot-modes strong { border-bottom: 2px solid currentColor; padding-bottom: 4px; }
@@ -315,7 +315,15 @@
 .pilot-addressee, .pilot-issued, .pilot-auto-line, .pilot-unfilled { color: #455867; }
 .pilot-document .pilot-addressee { margin-top: 6px; font-size: .9em; }
 .pilot-daypart { padding-block: 12px; border-bottom: 1px solid var(--pilot-line); }
-.pilot-daypart h3 { font-size: 1.12em; color: #233b50; margin-bottom: 6px; }
+.pilot-daypart-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.pilot-daypart h3 { font-size: 1.12em; color: #233b50; }
+.pilot-share-icon { width: 40px; min-height: 40px; padding: 8px; color: var(--pilot-accent); }
+.pilot-edit-shift { min-height: 32px; font-size: .88em; color: var(--pilot-accent); }
+.pilot-shift-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px 8px; font-size: .88em; }
+.pilot-publish { border-block: 1px solid var(--pilot-line); padding-block: 10px; }
+.pilot-publish > div { display: flex; align-items: center; gap: 8px; }
+.pilot-publish label { margin: 0; }
+.pilot-publish input { width: 18px; height: 18px; min-height: 18px; margin: 0; flex: none; }
 .pilot-account { display: grid; grid-template-columns: minmax(8em, 10em) minmax(0, 1fr); gap: 5px 16px; margin: 0; }
 .pilot-account dt { color: #3e5261; font-weight: 600; }
 .pilot-account dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
@@ -324,6 +332,7 @@
 @media screen and (max-width: 570px) {
     .pilot-account { grid-template-columns: 1fr; gap: 0; }
     .pilot-account dt:not(:first-child) { margin-top: 9px; }
+    .pilot-edit-shift { min-height: 40px; }
 }
 @media print {
     html:has(.pilot-daily) { page: pilot-daily-page; }

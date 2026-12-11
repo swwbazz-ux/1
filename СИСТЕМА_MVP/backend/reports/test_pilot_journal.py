@@ -196,6 +196,42 @@ class PilotJournalTests(TestCase):
         self.assertEqual(self.client.get(reverse('management_pilot_journal_edit',
                                                 kwargs={'day': '2026-12-03', 'shift': 'day'})).status_code, 404)
 
+    def test_saved_shift_summary_is_shared_only_when_manager_selects_it(self):
+        day = '2026-12-05'
+        daily_url = reverse('management_pilot_journal_daily', query={'day': day})
+        daily_page = self.client.get(daily_url)
+        self.assertContains(daily_page, 'Редактировать ночную смену')
+        self.assertContains(daily_page, 'aria-label="Поделиться журналом"')
+        setup = daily_page.context['share_url']
+        self.assertRedirects(self.client.post(setup, {'action': 'enable_live'}), setup)
+        sharing = self.client.get(setup)
+        self.assertEqual(sharing.context['back_url'], daily_url)
+        url = sharing.context['live_url']
+
+        guest = Client()
+        entry_url = daily_page.context['slots'][1]['edit_url']
+        fields = {
+            'conclusion': 'К докладу руководителю', 'measures': 'Получено пояснение о задержке',
+            'master_note': 'Внутреннее пояснение', 'complaints': 'Внутренний текст жалобы',
+        }
+        self.assertRedirects(self.client.post(entry_url, {'revision': 0, **fields}), daily_url)
+        self.assertNotContains(guest.get(url), fields['conclusion'])
+        self.assertNotContains(guest.get(url), fields['measures'])
+        self.assertRedirects(guest.post(entry_url, {'revision': 1}), reverse('login', query={'form': '1', 'next': entry_url}),
+                             fetch_redirect_response=False)
+        self.assertRedirects(self.client.post(entry_url, {'revision': 1, 'publish_summary': 'on', **fields}), daily_url)
+
+        self.assertEqual(self.client.get(setup).context['live_url'], url)
+        public = guest.get(url)
+        self.assertContains(public, fields['conclusion'])
+        self.assertContains(public, fields['measures'])
+        self.assertNotContains(public, fields['master_note'])
+        self.assertNotContains(public, fields['complaints'])
+        self.assertNotContains(public, 'Редактировать')
+        self.assertEqual(guest.post(url).status_code, 405)
+        self.client.post(entry_url, {'revision': 2, **fields})
+        self.assertNotContains(guest.get(url), fields['conclusion'])
+
     def test_public_live_journal_has_one_link_and_reads_current_data_without_login(self):
         self.assertEqual(self.save_entry().status_code, 302)
         setup = reverse('management_pilot_journal_share', query=self.period)
