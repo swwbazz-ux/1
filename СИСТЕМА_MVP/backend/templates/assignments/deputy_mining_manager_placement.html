@@ -118,6 +118,12 @@
                     <span class="deputy-autosave-dot" aria-hidden="true"></span>
                     <span data-autosave-text>Все изменения сохранены</span>
                 </span>
+                {% if housing.state == 'draft' and not placement_snapshot %}
+                <a class="admin-button admin-button-secondary"
+                   href="{% url 'deputy_mining_manager_housing_import' housing.pk %}?role={{ selected_role.code }}">
+                    Загрузить прошлую расстановку
+                </a>
+                {% endif %}
                 <details class="deputy-aux-actions" data-deputy-aux-actions>
                     <summary class="admin-button admin-button-secondary">Действия</summary>
                     <div class="deputy-aux-options">

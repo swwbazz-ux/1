@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 from rotations.arrival_roster_parser import validate_xlsx_archive
 from users.models import Employee, Role
 
-from .crew_categories import crew_equipment_number
+from .crew_categories import CATEGORY_LABELS, crew_equipment_number
 from .models import CrewPlanSlot, WorkShiftType
 from .services import (
     CREW_SLOT_POSITION_PRIMARY,
@@ -50,6 +50,7 @@ class ExcelSlot:
     shift: str
     value: str
     address: str
+    exported: bool = False
 
 
 class DraftConfirmationRequired(Exception):
@@ -77,7 +78,7 @@ def _number(value):
     return str(int(text)) if re.fullmatch(r'[0-9]+', text) else text
 
 
-def read_crew_excel(payload):
+def read_crew_excel(payload, *, allow_export=False):
     if not payload or len(payload) > MAX_FILE_SIZE:
         raise ValidationError('Выбери файл .xlsx размером до 2 МБ.')
     try:
@@ -92,6 +93,8 @@ def read_crew_excel(payload):
     skipped = Counter()
     try:
         if 'Лист1' not in workbook.sheetnames:
+            if allow_export and 'Расстановка' in workbook.sheetnames:
+                return _read_exported_crew_excel(workbook['Расстановка'])
             raise ValidationError('В книге нужен лист «Лист1» с расстановкой.')
         rows = workbook['Лист1'].iter_rows(max_col=4, max_row=MAX_ROWS + 1)
         header = next(rows)
@@ -132,6 +135,32 @@ def read_crew_excel(payload):
     if not slots:
         raise ValidationError('На «Лист1» нет заполненных назначений по технике.')
     return slots, skipped
+
+
+def _read_exported_crew_excel(sheet):
+    category = _text(sheet['A3'].value).removeprefix('Категория: ')
+    role = next((code for code, label in CATEGORY_LABELS.items() if category == label), None)
+    if not role or [_text(sheet[f'{column}7'].value) for column in 'ACD'] != ['Техника', 'Первая смена', 'Вторая смена']:
+        raise ValidationError('Не удалось определить категорию или столбцы смен в выгрузке расстановки.')
+    records = []
+    for row_number, cells in enumerate(sheet.iter_rows(min_row=8, max_row=MAX_ROWS + 8, max_col=4), start=8):
+        number, _, *assignments = [_text(cell.value) for cell in cells]
+        if not number and not any(assignments):
+            break
+        if row_number > MAX_ROWS + 7:
+            raise ValidationError(f'Таблица расстановки должна занимать до {MAX_ROWS} строк.')
+        if any(cell.data_type == 'f' for cell in cells):
+            raise ValidationError(f'Строка {row_number}. Замени формулы готовыми значениями.')
+        number = number.removesuffix(' · Робот')
+        for field, shift, value in zip('CD', SHIFT_COLUMNS, assignments):
+            if len(value) > 400:
+                raise ValidationError(f'{field}{row_number}. В ячейке слишком длинное назначение.')
+            if value and value != 'Не назначен':
+                records.append(ExcelSlot(number, shift, value, f'{field}{row_number}', exported=True))
+    if not records:
+        raise ValidationError('В выгрузке нет заполненных назначений по технике.')
+    return {role: records}, {}
+
 
 
 def _name_parts(value):

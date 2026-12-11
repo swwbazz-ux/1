@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Загрузить прошлую расстановку{% endblock %}
+{% block body_class %}deputy-mining-manager-screen deputy-reports-screen{% endblock %}
+{% block extra_head %}
+{% include "includes/deputy_mining_manager_pwa_head.html" %}
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
+<script src="{% static 'js/deputy-crew-excel-import-v1.js' %}?v=20261210-audit" defer></script>
+{% endblock %}
+
+{% block body %}
+<div class="admin-shell admin-exports-shell deputy-shell admin-day" data-admin-theme>
+    {% include "includes/deputy_mining_manager_header.html" with active_section="placement" screen_title="Следующий заезд" %}
+    <main class="admin-console-page deputy-reports-page deputy-import-page">
+        <section class="deputy-publications-card" aria-labelledby="crew-import-title">
+            <header>
+                <div>
+                    <a class="deputy-context-link" href="{{ return_url }}">← К плану заезда</a>
+                    <h2 id="crew-import-title">Загрузить прошлую расстановку</h2>
+                    <p>{{ board.incoming_deputy.full_name }} · Заезд {{ board.arrival_from|date:"d.m.Y" }}</p>
+                </div>
+            </header>
+            <div class="deputy-publications-list">
+                <form method="post" enctype="multipart/form-data" data-crew-import-form>
+                    {% csrf_token %}
+                    <p class="deputy-import-instructions">Сверим Excel с картой расселения заезда. Совпавшие назначения попадут на прежнюю технику и смену после подтверждения. Заполненные места в плане сохранятся.</p>
+                    <p>
+                        <label for="deputy-crew-workbook">Файл .xlsx до 2 МБ</label>
+                        <input type="file" id="deputy-crew-workbook" name="workbook"
+                               accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+                    </p>
+                    <p data-crew-import-feedback role="status" hidden></p>
+                    <div data-crew-import-result>
+                        {% if errors %}
+                        <div class="message error" role="alert" data-crew-import-message>
+                            <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+                        </div>
+                        {% endif %}
+                        {% if saved_count %}
+                        <p class="message success" role="status" data-crew-import-message>Добавлено в план заезда — {{ saved_count }}. <a href="{{ return_url }}">Открыть план</a></p>
+                        {% endif %}
+                        {% if preview %}
+                        <div class="deputy-import-instructions" data-crew-import-message>
+                            <p>{% if saved_count %}Добавлено{% else %}Готово к добавлению{% endif %} — <strong>{{ preview.assignments|length }}</strong>
+                                · Уже на своём месте — <strong>{{ preview.already }}</strong>
+                                · Без назначения по категориям файла — <strong>{{ preview.unassigned|length }}</strong></p>
+                            {% if preview.assignments %}
+                            <details>
+                                <summary>Совпавшие назначения ({{ preview.assignments|length }})</summary>
+                                <ul>
+                                    {% for seat in preview.assignments %}
+                                    <li>{{ seat.employee.full_name }} · {{ seat.category }} · № {{ seat.number }} · {{ seat.shift_label }} · {{ seat.position_label }}</li>
+                                    {% endfor %}
+                                </ul>
+                            </details>
+                            {% endif %}
+                            {% if preview.unassigned %}
+                            <details>
+                                <summary>Назначить вручную ({{ preview.unassigned|length }})</summary>
+                                <ul>{% for name in preview.unassigned %}<li>{{ name }}</li>{% endfor %}</ul>
+                            </details>
+                            {% endif %}
+                            {% if preview.skipped %}
+                            <details>
+                                <summary>Вне состава для назначения ({{ preview.skipped|length }})</summary>
+                                <ul>{% for item in preview.skipped %}<li>{{ item }}</li>{% endfor %}</ul>
+                            </details>
+                            {% endif %}
+                            {% if preview.messages %}
+                            <details open>
+                                <summary>Требуют сверки ({{ preview.messages|length }})</summary>
+                                <ul>{% for item in preview.messages %}<li>{{ item }}</li>{% endfor %}</ul>
+                            </details>
+                            {% endif %}
+                            {% if skipped_categories %}
+                            <p>Категории вне импорта{% for category, count in skipped_categories %} · {{ category }} ({{ count }}){% endfor %}</p>
+                            {% endif %}
+                        </div>
+                        {% endif %}
+                        {% if draft_confirmation %}
+                        <input type="hidden" name="draft_confirmation" value="{{ draft_confirmation }}">
+                        {% endif %}
+                        <div class="deputy-dialog-actions">
+                            <button class="admin-button admin-button-primary" type="submit" data-upload-label="Сверить с заездом">
+                                {% if draft_confirmation %}Сохранить в план заезда{% else %}Сверить с заездом{% endif %}
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </section>
+    </main>
+</div>
+{% endblock %}

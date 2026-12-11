@@ -4,10 +4,11 @@ from datetime import date
 from hashlib import sha256
 from urllib.parse import quote, urlencode
 
+from django.core import signing
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count, Q
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
@@ -57,6 +58,10 @@ from .crew_excel_import import (
     MAX_FILE_SIZE,
     publish_crew_excel,
     read_crew_excel,
+)
+from .housing_crew_excel import (
+    CONFIRMATION_SALT as HOUSING_CREW_IMPORT_SALT,
+    build_housing_crew_import, confirm_housing_crew_import, housing_crew_import_snapshot,
 )
 from .models import (
     CrewPlan,
@@ -1521,6 +1526,54 @@ def deputy_mining_manager_export_view(request, plan_id):
     response['X-Content-Type-Options'] = 'nosniff'
     workbook.save(response)
     return response
+
+
+@never_cache
+@require_http_methods(['GET', 'POST'])
+def deputy_mining_manager_housing_import_view(request, board_id):
+    access = deputy_access_from_request(request)
+    if not access:
+        return redirect('role_home')
+    board = get_housing_workspace(access, str(board_id))
+    if board.state != board.State.DRAFT:
+        raise Http404
+    role = _role_from_request(request)
+    context = {'access': access, 'board': board, 'return_url': housing_crew_url(role.code, board=board)}
+    status = 200
+    if request.method == 'POST':
+        try:
+            upload = request.FILES.get('workbook')
+            if upload is None or not upload.name.lower().endswith('.xlsx'):
+                raise ValidationError('Выберите файл .xlsx с прошлой расстановкой.')
+            contents = upload.read(MAX_FILE_SIZE + 1)
+            grouped, skipped_categories = read_crew_excel(contents, allow_export=True)
+            confirmation = request.POST.get('draft_confirmation', '')
+            with transaction.atomic():
+                board = get_housing_workspace(access, str(board_id), lock=bool(confirmation))
+                if board.state != board.State.DRAFT:
+                    raise ValidationError('Вахта уже вышла из режима подготовки. Откройте свежий план.')
+                deputy = board.incoming_deputy
+                members = housing_crew_member_ids(board)
+                scope = _deputy_brigades(deputy)
+                if scope != ALL_BRIGADES:
+                    profiles = watch_profiles_on_date(board.arrival_from, members)
+                    extensions = _deputy_extensions(deputy, board.arrival_from, employee_ids=members)
+                    members = {pk for pk in members if pk in extensions or belongs_to_deputy_watch(profiles.get(pk), scope)}
+                preview = build_housing_crew_import(board, grouped, members)
+                digest = housing_crew_import_snapshot(board, access, sha256(contents).hexdigest(), preview)
+                context.update(preview=preview, skipped_categories=sorted(skipped_categories.items()))
+                if preview['assignments']:
+                    context['draft_confirmation'] = signing.dumps(digest, salt=HOUSING_CREW_IMPORT_SALT)
+                if confirmation:
+                    confirm_housing_crew_import(board, access, preview, snapshot=digest, confirmation=confirmation)
+                    context['saved_count'] = len(preview['assignments'])
+                    context.pop('draft_confirmation', None)
+        except ValidationError as error:
+            status = 409 if getattr(error, 'code', '') == 'stale_version' else 400
+            context['errors'] = error.messages
+            if status != 409:
+                context.pop('draft_confirmation', None)
+    return render(request, 'assignments/deputy_housing_crew_import.html', context, status=status)
 
 
 @require_http_methods(['GET', 'POST'])

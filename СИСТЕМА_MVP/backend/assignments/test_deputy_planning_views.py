@@ -122,6 +122,100 @@ class DeputyPlanningViewTests(TestCase):
             'preview': versions is None, 'versions': versions,
         }, content_type='application/json')
 
+    def _upload_previous_watch(self, board, workbook, confirmation=''):
+        return self.client.post(reverse('deputy_mining_manager_housing_import', args=[board.pk]), {
+            'workbook': SimpleUploadedFile('Прошлая расстановка.xlsx', workbook),
+            'draft_confirmation': confirmation,
+        })
+
+    def test_previous_watch_import_previews_only_arrivals_and_preserves_manual_assignments(self):
+        _, board, incoming, newcomer, outgoing_access, room = self.housing_workspaces()
+        operator, _ = self.create_employee_with_access(
+            'Машинист прошлого заезда', self.excavator_role, phone='+79000006019',
+            access_code='690019', position='Машинист экскаватора',
+        )
+        equipment_type = EquipmentType.objects.create(name='Экскаватор')
+        excavator = Equipment.objects.create(equipment_type=equipment_type, garage_number='5')
+        bed = PhysicalBed.objects.create(room=room, stable_id='qa-bed-3', block='A', position=3)
+        board.beds[bed.stable_id] = {'employee': operator.pk, 'shift': 'day'}
+        board.save(update_fields=['beds'])
+        current_url = reverse('deputy_mining_manager_placement')
+        button = 'Загрузить прошлую расстановку'
+        self.assertNotContains(self.client.get(current_url), button)
+        self.assertContains(self.client.get(current_url, {'housing': board.pk}), button)
+
+        workbook = self.crew_excel_bytes([
+            ['Самосвал', self.truck_1.garage_number, self.driver.full_name, ''],
+            ['Самосвал', self.truck_2.garage_number, '', incoming.full_name],
+            ['Экскаватор', excavator.garage_number, operator.full_name, ''],
+        ])
+        preview_response = self._upload_previous_watch(board, workbook)
+        self.assertEqual(preview_response.status_code, 200, preview_response.content)
+        preview = preview_response.context['preview']
+        self.assertEqual([seat.employee.pk for seat in preview['assignments']], [incoming.pk, operator.pk])
+        self.assertFalse(CrewPlan.objects.filter(housing_preparation=board, role=self.excavator_role).exists())
+        self.assertEqual(preview['unassigned'], [newcomer.full_name])
+        self.assertIn(self.driver.full_name, preview['skipped'][0])
+        plan = CrewPlan.objects.get(housing_preparation=board, role=self.driver_role)
+        self.assertFalse(plan.slots.exclude(employee=None).exists())
+
+        denied_client = Client()
+        self.authenticate(denied_client, outgoing_access)
+        self.assertEqual(denied_client.get(reverse('deputy_mining_manager_housing_import', args=[board.pk])).status_code, 404)
+        self.assertEqual(self.set_housing_seat(plan, newcomer, equipment=self.truck_1, shift='day').status_code, 200)
+        stale = self._upload_previous_watch(board, workbook, preview_response.context['draft_confirmation'])
+        self.assertEqual(stale.status_code, 409)
+        self.assertIsNone(plan.slots.get(equipment=self.truck_2, shift_type='night').employee_id)
+
+        saved = self._upload_previous_watch(board, workbook, stale.context['draft_confirmation'])
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertEqual(saved.context['saved_count'], 2)
+        excavator_seat = CrewPlanSlot.objects.get(
+            plan__housing_preparation=board, equipment=excavator, shift_type='day',
+        )
+        self.assertEqual(excavator_seat.employee_id, operator.pk)
+        self.assertEqual(plan.slots.get(equipment=self.truck_2, shift_type='night').employee_id, incoming.pk)
+        self.assertEqual(plan.slots.get(equipment=self.truck_1, shift_type='day').employee_id, newcomer.pk)
+        repeat = self._upload_previous_watch(board, workbook)
+        self.assertEqual(repeat.context['preview']['already'], 2)
+        self.assertNotIn('draft_confirmation', repeat.context)
+        self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.PUBLISHED).exists())
+        self.assertEqual(EquipmentAssignment.objects.get(pk=self.original_assignment.pk).employee_id, self.driver.pk)
+
+    def test_previous_watch_import_accepts_downloaded_report_with_secondary_seat(self):
+        from .deputy_views import build_deputy_crew_plan_workbook
+
+        _, board, incoming, trainee, _, _ = self.housing_workspaces()
+        old = self.create_draft()
+        old.slots.filter(equipment=self.truck_2, shift_type='night').update(employee=incoming, secondary_employee=trainee)
+        data = BytesIO()
+        build_deputy_crew_plan_workbook(old, actor=self.deputy).save(data)
+        preview = self._upload_previous_watch(board, data.getvalue())
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual([(seat.employee.pk, seat.position, seat.shift) for seat in preview.context['preview']['assignments']],
+                         [(incoming.pk, 'primary', 'night'), (trainee.pk, 'secondary', 'night')])
+        self.assertFalse(CrewPlan.objects.filter(housing_preparation=board).exists())
+        response = self._upload_previous_watch(board, data.getvalue(), preview.context['draft_confirmation'])
+        self.assertEqual(response.status_code, 200, response.content)
+        new_slot = CrewPlanSlot.objects.get(plan__housing_preparation=board, equipment=self.truck_2, shift_type='night')
+        self.assertEqual((new_slot.employee_id, new_slot.secondary_employee_id), (incoming.pk, trainee.pk))
+
+    def test_previous_watch_import_leaves_duplicates_and_occupied_seats_for_review(self):
+        _, board, incoming, newcomer, _, _ = self.housing_workspaces()
+        plan = self.housing_plan(board)
+        self.assertEqual(self.set_housing_seat(plan, newcomer, shift='day').status_code, 200)
+        workbook = self.crew_excel_bytes([
+            ['Самосвал', self.truck_1.garage_number, incoming.full_name, incoming.full_name],
+            ['Самосвал', self.truck_2.garage_number, incoming.full_name, ''],
+        ])
+        response = self._upload_previous_watch(board, workbook)
+        self.assertEqual(response.status_code, 200)
+        preview = response.context['preview']
+        self.assertEqual(preview['assignments'], [])
+        self.assertEqual(len(preview['messages']), 3)
+        self.assertNotIn('draft_confirmation', response.context)
+        self.assertEqual(plan.slots.get(equipment=self.truck_2, shift_type='day').employee_id, newcomer.pk)
+
     def test_bulk_shift_swap_moves_full_crews_and_unopened_category_in_draft(self):
         excavator_type = EquipmentType.objects.create(name='Экскаватор')
         excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='3')
