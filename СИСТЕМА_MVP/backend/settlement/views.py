@@ -1804,7 +1804,7 @@ def next_housing_import_view(request):
         'template_name': name or (draft.filename.rsplit('.', 1)[0][:128] if draft else ''),
         'recent': recent, 'error': error, 'preparation': board,
         'preparation_queue': queue,
-        'already_prepared': queue['total'] - queue['remaining'] if queue else 0,
+        'already_prepared': queue['total'] - queue['remaining'] - len(queue['excluded']) if queue else 0,
         'show_previous': source == 'previous' or request.GET.get('previous') == '1' or action in ('apply_to_preparation', 'save'),
         'show_upload': request.GET.get('upload') == '1' or uploading,
         'extension_form': extension_form, 'extension_error': extension_error,
@@ -2036,6 +2036,41 @@ def settlement_preparation_create_view(request):
     else:
         messages.error(request, ' '.join(message for field in form.errors.values() for message in field))
     return redirect(reverse('settlement_map') + '?mode=next')
+
+
+@require_POST
+def settlement_preparation_arrival_decision_view(request, board_id):
+    if not settlement_clerk_access_from_request(request):
+        return JsonResponse({'error': 'Нет доступа к расселению.'}, status=403)
+    key, action = request.POST.get('key'), request.POST.get('action')
+    if action not in ('exclude', 'restore') or not key or len(key) != 32:
+        return JsonResponse({'error': 'Проверьте выбранную строку списка заезда.'}, status=400)
+    board = get_object_or_404(HousingPreparation, pk=board_id, state=HousingPreparation.State.DRAFT)
+    storage = preparation_import_storage(board)
+    try:
+        with storage.locked(), transaction.atomic():
+            board = HousingPreparation.objects.select_for_update().get(pk=board.pk)
+            draft = storage.load()
+            if board.state != HousingPreparation.State.DRAFT or not draft or request.POST.get('revision') != draft.revision:
+                raise ValidationError('Список заезда изменился. Обновите страницу.')
+            queue = preparation_queue(board, draft)
+            group = 'rows' if action == 'exclude' else 'excluded'
+            if not queue or not any(row['key'] == key for row in queue[group]):
+                raise ValidationError('Строка изменилась. Откройте свежий список на карте.')
+            excluded = {row['key'] for row in queue['excluded']}
+            if action == 'exclude':
+                excluded.add(key)
+            else:
+                excluded.remove(key)
+            updated = draft.with_review({**draft.review, 'excluded_keys': sorted(excluded)})
+            queue = preparation_queue(board, updated)
+            queue_rows = render_to_string('settlement/_preparation_queue_rows.html', {'preparation_queue': queue})
+            storage.save(updated)
+    except ValidationError as error:
+        return JsonResponse({'error': ' '.join(error.messages)}, status=409)
+    except OSError:
+        return JsonResponse({'error': 'Не удалось сохранить решение. Повторите попытку.'}, status=503)
+    return JsonResponse({'remaining': queue['remaining'], 'queue_rows': queue_rows})
 
 
 @require_POST

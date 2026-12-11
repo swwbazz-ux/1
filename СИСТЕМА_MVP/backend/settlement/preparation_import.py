@@ -245,8 +245,12 @@ def preparation_queue(board, draft=None):
         return None
     seats = {seat['employee']: code for code, seat in board.beds.items()}
     linked_rows = {seat.get('arrival_key') for seat in board.beds.values()}
-    rows, ready = [], []
+    excluded_keys = set(draft.review.get('excluded_keys', ()))
+    rows, ready, excluded = [], [], []
     for row in draft.review['rows']:
+        if row['key'] in excluded_keys:
+            excluded.append(row)
+            continue
         employee = row['employee']
         if row['key'] in linked_rows or (employee and employee['id'] in seats):
             continue
@@ -271,7 +275,7 @@ def preparation_queue(board, draft=None):
         rows.append(current)
     _add_queue_profiles(board, rows)
     return {
-        'rows': rows, 'ready': ready, 'revision': draft.revision,
+        'rows': rows, 'ready': ready, 'excluded': excluded, 'revision': draft.revision,
         'total': len(draft.review['rows']), 'remaining': len(rows), 'review_count': len(rows) - len(ready),
     }
 

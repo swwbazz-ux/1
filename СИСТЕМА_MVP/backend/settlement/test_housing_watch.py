@@ -517,6 +517,56 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(board.state, HousingPreparation.State.DRAFT)
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
 
+    def test_clerk_excludes_and_restores_an_arrival_without_touching_beds(self):
+        board = self.create_board()
+        outgoing = self.stay.resident.employee
+        outgoing.personnel_number = '77008'
+        outgoing.save(update_fields=['personnel_number'])
+        original_stays = list(EmployeeBedOccupancy.objects.values())
+        seat_url = reverse('settlement_preparation_bed', args=[board.pk])
+        placed = self.client.post(seat_url, {
+            'bed': self.beds[1].stable_id, 'revision': board.revision, 'employee': self.person.pk,
+        })
+        self.assertEqual(placed.status_code, 200)
+        board.refresh_from_db()
+        original_beds = board.beds
+
+        workbook = Workbook()
+        workbook.active.append(['ФИО', 'Таб. №'])
+        workbook.active.append([outgoing.full_name, outgoing.personnel_number])
+        workbook.active.append([self.person.full_name, self.person.personnel_number])
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+        import_url = reverse('next_housing_import') + '?source=arrivals'
+        self.client.post(import_url, {
+            'action': 'preview', 'arrivals': SimpleUploadedFile('arrivals.xlsx', data.getvalue()),
+        })
+        queue = preparation_queue(board)
+        key = queue['rows'][0]['key']
+        decision_url = reverse('settlement_preparation_arrival_decision', args=[board.pk])
+        decision = {'key': key, 'revision': queue['revision'], 'action': 'exclude'}
+        excluded = self.client.post(decision_url, decision)
+        self.assertEqual(excluded.status_code, 200, excluded.content)
+        self.assertEqual(excluded.json()['remaining'], 0)
+        self.assertIn('Вернуть в список', excluded.json()['queue_rows'])
+        self.assertEqual(self.client.post(decision_url, decision).status_code, 409)
+
+        refreshed = self.client.get(reverse('settlement_map'), {'mode': 'next'}).context['preparation_queue']
+        self.assertEqual([row['key'] for row in refreshed['excluded']], [key])
+        self.assertEqual(refreshed['ready'], [])
+        self.assertEqual(self.client.get(import_url).context['already_prepared'], 1)
+        self.assertEqual(self.client.post(seat_url, {
+            'arrival_key': key, 'arrival_revision': refreshed['revision'],
+            'bed': self.beds[2].stable_id, 'revision': board.revision, 'employee': outgoing.pk,
+        }).status_code, 409)
+        restored = self.client.post(decision_url, {**decision, 'action': 'restore', 'revision': refreshed['revision']})
+        self.assertEqual(restored.status_code, 200, restored.content)
+        self.assertEqual(restored.json()['remaining'], 1)
+        board.refresh_from_db()
+        self.assertEqual(board.beds, original_beds)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original_stays)
+
     def test_queue_profiles_follow_directory_ids_and_keep_excel_separate(self):
         board = self.create_board()
         itr = PersonnelPosition.objects.create(code='qa-itr-queue', name='Инженер QA', settlement_category='itr')
