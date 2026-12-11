@@ -10,12 +10,11 @@
     const switcher = preview.querySelector("[data-downtime-preview-switch]");
     if (editor && sample) {
         if (switcher) {
-            const draftKey = "dispatcher-downtime-preview-draft";
+            const draftKey = `dispatcher-downtime-preview-draft:${location.pathname}`;
             const fields = ["name", "short_label"];
             try {
                 const pending = JSON.parse(sessionStorage.getItem(draftKey));
-                sessionStorage.removeItem(draftKey);
-                if (pending?.url === location.href) {
+                if (pending) {
                     fields.forEach(name => {
                         const field = editor.elements[name];
                         if (field && !field.disabled && name in pending.values) field.value = pending.values[name];
@@ -25,11 +24,9 @@
                     if (state && !state.matches(":disabled")) state.checked = true;
                 }
             } catch {
-                // Preview links remain usable when browser storage is unavailable.
+                // The editor remains usable when browser storage is unavailable.
             }
-            switcher.addEventListener("click", event => {
-                const link = event.target.closest("a");
-                if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            editor.addEventListener("input", () => {
                 const values = {};
                 fields.forEach(name => {
                     const field = editor.elements[name];
@@ -37,11 +34,18 @@
                 });
                 try {
                     sessionStorage.setItem(draftKey, JSON.stringify({
-                        url: link.href, values,
+                        values,
                         state: editor.querySelector('input[name="equipment_state"]:checked')?.value,
                     }));
                 } catch {
-                    // The link still performs its normal navigation.
+                    // The form still holds the entered values.
+                }
+            });
+            editor.addEventListener("submit", () => {
+                try {
+                    sessionStorage.removeItem(draftKey);
+                } catch {
+                    // The server can still process the submitted form.
                 }
             });
         }
