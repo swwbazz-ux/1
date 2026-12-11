@@ -2375,7 +2375,6 @@
             current.classList.remove("is-watch-drop-target");
             previewTransfer();
         });
-        root.querySelector("[data-deputy-watch-transfer]").addEventListener("click", previewTransfer);
         confirm.addEventListener("click", async function () {
             if (!transfer || saving || !dialog.open) return;
             saving = true;
