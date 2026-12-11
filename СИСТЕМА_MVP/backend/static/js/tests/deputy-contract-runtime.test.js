@@ -368,7 +368,9 @@ function createDeputyRuntime(options = {}) {
     const employeeList = new ElementStub("div", {"data-employee-list": ""});
     const employeeEmpty = new ElementStub("p", {"data-employee-empty": ""});
     const board = new ElementStub("div", {"data-assignment-board": ""});
-    const boardEmpty = new ElementStub("p", {"data-board-empty": ""});
+    const table = board.appendChild(new ElementStub("table"));
+    table.appendChild(new ElementStub("tbody"));
+    board.appendChild(new ElementStub("p", {"data-board-empty": ""}));
     const machineFilter = new ElementStub("input", {"data-seat-machine-filter": ""});
     const machineCount = new ElementStub("output", {"data-seat-machine-count": ""});
     const autosaveState = new ElementStub("span", {"data-autosave-state": ""});
@@ -382,7 +384,6 @@ function createDeputyRuntime(options = {}) {
         employeeList,
         employeeEmpty,
         board,
-        boardEmpty,
         machineFilter,
         machineCount,
         autosaveState,

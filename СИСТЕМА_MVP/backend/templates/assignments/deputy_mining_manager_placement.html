@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=5">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=6">
 {% endblock %}
 
 {% block body %}
@@ -207,15 +207,31 @@
             </aside>
 
             <section class="deputy-assignment-board" aria-label="Техника и смены">
-                <div class="deputy-mobile-shifts" aria-label="Показать смену" role="group">
-                    <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="day" aria-pressed="true">Первая смена</button>
-                    <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="night" aria-pressed="false">Вторая смена</button>
-                    <button type="button" class="admin-button admin-button-secondary deputy-swap-shifts" data-swap-shifts hidden>⇄ Поменять смены</button>
+                <div class="deputy-mobile-shifts" aria-label="Смены" role="group">
+                    <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="day" aria-pressed="true">Дневная смена</button>
+                    <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="night" aria-pressed="false">Ночная смена</button>
+                    {% if not placement_snapshot %}{% include "includes/deputy_swap_shifts_button.html" %}{% endif %}
                 </div>
                 <div class="deputy-board-scroll" id="deputy-seat-board" data-assignment-board data-visible-shift="day">
-                    <p class="deputy-loading-state">Загрузка техники…</p>
+                    <table class="deputy-assignment-table" aria-label="Расстановка по технике и сменам">
+                        <thead>
+                            <tr>
+                                <th scope="col">Техника</th>
+                                <th scope="col" class="deputy-shift-day">
+                                    <span class="deputy-shift-title">Дневная смена</span>
+                                </th>
+                                <th scope="col" class="deputy-shift-night" aria-labelledby="deputy-night-title">
+                                    <div class="deputy-shift-heading">
+                                        {% if not placement_snapshot %}{% include "includes/deputy_swap_shifts_button.html" %}{% endif %}
+                                        <span class="deputy-shift-title" id="deputy-night-title">Ночная смена</span>
+                                    </div>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody><tr><td colspan="3" class="deputy-loading-state">Загрузка техники…</td></tr></tbody>
+                    </table>
+                    <p class="deputy-empty-state deputy-board-empty" data-board-empty hidden>По выбранному фильтру техника не найдена.</p>
                 </div>
-                <p class="deputy-empty-state deputy-board-empty" data-board-empty hidden>По выбранному фильтру техника не найдена.</p>
             </section>
         </section>
 
@@ -265,14 +281,14 @@
 </dialog>
 
 {% if not placement_snapshot %}
-<dialog class="deputy-dialog deputy-seat-confirm" data-swap-shifts-dialog
+<dialog id="deputy-swap-dialog" class="deputy-dialog deputy-seat-confirm" data-swap-shifts-dialog
         aria-labelledby="deputy-swap-shifts-title" aria-describedby="deputy-swap-shifts-description">
     <header class="deputy-dialog-head">
         <div><h2 id="deputy-swap-shifts-title">Поменять смены по всей технике?</h2></div>
     </header>
     <div class="deputy-seat-confirm-content" id="deputy-swap-shifts-description">
         <p><strong data-swap-shifts-scope></strong></p>
-        <p>Первая смена станет второй, вторая — первой. Экипажи останутся на своих машинах.</p>
+        <p>Дневные экипажи перейдут в ночную смену, а ночные — в дневную. Каждый экипаж останется на своей машине.</p>
         <p class="deputy-seat-write-note" data-swap-shifts-note></p>
     </div>
     <footer class="deputy-dialog-actions">
@@ -448,6 +464,6 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261211-swap-shifts" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261211-day-night" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

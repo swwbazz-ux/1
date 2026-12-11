@@ -160,7 +160,7 @@
     var employeeCardNodes = new Map();
     var rosterExpiryTimer;
     var nextRosterExpiry = Infinity;
-    var boardBody = null;
+    var boardBody = board && board.querySelector("tbody");
     var activeEquipmentId = "";
     var dragSourceEquipmentId = "";
     var dragTargetEquipmentId = "";
@@ -2015,7 +2015,7 @@
     }
 
     function renderBoard(reuseNodes, context) {
-        if (!board) return;
+        if (!boardBody) return;
         context = context || searchContext();
         var rows = state.rows.filter(rowMatchesFilter);
         if (context.query && (!context.employeeMode || (peopleSearch && !peopleSearch.target()))) {
@@ -2026,44 +2026,14 @@
             var shown = new Set(rows.map(equipmentRowId));
             rows = rows.concat(state.rows.filter(function (row) { return !shown.has(equipmentRowId(row)); }));
         }
-        if (!rows.length) {
-            board.replaceChildren();
-            if (canSwapShifts()) board.appendChild(createSwapShiftsButton());
-            boardBody = null;
-            equipmentRowNodes = new Map();
-            if (boardEmpty) boardEmpty.hidden = false;
-            if (pickedSeat) filterSeatMachines();
-            return;
-        }
-        if (boardEmpty) boardEmpty.hidden = true;
-
-        var retainTable = reuseNodes && boardBody;
-        if (!retainTable) {
-            var table = createElement("table", "deputy-assignment-table");
-            var thead = document.createElement("thead");
-            var headRow = document.createElement("tr");
-            headRow.appendChild(createElement("th", "", "Техника"));
-            var firstSlots = rows[0].slots || [];
-            headRow.appendChild(createElement("th", "", firstSlots[0] && firstSlots[0].label || "Смена 1"));
-            var nightHeading = createElement("th", "", firstSlots[1] && firstSlots[1].label || "Смена 2");
-            if (canSwapShifts()) {
-                nightHeading.classList.add("deputy-shift-exchange");
-                nightHeading.appendChild(createSwapShiftsButton());
-            }
-            headRow.appendChild(nightHeading);
-            thead.appendChild(headRow);
-            table.appendChild(thead);
-            boardBody = document.createElement("tbody");
-            table.appendChild(boardBody);
-            board.replaceChildren(table);
-        }
+        if (boardEmpty) boardEmpty.hidden = rows.length > 0;
 
         var nextRowNodes = new Map();
         var rebuiltIds = [];
         var rowNodes = rows.map(function (row) {
             var id = equipmentRowId(row);
             var fingerprint = JSON.stringify(row);
-            var previous = retainTable && equipmentRowNodes.get(id);
+            var previous = reuseNodes && equipmentRowNodes.get(id);
             var entry = previous;
             if (!previous || previous.fingerprint !== fingerprint) {
                 entry = { node: createEquipmentRow(row), fingerprint: fingerprint, number: machineNumberKey(row.equipment.label) };
@@ -2073,7 +2043,7 @@
             return entry.node;
         });
         equipmentRowNodes = nextRowNodes;
-        if (retainTable) reconcileChildren(boardBody, rowNodes);
+        if (reuseNodes) reconcileChildren(boardBody, rowNodes);
         else boardBody.replaceChildren.apply(boardBody, rowNodes);
         rebuiltIds.forEach(syncEquipmentRowState);
         if (pickedSeat) filterSeatMachines();
@@ -2463,13 +2433,6 @@
             && !root.hasAttribute("data-deputy-snapshot"));
     }
 
-    function createSwapShiftsButton() {
-        var button = createElement("button", "admin-button admin-button-secondary deputy-swap-shifts", "⇄ Поменять смены");
-        button.type = "button";
-        button.setAttribute("data-swap-shifts", "");
-        return button;
-    }
-
     async function exchangeShifts(preview) {
         if (!canSwapShifts() || saving || categoryRequest) return;
         var endpoint = state.endpoints.swap_shifts;
@@ -2521,7 +2484,12 @@
             exchangeShifts(false);
         });
         swapShiftsDialog.addEventListener("close", function () {
-            if (!swapShiftsDialog.open) swapRequest = null;
+            if (swapShiftsDialog.open) return;
+            swapRequest = null;
+            var trigger = Array.from(root.querySelectorAll("[data-swap-shifts]:enabled")).find(function (button) {
+                return button.getClientRects().length > 0;
+            });
+            if (trigger) trigger.focus({preventScroll: true});
         });
     }
 
