@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from assignments.deputy_views import _deputy_brigades, deputy_access_from_request
+from assignments.deputy_views import _deputy_brigades, deputy_access_from_request, deputy_seat_transaction
 from core.production_time import production_work_date
 from rotations.models import ArrivalRosterRoutingRow
 from references.models import Equipment
@@ -58,6 +58,7 @@ class DraftChange(forms.Form):
 
 @require_http_methods(['GET', 'POST'])
 @never_cache
+@deputy_seat_transaction
 def watch_arrival_workspace(request, workspace):
     if workspace == 'timekeeper':
         access = timekeeper_app_access_from_request(request)

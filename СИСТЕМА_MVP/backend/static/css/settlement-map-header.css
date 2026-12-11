@@ -419,14 +419,14 @@
     line-height: 1.15;
 }
 
-.settlement-resident-lists :is([data-preparation-queue-open], [data-preparation-extensions]) {
+.settlement-resident-lists :is([data-preparation-queue-open], [data-preparation-watch-open], [data-preparation-extensions]) {
     display: flex;
     align-items: center;
     text-decoration: none;
 }
 
 [data-showing-preparation] .settlement-resident-lists:has([data-preparation-queue-open]) [data-unsettled-panel-toggle],
-.settlement-resident-lists :is([data-preparation-queue-open], [data-preparation-extensions])[hidden] { display: none; }
+.settlement-resident-lists :is([data-preparation-queue-open], [data-preparation-watch-open], [data-preparation-extensions])[hidden] { display: none; }
 .settlement-resident-lists .settlement-work-badge i { display: none; }
 .settlement-resident-lists .settlement-work-badge b { background: var(--admin-gray-soft); color: var(--admin-ink); }
 .settlement-resident-lists .settlement-watch-extensions summary { white-space: normal; }

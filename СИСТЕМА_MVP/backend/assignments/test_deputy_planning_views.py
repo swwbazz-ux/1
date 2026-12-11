@@ -2,7 +2,6 @@ import json
 import re
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
-from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,6 +32,7 @@ from shifts.models import EmployeeShift, EmployeeWatchShiftChange, WatchPeriod
 from users.active_role import ACTIVE_ROLE_GENERATION_SESSION_KEY
 from users.live_monitor import create_observer_token
 from users.models import (
+    DeputySeat,
     DriverPrimaryRegistration,
     Employee,
     EmployeeAccess,
@@ -70,11 +70,11 @@ class DeputyPlanningViewTests(TestCase):
         self.deputy.save(update_fields=['full_name'])
         incoming, _ = self.create_employee_with_access(
             'Входящий Тестовый Водитель', self.driver_role, phone='+79000006002',
-            access_code='690002', position='Водитель самосвала',
+            access_code='690002', position='Водитель самосвала', rotation='График №12 Бригада 1',
         )
         unassigned, _ = self.create_employee_with_access(
             'Свободный Тестовый Водитель', self.driver_role, phone='+79000006003',
-            access_code='690003', position='Водитель самосвала',
+            access_code='690003', position='Водитель самосвала', rotation='График №12 Бригада 1',
         )
         day = production_work_date()
         room = PhysicalRoom.objects.create(
@@ -85,13 +85,16 @@ class DeputyPlanningViewTests(TestCase):
             PhysicalBed.objects.create(room=room, stable_id=f'qa-bed-{position}', block='A', position=position)
             for position in (1, 2)
         ]
+        DeputySeat.objects.filter(employee=self.deputy).update(employee=None)
+        DeputySeat.objects.update_or_create(code='a', defaults={'employee': outgoing})
+        DeputySeat.objects.update_or_create(code='b', defaults={'employee': self.deputy})
         current = HousingPreparation.objects.create(
-            outgoing_deputy=self.deputy, incoming_deputy=outgoing,
+            outgoing_deputy=self.deputy, incoming_deputy=outgoing, outgoing_watch_seat='b', incoming_watch_seat='a',
             arrival_from=day, arrival_until=day, created_by=outgoing_access, state=HousingPreparation.State.ACTIVE,
             beds={beds[0].stable_id: {'employee': self.driver.pk, 'shift': 'day'}},
         )
         future = HousingPreparation.objects.create(
-            outgoing_deputy=outgoing, incoming_deputy=self.deputy,
+            outgoing_deputy=outgoing, incoming_deputy=self.deputy, outgoing_watch_seat='a', incoming_watch_seat='b',
             arrival_from=day, arrival_until=day + timedelta(days=2), created_by=outgoing_access,
             beds={
                 beds[0].stable_id: {'employee': incoming.pk, 'shift': 'day'},
@@ -132,7 +135,7 @@ class DeputyPlanningViewTests(TestCase):
         _, board, incoming, newcomer, outgoing_access, room = self.housing_workspaces()
         operator, _ = self.create_employee_with_access(
             'Машинист прошлого заезда', self.excavator_role, phone='+79000006019',
-            access_code='690019', position='Машинист экскаватора',
+            access_code='690019', position='Машинист экскаватора', rotation='График №12 Бригада 1',
         )
         equipment_type = EquipmentType.objects.create(name='Экскаватор')
         excavator = Equipment.objects.create(equipment_type=equipment_type, garage_number='5')
@@ -323,8 +326,8 @@ class DeputyPlanningViewTests(TestCase):
         self.assertTemplateUsed(regular, 'assignments/deputy_mining_manager_placement.html')
         self.assertTemplateUsed(prepared, 'assignments/deputy_mining_manager_placement.html')
         self.assertContains(prepared, 'Действующая вахта')
-        self.assertContains(prepared, '<strong>Арбузов</strong>', html=True)
-        self.assertContains(prepared, '<strong>Косарев</strong>', html=True)
+        self.assertContains(prepared, '<strong>Вахта №1 · Арбузов</strong>', html=True)
+        self.assertContains(prepared, '<strong>Вахта №2 · Косарев</strong>', html=True)
         self.assertContains(prepared, 'Чтобы перенести всю расстановку, перетащите карточку вахты на «Действующую вахту».')
         self.assertNotContains(prepared, 'Проекты заезда')
         self.assertContains(self.client.get(reverse('deputy_mining_manager_reports')), 'Проекты заезда по бригадам')
@@ -361,6 +364,27 @@ class DeputyPlanningViewTests(TestCase):
             'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
             'employee_id': incoming.pk, 'shift_type': 'night',
         }, content_type='application/json').status_code, 404)
+
+    def test_incoming_deputy_seat_passes_housing_plan_to_successor(self):
+        current, future, incoming, _, _, _ = self.housing_workspaces()
+        plan = self.housing_plan(future)
+        self.assertEqual(self.set_housing_seat(plan, incoming).status_code, 200)
+        successor, access = self.create_employee_with_access(
+            'Преемник вахты QA', self.deputy_role, phone='+79000006091', access_code='690091',
+        )
+        DeputySeat.objects.filter(code='b').update(employee=successor)
+        url = reverse('deputy_mining_manager_placement_data')
+        self.assertIn(self.client.get(url, {'housing': future.pk}).status_code, (403, 404))
+        admin_role, _ = Role.objects.get_or_create(code='admin', defaults={'name': 'Администратор'})
+        EmployeeAccess.objects.create(employee=successor, role=admin_role, access_code='690092',
+                                      status=EmployeeAccess.Status.ACTIVATED)
+        self.authenticate(self.client, access)
+        payload = self.client.get(url, {'housing': future.pk}).json()['payload']
+        self.assertEqual(payload['plan']['id'], plan.pk)
+        self.assertEqual(self.client.get(url, {'housing': current.pk}).status_code, 404)
+        plan.refresh_from_db()
+        self.assertTrue(plan.slots.filter(employee=incoming, equipment=self.truck_2).exists())
+        self.assertEqual(future.incoming_deputy_id, self.deputy.pk)
 
     def test_housing_activation_keeps_beds_and_daily_crew_and_allows_explicit_transfer(self):
         current, future, incoming, _, clerk_access, room = self.housing_workspaces()
@@ -506,6 +530,7 @@ class DeputyPlanningViewTests(TestCase):
         self.publish(original)
         other = Employee.objects.create(
             full_name='Резервов Проверочный Водитель', status=Employee.Status.ACTIVE,
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3,
             work_category=Employee.WorkCategory.DRIVER,
         )
         draft = self.create_draft()
@@ -575,6 +600,7 @@ class DeputyPlanningViewTests(TestCase):
         day = production_work_date(moment)
         person = Employee.objects.create(
             full_name='Проверкин Тестовый Водитель', status=Employee.Status.ACTIVE,
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3,
             work_category=Employee.WorkCategory.DRIVER,
         )
         url = reverse('deputy_off_equipment')
@@ -622,6 +648,7 @@ class DeputyPlanningViewTests(TestCase):
     def test_reserve_is_cleared_only_when_the_crew_is_published(self):
         person = Employee.objects.create(
             full_name='Резервов Тестовый Водитель', status=Employee.Status.ACTIVE,
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3,
             work_category=Employee.WorkCategory.DRIVER,
         )
         day = production_work_date()
@@ -661,6 +688,7 @@ class DeputyPlanningViewTests(TestCase):
             phone='+79000000010',
             access_code='610001',
         )
+        DeputySeat.objects.update_or_create(code='a', defaults={'employee': self.deputy})
         self.driver, self.driver_access = self.create_employee_with_access(
             'Иванов Сергей Петрович',
             self.driver_role,
@@ -668,7 +696,7 @@ class DeputyPlanningViewTests(TestCase):
             access_code='210001',
             personnel_number='Т-001',
             position='Водитель самосвала',
-            rotation='Бригада 1',
+            rotation='График №12/1 Бригада 1',
         )
 
         self.truck_type = EquipmentType.objects.create(name='Самосвал')
@@ -714,6 +742,8 @@ class DeputyPlanningViewTests(TestCase):
         access_code,
         **employee_fields,
     ):
+        if role != self.deputy_role and not {'rotation', 'brigade_number', 'work_schedule'}.intersection(employee_fields):
+            employee_fields['rotation'] = 'График №12/1 Бригада 1'
         employee = Employee.objects.create(
             full_name=full_name,
             phone=phone,
@@ -764,6 +794,69 @@ class DeputyPlanningViewTests(TestCase):
                 **(selections or {}),
             },
         )
+
+    def test_new_schedule_assigns_later_hires_to_one_deputy_without_a_brigade(self):
+        from rotations.employee_watch_profile_changes import watch_profiles_on_date
+        from users.watch_rules import save_watch_rules, watch_rule_editor
+
+        today = timezone.localdate()
+        schedule = WorkSchedule.objects.create(code='new_schedule_17', name='Новый график №17', brigade_count=0)
+        first_hire, _ = self.create_employee_with_access(
+            'Первый водитель нового графика', self.driver_role, phone='+79000009511', access_code='910511',
+            work_schedule=schedule,
+        )
+        other, other_access = self.create_employee_with_access(
+            'Второй заместитель по должности', self.deputy_role, phone='+79000009512', access_code='910512',
+        )
+        DeputySeat.objects.filter(code='b').update(employee=other)
+        admin_role, _ = Role.objects.get_or_create(code='admin', defaults={'name': 'Администратор'})
+        _, admin_access = self.create_employee_with_access(
+            'Администратор графиков', admin_role, phone='+79000009513', access_code='910513',
+        )
+        self.assertFalse(watch_profiles_on_date(today, [first_hire.pk])[first_hire.pk].watch_seat)
+        save_watch_rules(effective_from=today, changes={schedule.code: {0: 'b'}},
+                         expected_revision=watch_rule_editor(today)['revision'], actor_access_id=admin_access.pk)
+        later_hire, _ = self.create_employee_with_access(
+            'Новый водитель после привязки', self.driver_role, phone='+79000009514', access_code='910514',
+            work_schedule=schedule, hired_at=today,
+        )
+        workers = {first_hire.pk, later_hire.pk}
+        url = reverse('deputy_placement_people')
+        with patch('assignments.deputy_views.production_work_date', return_value=today), patch(
+            'assignments.crew_search.production_work_date', return_value=today,
+        ):
+            self.assertTrue(workers.isdisjoint(row['id'] for row in self.client.get(url).json()['people']))
+            self.authenticate(self.client, other_access)
+            self.assertTrue(workers.issubset(row['id'] for row in self.client.get(url).json()['people']))
+        before = watch_profiles_on_date(today - timedelta(days=1), workers)
+        self.assertTrue(all(not profile.watch_seat for profile in before.values()))
+        self.original_assignment.refresh_from_db()
+        self.assertIsNone(self.original_assignment.ended_at)
+
+    def test_successor_inherits_only_numbered_watch_without_changing_assignments(self):
+        successor, access = self.create_employee_with_access(
+            'Руководитель с другой фамилией', self.deputy_role, phone='+79000009051', access_code='910051',
+        )
+        other, _ = self.create_employee_with_access(
+            'Водитель другой вахты', self.driver_role, phone='+79000009052', access_code='910052',
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=1,
+        )
+        own, _ = self.create_employee_with_access(
+            'Водитель первой вахты', self.driver_role, phone='+79000009053', access_code='910053',
+            work_schedule=WorkSchedule.objects.get(code='schedule_11'), brigade_number=2,
+        )
+        url = reverse('deputy_placement_people')
+        DeputySeat.objects.filter(code='a').update(employee=successor)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.authenticate(self.client, access)
+        visible = {row['id'] for row in self.client.get(url).json()['people']}
+        self.assertIn(own.pk, visible)
+        self.assertNotIn(other.pk, visible)
+        denied = self.upload_crew_excel([['Самосвал', self.truck_2.garage_number, other.full_name, None]])
+        self.assertContains(denied, 'не входит в эту вахту', status_code=400)
+        self.original_assignment.refresh_from_db()
+        self.assertIsNone(self.original_assignment.ended_at)
+        self.assertEqual(self.original_assignment.equipment_id, self.truck_1.pk)
 
     def test_excel_import_publishes_a_swap_and_repeat_is_a_no_op(self):
         second, _ = self.create_employee_with_access(
@@ -906,7 +999,7 @@ class DeputyPlanningViewTests(TestCase):
         self.set_watch_shift(self.driver, effective_on=day + timedelta(days=1), shift_type='night')
         worker, _ = self.create_employee_with_access(
             'Резервов Тестовый Водитель', self.driver_role, phone='+79000000423', access_code='210423',
-            brigade_number=1, personnel_number='DUTY-423',
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3, personnel_number='DUTY-423',
         )
         CrewOffEquipment.objects.create(
             work_date=day, employee=worker, status=OffEquipmentStatus.RESERVE, shift_type='night',
@@ -930,32 +1023,29 @@ class DeputyPlanningViewTests(TestCase):
         review, suspended, other_brigade = [
             Employee.objects.create(
                 full_name=name, personnel_position=position, brigade_number=brigade,
+                work_schedule=WorkSchedule.objects.get(code='schedule_12'),
                 status=Employee.Status.ACTIVE,
             ) for name, brigade in [
-                ('Мальков Иван Петрович', 1), ('Мальков Пётр Иванович', 1), ('Мальков Олег Игоревич', 3),
+                ('Мальков Иван Петрович', 3), ('Мальков Пётр Иванович', 3), ('Мальков Олег Игоревич', 1),
             ]
         ]
         CrewOffEquipment.objects.create(
             work_date=day, employee=suspended, status=OffEquipmentStatus.SUSPENDED,
         )
         url = reverse('deputy_placement_people')
-        with patch.dict('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {
-            sha256(f'{self.deputy.personnel_number}|{self.deputy.full_name.casefold()}'.encode()).hexdigest():
-                ('1', '2'),
-        }):
-            entries = {row['id']: row for row in self.client.get(url).json()['people']}
-            for worker, label in [
-                (review, 'Требует уточнения'), (suspended, 'Отстранён от управления техникой'),
-            ]:
-                self.assertEqual(entries[worker.pk]['off_equipment'], label)
-                self.assertEqual(entries[worker.pk]['places'], [])
-                self.assertEqual(entries[worker.pk]['roles'], [])
-                page = self.client.get(reverse('deputy_off_equipment'), {'q': worker.full_name})
-                self.assertContains(page, f'id="duty-employee-{worker.pk}"')
-                spelling = worker.full_name.lower().replace('ё', 'е')
-                self.assertContains(self.client.get(reverse('deputy_off_equipment'), {'q': spelling}),
-                                    f'id="duty-employee-{worker.pk}"')
-            self.assertNotIn(other_brigade.pk, entries)
+        entries = {row['id']: row for row in self.client.get(url).json()['people']}
+        for worker, label in [
+            (review, 'Требует уточнения'), (suspended, 'Отстранён от управления техникой'),
+        ]:
+            self.assertEqual(entries[worker.pk]['off_equipment'], label)
+            self.assertEqual(entries[worker.pk]['places'], [])
+            self.assertEqual(entries[worker.pk]['roles'], [])
+            page = self.client.get(reverse('deputy_off_equipment'), {'q': worker.full_name})
+            self.assertContains(page, f'id="duty-employee-{worker.pk}"')
+            spelling = worker.full_name.lower().replace('ё', 'е')
+            self.assertContains(self.client.get(reverse('deputy_off_equipment'), {'q': spelling}),
+                                f'id="duty-employee-{worker.pk}"')
+        self.assertNotIn(other_brigade.pk, entries)
         history = self.client.get(url, {'date': (day - timedelta(days=1)).isoformat()}).json()
         self.assertNotIn(review.pk, {row['id'] for row in history['people']})
         self.assertFalse(CrewPlan.objects.exists())
@@ -1029,7 +1119,8 @@ class DeputyPlanningViewTests(TestCase):
 
     def test_factual_excel_duplicates_between_tabs_roll_back_the_whole_workbook(self):
         call_command('prepare_deputy_fleet')
-        person = Employee.objects.create(full_name='Проверочный Рабочий Участка', status=Employee.Status.ACTIVE)
+        person = Employee.objects.create(full_name='Проверочный Рабочий Участка', status=Employee.Status.ACTIVE,
+                                         work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3)
         rows = [['Вахтовый автобус', '103', person.full_name, None], ['Каток', '', person.full_name, None]]
         response = self.client.post(reverse('deputy_mining_manager_import'), {
             'work_date': production_work_date().isoformat(), 'factual': '1',
@@ -1042,7 +1133,8 @@ class DeputyPlanningViewTests(TestCase):
 
     def test_excel_can_release_previous_factual_place_later_in_same_workbook(self):
         call_command('prepare_deputy_fleet')
-        person = Employee.objects.create(full_name='Переводимый Рабочий Участка', status=Employee.Status.ACTIVE)
+        person = Employee.objects.create(full_name='Переводимый Рабочий Участка', status=Employee.Status.ACTIVE,
+                                         work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3)
 
         def publish(rows):
             response = self.client.post(reverse('deputy_mining_manager_import'), {
@@ -1075,7 +1167,7 @@ class DeputyPlanningViewTests(TestCase):
     def test_manual_factual_placement_publishes_with_nonblocking_specialization_warning(self):
         person, _ = self.create_employee_with_access(
             'Машинист из фактической смены', self.excavator_role,
-            phone='+79000000091', access_code='219991', rotation='Бригада 1',
+            phone='+79000000091', access_code='219991', rotation='График №12/1 Бригада 1',
         )
         placement_url = reverse('deputy_mining_manager_placement')
         response = self.client.get(placement_url)
@@ -1117,6 +1209,7 @@ class DeputyPlanningViewTests(TestCase):
         position = PersonnelPosition.objects.get(default_specialization=specialization)
         person = Employee.objects.create(
             full_name='Водитель из фактической смены', personnel_position=position, status=Employee.Status.ACTIVE,
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3,
         )
         plan = self.create_draft()
         url = reverse('deputy_mining_manager_placement')
@@ -1161,6 +1254,7 @@ class DeputyPlanningViewTests(TestCase):
         position = PersonnelPosition.objects.get(name='Водитель автомобиля грузового')
         person = Employee.objects.create(
             full_name='Тестовый водитель грузового автомобиля', personnel_position=position, status=Employee.Status.ACTIVE,
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3,
         )
         correct = ProductionSpecialization.objects.get(code='cargo_kdm_driver')
         wrong = ProductionSpecialization.objects.get(code='cargo_prm_driver')
@@ -1201,7 +1295,8 @@ class DeputyPlanningViewTests(TestCase):
         self.assertFalse(EquipmentAssignment.objects.filter(employee=person).exists())
 
     def test_reported_truck_driver_has_no_operational_grant(self):
-        person = Employee.objects.create(full_name='Тестовый водитель без специализации', status=Employee.Status.ACTIVE)
+        person = Employee.objects.create(full_name='Тестовый водитель без специализации', status=Employee.Status.ACTIVE,
+                                         work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3)
         response = self.client.post(reverse('deputy_mining_manager_import'), {
             'work_date': production_work_date().isoformat(), 'factual': '1',
             'workbook': SimpleUploadedFile('Расстановка.xlsx', self.crew_excel_bytes([
@@ -1230,6 +1325,24 @@ class DeputyPlanningViewTests(TestCase):
         self.assertFalse(CrewPlan.objects.filter(published_at__isnull=False).exists())
         self.original_assignment.refresh_from_db()
         self.assertIsNone(self.original_assignment.ended_at)
+
+    def test_excel_namesakes_offer_only_own_watch_and_still_require_explicit_selection(self):
+        name = 'Однофамилов Тестовый Кандидат'
+        schedule = WorkSchedule.objects.get(code='schedule_12')
+        own, _ = self.create_employee_with_access(name, self.driver_role, phone='+79000008331', access_code='qa831',
+                                                  work_schedule=schedule, brigade_number=3, personnel_number='Q-331')
+        foreign, _ = self.create_employee_with_access(name, self.driver_role, phone='+79000008332', access_code='qa832',
+                                                      work_schedule=schedule, brigade_number=1, personnel_number='Q-332')
+        rows = [['Самосвал', self.truck_2.garage_number, name, None]]
+        for choices in ({}, {'employee_C2_1': str(foreign.pk)}):
+            page = self.upload_crew_excel(rows, selections=choices)
+            self.assertContains(page, own.personnel_number, status_code=422)
+            self.assertNotContains(page, foreign.personnel_number, status_code=422)
+            self.assertEqual([employee.pk for employee in page.context['employee_choices'][0]['options']], [own.pk])
+            self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.PUBLISHED).exists())
+        self.assertContains(self.upload_crew_excel(rows, selections={'employee_C2_1': str(own.pk)}),
+                            'Расстановка опубликована')
+        self.assertEqual(get_active_equipment_assignment(own, 'driver').equipment_id, self.truck_2.pk)
 
     def test_excel_employee_choice_is_explicit_and_carried_into_draft_confirmation(self):
         plan = self.create_draft()
@@ -1325,6 +1438,7 @@ class DeputyPlanningViewTests(TestCase):
         )
         assistant = Employee.objects.create(
             full_name='Помощник Иван Викторович',
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3,
             status=Employee.Status.ACTIVE,
             base_specialization=ProductionSpecialization.objects.get(code='assistant_excavator_operator'),
         )
@@ -1784,6 +1898,7 @@ class DeputyPlanningViewTests(TestCase):
         generic_driver_position = PersonnelPosition.objects.get(name='Водитель автомобиля грузового')
         candidate = Employee.objects.create(
             full_name='Петров Водитель КДМ',
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3,
             phone='+79000000020',
             status=Employee.Status.ACTIVE,
             personnel_position=generic_driver_position,
@@ -2153,6 +2268,7 @@ class DeputyPlanningViewTests(TestCase):
             'Руководитель принимающей вахты', self.deputy_role, phone='+79000102003',
             access_code='620003', watch_composition=composition,
         )
+        DeputySeat.objects.filter(code='a').update(employee=self.deputy)
         self.authenticate(self.client, self.deputy_access)
         period = WatchPeriod.objects.create(
             name='Вахта для продления', starts_on=work_date, ends_on=work_date, watch_composition=composition,
@@ -2172,7 +2288,7 @@ class DeputyPlanningViewTests(TestCase):
         ]):
             person, _ = self.create_employee_with_access(
                 label, self.driver_role, phone=f'+7900010100{index}', access_code=f'29000{index}',
-                rotation=f'Бригада {brigade}',
+                rotation=f'График №12/1 Бригада {brigade}',
             )
             people[label] = person
             if status:
@@ -2190,104 +2306,144 @@ class DeputyPlanningViewTests(TestCase):
         people = self.create_watch_roster()
         excavator_operator, _ = self.create_employee_with_access(
             'Машинист чужой вахты', self.excavator_role, phone='+79000102001', access_code='620002',
-            rotation='Бригада 3',
+            rotation='График №12/1 Бригада 3',
         )
         other_deputy, other_access = self.create_employee_with_access(
             'Второй заместитель', self.deputy_role, phone='+79000102000', access_code='620001',
         )
 
-        def test_identity(employee):
-            return sha256(f'|{employee.full_name.casefold()}'.encode()).hexdigest()
-
-        watch_map = {test_identity(self.deputy): ('1', '2'), test_identity(other_deputy): ('3', '4')}
+        DeputySeat.objects.update_or_create(code='b', defaults={'employee': other_deputy})
         url = reverse('deputy_mining_manager_placement')
-        with patch('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', watch_map):
-            response = self.client.get(url)
-            self.assertNotContains(response, 'data-brigade-filter="3"')
-            payload = response.context['planning_payload']
-            self.assertEqual({item['full_name'] for item in payload['employees']}, {'Своя', 'Продление'})
-            self.assertContains(response, 'data-brigade-filter="watch" aria-pressed="true"')
-            self.assertNotContains(response, 'data-brigade-filter="all"')
-            self.assertEqual(payload['other_watch_employees'], [])
-            search_url = reverse('deputy_placement_people')
-            searchable_ids = {row['id'] for row in self.client.get(search_url).json()['people']}
-            self.assertIn(people['Продление'].pk, searchable_ids)
-            self.assertNotIn(people['Чужая'].pk, searchable_ids)
-            self.assertNotIn(excavator_operator.pk, searchable_ids)
+        response = self.client.get(url)
+        self.assertNotContains(response, 'data-brigade-filter="3"')
+        payload = response.context['planning_payload']
+        self.assertEqual({item['full_name'] for item in payload['employees']}, {'Своя', 'Продление'})
+        self.assertContains(response, 'data-brigade-filter="watch" aria-pressed="true"')
+        self.assertNotContains(response, 'data-brigade-filter="all"')
+        self.assertEqual(payload['other_watch_employees'], [])
+        search_url = reverse('deputy_placement_people')
+        searchable_ids = {row['id'] for row in self.client.get(search_url).json()['people']}
+        self.assertIn(people['Продление'].pk, searchable_ids)
+        self.assertNotIn(people['Чужая'].pk, searchable_ids)
+        self.assertNotIn(excavator_operator.pk, searchable_ids)
 
-            other_period = WatchPeriod.objects.create(
-                name='Другая принимающая вахта', starts_on=work_date, ends_on=work_date,
-                watch_composition=WatchComposition.objects.create(name='Другой состав', code='qa-extension-other'),
-            )
-            other_cycle = RotationCollectionCycle.objects.create(
-                name='Другой сбор', target_watch_period=other_period, response_deadline=timezone.now(),
-            )
-            WatchExtensionCase.objects.create(
-                response=RotationResponse.objects.create(cycle=other_cycle, employee=people['Чужая']),
-                extension_start=work_date, extension_end=work_date, decision_status='approved',
-                decision_by=self.deputy, decision_at=timezone.now(),
-            )
-            refreshed = self.client.get(url).context['planning_payload']
-            self.assertNotIn(people['Чужая'].pk, {item['id'] for item in refreshed['employees']})
-            searchable_ids = {row['id'] for row in self.client.get(search_url).json()['people']}
-            self.assertNotIn(people['Чужая'].pk, searchable_ids)
-            extension = next(item for item in payload['employees'] if item['id'] == people['Продление'].pk)
-            expiry = datetime.combine(work_date + timedelta(days=1), time(7), ZoneInfo('Asia/Vladivostok'))
-            self.assertEqual(extension['extension_expires_at'], expiry.isoformat())
-            plan = CrewPlan.objects.get(pk=payload['plan']['id'])
-            blocked = self.client.post(reverse('deputy_mining_manager_slot'), {
-                'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
-                'shift_type': WorkShiftType.SHIFT_2, 'employee_id': people['Ожидание'].pk,
-            }, content_type='application/json')
-            self.assertEqual(blocked.status_code, 400)
-            for shift in (WorkShiftType.SHIFT_1, WorkShiftType.SHIFT_2):
-                saved, plan = self.autosave_slot(plan, equipment=self.truck_2, shift_type=shift, employee=people['Продление'])
-                board = saved.json()['payload']
-                self.assertEqual(board['brigades'], ['1', '2'])
-                slot = next(slot for row in board['rows'] for slot in row['slots']
-                            if slot['employee'] and slot['employee']['id'] == people['Продление'].pk)
-                self.assertEqual(slot['shift_type'], shift)
-                self.assertEqual(slot['employee']['extension_until'], work_date.strftime('%d.%m.%Y'))
-            self.authenticate(self.client, other_access)
-            response = self.client.get(url)
-            self.assertNotContains(response, 'data-brigade-filter="1"')
-            board = response.context['planning_payload']
-            self.assertEqual({item['full_name'] for item in board['employees']},
-                             {'Чужая', 'Ожидание', 'Отказ', 'Истекло', 'Будущее'})
-            self.assertFalse(any(item['extension_until'] for item in board['employees']))
-            self.assertEqual(board['summary']['assigned_count'], 2)
+        other_period = WatchPeriod.objects.create(
+            name='Другая принимающая вахта', starts_on=work_date, ends_on=work_date,
+            watch_composition=WatchComposition.objects.create(name='Другой состав', code='qa-extension-other'),
+        )
+        other_cycle = RotationCollectionCycle.objects.create(
+            name='Другой сбор', target_watch_period=other_period, response_deadline=timezone.now(),
+        )
+        WatchExtensionCase.objects.create(
+            response=RotationResponse.objects.create(cycle=other_cycle, employee=people['Чужая']),
+            extension_start=work_date, extension_end=work_date, decision_status='approved',
+            decision_by=self.deputy, decision_at=timezone.now(),
+        )
+        refreshed = self.client.get(url).context['planning_payload']
+        self.assertNotIn(people['Чужая'].pk, {item['id'] for item in refreshed['employees']})
+        searchable_ids = {row['id'] for row in self.client.get(search_url).json()['people']}
+        self.assertNotIn(people['Чужая'].pk, searchable_ids)
+        extension = next(item for item in payload['employees'] if item['id'] == people['Продление'].pk)
+        expiry = datetime.combine(work_date + timedelta(days=1), time(7), ZoneInfo('Asia/Vladivostok'))
+        self.assertEqual(extension['extension_expires_at'], expiry.isoformat())
+        plan = CrewPlan.objects.get(pk=payload['plan']['id'])
+        blocked = self.client.post(reverse('deputy_mining_manager_slot'), {
+            'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
+            'shift_type': WorkShiftType.SHIFT_2, 'employee_id': people['Ожидание'].pk,
+        }, content_type='application/json')
+        self.assertEqual(blocked.status_code, 400)
+        for shift in (WorkShiftType.SHIFT_1, WorkShiftType.SHIFT_2):
+            saved, plan = self.autosave_slot(plan, equipment=self.truck_2, shift_type=shift, employee=people['Продление'])
+            board = saved.json()['payload']
+            self.assertEqual(board['brigades'], ['1', '2'])
+            slot = next(slot for row in board['rows'] for slot in row['slots']
+                        if slot['employee'] and slot['employee']['id'] == people['Продление'].pk)
+            self.assertEqual(slot['shift_type'], shift)
+            self.assertEqual(slot['employee']['extension_until'], work_date.strftime('%d.%m.%Y'))
+        self.authenticate(self.client, other_access)
+        response = self.client.get(url)
+        self.assertNotContains(response, 'data-brigade-filter="1"')
+        board = response.context['planning_payload']
+        self.assertEqual({item['full_name'] for item in board['employees']},
+                         {'Чужая', 'Ожидание', 'Отказ', 'Истекло', 'Будущее'})
+        self.assertFalse(any(item['extension_until'] for item in board['employees']))
+        self.assertEqual(board['summary']['assigned_count'], 2)
 
     def test_deputy_can_move_current_crew_for_other_or_unclassified_brigade(self):
         plan = self.create_draft()
-        identity = sha256(f'|{self.deputy.full_name.casefold()}'.encode()).hexdigest()
-        with patch('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {identity: ('1', '2')}):
-            for index, (rotation, shift) in enumerate([
-                ('Бригада 3', WorkShiftType.SHIFT_1),
-                ('', WorkShiftType.SHIFT_2),
-            ]):
-                person, _ = self.create_employee_with_access(
-                    f'Машинист тестовый {index}', self.driver_role,
-                    phone=f'+7900010410{index}', access_code=f'62002{index}', rotation=rotation,
-                )
-                plan.slots.filter(equipment=self.truck_2, shift_type=shift).update(employee=person)
-                _, plan = self.autosave_slot(plan, equipment=self.truck_1, shift_type=shift, employee=person)
-                self.assertEqual(plan.slots.filter(employee=person).count(), 1)
-                self.assertTrue(plan.slots.filter(equipment=self.truck_1, shift_type=shift, employee=person).exists())
-
-            other, _ = self.create_employee_with_access(
-                'Свободный сотрудник другой вахты', self.driver_role,
-                phone='+79000104001', access_code='620012', rotation='Бригада 3',
+        for index, (rotation, shift) in enumerate([
+            ('Бригада 3', WorkShiftType.SHIFT_1),
+            ('', WorkShiftType.SHIFT_2),
+        ]):
+            person, _ = self.create_employee_with_access(
+                f'Машинист тестовый {index}', self.driver_role,
+                phone=f'+7900010410{index}', access_code=f'62002{index}', rotation=rotation,
             )
-            denied = self.client.post(reverse('deputy_mining_manager_slot'), {
-                'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
-                'shift_type': WorkShiftType.SHIFT_2, 'employee_id': other.pk,
-                'source_equipment_id': self.truck_1.pk, 'source_shift_type': WorkShiftType.SHIFT_1,
-            }, content_type='application/json')
-            self.assertEqual(denied.status_code, 400)
-            self.assertIn('нет согласованного продления', denied.json()['error'])
-            self.assertFalse(plan.slots.filter(employee=other).exists())
+            plan.slots.filter(equipment=self.truck_2, shift_type=shift).update(employee=person)
+            _, plan = self.autosave_slot(plan, equipment=self.truck_1, shift_type=shift, employee=person)
+            self.assertEqual(plan.slots.filter(employee=person).count(), 1)
+            self.assertTrue(plan.slots.filter(equipment=self.truck_1, shift_type=shift, employee=person).exists())
 
-    def test_stale_brigade_numbers_stay_in_watch_roster_without_extra_buttons(self):
+        other, _ = self.create_employee_with_access(
+            'Свободный сотрудник другой вахты', self.driver_role,
+            phone='+79000104001', access_code='620012', rotation='График №12/1 Бригада 3',
+        )
+        denied = self.client.post(reverse('deputy_mining_manager_slot'), {
+            'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
+            'shift_type': WorkShiftType.SHIFT_2, 'employee_id': other.pk,
+            'source_equipment_id': self.truck_1.pk, 'source_shift_type': WorkShiftType.SHIFT_1,
+        }, content_type='application/json')
+        self.assertEqual(denied.status_code, 400)
+        self.assertIn('нет согласованного продления', denied.json()['error'])
+        self.assertFalse(plan.slots.filter(employee=other).exists())
+
+    def test_legacy_1c_schedules_scope_deputy_candidates_and_keep_assigned_equipment(self):
+        day = production_work_date()
+        old11 = 'График №11/1 (1 сменный, 2-х бригадный) (вахта 30 дней) Бригада №2'
+        old12 = 'График сменности №12/1 (2-х сменный, 4-х бригадный)(30 дней, 30 ночей) Бригада №3'
+        workers = []
+        rotations = (
+            old11, old12, old11.replace('/1', ''), old12.replace('/1', ''), old11 + ', затем Бригада №1',
+            'Дневная смена, бригада 2', 'Участок А Бригада №3',
+        )
+        for i, rotation in enumerate(rotations):
+            person, _ = self.create_employee_with_access(
+                f'Водитель из кадрового списка {i}', self.driver_role, phone=f'+7900000610{i}',
+                access_code=f'97100{i}', rotation=rotation,
+            )
+            workers.append(person.pk)
+        booked, _ = self.create_employee_with_access(
+            'Назначенный водитель из кадрового списка', self.driver_role, phone='+79000006110',
+            access_code='971010', rotation=old11,
+        )
+        assignment, _ = set_active_equipment_assignment(
+            employee=booked, role=self.driver_role, equipment=self.truck_2, shift_type=WorkShiftType.SHIFT_2,
+            assigned_by=self.deputy,
+        )
+        plan = self.create_draft()
+        arbuzov = {workers[2], workers[3]}
+        kosarev = {workers[0], workers[1]}
+        for scope, expected in [(('1', '2'), arbuzov), (('3', '4'), kosarev)]:
+            with self.subTest(scope=scope):
+                DeputySeat.objects.filter(employee=self.deputy).update(employee=None)
+                DeputySeat.objects.filter(code='a' if scope == ('1', '2') else 'b').update(employee=self.deputy)
+                board = self.client.get(reverse('deputy_mining_manager_placement')).context['planning_payload']
+                search = self.client.get(reverse('deputy_placement_people'), {'date': day.isoformat()}).json()
+                self.assertEqual({row['id'] for row in board['employees']}.intersection(workers), expected)
+                self.assertEqual({row['id'] for row in search['people']}.intersection(workers), expected)
+                denied = self.client.post(reverse('deputy_mining_manager_slot'), {
+                    'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
+                    'shift_type': WorkShiftType.SHIFT_1, 'employee_id': workers[4],
+                }, content_type='application/json')
+                self.assertEqual(denied.status_code, 400, denied.content)
+                self.assertTrue(plan.slots.filter(
+                    employee=booked, equipment=self.truck_2, shift_type=WorkShiftType.SHIFT_2,
+                ).exists())
+                assignment.refresh_from_db()
+                self.assertIsNone(assignment.ended_at)
+                self.assertEqual(assignment.equipment_id, self.truck_2.pk)
+
+    def test_number_without_schedule_cannot_grant_watch_or_add_brigade_buttons(self):
         schedule = WorkSchedule.objects.get(code='schedule_12')
         legacy, _ = self.create_employee_with_access(
             'Водитель без нового графика', self.driver_role, phone='+79000105101', access_code='625101',
@@ -2307,16 +2463,16 @@ class DeputyPlanningViewTests(TestCase):
         )
         plan = self.create_draft()
         plan.slots.filter(equipment=self.truck_2, shift_type='night').update(employee=foreign)
-        identity = sha256(f'|{self.deputy.full_name.casefold()}'.encode()).hexdigest()
-        with patch.dict('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {identity: ('1', '2')}):
-            page = self.client.get(reverse('deputy_mining_manager_placement'))
-            payload = page.context['planning_payload']
-            self.assertEqual(payload['brigade_filters'], ['3', '4'])
-            self.assertEqual({row['id'] for row in payload['employees']}, {legacy.pk, third.pk, fourth.pk})
-            people = self.client.get(reverse('deputy_placement_people')).json()['people']
-            self.assertNotIn(foreign.pk, {row['id'] for row in people})
-            seat = plan.slots.get(equipment=self.truck_2, shift_type='night')
-            self.assertEqual(seat.employee_id, foreign.pk)
+        page = self.client.get(reverse('deputy_mining_manager_placement'))
+        payload = page.context['planning_payload']
+        # The existing driver is on №12/1 Б1; the new hires are on №12 Б3 and Б4.
+        self.assertEqual(payload['brigade_filters'], ['1', '3', '4'])
+        self.assertNotIn(legacy.pk, {row['id'] for row in payload['employees']})
+        self.assertTrue({third.pk, fourth.pk} <= {row['id'] for row in payload['employees']})
+        people = self.client.get(reverse('deputy_placement_people')).json()['people']
+        self.assertNotIn(foreign.pk, {row['id'] for row in people})
+        seat = plan.slots.get(equipment=self.truck_2, shift_type='night')
+        self.assertEqual(seat.employee_id, foreign.pk)
 
     def test_prepared_watch_does_not_offer_foreign_employee_from_housing_map(self):
         _, board, _, _, _, _ = self.housing_workspaces()
@@ -2332,18 +2488,16 @@ class DeputyPlanningViewTests(TestCase):
         board.beds['qa-bed-1']['employee'] = own.pk
         board.beds['qa-bed-2']['employee'] = foreign.pk
         board.save(update_fields=['beds'])
-        identity = sha256(f'|{self.deputy.full_name.casefold()}'.encode()).hexdigest()
-        with patch.dict('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {identity: ('3', '4')}):
-            payload = self.client.get(reverse('deputy_mining_manager_placement_data'), {
-                'housing': board.pk, 'role': 'driver',
-            }).json()['payload']
-            self.assertEqual(payload['brigade_filters'], ['1'])
-            self.assertEqual({row['id'] for row in payload['employees']}, {own.pk})
-            people = self.client.get(reverse('deputy_placement_people'), {'housing': board.pk}).json()['people']
-            self.assertEqual({row['id'] for row in people}, {own.pk})
-            plan = CrewPlan.objects.get(pk=payload['plan']['id'])
-            self.assertEqual(self.set_housing_seat(plan, foreign).status_code, 400)
-            self.assertEqual(self.set_housing_seat(plan, own).status_code, 200)
+        payload = self.client.get(reverse('deputy_mining_manager_placement_data'), {
+            'housing': board.pk, 'role': 'driver',
+        }).json()['payload']
+        self.assertEqual(payload['brigade_filters'], ['1'])
+        self.assertEqual({row['id'] for row in payload['employees']}, {own.pk})
+        people = self.client.get(reverse('deputy_placement_people'), {'housing': board.pk}).json()['people']
+        self.assertEqual({row['id'] for row in people}, {own.pk})
+        plan = CrewPlan.objects.get(pk=payload['plan']['id'])
+        self.assertEqual(self.set_housing_seat(plan, foreign).status_code, 400)
+        self.assertEqual(self.set_housing_seat(plan, own).status_code, 200)
 
     def test_mixed_schedules_follow_applied_profile_on_plan_date_for_display_and_writes(self):
         from rotations.employee_watch_profile_changes import (
@@ -2355,9 +2509,7 @@ class DeputyPlanningViewTests(TestCase):
         today = production_work_date()
         start = timezone.localdate() + timedelta(days=3)
         regular = WorkSchedule.objects.get(code='schedule_12')
-        rewatch, _ = WorkSchedule.objects.get_or_create(
-            code='schedule_12_1_2026', defaults={'name': 'График №12/1 для расстановки', 'brigade_count': 4},
-        )
+        legacy_rotation = 'График №12/1 Бригада №1'
         composition = WatchComposition.objects.create(name='Состав для проверки перевода', code='test-transfer-watch')
         previous = WatchComposition.objects.create(name='Состав до перевода', code='test-previous-watch')
         WatchPeriod.objects.create(name='Заезд прежнего состава', starts_on=start, ends_on=start + timedelta(days=29),
@@ -2372,11 +2524,11 @@ class DeputyPlanningViewTests(TestCase):
         )
         before, _ = self.create_employee_with_access(
             'Сотрудник Перед Переходом', self.driver_role, phone='+79000006012', access_code='970012',
-            work_schedule=rewatch, brigade_number=1,
+            rotation=legacy_rotation,
         )
         after, _ = self.create_employee_with_access(
             'Сотрудник После Перехода', self.driver_role, phone='+79000006013', access_code='970013',
-            work_schedule=regular, brigade_number=1, watch_composition=previous,
+            work_schedule=regular, brigade_number=1, watch_composition=previous, rotation=legacy_rotation,
         )
         for employee, brigade in [(before, 2), (after, 4)]:
             change = create_employee_watch_profile_change_draft(
@@ -2386,7 +2538,7 @@ class DeputyPlanningViewTests(TestCase):
                 basis_number=str(employee.pk), basis_date=today, basis='Перевод по заявлению',
             )
             apply_employee_watch_profile_change(change_id=change.pk, actor_access_id=actor.pk)
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(3):
             profiles = watch_profiles_on_date(start, [before.pk, after.pk], strict=True)
         self.assertEqual(profiles[after.pk].brigade_number, 4)
         self.assertEqual(watch_shift_editor(after, start)['watch_id'], target.pk)
@@ -2396,66 +2548,64 @@ class DeputyPlanningViewTests(TestCase):
                                                changed_by_access=actor, shift_type='night')
         future, _ = get_or_create_crew_draft(role=self.driver_role, actor=self.deputy, work_date=start)
         url = reverse('deputy_mining_manager_placement')
-        identity = sha256(f'|{self.deputy.full_name.casefold()}'.encode()).hexdigest()
-        with patch('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {identity: ('1', '2')}):
-            current = self.client.get(url).context['planning_payload']
-            self.assertIn(before.pk, {row['id'] for row in current['employees']})
-            self.assertNotIn(after.pk, {row['id'] for row in current['employees']})
-            response = self.client.get(url, {'date': start.isoformat()})
-            board = response.context['planning_payload']
-            free = {row['id']: row for row in board['employees']}
-            self.assertEqual(free[after.pk]['brigade_code'], '4')
-            self.assertTrue(free[after.pk]['in_deputy_watch'])
-            self.assertNotIn(before.pk, free)
-            self.assertContains(response, 'data-brigade-filter="4"')
-            self.assertNotContains(response, 'data-brigade-filter="2"')
-            poll = self.client.get(url, {'watch_shift_changes': '1', 'date': start.isoformat()}).json()
-            self.assertIn(after.pk, {row['employee_id'] for row in poll['rows']})
-            people = self.client.get(reverse('deputy_placement_people'), {'date': start.isoformat()}).json()['people']
-            self.assertIn('driver', next(row['roles'] for row in people if row['id'] == after.pk))
-            duty_url = reverse('deputy_off_equipment')
-            with patch('assignments.off_equipment_views.production_work_date', return_value=start):
-                overview = self.client.get(duty_url, {'q': 'Сотрудник'})
-                ids = {row['employee'].pk for row in overview.context['rows']}
-                self.assertIn(after.pk, ids)
-                self.assertNotIn(before.pk, ids)
-                denied_duty = self.client.post(duty_url, {
-                    'employee_id': before.pk, 'work_date': start, 'status': OffEquipmentStatus.SUSPENDED,
-                })
-                self.assertContains(denied_duty, 'Сотрудник недоступен для изменения в вашей вахте', status_code=400)
-            denied = self.client.post(reverse('deputy_mining_manager_slot'), {
-                'plan_id': future.pk, 'expected_version': future.version, 'equipment_id': self.truck_2.pk,
-                'shift_type': WorkShiftType.SHIFT_1, 'employee_id': before.pk,
-            }, content_type='application/json')
-            self.assertEqual(denied.status_code, 400, denied.content)
-            self.autosave_slot(future, equipment=self.truck_2, shift_type=WorkShiftType.SHIFT_1, employee=after)
-            before.refresh_from_db()
-            self.assertEqual((before.work_schedule_id, before.brigade_number), (rewatch.pk, 1))
+        current = self.client.get(url).context['planning_payload']
+        self.assertIn(before.pk, {row['id'] for row in current['employees']})
+        self.assertNotIn(after.pk, {row['id'] for row in current['employees']})
+        response = self.client.get(url, {'date': start.isoformat()})
+        board = response.context['planning_payload']
+        free = {row['id']: row for row in board['employees']}
+        self.assertEqual(free[after.pk]['brigade_code'], '4')
+        self.assertTrue(free[after.pk]['in_deputy_watch'])
+        self.assertNotIn(before.pk, free)
+        self.assertContains(response, 'data-brigade-filter="4"')
+        self.assertNotContains(response, 'data-brigade-filter="2"')
+        poll = self.client.get(url, {'watch_shift_changes': '1', 'date': start.isoformat()}).json()
+        self.assertIn(after.pk, {row['employee_id'] for row in poll['rows']})
+        people = self.client.get(reverse('deputy_placement_people'), {'date': start.isoformat()}).json()['people']
+        self.assertIn('driver', next(row['roles'] for row in people if row['id'] == after.pk))
+        duty_url = reverse('deputy_off_equipment')
+        with patch('assignments.off_equipment_views.production_work_date', return_value=start):
+            overview = self.client.get(duty_url, {'q': 'Сотрудник'})
+            ids = {row['employee'].pk for row in overview.context['rows']}
+            self.assertIn(after.pk, ids)
+            self.assertNotIn(before.pk, ids)
+            denied_duty = self.client.post(duty_url, {
+                'employee_id': before.pk, 'work_date': start, 'status': OffEquipmentStatus.SUSPENDED,
+            })
+            self.assertContains(denied_duty, 'Сотрудник недоступен для изменения в вашей вахте', status_code=400)
+        denied = self.client.post(reverse('deputy_mining_manager_slot'), {
+            'plan_id': future.pk, 'expected_version': future.version, 'equipment_id': self.truck_2.pk,
+            'shift_type': WorkShiftType.SHIFT_1, 'employee_id': before.pk,
+        }, content_type='application/json')
+        self.assertEqual(denied.status_code, 400, denied.content)
+        self.autosave_slot(future, equipment=self.truck_2, shift_type=WorkShiftType.SHIFT_1, employee=after)
+        before.refresh_from_db()
+        self.assertEqual(
+            (before.work_schedule_id, before.brigade_number, before.rotation), (None, None, legacy_rotation),
+        )
 
     def test_move_reported_crew_keeps_warning_and_checks_source_and_target(self):
         person, _ = self.create_employee_with_access(
             'Фактический сотрудник другой вахты', self.excavator_role,
-            phone='+79000104002', access_code='620013', rotation='Бригада 3',
+            phone='+79000104002', access_code='620013', rotation='График №12/1 Бригада 3',
         )
         plan = self.create_draft()
         source = plan.slots.get(equipment=self.truck_1, shift_type=WorkShiftType.SHIFT_2)
         source.reported_employee = person
         source.save(update_fields=['reported_employee'])
-        identity = sha256(f'|{self.deputy.full_name.casefold()}'.encode()).hexdigest()
         body = {
             'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
             'shift_type': WorkShiftType.SHIFT_2, 'employee_id': person.pk,
             'move_reported': True, 'source_equipment_id': self.truck_1.pk, 'source_shift_type': WorkShiftType.SHIFT_2,
         }
         url = reverse('deputy_mining_manager_slot')
-        with patch('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {identity: ('1', '2')}):
-            occupied = self.client.post(url, {**body, 'equipment_id': self.truck_1.pk, 'shift_type': WorkShiftType.SHIFT_1},
-                                        content_type='application/json')
-            self.assertEqual(occupied.json()['code'], 'reported_target_occupied')
-            stale = self.client.post(url, {**body, 'source_shift_type': WorkShiftType.SHIFT_1}, content_type='application/json')
-            self.assertEqual(stale.status_code, 409)
-            moved = self.client.post(url, body, content_type='application/json')
-            self.assertEqual(moved.status_code, 200, moved.content)
+        occupied = self.client.post(url, {**body, 'equipment_id': self.truck_1.pk, 'shift_type': WorkShiftType.SHIFT_1},
+                                    content_type='application/json')
+        self.assertEqual(occupied.json()['code'], 'reported_target_occupied')
+        stale = self.client.post(url, {**body, 'source_shift_type': WorkShiftType.SHIFT_1}, content_type='application/json')
+        self.assertEqual(stale.status_code, 409)
+        moved = self.client.post(url, body, content_type='application/json')
+        self.assertEqual(moved.status_code, 200, moved.content)
         source.refresh_from_db()
         self.assertIsNone(source.reported_employee_id)
         self.assertEqual(plan.slots.filter(reported_employee=person).count(), 1)
@@ -2471,7 +2621,7 @@ class DeputyPlanningViewTests(TestCase):
             self.driver_role,
             phone='+79000000002',
             access_code='210002',
-            rotation='Вахта 2',
+            rotation='График №12/1 Бригада 2',
         )
         unclassified_driver, _unclassified_access = self.create_employee_with_access(
             'Сидоров Николай Петрович',
@@ -2512,7 +2662,7 @@ class DeputyPlanningViewTests(TestCase):
             if slot['employee'] and slot['employee']['id'] == self.driver.id
         )
         free_employee = next(item for item in payload['employees'] if item['id'] == second_driver.id)
-        unclassified_employee = next(item for item in payload['employees'] if item['id'] == unclassified_driver.id)
+        self.assertNotIn(unclassified_driver.pk, {item['id'] for item in payload['employees']})
         third_brigade_employee = next(item for item in payload['employees'] if item['id'] == third_brigade_driver.id)
         fourth_brigade_employee = next(item for item in payload['employees'] if item['id'] == fourth_brigade_driver.id)
         equipment = payload['rows'][0]['equipment']
@@ -2520,7 +2670,6 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(assigned_employee['brigade_label'], 'Бригада 1')
         self.assertEqual(assigned_employee['phone'], '+79000000001')
         self.assertEqual(free_employee['brigade_code'], '2')
-        self.assertEqual(unclassified_employee['brigade_code'], '')
         self.assertEqual(third_brigade_employee['brigade_code'], '3')
         self.assertEqual(third_brigade_employee['rotation_label'], schedule.name)
         self.assertEqual(fourth_brigade_employee['brigade_code'], '4')

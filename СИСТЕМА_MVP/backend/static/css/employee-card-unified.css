@@ -789,6 +789,24 @@ summary.employee-card-section-heading {
     line-height: 1.4;
 }
 
+.employee-deputy-seats { scroll-margin-block-start: 1rem; }
+.employee-deputy-seat {
+    border-top: 1px solid var(--employee-border);
+    padding-block: .65rem;
+    overflow-wrap: anywhere;
+}
+.employee-deputy-seat h3 { margin: 0; font-size: .95rem; }
+.employee-deputy-seat p { margin: .25rem 0; }
+.employee-deputy-seat summary {
+    width: fit-content;
+    padding-block: .4rem;
+    color: var(--employee-primary);
+    font-weight: 650;
+    cursor: pointer;
+}
+.employee-deputy-seat form { display: grid; gap: .45rem; }
+.employee-deputy-seats .employee-card-notice { margin-bottom: .5rem; }
+
 .employee-card-result-list {
     display: grid;
     gap: 2px;

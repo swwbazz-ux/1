@@ -79,6 +79,10 @@
         const relocate = dialog.querySelector("[data-preparation-relocate]");
         let bed, moveSource, timer, queueSelection, requestNumber = 0, saving = false;
         const queue = root.querySelector("[data-preparation-queue]");
+        const watchList = root.querySelector("[data-preparation-watch-list]");
+        const watchOpen = root.querySelector("[data-preparation-watch-open]");
+        const queueOpen = root.querySelector("[data-preparation-queue-open]");
+        let returnList = queue || watchList;
         const queueCounter = root.querySelector("[data-preparation-queue-count]");
         const queueRows = queue?.querySelector("[data-preparation-queue-rows]");
         const queueFeedback = queue?.querySelector("[data-queue-feedback]");
@@ -186,6 +190,14 @@
             queueCounter.textContent = payload.remaining;
         }
 
+        function updateWatchPeople(payload) {
+            if (watchList && typeof payload.watch_people_rows === "string") {
+                watchList.querySelector("[data-preparation-watch-rows]").innerHTML = payload.watch_people_rows;
+                watchOpen.querySelector("[data-preparation-watch-count]").textContent = watchList.querySelectorAll("[data-watch-person]").length;
+            }
+            root.dispatchEvent(new Event("settlement:preparation-people-updated"));
+        }
+
         async function decideArrival(button) {
             if (saving) return;
             const {queueDecision, decisionKey, decisionRevision} = button.dataset;
@@ -205,6 +217,7 @@
                 const payload = await response.json().catch(() => ({}));
                 if (!response.ok) throw new Error(payload.error || "Не удалось сохранить решение.");
                 updateQueue(payload);
+                updateWatchPeople(payload);
                 queueFeedback.textContent = queueDecision === "exclude"
                     ? "Сотрудник отмечен в разделе «Не заезжают»."
                     : "Сотрудник возвращён в список нерасселённых.";
@@ -217,49 +230,71 @@
             }
         }
 
-        if (queue) {
-            const openQueue = () => {
-                if (!queue.open) queue.showModal();
+        if (queuePicker) {
+            const openList = (list) => {
+                returnList = list;
+                if (!list.open) list.showModal();
             };
-            const pickResident = (choice) => {
-                if (saving) return;
+            const pickResident = (data, profile, list) => {
+                if (!root.hasAttribute("data-showing-preparation") || saving) return;
                 clearMove();
-                queueSelection = choice.dataset;
+                returnList = list;
+                queueSelection = data;
                 queueTitle.textContent = queueSelection.queueName;
                 if (queueSelection.queuePerson) {
                     queueTitle.append(" ", window.settlementPersonnelNumber(queueSelection.queueNumber));
                 }
-                const profile = choice.querySelector("[data-queue-profile]") ||
-                    choice.closest("[data-preparation-queue-row]").querySelector("[data-queue-profile]");
                 showQueueProfile(profile);
-                queueCaption.textContent = queueSelection.queueAssigned ? "Подтвердите койку жильца" : "Подбор койки";
+                queueCaption.textContent = queueSelection.queueAssigned ? "Подтвердите койку жильца" :
+                    data.queueKey ? "Подбор койки · Список заезда" : data.caption;
                 queueShift.value = "";
                 queueShiftLabel.hidden = Boolean(queueSelection.queueAssigned);
                 queueNext.hidden = true;
                 queuePicker.hidden = false;
-                if (queue.open) queue.close();
+                if (list.open) list.close();
                 renderQueueFit();
                 if (!queueShiftLabel.hidden) queueShift.focus({preventScroll: true});
             };
-            root.querySelector("[data-preparation-queue-open]").addEventListener("click", () => {
-                clearMove();
-                clearQueuePick();
-                openQueue();
+            const pickChoice = (choice, list) => {
+                const profile = choice.querySelector("[data-queue-profile]") ||
+                    choice.closest("[data-preparation-queue-row], [data-preparation-watch-row]")?.querySelector("[data-queue-profile]");
+                pickResident({...choice.dataset, caption: "Подбор койки · По графику"}, profile, list);
+            };
+            const connectList = (list, trigger) => {
+                if (!list) return;
+                trigger.addEventListener("click", () => {
+                    clearMove();
+                    clearQueuePick();
+                    openList(list);
+                });
+                list.addEventListener("click", event => {
+                    const choice = event.target.closest("[data-queue-key], [data-watch-person]");
+                    if (choice) pickChoice(choice, list);
+                });
+            };
+            connectList(queue, queueOpen);
+            connectList(watchList, watchOpen);
+            root.addEventListener("settlement:pick-preparation-person", event => {
+                const person = event.detail;
+                pickResident({
+                    queuePerson: person.id, queueName: person.name, queueNumber: person.number,
+                    caption: person.context,
+                }, null, watchList);
             });
             queuePicker.querySelector("[data-preparation-queue-cancel]").addEventListener("click", () => {
                 clearQueuePick();
-                openQueue();
+                openList(returnList);
             });
             queuePicker.querySelector("[data-preparation-queue-done]").addEventListener("click", () => {
                 clearQueuePick();
-                root.querySelector("[data-preparation-queue-open]").focus();
+                (returnList === watchList ? watchOpen : queueOpen).focus();
             });
             queueNext.addEventListener("click", () => {
-                const next = queue.querySelector("[data-preparation-queue-row]")?.querySelector("[data-queue-next]");
-                if (next) pickResident(next);
+                const next = queue?.querySelector("[data-preparation-queue-row]")?.querySelector("[data-queue-next]");
+                if (next) pickChoice(next, queue);
                 else {
                     clearQueuePick();
-                    openQueue();
+                    openList(returnList);
                 }
             });
             queueShift.addEventListener("change", renderQueueFit);
@@ -268,18 +303,14 @@
             });
             root.addEventListener("settlement:map-mode-changed", () => {
                 clearQueuePick();
-                if (queue.open) queue.close();
+                if (queue?.open) queue.close();
+                if (watchList?.open) watchList.close();
             });
-            queue.addEventListener("click", (event) => {
+            queue?.addEventListener("click", event => {
                 const decision = event.target.closest("[data-queue-decision]");
-                if (decision) {
-                    decideArrival(decision);
-                    return;
-                }
-                const choice = event.target.closest("[data-queue-key]");
-                if (choice) pickResident(choice);
+                if (decision) decideArrival(decision);
             });
-            if (window.location.hash === "#preparation-queue") openQueue();
+            if (queue && window.location.hash === "#preparation-queue" && root.hasAttribute("data-showing-preparation")) openList(queue);
         }
 
         const roomPanel = dialog.querySelector("[data-preparation-room]");
@@ -376,8 +407,19 @@
                 try {
                     const url = new URL(dialog.dataset.preparationSearch, window.location.origin);
                     url.searchParams.set("q", value);
-                    const response = await fetch(url);
-                    if (!response.ok) throw new Error();
+                    url.searchParams.set("preparation", dialog.dataset.preparationBoard);
+                    const response = await fetch(url.href, {
+                        credentials: "same-origin", cache: "no-store", headers: {Accept: "application/json"},
+                    });
+                    if (sequence !== requestNumber) return;
+                    if (response.status === 401 || response.status === 403 || response.redirected) {
+                        error.textContent = "Нет доступа к поиску. Войдите заново в приложение «Делопроизводитель».";
+                        return;
+                    }
+                    if (!response.ok) {
+                        error.textContent = "Сервер не выполнил поиск (HTTP " + response.status + "). Повторите поиск.";
+                        return;
+                    }
                     const {results: entries} = await response.json();
                     if (sequence !== requestNumber) return;
                     const people = entries.filter(person => person.id.startsWith("employee:"));
@@ -389,6 +431,12 @@
                         const name = person.name + (person.personnel_number ? " · таб. № " + person.personnel_number : "");
                         const profile = [person.category_label || "Категория не указана", person.position_label || "Должность не указана"].join(" · ");
                         button.textContent = name + " · " + profile;
+                        if (person.can_pick === false) {
+                            button.disabled = true;
+                            button.append(" · " + (person.pick_reason || "Подбор койки недоступен"));
+                        } else if (person.watch_matches === false) {
+                            button.append(" · Другая вахта по карточке: " + person.watch_label);
+                        }
                         button.addEventListener("click", () => {
                             form.elements.employee.value = person.id.split(":")[1];
                             selection.textContent = button.textContent;
@@ -397,7 +445,7 @@
                         results.append(button);
                     }
                 } catch {
-                    if (sequence === requestNumber) error.textContent = "Не удалось выполнить поиск.";
+                    if (sequence === requestNumber) error.textContent = "Не получен ответ со списком сотрудников. Проверьте соединение и повторите поиск.";
                 }
             }, 170);
         });
@@ -454,7 +502,11 @@
             }
             const input = new FormData(form);
             input.set("revision", dialog.dataset.preparationRevision);
-            if (clear || source) input.set("employee", "");
+            if (clear || source) {
+                input.set("employee", "");
+                input.delete("arrival_key");
+                input.delete("arrival_revision");
+            }
             input.set("bed", target.dataset.preparationBed);
             if (source) input.set("source_bed", source.dataset.preparationBed);
             saving = true;
@@ -474,6 +526,7 @@
                 if (queue && payload.remaining !== null && payload.queue_rows) {
                     updateQueue(payload);
                 }
+                updateWatchPeople(payload);
                 if (queueSelection) {
                     queueSelection = null;
                     showQueueProfile(null);
@@ -481,7 +534,7 @@
                     queueCaption.textContent = "Койка сохранена в плане";
                     queueTitle.textContent = person.name + " · " + [target.dataset.dormitoryLabel, target.dataset.roomLabel, target.dataset.bedNumber].join(" · ");
                     queueShiftLabel.hidden = true;
-                    queueNext.hidden = !payload.remaining;
+                    queueNext.hidden = returnList !== queue || !payload.remaining;
                     (queueNext.hidden ? queuePicker.querySelector("[data-preparation-queue-done]") : queueNext).focus({preventScroll: true});
                 }
             } catch (failure) {

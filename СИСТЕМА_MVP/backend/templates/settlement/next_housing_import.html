@@ -10,7 +10,7 @@
     <div>
       <h1>{% if import_source == 'extensions' %}Продлёнщики{% elif import_source == 'previous' %}Прежнее расселение{% elif import_source == 'arrivals' %}Список заезда{% else %}Подготовить расселение{% endif %}</h1>
       {% if preparation %}
-      <p>Вахта {{ preparation.incoming_deputy.full_name }} · Заезд {{ preparation.arrival_from|date:"d.m" }}–{{ preparation.arrival_until|date:"d.m.Y" }}</p>
+      <p>{{ preparation.incoming_watch_name }} · Заезд {{ preparation.arrival_from|date:"d.m" }}–{{ preparation.arrival_until|date:"d.m.Y" }}</p>
       {% endif %}
     </div>
     <nav class="arrival-import__actions" aria-label="Действия с подготовительной картой">

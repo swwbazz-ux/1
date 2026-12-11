@@ -1,0 +1,86 @@
+{% extends "users/system_admin_references.html" %}
+{% load static %}
+{% block title %}Графики и бригады вахт{% endblock %}
+{% block extra_head %}{{ block.super }}
+<link rel="stylesheet" href="{% static 'css/admin-watch-rules.css' %}?v=1">
+{% endblock %}
+{% block reference_heading %}<h1 class="watch-rules-heading">Графики и бригады вахт</h1>{% endblock %}
+{% block reference_back %}{% url 'system_admin_references' %}{% endblock %}
+
+{% block reference_content %}
+<div class="watch-rules">
+    {% for message in messages %}<p class="watch-rules-notice" role="status">{{ message }}</p>{% endfor %}
+    {% if form_error %}<p class="watch-rules-notice is-error" role="alert">{{ form_error }}</p>{% endif %}
+    <section class="references-control-card watch-rule-controls" aria-label="Дата и руководители вахт">
+        <div>
+            <form method="get" class="watch-rule-date">
+                <label for="rule-date">Правила на дату</label>
+                <input type="date" id="rule-date" name="date" value="{{ day|date:'Y-m-d' }}" required>
+                <button class="admin-button admin-button-secondary" type="submit">Показать</button>
+            </form>
+            <p>{% if editor.effective_from %}Действуют с {{ editor.effective_from|date:"d.m.Y" }}.{% else %}Действуют исходные правила.{% endif %}{% if editor.next_effective_from %} Следующее изменение <a href="?date={{ editor.next_effective_from|date:'Y-m-d' }}">{{ editor.next_effective_from|date:"d.m.Y" }}</a>.{% endif %}</p>
+            {% if not can_edit %}<p>Эта дата доступна для просмотра.</p>{% endif %}
+            <p data-date-pending role="status" hidden>Нажмите «Показать», чтобы открыть правила на выбранную дату.</p>
+        </div>
+        <div><strong>Кто занимает должности сейчас</strong>
+        <dl class="watch-rule-holders">
+            {% for seat in seats %}<div><dt>{{ seat.watch }} · {{ seat.label }}</dt><dd>{% if seat.person %}{{ seat.person.full_name }}{% else %}Вакансия{% endif %}</dd></div>{% endfor %}
+        </dl></div>
+    </section>
+    <section class="references-control-card watch-rule-list" aria-labelledby="watch-rules-heading">
+        <div class="admin-section-title">
+            <div><h2 id="watch-rules-heading">Распределение по графикам</h2>
+            <p>Сотрудник попадает в вахту по своему графику. Если график разделён, учитывается и его бригада.</p></div>
+        </div>
+        {% for schedule in schedule_rows %}
+        <details id="rule-{{ schedule.code }}" class="watch-rule-row" name="rule-editor" {% if schedule.code == open_code %}open{% endif %}>
+            <summary>
+                <strong>{{ schedule.title }}</strong>
+                <span class="watch-rule-distribution">
+                    {% if schedule.whole_label %}<span>Весь график — {{ schedule.whole_label }}</span>
+                    {% elif schedule.mode == 'split' %}{% for b in schedule.brigades %}<span>Бригада №{{ b.number }} — {{ b.label }}</span>{% endfor %}
+                    {% else %}<span>Без привязки</span>{% endif %}
+                </span>
+                <span class="watch-rule-edit">{{ can_edit|yesno:"Настроить,Подробнее" }}</span>
+            </summary>
+            {% if schedule.title != schedule.name %}<p class="watch-rule-source">{{ schedule.name }}</p>{% endif %}
+            {% if can_edit %}
+            <form method="post" class="watch-rule-form">
+                {% csrf_token %}
+                <input type="hidden" name="date" value="{{ day|date:'Y-m-d' }}">
+                <input type="hidden" name="schedule" value="{{ schedule.code }}">
+                <input type="hidden" name="revision" value="{{ editor.revision }}">
+                <label>Как распределить график
+                    <select name="mode">
+                        <option value="unset" {% if schedule.mode == 'unset' %}selected{% endif %}>Без привязки</option>
+                        {% for code,label in watch_choices %}<option value="{{ code }}" {% if schedule.mode == code %}selected{% endif %}>Весь график — {{ label }}</option>{% endfor %}
+                        {% if schedule.brigade_count %}<option value="split" {% if schedule.mode == 'split' %}selected{% endif %}>Раздельно по бригадам</option>{% endif %}
+                    </select>
+                </label>
+                {% if schedule.brigades %}<div class="watch-rule-brigades">
+                    {% for b in schedule.brigades %}<label>Бригада №{{ b.number }}
+                        <select name="brigade_{{ b.number }}">
+                            <option value="">Без привязки</option>
+                            {% for code,label in watch_choices %}<option value="{{ code }}" {% if b.value == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                        </select>
+                    </label>{% endfor %}
+                </div>{% endif %}
+                <button class="admin-button admin-button-primary" type="submit">Сохранить с {{ day|date:"d.m.Y" }}</button>
+            </form>
+            {% elif schedule.title == schedule.name %}<p class="watch-rule-source">Распределение на {{ day|date:"d.m.Y" }}.</p>{% endif %}
+        </details>
+        {% empty %}<p>В справочнике нет действующих графиков.</p>{% endfor %}
+    </section>
+</div>
+<script>
+(function () {
+    const date = document.getElementById("rule-date");
+    const initial = date.value;
+    date.addEventListener("input", function () {
+        const pending = date.value !== initial;
+        document.querySelector("[data-date-pending]").hidden = !pending;
+        document.querySelectorAll(".watch-rule-form button").forEach(button => { button.disabled = pending; });
+    });
+})();
+</script>
+{% endblock %}

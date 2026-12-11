@@ -6642,9 +6642,12 @@ class SettlementOccupancyWorkflowTests(TestCase):
 
     def test_clerk_changes_shared_work_shift_until_watch_end_without_touching_hours(self):
         from rotations.timekeeper_auth import start_timekeeper_app_session
+        from users.models import DeputySeat, WorkSchedule
         from shifts.models import EmployeeWatchShiftChange
         from shifts.watch_shift_changes import watch_shifts_on
 
+        models.QuerySet.update(Employee.objects.filter(pk=self.candidate.pk),
+                               work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=1)
         self.authenticate(self.client, self.clerk_access)
         self.client.post(reverse('settlement_control_acquire'))
         today = production_work_date()
@@ -6694,6 +6697,7 @@ class SettlementOccupancyWorkflowTests(TestCase):
                 request.session.save()
                 viewer.cookies[settings.SESSION_COOKIE_NAME] = request.session.session_key
             else:
+                DeputySeat.objects.update_or_create(code='b', defaults={'employee': employee})
                 self.authenticate(viewer, access)
             response = viewer.get(reverse(url_name), {'watch_shift_changes': '1'})
             self.assertEqual(response.status_code, 200)

@@ -29,6 +29,9 @@
     var watchExtensionEmpty = root.querySelector("[data-watch-extension-empty]");
     var searchInput = root.querySelector("[data-settlement-search]");
     var residentFinder = root.querySelector("#settlement-resident-finder");
+    var preparationEditor = root.querySelector("[data-preparation-dialog]");
+    var directoryQuery = null, directoryResults = [], directoryStatus = "", directoryTimer;
+    var directoryRequest = 0;
     var quickSearchOrigin = null;
     var renderRoomOptions = bindSearchList(searchInput, root.querySelector("[data-room-popup]"), refreshRoomOptions, showFoundRoom);
     var renderResidentOptions = bindSearchList(residentFinder, root.querySelector("[data-resident-popup]"), refreshResidentSearch, showResidentBed);
@@ -730,6 +733,7 @@
                 option.dataset.matchIndex = String(index);
                 option.setAttribute("role", "option");
                 option.setAttribute("aria-selected", "false");
+                if (match.disabled) option.setAttribute("aria-disabled", "true");
                 var labels = describe(match);
                 var heading = element("strong", "settlement-person-identity", labels[0]);
                 if (labels.length > 2) heading.append(window.settlementPersonnelNumber(labels[2]));
@@ -802,6 +806,67 @@
         });
     }
 
+    function preparationCandidates(query) {
+        var candidates = [];
+        var known = new Set();
+        mapList.querySelectorAll('[data-occupied="true"]').forEach(bed => known.add(bed.dataset.occupantId));
+        root.querySelectorAll("[data-queue-key], [data-watch-person]").forEach(choice => {
+            var data = choice.dataset;
+            if (data.queuePerson) known.add(data.queuePerson);
+            var name = residentSearchName(data.queueName);
+            var number = residentSearchName(data.queueNumber || "");
+            if (!query.split(" ").every(part => name.includes(part)) && !number.startsWith(query)) return;
+            var imported = Boolean(data.queueKey);
+            var context = imported ? "Список заезда" : "По графику";
+            if (data.queueAssigned) context += " · подтвердить койку в плане";
+            else if (!data.queuePerson) context += " · требуется сверка";
+            else context += " · подобрать койку";
+            candidates.push({choice, labels: [data.queueName, context, data.queueNumber]});
+        });
+        directoryResults.forEach(person => {
+            var id = String(person.id).replace(/^employee:/, "");
+            if (!String(person.id).startsWith("employee:") || known.has(id)) return;
+            var details = [person.schedule, person.brigade ? "Бригада №" + person.brigade : ""].filter(Boolean);
+            if (person.watch_matches === false) details.push("Другая вахта по карточке: " + person.watch_label);
+            else if (person.watch_label) details.push(person.watch_label);
+            else details.push("Вахта по карточке не определена");
+            if (person.can_pick === false) details.unshift(person.pick_reason || "Подбор койки недоступен");
+            else details.unshift("Ручной подбор");
+            var context = details.join(" · ");
+            candidates.push({person: {id, name: person.name, number: person.personnel_number, context},
+                disabled: person.can_pick === false, labels: [person.name, context, person.personnel_number]});
+        });
+        return candidates;
+    }
+
+    function updateDirectoryQuery(query) {
+        if (directoryQuery === query) return;
+        directoryQuery = query;
+        var request = ++directoryRequest;
+        clearTimeout(directoryTimer);
+        directoryResults = [];
+        directoryStatus = "";
+        if (!query || query.length < 2) return;
+        directoryStatus = "Поиск по справочнику сотрудников…";
+        directoryTimer = setTimeout(async function () {
+            var url = new URL(preparationEditor.dataset.preparationSearch, window.location.origin);
+            url.searchParams.set("q", query);
+            url.searchParams.set("preparation", preparationEditor.dataset.preparationBoard);
+            try {
+                var response = await fetch(url, {credentials: "same-origin", cache: "no-store", headers: {Accept: "application/json"}});
+                if (!response.ok || response.redirected) throw new Error();
+                var payload = await response.json();
+                if (request !== directoryRequest) return;
+                directoryResults = payload.results;
+                directoryStatus = "";
+            } catch {
+                if (request !== directoryRequest) return;
+                directoryStatus = "Не удалось выполнить поиск по справочнику. Повторите поиск.";
+            }
+            refreshResidentSearch();
+        }, 170);
+    }
+
     function refreshResidentSearch() {
         if (!residentFinder) return;
         var query = residentSearchName(residentFinder.value);
@@ -813,12 +878,22 @@
                 : match.rank === residentMatches[0].rank;
             match.bed.classList.toggle("is-resident-match", highlighted);
         });
-        renderResidentOptions(residentMatches, function (match) {
+        updateDirectoryQuery(showingPreparation && document.activeElement === residentFinder ? query : "");
+        var items = residentMatches;
+        if (showingPreparation && query) items = items.concat(preparationCandidates(query));
+        var directoryFeedback = root.querySelector("[data-preparation-search-status]");
+        if (directoryFeedback) {
+            directoryFeedback.hidden = !directoryStatus;
+            directoryFeedback.textContent = directoryStatus;
+        }
+        renderResidentOptions(items, function (match) {
+            if (match.labels) return match.labels;
             var bed = match.bed;
             var location = [bed.dataset.dormitoryLabel, bed.dataset.floorLabel, bed.dataset.roomLabel,
                 "блок " + bed.dataset.blockLabel, bed.dataset.positionLabel].join(" · ");
             return [bed.dataset.occupantName, location, bed.dataset.personnelNumber];
         });
+        if (showingPreparation && directoryStatus) root.querySelector("[data-resident-search-empty]").hidden = true;
     }
 
     function showMapFloor(room) {
@@ -830,6 +905,14 @@
     }
 
     function showResidentBed(match) {
+        if (match.disabled) return;
+        if (match.choice || match.person) {
+            if (!showingPreparation || (match.choice && !match.choice.isConnected)) return refreshResidentSearch();
+            residentFinder.blur();
+            if (match.choice) match.choice.click();
+            else root.dispatchEvent(new CustomEvent("settlement:pick-preparation-person", {detail: match.person}));
+            return;
+        }
         var bed = match.bed;
         showMapFloor(bed.closest("[data-room-card]"));
         chosenResidentId = bed.dataset.residentId;
@@ -1624,6 +1707,14 @@
             }
         });
         const preparationQueue = root.querySelector("[data-preparation-queue-open]");
+        const watchPeople = root.querySelector("[data-preparation-watch-open]");
+        if (watchPeople) {
+            watchPeople.hidden = !showingPreparation;
+            root.querySelector("label[for='settlement-resident-finder'] span").textContent = showingPreparation
+                ? "Фамилия сотрудника или табельный номер" : "Фамилия жильца или табельный номер во всех общежитиях";
+            root.querySelector("[data-resident-search-empty]").textContent = showingPreparation
+                ? "Сотрудники не найдены." : "На карте совпадений нет. Для заселения выберите свободную койку.";
+        }
         if (preparationQueue) {
             preparationQueue.hidden = !showingPreparation;
             root.querySelector(".settlement-resident-lists [data-unsettled-panel-toggle]").hidden = showingPreparation;
@@ -3384,6 +3475,10 @@
         updateShiftConflicts();
         refreshResidentSearch();
         updateSelectionSummary();
+    });
+    root.addEventListener("settlement:preparation-people-updated", function () {
+        directoryQuery = null;
+        refreshResidentSearch();
     });
 
     var assignmentsPending = false;

@@ -19,7 +19,10 @@ from shifts.watch_shift_changes import watch_shifts_on
 from users.models import Employee
 
 from .crew_off_equipment_transfer import transfer_off_equipment
+from users.deputy_seats import seat_holder, seat_scope
+
 from .deputy_views import (
+    deputy_seat_transaction,
     _crew_category_navigation, _deputy_brigades, _deputy_extensions, _in_deputy_roster, _json_payload, _validation_response,
     build_crew_plan_payload, deputy_access_from_request,
 )
@@ -102,6 +105,7 @@ def _overview_workers(workers, moment, entries, extensions, query, *, housing=No
 
 @never_cache
 @require_POST
+@deputy_seat_transaction
 def deputy_off_equipment_transfer_view(request):
     access = deputy_access_from_request(request)
     if not access:
@@ -135,6 +139,7 @@ def deputy_off_equipment_transfer_view(request):
 @never_cache
 @vary_on_headers('X-Duty-Overview')
 @require_http_methods(['GET', 'POST'])
+@deputy_seat_transaction
 def deputy_off_equipment_view(request):
     access = deputy_access_from_request(request)
     if not access:
@@ -152,8 +157,8 @@ def deputy_off_equipment_view(request):
         workers = Employee.objects.filter(
             Employee.work_eligibility_q(work_date), pk__in=member_ids, is_active=True, status=Employee.Status.ACTIVE,
         )
-        brigades = _deputy_brigades(housing.incoming_deputy)
-        extensions = _deputy_extensions(housing.incoming_deputy, work_date, employee_ids=member_ids)
+        brigades = seat_scope(housing.incoming_watch_seat)
+        extensions = _deputy_extensions(seat_holder(housing.incoming_watch_seat), work_date, employee_ids=member_ids)
     else:
         brigades = _deputy_brigades(access.employee)
         extensions = _deputy_extensions(access.employee, work_date)

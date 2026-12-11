@@ -10,7 +10,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from settlement.models import HousingPreparation
-from users.active_role import active_access_for_employee_role
+from users.deputy_seats import employee_seat
+from users.models import DeputySeat
 
 from .crew_categories import CATEGORY_LABELS
 from .models import CrewPlan, CrewPlanSlot, CrewPlanStatus
@@ -26,8 +27,16 @@ def housing_workspaces():
     return boards.get(HousingPreparation.State.ACTIVE), boards.get(HousingPreparation.State.DRAFT)
 
 
+def _owns_housing_crew(employee, board, *, lock=False):
+    if not board.incoming_watch_seat or board.state == HousingPreparation.State.ARCHIVED:
+        return False
+    if lock:
+        list(DeputySeat.objects.select_for_update().filter(code=board.incoming_watch_seat))
+    return employee_seat(employee) == board.incoming_watch_seat
+
+
 def can_open_housing_crew(access, board):
-    return board.incoming_deputy_id == access.employee_id or bool(active_access_for_employee_role(access.employee, 'admin'))
+    return _owns_housing_crew(access.employee, board)
 
 
 def get_housing_workspace(access, value, *, lock=False):
@@ -37,7 +46,7 @@ def get_housing_workspace(access, value, *, lock=False):
     if lock:
         boards = boards.select_for_update()
     board = boards.filter(pk=value).first()
-    if board is None or not can_open_housing_crew(access, board):
+    if board is None or not _owns_housing_crew(access.employee, board, lock=lock):
         raise Http404
     return board
 
@@ -68,7 +77,7 @@ def housing_crew_url(role_code, *, board=None):
 @transaction.atomic
 def open_housing_crew(board, *, role, actor):
     board = HousingPreparation.objects.select_for_update().get(pk=board.pk)
-    if board.state == HousingPreparation.State.ARCHIVED:
+    if not _owns_housing_crew(actor, board, lock=True):
         raise Http404
     plan, created = CrewPlan.objects.get_or_create(
         housing_preparation=board, role=role,

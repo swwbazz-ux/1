@@ -28,7 +28,7 @@
                     <a class="deputy-watch-card" href="{{ current_placement_url }}" data-deputy-watch-current data-deputy-watch-link
                        {% if not housing %}aria-current="page"{% endif %}>
                         <small>Действующая вахта</small>
-                        <strong>{{ current_deputy.full_name.split.0 }}</strong>
+                        <strong>{{ current_deputy_name }}</strong>
                     </a>
                     {% if source_placement_url %}
                         <a class="deputy-watch-card" href="{{ source_placement_url }}" data-deputy-watch-source data-deputy-watch-link
@@ -36,14 +36,14 @@
                            draggable="true" aria-describedby="deputy-watch-instructions"
                            {% if housing.pk == source_board.pk %}aria-current="page"{% endif %}>
                             <small>{% if source_board.state == 'draft' %}Следующий заезд{% else %}Подготовленный план{% endif %}</small>
-                            <strong>{{ source_board.incoming_deputy.full_name.split.0 }}</strong>
+                            <strong>{{ source_board.incoming_watch_short_name }}</strong>
                             <span class="deputy-watch-grip" aria-hidden="true">⠿</span>
                         </a>
                     {% else %}
                         {% if source_board.state == 'draft' %}
                             <div class="deputy-watch-card is-unavailable">
                                 <small>Следующий заезд</small>
-                                <strong>{{ source_board.incoming_deputy.full_name.split.0 }}</strong>
+                                <strong>{{ source_board.incoming_watch_short_name }}</strong>
                             </div>
                         {% endif %}
                     {% endif %}
@@ -61,12 +61,12 @@
                             <small>Вся техника, обе смены.</small>
                         {% endif %}
                     </div>
-                {% elif source_board.state == 'draft' %}
-                    <p class="deputy-watch-instructions">План следующего заезда готовит замначальника {{ source_board.incoming_deputy.full_name.split.0 }}.</p>
+                {% elif source_board.state == 'draft' and source_board.incoming_watch_holder %}
+                    <p class="deputy-watch-instructions">План следующего заезда готовит замначальника {{ source_board.incoming_watch_holder.full_name.split.0 }}.</p>
                 {% endif %}
                 {% if other_placement_url %}
                     <a class="deputy-watch-other" href="{{ other_placement_url }}" data-deputy-watch-link>
-                        {% if other_board.state == 'draft' %}Следующий заезд{% else %}План действующей вахты{% endif %} · {{ other_board.incoming_deputy.full_name.split.0 }}
+                        {% if other_board.state == 'draft' %}Следующий заезд{% else %}План действующей вахты{% endif %} · {{ other_board.incoming_watch_short_name }}
                     </a>
                 {% endif %}
             {% endif %}

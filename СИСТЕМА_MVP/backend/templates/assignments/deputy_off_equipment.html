@@ -15,7 +15,7 @@
         <div class="deputy-duty-navigation">
             <div class="deputy-view-context">
                 <a href="{% url 'deputy_mining_manager_placement' %}{% if housing %}?housing={{ housing.pk }}{% endif %}">← К расстановке</a>
-                {% if housing %}<span>План вахты {{ housing.incoming_deputy.full_name.split.0 }} · Только просмотр</span>{% endif %}
+                {% if housing %}<span>{{ housing.incoming_watch_short_name }} · Только просмотр</span>{% endif %}
             </div>
             <nav class="deputy-category-nav" aria-label="Категории расстановки">
             {% for category in categories %}<a href="{{ category.url }}"><strong>{{ category.label }}</strong></a>{% endfor %}

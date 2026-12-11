@@ -1,11 +1,12 @@
 import json
 import re
 from datetime import date
+from functools import wraps
 from hashlib import sha256
 from urllib.parse import quote, urlencode
 
 from django.core import signing
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import Http404, HttpResponse, JsonResponse
@@ -26,6 +27,8 @@ from shifts.watch_shift_changes import watch_shift_changes_for_display
 from shifts.models import WatchPeriod
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
 from users.schedule_watches import belongs_to_deputy_watch
+from users.deputy_seats import employee_seat, seat_holder, seat_scope
+from users.watch_rules import lock_watch_rules_for_placement
 from users.models import AdminActionLog, Employee, EmployeeAccess, ProductionSpecialization, Role, TemporaryWorkTransfer
 from users.active_role import role_session_state
 from users.role_apps import (
@@ -41,7 +44,6 @@ from users.work_profiles import (
     expire_due_temporary_work_transfers,
     request_temporary_work_transfer,
 )
-from rotations.services import approved_watch_extensions_on
 from rotations.arrival_roster_routing import deputy_arrival_roster_routing_queue
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, crew_equipment_number
@@ -52,6 +54,7 @@ from .housing_crew import (
     housing_crew_member_ids, housing_crew_url, housing_watch_preview, housing_workspaces, open_housing_crew,
     transfer_housing_watch,
 )
+from .deputy_scope import ALL_BRIGADES, _deputy_brigades, _deputy_extensions, _in_deputy_roster
 from .crew_excel_import import (
     CrewExcelSheetChoiceRequired,
     DraftConfirmationRequired,
@@ -351,7 +354,17 @@ def _deputy_service_worker_script():
     return script
 
 
-def deputy_access_from_request(request):
+def deputy_seat_transaction(view):
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        if request.method != 'POST' or kwargs.get('workspace', 'deputy') != 'deputy':
+            return view(request, *args, **kwargs)
+        with transaction.atomic():
+            return view(request, *args, **kwargs)
+    return wrapped
+
+
+def deputy_access_from_request(request, *, watch_required=True):
     """Доступ депутата: только действующий статус и текущее поколение сессии.
 
     Раньше здесь исключались лишь blocked/deactivated, поэтому доступ в статусе
@@ -364,51 +377,16 @@ def deputy_access_from_request(request):
         return None
     if access.role.code != DEPUTY_ROLE_CODE:
         return None
+    if not watch_required:
+        return access
+    if request.method == 'POST':
+        lock_watch_rules_for_placement()
+        # Seat transfer and dismissal also lock the employee first. A submitted change
+        # therefore finishes under one appointment or sees the completed handover.
+        Employee.objects.select_for_update(no_key=True).only('pk').get(pk=access.employee_id)
+    if not employee_seat(access.employee):
+        raise PermissionDenied('Для работы с вахтой администратор должен назначить вам должность заместителя №1 или №2.')
     return access
-
-
-# Match both the personnel number and normalized full name of the two deputies.
-# Keep personnel records out of the source tree.
-DEPUTY_BRIGADES_BY_IDENTITY = {
-    '660112ee99e947cc8162b7d7ce55f4e6925a37e61e2e03e05b39833ad9df786c': ('1', '2'),
-    '715f708a9e6c05675b70bcbb7fdc9f10fcfa2728f141d19f90da63467c632bfe': ('3', '4'),
-}
-ALL_BRIGADES = ('1', '2', '3', '4')
-
-
-def _deputy_brigades(deputy):
-    if deputy is None:
-        return ALL_BRIGADES
-    name = ' '.join(deputy.full_name.casefold().split())
-    identity = f'{(deputy.personnel_number or "").strip()}|{name}'
-    return DEPUTY_BRIGADES_BY_IDENTITY.get(sha256(identity.encode()).hexdigest(), ALL_BRIGADES)
-
-
-def _deputy_extensions(deputy, work_date, *, employee_ids=None):
-    if _deputy_brigades(deputy) == ALL_BRIGADES:
-        return approved_watch_extensions_on(work_date, employee_ids=employee_ids)
-
-    profile = watch_profiles_on_date(work_date, [deputy.pk]).get(deputy.pk)
-    if profile and profile.watch_composition_id:
-        return approved_watch_extensions_on(
-            work_date, employee_ids=employee_ids, watch_composition_id=profile.watch_composition_id,
-        )
-
-    # Older deputy cards can lack a composition. The linked active housing
-    # roster can still confirm who actually stayed with this deputy.
-    active, _ = housing_workspaces()
-    if not active or active.incoming_deputy_id != deputy.pk or work_date < active.arrival_from:
-        return {}
-    members = housing_crew_member_ids(active)
-    if employee_ids is not None:
-        members.intersection_update(employee_ids)
-    return approved_watch_extensions_on(work_date, employee_ids=members)
-
-
-def _in_deputy_roster(employee, brigades, extensions, profiles):
-    if brigades == ALL_BRIGADES or employee.pk in extensions:
-        return True
-    return belongs_to_deputy_watch(profiles.get(employee.pk), brigades)
 
 
 def _employee_short_name(employee):
@@ -633,7 +611,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
 
     housing = plan.housing_preparation if plan and plan.housing_preparation_id else None
     member_ids = housing_crew_member_ids(housing) if housing else None
-    brigades = _deputy_brigades(housing.incoming_deputy if housing else deputy)
+    brigades = seat_scope(housing.incoming_watch_seat) if housing else _deputy_brigades(deputy)
     if not plan:
         return {
             'plan': None,
@@ -762,8 +740,10 @@ def build_crew_plan_payload(plan, *, deputy=None):
     payload_employee_ids = set(all_eligible_employee_ids) | assigned_employee_ids
     payload_employee_ids.update(employee.id for employee in transfer_candidates)
     payload_employee_ids.update(employee.id for employee in factual_candidates)
-    extensions = _deputy_extensions(housing.incoming_deputy if housing else deputy, plan.work_date,
-                                    employee_ids=payload_employee_ids) if deputy else {}
+    watch_deputy = seat_holder(housing.incoming_watch_seat) if housing else deputy
+    extensions = _deputy_extensions(
+        watch_deputy, plan.work_date, employee_ids=payload_employee_ids,
+    ) if watch_deputy else {}
     profiles = watch_profiles_on_date(plan.work_date, payload_employee_ids)
     if brigades != ALL_BRIGADES:
         eligible_employees = [employee for employee in eligible_employees
@@ -1004,14 +984,11 @@ def build_crew_plan_payload(plan, *, deputy=None):
     if brigades != ALL_BRIGADES:
         visible = [*eligible_employees, *(person for slot in slots
                                          for person in (slot.employee, slot.secondary_employee) if person)]
-        own_profiles = [
-            profile for person in visible
-            if (profile := profiles.get(person.pk)) and belongs_to_deputy_watch(profile, brigades)
-        ]
-        # Legacy brigade numbers can use the opposite numbering convention.
-        # Keep these workers in the watch roster without mixing the two scales.
-        scheduled_profiles = [profile for profile in own_profiles if profile.schedule_code]
-        brigade_filters = sorted({profile.brigade_code for profile in scheduled_profiles or own_profiles})
+        brigade_filters = sorted({
+            number for person in visible
+            if _in_deputy_roster(person, brigades, (), profiles)
+            if (number := _employee_brigade_code(person, profiles)) in ALL_BRIGADES
+        })
     return {
         'plan': {
             'id': plan.id,
@@ -1143,8 +1120,8 @@ def deputy_placement_people(request):
         return JsonResponse({'error': 'Требуется вход в расстановку.'}, status=403)
     housing_key = request.GET.get('housing', '')
     housing = get_housing_workspace(access, housing_key) if housing_key else None
-    deputy = housing.incoming_deputy if housing else access.employee
-    brigades = _deputy_brigades(deputy)
+    deputy = seat_holder(housing.incoming_watch_seat) if housing else access.employee
+    brigades = seat_scope(housing.incoming_watch_seat) if housing else _deputy_brigades(deputy)
     people = placement_people_index(
         _work_date_from_request(request, allow_future=True),
         visible_candidate=lambda employee, extensions, profiles: _in_deputy_roster(employee, brigades, extensions, profiles),
@@ -1472,8 +1449,8 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
         return JsonResponse({'payload': payload, 'access_id': access.pk,
                              'current_date': production_work_date().isoformat()})
     active_housing, next_housing = housing_workspaces()
-    current_deputy = next_housing.outgoing_deputy if next_housing else (
-        active_housing.incoming_deputy if active_housing else None
+    current_deputy_name = next_housing.watch_leader_name(incoming=False, short=True) if next_housing else (
+        active_housing.incoming_watch_short_name if active_housing else ''
     )
     source_board = housing or next_housing or active_housing
     other_board = active_housing if source_board == next_housing else next_housing
@@ -1492,7 +1469,7 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             'selected_role': role,
             'selected_date': selected_date,
             'current_production_date': production_work_date(),
-            'housing': housing, 'current_deputy': current_deputy,
+            'housing': housing, 'current_deputy_name': current_deputy_name,
             'source_board': source_board, 'source_placement_url': source_url,
             'other_board': other_board, 'other_placement_url': other_url,
             'current_placement_url': housing_crew_url(role.code),
@@ -1531,6 +1508,7 @@ def deputy_mining_manager_export_view(request, plan_id):
 
 @never_cache
 @require_http_methods(['GET', 'POST'])
+@deputy_seat_transaction
 def deputy_mining_manager_housing_import_view(request, board_id):
     access = deputy_access_from_request(request)
     if not access:
@@ -1555,9 +1533,9 @@ def deputy_mining_manager_housing_import_view(request, board_id):
                 board = get_housing_workspace(access, str(board_id), lock=bool(confirmation))
                 if board.state != board.State.DRAFT:
                     raise ValidationError('Вахта уже вышла из режима подготовки. Откройте свежий план.')
-                deputy = board.incoming_deputy
+                deputy = seat_holder(board.incoming_watch_seat)
                 members = housing_crew_member_ids(board)
-                scope = _deputy_brigades(deputy)
+                scope = seat_scope(board.incoming_watch_seat)
                 if scope != ALL_BRIGADES:
                     profiles = watch_profiles_on_date(board.arrival_from, members)
                     extensions = _deputy_extensions(deputy, board.arrival_from, employee_ids=members)
@@ -1583,6 +1561,7 @@ def deputy_mining_manager_housing_import_view(request, board_id):
 
 
 @require_http_methods(['GET', 'POST'])
+@deputy_seat_transaction
 def deputy_mining_manager_import_view(request):
     access = deputy_access_from_request(request)
     if not access:
@@ -1675,6 +1654,7 @@ def _validation_response(error):
 
 @require_POST
 @gzip_page
+@deputy_seat_transaction
 def deputy_mining_manager_slot_view(request):
     from settlement.watch_arrival_transfer import transferred_project
     from settlement.watch_arrival_scope import deputy_can_access_draft
@@ -1709,7 +1689,7 @@ def deputy_mining_manager_slot_view(request):
         def update_slot(board=None):
             def validate_housing_employee(candidate, _work_date):
                 check_housing_member(candidate, board)
-                validate_new_employee(candidate, _work_date, board.incoming_deputy)
+                validate_new_employee(candidate, _work_date, seat_holder(board.incoming_watch_seat))
 
             validate = validate_housing_employee if board else validate_new_employee if brigades != ALL_BRIGADES else None
             return update_crew_draft_slot(
@@ -1743,6 +1723,7 @@ def deputy_mining_manager_slot_view(request):
 
 
 @require_POST
+@deputy_seat_transaction
 def deputy_mining_manager_swap_shifts_view(request):
     access = deputy_access_from_request(request)
     if not access:
@@ -1769,6 +1750,7 @@ def deputy_mining_manager_swap_shifts_view(request):
 
 @never_cache
 @require_http_methods(['GET', 'POST'])
+@deputy_seat_transaction
 def deputy_mining_manager_watch_transfer_view(request, board_id):
     access = deputy_access_from_request(request)
     if not access:
@@ -1788,6 +1770,7 @@ def deputy_mining_manager_watch_transfer_view(request, board_id):
 
 
 @require_POST
+@deputy_seat_transaction
 def deputy_mining_manager_publish_view(request):
     from settlement.watch_arrival_transfer import publish_transferred_watch, transferred_project
 
@@ -1915,7 +1898,7 @@ def deputy_mining_manager_temporary_transfer_request_view(request):
 
 
 def deputy_mining_manager_reports_view(request):
-    access = deputy_access_from_request(request)
+    access = deputy_access_from_request(request, watch_required=False)
     if not access:
         return redirect('role_home')
     publications = list(
@@ -1966,6 +1949,6 @@ def deputy_mining_manager_arrival_roster_routing_view(request):
         'assignments/deputy_mining_manager_arrival_roster_routing.html',
         {
             'access': access,
-            'routing_queue': deputy_arrival_roster_routing_queue(),
+            'routing_queue': deputy_arrival_roster_routing_queue(deputy=access.employee),
         },
     )
