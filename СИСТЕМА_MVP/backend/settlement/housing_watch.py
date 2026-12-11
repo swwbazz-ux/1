@@ -15,7 +15,8 @@ from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion
 from shifts.models import WatchPeriod, WatchPeriodBrigadePhaseVersion
 from users.deputy_seats import seat_holder
 from users.models import Employee
-from users.schedule_watches import SEAT_BY_BRIGADE, WATCH_LABELS, schedule_code_for_document
+from users.schedule_watches import WATCH_LABELS, schedule_code_for_document
+from users.watch_rules import watch_rules_on, watch_seat_for
 
 from .bed_availability import planned_blocked_bed_ids
 from .cohorts import eligible_official_assignments, official_assignment_matches_period
@@ -69,7 +70,8 @@ def watch_title(period, *, batch=None):
     if not period.watch_composition_id:
         return period.name
     holders = {seat: holder for seat in ('a', 'b') if (holder := seat_holder(seat))}
-    deputy_profiles = watch_profiles_on_date(period.starts_on, [holder.pk for holder in holders.values()])
+    rules = watch_rules_on(period.starts_on)
+    deputy_profiles = watch_profiles_on_date(period.starts_on, [holder.pk for holder in holders.values()], rules=rules)
     explicit = [seat for seat, holder in holders.items() if (profile := deputy_profiles.get(holder.pk))
                 and profile.watch_composition_id == period.watch_composition_id]
     explicit_title = period.name
@@ -82,7 +84,7 @@ def watch_title(period, *, batch=None):
         except ValidationError:
             return explicit_title
     employee_ids = set(batch.rows.filter(employee__isnull=False).values_list('employee_id', flat=True))
-    crew = watch_profiles_on_date(period.starts_on, employee_ids)
+    crew = watch_profiles_on_date(period.starts_on, employee_ids, rules=rules)
     if crew.keys() != employee_ids:
         return period.name
     calendars = {
@@ -91,18 +93,17 @@ def watch_title(period, *, batch=None):
             status=WatchPeriodBrigadePhaseVersion.Status.CONFIRMED, confirmed_at__isnull=False,
         ).values_list('work_schedule_id', 'work_schedule__code', 'source_snapshot__schedule__designation')
     }
-    profiles = {
-        (calendars.get(profile.work_schedule_id, profile.schedule_code), profile.brigade_number)
-        for profile in crew.values()
-        if profile.watch_composition_id == period.watch_composition_id
+    seats = {
+        watch_seat_for(rules, calendars[profile.work_schedule_id], profile.brigade_number)
+        if profile.work_schedule_id in calendars else profile.watch_seat
+        for profile in crew.values() if profile.watch_composition_id == period.watch_composition_id
     }
-    seats = {SEAT_BY_BRIGADE.get(code, {}).get(number) for code, number in profiles}
-    known = seats - {None}
+    known = seats - {''}
     if not known:
         return explicit_title
     if len(known) != 1 or (explicit and set(explicit) != known):
         return period.name
-    if None in seats:
+    if '' in seats:
         return explicit_title
     seat, = known
     holder = holders.get(seat)

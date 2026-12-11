@@ -2,10 +2,10 @@
 from django.db.models import Exists, OuterRef, Q
 
 from rotations.employee_watch_profile_changes import applied_watch_profile_changes_on, watch_profiles_on_date
-from users.deputy_seats import seat_scope
 from users.excavator_machine_access import personnel_only
 from users.models import Employee, EmployeeAccess
-from users.schedule_watches import WATCH_BY_BRIGADE, deputy_brigade_numbers
+from users.schedule_watches import WATCH_LABELS
+from users.watch_rules import watch_rules_on
 
 
 def _identified_ids(rows):
@@ -45,17 +45,17 @@ def _admin_only():
             & ~Exists(other_roles))
 
 
-def _classify(board, people, scope):
-    profiles = watch_profiles_on_date(board.arrival_from, people)
+def _classify(board, people, rules):
+    profiles = watch_profiles_on_date(board.arrival_from, people, rules=rules)
     result = {}
     for pk, profile in profiles.items():
         code, name, brigade = profile.schedule_code, profile.schedule_name, profile.brigade_number
         if code and profile.brigade_code:
             brigade = int(profile.brigade_code)
-        watch = WATCH_BY_BRIGADE.get(code, {}).get(brigade, '')
+        watch = profile.watch_seat
         result[pk] = {
-            'schedule': name, 'brigade': brigade, 'watch_label': watch,
-            'watch_matches': str(brigade) in deputy_brigade_numbers(scope, code) if scope and watch else None,
+            'schedule': name, 'brigade': brigade, 'watch_label': WATCH_LABELS.get(watch, ''),
+            'watch_matches': board.incoming_watch_seat == watch if board.incoming_watch_seat and watch else None,
         }
     return result
 
@@ -64,11 +64,11 @@ def preparation_employee_profiles(board, employee_ids):
     if board is None:
         return {}
     people = list(_personnel(board).filter(pk__in=employee_ids).values_list('pk', flat=True))
-    return _classify(board, people, seat_scope(board.incoming_watch_seat)) if people else {}
+    return _classify(board, people, watch_rules_on(board.arrival_from)) if people else {}
 
 
 def preparation_watch_people(board, queue=None):
-    if board is None or not (scope := seat_scope(board.incoming_watch_seat)):
+    if board is None or board.incoming_watch_seat not in WATCH_LABELS:
         return []
     if queue is None:
         from .preparation_import import preparation_queue
@@ -78,19 +78,27 @@ def preparation_watch_people(board, queue=None):
         occupied.update(_identified_ids(queue.get('rows', ())))
         occupied.update(preparation_excluded_people(queue))
 
-    baseline = Q(work_schedule__isnull=True, brigade_number__isnull=True) & ~Q(rotation='')
-    changed = Q()
-    for code in WATCH_BY_BRIGADE:
-        numbers = deputy_brigade_numbers(scope, code)
-        baseline |= Q(work_schedule__code=code, brigade_number__in=numbers)
-        changed |= Q(new_work_schedule__code=code, new_brigade_number__in=numbers)
+    baseline = Q(work_schedule__isnull=True) & ~Q(rotation='')
+    rules = watch_rules_on(board.arrival_from)
+    changed = Q(pk__in=[])
+    for code, mapping in rules.items():
+        numbers = [number for number, seat in mapping.items() if seat == board.incoming_watch_seat]
+        if not numbers:
+            continue
+        card = Q(work_schedule__code=code)
+        decision = Q(new_work_schedule__code=code)
+        if 0 not in numbers:
+            card &= Q(brigade_number__in=numbers)
+            decision &= Q(new_brigade_number__in=numbers)
+        baseline |= card
+        changed |= decision
     decisions = applied_watch_profile_changes_on(board.arrival_from).filter(changed)
     people = {
         row['pk']: row for row in _personnel(board).exclude(_admin_only()).exclude(pk__in=occupied)
         .filter(baseline | Q(pk__in=decisions.values('employee_id')))
         .order_by('full_name', 'pk').values('pk', 'full_name', 'personnel_number')
     }
-    profiles = _classify(board, people, scope)
+    profiles = _classify(board, people, rules)
     return [
         {'id': pk, 'name': row['full_name'], 'number': row['personnel_number'] or '', **profiles[pk]}
         for pk, row in people.items() if pk in profiles and profiles[pk]['watch_matches'] is True

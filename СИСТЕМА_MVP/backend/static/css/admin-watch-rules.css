@@ -1,0 +1,37 @@
+.admin-console-title h1.watch-rules-heading {
+    font-size: clamp(18px, 1.65vw, 25px);
+    line-height: 1.06;
+    white-space: normal;
+    text-overflow: clip;
+}
+.watch-rules { display: grid; gap: 12px; min-width: 0; }
+.watch-rule-controls { display: grid; grid-template-columns: minmax(17rem, 1fr) minmax(16rem, 1fr); gap: 18px; align-items: start; }
+.watch-rule-controls p, .watch-rule-source { margin: .5rem 0 0; color: var(--admin-muted); }
+.watch-rule-date { display: grid; grid-template-columns: max-content max-content; gap: 6px; align-items: center; }
+.watch-rule-date label { grid-column: 1 / -1; font-weight: 650; }
+.watch-rule-date input, .watch-rule-form select { min-height: 36px; border: 1px solid var(--admin-line); border-radius: 4px; background: var(--admin-panel); color: var(--admin-ink); padding: 5px 8px; max-width: 100%; }
+.watch-rule-holders { display: grid; gap: 8px; margin: .4rem 0 0; }
+.watch-rule-holders dt { color: var(--admin-muted); }
+.watch-rule-holders dd { margin: 0; font-weight: 650; }
+.watch-rule-list, .watch-rule-row, .watch-rule-row summary > * { min-width: 0; }
+.watch-rule-row { border-top: 1px solid var(--admin-line); padding: 0; scroll-margin-block: 1rem; }
+.watch-rule-row summary { display: grid; grid-template-columns: minmax(10rem, 1fr) minmax(14rem, 2fr) auto; gap: 14px; align-items: center; padding: 12px 0; min-height: 44px; cursor: pointer; list-style: none; }
+.watch-rule-row summary::-webkit-details-marker { display: none; }
+.watch-rule-row summary strong, .watch-rule-source { overflow-wrap: anywhere; }
+.watch-rule-distribution { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.watch-rule-distribution > span { white-space: nowrap; }
+.watch-rule-edit { text-decoration: underline; text-underline-offset: .15em; font-weight: 600; }
+.watch-rule-form { display: grid; gap: 10px; padding: 8px 0 16px; }
+.watch-rule-form label { display: grid; gap: 4px; font-weight: 600; }
+.watch-rule-form > label { max-width: 25rem; }
+.watch-rule-form button { justify-self: start; }
+.watch-rule-brigades { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.watch-rule-form:has(select[name="mode"] option:checked:not([value="split"])) .watch-rule-brigades { display: none; }
+.watch-rules-notice { margin: 0; padding: 10px 12px; border-inline-start: 3px solid var(--admin-green); background: var(--admin-panel); }
+.watch-rules-notice.is-error { border-color: var(--admin-red); }
+@media (max-width: 760px) {
+    .watch-rule-controls { grid-template-columns: 1fr; gap: 14px; }
+    .watch-rule-row summary { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+    .watch-rule-distribution { grid-row: 2; grid-column: 1 / -1; }
+    .watch-rule-edit { grid-row: 1; grid-column: 2; }
+}

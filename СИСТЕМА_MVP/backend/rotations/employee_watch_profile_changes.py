@@ -8,7 +8,7 @@ from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
 from shifts.models import WatchPeriod
-from users.schedule_watches import legacy_watch_profiles
+from users.schedule_watches import legacy_card_profiles
 from users.models import (
     Employee,
     EmployeeAccess,
@@ -1388,21 +1388,25 @@ class DatedEmployeeWatchProfile:
     brigade_number: int | None
     brigade_code: str
     watch_composition_id: int | None
+    watch_seat: str
 
 
-def watch_profiles_on_date(work_date, employee_ids, *, strict=False):
+def watch_profiles_on_date(work_date, employee_ids, *, strict=False, rules=None):
     """Resolve all applied changes by date. A broken chain cannot grant roster access."""
+    from users.watch_rules import watch_rules_on, watch_seat_for
+
     employees = Employee._base_manager.filter(pk__in=set(employee_ids)).select_related(
         'work_schedule', 'watch_composition',
     ).only('rotation', 'brigade_number', 'work_schedule', 'watch_composition')
     people = {person.pk: person for person in employees}
+    if not people:
+        return {}
+    if rules is None:
+        rules = watch_rules_on(work_date)
     histories = {}
     for change in _watch_profile_history(work_date, people):
         histories.setdefault(change.employee_id, []).append(change)
-    legacy = legacy_watch_profiles({
-        pk: employee.rotation for pk, employee in people.items()
-        if pk not in histories and not employee.work_schedule_id and not employee.brigade_number and employee.rotation
-    })
+    legacy = legacy_card_profiles(employee for pk, employee in people.items() if pk not in histories)
     profiles = {}
     for pk, employee in people.items():
         schedule, brigade, composition_id = employee.work_schedule, employee.brigade_number, employee.watch_composition_id
@@ -1421,6 +1425,7 @@ def watch_profiles_on_date(work_date, employee_ids, *, strict=False):
             work_schedule_id=schedule.pk if schedule else None,
             schedule_code=code, schedule_name=name,
             brigade_number=brigade, brigade_code=brigade_code, watch_composition_id=composition_id,
+            watch_seat=watch_seat_for(rules, code, brigade_code),
         )
     return profiles
 

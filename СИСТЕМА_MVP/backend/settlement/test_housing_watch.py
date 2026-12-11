@@ -494,6 +494,43 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board.save(update_fields=['state'])
         self.assertEqual(self.client.get(search_url, {'q': '1228', 'preparation': board.pk}).status_code, 404)
 
+    def test_dated_rules_change_both_preparation_lists_but_keep_the_existing_bed(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from users.models import WatchRuleVersion
+        from users.watch_rules import watch_rules_on
+
+        board = self.create_board()
+        day = board.arrival_from
+        booked = {self.beds[0].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
+        board.beds = booked
+        board.save(update_fields=['beds'])
+        worker = self.schedule_employee('schedule_12', 2, number='QA-split')
+        partial = self._employee('Старое название графика QA', rotation=worker.work_schedule.name, brigade_number=2)
+        conflict = self._employee('Несогласованный номер QA', rotation=worker.work_schedule.name + ' Бригада №1',
+                                  brigade_number=2)
+        whole = WorkSchedule.objects.create(code='qa-whole-watch', name='Целиком одна вахта', brigade_count=0)
+        unnumbered = self._employee('Сотрудник без бригады QA', work_schedule=whole)
+        rules = watch_rules_on(day)
+        rules['schedule_12'][2] = 'a'
+        rules[whole.code] = {0: 'b'}
+        WatchRuleVersion.objects.create(effective_from=day, rules=rules, updated_by=self.access.employee)
+        group = {worker.pk, partial.pk, conflict.pk, unnumbered.pk}
+        for arrival, seat, expected in (
+            (day - timedelta(days=1), 'a', set()), (day - timedelta(days=1), 'b', {worker.pk, partial.pk}),
+            (day, 'a', {worker.pk, partial.pk}), (day, 'b', {unnumbered.pk}),
+        ):
+            with self.subTest(arrival=arrival, seat=seat):
+                board.arrival_from, board.incoming_watch_seat = arrival, seat
+                with CaptureQueriesContext(connection) as queries:
+                    rows = preparation_watch_people(board, queue={})
+                self.assertEqual(group & {row['id'] for row in rows}, expected)
+                self.assertNotIn(self.person.pk, {row['id'] for row in rows})
+                self.assertEqual(sum('users_watchruleversion' in q['sql'] for q in queries), 1)
+        board.refresh_from_db()
+        self.assertEqual(board.beds, booked)
+        self.assertEqual(board.incoming_watch_seat, 'b')
+
     def test_preparation_watch_changes_only_on_applied_official_period_start(self):
         board = self.create_board()
         worker = self.schedule_employee('schedule_11', 2, number='186', watch_composition=self.composition)

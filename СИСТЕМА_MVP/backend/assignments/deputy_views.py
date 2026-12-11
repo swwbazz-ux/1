@@ -26,6 +26,7 @@ from shifts.watch_shift_changes import watch_shift_changes_for_display
 from shifts.models import WatchPeriod
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
 from users.deputy_seats import employee_seat, seat_holder, seat_scope
+from users.watch_rules import lock_watch_rules_for_placement
 from users.models import AdminActionLog, Employee, EmployeeAccess, ProductionSpecialization, Role, TemporaryWorkTransfer
 from users.active_role import role_session_state
 from users.role_apps import (
@@ -372,6 +373,7 @@ def deputy_access_from_request(request, *, watch_required=True):
     if not watch_required:
         return access
     if request.method == 'POST':
+        lock_watch_rules_for_placement()
         # Seat transfer and dismissal also lock the employee first. A submitted change
         # therefore finishes under one appointment or sees the completed handover.
         Employee.objects.select_for_update(no_key=True).only('pk').get(pk=access.employee_id)

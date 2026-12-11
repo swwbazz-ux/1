@@ -2,6 +2,7 @@ from django.urls import path
 
 from core.snapshot import operational_snapshot_view
 
+from .watch_rule_views import system_admin_watch_rules_view
 from .deputy_seat_views import system_admin_deputy_seat_view
 from .pwa_views import (
     management_manifest_view,
@@ -175,6 +176,7 @@ urlpatterns = [
     path('system-admin/reset-shift-test-data/', system_admin_reset_shift_test_data_view, name='system_admin_reset_shift_test_data'),
     path('system-admin/employees/', system_admin_employees_view, name='system_admin_employees'),
     path('system-admin/references/', system_admin_references_view, name='system_admin_references'),
+    path('system-admin/references/watch-rules/', system_admin_watch_rules_view, name='system_admin_watch_rules'),
     path('system-admin/references/<slug:reference_code>/', system_admin_reference_detail_view, name='system_admin_reference_detail'),
     path('system-admin/conflicts/', system_admin_conflicts_view, name='system_admin_conflicts'),
     path('system-admin/conflicts/<int:conflict_id>/<str:action>/', system_admin_conflict_action_view, name='system_admin_conflict_action'),

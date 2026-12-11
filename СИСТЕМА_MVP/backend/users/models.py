@@ -571,6 +571,29 @@ class Employee(models.Model):
         ])
 
 
+class WatchRuleState(models.Model):
+    """Общая версия настроек соответствия графиков вахтам."""
+
+    key = models.PositiveSmallIntegerField(primary_key=True)
+    revision = models.PositiveBigIntegerField(default=0, db_default=0)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(key=1), name='users_watch_rule_single_state')]
+
+
+class WatchRuleVersion(models.Model):
+    effective_from = models.DateField('Дата начала действия', primary_key=True)
+    rules = models.JSONField('Соответствие графиков вахтам')
+    overrides = models.JSONField('Явные изменения на дату', default=dict)
+    updated_by = models.ForeignKey(Employee, verbose_name='Кто изменил', on_delete=models.PROTECT, related_name='+')
+    updated_at = models.DateTimeField('Изменено', auto_now=True)
+
+    class Meta:
+        ordering = ['-effective_from']
+        verbose_name = 'Версия правил вахт'
+        verbose_name_plural = 'Версии правил вахт'
+
+
 class DeputySeat(models.Model):
     """Постоянная функциональная должность заместителя, отдельная от штатной должности 1С."""
 

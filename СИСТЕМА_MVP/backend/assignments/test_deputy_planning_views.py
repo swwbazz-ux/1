@@ -670,6 +670,44 @@ class DeputyPlanningViewTests(TestCase):
             },
         )
 
+    def test_new_schedule_assigns_later_hires_to_one_deputy_without_a_brigade(self):
+        from rotations.employee_watch_profile_changes import watch_profiles_on_date
+        from users.watch_rules import save_watch_rules, watch_rule_editor
+
+        today = timezone.localdate()
+        schedule = WorkSchedule.objects.create(code='new_schedule_17', name='Новый график №17', brigade_count=0)
+        first_hire, _ = self.create_employee_with_access(
+            'Первый водитель нового графика', self.driver_role, phone='+79000009511', access_code='910511',
+            work_schedule=schedule,
+        )
+        other, other_access = self.create_employee_with_access(
+            'Второй заместитель по должности', self.deputy_role, phone='+79000009512', access_code='910512',
+        )
+        DeputySeat.objects.filter(code='b').update(employee=other)
+        admin_role, _ = Role.objects.get_or_create(code='admin', defaults={'name': 'Администратор'})
+        _, admin_access = self.create_employee_with_access(
+            'Администратор графиков', admin_role, phone='+79000009513', access_code='910513',
+        )
+        self.assertFalse(watch_profiles_on_date(today, [first_hire.pk])[first_hire.pk].watch_seat)
+        save_watch_rules(effective_from=today, changes={schedule.code: {0: 'b'}},
+                         expected_revision=watch_rule_editor(today)['revision'], actor_access_id=admin_access.pk)
+        later_hire, _ = self.create_employee_with_access(
+            'Новый водитель после привязки', self.driver_role, phone='+79000009514', access_code='910514',
+            work_schedule=schedule, hired_at=today,
+        )
+        workers = {first_hire.pk, later_hire.pk}
+        url = reverse('deputy_placement_people')
+        with patch('assignments.deputy_views.production_work_date', return_value=today), patch(
+            'assignments.crew_search.production_work_date', return_value=today,
+        ):
+            self.assertTrue(workers.isdisjoint(row['id'] for row in self.client.get(url).json()['people']))
+            self.authenticate(self.client, other_access)
+            self.assertTrue(workers.issubset(row['id'] for row in self.client.get(url).json()['people']))
+        before = watch_profiles_on_date(today - timedelta(days=1), workers)
+        self.assertTrue(all(not profile.watch_seat for profile in before.values()))
+        self.original_assignment.refresh_from_db()
+        self.assertIsNone(self.original_assignment.ended_at)
+
     def test_successor_inherits_only_numbered_watch_without_changing_assignments(self):
         successor, access = self.create_employee_with_access(
             'Руководитель с другой фамилией', self.deputy_role, phone='+79000009051', access_code='910051',
@@ -2319,7 +2357,7 @@ class DeputyPlanningViewTests(TestCase):
                 basis_number=str(employee.pk), basis_date=today, basis='Перевод по заявлению',
             )
             apply_employee_watch_profile_change(change_id=change.pk, actor_access_id=actor.pk)
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(3):
             profiles = watch_profiles_on_date(start, [before.pk, after.pk], strict=True)
         self.assertEqual(profiles[after.pk].brigade_number, 4)
         self.assertEqual(watch_shift_editor(after, start)['watch_id'], target.pk)

@@ -38,15 +38,6 @@ def schedule_code_for_document(stored_code, designation):
     return None
 
 
-def deputy_brigade_numbers(scope, schedule_code):
-    """Translate a deputy's historical scope to brigade numbers on one schedule."""
-    watch = {('1', '2'): 'a', ('3', '4'): 'b'}.get(tuple(scope))
-    mapping = SEAT_BY_BRIGADE.get(schedule_code)
-    if watch is None or mapping is None:
-        return tuple(scope)
-    return tuple(str(number) for number, name in mapping.items() if name == watch)
-
-
 def legacy_brigade_code(rotation):
     rotation = (rotation or '').strip().casefold()
     if not rotation:
@@ -111,17 +102,23 @@ def _schedule_key(text):
 def _legacy_schedule_names():
     from .models import WorkSchedule
 
-    names = {code: title for code, title in SCHEDULE_DESIGNATIONS.items()}
-    names.update(WorkSchedule.objects.filter(code__in=names).values_list('code', 'name'))
+    names = dict(SCHEDULE_DESIGNATIONS)
+    sizes = {code: len(brigades) for code, brigades in SEAT_BY_BRIGADE.items()}
+    for code, name, size in WorkSchedule.objects.values_list('code', 'name', 'brigade_count'):
+        names[code], sizes[code] = name, size
     lookup = {}
     for code, name in names.items():
-        for label in (name, SCHEDULE_DESIGNATIONS[code], SCHEDULE_DESIGNATIONS[code].removeprefix('График ')):
+        labels = [name]
+        if code in SCHEDULE_DESIGNATIONS:
+            title = SCHEDULE_DESIGNATIONS[code]
+            labels.extend((title, title.removeprefix('График ')))
+        for label in labels:
             key = _schedule_key(label)
             if key in lookup and lookup[key] != code:
                 lookup[key] = None
             else:
                 lookup[key] = code
-    return lookup, names
+    return lookup, names, sizes
 
 
 _LEGACY_PROFILE = re.compile(r'(.+?)[\s,;]+(?:бригада|бр\.?|б)\s*№?\s*([1-4])\s*\.?', re.I)
@@ -152,35 +149,48 @@ def _legacy_schedule_code(title, catalogue):
 
 def legacy_watch_profiles(rotations):
     """Classify 1C text for display and deputy scope, without inventing a schedule FK."""
-    catalogue = None
+    if not rotations:
+        return {}
+    catalogue, labels, sizes = _legacy_schedule_names()
     profiles = {}
     for pk, rotation in rotations.items():
         text = rotation.strip()
         match = _LEGACY_PROFILE.fullmatch(text)
-        if match:
-            if catalogue is None:
-                catalogue, labels = _legacy_schedule_names()
-            code = _legacy_schedule_code(match[1], catalogue)
-            if code:
-                if int(match[2]) in WATCH_BY_BRIGADE[code]:
-                    profiles[pk] = (code, labels[code], match[2])
-                continue
-            if _schedule_key(match[1]) in catalogue or legacy_brigade_code(match[1]):
-                continue
+        title = match[1] if match else text
+        code = _legacy_schedule_code(title, catalogue)
+        if code:
+            brigade = match[2] if match else ''
+            if not brigade or int(brigade) <= sizes[code]:
+                profiles[pk] = (code, labels[code], brigade)
+            continue
+        if match and (_schedule_key(title) in catalogue or legacy_brigade_code(title)):
+            continue
         if not re.search(r'график|№\s*\d{2}|\b(?:11|12)\s*/', text, re.I):
             # Existing brigade-only descriptions carry numeric deputy scope.
             profiles[pk] = ('', '', legacy_brigade_code(text))
     return profiles
 
 
-def legacy_employee_watch_labels(employees):
-    rotations = {person.pk: person.rotation for person in employees
-                 if not person.work_schedule_id and not person.brigade_number and person.rotation}
-    return {pk: WATCH_BY_BRIGADE[code][int(brigade)] for pk, (code, _, brigade)
-            in legacy_watch_profiles(rotations).items() if code}
+def legacy_card_profiles(employees):
+    cards = {person.pk: person for person in employees if not person.work_schedule_id and person.rotation}
+    parsed = legacy_watch_profiles({pk: person.rotation for pk, person in cards.items()})
+    result = {}
+    for pk, (code, name, brigade) in parsed.items():
+        recorded = cards[pk].brigade_number
+        if recorded and (not code or (brigade and brigade != str(recorded))):
+            continue
+        result[pk] = (code, name, str(recorded) if recorded else brigade)
+    return result
+
+
+def legacy_employee_watch_labels(employees, rules):
+    from .watch_rules import watch_seat_for
+
+    return {pk: WATCH_LABELS[seat] for pk, (code, _, brigade) in legacy_card_profiles(employees).items()
+            if (seat := watch_seat_for(rules, code, brigade))}
 
 
 def belongs_to_deputy_watch(profile, scope):
-    if not profile or profile.schedule_code not in SEAT_BY_BRIGADE:
-        return False
-    return profile.brigade_code in deputy_brigade_numbers(scope, profile.schedule_code)
+    from .deputy_seats import seat_scope
+
+    return bool(profile and profile.watch_seat and seat_scope(profile.watch_seat) == tuple(scope))

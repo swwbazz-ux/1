@@ -302,7 +302,7 @@
         function showScheduleWatch() {
             if (!watchHint) return;
             var option = schedule.options[schedule.selectedIndex];
-            var watch = option && option.getAttribute("data-watch-" + brigade.value);
+            var watch = option && (option.getAttribute("data-watch-0") || option.getAttribute("data-watch-" + brigade.value));
             var legacyWatch = !schedule.value && !brigade.value && watchHint.dataset.legacyWatch;
             watchHint.textContent = watch ? "По графику и бригаде: " + watch : legacyWatch ? "По данным 1С · " + legacyWatch : "";
         }

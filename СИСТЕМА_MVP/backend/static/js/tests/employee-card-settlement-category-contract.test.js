@@ -48,7 +48,7 @@ test("карточка сотрудника показывает категор�
 test("версия скрипта карточки поднята", () => {
     assert.match(
         CARD_TEMPLATE,
-        /js\/employee-card-unified\.js[^\n]*20261211-3/
+        /js\/employee-card-unified\.js[^\n]*20261211-4/
     );
     assert.equal(
         CARD_TEMPLATE.split("js/employee-card-unified.js").length - 1,

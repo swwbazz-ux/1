@@ -164,7 +164,8 @@ from .forms import (
     normalize_phone,
     PersonnelPositionReferenceForm,
 )
-from .schedule_watches import WATCH_BY_BRIGADE, legacy_employee_watch_labels
+from .schedule_watches import WATCH_LABELS, legacy_employee_watch_labels
+from .watch_rules import watch_rules_on, watch_seat_for
 from .models import (
     AdminActionLog,
     AdminConflict,
@@ -2094,6 +2095,7 @@ def system_admin_references_view(request):
                 {'name': 'Организации подрядчиков', 'count': ContractorOrganization.objects.count(), 'url': '', 'external_url': '/admin/users/contractororganization/', 'detail_code': 'contractor-organizations'},
                 {'name': 'Подразделения', 'count': PersonnelDepartment.objects.count(), 'url': '', 'external_url': '/admin/users/personneldepartment/', 'detail_code': 'personnel-departments'},
                 {'name': 'Графики работы', 'count': WorkSchedule.objects.count(), 'url': '', 'external_url': '/admin/users/workschedule/', 'detail_code': 'work-schedules'},
+                {'name': 'Графики и бригады вахт', 'count': WorkSchedule.objects.filter(is_active=True).count(), 'url': 'system_admin_watch_rules', 'external_url': ''},
                 {'name': 'Утверждённые составы вахт', 'count': WatchComposition.objects.count(), 'url': '', 'external_url': '/admin/users/watchcomposition/', 'detail_code': 'watch-compositions'},
                 {'name': 'Кадровые должности', 'count': PersonnelPosition.objects.count(), 'url': '', 'external_url': '/admin/users/personnelposition/', 'detail_code': 'personnel-positions'},
                 {'name': 'Производственные специализации', 'count': ProductionSpecialization.objects.count(), 'url': '', 'external_url': '/admin/users/productionspecialization/', 'detail_code': 'production-specializations'},
@@ -3758,7 +3760,7 @@ def system_admin_employee_detail_view(request, employee_id):
             'page_mode': 'detail',
             'employee_card_context': 'admin',
             'deputy_panel': deputy_panel(employee, access.employee_id),
-            'legacy_watch_label': legacy_employee_watch_labels([employee]).get(employee.pk, ''),
+            'legacy_watch_label': legacy_employee_watch_labels([employee], watch_rules_on(timezone.localdate())).get(employee.pk, ''),
             'current_residence': employee_current_residence_label(employee),
             'stale_employee_card': any(error.code in {'stale_assignment', 'stale_schedule', 'stale_employee_status'}
                                        for error in form.non_field_errors().as_data()),
@@ -4318,7 +4320,8 @@ def system_admin_employee_export_view(request):
         'work_schedule',
         'watch_composition',
     ).order_by('full_name')
-    legacy_labels = legacy_employee_watch_labels(employees)
+    rules = watch_rules_on(timezone.localdate())
+    legacy_labels = legacy_employee_watch_labels(employees, rules)
     for employee in employees:
         sheet.append([
             employee.full_name,
@@ -4333,7 +4336,7 @@ def system_admin_employee_export_view(request):
             employee.get_brigade_number_display() if employee.brigade_number else '',
             str(employee.watch_composition or ''),
             employee.residence_text,
-            WATCH_BY_BRIGADE.get(employee.work_schedule.code, {}).get(employee.brigade_number, '')
+            WATCH_LABELS.get(watch_seat_for(rules, employee.work_schedule.code, employee.brigade_number), '')
             if employee.work_schedule_id else legacy_labels.get(employee.pk, ''),
         ])
     return build_workbook_response(workbook, 'admin_employees.xlsx')
