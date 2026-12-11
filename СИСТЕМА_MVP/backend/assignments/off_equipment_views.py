@@ -12,6 +12,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.vary import vary_on_headers
 
+from rotations.employee_watch_profile_changes import watch_profiles_on_date
 from rotations.services import approved_watch_extensions_on
 from settlement.models import EmployeeBedOccupancy
 from settlement.services import effective_occupancy_at_q, unsettled_current_roster_employees
@@ -57,12 +58,26 @@ class OffEquipmentTransferForm(OffEquipmentForm):
     ])
 
 
-def _validate_worker(employee, workers, brigades, extensions):
+def _validate_worker(employee, workers, brigades, extensions, work_date):
     if (
         employee.is_protected or not workers.filter(pk=employee.pk).exists()
-        or not _in_deputy_roster(employee, brigades, extensions)
+        or not _in_deputy_roster(employee, brigades, extensions, watch_profiles_on_date(work_date, [employee.pk]))
     ):
         raise ValidationError('Сотрудник недоступен для изменения в вашей вахте.')
+
+
+def _russian_search_pattern(term, *, fold_yo=False):
+    # PostgreSQL with the C locale folds only ASCII in a case-insensitive regex.
+    parts = []
+    for char in term:
+        lower = char.lower()
+        if fold_yo and lower in {'е', 'ё'}:
+            parts.append('[еЕёЁ]')
+        elif 'а' <= lower <= 'я' or lower == 'ё':
+            parts.append(f'[{lower}{lower.upper()}]')
+        else:
+            parts.append(re.escape(char))
+    return ''.join(parts)
 
 
 def _overview_workers(workers, moment, entries, extensions, query, *, housing=None):
@@ -79,8 +94,8 @@ def _overview_workers(workers, moment, entries, extensions, query, *, housing=No
     search_match = Q()
     for term in query.split():
         # Match common е/ё spellings and case in Russian names on both supported databases.
-        name_pattern = re.escape(term.casefold().replace('ё', 'е')).replace('е', '[её]')
-        search_match &= Q(full_name__iregex=name_pattern) | Q(personnel_number__iregex=re.escape(term))
+        search_match &= (Q(full_name__iregex=_russian_search_pattern(term, fold_yo=True))
+                         | Q(personnel_number__iregex=_russian_search_pattern(term)))
     return workers.annotate(in_daily_scope=daily_scope, matches_search=search_match).filter(
         Q(in_daily_scope=True) | Q(matches_search=True),
     )
@@ -110,7 +125,7 @@ def deputy_off_equipment_transfer_view(request):
             # Older cards can still be present in the actual crew through a
             # legacy assignment even before their кадровая должность is filled.
             workers = off_equipment_workers(date, entries, assigned_employee_id=employee.pk if belongs_to_crew else None)
-            _validate_worker(employee, workers, brigades, extensions)
+            _validate_worker(employee, workers, brigades, extensions, date)
 
         plan = transfer_off_equipment(**data, actor_access=access, validate_employee=validate_worker)
     except ValidationError as error:
@@ -157,7 +172,7 @@ def deputy_off_equipment_view(request):
     if request.method == 'POST':
         if form.is_valid() and form.cleaned_data['work_date'] == work_date:
             def validate_worker(employee):
-                _validate_worker(employee, workers, brigades, extensions)
+                _validate_worker(employee, workers, brigades, extensions, work_date)
 
             try:
                 publish_off_equipment(
@@ -187,8 +202,9 @@ def deputy_off_equipment_view(request):
     watch_shifts = {} if housing else watch_shifts_on(
         work_date, employee_ids=[worker.pk for worker in workers if worker.pk not in assigned_ids],
     )
+    profiles = {} if housing else watch_profiles_on_date(work_date, [worker.pk for worker in workers])
     for employee in workers:
-        if not housing and not _in_deputy_roster(employee, brigades, extensions):
+        if not housing and not _in_deputy_roster(employee, brigades, extensions, profiles):
             continue
         entry = entries.get(employee.pk)
         if not entry and employee.pk in assigned_ids:

@@ -23,7 +23,8 @@ from openpyxl import Workbook, load_workbook
 
 from settlement.models import EmployeeBedOccupancy, SettlementCohort, SettlementResident
 from shifts.models import WatchPeriod
-from users.models import Employee, EmployeeAccess, Role, WatchComposition
+from users.models import Employee, EmployeeAccess, Role, WatchComposition, WorkSchedule
+from .employee_watch_profile_changes import apply_employee_watch_profile_change, create_employee_watch_profile_change_draft
 
 from .arrival_roster_parser import UnsafeArrivalWorkbook, parse_arrival_workbook
 from .arrival_roster_approvals import (
@@ -2118,6 +2119,48 @@ class ArrivalRosterT14aApprovalTests(TestCase):
             )
         self.employee.refresh_from_db()
 
+    def test_future_pool_and_confirmation_follow_period_transfer_and_preserve_prior_roster(self):
+        original_period = self.period
+        original = self._confirm(self._ready_version())
+        old_snapshot = original.confirmation_snapshot
+        new_composition = WatchComposition.objects.create(code='next-composition', name='Следующий состав')
+        start = original_period.ends_on + timedelta(days=1)
+        future = WatchPeriod.objects.create(name='Перевод', watch_composition=new_composition,
+                                           starts_on=start, ends_on=start + timedelta(days=20), is_active=True)
+        old_after = WatchPeriod.objects.create(
+            name='Старый состав после перевода', watch_composition=original_period.watch_composition,
+            starts_on=start, ends_on=future.ends_on, is_active=True,
+        )
+        self.period = old_after
+        scheduled = self._confirm(self._ready_version())
+        change = create_employee_watch_profile_change_draft(
+            employee_id=self.employee.pk, effective_watch_period_id=future.pk,
+            new_work_schedule_id=WorkSchedule.objects.get(code='schedule_12').pk, new_brigade_number=3,
+            new_watch_composition_id=new_composition.pk, basis_kind='employee_application', basis_number='23',
+            basis_date=timezone.localdate(), basis='Официальный перевод', actor_access_id=self.access.pk,
+        )
+        apply_employee_watch_profile_change(change_id=change.pk, actor_access_id=self.access.pk)
+        self.period = future
+        draft = self._ready_version()
+        self.assertEqual(draft.pool_rows.get().watch_composition_id, new_composition.pk)
+        self.assertEqual(self._confirm(draft).status, ArrivalRosterVersion.Status.CONFIRMED)
+        other = create_arrival_roster_from_employee_pool(watch_period_id=old_after.pk, actor_access_id=self.access.pk)
+        self.assertFalse(other.pool_rows.filter(employee=self.employee).exists())
+        revision = create_arrival_roster_correction_revision(version_id=scheduled.pk, actor_access_id=self.access.pk)
+        row = revision.pool_rows.get(employee=self.employee)
+        self.assertEqual(row.match.row_review.participation_status, 'arriving')
+        with self.assertRaises(ValidationError):
+            self._confirm(revision)
+        set_arrival_roster_participation(
+            match_id=row.match_id, participation_status='not_arriving', arrival_mode='',
+            expected_revision=row.match.row_review.revision, actor_access_id=self.access.pk,
+        )
+        self.assertEqual(self._confirm(revision).status, ArrivalRosterVersion.Status.CONFIRMED)
+        self.assertEqual(scheduled.pool_rows.get().match.row_review.participation_status, 'arriving')
+        original.refresh_from_db()
+        self.assertEqual(original.confirmation_snapshot, old_snapshot)
+        self.assertEqual(original.pool_rows.get().watch_composition_id, original_period.watch_composition_id)
+
     def test_t14a_confirmation_is_sha_guarded_idempotent_and_contains_no_pii(self):
         version = self._ready_version()
         proposal = build_arrival_roster_confirmation_proposal(
@@ -3010,15 +3053,9 @@ class ArrivalRosterT14aApprovalTests(TestCase):
         })
 
 
-def _migration_targets_with_rotations(executor, target):
-    return [
-        node
-        for node in executor.loader.graph.leaf_nodes()
-        if node[0] not in {'rotations', 'settlement'}
-    ] + [
-        ('settlement', '0017_m9_preview_corrections'),
-        ('rotations', target),
-    ]
+def _migrate_rotations(target):
+    # Django rolls back all dependants of this target, including settlement and assignments.
+    return MigrationExecutor(connection).migrate([('rotations', target)]).apps
 
 
 def _restore_latest_migration_state():
@@ -3028,12 +3065,6 @@ def _restore_latest_migration_state():
 
 class ArrivalRosterT14aMigrationTests(TransactionTestCase):
     reset_sequences = True
-
-    def _migrate(self, target):
-        executor = MigrationExecutor(connection)
-        targets = _migration_targets_with_rotations(executor, target)
-        executor.migrate(targets)
-        return executor.loader.project_state(targets).apps
 
     def tearDown(self):
         _restore_latest_migration_state()
@@ -3079,39 +3110,33 @@ class ArrivalRosterT14aMigrationTests(TransactionTestCase):
         return VersionModel.objects.create(**kwargs)
 
     def test_t14a_migration_cycle_and_safe_reverse_preserve_draft_version(self):
-        apps_0004 = self._migrate('0004_arrival_roster_employee_pool')
+        apps_0004 = _migrate_rotations('0004_arrival_roster_employee_pool')
         version = self._historical_version(apps_0004)
-        apps_0005 = self._migrate('0005_arrival_roster_confirmation')
+        apps_0005 = _migrate_rotations('0005_arrival_roster_confirmation')
         Version0005 = apps_0005.get_model('rotations', 'ArrivalRosterVersion')
         migrated = Version0005.objects.get(pk=version.pk)
         self.assertEqual(migrated.status, 'draft')
         self.assertEqual(migrated.confirmation_snapshot, {})
-        apps_reversed = self._migrate('0004_arrival_roster_employee_pool')
+        apps_reversed = _migrate_rotations('0004_arrival_roster_employee_pool')
         self.assertTrue(
             apps_reversed.get_model('rotations', 'ArrivalRosterVersion').objects.filter(pk=version.pk).exists()
         )
-        apps_forward = self._migrate('0005_arrival_roster_confirmation')
+        apps_forward = _migrate_rotations('0005_arrival_roster_confirmation')
         self.assertTrue(
             apps_forward.get_model('rotations', 'ArrivalRosterVersion').objects.filter(pk=version.pk).exists()
         )
 
     def test_t14a_migration_reverse_fails_closed_with_count_and_pk(self):
-        apps_0005 = self._migrate('0005_arrival_roster_confirmation')
+        apps_0005 = _migrate_rotations('0005_arrival_roster_confirmation')
         version = self._historical_version(apps_0005, confirmed=True)
         with self.assertRaisesRegex(
             RuntimeError, rf'count=1; PK=\[{version.pk}\]',
         ):
-            self._migrate('0004_arrival_roster_employee_pool')
+            _migrate_rotations('0004_arrival_roster_employee_pool')
 
 
 class ArrivalRosterT14cMigrationTests(TransactionTestCase):
     reset_sequences = True
-
-    def _migrate(self, target):
-        executor = MigrationExecutor(connection)
-        targets = _migration_targets_with_rotations(executor, target)
-        executor.migrate(targets)
-        return executor.loader.project_state(targets).apps
 
     def tearDown(self):
         _restore_latest_migration_state()
@@ -3168,9 +3193,9 @@ class ArrivalRosterT14cMigrationTests(TransactionTestCase):
         )
 
     def test_t14c_migration_primary_unique_revision_lineage_and_safe_cycle(self):
-        apps_0005 = self._migrate('0005_arrival_roster_confirmation')
+        apps_0005 = _migrate_rotations('0005_arrival_roster_confirmation')
         primary = self._excel_version(apps_0005)
-        apps_0006 = self._migrate('0006_arrival_roster_excel_revision')
+        apps_0006 = _migrate_rotations('0006_arrival_roster_excel_revision')
         Version = apps_0006.get_model('rotations', 'ArrivalRosterVersion')
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
@@ -3180,12 +3205,12 @@ class ArrivalRosterT14cMigrationTests(TransactionTestCase):
         self.assertEqual(Version.objects.filter(source_kind='excel').count(), 3)
         self.assertEqual(grandchild.based_on_version_id, revision.pk)
         with self.assertRaisesRegex(RuntimeError, rf'count=3; PK=\[{primary.pk}, {revision.pk}, {grandchild.pk}\]'):
-            self._migrate('0005_arrival_roster_confirmation')
+            _migrate_rotations('0005_arrival_roster_confirmation')
 
     def test_t14c_migration_reverse_without_revisions_and_employee_pool_is_unchanged(self):
-        apps_0005 = self._migrate('0005_arrival_roster_confirmation')
+        apps_0005 = _migrate_rotations('0005_arrival_roster_confirmation')
         version = self._excel_version(apps_0005)
-        apps_0006 = self._migrate('0006_arrival_roster_excel_revision')
+        apps_0006 = _migrate_rotations('0006_arrival_roster_excel_revision')
         Version = apps_0006.get_model('rotations', 'ArrivalRosterVersion')
         pool = Version.objects.create(
             watch_period_id=version.watch_period_id, version_number=2,
@@ -3194,9 +3219,9 @@ class ArrivalRosterT14cMigrationTests(TransactionTestCase):
             source_fingerprint='d' * 64, snapshot={}, snapshot_sha256='',
         )
         self.assertTrue(Version.objects.filter(pk=version.pk).exists())
-        apps_reversed = self._migrate('0005_arrival_roster_confirmation')
+        apps_reversed = _migrate_rotations('0005_arrival_roster_confirmation')
         self.assertTrue(apps_reversed.get_model('rotations', 'ArrivalRosterVersion').objects.filter(pk=version.pk).exists())
-        apps_forward = self._migrate('0006_arrival_roster_excel_revision')
+        apps_forward = _migrate_rotations('0006_arrival_roster_excel_revision')
         self.assertTrue(apps_forward.get_model('rotations', 'ArrivalRosterVersion').objects.filter(pk=pool.pk).exists())
 
 

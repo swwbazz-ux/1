@@ -1,7 +1,6 @@
 import hashlib
 import json
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -12,6 +11,7 @@ from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
 from users.models import Employee, EmployeeAccess, WorkSchedule
+from users.schedule_watches import SCHEDULE_DESIGNATIONS, WATCH_BY_BRIGADE, schedule_code_for_document
 
 from .models import (
     WatchPeriod,
@@ -68,18 +68,11 @@ _ORDER_KEYS = frozenset(
     {'number', 'date', 'effective_from', 'document_sha256'}
 )
 _SCHEDULE_KEYS = frozenset({'designation', 'document_sha256'})
-_CONFIRMATION_POLICIES = {
-    WORK_SCHEDULE_CODE_11: {
-        'brigade_count': 2,
-        'designation': 'график№11/1',
-        'phase_counts': {'day': 1, 'night': 0, 'off': 1},
-    },
-    WORK_SCHEDULE_CODE_12: {
-        'brigade_count': 4,
-        'designation': 'график№12/1',
-        'phase_counts': {'day': 1, 'night': 1, 'off': 2},
-    },
+_PHASE_COUNTS = {
+    2: {'day': 1, 'night': 0, 'off': 1},
+    4: {'day': 1, 'night': 1, 'off': 2},
 }
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -497,19 +490,6 @@ def _version_plan(version_id):
     )
 
 
-def _normalize_official_designation(value):
-    if not isinstance(value, str):
-        raise _error(
-            ERROR_SOURCE_INVALID,
-            'Обозначение официального графика заполнено неверно.',
-        )
-    normalized = unicodedata.normalize('NFC', value)
-    normalized = ' '.join(normalized.split()).casefold()
-    normalized = re.sub(r'\s*№\s*', '№', normalized)
-    normalized = re.sub(r'\s*/\s*', '/', normalized)
-    return normalized
-
-
 def _validate_confirmation_source(*, version, watch_period):
     snapshot = version.source_snapshot
     if not isinstance(snapshot, Mapping) or set(snapshot) != _SOURCE_KEYS:
@@ -601,22 +581,20 @@ def _target_rows(versions, locked_rows, *, target, brigade_count):
     )
 
 
-def _validate_confirmation_policy(*, work_schedule, snapshot, rows):
-    policy = _CONFIRMATION_POLICIES.get(work_schedule.code)
-    if policy is None:
+def _validate_confirmation_policy(*, work_schedule, snapshot, rows, historical=False):
+    if work_schedule.code not in SCHEDULE_DESIGNATIONS:
         raise _error(
             ERROR_POLICY_NOT_DEFINED,
             'Для этого графика ещё не утверждена серверная policy подтверждения.',
         )
-    if work_schedule.brigade_count != policy['brigade_count']:
+    expected_count = len(WATCH_BY_BRIGADE[work_schedule.code])
+    if work_schedule.brigade_count != expected_count:
         raise _error(
             ERROR_GRAPH_INCONSISTENT,
             'Количество бригад графика не соответствует официальной policy.',
         )
-    designation = _normalize_official_designation(
-        snapshot['schedule']['designation']
-    )
-    if designation != policy['designation']:
+    code = schedule_code_for_document(work_schedule.code, snapshot['schedule']['designation'])
+    if code is None or (not historical and code != work_schedule.code):
         raise _error(
             ERROR_SCHEDULE_DESIGNATION_MISMATCH,
             'Обозначение источника не соответствует выбранному официальному графику.',
@@ -626,7 +604,7 @@ def _validate_confirmation_policy(*, work_schedule, snapshot, rows):
         phase: phase_counts.get(phase, 0)
         for phase in WatchPeriodBrigadePhaseRow.Phase.values
     }
-    if actual_counts != policy['phase_counts']:
+    if actual_counts != _PHASE_COUNTS[expected_count]:
         raise _error(
             ERROR_POLICY_MISMATCH,
             'Распределение DAY/NIGHT/OFF не соответствует официальной policy графика.',
@@ -889,6 +867,7 @@ def resolve_confirmed_brigade_phase(
         work_schedule=work_schedule,
         snapshot=snapshot,
         rows=normalized_rows,
+        historical=True,
     )
     resolved_row = next(
         (

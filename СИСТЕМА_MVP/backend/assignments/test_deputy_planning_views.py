@@ -827,6 +827,9 @@ class DeputyPlanningViewTests(TestCase):
                 self.assertEqual(entries[worker.pk]['roles'], [])
                 page = self.client.get(reverse('deputy_off_equipment'), {'q': worker.full_name})
                 self.assertContains(page, f'id="duty-employee-{worker.pk}"')
+                spelling = worker.full_name.lower().replace('ё', 'е')
+                self.assertContains(self.client.get(reverse('deputy_off_equipment'), {'q': spelling}),
+                                    f'id="duty-employee-{worker.pk}"')
             self.assertNotIn(other_brigade.pk, entries)
         history = self.client.get(url, {'date': (day - timedelta(days=1)).isoformat()}).json()
         self.assertNotIn(review.pk, {row['id'] for row in history['people']})
@@ -2132,6 +2135,93 @@ class DeputyPlanningViewTests(TestCase):
             self.assertEqual(denied.status_code, 400)
             self.assertIn('нет согласованного продления', denied.json()['error'])
             self.assertFalse(plan.slots.filter(employee=other).exists())
+
+    def test_mixed_schedules_follow_applied_profile_on_plan_date_for_display_and_writes(self):
+        from rotations.employee_watch_profile_changes import (
+            apply_employee_watch_profile_change, create_employee_watch_profile_change_draft, watch_profiles_on_date,
+        )
+        from rotations.models import EmployeeWatchProfileChange
+        from shifts.watch_shift_changes import watch_shift_editor
+
+        today = production_work_date()
+        start = timezone.localdate() + timedelta(days=3)
+        regular = WorkSchedule.objects.get(code='schedule_12')
+        rewatch, _ = WorkSchedule.objects.get_or_create(
+            code='schedule_12_1_2026', defaults={'name': 'График №12/1 для расстановки', 'brigade_count': 4},
+        )
+        composition = WatchComposition.objects.create(name='Состав для проверки перевода', code='test-transfer-watch')
+        previous = WatchComposition.objects.create(name='Состав до перевода', code='test-previous-watch')
+        WatchPeriod.objects.create(name='Заезд прежнего состава', starts_on=start, ends_on=start + timedelta(days=29),
+                                   watch_composition=previous)
+        target = WatchPeriod.objects.create(
+            name='Дата изменения профиля', starts_on=start, ends_on=start + timedelta(days=29),
+            watch_composition=composition,
+        )
+        role, _ = Role.objects.get_or_create(code='timekeeper', defaults={'name': 'Табельщик'})
+        _, actor = self.create_employee_with_access(
+            'Табельщик Расстановки', role, phone='+79000006011', access_code='970011',
+        )
+        before, _ = self.create_employee_with_access(
+            'Сотрудник Перед Переходом', self.driver_role, phone='+79000006012', access_code='970012',
+            work_schedule=rewatch, brigade_number=1,
+        )
+        after, _ = self.create_employee_with_access(
+            'Сотрудник После Перехода', self.driver_role, phone='+79000006013', access_code='970013',
+            work_schedule=regular, brigade_number=1, watch_composition=previous,
+        )
+        for employee, brigade in [(before, 2), (after, 4)]:
+            change = create_employee_watch_profile_change_draft(
+                employee_id=employee.pk, effective_watch_period_id=target.pk, new_work_schedule_id=regular.pk,
+                new_brigade_number=brigade, new_watch_composition_id=composition.pk, actor_access_id=actor.pk,
+                basis_kind=EmployeeWatchProfileChange.BasisKind.EMPLOYEE_APPLICATION,
+                basis_number=str(employee.pk), basis_date=today, basis='Перевод по заявлению',
+            )
+            apply_employee_watch_profile_change(change_id=change.pk, actor_access_id=actor.pk)
+        with self.assertNumQueries(2):
+            profiles = watch_profiles_on_date(start, [before.pk, after.pk], strict=True)
+        self.assertEqual(profiles[after.pk].brigade_number, 4)
+        self.assertEqual(watch_shift_editor(after, start)['watch_id'], target.pk)
+        after.refresh_from_db()
+        self.assertEqual(after.watch_composition_id, previous.pk)
+        EmployeeWatchShiftChange.objects.create(employee=after, watch_period=target, effective_on=start,
+                                               changed_by_access=actor, shift_type='night')
+        future, _ = get_or_create_crew_draft(role=self.driver_role, actor=self.deputy, work_date=start)
+        url = reverse('deputy_mining_manager_placement')
+        identity = sha256(f'|{self.deputy.full_name.casefold()}'.encode()).hexdigest()
+        with patch('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {identity: ('1', '2')}):
+            current = self.client.get(url).context['planning_payload']
+            self.assertIn(before.pk, {row['id'] for row in current['employees']})
+            self.assertNotIn(after.pk, {row['id'] for row in current['employees']})
+            response = self.client.get(url, {'date': start.isoformat()})
+            board = response.context['planning_payload']
+            free = {row['id']: row for row in board['employees']}
+            self.assertEqual(free[after.pk]['brigade_code'], '4')
+            self.assertTrue(free[after.pk]['in_deputy_watch'])
+            self.assertNotIn(before.pk, free)
+            self.assertContains(response, 'data-brigade-filter="4"')
+            self.assertNotContains(response, 'data-brigade-filter="2"')
+            poll = self.client.get(url, {'watch_shift_changes': '1', 'date': start.isoformat()}).json()
+            self.assertIn(after.pk, {row['employee_id'] for row in poll['rows']})
+            people = self.client.get(reverse('deputy_placement_people'), {'date': start.isoformat()}).json()['people']
+            self.assertIn('driver', next(row['roles'] for row in people if row['id'] == after.pk))
+            duty_url = reverse('deputy_off_equipment')
+            with patch('assignments.off_equipment_views.production_work_date', return_value=start):
+                overview = self.client.get(duty_url, {'q': 'Сотрудник'})
+                ids = {row['employee'].pk for row in overview.context['rows']}
+                self.assertIn(after.pk, ids)
+                self.assertNotIn(before.pk, ids)
+                denied_duty = self.client.post(duty_url, {
+                    'employee_id': before.pk, 'work_date': start, 'status': OffEquipmentStatus.SUSPENDED,
+                })
+                self.assertContains(denied_duty, 'Сотрудник недоступен для изменения в вашей вахте', status_code=400)
+            denied = self.client.post(reverse('deputy_mining_manager_slot'), {
+                'plan_id': future.pk, 'expected_version': future.version, 'equipment_id': self.truck_2.pk,
+                'shift_type': WorkShiftType.SHIFT_1, 'employee_id': before.pk,
+            }, content_type='application/json')
+            self.assertEqual(denied.status_code, 400, denied.content)
+            self.autosave_slot(future, equipment=self.truck_2, shift_type=WorkShiftType.SHIFT_1, employee=after)
+            before.refresh_from_db()
+            self.assertEqual((before.work_schedule_id, before.brigade_number), (rewatch.pk, 1))
 
     def test_move_reported_crew_keeps_warning_and_checks_source_and_target(self):
         person, _ = self.create_employee_with_access(

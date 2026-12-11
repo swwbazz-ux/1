@@ -317,7 +317,7 @@
     function inDeputyRoster(employee) {
         var brigades = state.brigades || [];
         return Boolean(state.plan.housing_preparation) || brigades.length !== 2
-            || Boolean(activeRosterExtensionUntil(employee)) || brigades.includes(employee.brigade_code);
+            || Boolean(activeRosterExtensionUntil(employee)) || employee.in_deputy_watch === true;
     }
 
     function appendExtensionBadge(container, extensionUntil) {
@@ -2174,6 +2174,9 @@
             && state.role.code === nextState.role.code;
         if (pickedSeat && (!sameBoard || state.plan.version !== nextState.plan.version)) clearPickedSeat(false);
         if (peopleSearch && !categoryRequest && currentQuery()) peopleSearch.clear(true);
+        if (JSON.stringify(state.brigade_filters) !== JSON.stringify(nextState.brigade_filters)) {
+            updateBrigadeFilters(nextState);
+        }
         state = nextState;
         renderAll(reuseNodes && sameBoard);
         root.dispatchEvent(new Event("deputy:placement-changed"));
@@ -2582,7 +2585,7 @@
         });
     });
 
-    brigadeButtons.forEach(function (button) {
+    function bindBrigadeFilter(button) {
         button.addEventListener("click", function () {
             currentBrigade = button.getAttribute("data-brigade-filter") || "all";
             if (peopleSearch && currentQuery()) {
@@ -2598,7 +2601,35 @@
             closeDialog(candidateDialog);
             renderEmployees();
         });
-    });
+    }
+    brigadeButtons.forEach(bindBrigadeFilter);
+
+    function updateBrigadeFilters(payload) {
+        var group = root.querySelector(".deputy-brigade-switch");
+        if (!group) return;
+        var numbers = payload.brigade_filters || [];
+        if (currentBrigade !== "all" && currentBrigade !== "watch" && !numbers.includes(currentBrigade)) {
+            currentBrigade = (payload.brigades || []).length === 2 ? "watch" : "all";
+        }
+        brigadeButtons.forEach(function (button) {
+            var value = button.dataset.brigadeFilter;
+            if (value !== "all" && value !== "watch") button.remove();
+        });
+        numbers.forEach(function (number) {
+            var button = document.createElement("button");
+            button.type = "button";
+            button.dataset.brigadeFilter = number;
+            button.textContent = number;
+            group.appendChild(button);
+            bindBrigadeFilter(button);
+        });
+        brigadeButtons = Array.from(group.querySelectorAll("[data-brigade-filter]"));
+        brigadeButtons.forEach(function (button) {
+            var active = button.dataset.brigadeFilter === currentBrigade;
+            button.classList.toggle("is-active", active);
+            button.setAttribute("aria-pressed", String(active));
+        });
+    }
 
     var mobileShiftButtons = Array.from(root.querySelectorAll("[data-mobile-shift]"));
 

@@ -23,6 +23,8 @@ from core.production_time import production_day_bounds
 from references.models import Equipment
 from shifts.watch_shift_changes import watch_shift_changes_for_display
 from shifts.models import WatchPeriod
+from rotations.employee_watch_profile_changes import watch_profiles_on_date
+from users.schedule_watches import belongs_to_deputy_watch
 from users.models import AdminActionLog, Employee, EmployeeAccess, ProductionSpecialization, Role, TemporaryWorkTransfer
 from users.active_role import role_session_state
 from users.role_apps import (
@@ -376,8 +378,10 @@ def _deputy_brigades(deputy):
     return DEPUTY_BRIGADES_BY_IDENTITY.get(sha256(identity.encode()).hexdigest(), ALL_BRIGADES)
 
 
-def _in_deputy_roster(employee, brigades, extensions):
-    return brigades == ALL_BRIGADES or _employee_brigade_code(employee) in brigades or employee.pk in extensions
+def _in_deputy_roster(employee, brigades, extensions, profiles):
+    if brigades == ALL_BRIGADES or employee.pk in extensions:
+        return True
+    return belongs_to_deputy_watch(profiles.get(employee.pk), brigades)
 
 
 def _employee_short_name(employee):
@@ -388,63 +392,9 @@ def _employee_short_name(employee):
     return f'{parts[0]} {initials}'.strip()
 
 
-def _employee_brigade_code(employee):
-    if getattr(employee, 'brigade_number', None):
-        return str(employee.brigade_number)
-    rotation = (employee.rotation or '').strip().casefold()
-    if not rotation:
-        return ''
-    compact = re.sub(r'\s+', ' ', rotation.replace('№', ' ')).strip(' .,-')
-    aliases = {
-        '1': '1',
-        '1-я': '1',
-        '1 я': '1',
-        'первая': '1',
-        'первая бригада': '1',
-        'бригада 1': '1',
-        '1 бригада': '1',
-        'вахта 1': '1',
-        '1 вахта': '1',
-        '2': '2',
-        '2-я': '2',
-        '2 я': '2',
-        'вторая': '2',
-        'вторая бригада': '2',
-        'бригада 2': '2',
-        '2 бригада': '2',
-        'вахта 2': '2',
-        '2 вахта': '2',
-        '3': '3',
-        '3-я': '3',
-        '3 я': '3',
-        'третья': '3',
-        'третья бригада': '3',
-        'бригада 3': '3',
-        '3 бригада': '3',
-        'вахта 3': '3',
-        '3 вахта': '3',
-        '4': '4',
-        '4-я': '4',
-        '4 я': '4',
-        'четвертая': '4',
-        'четвёртая': '4',
-        'четвертая бригада': '4',
-        'четвёртая бригада': '4',
-        'бригада 4': '4',
-        '4 бригада': '4',
-        'вахта 4': '4',
-        '4 вахта': '4',
-    }
-    if compact in aliases:
-        return aliases[compact]
-    brigade_match = re.search(
-        r'(?:бригада|вахта)\s*[-:]?\s*([1-4])(?:-?я)?(?=$|[\s,;.(])',
-        compact,
-    ) or re.search(
-        r'^([1-4])(?:-?я)?\s*(?:бригада|вахта)(?=$|[\s,;.(])',
-        compact,
-    )
-    return brigade_match.group(1) if brigade_match else ''
+def _employee_brigade_code(employee, profiles):
+    profile = profiles.get(employee.pk)
+    return profile.brigade_code if profile else ''
 
 
 def _application_presence_payload(presence):
@@ -480,7 +430,7 @@ def _application_presence_payload(presence):
     }
 
 
-def _employee_payload(employee, *, presence=None, eligible_positions=None, extension=None):
+def _employee_payload(employee, *, brigades, profiles, presence=None, eligible_positions=None, extension=None):
     if not employee:
         return None
     photo_url = ''
@@ -490,7 +440,7 @@ def _employee_payload(employee, *, presence=None, eligible_positions=None, exten
         except ValueError:
             photo_url = ''
     initials = ''.join(part[0] for part in (employee.full_name or '').split()[:2]).upper() or '—'
-    brigade_code = _employee_brigade_code(employee)
+    brigade_code = _employee_brigade_code(employee, profiles)
     contractor_label = (
         str(employee.contractor_organization)
         if employee.employment_type == Employee.EmploymentType.CONTRACTOR
@@ -498,6 +448,7 @@ def _employee_payload(employee, *, presence=None, eligible_positions=None, exten
         else ''
     )
     payload = {
+        'in_deputy_watch': _in_deputy_roster(employee, brigades, (), profiles),
         'id': employee.id,
         'full_name': employee.full_name or '',
         'short_name': _employee_short_name(employee),
@@ -511,7 +462,10 @@ def _employee_payload(employee, *, presence=None, eligible_positions=None, exten
         'photo_url': photo_url,
         'initials': initials,
         'status_label': employee.get_status_display(),
-        'can_change_off_equipment': employee.is_active and employee.status == Employee.Status.ACTIVE and not employee.is_protected,
+        'can_change_off_equipment': (
+            employee.is_active and employee.status == Employee.Status.ACTIVE and not employee.is_protected
+            and (bool(extension) or _in_deputy_roster(employee, brigades, (), profiles))
+        ),
         'employment_type': employee.employment_type,
         'employment_label': employee.get_employment_type_display(),
         'contractor_label': contractor_label,
@@ -520,9 +474,7 @@ def _employee_payload(employee, *, presence=None, eligible_positions=None, exten
             if employee.contractor_access_until else ''
         ),
         'rotation_label': (
-            employee.work_schedule.name
-            if getattr(employee, 'work_schedule_id', None)
-            else employee.rotation or ''
+            (profiles[employee.pk].schedule_name or employee.rotation) if employee.pk in profiles else ''
         ),
         'extension_until': extension.extension_end.strftime('%d.%m.%Y') if extension else '',
         'extension_expires_at': production_day_bounds(extension.extension_end)[1].isoformat() if extension else '',
@@ -784,14 +736,15 @@ def build_crew_plan_payload(plan, *, deputy=None):
     payload_employee_ids.update(employee.id for employee in transfer_candidates)
     payload_employee_ids.update(employee.id for employee in factual_candidates)
     extensions = approved_watch_extensions_on(plan.work_date, employee_ids=payload_employee_ids) if deputy else {}
+    profiles = watch_profiles_on_date(plan.work_date, payload_employee_ids)
     other_watch_employees = []
     if brigades != ALL_BRIGADES and not housing:
         roster_employees = []
         for employee in eligible_employees:
-            if _in_deputy_roster(employee, brigades, extensions):
+            if _in_deputy_roster(employee, brigades, extensions, profiles):
                 roster_employees.append(employee)
                 continue
-            brigade_code = _employee_brigade_code(employee)
+            brigade_code = _employee_brigade_code(employee, profiles)
             if brigade_code in ALL_BRIGADES:
                 other_watch_employees.append({
                     'id': employee.pk,
@@ -802,8 +755,8 @@ def build_crew_plan_payload(plan, *, deputy=None):
                     ),
                 })
         eligible_employees = roster_employees
-        transfer_candidates = [employee for employee in transfer_candidates if _in_deputy_roster(employee, brigades, extensions)]
-        factual_candidates = [employee for employee in factual_candidates if _in_deputy_roster(employee, brigades, extensions)]
+        transfer_candidates = [employee for employee in transfer_candidates if _in_deputy_roster(employee, brigades, extensions, profiles)]
+        factual_candidates = [employee for employee in factual_candidates if _in_deputy_roster(employee, brigades, extensions, profiles)]
     visible_ids = assigned_employee_ids | {employee.pk for employee in eligible_employees}
     presence_by_employee = application_presence_by_employee_ids(visible_ids)
     reported_employees = {
@@ -815,7 +768,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
     people_needing_specialization = [
         employee for employee in [*factual_candidates, *reported_employees.values()]
         if editable and not employee.base_specialization_id and employee.pk not in transfer_pending_employee_ids
-        and _in_deputy_roster(employee, brigades, extensions)
+        and _in_deputy_roster(employee, brigades, extensions, profiles)
     ]
     specialization_options = active_specializations_for_positions({
         employee.personnel_position_id for employee in people_needing_specialization if employee.personnel_position_id
@@ -948,7 +901,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
                     'can_assign': editable and not review_issue,
                     'can_change_off_equipment': (
                         editable and reported_employee.is_active and reported_employee.status == Employee.Status.ACTIVE
-                        and not reported_employee.is_protected and _in_deputy_roster(reported_employee, brigades, extensions)
+                        and not reported_employee.is_protected and _in_deputy_roster(reported_employee, brigades, extensions, profiles)
                     ),
                     'specialization_choices': choices_by_employee.get(reported_employee.pk, [])
                     if review_issue == 'Не соответствует производственной специализации' else [],
@@ -959,6 +912,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
                 'time_label': 'по расстановке',
                 'employee': _employee_payload(
                     slot.employee,
+                    brigades=brigades, profiles=profiles,
                     presence=presence_by_employee.get(slot.employee_id),
                     extension=extensions.get(slot.employee_id),
                     eligible_positions=[
@@ -972,6 +926,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
                 ),
                 'secondary_employee': _employee_payload(
                     slot.secondary_employee,
+                    brigades=brigades, profiles=profiles,
                     presence=presence_by_employee.get(slot.secondary_employee_id),
                     extension=extensions.get(slot.secondary_employee_id),
                     eligible_positions=[
@@ -1029,6 +984,15 @@ def build_crew_plan_payload(plan, *, deputy=None):
 
 
     factual_specializations = effective_specializations_by_employee_id(factual_candidates, infer_from_position=True)
+    brigade_filters = list(ALL_BRIGADES)
+    if brigades != ALL_BRIGADES:
+        visible = [*eligible_employees, *(person for slot in slots
+                                         for person in (slot.employee, slot.secondary_employee) if person)]
+        brigade_filters = sorted({
+            number for person in visible
+            if (housing and person.pk in member_ids) or _in_deputy_roster(person, brigades, (), profiles)
+            if (number := _employee_brigade_code(person, profiles)) in ALL_BRIGADES
+        })
     return {
         'plan': {
             'id': plan.id,
@@ -1052,6 +1016,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
             'primary_label': 'Водитель' if plan.role.code in {'driver', 'crew_kdm', 'crew_prm', 'crew_bus'} else 'Машинист',
         },
         'brigades': brigades,
+        'brigade_filters': brigade_filters,
         'categories': _crew_category_navigation(plan.work_date, housing=housing),
         'endpoints': {
             'slot': reverse('deputy_mining_manager_slot'),
@@ -1074,6 +1039,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
         'employees': [
             _employee_payload(
                 employee,
+                brigades=brigades, profiles=profiles,
                 presence=presence_by_employee.get(employee.id),
                 extension=extensions.get(employee.id),
                 eligible_positions=[
@@ -1092,7 +1058,8 @@ def build_crew_plan_payload(plan, *, deputy=None):
             {
                 'id': employee.pk,
                 'full_name': employee.full_name,
-                'brigade_code': _employee_brigade_code(employee),
+                'brigade_code': _employee_brigade_code(employee, profiles),
+                'in_deputy_watch': _in_deputy_roster(employee, brigades, (), profiles),
                 'position_label': employee.personnel_position.name if employee.personnel_position_id else employee.position,
                 'specialization_issue': (
                     'Специализация отличается' if factual_specializations[employee.pk]
@@ -1160,10 +1127,10 @@ def deputy_placement_people(request):
     housing = get_housing_workspace(access, housing_key) if housing_key else None
     people = placement_people_index(
         _work_date_from_request(request, allow_future=True),
-        visible_free=lambda employee, extensions: (
-            _in_deputy_roster(employee, brigades, extensions) or _employee_brigade_code(employee) in ALL_BRIGADES
+        visible_free=lambda employee, extensions, profiles: (
+            _in_deputy_roster(employee, brigades, extensions, profiles) or _employee_brigade_code(employee, profiles) in ALL_BRIGADES
         ),
-        visible_off_equipment=lambda employee, extensions: _in_deputy_roster(employee, brigades, extensions),
+        visible_off_equipment=lambda employee, extensions, profiles: _in_deputy_roster(employee, brigades, extensions, profiles),
         housing=housing,
     )
     return JsonResponse({'access_id': access.pk, 'people': people})
@@ -1447,7 +1414,7 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
     housing_key = request.GET.get('housing', '')
     housing = get_housing_workspace(access, housing_key) if housing_key and not requested_plan_id else None
     if request.GET.get('watch_shift_changes') == '1':
-        rows = [] if housing else watch_shift_changes_for_display(today, brigades=watch_scope)
+        rows = [] if housing else watch_shift_changes_for_display(selected_date, brigades=watch_scope)
         conflicts = placement_shift_conflicts(today, rows) if selected_date == today and not requested_plan_id else []
         return JsonResponse({'rows': rows, 'conflicts': conflicts})
     role = _role_from_request(request)
@@ -1510,7 +1477,7 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             'other_board': other_board, 'other_placement_url': other_url,
             'current_placement_url': housing_crew_url(role.code),
             'placement_snapshot': bool(requested_plan_id),
-            'watch_shift_changes': [] if housing else watch_shift_changes_for_display(today, brigades=watch_scope),
+            'watch_shift_changes': [] if housing else watch_shift_changes_for_display(selected_date, brigades=watch_scope),
             'watch_shift_viewer': 'deputy',
         },
     )
@@ -1637,6 +1604,7 @@ def _validation_response(error):
 @gzip_page
 def deputy_mining_manager_slot_view(request):
     from settlement.watch_arrival_transfer import transferred_project
+    from settlement.watch_arrival_scope import deputy_can_access_draft
 
     access = deputy_access_from_request(request)
     if not access:
@@ -1651,14 +1619,15 @@ def deputy_mining_manager_slot_view(request):
         brigades = _deputy_brigades(access.employee)
         housing = plan.housing_preparation_id
         watch = None if housing else transferred_project(plan)
-        if watch and str(watch.brigade_number) not in brigades:
+        if watch and not deputy_can_access_draft(watch, brigades):
             raise ValidationError('Нет доступа к проекту этой бригады.')
 
         def validate_new_employee(candidate, work_date):
-            if _employee_brigade_code(candidate) in brigades:
+            profiles = watch_profiles_on_date(work_date, [candidate.pk])
+            if _in_deputy_roster(candidate, brigades, (), profiles):
                 return
             extensions = approved_watch_extensions_on(work_date, employee_ids=[candidate.pk])
-            if not _in_deputy_roster(candidate, brigades, extensions):
+            if not _in_deputy_roster(candidate, brigades, extensions, profiles):
                 raise ValidationError('У сотрудника другой бригады нет согласованного продления на эту дату.')
 
         def update_slot(board=None):
@@ -1794,6 +1763,7 @@ def deputy_mining_manager_publish_view(request):
 
 
 @require_POST
+@transaction.atomic
 def deputy_mining_manager_temporary_transfer_request_view(request):
     """Submit a bounded transfer request for OUP approval from the placement screen."""
     access = deputy_access_from_request(request)
@@ -1808,9 +1778,17 @@ def deputy_mining_manager_temporary_transfer_request_view(request):
         if plan.status != CrewPlanStatus.DRAFT or plan.work_date != production_work_date():
             raise ValidationError('Запрос можно оформить только из текущего черновика расстановки.')
         employee = get_object_or_404(
-            Employee.objects.select_related('personnel_position', 'base_specialization', 'work_schedule'),
+            Employee.objects.select_for_update(of=('self',)).select_related('personnel_position', 'base_specialization'),
             id=payload.get('employee_id'),
         )
+        if plan.housing_preparation_id:
+            raise ValidationError('Изменение специализации доступно в текущей расстановке.')
+        brigades = _deputy_brigades(access.employee)
+        if brigades != ALL_BRIGADES:
+            profiles = watch_profiles_on_date(plan.work_date, [employee.pk])
+            extensions = approved_watch_extensions_on(plan.work_date, employee_ids=[employee.pk])
+            if not _in_deputy_roster(employee, brigades, extensions, profiles):
+                raise ValidationError('Сотрудник недоступен для изменения в вашей вахте.')
         specialization = get_object_or_404(
             ProductionSpecialization.objects.select_related('access_role'),
             id=payload.get('target_specialization_id'),

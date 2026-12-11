@@ -8,6 +8,7 @@ from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
 from shifts.models import WatchPeriod
+from users.schedule_watches import legacy_brigade_code
 from users.models import (
     Employee,
     EmployeeAccess,
@@ -1313,18 +1314,17 @@ def _build_profile_snapshot(
     }
 
 
-def resolve_employee_watch_profile(*, employee_id, watch_period_id):
-    """Resolve one employee's structured profile for one exact watch period."""
-    employee = _read_employee_for_profile(employee_id)
-    watch_period = _read_watch_period_for_profile(watch_period_id)
-    applied_history = list(
-        EmployeeWatchProfileChange._base_manager
-        .filter(
-            employee_id=employee.pk,
-            status=EmployeeWatchProfileChange.Status.APPLIED,
-            effective_on__lte=watch_period.starts_on,
-        )
+def applied_watch_profile_changes_on(work_date):
+    return EmployeeWatchProfileChange._base_manager.filter(
+        status=EmployeeWatchProfileChange.Status.APPLIED, effective_on__lte=work_date,
+    ).order_by('-effective_on', '-pk')
+
+
+def _watch_profile_history(work_date, employee_ids):
+    return (
+        applied_watch_profile_changes_on(work_date).filter(employee_id__in=employee_ids)
         .select_related(
+            'employee', 'supersedes__employee',
             'effective_watch_period',
             'old_work_schedule',
             'old_watch_composition',
@@ -1337,14 +1337,11 @@ def resolve_employee_watch_profile(*, employee_id, watch_period_id):
             'supersedes__new_work_schedule',
             'supersedes__new_watch_composition',
         )
-        .order_by(
-            'effective_on',
-            'effective_watch_period_id',
-            'version_number',
-            'pk',
-        )
+        .order_by('employee_id', 'effective_on', 'effective_watch_period_id', 'version_number', 'pk')
     )
 
+
+def _replay_watch_profile(employee, applied_history):
     effective_dates = [change.effective_on for change in applied_history]
     if len(effective_dates) != len(set(effective_dates)):
         raise _error(
@@ -1369,16 +1366,66 @@ def resolve_employee_watch_profile(*, employee_id, watch_period_id):
     if last_change is None:
         work_schedule = employee.work_schedule
         watch_composition = employee.watch_composition
-        source_kind = SOURCE_KIND_LEGACY_BASELINE
     else:
         work_schedule = last_change.new_work_schedule
         watch_composition = last_change.new_watch_composition
-        source_kind = SOURCE_KIND_APPLIED_CHANGE
     _validate_resolved_profile(
         work_schedule=work_schedule,
         brigade_number=profile[1],
         watch_composition=watch_composition,
     )
+
+    return profile, work_schedule, watch_composition, last_change
+
+
+@dataclass(frozen=True, slots=True)
+class DatedEmployeeWatchProfile:
+    work_schedule_id: int | None
+    schedule_code: str
+    schedule_name: str
+    brigade_number: int | None
+    brigade_code: str
+    watch_composition_id: int | None
+
+
+def watch_profiles_on_date(work_date, employee_ids, *, strict=False):
+    """Resolve all applied changes by date. A broken chain cannot grant roster access."""
+    employees = Employee._base_manager.filter(pk__in=set(employee_ids)).select_related(
+        'work_schedule', 'watch_composition',
+    ).only('rotation', 'brigade_number', 'work_schedule', 'watch_composition')
+    people = {person.pk: person for person in employees}
+    histories = {}
+    for change in _watch_profile_history(work_date, people):
+        histories.setdefault(change.employee_id, []).append(change)
+    profiles = {}
+    for pk, employee in people.items():
+        schedule, brigade, composition_id = employee.work_schedule, employee.brigade_number, employee.watch_composition_id
+        if pk in histories:
+            try:
+                profile, schedule, _, _ = _replay_watch_profile(employee, histories[pk])
+            except EmployeeWatchProfileChangeError:
+                if strict:
+                    raise
+                continue
+            _, brigade, composition_id = profile
+        brigade_code = str(brigade) if brigade else ''
+        if not schedule and not brigade:
+            brigade_code = legacy_brigade_code(employee.rotation)
+        profiles[pk] = DatedEmployeeWatchProfile(
+            work_schedule_id=schedule.pk if schedule else None,
+            schedule_code=schedule.code if schedule else '', schedule_name=schedule.name if schedule else '',
+            brigade_number=brigade, brigade_code=brigade_code, watch_composition_id=composition_id,
+        )
+    return profiles
+
+
+def resolve_employee_watch_profile(*, employee_id, watch_period_id):
+    """Resolve one employee's structured profile for one exact watch period."""
+    employee = _read_employee_for_profile(employee_id)
+    watch_period = _read_watch_period_for_profile(watch_period_id)
+    history = _watch_profile_history(watch_period.starts_on, [employee_id])
+    profile, work_schedule, watch_composition, last_change = _replay_watch_profile(employee, list(history))
+    source_kind = SOURCE_KIND_APPLIED_CHANGE if last_change else SOURCE_KIND_LEGACY_BASELINE
 
     profile_snapshot = _build_profile_snapshot(
         employee_id=employee.pk,

@@ -1,6 +1,7 @@
 from datetime import timedelta
 from io import BytesIO
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -16,9 +17,9 @@ from core.production_time import business_localtime, production_work_date
 from references.models import Dormitory, Equipment, EquipmentType
 from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion
 from shifts.models import WatchPeriod
-from users.models import EmployeeAccess, PersonnelPosition, WatchComposition
+from users.models import EmployeeAccess, PersonnelPosition, WatchComposition, WorkSchedule
 
-from .housing_watch import operator_plan, watch_slots
+from .housing_watch import operator_plan, watch_slots, watch_title
 from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementWatchTemplate, WatchHousingPlan
 from .preparation_import import preparation_import_storage, preparation_queue
 
@@ -151,6 +152,30 @@ class HousingWatchTests(TestCase, HousingWatchScenario):
         return self.client.post(reverse('settlement_housing_watch_change'), {
             'action': action, 'period': self.target.pk, **payload,
         }, follow=True)
+
+    def test_housing_title_uses_schedule_and_brigade_when_deputy_is_not_assigned(self):
+        composition = WatchComposition.objects.create(code='mixed-12', name='Смешанные графики')
+        period = WatchPeriod.objects.create(name='Заезд QA', watch_composition=composition,
+                                            starts_on=self.target.starts_on, ends_on=self.target.ends_on)
+        _, batch = self._confirmed_batch(period)
+        plain = WorkSchedule.objects.get(code='schedule_12')
+        previous = WorkSchedule.objects.create(code='schedule_12_1_2026', name='График №12/1', brigade_count=4)
+
+        def add_person(name, schedule, brigade):
+            employee = self._employee(name, watch_composition=composition, work_schedule=schedule, brigade_number=brigade)
+            self._routing_row(employee=employee, batch=batch)
+
+        def scope(person):
+            return {'Арбузов': ('1', '2'), 'Косарев': ('3', '4')}.get(
+                person.full_name.split()[0], ('1', '2', '3', '4'),
+            )
+
+        add_person('Первый сотрудник', plain, 1)
+        add_person('Второй сотрудник', previous, 3)
+        with patch('settlement.housing_watch._deputy_brigades', side_effect=scope):
+            self.assertEqual(watch_title(period, batch=batch), 'Вахта · Косарев')
+            add_person('Третий сотрудник', plain, 3)
+            self.assertEqual(watch_title(period, batch=batch), period.name)
 
     def test_excel_activation_preserves_evidence_until_checkout(self):
         initial = list(EmployeeBedOccupancy.objects.values())

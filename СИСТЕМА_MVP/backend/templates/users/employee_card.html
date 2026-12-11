@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
 <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
 {% endif %}
-<link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261208-1">
+<link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261211-1">
 {% endblock %}
 
 {% block body %}
@@ -84,8 +84,10 @@
                     <input type="hidden" name="employee_revision" value="{{ employee_revision }}">
                 {% endif %}
                 {% if stale_employee_card %}
-                    <a class="admin-button admin-button-secondary" href="{% url 'oup_employee_detail' employee.id %}">Открыть актуальную карточку</a>
+                    <a class="admin-button admin-button-secondary" href="{% if employee_card_context == 'admin' %}{% url 'system_admin_employee_detail' employee.id %}{% else %}{% url 'oup_employee_detail' employee.id %}{% endif %}">Открыть актуальную карточку</a>
                 {% endif %}
+                {{ form.schedule_revision }}
+                {{ form.assignment_revision }}
                 {{ form.position }}
                 {{ form.work_category }}
 
@@ -96,7 +98,7 @@
                     </div>
                     <div class="employee-card-heading-actions">
                         {% if employee_presence %}{% include "users/includes/application_presence.html" with presence=employee_presence compact=True show_time=True show_apps=True %}{% endif %}
-                        {% if employee %}<span class="employee-card-status status-{{ employee.status }}">{{ employee.get_status_display }}</span>{% endif %}
+                        {% if employee %}<span{% if employee_card_context == "admin" %} id="employee-status-readonly" data-card-field data-copy-label="Статус" data-card-text{% endif %} class="employee-card-status status-{{ employee.status }}">{{ employee.get_status_display }}</span>{% endif %}
                         {% if employee.is_protected %}<span class="employee-card-status is-protected" title="Карточку может изменить только её владелец. Загрузка списка сотрудников её не тронет.">Защищена</span>{% endif %}
                         <button type="button" class="employee-card-icon-button employee-copy-icon" data-copy-card aria-label="Скопировать всю карточку" title="Скопировать всю карточку"></button>
                         <button type="button" class="employee-card-print-button" data-print-card>
@@ -218,14 +220,6 @@
                             <small class="employee-card-field-help">После этой даты сотрудник автоматически исчезнет из расстановки и не сможет войти в приложение.</small>
                         </div>
                     </div>
-                    {% if page_mode == "detail" %}
-                        {% if employee_card_context == "oup" or employee_card_context == "admin" %}
-                            <div class="employee-card-readonly-note">
-                                <strong>Профиль вахты доступен только для просмотра.</strong>
-                                <span>Изменение графика, бригады и состава вахты действующего сотрудника выполняет Табельщик.</span>
-                            </div>
-                        {% endif %}
-                    {% endif %}
                     <div class="employee-card-field-grid">
                         <div class="employee-card-field" data-card-field data-copy-label="Производственная специализация">
                             <div class="employee-card-label-row">
@@ -236,13 +230,15 @@
                             <small class="employee-card-field-help" data-specialization-suggestion hidden></small>
                             {% if form.base_specialization.help_text %}<small class="employee-card-field-help">{{ form.base_specialization.help_text }}</small>{% endif %}
                         </div>
-                        <div class="employee-card-field" data-card-field data-copy-label="Статус">
-                            <div class="employee-card-label-row">
-                                <label for="employee-status-readonly">{{ form.status.label }}</label>
-                                <button type="button" class="employee-copy-icon" data-copy-target="#employee-status-readonly" aria-label="Скопировать статус" title="Скопировать статус"></button>
+                        {% if employee_card_context == "oup" or page_mode == "create" %}
+                            <div class="employee-card-field" data-card-field data-copy-label="Статус">
+                                <div class="employee-card-label-row">
+                                    <label for="employee-status-readonly">{{ form.status.label }}</label>
+                                    <button type="button" class="employee-copy-icon" data-copy-target="#employee-status-readonly" aria-label="Скопировать статус" title="Скопировать статус"></button>
+                                </div>
+                                <input id="employee-status-readonly" value="{% if employee %}{{ employee.get_status_display }}{% else %}Активен{% endif %}" readonly>
                             </div>
-                            <input id="employee-status-readonly" value="{% if employee %}{{ employee.get_status_display }}{% else %}Активен{% endif %}" readonly>
-                        </div>
+                        {% endif %}
                         <div class="employee-card-field" data-card-field data-copy-label="Дата приема">
                             <div class="employee-card-label-row">
                                 <label for="{{ form.hired_at.id_for_label }}">{{ form.hired_at.label }}</label>
@@ -257,6 +253,18 @@
                             </div>
                             {{ form.dismissed_at }}{{ form.dismissed_at.errors }}
                         </div>
+                    </div>
+                </section>
+
+                <section class="employee-card-section" aria-labelledby="employee-watch-title">
+                    <div class="employee-card-section-heading"><h3 id="employee-watch-title">График и вахта</h3></div>
+                    {% if page_mode == "detail" and employee_card_context == "oup" %}
+                        <div class="employee-card-readonly-note">
+                            <strong>Профиль вахты доступен только для просмотра.</strong>
+                            <span>Изменение графика, бригады и состава вахты действующего сотрудника выполняет Табельщик.</span>
+                        </div>
+                    {% endif %}
+                    <div class="employee-card-field-grid">
                         <div class="employee-card-field span-2 employee-card-work-profile-field" data-card-field data-copy-label="График работы">
                             <div class="employee-card-label-row">
                                 <label for="{{ form.work_schedule.id_for_label }}">{{ form.work_schedule.label }}</label>
@@ -271,6 +279,7 @@
                                 <button type="button" class="employee-copy-icon" data-copy-target="#{{ form.brigade_number.id_for_label }}" aria-label="Скопировать бригаду" title="Скопировать бригаду"></button>
                             </div>
                             {{ form.brigade_number }}{{ form.brigade_number.errors }}
+                            <small class="employee-card-field-help" data-schedule-watch aria-live="polite"></small>
                         </div>
                         <div class="employee-card-field span-2" data-card-field data-copy-label="Утверждённый состав вахты">
                             <div class="employee-card-label-row">
@@ -278,64 +287,72 @@
                                 <button type="button" class="employee-copy-icon" data-copy-target="#{{ form.watch_composition.id_for_label }}" aria-label="Скопировать утверждённый состав вахты" title="Скопировать утверждённый состав вахты"></button>
                             </div>
                             {{ form.watch_composition }}{{ form.watch_composition.errors }}
-                            <small class="employee-card-field-help">ОУП выбирает только уже утверждённый состав. График и бригада не определяют эту связь автоматически.</small>
+                            {% if page_mode == "detail" and employee_card_context == "admin" %}
+                                <small class="employee-card-field-help">Утверждённый состав назначает Табельщик. При смене графика состав сохраняется.</small>
+                            {% else %}
+                                <small class="employee-card-field-help">ОУП выбирает только уже утверждённый состав. График и бригада не определяют эту связь автоматически.</small>
+                            {% endif %}
                         </div>
-                        <div class="employee-card-field span-2" data-card-field data-copy-label="Место проживания">
-                            <div class="employee-card-label-row">
-                                <label for="{{ form.residence_text.id_for_label }}">{{ form.residence_text.label }}</label>
-                                <button type="button" class="employee-copy-icon" data-copy-target="#{{ form.residence_text.id_for_label }}" aria-label="Скопировать место проживания" title="Скопировать место проживания"></button>
+                        {% if form.residence_text %}
+                            <div class="employee-card-field span-2" data-card-field data-copy-label="Место проживания">
+                                <div class="employee-card-label-row">
+                                    <label for="{{ form.residence_text.id_for_label }}">{{ form.residence_text.label }}</label>
+                                    <button type="button" class="employee-copy-icon" data-copy-target="#{{ form.residence_text.id_for_label }}" aria-label="Скопировать место проживания" title="Скопировать место проживания"></button>
+                                </div>
+                                {{ form.residence_text }}{{ form.residence_text.errors }}
                             </div>
-                            {{ form.residence_text }}{{ form.residence_text.errors }}
-                        </div>
-                    </div>
-                </section>
-
-                <section class="employee-card-section" aria-labelledby="employee-assignment-title" data-canonical-assignment-summary>
-                    <div class="employee-card-section-heading"><h3 id="employee-assignment-title">Смена и техника</h3></div>
-                    <div class="employee-card-assignment-grid">
-                        {% if page_mode == "create" and employee_card_context == "admin" %}
-                            <div class="employee-card-field" data-card-field data-copy-label="Доступ в приложение" data-employee-assignment-role>
-                                <div class="employee-card-label-row"><label for="{{ form.role.id_for_label }}">{{ form.role.label }}</label><button type="button" class="employee-copy-icon" data-copy-target="#{{ form.role.id_for_label }}" aria-label="Скопировать роль" title="Скопировать роль"></button></div>
-                                {{ form.role }}{{ form.role.errors }}
+                        {% elif current_residence %}
+                            <div class="employee-card-field span-2" data-card-field data-copy-label="Фактическое расселение">
+                                <label for="employee-current-residence">Фактическое расселение</label>
+                                <output id="employee-current-residence">{{ current_residence }}</output>
                             </div>
-                        {% elif page_mode == "create" %}
-                            <div class="employee-card-field" data-card-field data-copy-label="Доступ в приложение" data-employee-assignment-role>
-                                <div class="employee-card-label-row"><label for="{{ form.access_role.id_for_label }}">{{ form.access_role.label }}</label><button type="button" class="employee-copy-icon" data-copy-target="#{{ form.access_role.id_for_label }}" aria-label="Скопировать доступ в приложение" title="Скопировать доступ в приложение"></button></div>
-                                {{ form.access_role }}{{ form.access_role.errors }}
-                            </div>
-                        {% else %}
-                            <div class="employee-card-field" data-card-field data-copy-label="Доступ в приложение">
-                                <div class="employee-card-label-row"><label for="employee-assignment-role-readonly">Доступ в приложение</label><button type="button" class="employee-copy-icon" data-copy-target="#employee-assignment-role-readonly" aria-label="Скопировать доступ в приложение" title="Скопировать доступ в приложение"></button></div>
-                                <input id="employee-assignment-role-readonly" value="{% if employee_card_access %}{{ employee_card_access.role.name }}{% else %}Доступ не выдан{% endif %}" readonly>
-                            </div>
-                        {% endif %}
-
-                        <div class="employee-card-field" data-card-field data-copy-label="Назначенная смена">
-                            <div class="employee-card-label-row"><label for="employee-assignment-shift-readonly">Назначенная смена</label><button type="button" class="employee-copy-icon" data-copy-target="#employee-assignment-shift-readonly" aria-label="Скопировать смену" title="Скопировать смену"></button></div>
-                            <select id="employee-assignment-shift-readonly" disabled aria-label="Назначенная смена"><option>{{ active_equipment_assignment.work_shift_label|default:'Нет назначения' }}</option></select>
-                        </div>
-                        <div class="employee-card-field" data-card-field data-copy-label="Назначенная техника">
-                            <div class="employee-card-label-row"><label for="employee-assignment-equipment-readonly">Назначенная техника</label><button type="button" class="employee-copy-icon" data-copy-target="#employee-assignment-equipment-readonly" aria-label="Скопировать технику" title="Скопировать технику"></button></div>
-                            <select id="employee-assignment-equipment-readonly" disabled aria-label="Назначенная техника"><option>{{ active_equipment_assignment.equipment|default:'Нет назначения' }}</option></select>
-                        </div>
-                    </div>
-                    <div class="employee-work-assignment-meta{% if form.assignment_role.errors or form.role.errors or form.assignment_shift_type.errors or form.assignment_equipment.errors %} is-warning{% endif %}" data-employee-assignment-status>
-                        {% if active_equipment_assignment %}
-                            <strong>{{ active_equipment_assignment.work_shift_label }} · {{ active_equipment_assignment.equipment }}</strong>
-                            <span>Текущее постоянное назначение сотрудника.</span>
-                        {% elif work_assignment_role and not work_assignment_supports_equipment %}
-                            <strong>{{ work_assignment_role.name }}</strong>
-                            <span>Для этой роли постоянное назначение на смену и технику не требуется. Рабочая смена открывается в профильном приложении.</span>
-                        {% elif page_mode == "detail" %}
-                            <strong>Рабочее назначение выполняет заместитель начальника участка</strong>
-                            <span>Смена и техника появятся здесь после расстановки.</span>
-                        {% else %}
-                            <strong data-employee-assignment-status-title>Рабочее назначение не задано</strong>
-                            <span data-employee-assignment-status-text>Смена и техника могут быть назначены позднее.</span>
                         {% endif %}
                     </div>
                 </section>
 
+                {% if employee_card_context == "oup" %}
+                    <section class="employee-card-section" aria-labelledby="employee-assignment-title" data-canonical-assignment-summary>
+                        <div class="employee-card-section-heading"><h3 id="employee-assignment-title">Смена и техника</h3></div>
+                        <div class="employee-card-assignment-grid">
+                            {% if page_mode == "create" %}
+                                <div class="employee-card-field" data-card-field data-copy-label="Доступ в приложение" data-employee-assignment-role>
+                                    <div class="employee-card-label-row"><label for="{{ form.access_role.id_for_label }}">{{ form.access_role.label }}</label><button type="button" class="employee-copy-icon" data-copy-target="#{{ form.access_role.id_for_label }}" aria-label="Скопировать доступ в приложение" title="Скопировать доступ в приложение"></button></div>
+                                    {{ form.access_role }}{{ form.access_role.errors }}
+                                </div>
+                            {% else %}
+                                <div class="employee-card-field" data-card-field data-copy-label="Доступ в приложение">
+                                    <div class="employee-card-label-row"><label for="employee-assignment-role-readonly">Доступ в приложение</label><button type="button" class="employee-copy-icon" data-copy-target="#employee-assignment-role-readonly" aria-label="Скопировать доступ в приложение" title="Скопировать доступ в приложение"></button></div>
+                                    <input id="employee-assignment-role-readonly" value="{% if employee_card_access %}{{ employee_card_access.role.name }}{% else %}Доступ не выдан{% endif %}" readonly>
+                                </div>
+                            {% endif %}
+
+                            <div class="employee-card-field" data-card-field data-copy-label="Назначенная смена">
+                                <div class="employee-card-label-row"><label for="employee-assignment-shift-readonly">Назначенная смена</label><button type="button" class="employee-copy-icon" data-copy-target="#employee-assignment-shift-readonly" aria-label="Скопировать смену" title="Скопировать смену"></button></div>
+                                <select id="employee-assignment-shift-readonly" disabled aria-label="Назначенная смена"><option>{{ active_equipment_assignment.work_shift_label|default:'Нет назначения' }}</option></select>
+                            </div>
+                            <div class="employee-card-field" data-card-field data-copy-label="Назначенная техника">
+                                <div class="employee-card-label-row"><label for="employee-assignment-equipment-readonly">Назначенная техника</label><button type="button" class="employee-copy-icon" data-copy-target="#employee-assignment-equipment-readonly" aria-label="Скопировать технику" title="Скопировать технику"></button></div>
+                                <select id="employee-assignment-equipment-readonly" disabled aria-label="Назначенная техника"><option>{{ active_equipment_assignment.equipment|default:'Нет назначения' }}</option></select>
+                            </div>
+                        </div>
+                        <div class="employee-work-assignment-meta{% if form.assignment_role.errors or form.role.errors or form.assignment_shift_type.errors or form.assignment_equipment.errors %} is-warning{% endif %}" data-employee-assignment-status>
+                            {% if active_equipment_assignment %}
+                                <strong>{{ active_equipment_assignment.work_shift_label }} · {{ active_equipment_assignment.equipment }}</strong>
+                                <span>Текущее постоянное назначение сотрудника.</span>
+                            {% elif work_assignment_role and not work_assignment_supports_equipment %}
+                                <strong>{{ work_assignment_role.name }}</strong>
+                                <span>Для этой роли постоянное назначение на смену и технику не требуется. Рабочая смена открывается в профильном приложении.</span>
+                            {% elif page_mode == "detail" %}
+                                <strong>Рабочее назначение выполняет заместитель начальника участка</strong>
+                                <span>Смена и техника появятся здесь после расстановки.</span>
+                            {% else %}
+                                <strong data-employee-assignment-status-title>Рабочее назначение не задано</strong>
+                                <span data-employee-assignment-status-text>Смена и техника могут быть назначены позднее.</span>
+                            {% endif %}
+                        </div>
+                    </section>
+
+                {% endif %}
                 <details class="employee-card-section employee-card-notes" aria-labelledby="employee-notes-title"{% if form.comment.errors or form.hr_data.errors %} open{% endif %}>
                     <summary class="employee-card-section-heading" id="employee-notes-title">Дополнительные сведения</summary>
                     <div class="employee-card-notes-grid">
@@ -343,10 +360,18 @@
                             <div class="employee-card-label-row"><label for="{{ form.comment.id_for_label }}">{{ form.comment.label }}</label><button type="button" class="employee-copy-icon" data-copy-target="#{{ form.comment.id_for_label }}" aria-label="Скопировать комментарий" title="Скопировать комментарий"></button></div>
                             {{ form.comment }}{{ form.comment.errors }}
                         </div>
-                        <div class="employee-card-field" data-card-field data-copy-label="Паспортные и кадровые данные">
-                            <div class="employee-card-label-row"><label for="{{ form.hr_data.id_for_label }}">{{ form.hr_data.label }}</label><button type="button" class="employee-copy-icon" data-copy-target="#{{ form.hr_data.id_for_label }}" aria-label="Скопировать кадровые данные" title="Скопировать кадровые данные"></button></div>
-                            {{ form.hr_data }}{{ form.hr_data.errors }}
-                        </div>
+                        {% if form.hr_data %}
+                            <div class="employee-card-field" data-card-field data-copy-label="Паспортные и кадровые данные">
+                                <div class="employee-card-label-row"><label for="{{ form.hr_data.id_for_label }}">{{ form.hr_data.label }}</label><button type="button" class="employee-copy-icon" data-copy-target="#{{ form.hr_data.id_for_label }}" aria-label="Скопировать кадровые данные" title="Скопировать кадровые данные"></button></div>
+                                {{ form.hr_data }}{{ form.hr_data.errors }}
+                            </div>
+                        {% endif %}
+                        {% if employee_card_context == "admin" and employee.residence_text %}
+                            <div class="employee-card-field">
+                                <strong>Прежняя запись о месте проживания</strong>
+                                <span>{{ employee.residence_text }}</span>
+                            </div>
+                        {% endif %}
                     </div>
                 </details>
 
@@ -357,13 +382,16 @@
                     {% if employee_card_context == "admin" %}
                         <section class="employee-card-side-panel employee-card-assignment-editor" data-admin-assignment-editor>
                             <div class="employee-card-side-heading"><span>Системное действие</span><h2>Первичное назначение</h2></div>
-                            <p class="employee-card-side-note">Кадровая карточка остаётся такой же, как у ОУП. Смена и техника сохраняются отдельным рабочим назначением.</p>
                             <div class="employee-card-inline-form">
-                                <div class="employee-card-field">
+                                <div class="employee-card-field" data-card-field data-copy-label="Доступ в приложение" data-employee-assignment-role>
+                                    <div class="employee-card-label-row"><label for="{{ form.role.id_for_label }}">{{ form.role.label }}</label><button type="button" class="employee-copy-icon" data-copy-target="#{{ form.role.id_for_label }}" aria-label="Скопировать роль" title="Скопировать роль"></button></div>
+                                    {{ form.role }}{{ form.role.errors }}
+                                </div>
+                                <div class="employee-card-field" data-card-field data-copy-label="Назначенная смена">
                                     <label for="{{ form.assignment_shift_type.id_for_label }}">{{ form.assignment_shift_type.label }}</label>
                                     {{ form.assignment_shift_type }}{{ form.assignment_shift_type.errors }}
                                 </div>
-                                <div class="employee-card-field" data-employee-assignment-equipment>
+                                <div class="employee-card-field" data-card-field data-copy-label="Назначенная техника" data-employee-assignment-equipment>
                                     <label for="{{ form.assignment_equipment.id_for_label }}">{{ form.assignment_equipment.label }}</label>
                                     {{ form.assignment_equipment }}{{ form.assignment_equipment.errors }}
                                 </div>
@@ -404,28 +432,30 @@
                 {% else %}
                     {% if employee_card_context == "admin" %}
                         <section class="employee-card-side-panel employee-card-assignment-editor" data-admin-assignment-editor>
-                            <div class="employee-card-side-heading"><span>Системное действие</span><h2>Рабочее назначение</h2></div>
-                            <p class="employee-card-side-note">Не изменяет кадровую карточку ОУП. Здесь администратор управляет только ролью расстановки, сменой и техникой.</p>
+                            <div class="employee-card-side-heading"><span>Рабочее назначение</span><h2>Смена и техника</h2></div>
                             <div class="employee-card-inline-form">
-                                <div class="employee-card-field" data-employee-assignment-role>
+                                <div class="employee-card-field" data-card-field data-copy-label="Рабочая роль" data-employee-assignment-role>
                                     <label for="{{ form.assignment_role.id_for_label }}">{{ form.assignment_role.label }}</label>
                                     {{ form.assignment_role }}{{ form.assignment_role.errors }}
                                 </div>
-                                <div class="employee-card-field">
+                                <div class="employee-card-field" data-card-field data-copy-label="Назначенная смена">
                                     <label for="{{ form.assignment_shift_type.id_for_label }}">{{ form.assignment_shift_type.label }}</label>
                                     {{ form.assignment_shift_type }}{{ form.assignment_shift_type.errors }}
                                 </div>
-                                <div class="employee-card-field" data-employee-assignment-equipment>
+                                <div class="employee-card-field" data-card-field data-copy-label="Назначенная техника" data-employee-assignment-equipment>
                                     <label for="{{ form.assignment_equipment.id_for_label }}">{{ form.assignment_equipment.label }}</label>
                                     {{ form.assignment_equipment }}{{ form.assignment_equipment.errors }}
                                 </div>
                             </div>
-                            <div class="employee-work-assignment-meta{% if form.assignment_role.errors or form.assignment_shift_type.errors or form.assignment_equipment.errors %} is-warning{% endif %}" data-employee-assignment-status>
+                            <div class="employee-work-assignment-meta{% if form.assignment_role.errors or form.assignment_shift_type.errors or form.assignment_equipment.errors %} is-warning{% endif %}" data-employee-assignment-status{% if active_equipment_assignment %} data-current-equipment="{{ active_equipment_assignment.equipment_id }}" data-current-shift="{{ active_equipment_assignment.shift_type }}"{% endif %}>
                                 {% if form.assignment_role.errors or form.assignment_shift_type.errors or form.assignment_equipment.errors %}
                                     <strong>Назначение не сохранено</strong><span>Исправьте отмеченные поля.</span>
                                 {% elif active_equipment_assignment %}
                                     <strong data-employee-assignment-status-title>{{ active_equipment_assignment.work_shift_label }} · {{ active_equipment_assignment.equipment }}</strong>
                                     <span data-employee-assignment-status-text>Текущее постоянное назначение сотрудника.</span>
+                                {% elif work_assignment_role and not work_assignment_supports_equipment %}
+                                    <strong data-employee-assignment-status-title>{{ work_assignment_role.name }}</strong>
+                                    <span data-employee-assignment-status-text>Для этой роли постоянное назначение на смену и технику не требуется.</span>
                                 {% else %}
                                     <strong data-employee-assignment-status-title>Рабочее назначение не задано</strong>
                                     <span data-employee-assignment-status-text>Смена и техника могут быть назначены позднее.</span>
@@ -443,7 +473,7 @@
                                     {% csrf_token %}
                                     <label for="{{ role_form.role.id_for_label }}">{{ role_form.role.label }}</label>
                                     {{ role_form.role }}{{ role_form.role.errors }}
-                                    <button class="employee-card-button is-primary" type="submit">Сохранить роль</button>
+                                    <button class="employee-card-button is-secondary" type="submit">Сохранить роль</button>
                                 </form>
                                 <p class="employee-card-side-note">PIN, пароль и статус активации останутся прежними.</p>
                                 <form method="post" action="{% url 'system_admin_generate_access' employee.id %}" data-confirm="Сбросить текущий PIN? Сотруднику потребуется войти по новому первичному PIN-коду.">
@@ -580,5 +610,5 @@
 </div>
 {% endif %}
 
-<script src="{% static 'js/employee-card-unified.js' %}?v=20261127-specialization-rules"></script>
+<script src="{% static 'js/employee-card-unified.js' %}?v=20261211-1"></script>
 {% endblock %}

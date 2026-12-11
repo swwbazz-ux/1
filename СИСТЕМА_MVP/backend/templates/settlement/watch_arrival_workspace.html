@@ -81,7 +81,7 @@
         {% if draft.approved_at %}
           <p>Проект расстановки утверждён {{ draft.approved_at|date:"d.m.Y H:i" }}.</p>
           {% if review_needed %}
-            <p>Утверждён новый список заезда. Предложения делопроизводителю приостановлены.</p>
+            <p>{{ review_needed }} Предложения делопроизводителю приостановлены.</p>
             <form method="post" class="watch-arrival-actions">
               {% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
               <button class="admin-button" name="action" value="revise">Начать пересмотр</button>

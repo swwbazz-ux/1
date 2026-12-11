@@ -13,13 +13,16 @@ from assignments.test_deputy_arrival_roster_routing import DeputyArrivalRosterRo
 from core.production_time import production_day_bounds, production_shift_bounds, production_work_date
 from references.models import Dormitory, Equipment, EquipmentType
 from rotations.models import ArrivalRosterRoutingEvent, ArrivalRosterRoutingRow, ArrivalRosterVersion
+from rotations.employee_watch_profile_changes import apply_employee_watch_profile_change, create_employee_watch_profile_change_draft
+from shifts.brigade_phase_calendar import create_watch_period_brigade_phase_draft, confirm_watch_period_brigade_phase_version
 from rotations.timekeeper_auth import start_timekeeper_app_session
 from shifts.models import WatchPeriod
 from users.models import Employee, EmployeeAccess, PersonnelPosition, WorkSchedule
 
 from .models import EmployeeBedOccupancy, PhysicalBed, PhysicalRoom, SettlementResident, SettlementBedReserve, WatchArrivalApproval, WatchArrivalDraft
 from .test_arrival_roster_cohort_readiness import ArrivalRosterCohortReadinessTests as CalendarFixture
-from .watch_arrival import capture_archive, housing_suggestions, prepare_draft
+from .watch_arrival_scope import deputy_can_access_draft, deputy_watch_records
+from .watch_arrival import archives, capture_archive, housing_suggestions, prepare_draft, validate_employee_schedule_correction
 from .watch_arrival_transfer import project_checkin_url
 
 
@@ -133,6 +136,84 @@ class WatchArrivalTests(TestCase):
         session.save()
         client.cookies['sessionid'] = session.session_key
         return client
+
+    def test_transition_uses_official_target_brigade_and_keeps_old_housing_and_placement(self):
+        old, _ = WorkSchedule.objects.get_or_create(code='schedule_12_1_2026', defaults={'name': 'График 12/1 2026', 'brigade_count': 4})
+        for period, schedule, designation, phases in (
+            (self.source, old, 'График №12/1', ('day', 'night', 'off', 'off')),
+            (self.target, self.schedule, 'График №12', ('off', 'off', 'night', 'day')),
+        ):
+            version = create_watch_period_brigade_phase_draft(
+                watch_period_id=period.pk, work_schedule_id=schedule.pk, actor_access_id=self.timekeeper_access.pk,
+                order_number='Cмена графика', order_date=self.source.starts_on, effective_from=period.starts_on,
+                order_document_sha256='a' * 64, schedule_document_sha256='b' * 64, schedule_designation=designation,
+                brigade_phases=[{'brigade_number': i, 'phase': value} for i, value in enumerate(phases, 1)],
+            )
+            confirm_watch_period_brigade_phase_version(version_id=version.pk, actor_access_id=self.timekeeper_access.pk)
+        person = self._employee('Проверочный переход', work_schedule=old, brigade_number=1,
+                                watch_composition=self.composition, personnel_position=self.position,
+                                base_specialization=self.driver_specialization, sex=Employee.Sex.MALE)
+        member = self.add_row(person, self.source_batch)
+        self.add_row(person, self.target_batch)
+        truck = Equipment.objects.create(equipment_type=self.trucks[0].equipment_type, garage_number='OLD-12')
+        published = CrewPlanSlot.objects.create(plan=CrewPlan.objects.get(), equipment=truck, employee=person, shift_type='day')
+        bed = PhysicalBed.objects.create(room=self.beds[0].room, stable_id='KIS5-F1-R1-B1', block='B', position=1)
+        stay = EmployeeBedOccupancy.objects.create(
+            resident=member.resident, physical_bed=bed, assignment_type='permanent', settled_by=self.clerk,
+            starts_at=production_day_bounds(self.source.starts_on)[0], ends_at=production_day_bounds(self.source.ends_on)[1],
+        )
+        archived = capture_archive(period=self.source, schedule_id=old.pk, brigade=1, access=self.clerk_access, temporary_slots=set())
+        with self.assertRaisesMessage(ValidationError, 'Исходный профиль использован'):
+            validate_employee_schedule_correction(person, self.schedule, 3)
+        change = create_employee_watch_profile_change_draft(
+            employee_id=person.pk, effective_watch_period_id=self.target.pk, new_work_schedule_id=self.schedule.pk,
+            new_brigade_number=3, new_watch_composition_id=self.composition.pk, basis_kind='employee_application',
+            basis_number='12', basis_date=self.source.starts_on, basis='Подтверждённое назначение',
+            actor_access_id=self.timekeeper_access.pk,
+        )
+        apply_employee_watch_profile_change(change_id=change.pk, actor_access_id=self.timekeeper_access.pk)
+        with self.assertRaisesMessage(ValidationError, 'Нет подтверждённого архива'):
+            prepare_draft(target_id=self.target.pk, schedule_id=self.schedule.pk, brigade=4)
+        project = prepare_draft(target_id=self.target.pk, schedule_id=self.schedule.pk, brigade=3)
+        self.assertEqual(project.source_id, archived.pk)
+        for scope, visible in ((('1', '2'), True), (('3', '4'), False)):
+            self.assertEqual(deputy_watch_records(archives(), scope, archived=True).filter(pk=archived.pk).exists(), visible)
+            self.assertEqual(deputy_can_access_draft(project, scope), visible)
+        row = project.rows[str(person.pk)]
+        self.assertEqual((row['equipment'], row['work_shift'], row['bed']), (truck.pk, 'night', bed.stable_id))
+        approved = prepare_draft(target_id=self.target.pk, schedule_id=self.schedule.pk, brigade=3,
+                                 draft_id=project.pk, revision=project.revision, actor=self.deputy_access, approve=True)
+        self.assertEqual(approved.approvals.get().rows, approved.rows)
+        self.assertTrue(housing_suggestions(approved))
+        stay.refresh_from_db()
+        published.refresh_from_db()
+        person.refresh_from_db()
+        self.assertEqual((stay.physical_bed_id, stay.terminated_at, published.shift_type), (bed.pk, None, 'day'))
+        self.assertEqual((person.work_schedule_id, person.brigade_number), (old.pk, 1))
+
+        # A second authentic archive for the target key must never silently replace the approved source.
+        self.period = self.source
+        self._confirm_calendar(phases=[
+            {'brigade_number': 1, 'phase': 'off'}, {'brigade_number': 2, 'phase': 'off'},
+            {'brigade_number': 3, 'phase': 'day'}, {'brigade_number': 4, 'phase': 'night'},
+        ], order_number='Второй архив бригады')
+        native = self._employee('Проверочный прежний состав', work_schedule=self.schedule, brigade_number=3,
+                                watch_composition=self.composition, personnel_position=self.position)
+        self.add_row(native, self.source_batch)
+        capture_archive(period=self.source, schedule_id=self.schedule.pk, brigade=3,
+                        access=self.clerk_access, temporary_slots=set())
+        with self.assertRaisesMessage(ValidationError, 'подходят несколько архивов'):
+            housing_suggestions(approved)
+        approved.refresh_from_db()
+        self.assertEqual(approved.source_id, archived.pk)
+        self.assertEqual(approved.approvals.get().rows, approved.rows)
+
+    def test_native_schedule_keeps_previous_archive_when_latest_period_has_no_capture(self):
+        archived = self.capture()
+        WatchPeriod.objects.create(name='Промежуточный период без снимка', watch_composition=self.composition,
+                                   starts_on=self.source.ends_on + timedelta(days=1),
+                                   ends_on=self.target.starts_on - timedelta(days=1), is_active=True)
+        self.assertEqual(self.prepare().source_id, archived.pk)
 
     def test_three_roles_from_archive_to_reviewed_housing(self):
         clerk = self.login(self.clerk_access)

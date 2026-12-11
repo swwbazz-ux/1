@@ -29,6 +29,7 @@ from shifts.models import (
 from shifts.watch_shift_changes import watch_shift_changes_for_display
 from users.forms import is_valid_russian_mobile_phone, normalize_phone
 from users.models import Employee, WatchComposition, WorkSchedule
+from users.schedule_watches import WATCH_BY_BRIGADE, SCHEDULE_DESIGNATIONS
 
 from users.role_apps import (
     get_role_app,
@@ -223,8 +224,8 @@ def timekeeper_logout_view(request):
     return redirect('timekeeper_login')
 
 
-_BRIGADE_PHASE_UI_POLICIES = {
-    'schedule_11': {
+_PHASE_UI_BY_BRIGADE_COUNT = {
+    2: {
         'brigade_numbers': (1, 2),
         'phase_counts': {'day': 1, 'night': 0, 'off': 1},
         'phase_choices': (
@@ -232,7 +233,7 @@ _BRIGADE_PHASE_UI_POLICIES = {
             (WatchPeriodBrigadePhaseRow.Phase.OFF, 'Межвахта'),
         ),
     },
-    'schedule_12': {
+    4: {
         'brigade_numbers': (1, 2, 3, 4),
         'phase_counts': {'day': 1, 'night': 1, 'off': 2},
         'phase_choices': (
@@ -241,6 +242,12 @@ _BRIGADE_PHASE_UI_POLICIES = {
             (WatchPeriodBrigadePhaseRow.Phase.OFF, 'Межвахта'),
         ),
     },
+}
+
+
+_BRIGADE_PHASE_UI_POLICIES = {
+    code: _PHASE_UI_BY_BRIGADE_COUNT[len(brigades)]
+    for code, brigades in WATCH_BY_BRIGADE.items()
 }
 
 
@@ -512,6 +519,7 @@ def _brigade_phase_calendar_context(request):
         'schedules': schedules,
         'selected_period': selected_period,
         'selected_schedule': selected_schedule,
+        'official_designation': SCHEDULE_DESIGNATIONS.get(selected_schedule.code) if selected_schedule else '',
         'configuration_ready': configuration_ready,
         'brigade_fields': brigade_fields,
         'version_rows': version_rows,

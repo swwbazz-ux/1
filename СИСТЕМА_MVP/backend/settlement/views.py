@@ -70,6 +70,7 @@ from .control import (
 )
 from .apply import apply_confirmed_settlement_preview
 from .bed_availability import planned_blocked_bed_ids
+from .card_residence import occupancy_residence_label, resident_current_occupancy
 from .cohorts import (
     ArrivalRosterCohortCreationError,
     create_approved_arrival_roster_cohort,
@@ -2211,34 +2212,14 @@ def settlement_employee_detail_view(request, employee_id):
         'ok': True,
         'employee': {
             **_employee_card_fields(employee),
-            **_resident_stay_fields(_resident_current_occupancy(timezone.now(), resident__employee=employee)),
+            **_resident_stay_fields(resident_current_occupancy(timezone.now(), resident__employee=employee)),
         },
     })
 
 
-def _resident_current_occupancy(moment, **subject):
-    return (
-        EmployeeBedOccupancy.objects
-        .filter(effective_occupancy_at_q(moment), **subject)
-        .select_related('physical_bed__room__dormitory')
-        .order_by('pk')
-        .first()
-    )
-
-
 def _resident_stay_fields(occupancy, *, editable=False):
-    residence = 'Фактическое место проживания не назначено.'
-    if occupancy is not None:
-        bed = occupancy.physical_bed
-        room = bed.room
-        residence = (
-            f'КИС-{room.dormitory.number}, этаж {room.floor}, '
-            f'комната {room.number}, блок {bed.get_block_display()}, '
-            f'койка {bed.position} ({bed.stable_id})'
-        )
-
     fields = {
-        'residence': residence,
+        'residence': occupancy_residence_label(occupancy),
         'stay_period': _bed_stay_period(occupancy) if occupancy else None,
     }
     if editable and occupancy and can_edit_stay(occupancy):
@@ -2280,7 +2261,7 @@ def _resident_card_payload(resident):
     fields = _external_resident_payload(resident) if resident.is_external else _employee_card_fields(resident.employee)
     editable = resident.status == SettlementResident.Status.ACTIVE
     moment = timezone.now()
-    occupancy = _resident_current_occupancy(moment, resident=resident)
+    occupancy = resident_current_occupancy(moment, resident=resident)
     work = _housing_work_by_resident([resident], [occupancy] if occupancy else [], moment)[resident.pk]
     return {
         **fields,

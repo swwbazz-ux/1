@@ -6,10 +6,11 @@ from django.utils import timezone
 
 from settlement.models import SettlementResident
 from shifts.models import WatchPeriod
-from users.models import Employee
+from users.models import Employee, WatchComposition
 
 from .arrival_roster_pool import (
     _employee_snapshot,
+    _period_composition_ids,
     _resident_snapshot,
     _trusted_create_pool_revision_version,
     _trusted_create_pool_row,
@@ -83,14 +84,14 @@ def _preflight(version_id, actor_access_id):
     return access, sorted(employee_ids), sorted(set(resident_ids)), version_ids
 
 
-def _employee_confirmation_snapshot(employee):
+def _employee_confirmation_snapshot(employee, composition_id):
     return {
         'employee_id': employee.pk,
         'status': employee.status,
         'is_active': employee.is_active,
         'hired_at': employee.hired_at.isoformat() if employee.hired_at else None,
         'dismissed_at': employee.dismissed_at.isoformat() if employee.dismissed_at else None,
-        'watch_composition_id': employee.watch_composition_id,
+        'watch_composition_id': composition_id,
         'updated_at': employee.updated_at.isoformat() if employee.updated_at else None,
     }
 
@@ -113,6 +114,7 @@ def _canonical_payload(*, version, period, actor_access, employees, residents,
     ):
         raise _error('arrival_roster.watch_period_changed', 'Период или состав вахты больше не действует.')
 
+    composition_by_employee = _period_composition_ids(employees, period)
     seen_employees = set()
     seen_residents = set()
     excluded_dismissals = set()
@@ -162,7 +164,13 @@ def _canonical_payload(*, version, period, actor_access, employees, residents,
             manually_added = bool(
                 pool_row and pool_row.origin_kind == ArrivalRosterPoolRow.OriginKind.MANUAL_EMPLOYEE
             )
-            if employee.watch_composition_id != period.watch_composition_id and not manually_added and deferred_error is None:
+            excluded_in_revision = (
+                version.based_on_version_id is not None and pool_row is not None
+                and pool_row.origin_kind == ArrivalRosterPoolRow.OriginKind.AUTOMATIC_EMPLOYEE
+                and review.participation_status == ArrivalRosterRowReview.ParticipationStatus.NOT_ARRIVING
+            )
+            if (composition_by_employee[employee.pk] != period.watch_composition_id
+                    and not manually_added and not excluded_in_revision and deferred_error is None):
                 deferred_error = _error('arrival_roster.composition_changed', 'Состав вахты участника изменился.')
         if not review.participation_status:
             raise _error('arrival_roster.participation_required', 'Не указано участие в заезде.')
@@ -180,7 +188,7 @@ def _canonical_payload(*, version, period, actor_access, employees, residents,
             'resident_status': resident.status,
             'resident_type': resident.resident_type,
             'employee_id': resident.employee_id,
-            'employee': _employee_confirmation_snapshot(employee) if employee else None,
+            'employee': _employee_confirmation_snapshot(employee, composition_by_employee[employee.pk]) if employee else None,
             'participation': review.participation_status,
             'arrival_mode': review.arrival_mode,
             'arrival_on': review.arrival_on.isoformat() if review.arrival_on else None,
@@ -195,7 +203,7 @@ def _canonical_payload(*, version, period, actor_access, employees, residents,
             if employee is None or row.employee_snapshot != _employee_snapshot(employee):
                 if deferred_error is None:
                     deferred_error = _error('arrival_roster.employee_source_changed', 'Кадровый исходный снимок изменился.')
-            if employee is not None and row.watch_composition_id != employee.watch_composition_id and deferred_error is None:
+            if employee is not None and row.watch_composition_id != composition_by_employee[employee.pk] and deferred_error is None:
                 deferred_error = _error('arrival_roster.composition_changed', 'Принадлежность к составу вахты изменилась.')
         if row.resident_id:
             resident = resident_map.get(row.resident_id)
@@ -451,13 +459,15 @@ def _copy_revision_graph(*, parent, child, actor_context, employees_by_id, resid
 
     new_pool_rows = []
     if parent.source_kind == ArrivalRosterVersion.SourceKind.EMPLOYEE_POOL:
+        composition_ids = _period_composition_ids(employees_by_id.values(), child.watch_period)
+        compositions = WatchComposition.objects.in_bulk({pk for pk in composition_ids.values() if pk is not None})
         for row in pool_rows:
             new_pool_rows.append(_trusted_create_pool_row(
                 version=child,
                 match=match_map[row.match_id],
                 resident=residents_by_id.get(row.resident_id),
                 employee=employees_by_id.get(row.employee_id),
-                watch_composition=row.watch_composition,
+                watch_composition=compositions.get(composition_ids.get(row.employee_id)),
                 origin_kind=row.origin_kind,
                 suggested_participation=row.suggested_participation,
                 basis=row.basis,

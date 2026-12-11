@@ -164,6 +164,7 @@ from .forms import (
     normalize_phone,
     PersonnelPositionReferenceForm,
 )
+from .schedule_watches import WATCH_BY_BRIGADE
 from .models import (
     AdminActionLog,
     AdminConflict,
@@ -3569,11 +3570,6 @@ def system_admin_employee_create_view(request):
                             f'назначение: {assignment_label}; пинкод выдан'
                         ),
                     )
-                    messages.success(
-                        request,
-                        f'Сотрудник создан. Первичный пинкод: {code}',
-                        extra_tags='employee-card-silent',
-                    )
                 else:
                     log_admin_action(
                         access.employee,
@@ -3581,7 +3577,7 @@ def system_admin_employee_create_view(request):
                         employee,
                         new_value=f'Доступ: {role or "не требуется"}; назначение: {assignment_label}',
                     )
-                    messages.success(request, 'Сотрудник создан.', extra_tags='employee-card-silent')
+                messages.success(request, 'Сотрудник создан.')
                 return redirect_after_admin_action(request, 'system_admin_employee_detail', employee_id=employee.id)
     else:
         form = AdminEmployeeForm(initial={
@@ -3614,7 +3610,55 @@ def editing_own_protected_card(access, employee):
     return nullcontext()
 
 
+def _correct_employee_card_schedule(employee, cleaned_data, actor):
+    """Called under the employee row lock inside the admin card transaction."""
+    from rotations.models import EmployeeWatchProfileChange
+    from settlement.models import SettlementCohortMember
+    from settlement.watch_arrival import validate_employee_schedule_correction
+
+    schedule = cleaned_data['work_schedule']
+    brigade = cleaned_data['brigade_number'] or None
+    if (employee.work_schedule_id, employee.brigade_number) == (getattr(schedule, 'pk', None), brigade):
+        return
+
+    if EmployeeWatchProfileChange.objects.filter(
+        employee=employee,
+        status__in=(EmployeeWatchProfileChange.Status.DRAFT, EmployeeWatchProfileChange.Status.APPLIED),
+    ).exists():
+        raise ValidationError(
+            'Исходный график используется в истории изменений вахты. Проверьте решения по сотруднику.',
+            code='schedule_correction',
+        )
+    if SettlementCohortMember.objects.filter(
+        resident__employee=employee,
+        watch_profile_source_kind=SettlementCohortMember.WatchProfileSourceKind.LEGACY_BASELINE,
+    ).exists():
+        raise ValidationError(
+            'Исходный график уже использован для состава расселения. Требуется сверка этого состава.',
+            code='schedule_correction',
+        )
+    validate_employee_schedule_correction(employee, schedule, brigade)
+    if schedule and not WorkSchedule.objects.select_for_update().filter(
+        pk=schedule.pk, name=schedule.name, brigade_count=schedule.brigade_count, is_active=True,
+    ).first():
+        raise ValidationError(
+            'График изменён в справочнике или больше не действует. Откройте карточку заново.',
+            code='stale_schedule',
+        )
+    old_label = employee.work_schedule_label
+    if employee.work_schedule_id and employee.brigade_number:
+        old_label = f'{old_label} Бригада №{employee.brigade_number}'
+    previous_rotation = employee.rotation
+    employee._save_admin_schedule_correction(schedule, brigade)
+    log_admin_action(actor, 'Исправлены график и бригада', employee,
+                     old_value=old_label, new_value=employee.rotation,
+                     comment=f'Прежняя запись в поле «Вахта»: {previous_rotation}'
+                     if previous_rotation and previous_rotation != old_label else '')
+
+
 def system_admin_employee_detail_view(request, employee_id):
+    from settlement.card_residence import employee_current_residence_label
+
     access = require_admin_access(request)
     if not access:
         return redirect('role_home')
@@ -3642,7 +3686,10 @@ def system_admin_employee_detail_view(request, employee_id):
                             'Статус сотрудника уже изменился. Обновите страницу.',
                             code='stale_employee_status',
                         )
+                    form.validate_assignment_revision(locked_employee)
                     form.validate_protected_profile(locked_employee)
+                    if form.schedule_editable:
+                        _correct_employee_card_schedule(locked_employee, form.cleaned_data, access.employee)
                     excluded_fields = set(form._meta.exclude or ())
                     excluded_fields.update(AdminEmployeeEditForm.PROTECTED_EXISTING_PROFILE_FIELDS)
                     form.instance = construct_instance(
@@ -3658,33 +3705,25 @@ def system_admin_employee_detail_view(request, employee_id):
                         or production_access_is_out_of_sync(saved_employee)
                     ):
                         sync_employee_production_access(employee=saved_employee)
-                    work_assignment = form.save_work_assignment(assigned_by=access.employee)
+                    assignment_log = ''
+                    if form.assignment_changed:
+                        work_assignment = form.save_work_assignment(assigned_by=access.employee)
+                        assignment_log = (f'{work_assignment.work_shift_label}; {work_assignment.equipment}'
+                                          if work_assignment else 'Назначение снято')
+                    log_admin_action(access.employee, 'Изменена карточка сотрудника',
+                                     saved_employee, new_value=assignment_log)
             except ValidationError as error:
                 error_code = getattr(error, 'code', '')
                 form.add_error(
                     None
-                    if error_code in {'stale_employee_status', 'admin_watch_profile_forbidden', PROTECTED_WRITE_CODE}
+                    if error_code in {'stale_employee_status', 'admin_watch_profile_forbidden', 'schedule_correction', 'stale_assignment', 'stale_schedule', PROTECTED_WRITE_CODE}
                     else 'assignment_equipment',
                     error,
                 )
             else:
                 if request.FILES.get('photo') and old_photo_name and old_photo_name != saved_employee.photo.name:
                     saved_employee.photo.storage.delete(old_photo_name)
-                assignment_label = (
-                    f'{work_assignment.work_shift_label}; {work_assignment.equipment}'
-                    if work_assignment else 'назначение снято'
-                )
-                log_admin_action(
-                    access.employee,
-                    'Изменена карточка сотрудника',
-                    saved_employee,
-                    new_value=f'Рабочее назначение: {assignment_label}',
-                )
-                messages.success(
-                    request,
-                    'Карточка сотрудника и рабочее назначение сохранены.',
-                    extra_tags='employee-card-silent',
-                )
+                messages.success(request, 'Карточка сотрудника сохранена.')
                 return redirect_after_admin_action(request, 'system_admin_employee_detail', employee_id=employee.id)
     else:
         form = AdminEmployeeEditForm(instance=employee)
@@ -3717,6 +3756,9 @@ def system_admin_employee_detail_view(request, employee_id):
             'title': employee.full_name,
             'page_mode': 'detail',
             'employee_card_context': 'admin',
+            'current_residence': employee_current_residence_label(employee),
+            'stale_employee_card': any(error.code in {'stale_assignment', 'stale_schedule', 'stale_employee_status'}
+                                       for error in form.non_field_errors().as_data()),
             'can_submit_employee_card': True,
             'role_form': AdminAccessRoleForm(initial=role_form_initial),
             'block_form': AdminAccessBlockForm(),
@@ -4266,7 +4308,7 @@ def system_admin_employee_export_view(request):
     sheet.append([
         'ФИО', 'Табельный номер', 'Телефон', 'Пол', 'Статус', 'Подразделение',
         'Дата приема', 'Дата увольнения', 'График работы', 'Бригада',
-        'Утверждённый состав вахты', 'Место проживания',
+        'Утверждённый состав вахты', 'Место проживания', 'Вахта по графику и бригаде',
     ])
     for employee in personnel_only(Employee.objects.all()).select_related(
         'personnel_department',
@@ -4286,6 +4328,8 @@ def system_admin_employee_export_view(request):
             employee.get_brigade_number_display() if employee.brigade_number else '',
             str(employee.watch_composition or ''),
             employee.residence_text,
+            WATCH_BY_BRIGADE.get(employee.work_schedule.code, {}).get(employee.brigade_number, '')
+            if employee.work_schedule_id else '',
         ])
     return build_workbook_response(workbook, 'admin_employees.xlsx')
 

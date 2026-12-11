@@ -12,7 +12,7 @@ from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.contrib.staticfiles import finders
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -83,6 +83,55 @@ def driver_script():
         Path(finders.find(name)).read_text(encoding='utf-8')
         for name in DRIVER_SCREEN_SCRIPTS
     )
+
+
+class DriverCatalogSnapshotTests(TransactionTestCase):
+    # The catalog opens its own PostgreSQL REPEATABLE READ transaction for each request.
+    def test_driver_catalog_endpoint_reads_latest_settings_and_requires_driver_access(self):
+        url = reverse('driver_free_bucket_catalog')
+        self.assertEqual(self.client.get(url).status_code, 401)
+        driver = Employee.objects.create(full_name='Тестовый водитель', status=Employee.Status.ACTIVE)
+        role = Role.objects.create(code='driver', name='Водитель самосвала')
+        access = EmployeeAccess.objects.create(
+            employee=driver, role=role, access_code='2000', status=EmployeeAccess.Status.ACTIVATED,
+        )
+        truck = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Самосвал'), garage_number='10')
+        EmployeeShift.objects.create(
+            employee=driver, equipment=truck, shift_type='day', opened_at=timezone.now(), opened_by=driver,
+        )
+        session = self.client.session
+        session['employee_access_id'] = access.pk
+        session.save()
+        excavator_type = EquipmentType.objects.create(name='Экскаватор')
+        excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='FB-LIVE')
+        initial_rock = RockType.objects.create(name='Initial FB rock')
+        new_rock = RockType.objects.create(name='Updated FB rock')
+        initial_dump = DumpPoint.objects.create(name='Initial FB dump')
+        new_dump = DumpPoint.objects.create(name='Updated FB dump')
+        placement = ExcavatorPlacement.objects.create(
+            excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE,
+            work_rock_type=initial_rock, work_dump_point=initial_dump,
+            loading_horizon='120', loading_block='8',
+        )
+        first = self.client.get(url)
+        self.assertEqual(first.status_code, 200)
+        self.assertIn('no-store', first.headers['Cache-Control'])
+        catalog = first.json()['catalog']
+        self.assertEqual(catalog['excavators'][0]['rock_type_id'], initial_rock.pk)
+
+        placement.work_rock_type = new_rock
+        placement.work_dump_point = new_dump
+        placement.save(update_fields=['work_rock_type', 'work_dump_point'])
+        updated = self.client.get(url).json()['catalog']
+        self.assertGreater(updated['version'], catalog['version'])
+        entry = next(item for item in updated['excavators'] if item['id'] == excavator.pk)
+        self.assertEqual(entry['rock_type_id'], new_rock.pk)
+        self.assertEqual(entry['dump_points'][0]['id'], new_dump.pk)
+
+        placement.zone = ExcavatorPlacement.Zone.INACTIVE
+        placement.save(update_fields=['zone'])
+        removed = self.client.get(url).json()['catalog']
+        self.assertNotIn(excavator.pk, {item['id'] for item in removed['excavators']})
 
 
 class AccessLoginTests(TestCase):
@@ -273,41 +322,6 @@ class AccessLoginTests(TestCase):
         dump.save(update_fields=['is_active'])
         self.assertEqual(item()['missing_fields'], ['dump_points'])
         self.assertFalse(item()['available'])
-
-    def test_driver_catalog_endpoint_reads_latest_settings_and_requires_driver_access(self):
-        url = reverse('driver_free_bucket_catalog')
-        self.assertEqual(self.client.get(url).status_code, 401)
-        self.create_registered_driver_shift()
-        excavator_type = EquipmentType.objects.create(name='Экскаватор')
-        excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='FB-LIVE')
-        initial_rock = RockType.objects.create(name='Initial FB rock')
-        new_rock = RockType.objects.create(name='Updated FB rock')
-        initial_dump = DumpPoint.objects.create(name='Initial FB dump')
-        new_dump = DumpPoint.objects.create(name='Updated FB dump')
-        placement = ExcavatorPlacement.objects.create(
-            excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE,
-            work_rock_type=initial_rock, work_dump_point=initial_dump,
-            loading_horizon='120', loading_block='8',
-        )
-        first = self.client.get(url)
-        self.assertEqual(first.status_code, 200)
-        self.assertIn('no-store', first.headers['Cache-Control'])
-        catalog = first.json()['catalog']
-        self.assertEqual(catalog['excavators'][0]['rock_type_id'], initial_rock.pk)
-
-        placement.work_rock_type = new_rock
-        placement.work_dump_point = new_dump
-        placement.save(update_fields=['work_rock_type', 'work_dump_point'])
-        updated = self.client.get(url).json()['catalog']
-        self.assertGreater(updated['version'], catalog['version'])
-        entry = next(item for item in updated['excavators'] if item['id'] == excavator.pk)
-        self.assertEqual(entry['rock_type_id'], new_rock.pk)
-        self.assertEqual(entry['dump_points'][0]['id'], new_dump.pk)
-
-        placement.zone = ExcavatorPlacement.Zone.INACTIVE
-        placement.save(update_fields=['zone'])
-        removed = self.client.get(url).json()['catalog']
-        self.assertNotIn(excavator.pk, {item['id'] for item in removed['excavators']})
 
     def test_driver_free_bucket_active_state_uses_immutable_acceptance_snapshot(self):
         from .views import driver_free_bucket_payload
@@ -2092,7 +2106,8 @@ class AccessLoginTests(TestCase):
         self.assertEqual(len(access.access_code), 6)
         self.assertTrue(access.access_code.isdigit())
         self.assertTrue(AdminActionLog.objects.filter(action='Создан сотрудник и выдан первичный пинкод').exists())
-        self.assertNotContains(create_response, 'Сотрудник создан.')
+        self.assertContains(create_response, 'Сотрудник создан.')
+        self.assertNotContains(create_response, f'Первичный пинкод: {access.access_code}')
         self.assertContains(create_response, 'Пин код:')
 
         save_response = self.client.post(
@@ -2117,7 +2132,7 @@ class AccessLoginTests(TestCase):
 
         self.assertEqual(save_response.status_code, 200)
         self.assertEqual(employee.comment, 'Данные дополнены')
-        self.assertNotContains(save_response, 'Карточка сотрудника сохранена.')
+        self.assertContains(save_response, 'Карточка сотрудника сохранена.')
 
         block_response = self.client.post(
             f'/system-admin/accesses/{access.id}/block/',
@@ -2187,10 +2202,8 @@ class AccessLoginTests(TestCase):
             'name="work_schedule"',
             'name="brigade_number"',
             'name="watch_composition"',
-            'name="residence_text"',
-            'name="role"',
             'name="comment"',
-            'name="hr_data"',
+            'name="role"',
             'name="assignment_shift_type"',
             'name="assignment_equipment"',
         ]
@@ -3513,6 +3526,14 @@ class AccessLoginTests(TestCase):
         excavator = Equipment.objects.create(equipment_type=excavator_type, garage_number='1')
         rock = RockType.objects.create(name='Скальная порода', density=Decimal('2.6000'), loosening_factor=Decimal('1.5000'))
         dump_point = DumpPoint.objects.create(name='ККД')
+        placement = ExcavatorPlacement.objects.create(
+            excavator=excavator,
+            zone=ExcavatorPlacement.Zone.ACTIVE,
+            loading_horizon='90',
+            loading_block='41',
+            work_rock_type=rock,
+            work_dump_point=DumpPoint.objects.create(name='Рудный склад'),
+        )
         truck = self.create_registered_driver_shift(truck=truck)
         TruckCapacityRule.objects.create(
             equipment_model=truck.model,
@@ -3556,11 +3577,10 @@ class AccessLoginTests(TestCase):
             content_type='application/json',
             HTTP_HOST='localhost',
         )
+        self.assertEqual(assign_response.status_code, 200, assign_response.json())
+        self.assertTrue(assign_response.json()['ok'])
         assignment = HaulAssignment.objects.get(truck=truck, excavator=excavator)
         initial_driver_response = self.client.get('/driver/', HTTP_HOST='localhost')
-
-        self.assertEqual(assign_response.status_code, 200)
-        self.assertTrue(assign_response.json()['ok'])
         self.assertEqual(assignment.status, AssignmentStatus.PENDING)
         self.assertEqual(assignment.truck, truck)
         self.assertContains(initial_driver_response, 'Самосвал 54 · Петров П.П.')
@@ -3619,7 +3639,11 @@ class AccessLoginTests(TestCase):
         )
         context_driver_response = self.client.get('/driver/', HTTP_HOST='localhost')
 
-        self.assertEqual(settings_response.status_code, 200)
+        self.assertEqual(settings_response.status_code, 200, settings_response.json())
+        placement.refresh_from_db()
+        self.assertEqual(placement.loading_horizon, '75')
+        self.assertEqual(placement.loading_block, '52')
+        self.assertEqual(placement.work_dump_point_id, dump_point.id)
         self.assertContains(context_driver_response, 'ЭКС-1')
         self.assertEqual(context_driver_response.context['driver_complex_label'], 'К-1')
         # Над кругом — барабан точек, назначенных экскаватору (горизонт и порода теперь

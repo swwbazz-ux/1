@@ -163,7 +163,7 @@ class TimekeeperBrigadePhaseCalendarUiTests(TestCase):
             'effective_from': '2032-08-01',
             'order_checksum': self.order_sha,
             'schedule_designation': (
-                'График № 11/1' if schedule.code == 'schedule_11' else 'График № 12/1'
+                'График № 11' if schedule.code == 'schedule_11' else 'График № 12'
             ),
             'schedule_checksum': self.schedule_sha,
         }
@@ -347,7 +347,7 @@ class TimekeeperBrigadePhaseCalendarUiTests(TestCase):
             order_date='2032-08-01',
             effective_from='2032-08-01',
             order_document_sha256=self.order_sha,
-            schedule_designation='График № 12/1',
+            schedule_designation='График № 12',
             schedule_document_sha256=self.schedule_sha,
             brigade_phases=[
                 {'brigade_number': 1, 'phase': 'night'},
@@ -412,14 +412,14 @@ class TimekeeperBrigadePhaseCalendarUiTests(TestCase):
         self.assertEqual(draft.confirmed_by_access_id, self.access.pk)
 
     def test_invalid_schedule_designation_keeps_selected_calendar_and_draft(self):
-        draft = self._create_draft(schedule_designation='График № 11/1')
+        draft = self._create_draft(schedule_designation='График № 11')
         confirm_url = reverse('timekeeper_brigade_phase_calendar_confirm', args=[draft.pk])
 
         response = self.client.post(confirm_url, follow=True)
 
         self.assertRedirects(response, self._selection_url())
         self.assertContains(response, 'Обозначение источника не соответствует выбранному официальному графику.')
-        self.assertContains(response, 'График № 11/1')
+        self.assertContains(response, 'График № 11')
         self.assertContains(response, confirm_url)
         draft.refresh_from_db()
         self.assertEqual(draft.status, WatchPeriodBrigadePhaseVersion.Status.DRAFT)
@@ -530,7 +530,7 @@ class TimekeeperBrigadePhaseCalendarUiTests(TestCase):
         response = self.client.get(self._selection_url())
         self.assertContains(response, f'№ {draft.version_number}')
         self.assertContains(response, 'Приказ № 17')
-        self.assertContains(response, 'График № 12/1')
+        self.assertContains(response, 'График № 12')
         html = response.content.decode('utf-8')
         for forbidden in (
             self.order_sha,

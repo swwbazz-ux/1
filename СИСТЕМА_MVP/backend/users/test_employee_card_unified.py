@@ -221,6 +221,17 @@ class UnifiedEmployeeCardTests(TestCase):
         self.assertContains(create_response, '>Выберите доступ</option>', html=False)
         self.assertContains(create_response, '<details class="employee-card-section employee-card-notes"', html=False)
         self.assertContains(edit_response, 'data-copy-target="#id_phone"', html=False)
+        for response in (create_response, edit_response):
+            self.assertContains(response, 'График и вахта', count=1)
+            self.assertContains(response, 'data-admin-assignment-editor', count=1)
+            self.assertNotContains(response, 'employee-assignment-equipment-readonly')
+            for field in ('hr_data', 'residence_text'):
+                self.assertNotIn(field, response.context['form'].fields)
+                self.assertNotContains(response, f'name="{field}"')
+        self.assertContains(edit_response, 'Фактическое место проживания не назначено.')
+        self.assertNotContains(create_response, 'employee-current-residence')
+        for field in ('schedule_revision', 'assignment_revision', 'assignment_role', 'assignment_shift_type', 'assignment_equipment'):
+            self.assertContains(edit_response, f'name="{field}"', count=1)
 
     def test_employee_card_shows_settlement_category_of_personnel_position(self):
         self.login_as(self.admin_access)
@@ -353,6 +364,33 @@ class UnifiedEmployeeCardTests(TestCase):
         self.assertIn('Пол', rows[0])
         exported = next(row for row in rows[1:] if row[0] == self.employee.full_name)
         self.assertEqual(exported[rows[0].index('Пол')], 'Женский')
+        self.assertEqual(exported[rows[0].index('Вахта по графику и бригаде')], 'Вахта Косарева')
+        self.assertIsNone(exported[rows[0].index('Утверждённый состав вахты')])
+
+    def test_work_schedule_options_distinguish_ordinary_and_rewatch_brigades(self):
+        for number, count in [(11, 2), (12, 4)]:
+            WorkSchedule.objects.create(code=f'schedule_{number}_1_2026', name=f'№ {number}/1', brigade_count=count)
+        form = EmployeeCardForm(instance=self.employee)
+        arbuzov, kosarev = 'Вахта Арбузова', 'Вахта Косарева'
+        expected = {
+            'schedule_11': [kosarev, arbuzov],
+            'schedule_11_1_2026': [arbuzov, kosarev],
+            'schedule_12': [kosarev, kosarev, arbuzov, arbuzov],
+            'schedule_12_1_2026': [arbuzov, arbuzov, kosarev, kosarev],
+        }
+        seen = set()
+        for option in form['work_schedule'].subwidgets:
+            value = option.data['value']
+            if not value:
+                continue
+            code = value.instance.code
+            attrs = option.data['attrs']
+            labels = {key: label for key, label in attrs.items() if key.startswith('data-watch-')}
+            self.assertEqual(labels, {
+                f'data-watch-{number}': label for number, label in enumerate(expected.get(code, []), start=1)
+            })
+            seen.add(code)
+        self.assertTrue(expected.keys() <= seen)
 
     def test_personnel_number_is_visible_in_admin_card_with_copy_action(self):
         self.login_as(self.admin_access)

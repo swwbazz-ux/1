@@ -15,8 +15,9 @@ from references.models import Equipment
 from rotations.employee_watch_profile_changes import resolve_employee_watch_profile
 from rotations.models import ArrivalRosterRoutingBatch, ArrivalRosterRoutingRow, ArrivalRosterVersion
 from shifts.brigade_phase_calendar import resolve_confirmed_brigade_phase
-from shifts.models import WatchPeriod
+from shifts.models import WatchPeriod, WatchPeriodBrigadePhaseVersion
 from users.models import Employee
+from users.schedule_watches import WATCH_BY_BRIGADE, schedule_code_for_document
 from users.work_profiles import active_temporary_work_transfer, effective_specialization
 
 from .bed_availability import planned_blocked_bed_ids
@@ -70,6 +71,30 @@ def brigade_rows(batch, schedule_id, brigade):
             yield row
 
 
+def validate_employee_schedule_correction(employee, schedule, brigade):
+    """Serialize a baseline correction with project approval for this employee's arrival periods."""
+    key = str(employee.pk)
+    periods = ArrivalRosterRoutingRow.objects.filter(employee=employee).values('batch__watch_period_id')
+    list(WatchPeriod.objects.select_for_update().filter(pk__in=periods).order_by('pk').values_list('pk', flat=True))
+    old_or_new = Q(work_schedule_id=employee.work_schedule_id, brigade_number=employee.brigade_number)
+    if schedule and brigade:
+        old_or_new |= Q(work_schedule=schedule, brigade_number=brigade)
+    affected = Q(rows__has_key=key) | (
+        old_or_new & Q(roster__routing_batch__rows__employee=employee,
+                       target__watch_composition_id=employee.watch_composition_id)
+    )
+    if (archives().filter(snapshot__entries__has_key=key).exists()
+            or WatchArrivalApproval.objects.filter(rows__has_key=key).exists()
+            or WatchArrivalDraft.objects.filter(affected).filter(
+                Q(approved_at__isnull=False) | Q(approvals__isnull=False) | ~Q(decisions={})
+            ).exists()):
+        raise ValidationError(
+            'Исходный профиль использован в архиве или проекте заезда. '
+            'Оформите изменение с нужного периода у Табельщика и сверьте проект.',
+            code='schedule_correction',
+        )
+
+
 def phase(period, schedule_id, brigade):
     return resolve_confirmed_brigade_phase(
         watch_period_id=period.pk, work_schedule_id=schedule_id, brigade_number=brigade,
@@ -78,6 +103,8 @@ def phase(period, schedule_id, brigade):
 
 @transaction.atomic
 def capture_archive(*, period, schedule_id, brigade, access, temporary_slots):
+    ensure_control_lease()
+    period = WatchPeriod.objects.select_for_update().get(pk=period.pk)
     moment = timezone.now()
     day = production_work_date(moment)
     if not period.watch_composition_id or not period.starts_on <= day <= period.ends_on:
@@ -86,7 +113,6 @@ def capture_archive(*, period, schedule_id, brigade, access, temporary_slots):
     source_phase = phase(period, schedule_id, brigade)
     if source_phase.phase not in OPPOSITE:
         raise ValidationError('Бригада на межвахте.')
-    ensure_control_lease()
     members = {}
     for row in brigade_rows(batch, schedule_id, brigade):
         if row.participation_snapshot.get('participation_status') not in ('arriving', 'additional', 'extended'):
@@ -155,11 +181,106 @@ def capture_archive(*, period, schedule_id, brigade, access, temporary_slots):
     return store_watch_snapshot(snapshot, name, day, moment, period, access)[0]
 
 
-def latest_archive(target, schedule_id, brigade):
-    return archives().filter(
+def _source_schedule_code(version):
+    designation = version.source_snapshot['schedule']['designation']
+    return schedule_code_for_document(version.work_schedule.code, designation)
+
+
+def latest_archive(target, schedule_id, brigade, *, batch, target_phase):
+    earlier = archives().filter(
         snapshot__composition=target.watch_composition_id, snapshot__ends__lt=target.starts_on.isoformat(),
-        snapshot__schedule=schedule_id, snapshot__brigade=brigade,
-    ).order_by('-snapshot__ends', '-saved_at', '-pk').first()
+    ).order_by('-snapshot__ends', '-saved_at', '-pk')
+    exact = earlier.filter(snapshot__schedule=schedule_id, snapshot__brigade=brigade)
+    official = WatchPeriodBrigadePhaseVersion.objects.select_related('work_schedule').get(pk=target_phase.version_id)
+    if _source_schedule_code(official) != 'schedule_12':
+        return exact.first()
+
+    # With a legacy №12/1 recorded under the №12 ID even an exact key can describe the opposite watch.
+    previous = list(WatchPeriod.objects.filter(
+        watch_composition_id=target.watch_composition_id, ends_on__lt=target.starts_on,
+    ).order_by('-ends_on', '-starts_on', '-pk')[:2])
+    if not previous:
+        return None
+    if len(previous) == 2 and previous[0].ends_on == previous[1].ends_on:
+        raise ValidationError('Для прошлого заезда найдено два периода. Сверьте календарные периоды у Табельщика.')
+    period = previous[0]
+    members = None
+    versions = {version.pk: version for version in period.brigade_phase_versions.filter(
+        status=WatchPeriodBrigadePhaseVersion.Status.CONFIRMED,
+    ).select_related('work_schedule')}
+    candidates = {}
+    seen = set()
+    for archive in earlier.filter(watch_period=period):
+        data = archive.snapshot
+        key = (data['schedule'], data['brigade'])
+        if key in seen:
+            continue
+        seen.add(key)
+        version = versions.get(data['phase_version'])
+        if not version or version.work_schedule_id != data['schedule']:
+            continue
+        if data['starts'] != period.starts_on.isoformat() or data['ends'] != period.ends_on.isoformat():
+            continue
+        source_code = _source_schedule_code(version)
+        if source_code == 'schedule_12' and key == (schedule_id, brigade):
+            candidates[key] = archive
+        elif (source_code == 'schedule_12_1_2026'
+              and WATCH_BY_BRIGADE[source_code].get(data['brigade']) == WATCH_BY_BRIGADE['schedule_12'].get(brigade)
+              and OPPOSITE.get(data['phase']) == target_phase.phase):
+            source_phase = phase(period, data['schedule'], data['brigade'])
+            if source_phase.version_id != version.pk or source_phase.phase != data['phase']:
+                continue
+            if members is None:
+                members = {
+                    str(row.employee_id) for row in brigade_rows(batch, schedule_id, brigade)
+                    if row.participation_snapshot.get('participation_status') in ('arriving', 'additional')
+                    and row.route_state in (ArrivalRosterRoutingRow.RouteState.TO_DEPUTY, ArrivalRosterRoutingRow.RouteState.TO_CLERK)
+                }
+            if members.intersection(data['entries']):
+                candidates[key] = archive
+    if len(candidates) == 1:
+        return next(iter(candidates.values()))
+    if len(candidates) > 1:
+        raise ValidationError('Для этой бригады подходят несколько архивов прошлого заезда. '
+                              'Сверьте составы и оформите расстановку вручную.')
+    if not seen:
+        # A skipped archive capture does not break an ordinary №12 succession. Never
+        # substitute an older №12/1 archive: the transition needs the immediately preceding cohort.
+        native_versions = [
+            version.pk for version in WatchPeriodBrigadePhaseVersion.objects.filter(
+                work_schedule_id=schedule_id, status=WatchPeriodBrigadePhaseVersion.Status.CONFIRMED,
+                watch_period__watch_composition_id=target.watch_composition_id, watch_period__ends_on__lt=target.starts_on,
+            ).select_related('work_schedule') if _source_schedule_code(version) == 'schedule_12'
+        ]
+        native = exact.filter(snapshot__phase_version__in=native_versions).first()
+        if native is not None:
+            return native
+    raise ValidationError('Нет подтверждённого архива прошлого заезда для этой бригады. '
+                          'Сверьте график, бригаду и состав заезда с Табельщиком или оформите расстановку вручную.')
+
+
+def _project_archive(target, batch, target_phase, draft=None):
+    if draft:
+        source = draft.source
+        signed = WatchPeriodBrigadePhaseVersion.objects.select_related('work_schedule').in_bulk(
+            [source.snapshot['phase_version'], target_phase.version_id],
+        )
+        source_version = signed.get(source.snapshot['phase_version'])
+        target_version = signed.get(target_phase.version_id)
+        if source_version is None or target_version is None:
+            raise ValidationError('Версия календаря проекта не найдена. Сверьте архив с Табельщиком.')
+        if (_source_schedule_code(source_version) == _source_schedule_code(target_version)
+                and (source.snapshot['schedule'], source.snapshot['brigade'])
+                == (target_phase.work_schedule_id, target_phase.brigade_number)):
+            return source
+    candidate = latest_archive(target, target_phase.work_schedule_id, target_phase.brigade_number,
+                               batch=batch, target_phase=target_phase)
+    if candidate is None:
+        raise ValidationError('Нет архивного снимка предыдущей вахты этой бригады.')
+    if draft and candidate.pk != draft.source_id:
+        raise ValidationError('По списку заезда изменился исходный архив. Сверьте прежнее решение '
+                              'с Табельщиком и оформите расстановку вручную.')
+    return candidate
 
 
 def _equipment_issue(equipment_id, employee, role_id, shift, date_from, date_until, *, allow_published_match=False):
@@ -216,8 +337,8 @@ def _placement_issue(source, employee, source_phase, target_phase, date_from, da
 def _rows(source, target, batch, target_phase, decisions, *, allow_published_match=False):
     result = {}
     previous = source.snapshot['entries']
-    brigade = source.snapshot['brigade']
-    schedule = source.snapshot['schedule']
+    brigade = target_phase.brigade_number
+    schedule = target_phase.work_schedule_id
     members = defaultdict(list)
     successors = {person: key for key, person in decisions.items() if isinstance(person, str)}
     for item in brigade_rows(batch, schedule, brigade):
@@ -325,6 +446,8 @@ def _record_approval(draft):
 @transaction.atomic
 def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None, revision=None,
                   replacement=None, manual_equipment=None, clear_decision=None, approve=False, revise=False):
+    if approve:
+        ensure_control_lease()
     target = WatchPeriod.objects.select_for_update().get(pk=target_id)
     if not target.is_active or target.starts_on <= production_work_date():
         raise ValidationError('Проект можно менять только до начала целевой вахты.')
@@ -340,15 +463,9 @@ def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None,
         raise ValidationError('Проект уже утверждён.')
     if revise and not was_approved:
         raise ValidationError('Пересмотр доступен для утверждённой версии.')
-    if approve:
-        ensure_control_lease()
-    source = draft.source if draft else latest_archive(target, schedule_id, brigade)
-    if not source:
-        raise ValidationError('Нет архивного снимка предыдущей вахты этой бригады.')
     batch = confirmed_roster(target)
-    if revise and draft.roster_id == batch.arrival_roster_version_id:
-        return draft
     target_phase = phase(target, schedule_id, brigade)
+    source = _project_archive(target, batch, target_phase, draft)
     previous_decisions = project_decisions(draft) if draft else {}
     decisions = previous_decisions.copy()
     if clear_decision and clear_decision in decisions:
@@ -379,6 +496,8 @@ def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None,
                 raise ValidationError('Это постоянное место уже выбрано для другого новичка.')
             decisions[newcomer] = predecessor
     rows = _rows(source, target, batch, target_phase, decisions)
+    if revise and draft.roster_id == batch.arrival_roster_version_id and rows == draft.rows:
+        return draft
     if approve and (not draft or rows != draft.rows or draft.roster_id != batch.arrival_roster_version_id):
         raise ValidationError('Входные данные изменились. Пересчитайте проект перед утверждением.')
     if approve and not any(row['equipment'] for row in rows.values()):
@@ -414,7 +533,8 @@ def validate_approved_project(draft):
     if batch.arrival_roster_version_id != draft.roster_id:
         raise ValidationError('Утверждённый список изменился. Требуется повторная сверка проекта.')
     current_phase = phase(draft.target, draft.work_schedule_id, draft.brigade_number)
-    if _rows(draft.source, draft.target, batch, current_phase, project_decisions(draft),
+    source = _project_archive(draft.target, batch, current_phase, draft)
+    if _rows(source, draft.target, batch, current_phase, project_decisions(draft),
              allow_published_match=True) != draft.rows:
         raise ValidationError('Расстановка, график или состав изменились. Требуется повторная сверка проекта.')
 

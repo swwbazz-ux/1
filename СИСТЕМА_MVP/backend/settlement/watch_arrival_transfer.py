@@ -22,6 +22,7 @@ from shifts.models import WatchPeriod
 from users.models import Employee
 from users.work_profiles import effective_specialization
 
+from .watch_arrival_scope import deputy_can_access_draft
 from .bed_availability import planned_blocked_bed_ids
 from .models import PhysicalBed, WatchArrivalDraft
 from .watch_arrival import (
@@ -119,7 +120,7 @@ def crew_transfer_preview(draft):
 def transfer_crew_drafts(*, project_id, revision, access, brigades):
     draft = _approved_revision(project_id, revision, lock=True)
     actor, access = _locked_deputy_publish_access(actor_access=access, actor=access.employee)
-    if str(draft.brigade_number) not in brigades:
+    if not deputy_can_access_draft(draft, brigades):
         raise ValidationError('Нет доступа к проекту этой бригады.')
     validate_approved_project(draft)
     work_date = default_transfer_date(draft)
@@ -224,7 +225,7 @@ def personal_watch_end(*, period, employee, work_date, missing_ok=False):
 def publish_transferred_watch(*, draft, plan, expected_version, versions, access, brigades):
     receipt = watch_transfer_receipt(draft)
     draft = _approved_revision(draft.pk, receipt['revision'], lock=True)
-    if str(draft.brigade_number) not in brigades:
+    if not deputy_can_access_draft(draft, brigades):
         raise ValidationError('Нет доступа к проекту этой бригады.')
     now = production_work_date()
     if not default_transfer_date(draft) <= now <= draft.target.ends_on:

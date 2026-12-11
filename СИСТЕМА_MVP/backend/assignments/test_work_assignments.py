@@ -137,7 +137,7 @@ class WorkAssignmentServiceTests(WorkAssignmentFixtureMixin, TestCase):
         self.assertIsNone(get_active_equipment_assignment(self.driver))
         form = AdminEmployeeEditForm(instance=self.driver)
         self.assertEqual(form.initial['assignment_shift_type'], '')
-        self.assertIsNone(form.initial['assignment_equipment'])
+        self.assertEqual(form['assignment_equipment'].value(), '')
 
     def test_multi_role_form_contains_and_marks_equipment_for_both_roles(self):
         EmployeeAccess.objects.create(
@@ -197,12 +197,17 @@ class WorkAssignmentServiceTests(WorkAssignmentFixtureMixin, TestCase):
             WorkShiftType.SHIFT_1,
         )
         client = self.authenticated_client(self.admin, admin_role)
+        url = reverse('system_admin_employee_detail', args=[self.driver.id])
+        opened = client.get(url, HTTP_HOST='localhost').context['form']
 
         response = client.post(
-            reverse('system_admin_employee_detail', args=[self.driver.id]),
+            url,
             {
                 'full_name': self.driver.full_name,
                 'status': self.driver.status,
+                'schedule_revision': opened['schedule_revision'].value(),
+                'work_schedule': '',
+                'assignment_revision': opened['assignment_revision'].value(),
                 'assignment_role': self.driver_role.id,
                 'assignment_shift_type': WorkShiftType.SHIFT_1,
                 'assignment_equipment': self.truck_1.id,
@@ -214,6 +219,8 @@ class WorkAssignmentServiceTests(WorkAssignmentFixtureMixin, TestCase):
         self.assertContains(response, 'employee-work-assignment-meta is-warning')
         self.assertContains(response, 'Назначение не сохранено')
         self.assertContains(response, 'Эта техника уже назначена другому сотруднику')
+        self.assertIsNone(get_active_equipment_assignment(self.driver))
+        self.assertEqual(get_active_equipment_assignment(self.other_driver).equipment, self.truck_1)
 
     def test_inactive_access_makes_assignment_unavailable(self):
         assignment = self.assign(
@@ -259,10 +266,14 @@ class WorkAssignmentServiceTests(WorkAssignmentFixtureMixin, TestCase):
         self.assertTrue(self.admin.has_production_history())
 
     def test_employee_card_form_saves_assignment_through_shared_service(self):
+        opened = AdminEmployeeEditForm(instance=self.driver)
         form = AdminEmployeeEditForm(
             data={
                 'full_name': self.driver.full_name,
                 'status': self.driver.status,
+                'schedule_revision': opened['schedule_revision'].value(),
+                'work_schedule': '',
+                'assignment_revision': opened['assignment_revision'].value(),
                 'assignment_role': self.driver_role.id,
                 'assignment_shift_type': WorkShiftType.SHIFT_1,
                 'assignment_equipment': self.truck_1.id,

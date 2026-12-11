@@ -1,10 +1,14 @@
+from datetime import timedelta
+
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from rotations.employee_watch_profile_changes import create_employee_watch_profile_change_draft
 from rotations.models import EmployeeWatchProfileChange
+from shifts.models import WatchPeriod
 
-from .models import Employee, EmployeeAccess, Role, WatchComposition, WorkSchedule
+from .models import AdminActionLog, Employee, EmployeeAccess, Role, WatchComposition, WorkSchedule
 
 
 class AdminWatchProfilePermissionsTests(TestCase):
@@ -123,14 +127,31 @@ class AdminWatchProfilePermissionsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(
             response,
-            'Изменение графика, бригады и состава вахты действующего сотрудника '
-            'выполняет Табельщик.',
+            'Состав вахты изменяет Табельщик. Для исправления графика и бригады '
+            'откройте актуальную карточку сотрудника.',
         )
         self.employee.refresh_from_db()
         self.assertEqual(self.employee.full_name, original_name)
         self.assertEqual(self.employee.comment, original_comment)
         self.assertEqual(self._profile_values(), original_profile)
         self.assertFalse(EmployeeWatchProfileChange.objects.exists())
+
+    def test_admin_save_preserves_legacy_card_data(self):
+        self.employee.residence_text = 'Прежний адрес'
+        self.employee.hr_data = 'Кадровое примечание ОУП'
+        self.employee.save(update_fields=['residence_text', 'hr_data'])
+        url = reverse('system_admin_employee_detail', args=[self.employee.pk])
+        for extra in ({}, {'residence_text': 'Замена', 'hr_data': ''}):
+            payload = self._edit_payload(comment='Принято')
+            del payload['residence_text'], payload['hr_data']
+            response = self.client.post(url, {**payload, **extra}, follow=True)
+            self.assertRedirects(response, url)
+            self.assertContains(response, 'Прежний адрес')
+            self.assertNotContains(response, 'Кадровое примечание ОУП')
+            self.employee.refresh_from_db()
+            self.assertEqual(self.employee.residence_text, 'Прежний адрес')
+            self.assertEqual(self.employee.hr_data, 'Кадровое примечание ОУП')
+            self.assertEqual(self.employee.comment, 'Принято')
 
     def test_exact_admin_opens_existing_employee_card(self):
         response = self.client.get(
@@ -140,21 +161,58 @@ class AdminWatchProfilePermissionsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'users/employee_card.html')
 
-    def test_existing_employee_watch_profile_is_disabled_and_explained(self):
-        response = self.client.get(
-            reverse('system_admin_employee_detail', args=[self.employee.pk]),
-        )
+    def test_admin_corrects_current_schedule_and_brigade_without_changing_composition(self):
+        url = reverse('system_admin_employee_detail', args=[self.employee.pk])
+        form = self.client.get(url).context['form']
+        self.assertFalse(form.fields['work_schedule'].disabled)
+        self.assertFalse(form.fields['brigade_number'].disabled)
+        self.assertTrue(form.fields['watch_composition'].disabled)
+        revision = form['schedule_revision'].value()
+        response = self.client.post(url, self._edit_payload(
+            schedule_revision=revision, work_schedule=self.schedule_b.pk, brigade_number=4,
+        ))
+        self.assertRedirects(response, url)
+        self.employee.refresh_from_db()
+        self.assertEqual(self._profile_values(), (
+            self.schedule_b.pk, 4, self.composition_a.pk, f'{self.schedule_b.name} Бригада №4',
+        ))
+        log = AdminActionLog.objects.get(action='Исправлены график и бригада', actor=self.admin_employee)
+        self.assertEqual(log.old_value, f'{self.schedule_a.name} Бригада №1')
+        self.assertEqual(log.new_value, self.employee.rotation)
+        self.assertIn('Исходное legacy-значение администратора', log.comment)
+        self.assertFalse(EmployeeWatchProfileChange.objects.exists())
+        response = self.client.post(url, self._edit_payload(
+            schedule_revision=revision, work_schedule=self.schedule_a.pk, brigade_number=2,
+        ))
+        self.assertContains(response, 'График уже изменён')
+        self.employee.refresh_from_db()
+        self.assertEqual(self.employee.work_schedule_id, self.schedule_b.pk)
 
-        form = response.context['form']
-        for field_name in ('work_schedule', 'brigade_number', 'watch_composition'):
-            self.assertTrue(form.fields[field_name].disabled)
-        self.assertFalse(form.fields['full_name'].disabled)
-        self.assertContains(
-            response,
-            'Изменение графика, бригады и состава вахты действующего сотрудника '
-            'выполняет Табельщик.',
+    def test_correction_cannot_break_an_existing_profile_decision(self):
+        today = timezone.localdate()
+        period = WatchPeriod.objects.create(
+            name='Следующий заезд', watch_composition=self.composition_b,
+            starts_on=today + timedelta(days=10), ends_on=today + timedelta(days=40),
         )
-        self.assertNotContains(response, 'name="rotation"', html=False)
+        create_employee_watch_profile_change_draft(
+            employee_id=self.employee.pk, effective_watch_period_id=period.pk,
+            new_work_schedule_id=self.schedule_b.pk, new_brigade_number=2,
+            new_watch_composition_id=self.composition_b.pk, actor_access_id=self.admin_access.pk,
+            basis_kind=EmployeeWatchProfileChange.BasisKind.EMPLOYEE_APPLICATION,
+            basis_number='123', basis_date=today, basis='Перевод по заявлению',
+        )
+        url = reverse('system_admin_employee_detail', args=[self.employee.pk])
+        revision = self.client.get(url).context['form']['schedule_revision'].value()
+        original_profile = self._profile_values()
+        response = self.client.post(url, self._edit_payload(
+            schedule_revision=revision, work_schedule=self.schedule_b.pk, brigade_number=1,
+            comment='Не должно сохраниться отдельно',
+        ))
+        self.assertContains(response, 'Проверьте решения по сотруднику')
+        self.employee.refresh_from_db()
+        self.assertEqual(self._profile_values(), original_profile)
+        self.assertEqual(self.employee.comment, '')
+        self.assertFalse(AdminActionLog.objects.filter(action='Исправлены график и бригада').exists())
 
     def test_crafted_post_cannot_change_work_schedule(self):
         self._assert_profile_tamper_rejected(work_schedule=self.schedule_b.pk)

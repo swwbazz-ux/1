@@ -234,10 +234,10 @@ def _schedule(name, schedules):
     schedule = schedules.get(_key(schedule_name))
     if not schedule or bool(schedule.brigade_count) != bool(brigade) or (brigade and brigade > schedule.brigade_count):
         raise ValidationError('Для новой карточки сверяйте график и номер бригады с кадровым справочником.')
-    return {
-        'work_schedule': schedule, 'brigade_number': brigade,
-        'rotation': f'{schedule.name} Бригада №{brigade}' if brigade else schedule.name,
-    }
+    rotation = Employee.schedule_rotation_label(schedule, brigade)
+    if len(rotation) > Employee._meta.get_field('rotation').max_length:
+        raise ValidationError(Employee.SCHEDULE_TOO_LONG)
+    return {'work_schedule': schedule, 'brigade_number': brigade, 'rotation': rotation}
 
 
 def _verify_existing_identity(employee, values):

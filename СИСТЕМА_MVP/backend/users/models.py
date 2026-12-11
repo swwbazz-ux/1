@@ -417,6 +417,23 @@ class Employee(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    SCHEDULE_TOO_LONG = 'Название графика вместе с бригадой слишком длинное для карточки.'
+
+    @staticmethod
+    def schedule_rotation_label(schedule, brigade):
+        if not schedule:
+            return ''
+        return f'{schedule.name} Бригада №{brigade}' if brigade else schedule.name
+
+    def _save_admin_schedule_correction(self, schedule, brigade):
+        guard_employee_write(self.pk, type(self))
+        self.work_schedule = schedule
+        self.brigade_number = brigade
+        self.rotation = self.schedule_rotation_label(schedule, brigade)
+        if len(self.rotation) > self._meta.get_field('rotation').max_length:
+            raise ValidationError(self.SCHEDULE_TOO_LONG, code='schedule_correction')
+        super().save(update_fields=['work_schedule', 'brigade_number', 'rotation', 'updated_at'])
+
     def delete(self, *args, **kwargs):
         guard_employee_write(self.pk, type(self))
         return super().delete(*args, **kwargs)
@@ -471,9 +488,18 @@ class Employee(models.Model):
                 code=EmployeeWatchProfileQuerySet.WRITE_FORBIDDEN_CODE,
             )
 
-        if update_fields is not None:
+        # Ordinary saves may race an admin correction after the read above.
+        # Only the explicit correction writer owns these columns on existing rows.
+        if update_fields is None:
+            update_fields = {
+                field.attname for field in self._meta.concrete_fields
+                if not field.primary_key and not field.generated and field.attname in self.__dict__
+            }
+        else:
             for field_name in dirty_protected_fields:
                 setattr(self, field_name, persisted[field_name])
+            update_fields = normalized_update_fields
+        kwargs['update_fields'] = set(update_fields) - EmployeeWatchProfileQuerySet.PROTECTED_FIELDS
 
         return super().save(*args, **kwargs)
 

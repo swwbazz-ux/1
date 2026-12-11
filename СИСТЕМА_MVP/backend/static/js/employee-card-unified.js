@@ -157,8 +157,8 @@
         copyCard.addEventListener("click", function () {
             var lines = [];
             document.querySelectorAll("[data-card-field]").forEach(function (wrapper) {
-                var field = wrapper.querySelector("input:not([type='hidden']), select, textarea");
-                var value = fieldValue(field);
+                var field = wrapper.querySelector("input:not([type='hidden']), select, textarea, output");
+                var value = wrapper.hasAttribute("data-card-text") ? wrapper.textContent.trim() : fieldValue(field);
                 if (value) lines.push((wrapper.dataset.copyLabel || "Поле") + ": " + value);
             });
             copyText(lines.join("\n")).then(function () {
@@ -219,8 +219,9 @@
         var suggestion = document.querySelector("[data-specialization-suggestion]");
         var settlementCategory = document.getElementById("employee-settlement-category");
         if (!position || !specialization) return;
-        var accessRole = document.querySelector("select[name='role'], select[name='access_role']");
-        var issueAccess = document.querySelector("input[name='generate_access'], input[name='issue_access']");
+        var fields = specialization.form.elements;
+        var accessRole = fields.namedItem("role") || fields.namedItem("access_role");
+        var issueAccess = fields.namedItem("generate_access") || fields.namedItem("issue_access");
 
         var catalog = {};
         try {
@@ -295,7 +296,21 @@
         var brigade = document.querySelector("[data-work-brigade]");
         if (!schedule || !brigade) return;
 
-        function syncBrigades() {
+        var watchHint = document.querySelector("[data-schedule-watch]");
+        var profileReadOnly = schedule.disabled && brigade.disabled;
+
+        function showScheduleWatch() {
+            if (!watchHint) return;
+            var option = schedule.options[schedule.selectedIndex];
+            var watch = option && option.getAttribute("data-watch-" + brigade.value);
+            watchHint.textContent = watch ? "По графику и бригаде: " + watch : "";
+        }
+
+        function syncBrigades(preserveSelection) {
+            if (profileReadOnly) {
+                showScheduleWatch();
+                return;
+            }
             var selectedSchedule = schedule.options[schedule.selectedIndex];
             var brigadeCount = selectedSchedule
                 ? Number(selectedSchedule.dataset.brigadeCount || 0)
@@ -304,19 +319,21 @@
 
             Array.prototype.forEach.call(brigade.options, function (option) {
                 if (!option.value) return;
-                var allowed = brigadeCount > 0 && Number(option.value) <= brigadeCount;
+                var allowed = Number(option.value) <= brigadeCount || (preserveSelection && option.selected);
                 option.hidden = !allowed;
                 option.disabled = !allowed;
                 if (option.selected && allowed) selectedAllowed = true;
             });
 
-            brigade.disabled = brigadeCount < 1;
+            brigade.disabled = brigadeCount < 1 && !selectedAllowed;
             if (!selectedAllowed) brigade.value = "";
-            if (brigadeCount === 1 && !brigade.value) brigade.value = "1";
+            if (!preserveSelection && brigadeCount === 1 && !brigade.value) brigade.value = "1";
+            showScheduleWatch();
         }
 
-        syncBrigades();
-        schedule.addEventListener("change", syncBrigades);
+        syncBrigades(schedule.form.dataset.cardMode === "detail");
+        schedule.addEventListener("change", function () { syncBrigades(false); });
+        brigade.addEventListener("change", showScheduleWatch);
     }
 
     function initAssignment() {
@@ -334,23 +351,34 @@
             if (!statusTitle || !statusText || status.classList.contains("is-warning")) return;
             var shiftOption = shift.options[shift.selectedIndex];
             var equipmentOption = equipment.options[equipment.selectedIndex];
+            var roleOption = role.options[role.selectedIndex];
             if (shift.value && equipmentOption && equipmentOption.value) {
                 statusTitle.textContent = shiftOption.textContent.trim() + " · " + (equipmentOption.dataset.baseLabel || equipmentOption.textContent).trim();
-                statusText.textContent = "Назначение будет сохранено вместе с карточкой.";
+                var unchanged = equipment.value === status.dataset.currentEquipment && shift.value === status.dataset.currentShift;
+                statusText.textContent = unchanged ? "Текущее постоянное назначение сотрудника." : "Назначение будет сохранено вместе с карточкой.";
+            } else if (shift.value) {
+                statusTitle.textContent = "Выберите технику для смены";
+                statusText.textContent = "Чтобы снять назначение, очистите смену.";
+            } else if (status.dataset.currentEquipment) {
+                statusTitle.textContent = "Назначение будет снято";
+                statusText.textContent = "Изменение вступит в силу после сохранения карточки.";
+            } else if (roleOption && roleOption.dataset.supportsEquipment === "false") {
+                statusTitle.textContent = roleOption.textContent.trim();
+                statusText.textContent = "Для этой роли постоянное назначение на смену и технику не требуется.";
             } else {
                 statusTitle.textContent = "Рабочее назначение не задано";
                 statusText.textContent = "Смена и техника могут быть назначены позднее.";
             }
         }
 
-        function filterEquipment() {
+        function filterEquipment(preserveSelection) {
             var selectedRole = role.options[role.selectedIndex];
             var roleCode = selectedRole ? selectedRole.dataset.workRole || "" : "";
             var supportsEquipment = Array.prototype.some.call(equipment.options, function (option) {
                 return option.value && option.dataset.workRole === roleCode;
             });
-            if (!supportsEquipment) shift.value = "";
-            shift.disabled = !supportsEquipment;
+            if (!supportsEquipment && !preserveSelection) shift.value = "";
+            shift.disabled = !supportsEquipment && !shift.value;
             var shiftType = shift.value;
             var selectedStillAllowed = false;
             Array.prototype.forEach.call(equipment.options, function (option) {
@@ -359,18 +387,19 @@
                 var busyBy = shiftType ? option.dataset[shiftType === "day" ? "busyDay" : "busyNight"] || "" : "";
                 var baseLabel = option.dataset.baseLabel || option.textContent.split(" — занято:")[0];
                 option.textContent = busyBy ? baseLabel + " — занято: " + busyBy : baseLabel;
-                option.hidden = !roleAllowed;
-                option.disabled = !roleAllowed || Boolean(busyBy);
+                var keep = preserveSelection && option.selected;
+                option.hidden = !keep && !roleAllowed;
+                option.disabled = !keep && (!roleAllowed || Boolean(busyBy));
                 if (option.selected && !option.disabled) selectedStillAllowed = true;
             });
-            if (!selectedStillAllowed && equipment.value) equipment.value = "";
-            equipment.disabled = !supportsEquipment || !shiftType;
+            if (!selectedStillAllowed || (!shiftType && !preserveSelection)) equipment.value = "";
+            equipment.disabled = !equipment.value && (!supportsEquipment || !shiftType);
             updateStatus();
         }
 
-        filterEquipment();
-        role.addEventListener("change", filterEquipment);
-        shift.addEventListener("change", filterEquipment);
+        filterEquipment(true);
+        role.addEventListener("change", function () { filterEquipment(false); });
+        shift.addEventListener("change", function () { filterEquipment(false); });
         equipment.addEventListener("change", updateStatus);
     }
 

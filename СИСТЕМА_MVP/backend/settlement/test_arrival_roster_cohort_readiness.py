@@ -115,7 +115,7 @@ class ArrivalRosterCohortReadinessTests(TestCase):
             order_date='2026-08-01',
             effective_from=self.period.starts_on,
             order_document_sha256='a' * 64,
-            schedule_designation='График № 12/1',
+            schedule_designation='График № 12',
             schedule_document_sha256='b' * 64,
             brigade_phases=phases,
         )

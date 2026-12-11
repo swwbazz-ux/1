@@ -1,13 +1,15 @@
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError
-from django.db.models import Exists, F, OuterRef, Q
+from django.db.models import BigIntegerField, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 
 from core.production_time import business_localtime, production_day_bounds, production_work_date
+from rotations.employee_watch_profile_changes import applied_watch_profile_changes_on, watch_profiles_on_date
 from settlement.intervals import effective_ends_at
 from users.models import Employee
+from users.schedule_watches import belongs_to_deputy_watch
 
 from .models import EmployeeWatchShiftChange, ShiftType, WatchPeriod
 
@@ -31,7 +33,10 @@ def _watch_choices(employee, work_date, occupancy, *, lock=False):
     ).order_by('ends_on', 'pk')
     if lock:
         periods = periods.select_for_update(of=('self',))
-    assigned = list(periods.filter(watch_composition_id=employee.watch_composition_id)) if employee.watch_composition_id else []
+    profile = watch_profiles_on_date(work_date, [employee.pk]).get(employee.pk)
+    if not profile:
+        return [], None, 'Не удалось определить действующий профиль вахты сотрудника.'
+    assigned = list(periods.filter(watch_composition_id=profile.watch_composition_id)) if profile.watch_composition_id else []
     if len(assigned) == 1:
         return assigned, assigned[0], ''
     if occupancy is None:
@@ -84,18 +89,23 @@ def _active_changes(work_date, *, moment=None):
         resident__employee_id=OuterRef('employee_id'),
         stay_end__gt=OuterRef('changed_at'), stay_end__lte=as_of,
     ).filter(~Exists(continuation), stay_end__gt=F('starts_at'))
+    applied = applied_watch_profile_changes_on(work_date).filter(employee_id=OuterRef('employee_id'))
+    changes = EmployeeWatchShiftChange.objects.alias(
+        effective_composition=Coalesce(Subquery(applied.values('new_watch_composition_id')[:1]),
+                                       F('employee__watch_composition_id'), output_field=BigIntegerField()),
+    )
     assigned_period = _current_periods(work_date).filter(
-        watch_composition_id=OuterRef('employee__watch_composition_id'),
+        watch_composition_id=OuterRef('effective_composition'),
         watch_composition__is_active=True,
     )
     calendar = (
         Q(watch_period__starts_on__lte=work_date, watch_period__ends_on__gte=work_date, watch_period__is_active=True)
         & (Q(watch_period__watch_composition__is_active=True) | Q(watch_period__watch_composition__isnull=True))
-        & (Q(watch_period__watch_composition_id=F('employee__watch_composition_id')) | ~Exists(assigned_period))
+        & (Q(watch_period__watch_composition_id=F('effective_composition')) | ~Exists(assigned_period))
     )
     until_checkout = Q(watch_period__isnull=True, checkout_at__gt=as_of) & Exists(housed)
     until_move_out = Q(watch_period__isnull=True, checkout_at__isnull=True) & Exists(housed) & ~Exists(departed)
-    return EmployeeWatchShiftChange.objects.filter(
+    return changes.filter(
         calendar | until_checkout | until_move_out,
         employee__is_active=True, employee__status__in=EMPLOYEE_SHIFT_STATUSES,
     ).order_by('employee_id', '-pk')
@@ -109,12 +119,13 @@ def watch_shifts_on(work_date, *, employee_ids, moment=None):
 
 
 def watch_shift_changes_for_display(work_date, *, brigades=None):
-    changes = _active_changes(work_date).select_related('employee', 'watch_period')
-    if brigades is not None:
-        changes = changes.filter(employee__brigade_number__in=brigades)
+    changes = list(_active_changes(work_date).select_related('employee', 'watch_period'))
+    profiles = watch_profiles_on_date(work_date, {row.employee_id for row in changes}) if brigades is not None else {}
     rows = []
     earliest_visible = {}
     for change in changes:
+        if brigades is not None and not belongs_to_deputy_watch(profiles.get(change.employee_id), brigades):
+            continue
         limit = earliest_visible.get(change.employee_id)
         if limit is not None and (limit <= work_date or change.effective_on >= limit):
             continue

@@ -2,11 +2,12 @@ from dataclasses import dataclass
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from settlement.models import SettlementResident
 from shifts.models import WatchPeriod
-from users.models import Employee
+from users.models import Employee, WatchComposition
 
 from .arrival_rosters import (
     _access_snapshot,
@@ -22,6 +23,7 @@ from .arrival_rosters import (
     _trusted_write_review,
     _verified_timekeeper_access,
 )
+from .employee_watch_profile_changes import applied_watch_profile_changes_on, watch_profiles_on_date
 from .models import (
     ArrivalRosterEvent,
     ArrivalRosterIssue,
@@ -34,6 +36,21 @@ from .models import (
 
 def _validation_error(code, message):
     return ValidationError(message, code=code)
+
+
+def _pool_employee_ids(composition_id, starts_on):
+    latest = applied_watch_profile_changes_on(starts_on).filter(employee_id=models.OuterRef('pk'))
+    return list(Employee.objects.alias(
+        period_composition=Coalesce(
+            models.Subquery(latest.values('new_watch_composition_id')[:1]),
+            'watch_composition_id', output_field=models.BigIntegerField(),
+        ),
+    ).filter(period_composition=composition_id).order_by('pk').values_list('pk', flat=True))
+
+
+def _period_composition_ids(employees, period):
+    profiles = watch_profiles_on_date(period.starts_on, (person.pk for person in employees), strict=True)
+    return {pk: profile.watch_composition_id for pk, profile in profiles.items()}
 
 
 def _trusted_pool_source_snapshot(*, period, plans):
@@ -57,6 +74,7 @@ def _trusted_pool_source_snapshot(*, period, plans):
             'Сотрудник или карточка жильца изменились во время формирования версии.',
         )
 
+    compositions = _period_composition_ids(employees_by_id.values(), period)
     employees = []
     for plan in plans:
         employee = employees_by_id[plan['employee'].pk]
@@ -74,6 +92,8 @@ def _trusted_pool_source_snapshot(*, period, plans):
             'employee': _employee_snapshot(employee),
             'resident': _resident_snapshot(resident) if resident is not None else {},
             'issue_codes': sorted(code for code, _message in plan['issues']),
+            **({'period_watch_composition_id': compositions[employee.pk]}
+               if compositions[employee.pk] != employee.watch_composition_id else {}),
         })
     return {
         'watch_period_id': period.pk,
@@ -153,6 +173,7 @@ def _trusted_create_pool_revision_version(*, period, version_number, actor_acces
                                           based_on_version, parent_pool_rows,
                                           employees_by_id, residents_by_id):
     """Create a correction version from locked factual pool subjects only."""
+    compositions = _period_composition_ids(employees_by_id.values(), period)
     source_rows = []
     for row in parent_pool_rows:
         employee = employees_by_id.get(row.employee_id)
@@ -166,7 +187,7 @@ def _trusted_create_pool_revision_version(*, period, version_number, actor_acces
         source_rows.append({
             'origin_kind': row.origin_kind,
             'suggested_participation': row.suggested_participation,
-            'watch_composition_id': row.watch_composition_id,
+            'watch_composition_id': compositions.get(row.employee_id),
             'basis': row.basis,
             'employee': _employee_snapshot(employee) if employee is not None else {},
             'resident': _resident_snapshot(resident) if resident is not None else {},
@@ -338,7 +359,7 @@ def _trusted_create_pool_row(*, version, match, resident, employee,
                 'arrival_roster.pool_snapshot_mismatch',
                 'Кадровые данные изменились во время формирования строки.',
             )
-        if watch_composition is not None and current_employee.watch_composition_id != watch_composition.pk:
+        if _period_composition_ids([current_employee], version.watch_period)[current_employee.pk] != getattr(watch_composition, 'pk', None):
             raise _validation_error(
                 'arrival_roster.pool_watch_composition_mismatch',
                 'Принадлежность сотрудника к вахте изменилась.',
@@ -409,7 +430,7 @@ def _trusted_create_match_and_review(*, version, actor_context, resident,
     return match, review
 
 
-def _issue_specs_for_employee(employee, period, *, composition_required=True):
+def _issue_specs_for_employee(employee, period, composition_id):
     issues = []
     if employee.status != Employee.Status.ACTIVE or not employee.is_active:
         issues.append((
@@ -431,17 +452,16 @@ def _issue_specs_for_employee(employee, period, *, composition_required=True):
             'employee_dismissed_before_period',
             'Сотрудник уволен до начала выбранного периода.',
         ))
-    if composition_required:
-        if employee.watch_composition_id is None:
-            issues.append((
-                'employee_watch_composition_missing',
-                'Для сотрудника не указана официальная принадлежность к вахте.',
-            ))
-        elif employee.watch_composition_id != period.watch_composition_id:
-            issues.append((
-                'employee_watch_composition_mismatch',
-                'Принадлежность сотрудника не соответствует выбранному периоду.',
-            ))
+    if composition_id is None:
+        issues.append((
+            'employee_watch_composition_missing',
+            'Для сотрудника не указана официальная принадлежность к вахте.',
+        ))
+    elif composition_id != period.watch_composition_id:
+        issues.append((
+            'employee_watch_composition_mismatch',
+            'Принадлежность сотрудника не соответствует выбранному периоду.',
+        ))
     return issues
 
 
@@ -540,7 +560,7 @@ def create_arrival_roster_from_employee_pool(*, watch_period_id, actor_access_id
     period_plan = (
         WatchPeriod.objects
         .filter(pk=watch_period_id, is_active=True)
-        .values('pk', 'watch_composition_id')
+        .values('pk', 'watch_composition_id', 'starts_on')
         .first()
     )
     if period_plan is None:
@@ -548,12 +568,7 @@ def create_arrival_roster_from_employee_pool(*, watch_period_id, actor_access_id
             'arrival_roster.watch_period_required',
             'Выбранный период вахты недоступен.',
         )
-    subject_ids = list(
-        Employee.objects
-        .filter(watch_composition_id=period_plan['watch_composition_id'])
-        .order_by('pk')
-        .values_list('pk', flat=True)
-    )
+    subject_ids = _pool_employee_ids(period_plan['watch_composition_id'], period_plan['starts_on'])
     resident_plan = _resident_plan(subject_ids)
     version_ids = list(
         ArrivalRosterVersion.objects
@@ -577,6 +592,7 @@ def create_arrival_roster_from_employee_pool(*, watch_period_id, actor_access_id
     if (
         not period.is_active
         or period.watch_composition_id != period_plan['watch_composition_id']
+        or period.starts_on != period_plan['starts_on']
     ):
         raise _validation_error(
             'arrival_roster.watch_period_changed',
@@ -615,12 +631,7 @@ def create_arrival_roster_from_employee_pool(*, watch_period_id, actor_access_id
         (version.version_number for version in existing_versions),
         default=0,
     ) + 1
-    if list(
-        Employee.objects
-        .filter(watch_composition_id=period.watch_composition_id)
-        .order_by('pk')
-        .values_list('pk', flat=True)
-    ) != subject_ids:
+    if _pool_employee_ids(period.watch_composition_id, period.starts_on) != subject_ids:
         raise _validation_error(
             'arrival_roster.employee_plan_changed',
             'Состав сотрудников изменился. Повторите операцию.',
@@ -633,7 +644,7 @@ def create_arrival_roster_from_employee_pool(*, watch_period_id, actor_access_id
             employee,
             residents_by_employee.get(employee.pk, []),
         )
-        issue_specs = _issue_specs_for_employee(employee, period)
+        issue_specs = _issue_specs_for_employee(employee, period, period.watch_composition_id)
         if resident_issue:
             issue_specs.append(resident_issue)
         plans.append({
@@ -672,7 +683,7 @@ def create_arrival_roster_from_employee_pool(*, watch_period_id, actor_access_id
             match=match,
             resident=resident,
             employee=employee,
-            watch_composition=employee.watch_composition,
+            watch_composition=period.watch_composition,
             origin_kind=ArrivalRosterPoolRow.OriginKind.AUTOMATIC_EMPLOYEE,
             suggested_participation=participation,
             basis='',
@@ -767,11 +778,8 @@ def add_employee_to_arrival_roster(*, version_id, employee_id, basis,
             'arrival_roster.employee_dismissed_before_period',
             'Сотрудник уволен до начала выбранного периода и не может быть добавлен.',
         )
-    issue_specs = _issue_specs_for_employee(
-        employee,
-        period,
-        composition_required=True,
-    )
+    composition_id = _period_composition_ids([employee], period)[employee.pk]
+    issue_specs = _issue_specs_for_employee(employee, period, composition_id)
     if resident_issue:
         issue_specs.append(resident_issue)
     match, _review = _trusted_create_match_and_review(
@@ -787,7 +795,7 @@ def add_employee_to_arrival_roster(*, version_id, employee_id, basis,
         match=match,
         resident=resident,
         employee=employee,
-        watch_composition=employee.watch_composition,
+        watch_composition=WatchComposition.objects.filter(pk=composition_id).first(),
         origin_kind=ArrivalRosterPoolRow.OriginKind.MANUAL_EMPLOYEE,
         suggested_participation=ArrivalRosterPoolRow.SuggestedParticipation.ADDITIONAL,
         basis=basis,
@@ -906,6 +914,7 @@ def confirm_unambiguous_arrival_roster_rows(*, version_id, actor_access_id):
             .order_by('match_id', 'pk')
         )
     }
+    compositions = _period_composition_ids((row.employee for row in rows if row.employee_id), version.watch_period)
     changed = 0
     already_confirmed = 0
     skipped = 0
@@ -925,7 +934,7 @@ def confirm_unambiguous_arrival_roster_rows(*, version_id, actor_access_id):
             or review is None
             or has_blocker
             or row.watch_composition_id != version.watch_period.watch_composition_id
-            or employee.watch_composition_id != version.watch_period.watch_composition_id
+            or compositions[employee.pk] != version.watch_period.watch_composition_id
             or employee.status != Employee.Status.ACTIVE
             or not employee.is_active
             or (

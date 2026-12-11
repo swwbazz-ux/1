@@ -29,7 +29,7 @@ const deputyWorkerPath = path.join(
     "assignments",
     "deputy_views.py"
 );
-const deputyScript = fs.readFileSync(deputyScriptPath, "utf8");
+const deputyScript = fs.readFileSync(deputyScriptPath, "utf8").replace(/\r\n/g, "\n");
 const deputyWorkerModule = fs.readFileSync(deputyWorkerPath, "utf8");
 
 class EventTargetStub {
@@ -624,10 +624,12 @@ test("expired extensions leave the other deputy's open sidebar", () => {
     payload.employees[0] = {
         ...payload.employees[0],
         brigade_code: "2",
+        in_deputy_watch: false,
         extension_until: "25.11.2026",
         extension_expires_at: deadline,
     };
-    payload.employees.push({id: 102, full_name: "Свой сотрудник", brigade_code: "3"});
+    // Both workers have brigade 2 but their 1C schedules belong to different watches.
+    payload.employees.push({id: 102, full_name: "Свой сотрудник", brigade_code: "2", in_deputy_watch: true});
     const runtime = createDeputyRuntime({payload, locked: false, Date: {
         now() { return now; },
         parse(value) { return Date.parse(value); },

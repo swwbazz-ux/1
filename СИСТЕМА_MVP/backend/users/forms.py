@@ -4,7 +4,9 @@ from io import BytesIO
 from pathlib import Path
 
 from django import forms
+from django.core import signing
 from django.core.files.base import ContentFile
+from django.utils.crypto import salted_hmac
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.utils import timezone
@@ -22,6 +24,7 @@ from assignments.services import (
 from references.models import DormitorySection, Equipment
 from shifts.models import EmployeeShift
 
+from .schedule_watches import WATCH_BY_BRIGADE
 from .models import (
     ContractorOrganization,
     DriverPrimaryRegistration,
@@ -125,6 +128,8 @@ class WorkScheduleSelect(forms.Select):
         instance = getattr(value, 'instance', None)
         if instance:
             option['attrs']['data-brigade-count'] = str(instance.brigade_count)
+            for brigade, watch in WATCH_BY_BRIGADE.get(instance.code, {}).items():
+                option['attrs'][f'data-watch-{brigade}'] = watch
         return option
 
 
@@ -581,19 +586,30 @@ class EmployeeCardForm(forms.ModelForm):
             employee.department = personnel_department.name
         elif self._initial_personnel_department_id:
             employee.department = ''
-        if work_schedule and brigade_number:
-            employee.rotation = f'{work_schedule.name} Бригада №{brigade_number}'
-        elif work_schedule:
-            employee.rotation = work_schedule.name
-        elif self._initial_work_schedule_id:
-            employee.rotation = ''
+        if work_schedule or self._initial_work_schedule_id:
+            employee.rotation = Employee.schedule_rotation_label(work_schedule, brigade_number)
         if commit:
             employee.save()
             self.save_m2m()
         return employee
 
 
-class AdminEmployeeForm(EmployeeCardForm):
+class AdminEmployeeCardForm(EmployeeCardForm):
+    class Meta(EmployeeCardForm.Meta):
+        exclude = ('residence_text', 'hr_data')
+
+    def clean(self):
+        data = super().clean()
+        schedule = data.get('work_schedule')
+        brigade = data.get('brigade_number')
+        if schedule and (schedule.pk, brigade) != (self.instance.work_schedule_id, self.instance.brigade_number):
+            rotation = Employee.schedule_rotation_label(schedule, brigade)
+            if len(rotation) > Employee._meta.get_field('rotation').max_length:
+                self.add_error('work_schedule', Employee.SCHEDULE_TOO_LONG)
+        return data
+
+
+class AdminEmployeeForm(AdminEmployeeCardForm):
     role = forms.ModelChoiceField(
         label='Доступ в приложение',
         queryset=Role.objects.filter(is_active=True).order_by('name'),
@@ -617,6 +633,7 @@ class AdminEmployeeForm(EmployeeCardForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['role'].widget.attrs['form'] = 'employee-card-form'
         self.fields['generate_access'].widget.attrs['form'] = 'employee-card-form'
         self.fields['assignment_shift_type'].widget.attrs['form'] = 'employee-card-form'
         self.fields['assignment_equipment'].widget.attrs['form'] = 'employee-card-form'
@@ -716,16 +733,27 @@ class AdminEmployeeForm(EmployeeCardForm):
         return assignment
 
 
-class AdminEmployeeEditForm(EmployeeCardForm):
+class AdminEmployeeEditForm(AdminEmployeeCardForm):
     PROTECTED_EXISTING_PROFILE_FIELDS = (
         'work_schedule',
         'brigade_number',
         'watch_composition',
     )
     WATCH_PROFILE_EDIT_ERROR = (
-        'Изменение графика, бригады и состава вахты действующего сотрудника '
-        'выполняет Табельщик.'
+        'Состав вахты изменяет Табельщик. Для исправления графика и бригады '
+        'откройте актуальную карточку сотрудника.'
     )
+
+    schedule_revision = forms.CharField(required=False, widget=forms.HiddenInput)
+    assignment_revision = forms.CharField(required=False, widget=forms.HiddenInput)
+    assignment_fields = ('assignment_role', 'assignment_shift_type', 'assignment_equipment')
+    assignment_salt = 'users.admin.employee.assignment'
+    assignment_conflict = 'Рабочее назначение изменилось или карточка устарела. Откройте карточку заново.'
+
+    @staticmethod
+    def current_schedule_revision(employee):
+        values = (employee.pk, employee.work_schedule_id, employee.brigade_number, employee.rotation)
+        return salted_hmac('admin.employee.schedule', json.dumps(values)).hexdigest()
 
     assignment_role = forms.ModelChoiceField(
         label='Рабочая роль',
@@ -757,10 +785,15 @@ class AdminEmployeeEditForm(EmployeeCardForm):
         employee = self.instance if self.instance and self.instance.pk else None
         if not employee:
             return
-        for field_name in self.PROTECTED_EXISTING_PROFILE_FIELDS:
-            self.fields[field_name].disabled = True
+        self.initial['schedule_revision'] = self.current_schedule_revision(employee)
+        self.fields['watch_composition'].disabled = True
+        # Older open cards omit both disabled schedule controls and the revision.
+        self.schedule_editable = not self.is_bound or bool(self.data.get(self.add_prefix('schedule_revision')))
+        for field_name in ('work_schedule', 'brigade_number'):
+            self.fields[field_name].disabled = not self.schedule_editable
 
-        active_assignment = get_active_equipment_assignment(employee)
+        assignments = self.open_assignments(employee)
+        active_assignment = next((row for row in assignments if row.status == AssignmentStatus.ACCEPTED), None)
         available_accesses = (
             employee.accesses
             .filter(role__is_active=True, is_active=True)
@@ -779,13 +812,14 @@ class AdminEmployeeEditForm(EmployeeCardForm):
                     .first()
                 )
         available_role_ids = set(available_accesses.values_list('role_id', flat=True))
+        if active_assignment:
+            available_role_ids.add(active_assignment.role_id)
         if selected_specialization and selected_specialization.access_role_id:
             available_role_ids.add(selected_specialization.access_role_id)
         available_roles = Role.objects.filter(id__in=available_role_ids).order_by('name')
         self.fields['assignment_role'].queryset = available_roles
 
-        selected_role_id = self.data.get(self.add_prefix('assignment_role')) if self.is_bound else None
-        selected_role_id = selected_role_id or (active_assignment.role_id if active_assignment else None)
+        selected_role_id = active_assignment.role_id if active_assignment else None
         selected_role_id = selected_role_id or available_roles.values_list('id', flat=True).first()
 
         equipment_ids = set()
@@ -825,12 +859,76 @@ class AdminEmployeeEditForm(EmployeeCardForm):
             equipment_busy.setdefault(assignment.shift_type, assignment.employee.full_name)
         self.fields['assignment_equipment'].widget.busy_assignments = busy_assignments
 
-        if not self.is_bound:
-            self.initial.update({
-                'assignment_role': active_assignment.role_id if active_assignment else selected_role_id,
-                'assignment_shift_type': active_assignment.shift_type if active_assignment else '',
-                'assignment_equipment': active_assignment.equipment_id if active_assignment else None,
-            })
+        initial_controls = {
+            'assignment_role': str(selected_role_id or ''),
+            'assignment_shift_type': active_assignment.shift_type if active_assignment else '',
+            'assignment_equipment': str(active_assignment.equipment_id) if active_assignment else '',
+        }
+        self.initial.update(initial_controls)
+        self.assignment_changed = False
+        self.assignment_stale = False
+        self.assignment_state = self.assignment_fingerprint(assignments)
+        self.initial['assignment_revision'] = signing.dumps(
+            (employee.pk, initial_controls, self.assignment_state), salt=self.assignment_salt,
+        )
+        if self.is_bound:
+            self.read_assignment_intent(employee, initial_controls)
+
+    @staticmethod
+    def open_assignments(employee, *, lock=False):
+        rows = EquipmentAssignment.objects.within_watch().filter(
+            employee=employee, status__in=(AssignmentStatus.PENDING, AssignmentStatus.ACCEPTED),
+            ended_at__isnull=True, shift__isnull=True, role__isnull=False, shift_type__isnull=False,
+        ).order_by('-assigned_at', '-pk')
+        if lock:
+            rows = rows.select_for_update()
+        return list(rows)
+
+    @staticmethod
+    def assignment_fingerprint(assignments):
+        values = [(row.pk, row.status, row.role_id, row.shift_type, row.equipment_id) for row in assignments]
+        return salted_hmac('users.employee.assignment.state', json.dumps(values)).hexdigest()
+
+    def read_assignment_intent(self, employee, current):
+        submitted = {name: self.data[self.add_prefix(name)] for name in self.assignment_fields
+                     if self.add_prefix(name) in self.data}
+        token = self.data.get(self.add_prefix('assignment_revision'))
+        baseline = current
+        current_state = self.assignment_state
+        if token:
+            try:
+                owner, baseline, self.assignment_state = signing.loads(token, salt=self.assignment_salt)
+            except signing.BadSignature:
+                self.assignment_stale = True
+                return
+            if owner != employee.pk:
+                self.assignment_stale = True
+                return
+        if submitted:
+            # A disabled equipment dropdown is omitted when the operator clears the shift.
+            if submitted.get('assignment_shift_type') == '':
+                submitted.setdefault('assignment_equipment', '')
+            new_controls = {**baseline, **submitted}
+            if (new_controls['assignment_equipment'] or baseline['assignment_equipment']
+                    or new_controls['assignment_shift_type'] != baseline['assignment_shift_type']):
+                self.assignment_changed = baseline != new_controls
+        if self.assignment_changed:
+            # Partial requests and pre-update cards have no reliable edit baseline.
+            if not token or current_state != self.assignment_state or set(submitted) != set(self.assignment_fields):
+                self.assignment_stale = True
+        if not self.assignment_changed:
+            # A concurrent assignment may have invalidated old dropdown options.
+            # When the card is redisplayed, show the currently available values.
+            self.data = self.data.copy()
+            for name, value in current.items():
+                self.data[self.add_prefix(name)] = value
+            self.data[self.add_prefix('assignment_revision')] = self.initial['assignment_revision']
+
+    def validate_assignment_revision(self, employee):
+        if self.assignment_changed:
+            current = self.assignment_fingerprint(self.open_assignments(employee, lock=True))
+            if self.assignment_stale or self.assignment_state != current:
+                raise ValidationError(self.assignment_conflict, code='stale_assignment')
 
     def validate_protected_profile(self, employee):
         expected_values = {
@@ -838,6 +936,13 @@ class AdminEmployeeEditForm(EmployeeCardForm):
             'brigade_number': str(employee.brigade_number or ''),
             'watch_composition': str(employee.watch_composition_id or ''),
         }
+        if self.schedule_editable:
+            if self.add_prefix('work_schedule') not in self.data:
+                raise ValidationError('Повторите сохранение с выбранным графиком.', code='schedule_correction')
+            if self.cleaned_data['schedule_revision'] != self.current_schedule_revision(employee):
+                raise ValidationError('График уже изменён. Откройте карточку заново.', code='stale_schedule')
+            expected_values.pop('work_schedule')
+            expected_values.pop('brigade_number')
         for field_name, expected_value in expected_values.items():
             prefixed_name = self.add_prefix(field_name)
             if prefixed_name not in self.data:
@@ -860,9 +965,16 @@ class AdminEmployeeEditForm(EmployeeCardForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        if self.assignment_stale:
+            raise ValidationError(self.assignment_conflict, code='stale_assignment')
+        if not self.assignment_changed:
+            return cleaned_data
         role = cleaned_data.get('assignment_role')
         shift_type = cleaned_data.get('assignment_shift_type')
         equipment = cleaned_data.get('assignment_equipment')
+        if shift_type and not equipment:
+            self.add_error('assignment_equipment', 'Выберите технику для указанной смены.')
+            return cleaned_data
         specialization = cleaned_data.get('base_specialization')
         expected_role = (
             specialization.access_role

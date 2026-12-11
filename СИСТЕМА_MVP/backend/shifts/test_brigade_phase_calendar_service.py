@@ -616,7 +616,7 @@ class BrigadePhaseCalendarConfirmationServiceTests(TestCase):
         self,
         *,
         schedule=None,
-        designation='График № 12/1',
+        designation='График № 12',
         phases=None,
         order_number='Приказ подтверждения № 1',
         actor_access=None,
@@ -685,7 +685,7 @@ class BrigadePhaseCalendarConfirmationServiceTests(TestCase):
         self.assertEqual(self.schedule_12.brigade_count, 4)
 
     def test_first_confirmation_succeeds_for_official_schedule_12(self):
-        draft = self._draft(designation='  ГРАФИК  №  12 / 1  ')
+        draft = self._draft(designation='  ГРАФИК  №  12  ')
         confirmed = self._confirm(draft)
         confirmed.refresh_from_db()
 
@@ -706,7 +706,7 @@ class BrigadePhaseCalendarConfirmationServiceTests(TestCase):
     def test_first_confirmation_succeeds_for_official_schedule_11(self):
         draft = self._draft(
             schedule=self.schedule_11,
-            designation='График № 11/1',
+            designation='График № 11',
             phases=[
                 {'brigade_number': 1, 'phase': 'day'},
                 {'brigade_number': 2, 'phase': 'off'},
@@ -759,7 +759,7 @@ class BrigadePhaseCalendarConfirmationServiceTests(TestCase):
         invalid_11 = self._draft(
             period=another_period,
             schedule=self.schedule_11,
-            designation='График № 11/1',
+            designation='График № 11',
             phases=[
                 {'brigade_number': 1, 'phase': 'night'},
                 {'brigade_number': 2, 'phase': 'off'},
@@ -768,7 +768,7 @@ class BrigadePhaseCalendarConfirmationServiceTests(TestCase):
         self._assert_confirm_error(ERROR_POLICY_MISMATCH, invalid_11.pk)
 
     def test_designation_must_match_exact_work_schedule_code_policy(self):
-        draft = self._draft(designation='График № 11/1')
+        draft = self._draft(designation='График № 11')
         self._assert_confirm_error(
             ERROR_SCHEDULE_DESIGNATION_MISMATCH,
             draft.pk,
@@ -1006,6 +1006,25 @@ class BrigadePhaseCalendarConfirmationServiceTests(TestCase):
         draft.refresh_from_db()
         return draft
 
+    def test_historical_slash_document_is_readable_but_cannot_be_confirmed_on_plain_code(self):
+        old = self._draft(designation='График № 12/1')
+        self._assert_confirm_error(ERROR_SCHEDULE_DESIGNATION_MISMATCH, old.pk)
+        self._force_confirm_for_resolver(old)
+        self.assertEqual(self._resolve(2).version_id, old.pk)
+
+    def test_separate_slash_schedule_confirms_only_its_own_document(self):
+        for number, count in ((11, 2), (12, 4)):
+            with self.subTest(number=number):
+                schedule, _ = WorkSchedule.objects.get_or_create(
+                    code=f'schedule_{number}_1_2026',
+                    defaults={'name': f'График №{number}/1', 'brigade_count': count},
+                )
+                phases = [{'brigade_number': 1, 'phase': 'day'}, {'brigade_number': 2, 'phase': 'off'}] if count == 2 else None
+                invalid = self._draft(schedule=schedule, phases=phases, designation=f'График №{number}')
+                self._assert_confirm_error(ERROR_SCHEDULE_DESIGNATION_MISMATCH, invalid.pk)
+                valid = self._confirm(self._draft(schedule=schedule, phases=phases, designation=f'График №{number}/1'))
+                self.assertEqual(self._resolve(1, schedule=schedule).version_id, valid.pk)
+
     def test_resolver_returns_immutable_exact_day_night_and_off_results(self):
         confirmed = self._confirm(self._draft())
         rows_by_number = {
@@ -1156,7 +1175,7 @@ class BrigadePhaseCalendarConfirmationServiceTests(TestCase):
         )
         mismatch = self._draft(
             period=mismatch_period,
-            designation='График № 11/1',
+            designation='График № 11',
             order_number='Приказ resolver designation mismatch',
         )
         self._force_confirm_for_resolver(mismatch)

@@ -20,7 +20,8 @@ from users.models import WorkSchedule
 
 from .models import WatchArrivalDraft
 from .views import settlement_clerk_access_from_request
-from .watch_arrival import archives, capture_archive, confirmed_roster, housing_suggestions, prepare_draft
+from .watch_arrival import archives, capture_archive, housing_suggestions, prepare_draft, validate_approved_project
+from .watch_arrival_scope import deputy_watch_records
 from .watch_arrival_transfer import (
     crew_transfer_preview, default_transfer_date, project_checkin_url, transfer_crew_drafts,
 )
@@ -70,8 +71,8 @@ def watch_arrival_workspace(request, workspace):
     available_archives = archives().select_related('watch_period')
     drafts = WatchArrivalDraft.objects.select_related('source', 'target', 'work_schedule', 'roster')
     if scope is not None:
-        available_archives = available_archives.filter(snapshot__brigade__in=[int(number) for number in scope])
-        drafts = drafts.filter(brigade_number__in=scope)
+        available_archives = deputy_watch_records(available_archives, scope, archived=True)
+        drafts = deputy_watch_records(drafts, scope)
     if workspace == 'clerk':
         drafts = drafts.filter(Q(approved_at__isnull=False) | Q(approvals__isnull=False)).distinct()
     draft = get_object_or_404(drafts, pk=request.GET['draft']) if request.GET.get('draft', '').isdigit() else None
@@ -147,7 +148,10 @@ def watch_arrival_workspace(request, workspace):
             if not ((action == 'capture' and workspace == 'clerk') or (action == 'create' and workspace == 'timekeeper')):
                 return HttpResponseForbidden('Для этого действия нужна другая рабочая роль.')
         if draft and draft.approved_at and workspace != 'clerk' and not approval:
-            review_needed = confirmed_roster(draft.target).arrival_roster_version_id != draft.roster_id
+            try:
+                validate_approved_project(draft)
+            except ValidationError as exc:
+                review_needed = " ".join(exc.messages)
         if draft and draft.approved_at and workspace == 'deputy' and not approval and not review_needed:
             try:
                 transfer_links = crew_transfer_preview(draft)
