@@ -1,8 +1,7 @@
-СИСТЕМА_MVP/backend/static/css/pilot-journal-v1.css
-СИСТЕМА_MVP/backend/static/js/management-tabs-v1.js
-СИСТЕМА_MVP/backend/static/js/pilot-journal-daily.js
-СИСТЕМА_MVP/backend/templates/reports/includes/management_workplace_assets.html
-СИСТЕМА_MVP/backend/templates/reports/includes/pilot_journal_day_picker.html
-СИСТЕМА_MVP/backend/templates/reports/includes/pilot_journal_modes.html
-СИСТЕМА_MVP/backend/templates/reports/pilot_journal_base.html
-СИСТЕМА_MVP/backend/templates/reports/pilot_journal_daily.html
+СИСТЕМА_MVP/backend/assignments/deputy_views.py
+СИСТЕМА_MVP/backend/assignments/housing_crew.py
+СИСТЕМА_MVP/backend/assignments/urls.py
+СИСТЕМА_MVP/backend/static/css/deputy-mining-manager-v3.css
+СИСТЕМА_MVP/backend/static/css/deputy-placement-sheet.css
+СИСТЕМА_MVP/backend/static/js/deputy-mining-manager-v3.js
+СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
