@@ -16,7 +16,7 @@ from .models import (
 )
 
 
-def approved_watch_extensions_on(work_date, *, employee_ids=None):
+def approved_watch_extensions_on(work_date, *, employee_ids=None, watch_composition_id=None):
     """Return approved cases by employee ID for an inclusive local work date."""
     cases = WatchExtensionCase.objects.filter(
         decision_status=WatchExtensionCase.DecisionStatus.APPROVED,
@@ -25,6 +25,8 @@ def approved_watch_extensions_on(work_date, *, employee_ids=None):
     )
     if employee_ids is not None:
         cases = cases.filter(response__employee_id__in=employee_ids)
+    if watch_composition_id is not None:
+        cases = cases.filter(response__cycle__target_watch_period__watch_composition_id=watch_composition_id)
     cases = cases.select_related('response__employee').order_by('-decision_at', '-pk')
     by_employee = {}
     for case in cases:

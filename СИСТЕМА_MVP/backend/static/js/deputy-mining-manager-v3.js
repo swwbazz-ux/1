@@ -59,10 +59,6 @@
                 ? employee.eligible_positions
                 : ["primary"];
         });
-        var otherWatchEmployees = Array.isArray(payload.other_watch_employees) ? payload.other_watch_employees : [];
-        payload.allWatchEmployees = payload.employees.concat(otherWatchEmployees).sort(function (left, right) {
-            return nameOrder.compare(employeeName(left), employeeName(right));
-        });
         payload.rows = Array.isArray(payload.rows) ? payload.rows : [];
         payload.temporary_transfer.candidates = Array.isArray(payload.temporary_transfer.candidates)
             ? payload.temporary_transfer.candidates
@@ -327,9 +323,8 @@
     }
 
     function employeeMatchesBrigade(employee) {
-        if (currentBrigade === "all") return Boolean(employee.brigade_code) || inDeputyRoster(employee);
         if (!inDeputyRoster(employee)) return false;
-        if (currentBrigade === "watch") return true;
+        if (currentBrigade === "watch" || currentBrigade === "all") return true;
         return textValue(employee && employee.brigade_code) === currentBrigade;
     }
 
@@ -379,12 +374,11 @@
 
     function searchContext() {
         var query = currentQuery();
-        var source = currentBrigade === "all" ? state.allWatchEmployees : state.employees;
-        var brigadeEmployees = source.filter(employeeMatchesBrigade);
+        var brigadeEmployees = state.employees.filter(employeeMatchesBrigade);
         var hit = peopleSearch && peopleSearch.target();
         if (hit && hit.place.role === state.role.code) {
-            var free = state.allWatchEmployees.find(function (employee) {
-                return employee.id === hit.person.id && (inDeputyRoster(employee) || employee.brigade_code);
+            var free = state.employees.find(function (employee) {
+                return employee.id === hit.person.id && inDeputyRoster(employee);
             });
             return {
                 query: query, brigadeEmployees: brigadeEmployees, employeeMode: !hit.place.equipment,
@@ -2666,9 +2660,11 @@
         var brigadeFilter = currentBrigade;
         if (hit && hit.place.role === state.role.code) {
             var row = state.rows.find(function (item) { return item.equipment.id === hit.place.equipment; });
-            var free = !hit.place.equipment && state.allWatchEmployees.find(function (item) { return item.id === hit.person.id; });
+            var free = !hit.place.equipment && state.employees.find(function (item) { return item.id === hit.person.id; });
             if (row && !rowMatchesFilter(row)) rowFilter = "all";
-            if (free && !employeeMatchesBrigade(free)) brigadeFilter = "all";
+            if (free && !employeeMatchesBrigade(free)) {
+                brigadeFilter = state.brigades.length === 2 ? "watch" : "all";
+            }
         }
         function reflectFilter(buttons, attribute, selected) {
             buttons.forEach(function (button) {

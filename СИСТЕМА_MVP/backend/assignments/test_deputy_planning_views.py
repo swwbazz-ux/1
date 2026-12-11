@@ -2023,7 +2023,15 @@ class DeputyPlanningViewTests(TestCase):
 
     def create_watch_roster(self):
         work_date = production_work_date()
-        period = WatchPeriod.objects.create(name='Вахта для продления', starts_on=work_date, ends_on=work_date)
+        composition = WatchComposition.objects.create(name='Принимающая вахта', code='qa-extension-receiver')
+        self.deputy, self.deputy_access = self.create_employee_with_access(
+            'Руководитель принимающей вахты', self.deputy_role, phone='+79000102003',
+            access_code='620003', watch_composition=composition,
+        )
+        self.authenticate(self.client, self.deputy_access)
+        period = WatchPeriod.objects.create(
+            name='Вахта для продления', starts_on=work_date, ends_on=work_date, watch_composition=composition,
+        )
         cycle = RotationCollectionCycle.objects.create(
             name='Сбор', target_watch_period=period, response_deadline=timezone.now(),
         )
@@ -2074,12 +2082,30 @@ class DeputyPlanningViewTests(TestCase):
             payload = response.context['planning_payload']
             self.assertEqual({item['full_name'] for item in payload['employees']}, {'Своя', 'Продление'})
             self.assertContains(response, 'data-brigade-filter="watch" aria-pressed="true"')
-            other_watch = {item['id']: item for item in payload['other_watch_employees']}
-            self.assertIn(people['Чужая'].pk, other_watch)
-            self.assertNotIn(excavator_operator.pk, other_watch)
-            self.assertNotIn('phone', other_watch[people['Чужая'].pk])
-            excavators = self.client.get(url, {'role': self.excavator_role.code}).context['planning_payload']
-            self.assertEqual([item['id'] for item in excavators['other_watch_employees']], [excavator_operator.pk])
+            self.assertNotContains(response, 'data-brigade-filter="all"')
+            self.assertEqual(payload['other_watch_employees'], [])
+            search_url = reverse('deputy_placement_people')
+            searchable_ids = {row['id'] for row in self.client.get(search_url).json()['people']}
+            self.assertIn(people['Продление'].pk, searchable_ids)
+            self.assertNotIn(people['Чужая'].pk, searchable_ids)
+            self.assertNotIn(excavator_operator.pk, searchable_ids)
+
+            other_period = WatchPeriod.objects.create(
+                name='Другая принимающая вахта', starts_on=work_date, ends_on=work_date,
+                watch_composition=WatchComposition.objects.create(name='Другой состав', code='qa-extension-other'),
+            )
+            other_cycle = RotationCollectionCycle.objects.create(
+                name='Другой сбор', target_watch_period=other_period, response_deadline=timezone.now(),
+            )
+            WatchExtensionCase.objects.create(
+                response=RotationResponse.objects.create(cycle=other_cycle, employee=people['Чужая']),
+                extension_start=work_date, extension_end=work_date, decision_status='approved',
+                decision_by=self.deputy, decision_at=timezone.now(),
+            )
+            refreshed = self.client.get(url).context['planning_payload']
+            self.assertNotIn(people['Чужая'].pk, {item['id'] for item in refreshed['employees']})
+            searchable_ids = {row['id'] for row in self.client.get(search_url).json()['people']}
+            self.assertNotIn(people['Чужая'].pk, searchable_ids)
             extension = next(item for item in payload['employees'] if item['id'] == people['Продление'].pk)
             expiry = datetime.combine(work_date + timedelta(days=1), time(7), ZoneInfo('Asia/Vladivostok'))
             self.assertEqual(extension['extension_expires_at'], expiry.isoformat())

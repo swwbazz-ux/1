@@ -13,7 +13,6 @@ from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.vary import vary_on_headers
 
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
-from rotations.services import approved_watch_extensions_on
 from settlement.models import EmployeeBedOccupancy
 from settlement.services import effective_occupancy_at_q, unsettled_current_roster_employees
 from shifts.watch_shift_changes import watch_shifts_on
@@ -21,7 +20,7 @@ from users.models import Employee
 
 from .crew_off_equipment_transfer import transfer_off_equipment
 from .deputy_views import (
-    _crew_category_navigation, _deputy_brigades, _in_deputy_roster, _json_payload, _validation_response,
+    _crew_category_navigation, _deputy_brigades, _deputy_extensions, _in_deputy_roster, _json_payload, _validation_response,
     build_crew_plan_payload, deputy_access_from_request,
 )
 from .housing_crew import get_housing_workspace, housing_crew_member_ids, housing_crew_shifts
@@ -119,7 +118,7 @@ def deputy_off_equipment_transfer_view(request):
         date = data['work_date']
         employee_id = data['employee_id']
         brigades = _deputy_brigades(access.employee)
-        extensions = approved_watch_extensions_on(date, employee_ids=[employee_id])
+        extensions = _deputy_extensions(access.employee, date, employee_ids=[employee_id])
         entries = off_equipment_on(date, employee_ids=[employee_id]).values('employee_id')
         def validate_worker(employee, belongs_to_crew):
             # Older cards can still be present in the actual crew through a
@@ -157,7 +156,7 @@ def deputy_off_equipment_view(request):
         extensions = {}
     else:
         brigades = _deputy_brigades(access.employee)
-        extensions = approved_watch_extensions_on(work_date)
+        extensions = _deputy_extensions(access.employee, work_date)
         entries = {entry.employee_id: entry for entry in off_equipment_on(work_date)}
         workers = off_equipment_workers(work_date, entries.keys())
     options = [(key, label) for key, label in OffEquipmentStatus.choices if key != OffEquipmentStatus.CLEARED]

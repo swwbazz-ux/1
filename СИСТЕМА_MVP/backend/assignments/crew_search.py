@@ -2,7 +2,6 @@
 from collections import defaultdict
 
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
-from rotations.services import approved_watch_extensions_on
 from users.models import Employee, Role
 from users.work_profiles import effective_specializations_by_employee_id
 
@@ -98,7 +97,7 @@ def placement_shift_conflicts(work_date, changes):
     return conflicts
 
 
-def placement_people_index(work_date, *, visible_free, visible_off_equipment, housing=None):
+def placement_people_index(work_date, *, visible_candidate, extension_lookup, housing=None):
     today = production_work_date()
     current = not housing and work_date == today
     if housing:
@@ -151,18 +150,18 @@ def placement_people_index(work_date, *, visible_free, visible_off_equipment, ho
     employees.update(Employee.objects.filter(pk__in=locations).only('full_name', 'personnel_number').in_bulk())
     employees.update(off_equipment)
     extension_candidates = {employee.pk for employee in free} | off_equipment.keys()
-    extensions = approved_watch_extensions_on(work_date, employee_ids=extension_candidates) if extension_candidates else {}
+    extensions = extension_lookup(work_date, extension_candidates) if not housing and extension_candidates else {}
     profiles = {} if housing else watch_profiles_on_date(work_date, extension_candidates)
     result = []
     for employee in employees.values():
         places = locations.get(employee.pk, [])
         available = sorted(role for role in eligible[employee.pk]
                            if not (reserved_roles[employee.pk] - {role}))
-        if not housing and not places and available and not visible_free(employee, extensions, profiles):
+        if not housing and not places and available and not visible_candidate(employee, extensions, profiles):
             available = []
         duty = ''
         if not places and employee.pk in off_equipment and (employee.pk in entries or not available):
-            if housing or visible_off_equipment(employee, extensions, profiles):
+            if housing or visible_candidate(employee, extensions, profiles):
                 entry = entries.get(employee.pk)
                 duty = entry.get_status_display() if entry else 'Требует уточнения'
         if not (places or available or duty):

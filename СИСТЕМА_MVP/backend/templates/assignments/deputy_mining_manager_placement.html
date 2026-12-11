@@ -90,7 +90,6 @@
                     <span>Бригада</span>
                     {% if planning_payload.brigades|length == 2 %}
                     <button type="button" class="is-active" data-brigade-filter="watch" aria-pressed="true">Моя вахта</button>
-                    <button type="button" data-brigade-filter="all" aria-pressed="false">Все</button>
                     {% else %}
                     <button type="button" class="is-active" data-brigade-filter="all" aria-pressed="true">Все</button>
                     {% endif %}
@@ -468,6 +467,6 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261211-watch-drag" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261211-watch-roster" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

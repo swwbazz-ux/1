@@ -1,9 +1,6 @@
-СИСТЕМА_MVP/backend/settlement/preparation_extensions.py
-СИСТЕМА_MVP/backend/settlement/preparation_import.py
-СИСТЕМА_MVP/backend/settlement/urls.py
-СИСТЕМА_MVP/backend/settlement/views.py
-СИСТЕМА_MVP/backend/static/css/settlement-housing-watch.css
-СИСТЕМА_MVP/backend/static/js/settlement-housing-watch.js
-СИСТЕМА_MVP/backend/templates/settlement/_preparation_queue_rows.html
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
-СИСТЕМА_MVP/backend/templates/settlement/next_housing_import.html
+СИСТЕМА_MVP/backend/assignments/crew_search.py
+СИСТЕМА_MVP/backend/assignments/deputy_views.py
+СИСТЕМА_MVP/backend/assignments/off_equipment_views.py
+СИСТЕМА_MVP/backend/rotations/services.py
+СИСТЕМА_MVP/backend/static/js/deputy-mining-manager-v3.js
+СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
