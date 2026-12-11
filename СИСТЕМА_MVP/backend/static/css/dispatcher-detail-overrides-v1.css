@@ -754,7 +754,7 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-manu
     grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-manual-trip-form select {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) :is(.gd-detail-manual-trip-form, .gd-detail-trip-edit-fields) select {
     box-sizing: border-box;
     width: 100%;
     min-height: 32px;
@@ -769,7 +769,8 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-manu
 }
 
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-manual-trip-form input:focus,
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-manual-trip-form select:focus {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) [data-gd-cancel-trip-form][data-editing] input:focus,
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) :is(.gd-detail-manual-trip-form, .gd-detail-trip-edit-fields) select:focus {
     border-color: var(--gd-green);
     outline: 1px solid color-mix(in srgb, var(--gd-green) 30%, transparent);
 }
@@ -1218,12 +1219,39 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip
     overflow-wrap: anywhere;
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-history-list > li > button {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-history-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-inline-start: auto;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-history-actions > button {
     width: auto;
     max-width: 100%;
     min-height: 30px;
     padding: 4px 10px;
-    margin-inline-start: auto;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-remove {
+    color: var(--gd-red);
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-edit-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-trip-edit-fields[hidden] {
+    display: none;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) [data-gd-cancel-trip-form][data-editing] .gd-detail-shift-close-body {
+    border-color: var(--gd-detail-line);
+    background: var(--gd-detail-panel);
 }
 
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) [data-gd-trip-history-message]:empty {

@@ -1,4 +1,5 @@
 import inspect
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -9,7 +10,9 @@ from django.urls import resolve, reverse
 from django.utils import timezone
 
 from core.models import OperationalStateEvent
-from references.models import DumpPoint, Equipment, EquipmentType, RockType
+from core.production_time import production_shift_bounds, production_shift_context
+from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentType, RockType, TruckCapacityRule
+from reports.dispatcher_shift_forms import build_excavation_rows, load_shift_trips, shift_meta
 from shifts.models import EmployeeShift
 from users.models import Employee, EmployeeAccess, Role
 
@@ -226,6 +229,90 @@ class DispatcherTripCommandTests(TestCase):
             reverse('dispatcher_complete_trip', args=[trip.id]),
             data,
         )
+
+    def edit_trip(self, trip, **overrides):
+        return self.client.post(reverse('dispatcher_edit_trip', args=[trip.pk]), {
+            'edit_marker': dispatcher_trip_commands.dispatcher_trip_edit_marker(trip),
+            'reason': 'Исправлено по журналу погрузки',
+            'excavator_id': trip.excavator_id, 'rock_type_id': trip.rock_type_id,
+            'dump_point_id': trip.actual_dump_point_id or trip.dump_point_id,
+            **overrides,
+        })
+
+    def test_edit_completed_trip_moves_reports_to_correct_excavator_and_keeps_active_route(self):
+        model = EquipmentModel.objects.create(
+            equipment_type=self.truck.equipment_type, name='Модель для проверки правки', body_volume_m3=Decimal('47'),
+        )
+        self.truck.model = model
+        self.truck.save(update_fields=['model'])
+        rock = RockType.objects.create(name='Скальная для проверки правки', density=Decimal('3'))
+        TruckCapacityRule.objects.create(equipment_model=model, rock_type=rock, volume_m3=Decimal('41'))
+        dump = DumpPoint.objects.create(name='Правильный отвал')
+        source = Equipment.objects.create(equipment_type=self.excavator.equipment_type, garage_number='EDIT-NEW')
+        period = production_shift_context(timezone.now())
+        start, _ = production_shift_bounds(period.production_date, period.shift_type)
+        moment = start + timedelta(hours=2)
+        loading_shift = EmployeeShift.objects.create(
+            employee=self.driver, shift_type=period.shift_type, workplace_code='excavator_operator',
+            equipment=source, opened_at=moment - timedelta(minutes=1),
+            closed_at=moment + timedelta(minutes=1),
+        )
+        trip = self.create_trip(status=TripStatus.COMPLETED)
+        trip.completed_at = trip.loaded_at = moment
+        trip.unloading_shift = self.driver_shift
+        trip.loading_horizon = '135'
+        trip.transport_distance_km = Decimal('1.50')
+        trip.save()
+        active = self.create_trip()
+        history = self.client.get(reverse('dispatcher_trip_history', args=[self.truck.pk])).json()
+        rows = {row['id']: row for row in history['trips']}
+        self.assertIn('edit_url', rows[trip.pk])
+        self.assertNotIn('edit_url', rows[active.pk])
+        self.assertNotIn('cancel_url', rows[active.pk])
+        self.assertNotIn(self.truck.pk, [row['id'] for row in history['edit_options']['excavator']])
+
+        initial_marker = rows[trip.pk]['edit_marker']
+        response = self.edit_trip(trip, excavator_id=source.pk, rock_type_id=rock.pk, dump_point_id=dump.pk)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.edit_trip(trip, edit_marker=initial_marker, dump_point_id=dump.pk).status_code, 409)
+        trip.refresh_from_db()
+        self.assertEqual((trip.loading_shift, trip.excavator_operator), (loading_shift, loading_shift.employee))
+        self.assertEqual((trip.unloading_shift, trip.loaded_at, trip.completed_at), (self.driver_shift, moment, moment))
+        self.assertEqual((trip.dump_point, trip.actual_dump_point, trip.assigned_dump_point), (dump, dump, self.dump_point))
+        self.assertEqual((trip.volume_m3, trip.tonnage), (Decimal('41'), Decimal('123')))
+        self.assertEqual(trip.loading_location, '')
+        self.assertIsNone(trip.transport_distance_km)
+        active.refresh_from_db()
+        self.assertEqual((active.status, active.excavator, active.dump_point), (TripStatus.LOADED_WAITING_UNLOAD, self.excavator, self.dump_point))
+
+        report = load_shift_trips(period.production_date, period.shift_type)
+        report_rows, totals, _ = build_excavation_rows(report, [], shift_meta(period.production_date, period.shift_type))
+        self.assertEqual(len(report_rows), 1)
+        self.assertEqual((report_rows[0]['excavator'], report_rows[0]['dump_point']), (source, str(dump)))
+        self.assertEqual(totals['volume'], Decimal('41'))
+        log = DispatcherActionLog.objects.get(action_type=DispatcherActionType.REPORT_SOURCE_CORRECTION)
+        self.assertIn(f'{self.excavator} → {source}', log.duty_detail)
+        event = OperationalStateEvent.objects.get(reason='Trip:dispatcher_edit_trip')
+        self.assertEqual(event.payload['previous_excavator_id'], self.excavator.pk)
+
+        cancel_data = {'completed_marker': rows[trip.pk]['completed_marker'], 'reason': 'Дубль в журнале'}
+        self.assertEqual(self.post_cancel(trip, edit_marker=initial_marker, **cancel_data).status_code, 302)
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.COMPLETED)
+        self.post_cancel(trip, edit_marker=dispatcher_trip_commands.dispatcher_trip_edit_marker(trip), **cancel_data)
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.CANCELLED)
+        self.assertEqual(load_shift_trips(period.production_date, period.shift_type), [])
+        active.refresh_from_db()
+        self.assertEqual(active.status, TripStatus.LOADED_WAITING_UNLOAD)
+
+    def test_edit_rejects_active_trip_a_truck_as_source_and_no_reason(self):
+        trip = self.create_trip(status=TripStatus.COMPLETED)
+        self.assertEqual(self.edit_trip(trip, reason=' ').status_code, 400)
+        self.assertEqual(self.edit_trip(trip, excavator_id=self.truck.pk).status_code, 400)
+        active = self.create_trip()
+        self.assertEqual(self.edit_trip(active).status_code, 409)
+        self.assertFalse(OperationalStateEvent.objects.filter(reason='Trip:dispatcher_edit_trip').exists())
 
     @staticmethod
     def messages_text(response):
