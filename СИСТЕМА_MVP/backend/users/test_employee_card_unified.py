@@ -6,8 +6,10 @@ from pathlib import Path
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
+from django.template.loader import render_to_string
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 from openpyxl import load_workbook
 
 from .forms import (
@@ -28,6 +30,7 @@ from .models import (
     WorkSchedule,
 )
 from .oup_forms import OupEmployeeForm
+from .watch_rules import save_watch_rules, watch_rule_editor
 
 
 class EmployeeSexModelTests(TestCase):
@@ -364,14 +367,52 @@ class UnifiedEmployeeCardTests(TestCase):
         self.assertIn('Пол', rows[0])
         exported = next(row for row in rows[1:] if row[0] == self.employee.full_name)
         self.assertEqual(exported[rows[0].index('Пол')], 'Женский')
-        self.assertEqual(exported[rows[0].index('Вахта по графику и бригаде')], 'Вахта Косарева')
+        self.assertEqual(exported[rows[0].index('Вахта по графику и бригаде')], 'Вахта №2')
         self.assertIsNone(exported[rows[0].index('Утверждённый состав вахты')])
+
+    def test_legacy_rotation_names_the_same_numbered_watch_in_card_and_export(self):
+        worker = Employee.objects.create(
+            full_name='Сотрудник старого графика', rotation='График №11/1 (ПЕРЕВАХТОВКА) Бригада №2',
+        )
+        self.login_as(self.admin_access)
+        self.assertContains(self.client.get(reverse('system_admin_employee_detail', args=(worker.pk,))),
+                            'По данным 1С · Вахта №2')
+        export = self.client.get(reverse('system_admin_employee_export'))
+        rows = list(load_workbook(BytesIO(export.content), read_only=True).active.values)
+        row = next(item for item in rows[1:] if item[0] == worker.full_name)
+        self.assertEqual(row[rows[0].index('Вахта по графику и бригаде')], 'Вахта №2')
+        worker.refresh_from_db()
+        self.assertIsNone(worker.work_schedule_id)
+
+    def test_new_whole_schedule_matches_card_widget_and_legacy_export(self):
+        day = timezone.localdate()
+        schedule = WorkSchedule.objects.create(code='custom_17', name='График №17', brigade_count=2)
+        save_watch_rules(effective_from=day, changes={schedule.code: {0: 'b'}},
+                         expected_revision=watch_rule_editor(day)['revision'], actor_access_id=self.admin_access.pk)
+        declared = Employee.objects.create(full_name='Сотрудник нового графика', work_schedule=schedule)
+        imported = Employee.objects.create(full_name='Сотрудник из старой выгрузки', rotation=schedule.name)
+        conflict = Employee.objects.create(full_name='Несовпадение бригад', rotation=f'{schedule.name} Б2',
+                                           brigade_number=1)
+        self.login_as(self.admin_access)
+        form = EmployeeCardForm(instance=declared)
+        option = next(option for option in form['work_schedule'].subwidgets
+                      if str(option.data['value']) == str(schedule.pk))
+        self.assertEqual(option.data['attrs']['data-watch-0'], 'Вахта №2')
+        self.assertContains(self.client.get(reverse('system_admin_employee_detail', args=(imported.pk,))),
+                            'По данным 1С · Вахта №2')
+        export = self.client.get(reverse('system_admin_employee_export'))
+        rows = list(load_workbook(BytesIO(export.content), read_only=True).active.values)
+        column = rows[0].index('Вахта по графику и бригаде')
+        labels = {row[0]: row[column] for row in rows[1:]}
+        self.assertEqual(labels[declared.full_name], 'Вахта №2')
+        self.assertEqual(labels[imported.full_name], 'Вахта №2')
+        self.assertIsNone(labels[conflict.full_name])
 
     def test_work_schedule_options_distinguish_ordinary_and_rewatch_brigades(self):
         for number, count in [(11, 2), (12, 4)]:
             WorkSchedule.objects.create(code=f'schedule_{number}_1_2026', name=f'№ {number}/1', brigade_count=count)
         form = EmployeeCardForm(instance=self.employee)
-        arbuzov, kosarev = 'Вахта Арбузова', 'Вахта Косарева'
+        arbuzov, kosarev = 'Вахта №1', 'Вахта №2'
         expected = {
             'schedule_11': [kosarev, arbuzov],
             'schedule_11_1_2026': [arbuzov, kosarev],
@@ -592,6 +633,8 @@ class UnifiedEmployeeCardTests(TestCase):
 
         for template_path in templates:
             template = template_path.read_text(encoding='utf-8')
+            if re.match(r'{% extends "users/system_admin_[^"]+\.html" %}', template):
+                template = render_to_string(f'users/{template_path.name}', {'access': self.admin_access})
             matches = re.findall(
                 r'(<button\b[^>]*data-admin-theme-toggle[^>]*>)(.*?)</button>',
                 template,

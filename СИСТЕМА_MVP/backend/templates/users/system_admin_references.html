@@ -20,20 +20,21 @@
         <section class="admin-console-main">
             <div class="admin-console-title">
                 <span>Админка MVP</span>
-                <h1>Справочники</h1>
-                <p>Единый реестр данных первого этапа: техника, производство и проживание.</p>
+                {% block reference_heading %}<h1>Справочники</h1>
+                <p>Единый реестр данных первого этапа: техника, производство и проживание.</p>{% endblock %}
             </div>
             {% include "users/includes/system_admin_nav.html" %}
         </section>
 
         <section class="admin-console-actions">
             <button type="button" class="admin-theme-button" data-admin-theme-toggle data-theme-icon="sun" aria-label="Переключить дневной и ночной режим" title="Переключить дневной и ночной режим"></button>
-            <a class="admin-utility-link" href="{% url 'system_admin_dashboard' %}">Назад</a>
+            <a class="admin-utility-link" href="{% block reference_back %}{% url 'system_admin_dashboard' %}{% endblock %}">Назад</a>
             <a class="admin-utility-link" href="{% url 'logout' %}">Выйти</a>
         </section>
     </header>
 
     <main class="admin-console-page references-page">
+        {% block reference_content %}
         <section class="references-control-card">
             <div class="admin-section-title">
                 <div>
@@ -153,6 +154,7 @@
                 </section>
             </aside>
         </section>
+        {% endblock %}
     </main>
 </div>
 

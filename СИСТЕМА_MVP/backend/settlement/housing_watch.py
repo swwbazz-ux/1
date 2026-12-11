@@ -9,13 +9,14 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
-from assignments.deputy_views import ALL_BRIGADES, DEPUTY_ROLE_CODE, _deputy_brigades
 from core.production_time import business_localtime, production_day_bounds, production_work_date
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
 from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion
 from shifts.models import WatchPeriod, WatchPeriodBrigadePhaseVersion
-from users.models import Employee, EmployeeAccess
-from users.schedule_watches import WATCH_BY_BRIGADE, deputy_brigade_numbers, schedule_code_for_document
+from users.deputy_seats import seat_holder
+from users.models import Employee
+from users.schedule_watches import WATCH_LABELS, schedule_code_for_document
+from users.watch_rules import watch_rules_on, watch_seat_for
 
 from .bed_availability import planned_blocked_bed_ids
 from .cohorts import eligible_official_assignments, official_assignment_matches_period
@@ -66,25 +67,24 @@ def watch_slots(moment):
 def watch_title(period, *, batch=None):
     if period is None:
         return ''
-    deputies = list(Employee.objects.filter(
-        is_active=True, status=Employee.Status.ACTIVE,
-        accesses__role__code=DEPUTY_ROLE_CODE,
-        accesses__status=EmployeeAccess.Status.ACTIVATED, accesses__is_active=True,
-    ).distinct())
     if not period.watch_composition_id:
         return period.name
-    deputy_profiles = watch_profiles_on_date(period.starts_on, [person.pk for person in deputies])
-    explicit = [person for person in deputies if (profile := deputy_profiles.get(person.pk))
+    holders = {seat: holder for seat in ('a', 'b') if (holder := seat_holder(seat))}
+    rules = watch_rules_on(period.starts_on)
+    deputy_profiles = watch_profiles_on_date(period.starts_on, [holder.pk for holder in holders.values()], rules=rules)
+    explicit = [seat for seat, holder in holders.items() if (profile := deputy_profiles.get(holder.pk))
                 and profile.watch_composition_id == period.watch_composition_id]
+    explicit_title = period.name
     if len(explicit) == 1:
-        return f'Вахта · {explicit[0].full_name.split()[0]}'
+        seat = explicit[0]
+        explicit_title = f'{WATCH_LABELS[seat]} · {holders[seat].full_name.split()[0]}'
     if batch is None:
         try:
             batch = confirmed_roster(period)
         except ValidationError:
-            return period.name
+            return explicit_title
     employee_ids = set(batch.rows.filter(employee__isnull=False).values_list('employee_id', flat=True))
-    crew = watch_profiles_on_date(period.starts_on, employee_ids)
+    crew = watch_profiles_on_date(period.starts_on, employee_ids, rules=rules)
     if crew.keys() != employee_ids:
         return period.name
     calendars = {
@@ -93,19 +93,21 @@ def watch_title(period, *, batch=None):
             status=WatchPeriodBrigadePhaseVersion.Status.CONFIRMED, confirmed_at__isnull=False,
         ).values_list('work_schedule_id', 'work_schedule__code', 'source_snapshot__schedule__designation')
     }
-    profiles = {
-        (calendars.get(profile.work_schedule_id, profile.schedule_code), profile.brigade_number)
-        for profile in crew.values()
-        if profile.watch_composition_id == period.watch_composition_id
+    seats = {
+        watch_seat_for(rules, calendars[profile.work_schedule_id], profile.brigade_number)
+        if profile.work_schedule_id in calendars else profile.watch_seat
+        for profile in crew.values() if profile.watch_composition_id == period.watch_composition_id
     }
-    if any(number not in WATCH_BY_BRIGADE.get(code, {}) for code, number in profiles):
+    known = seats - {''}
+    if not known:
+        return explicit_title
+    if len(known) != 1 or (explicit and set(explicit) != known):
         return period.name
-    scoped = [
-        person for person in deputies
-        if (scope := _deputy_brigades(person)) != ALL_BRIGADES and profiles
-        and all(str(number) in deputy_brigade_numbers(scope, code) for code, number in profiles)
-    ]
-    return f'Вахта · {scoped[0].full_name.split()[0]}' if len(scoped) == 1 else period.name
+    if '' in seats:
+        return explicit_title
+    seat, = known
+    holder = holders.get(seat)
+    return f'{WATCH_LABELS[seat]} · {holder.full_name.split()[0]}' if holder else WATCH_LABELS[seat]
 
 
 def roster_members(batch):

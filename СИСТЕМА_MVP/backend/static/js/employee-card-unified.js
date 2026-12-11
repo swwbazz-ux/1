@@ -302,8 +302,9 @@
         function showScheduleWatch() {
             if (!watchHint) return;
             var option = schedule.options[schedule.selectedIndex];
-            var watch = option && option.getAttribute("data-watch-" + brigade.value);
-            watchHint.textContent = watch ? "По графику и бригаде: " + watch : "";
+            var watch = option && (option.getAttribute("data-watch-0") || option.getAttribute("data-watch-" + brigade.value));
+            var legacyWatch = !schedule.value && !brigade.value && watchHint.dataset.legacyWatch;
+            watchHint.textContent = watch ? "По графику и бригаде: " + watch : legacyWatch ? "По данным 1С · " + legacyWatch : "";
         }
 
         function syncBrigades(preserveSelection) {
@@ -449,6 +450,33 @@
             employmentType.addEventListener("change", syncContractorDetails);
             syncContractorDetails();
         }
+        document.addEventListener("submit", async function (event) {
+            var form = event.target.closest("[data-deputy-seat-form]");
+            if (!form) return;
+            event.preventDefault();
+            var panel = form.closest("#deputy-seats");
+            if (panel.getAttribute("aria-busy") === "true") return;
+            panel.setAttribute("aria-busy", "true");
+            var buttons = panel.querySelectorAll("button");
+            buttons.forEach(button => { button.disabled = true; });
+            try {
+                var response = await fetch(form.getAttribute("action"), {
+                    method: "POST", body: new FormData(form),
+                    headers: {"X-Requested-With": "XMLHttpRequest"},
+                });
+                if (response.status === 403) throw new Error("Для изменения должности войдите как системный администратор.");
+                var doc = new DOMParser().parseFromString(await response.text(), "text/html");
+                var replacement = doc.querySelector("#deputy-seats");
+                if (!replacement || response.redirected) throw new Error("Не удалось получить подтверждение. Обновите карточку и проверьте назначение.");
+                panel.replaceWith(replacement);
+                replacement.querySelector("[data-seat-notice]")?.focus({preventScroll: true});
+            } catch (error) {
+                showNotice(error.message || "Не удалось получить подтверждение.", "error");
+            } finally {
+                panel.removeAttribute("aria-busy");
+                buttons.forEach(button => { button.disabled = false; });
+            }
+        });
         initTheme();
         initNotices();
         initPhone();

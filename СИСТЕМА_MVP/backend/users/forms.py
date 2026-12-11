@@ -24,7 +24,8 @@ from assignments.services import (
 from references.models import DormitorySection, Equipment
 from shifts.models import EmployeeShift
 
-from .schedule_watches import WATCH_BY_BRIGADE
+from .schedule_watches import WATCH_LABELS
+from .watch_rules import watch_rules_on
 from .models import (
     ContractorOrganization,
     DriverPrimaryRegistration,
@@ -128,8 +129,10 @@ class WorkScheduleSelect(forms.Select):
         instance = getattr(value, 'instance', None)
         if instance:
             option['attrs']['data-brigade-count'] = str(instance.brigade_count)
-            for brigade, watch in WATCH_BY_BRIGADE.get(instance.code, {}).items():
-                option['attrs'][f'data-watch-{brigade}'] = watch
+            if not hasattr(self, 'watch_rules'):
+                self.watch_rules = watch_rules_on(timezone.localdate())
+            for brigade, seat in self.watch_rules.get(instance.code, {}).items():
+                option['attrs'][f'data-watch-{brigade}'] = WATCH_LABELS[seat]
         return option
 
 

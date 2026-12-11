@@ -1,0 +1,14 @@
+{% for person in preparation_watch_people %}
+<section class="settlement-queue-row" data-preparation-watch-row>
+    <div class="settlement-queue-heading">
+        <h3>{{ person.name }}</h3>
+        {% include "settlement/_personnel_number.html" with number=person.number only %}
+    </div>
+    <p data-queue-profile>{{ person.schedule }}{% if person.brigade %} · Бригада №{{ person.brigade }}{% endif %}</p>
+    <button type="button" class="settlement-auto-preview-trigger settlement-queue-action"
+            data-watch-person data-queue-person="{{ person.id }}" data-queue-name="{{ person.name }}"
+            data-queue-number="{{ person.number|default:'' }}">Подобрать койку</button>
+</section>
+{% empty %}
+<p class="settlement-queue-empty">Свободных кандидатов по графику этой вахты нет.</p>
+{% endfor %}

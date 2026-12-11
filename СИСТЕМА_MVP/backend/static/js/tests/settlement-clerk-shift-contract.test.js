@@ -133,8 +133,8 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
     assert.equal(versionedScripts?.length, 8);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v7-project/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v59-external-data/);
-    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v10-queue-decision">/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v60-watch-people/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v11-watch-people">/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v41-shared-map/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v40/);
 });

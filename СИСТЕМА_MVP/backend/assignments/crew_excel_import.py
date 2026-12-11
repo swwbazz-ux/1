@@ -11,9 +11,11 @@ from django.db import transaction
 from openpyxl import load_workbook
 
 from rotations.arrival_roster_parser import validate_xlsx_archive
+from rotations.employee_watch_profile_changes import watch_profiles_on_date
 from users.models import Employee, Role
 
 from .crew_categories import CATEGORY_LABELS, crew_equipment_number
+from .deputy_scope import _deputy_brigades, _deputy_extensions, _in_deputy_roster
 from .models import CrewPlanSlot, WorkShiftType
 from .services import (
     CREW_SLOT_POSITION_PRIMARY,
@@ -208,12 +210,12 @@ def _similar_directory_names(parts, names, personnel_number):
             if len(parts) == 3 or score >= 0.75:
                 ranked[employee.pk] = (score, employee)
     ranked_people = sorted(ranked.values(), key=lambda item: (-item[0], item[1].full_name, item[1].pk))
-    return [employee for _, employee in ranked_people[:5]]
+    return [employee for _, employee in ranked_people]
 
 
 def _employee_matches(value, names):
     if _key(value) == 'снять':
-        return None
+        return None, None
     name, separator, number = value.partition(' [таб. ')
     if separator and not number.endswith(']'):
         raise ValidationError('Проверь табельный номер в квадратных скобках.')
@@ -229,19 +231,19 @@ def _employee_matches(value, names):
             ):
                 candidates.append(employee)
     if len(candidates) == 1:
-        return candidates[0]
+        return candidates[0], None
     if candidates:
-        return sorted(candidates, key=lambda employee: (employee.full_name, employee.personnel_number, employee.pk))
+        return sorted(candidates, key=lambda employee: (employee.full_name, employee.personnel_number, employee.pk)), None
     similar = _similar_directory_names(parts, names, number[:-1] if separator else None)
     if similar:
-        return similar
+        return similar, 5
     raise ValidationError(
         f'Среди действующих сотрудников справочника нет совпадения для «{value}». '
         'Проверь написание ФИО и статус карточки.'
     )
 
 
-def _resolve_crew(grouped, work_date, selections):
+def _resolve_crew(grouped, work_date, selections, *, actor, plans):
     names = defaultdict(list)
     for employee in Employee.objects.filter(is_active=True, status=Employee.Status.ACTIVE):
         parts = _name_parts(employee.full_name)
@@ -252,8 +254,9 @@ def _resolve_crew(grouped, work_date, selections):
     choices = []
     accepted = {}
     errors = []
-    for records in grouped.values():
-        for record in records:
+    for plan, slots in plans:
+        ambiguous = []
+        for record in grouped[plan.role.code]:
             try:
                 values = _crew_values(record.value, work_date)
             except ValidationError as error:
@@ -262,23 +265,31 @@ def _resolve_crew(grouped, work_date, selections):
             staff = []
             for position, value in enumerate(values, start=1):
                 try:
-                    match = _employee_matches(value, names)
+                    match, limit = _employee_matches(value, names)
                 except ValidationError as error:
                     errors.extend(f'{record.address}. {message}' for message in error.messages)
+                    staff.append(None)
                     continue
                 if isinstance(match, list):
                     field = f'employee_{record.address}_{position}'
-                    selected = next((person for person in match if str(person.pk) == selections.get(field)), None)
-                    if selected is None:
-                        choices.append({
-                            'field': field, 'record': record, 'source': value,
-                            'position': position, 'options': match,
-                        })
-                    else:
-                        accepted[field] = selected.pk
-                    match = selected
+                    ambiguous.append((field, record, value, position, match, limit))
+                    match = None
                 staff.append(match)
             resolved[record.address] = staff
+        candidates = {person.pk: person for _, _, _, _, options, _ in ambiguous for person in options}
+        allowed = _allowed_import_people(actor, plan, slots, candidates)
+        for field, record, value, position, matches, limit in ambiguous:
+            options = [person for person in matches if person.pk in allowed][:limit]
+            if not options:
+                errors.append(f'{record.address}. Среди совпадений нет сотрудника этой вахты на дату расстановки.')
+                continue
+            selected = next((person for person in options if str(person.pk) == selections.get(field)), None)
+            if selected is None:
+                choices.append({'field': field, 'record': record, 'source': value,
+                                'position': position, 'options': options})
+            else:
+                accepted[field] = selected.pk
+                resolved[record.address][position - 1] = selected
     if choices:
         raise EmployeeChoiceRequired(choices, errors)
     if errors:
@@ -292,6 +303,28 @@ def _assigned_crew(slot):
 
 def _baseline_crew(slot):
     return slot.baseline_employee_id, slot.baseline_secondary_employee_id, slot.baseline_reported_employee_id
+
+
+def _allowed_import_people(actor, plan, slots, people):
+    # Existing occupants can be moved within their plan, as in the placement editor.
+    booked = {pk for slot in slots for pk in (*_assigned_crew(slot), *_baseline_crew(slot)) if pk}
+    people = {pk: person for pk, person in people.items() if pk not in booked}
+    if not people:
+        return booked
+    scope = _deputy_brigades(actor)
+    profiles = watch_profiles_on_date(plan.work_date, people)
+    extensions = _deputy_extensions(actor, plan.work_date, employee_ids=people)
+    return booked | {pk for pk, person in people.items() if _in_deputy_roster(person, scope, extensions, profiles)}
+
+
+def _check_import_watch(actor, plan, slots, records, resolved):
+    people = {person.pk: person for record in records for person in resolved[record.address] if person}
+    allowed = _allowed_import_people(actor, plan, slots, people)
+    if people.keys() - allowed:
+        raise ValidationError([
+            f'{record.address}. Сотрудник не входит в эту вахту на дату расстановки.'
+            for record in records if any(person and person.pk not in allowed for person in resolved[record.address])
+        ])
 
 
 def _stage_plan(plan, slots, records, resolved, actor, *, factual=False):
@@ -394,10 +427,6 @@ def publish_crew_excel(
     if work_date != production_work_date():
         raise ValidationError('Производственные сутки изменились. Открой форму загрузки заново.')
     actor, actor_access = _locked_deputy_publish_access(actor_access=access, actor=access.employee)
-    resolved, accepted = _resolve_crew(grouped, work_date, selections or {})
-    if accepted:
-        selection_key = ','.join(f'{field}={pk}' for field, pk in sorted(accepted.items()))
-        file_digest = f'{file_digest}:{selection_key}'
     plans = []
     for code in sorted(grouped):
         role = Role.objects.filter(code=code, is_active=True).first()
@@ -406,6 +435,10 @@ def publish_crew_excel(
         plan, _ = get_or_create_crew_draft(role=role, work_date=work_date, actor=actor)
         slots = list(plan.slots.select_for_update(of=('self',)).select_related('equipment__equipment_type'))
         plans.append((plan, slots))
+    resolved, accepted = _resolve_crew(grouped, work_date, selections or {}, actor=actor, plans=plans)
+    if accepted:
+        selection_key = ','.join(f'{field}={pk}' for field, pk in sorted(accepted.items()))
+        file_digest = f'{file_digest}:{selection_key}'
     if factual:
         file_digest = f"factual:{file_digest}"
     _require_draft_confirmation(
@@ -413,7 +446,9 @@ def publish_crew_excel(
     )
     publications = []
     for plan, slots in plans:
-        changed = _stage_plan(plan, slots, grouped[plan.role.code], resolved, actor, factual=factual)
+        records = grouped[plan.role.code]
+        _check_import_watch(actor, plan, slots, records, resolved)
+        changed = _stage_plan(plan, slots, records, resolved, actor, factual=factual)
         if changed:
             published = _publish_crew_plan_once(
                 plan=plan, expected_version=plan.version, actor=actor, actor_access=actor_access,

@@ -140,11 +140,11 @@ def build_housing_crew_import(board, grouped, member_ids):
                 if not value or value.casefold() == 'снять':
                     continue
                 try:
-                    person = _employee_matches(value, names)
+                    person, _ = _employee_matches(value, names)
                 except ValidationError:
                     messages.append(f'{label}. «{value}» — нет однозначного совпадения со справочником.')
                     continue
-                if isinstance(person, list):
+                if person is None or isinstance(person, list):
                     messages.append(f'{label}. «{value}» — уточните сотрудника вручную.')
                     continue
                 if person.pk not in member_ids:

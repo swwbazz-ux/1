@@ -48,7 +48,7 @@ def swap_crew_shifts(*, plan, expected_version, access, preview, versions):
         return {
             'versions': current_versions,
             'scope': (
-                f'План вахты · {housing.incoming_deputy.full_name} · заезд с {housing.arrival_from:%d.%m.%Y}'
+                f'План · {housing.incoming_watch_name} · заезд с {housing.arrival_from:%d.%m.%Y}'
                 if housing else f'Рабочий черновик · {plan.work_date:%d.%m.%Y}'
             ),
         }

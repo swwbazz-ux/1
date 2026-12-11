@@ -208,6 +208,79 @@ class WatchArrivalTests(TestCase):
         self.assertEqual(approved.source_id, archived.pk)
         self.assertEqual(approved.approvals.get().rows, approved.rows)
 
+    def test_new_target_rule_moves_access_to_the_draft_but_preserves_the_original_archive_and_actual_stays(self):
+        from copy import deepcopy
+        from users.models import WatchRuleVersion
+        from users.watch_rules import watch_rules_on
+
+        archived = self.capture()
+        project = self.prepare()
+        original_snapshot, original_rows = deepcopy(archived.snapshot), deepcopy(project.rows)
+        original_beds = list(EmployeeBedOccupancy.objects.order_by('pk').values_list('pk', 'physical_bed_id'))
+        equipment = list(CrewPlanSlot.objects.order_by('pk').values_list('pk', 'equipment_id', 'employee_id'))
+        rules = watch_rules_on(self.target.starts_on)
+        rules[self.schedule.code][2] = 'a'
+        WatchRuleVersion.objects.create(effective_from=self.target.starts_on, rules=rules, updated_by=self.clerk)
+        for scope, owns_target in ((('1', '2'), True), (('3', '4'), False)):
+            self.assertEqual(deputy_can_access_draft(project, scope), owns_target)
+            self.assertEqual(deputy_watch_records(archives(), scope, archived=True).filter(pk=archived.pk).exists(),
+                             not owns_target)
+        with self.assertRaisesMessage(ValidationError, 'повторная сверка проекта'):
+            self.prepare(draft_id=project.pk, revision=project.revision)
+        archived.refresh_from_db()
+        project.refresh_from_db()
+        self.assertEqual(archived.snapshot, original_snapshot)
+        self.assertEqual((project.source_id, project.rows), (archived.pk, original_rows))
+        self.assertEqual(list(EmployeeBedOccupancy.objects.order_by('pk').values_list('pk', 'physical_bed_id')),
+                         original_beds)
+        self.assertEqual(list(CrewPlanSlot.objects.order_by('pk').values_list('pk', 'equipment_id', 'employee_id')),
+                         equipment)
+
+    def test_archived_watch_seat_and_its_fingerprint_survive_rule_edits_on_capture_day(self):
+        from users.models import Role
+        from users.watch_rules import save_watch_rules, watch_rule_editor
+        from .watch_templates import store_watch_snapshot
+
+        day = timezone.localdate()
+        period = WatchPeriod.objects.create(name='Начало текущей вахты QA', starts_on=day, ends_on=day + timedelta(days=12),
+                                           watch_composition=self.composition)
+        self.period = period
+        self._confirm_calendar()
+        _, batch = self._confirmed_batch(period)
+        self.add_row(self.returning, batch)
+        role, _ = Role.objects.get_or_create(code='admin', defaults={'name': 'Администратор'})
+        admin = EmployeeAccess.objects.create(employee=self.clerk, role=role, access_code='qa-watch-rules',
+                                              status=EmployeeAccess.Status.ACTIVATED)
+
+        def set_seat(seat):
+            save_watch_rules(effective_from=day, changes={self.schedule.code: {2: seat}},
+                             expected_revision=watch_rule_editor(day)['revision'], actor_access_id=admin.pk)
+
+        def capture():
+            with patch('settlement.watch_arrival.production_work_date', return_value=day):
+                return capture_archive(period=period, schedule_id=self.schedule.pk, brigade=2, access=self.clerk_access,
+                                       temporary_slots=set())
+
+        original = capture()
+        set_seat('')
+        unassigned = capture()
+        set_seat('a')
+        updated = capture()
+        self.assertEqual([r.snapshot['watch_seat'] for r in (original, unassigned, updated)], ['b', '', 'a'])
+        equivalent = {**original.snapshot, 'watch_seat': 'a'}
+        self.assertEqual(equivalent, updated.snapshot)
+        self.assertNotEqual(original.fingerprint, updated.fingerprint)
+        self.assertEqual(capture().pk, updated.pk)
+        # A snapshot predating this field uses its own original date and signed schedule.
+        earlier = self.capture()
+        legacy = earlier.snapshot.copy()
+        del legacy['watch_seat']
+        historic, _ = store_watch_snapshot(legacy, earlier.name, earlier.work_date, earlier.saved_at,
+                                           self.source, self.clerk_access)
+        relevant = archives().filter(pk__in=[original.pk, unassigned.pk, updated.pk, historic.pk])
+        for scope, expected in ((('1', '2'), {updated.pk}), (('3', '4'), {original.pk, historic.pk})):
+            self.assertEqual(set(deputy_watch_records(relevant, scope, archived=True).values_list('pk', flat=True)), expected)
+
     def test_native_schedule_keeps_previous_archive_when_latest_period_has_no_capture(self):
         archived = self.capture()
         WatchPeriod.objects.create(name='Промежуточный период без снимка', watch_composition=self.composition,

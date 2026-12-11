@@ -17,7 +17,8 @@ from rotations.models import ArrivalRosterRoutingBatch, ArrivalRosterRoutingRow,
 from shifts.brigade_phase_calendar import resolve_confirmed_brigade_phase
 from shifts.models import WatchPeriod, WatchPeriodBrigadePhaseVersion
 from users.models import Employee
-from users.schedule_watches import WATCH_BY_BRIGADE, schedule_code_for_document
+from users.schedule_watches import schedule_code_for_document
+from users.watch_rules import watch_rules_for_dates, watch_rules_on, watch_seat_for
 from users.work_profiles import active_temporary_work_transfer, effective_specialization
 
 from .bed_availability import planned_blocked_bed_ids
@@ -30,6 +31,7 @@ from .models import (
 from .personnel_categories import employee_settlement_category
 from .services import effective_occupancy_at_q
 from .temporary_placement import preview_bed_checkin
+from .watch_arrival_scope import archive_start_date
 from .watch_templates import store_watch_snapshot
 
 
@@ -170,12 +172,14 @@ def capture_archive(*, period, schedule_id, brigade, access, temporary_slots):
             'housing_end': stay.ends_at.isoformat() if stay and stay.ends_at else '',
             'work': work[pk],
         }
+    signed = WatchPeriodBrigadePhaseVersion.objects.select_related('work_schedule').get(pk=source_phase.version_id)
+    watch_seat = watch_seat_for(watch_rules_on(period.starts_on), _source_schedule_code(signed), brigade)
     snapshot = {
         'source_kind': SOURCE_KIND, 'schema_version': 1, 'entries': entries,
         'schedule': schedule_id, 'brigade': brigade, 'roster': batch.arrival_roster_version_id,
         'composition': period.watch_composition_id,
         'starts': period.starts_on.isoformat(), 'ends': period.ends_on.isoformat(),
-        'phase': source_phase.phase, 'phase_version': source_phase.version_id,
+        'phase': source_phase.phase, 'phase_version': source_phase.version_id, 'watch_seat': watch_seat,
     }
     name = f'{period.name} · бригада {brigade}'[:128]
     return store_watch_snapshot(snapshot, name, day, moment, period, access)[0]
@@ -186,14 +190,42 @@ def _source_schedule_code(version):
     return schedule_code_for_document(version.work_schedule.code, designation)
 
 
+def _source_matches_watch(data, source_code, target_code, target, brigade):
+    source_day = archive_start_date(data.get('starts'))
+    if source_day is None:
+        return False
+    rules = watch_rules_for_dates([source_day, target.starts_on])
+    source_seat = (data['watch_seat'] if 'watch_seat' in data
+                   else watch_seat_for(rules[source_day], source_code, data['brigade']))
+    target_seat = watch_seat_for(rules[target.starts_on], target_code, brigade)
+    return bool(target_seat) and source_seat == target_seat
+
+
+def _same_schedule_archive(queryset, target, target_code, brigade):
+    candidate = queryset.first()
+    if candidate is None:
+        return None
+    data = candidate.snapshot
+    signed = WatchPeriodBrigadePhaseVersion.objects.filter(
+        pk=data.get('phase_version'), watch_period_id=candidate.watch_period_id, work_schedule_id=data.get('schedule'),
+        confirmed_at__isnull=False,
+    ).select_related('work_schedule').first()
+    if signed and _source_schedule_code(signed) == target_code and _source_matches_watch(
+        data, target_code, target_code, target, brigade,
+    ):
+        return candidate
+    return None
+
+
 def latest_archive(target, schedule_id, brigade, *, batch, target_phase):
     earlier = archives().filter(
         snapshot__composition=target.watch_composition_id, snapshot__ends__lt=target.starts_on.isoformat(),
     ).order_by('-snapshot__ends', '-saved_at', '-pk')
     exact = earlier.filter(snapshot__schedule=schedule_id, snapshot__brigade=brigade)
     official = WatchPeriodBrigadePhaseVersion.objects.select_related('work_schedule').get(pk=target_phase.version_id)
-    if _source_schedule_code(official) != 'schedule_12':
-        return exact.first()
+    target_code = _source_schedule_code(official)
+    if target_code != 'schedule_12':
+        return _same_schedule_archive(exact, target, target_code, brigade)
 
     # With a legacy №12/1 recorded under the №12 ID even an exact key can describe the opposite watch.
     previous = list(WatchPeriod.objects.filter(
@@ -204,6 +236,10 @@ def latest_archive(target, schedule_id, brigade, *, batch, target_phase):
     if len(previous) == 2 and previous[0].ends_on == previous[1].ends_on:
         raise ValidationError('Для прошлого заезда найдено два периода. Сверьте календарные периоды у Табельщика.')
     period = previous[0]
+    rules = watch_rules_for_dates([period.starts_on, target.starts_on])
+    target_seat = watch_seat_for(rules[target.starts_on], target_code, brigade)
+    if not target_seat:
+        raise ValidationError('Для бригады не определена вахта на дату заезда. Сверьте правила с администратором.')
     members = None
     versions = {version.pk: version for version in period.brigade_phase_versions.filter(
         status=WatchPeriodBrigadePhaseVersion.Status.CONFIRMED,
@@ -222,10 +258,13 @@ def latest_archive(target, schedule_id, brigade, *, batch, target_phase):
         if data['starts'] != period.starts_on.isoformat() or data['ends'] != period.ends_on.isoformat():
             continue
         source_code = _source_schedule_code(version)
+        old_seat = (data['watch_seat'] if 'watch_seat' in data
+                    else watch_seat_for(rules[period.starts_on], source_code, data['brigade']))
+        if old_seat != target_seat:
+            continue
         if source_code == 'schedule_12' and key == (schedule_id, brigade):
             candidates[key] = archive
         elif (source_code == 'schedule_12_1_2026'
-              and WATCH_BY_BRIGADE[source_code].get(data['brigade']) == WATCH_BY_BRIGADE['schedule_12'].get(brigade)
               and OPPOSITE.get(data['phase']) == target_phase.phase):
             source_phase = phase(period, data['schedule'], data['brigade'])
             if source_phase.version_id != version.pk or source_phase.phase != data['phase']:
@@ -252,7 +291,7 @@ def latest_archive(target, schedule_id, brigade, *, batch, target_phase):
                 watch_period__watch_composition_id=target.watch_composition_id, watch_period__ends_on__lt=target.starts_on,
             ).select_related('work_schedule') if _source_schedule_code(version) == 'schedule_12'
         ]
-        native = exact.filter(snapshot__phase_version__in=native_versions).first()
+        native = _same_schedule_archive(exact.filter(snapshot__phase_version__in=native_versions), target, target_code, brigade)
         if native is not None:
             return native
     raise ValidationError('Нет подтверждённого архива прошлого заезда для этой бригады. '
@@ -269,8 +308,11 @@ def _project_archive(target, batch, target_phase, draft=None):
         target_version = signed.get(target_phase.version_id)
         if source_version is None or target_version is None:
             raise ValidationError('Версия календаря проекта не найдена. Сверьте архив с Табельщиком.')
-        if (_source_schedule_code(source_version) == _source_schedule_code(target_version)
-                and (source.snapshot['schedule'], source.snapshot['brigade'])
+        old_code, new_code = _source_schedule_code(source_version), _source_schedule_code(target_version)
+        if not _source_matches_watch(source.snapshot, old_code, new_code, target, target_phase.brigade_number):
+            raise ValidationError('Исходная и целевая бригады относятся к разным вахтам или не распределены. '
+                                  'Требуется повторная сверка проекта.')
+        if (old_code == new_code and (source.snapshot['schedule'], source.snapshot['brigade'])
                 == (target_phase.work_schedule_id, target_phase.brigade_number)):
             return source
     candidate = latest_archive(target, target_phase.work_schedule_id, target_phase.brigade_number,

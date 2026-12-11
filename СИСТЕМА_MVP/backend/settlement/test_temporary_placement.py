@@ -899,6 +899,30 @@ class BedCheckinTests(TemporaryPlacementBase):
             self.assertEqual(result.json()['occupancy']['stay_period']['end'], '')
         self.assertEqual(SettlementResident.objects.filter(employee=person).count(), 1)
 
+    def test_admin_can_find_employee_without_bed_before_opening_shift(self):
+        from users.active_role import ACTIVE_ROLE_GENERATION_SESSION_KEY
+        from users.models import WorkSchedule
+
+        person = Employee.objects.create(
+            full_name='Проверочная Виталина Юрьевна', personnel_number='0186',
+            work_schedule=WorkSchedule.objects.get(code='schedule_11'), brigade_number=2,
+            status=Employee.Status.ACTIVE, is_active=True,
+        )
+        self.authenticate(access=self.admin_access)
+        url = reverse('settlement_bed_checkin_people')
+        for query in ('Проверочная Виталина', '0186'):
+            response = self.client.get(url, {'q': query})
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(f'employee:{person.pk}', [r['id'] for r in response.json()['results']])
+        now = timezone.now()
+        EmployeeAccess.objects.filter(pk=self.admin_access.pk).update(last_login_at=now)
+        session = self.client.session
+        session[ACTIVE_ROLE_GENERATION_SESSION_KEY] = (now - timedelta(minutes=5)).isoformat()
+        session.save()
+        response = self.client.get(url, {'q': person.personnel_number})
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn('results', response.json())
+
     def test_people_search_distinguishes_namesakes_by_personnel_number(self):
         name = 'Петров Евгений Александрович'
         people = [

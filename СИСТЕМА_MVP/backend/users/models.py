@@ -571,6 +571,47 @@ class Employee(models.Model):
         ])
 
 
+class WatchRuleState(models.Model):
+    """Общая версия настроек соответствия графиков вахтам."""
+
+    key = models.PositiveSmallIntegerField(primary_key=True)
+    revision = models.PositiveBigIntegerField(default=0, db_default=0)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(key=1), name='users_watch_rule_single_state')]
+
+
+class WatchRuleVersion(models.Model):
+    effective_from = models.DateField('Дата начала действия', primary_key=True)
+    rules = models.JSONField('Соответствие графиков вахтам')
+    overrides = models.JSONField('Явные изменения на дату', default=dict)
+    updated_by = models.ForeignKey(Employee, verbose_name='Кто изменил', on_delete=models.PROTECT, related_name='+')
+    updated_at = models.DateTimeField('Изменено', auto_now=True)
+
+    class Meta:
+        ordering = ['-effective_from']
+        verbose_name = 'Версия правил вахт'
+        verbose_name_plural = 'Версии правил вахт'
+
+
+class DeputySeat(models.Model):
+    """Постоянная функциональная должность заместителя, отдельная от штатной должности 1С."""
+
+    code = models.CharField('Код места', max_length=1, primary_key=True)
+    employee = models.OneToOneField(
+        Employee, verbose_name='Сотрудник', related_name='deputy_seat',
+        on_delete=models.SET_NULL, null=True, blank=True,
+    )
+    revision = models.PositiveBigIntegerField('Версия назначения', default=0, db_default=0)
+
+    class Meta:
+        verbose_name = 'Должность заместителя начальника участка'
+        verbose_name_plural = 'Должности заместителей начальника участка'
+        constraints = [
+            models.CheckConstraint(condition=models.Q(code__in=('a', 'b')), name='users_deputy_seat_valid_code'),
+        ]
+
+
 class Role(models.Model):
     code = models.SlugField('Код роли', max_length=64, unique=True)
     name = models.CharField('Название роли', max_length=128)
