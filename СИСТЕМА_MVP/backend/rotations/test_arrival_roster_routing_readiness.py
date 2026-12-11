@@ -341,7 +341,7 @@ class ArrivalRosterRoutingEvidenceTests(TestCase):
         )
         self._publish_event(production)
         before_queues = (
-            deputy_arrival_roster_routing_queue(),
+            deputy_arrival_roster_routing_queue(deputy=self.deputy),
             settlement_clerk_arrival_roster_routing_queue(),
         )
         tracked_models = (
@@ -382,6 +382,6 @@ class ArrivalRosterRoutingEvidenceTests(TestCase):
             },
         )
         self.assertEqual(before_queues, (
-            deputy_arrival_roster_routing_queue(),
+            deputy_arrival_roster_routing_queue(deputy=self.deputy),
             settlement_clerk_arrival_roster_routing_queue(),
         ))

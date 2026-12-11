@@ -1,0 +1,27 @@
+<section id="deputy-seats" class="employee-card-side-panel employee-deputy-seats" aria-labelledby="deputy-seat-heading">
+    <div class="employee-card-side-heading"><h2 id="deputy-seat-heading">Заместители начальника участка</h2></div>
+    {% if seat_notice %}<div class="employee-card-notice {% if seat_error %}error{% else %}success{% endif %}" role="{% if seat_error %}alert{% else %}status{% endif %}" tabindex="-1" data-seat-notice>{{ seat_notice }}</div>{% endif %}
+    {% if not deputy_panel.editable %}<p>Эта карточка защищена. Изменить назначение может её владелец.</p>{% elif not deputy_panel.available %}<p>Назначить заместителем можно действующего сотрудника.</p>{% endif %}
+    {% for seat in deputy_panel.seats %}
+        <div class="employee-deputy-seat" data-deputy-seat="{{ seat.code }}">
+            <h3>{{ seat.label }}</h3>
+            <p>{{ seat.watch }} · {% if seat.own %}{{ seat.holder.full_name }} · Сотрудник этой карточки{% elif seat.holder %}{{ seat.holder.full_name }}{% if seat.holder.personnel_number %} · Таб. № {{ seat.holder.personnel_number }}{% endif %}{% else %}Вакансия{% endif %}</p>
+            {% if seat.enabled %}
+                <details>
+                    <summary>{% if seat.own %}Освободить должность{% elif seat.holder %}Передать должность{% else %}Назначить сотрудника{% endif %}</summary>
+                    <form method="post" action="{% url 'system_admin_employee_deputy_seat' deputy_panel.employee.pk %}" data-deputy-seat-form>
+                        {% csrf_token %}
+                        <input type="hidden" name="seat" value="{{ seat.code }}">
+                        <input type="hidden" name="action" value="{% if seat.own %}release{% else %}assign{% endif %}">
+                        <input type="hidden" name="revision" value="{{ deputy_panel.revision }}">
+                        <p>{{ seat.watch }} · {% if seat.own %}После снятия должность будет свободна.{% else %}{% if seat.holder %}Сейчас должность занимает {{ seat.holder.full_name }}. После передачи её займёт {{ deputy_panel.employee.full_name }}.{% else %}Должность займёт {{ deputy_panel.employee.full_name }}.{% endif %}{% if deputy_panel.current_label %} Прежняя должность «{{ deputy_panel.current_label }}» освободится.{% endif %}{% endif %}</p>
+                        <button class="employee-card-button" type="submit">{% if seat.own %}Подтвердить снятие{% elif seat.holder %}Подтвердить передачу{% else %}Подтвердить назначение{% endif %}</button>
+                    </form>
+                </details>
+            {% elif seat.protected_holder and deputy_panel.editable %}
+                <small class="employee-card-field-help">Для передачи должности требуется владелец защищённой карточки.</small>
+            {% endif %}
+        </div>
+    {% endfor %}
+    <small class="employee-card-field-help">Назначение определяет вахту заместителя. Кадровая должность ведётся в 1С, доступ в приложение выдаётся отдельно.</small>
+</section>

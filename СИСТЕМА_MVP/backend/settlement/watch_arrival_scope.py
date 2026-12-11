@@ -20,7 +20,7 @@ def deputy_watch_records(queryset, scope, *, archived=False):
         scoped = [int(n) for n in deputy_brigade_numbers(scope, code)]
         return Q(**{number_field: scoped})
 
-    allowed = Q(**{number_field: numbers})
+    allowed = Q(pk__in=[])
     schedules = WorkSchedule.objects.filter(code__in=SCHEDULE_DESIGNATIONS).values_list('pk', 'code')
     for schedule_id, code in schedules:
         schedule_match = Q(**{schedule_field: schedule_id})
@@ -42,7 +42,7 @@ def deputy_watch_records(queryset, scope, *, archived=False):
                 lookup = 'snapshot__phase_version__in' if archived else 'target_id__in'
                 legacy = Q(**{lookup: legacy_ids})
                 matched = (~legacy & matched) | (legacy & matches_numbers(f'{code}_1_2026'))
-        allowed = (~schedule_match & allowed) | (schedule_match & matched)
+        allowed |= schedule_match & matched
     return queryset.filter(allowed)
 
 

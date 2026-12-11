@@ -20,6 +20,7 @@ from users.models import Employee
 
 from .crew_off_equipment_transfer import transfer_off_equipment
 from .deputy_views import (
+    deputy_seat_transaction,
     _crew_category_navigation, _deputy_brigades, _deputy_extensions, _in_deputy_roster, _json_payload, _validation_response,
     build_crew_plan_payload, deputy_access_from_request,
 )
@@ -102,6 +103,7 @@ def _overview_workers(workers, moment, entries, extensions, query, *, housing=No
 
 @never_cache
 @require_POST
+@deputy_seat_transaction
 def deputy_off_equipment_transfer_view(request):
     access = deputy_access_from_request(request)
     if not access:
@@ -135,6 +137,7 @@ def deputy_off_equipment_transfer_view(request):
 @never_cache
 @vary_on_headers('X-Duty-Overview')
 @require_http_methods(['GET', 'POST'])
+@deputy_seat_transaction
 def deputy_off_equipment_view(request):
     access = deputy_access_from_request(request)
     if not access:

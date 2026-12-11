@@ -8,8 +8,10 @@ from django.db.models import Q
 from django.utils import timezone
 
 from assignments.housing_crew import housing_crew_shifts
+from users.deputy_seats import SEATS, employee_seat, seat_holder, seat_revision, seat_rows
 from users.excavator_machine_access import personnel_only
-from users.models import Employee, EmployeeAccess
+from users.models import DeputySeat, Employee, EmployeeAccess
+from users.schedule_watches import WATCH_LABELS
 
 from .preparation_people import preparation_employee_profiles, preparation_excluded_people, preparation_watch_people
 from .models import HousingPreparation, PhysicalBed, PhysicalRoom
@@ -23,21 +25,39 @@ def responsible_employees():
         Q(accesses__role__code__in=('deputy_mining_manager', 'site_manager'),
           accesses__is_active=True, accesses__status=EmployeeAccess.Status.ACTIVATED)
         | Q(personnel_position__name__icontains='начальника горного участка')
-        | Q(personnel_position__name__icontains='начальник горного участка'),
+        | Q(personnel_position__name__icontains='начальник горного участка') | Q(deputy_seat__isnull=False),
     ).distinct().order_by('full_name', 'pk')
 
 
+class PreparationWatchField(forms.ModelChoiceField):
+    def to_python(self, value):
+        if isinstance(value, str) and value.startswith('seat:') and value[5:] in SEATS:
+            return value[5:]
+        return super().to_python(value)
+
+
 class PreparationSetupForm(forms.Form):
-    outgoing_deputy = forms.ModelChoiceField(label='Действующая вахта', queryset=Employee.objects.none())
-    incoming_deputy = forms.ModelChoiceField(label='Следующий заезд', queryset=Employee.objects.none())
+    watch_revision = forms.CharField(widget=forms.HiddenInput, required=False, max_length=160)
+    outgoing_deputy = PreparationWatchField(label='Действующая вахта', queryset=Employee.objects.none())
+    incoming_deputy = PreparationWatchField(label='Следующий заезд', queryset=Employee.objects.none())
     arrival_from = forms.DateField(label='Первый день заезда', widget=forms.DateInput(attrs={'type': 'date'}))
     arrival_until = forms.DateField(label='Последний день заезда', widget=forms.DateInput(attrs={'type': 'date'}))
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['watch_revision'].initial = seat_revision(seat_rows())
         choices = responsible_employees()
+        holders = {seat: seat_holder(seat) for seat in SEATS}
+        holder_ids = {holder.pk for holder in holders.values() if holder}
+        permanent = [(f'seat:{seat}', f"{WATCH_LABELS[seat]} · {holder.full_name if holder else 'вакансия'}")
+                     for seat, holder in holders.items()]
+        manual = list(choices.exclude(pk__in=holder_ids).values_list('pk', 'full_name'))
+        options = [('', 'Выберите вахту'), ('Постоянные вахты', permanent)]
+        if manual:
+            options.append(('Ручная карта · вахта не определена', manual))
         for field in ('outgoing_deputy', 'incoming_deputy'):
             self.fields[field].queryset = choices
+            self.fields[field].choices = options
 
     def clean(self):
         data = super().clean()
@@ -60,8 +80,8 @@ class PreparationBedForm(forms.Form):
     arrival_revision = forms.CharField(max_length=32, required=False)
 
 
-def watch_label(employee):
-    return 'Вахта · ' + employee.full_name.split()[0]
+def watch_label(board, *, incoming=True):
+    return board.watch_leader_name(incoming=incoming, short=True)
 
 
 def preparation_context(rooms, *, employee_photo_url):
@@ -73,7 +93,7 @@ def preparation_context(rooms, *, employee_photo_url):
     draft = boards.get(HousingPreparation.State.DRAFT)
     active = boards.get(HousingPreparation.State.ACTIVE)
     current_label = (
-        watch_label(draft.outgoing_deputy) if draft else watch_label(active.incoming_deputy) if active else ''
+        watch_label(draft, incoming=False) if draft else watch_label(active) if active else ''
     )
     employees = Employee.objects.in_bulk({
         seat['employee'] for board in boards.values() for seat in board.beds.values()
@@ -92,7 +112,7 @@ def preparation_context(rooms, *, employee_photo_url):
             room.prepared_free = len(room.beds.all()) - room.prepared_occupied
     return {
         'draft': draft, 'active': active, 'current_label': current_label,
-        'next_label': watch_label(draft.incoming_deputy) if draft else '',
+        'next_label': watch_label(draft) if draft else '',
         'setup_form': PreparationSetupForm() if not draft else None,
     }
 
@@ -131,7 +151,24 @@ def _seat_display(seat, employees, *, shifts=None, board_id=None):
 def make_preparation(*, data, access):
     try:
         with transaction.atomic():
-            return HousingPreparation.objects.create(**data, created_by=access)
+            locked = list(DeputySeat.objects.select_for_update().order_by('code'))
+            fields = data.copy()
+            revision = fields.pop('watch_revision', '')
+            choices = (fields['outgoing_deputy'], fields['incoming_deputy'])
+            permanent_selected = any(isinstance(choice, str) for choice in choices)
+            if (revision or permanent_selected) and revision != seat_revision(locked):
+                raise ValidationError('Назначения руководителей требуют проверки. Обновите карту и выберите вахты снова.')
+            for side, choice in zip(('outgoing', 'incoming'), choices):
+                if isinstance(choice, str):
+                    fields[f'{side}_watch_seat'] = choice
+                    fields[f'{side}_deputy'] = seat_holder(choice)
+                else:
+                    fields[f'{side}_watch_seat'] = employee_seat(choice)
+                person = fields[f'{side}_deputy']
+                fields[f'{side}_deputy_name'] = person.full_name if person else ''
+            if fields['outgoing_watch_seat'] and fields['outgoing_watch_seat'] == fields['incoming_watch_seat']:
+                raise ValidationError('Выберите разные вахты для действующего состава и следующего заезда.')
+            return HousingPreparation.objects.create(**fields, created_by=access)
     except IntegrityError as error:
         if HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).exists():
             raise ValidationError('Карта следующего заезда уже создана. Откройте её в шапке.') from error

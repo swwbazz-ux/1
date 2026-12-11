@@ -3915,8 +3915,12 @@ class HousingPreparation(models.Model):
         ACTIVE = 'active', 'Действующая'
         ARCHIVED = 'archived', 'Архив'
 
-    outgoing_deputy = models.ForeignKey('users.Employee', on_delete=models.PROTECT, related_name='+')
-    incoming_deputy = models.ForeignKey('users.Employee', on_delete=models.PROTECT, related_name='+')
+    outgoing_deputy = models.ForeignKey('users.Employee', on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    incoming_deputy = models.ForeignKey('users.Employee', on_delete=models.PROTECT, related_name='+', null=True, blank=True)
+    outgoing_watch_seat = models.CharField(max_length=1, blank=True, default='', db_default='')
+    incoming_watch_seat = models.CharField(max_length=1, blank=True, default='', db_default='')
+    outgoing_deputy_name = models.CharField(max_length=255, blank=True, default='', db_default='')
+    incoming_deputy_name = models.CharField(max_length=255, blank=True, default='', db_default='')
     arrival_from = models.DateField()
     arrival_until = models.DateField()
     beds = models.JSONField(default=dict)
@@ -3927,6 +3931,39 @@ class HousingPreparation(models.Model):
     activated_by = models.ForeignKey('users.EmployeeAccess', null=True, blank=True, on_delete=models.PROTECT,
                                     related_name='+')
 
+    def watch_leader_name(self, *, incoming=True, short=False):
+        from users.deputy_seats import seat_holder
+        from users.schedule_watches import WATCH_LABELS
+
+        seat = self.incoming_watch_seat if incoming else self.outgoing_watch_seat
+        archived = self.state == self.State.ARCHIVED
+        if archived or not seat:
+            name = self.incoming_deputy_name if incoming else self.outgoing_deputy_name
+            if not name:
+                person = self.incoming_deputy if incoming else self.outgoing_deputy
+                name = person.full_name if person else ''
+        else:
+            person = seat_holder(seat)
+            name = person.full_name if person else ''
+        if short and name:
+            name = name.split()[0]
+        title = f"{WATCH_LABELS.get(seat, 'Вахта не определена')} · {name or 'вакансия'}"
+        return f'{title} (снимок карты)' if archived else title
+
+    @property
+    def incoming_watch_holder(self):
+        from users.deputy_seats import seat_holder
+
+        return seat_holder(self.incoming_watch_seat)
+
+    @property
+    def incoming_watch_name(self):
+        return self.watch_leader_name()
+
+    @property
+    def incoming_watch_short_name(self):
+        return self.watch_leader_name(short=True)
+
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=('state',), condition=models.Q(state__in=('draft', 'active')),
@@ -3935,6 +3972,15 @@ class HousingPreparation(models.Model):
                                    name='housing_preparation_arrival_order'),
             models.CheckConstraint(condition=~models.Q(outgoing_deputy=models.F('incoming_deputy')),
                                    name='housing_preparation_distinct_deputies'),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(incoming_watch_seat__in=('', 'a', 'b'), outgoing_watch_seat__in=('', 'a', 'b'))
+                    & (models.Q(incoming_watch_seat='') | ~models.Q(incoming_watch_seat=models.F('outgoing_watch_seat')))
+                    & (models.Q(incoming_deputy__isnull=False) | ~models.Q(incoming_watch_seat=''))
+                    & (models.Q(outgoing_deputy__isnull=False) | ~models.Q(outgoing_watch_seat=''))
+                ),
+                name='housing_preparation_valid_watch_seats',
+            ),
         ]
 
 

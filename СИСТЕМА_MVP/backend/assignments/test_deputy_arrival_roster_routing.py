@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 from django.test import Client, TestCase
 from django.urls import reverse
@@ -13,15 +13,17 @@ from rotations.models import (
     ArrivalRosterRowReview,
     ArrivalRosterVersion,
 )
-from settlement.models import SettlementResident
+from settlement.models import HousingPreparation, SettlementResident
 from shifts.models import WatchPeriod
 from users.models import (
+    DeputySeat,
     Employee,
     EmployeeAccess,
     PersonnelPosition,
     ProductionSpecialization,
     Role,
     WatchComposition,
+    WorkSchedule,
 )
 
 from .models import (
@@ -65,6 +67,7 @@ class DeputyArrivalRosterRoutingQueueTests(TestCase):
             is_active=True,
         )
         self.deputy = self._employee('Заместитель очереди')
+        DeputySeat.objects.update_or_create(code='b', defaults={'employee': self.deputy})
         self.deputy_access = EmployeeAccess.objects.create(
             employee=self.deputy,
             role=self.deputy_role,
@@ -218,6 +221,8 @@ class DeputyArrivalRosterRoutingQueueTests(TestCase):
             phone='+79995550124',
             personnel_number=personnel_number,
             personnel_position=self.position,
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'),
+            brigade_number=2,
             base_specialization=specialization or self.driver_specialization,
         )
 
@@ -335,6 +340,87 @@ class DeputyArrivalRosterRoutingQueueTests(TestCase):
                 EquipmentAssignment,
             )
         })
+
+    def test_pending_candidates_require_own_watch_or_a_dated_housing_place(self):
+        own = self._production_employee('Штатный сотрудник своей вахты')
+        wrong = self._employee('Сотрудник другой вахты', work_schedule=WorkSchedule.objects.get(code='schedule_12'),
+                               brigade_number=3, work_category=Employee.WorkCategory.DRIVER)
+        planned = self._employee('Участник по карте', work_category=Employee.WorkCategory.DRIVER)
+        unknown = self._employee('Сотрудник без графика', work_category=Employee.WorkCategory.DRIVER)
+        for person in (own, wrong, planned, unknown):
+            self._routing_row(employee=person)
+        day = date(2026, 9, 2)
+        board = HousingPreparation.objects.create(
+            outgoing_deputy=self.timekeeper, incoming_deputy=self.deputy,
+            outgoing_watch_seat='a', incoming_watch_seat='b', arrival_from=day, arrival_until=day,
+            created_by=self.timekeeper_access, beds={'test-bed': {'employee': planned.pk, 'shift': 'day'}},
+        )
+        response = self._login().get(self._url())
+        self.assertContains(response, own.full_name)
+        self.assertContains(response, planned.full_name)
+        self.assertNotContains(response, wrong.full_name)
+        self.assertNotContains(response, unknown.full_name)
+        board.arrival_from = board.arrival_until = day + timedelta(days=1)
+        board.save(update_fields=['arrival_from', 'arrival_until'])
+        self.assertNotContains(self.client.get(self._url()), planned.full_name)
+
+    def test_explicit_one_off_arrival_overrides_both_usual_watch_and_overlapping_active_board(self):
+        other_deputy = self._employee('Учебный руководитель первого места')
+        DeputySeat.objects.update_or_create(code='a', defaults={'employee': other_deputy})
+        other_access = EmployeeAccess.objects.create(employee=other_deputy, role=self.deputy_role, access_code='qa-a',
+                                                    status=EmployeeAccess.Status.ACTIVATED)
+        other_client = self._login(Client(), other_access)
+        person = self._employee('Учебный разовый заезд', personnel_number='186', work_category=Employee.WorkCategory.DRIVER,
+                                work_schedule=WorkSchedule.objects.get(code='schedule_11'), brigade_number=2)
+        self._routing_row(employee=person)
+        arrival = date(2026, 9, 2)
+        common = dict(arrival_from=arrival, arrival_until=arrival, created_by=self.timekeeper_access,
+                      beds={'test-bed': {'employee': person.pk, 'shift': 'day'}})
+        active = HousingPreparation.objects.create(
+            outgoing_deputy=self.deputy, incoming_deputy=other_deputy, outgoing_watch_seat='b', incoming_watch_seat='a',
+            state=HousingPreparation.State.ACTIVE, **common,
+        )
+        draft = HousingPreparation.objects.create(
+            outgoing_deputy=other_deputy, incoming_deputy=self.deputy, outgoing_watch_seat='a', incoming_watch_seat='b',
+            state=HousingPreparation.State.DRAFT, **common,
+        )
+        self.assertContains(self._login().get(self._url()), person.full_name)
+        self.assertNotContains(other_client.get(self._url()), person.full_name)
+        for board in (active, draft):
+            board.arrival_from = board.arrival_until = arrival + timedelta(days=1)
+            board.save(update_fields=['arrival_from', 'arrival_until'])
+        self.assertNotContains(self.client.get(self._url()), person.full_name)
+        self.assertContains(other_client.get(self._url()), person.full_name)
+
+    def test_pending_queue_uses_official_transfer_on_individual_arrival_date(self):
+        from rotations.employee_watch_profile_changes import (
+            apply_employee_watch_profile_change, create_employee_watch_profile_change_draft,
+        )
+        from rotations.models import EmployeeWatchProfileChange
+
+        effective = timezone.localdate() + timedelta(days=7)
+        period = WatchPeriod.objects.create(name='Период назначения QA', starts_on=effective,
+                                            ends_on=effective + timedelta(days=14), watch_composition=self.composition)
+        _, batch = self._confirmed_batch(period)
+        person = self._employee('Перевод по приказу', work_category=Employee.WorkCategory.DRIVER,
+                                work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3)
+        row = self._routing_row(employee=person, batch=batch)
+        def set_arrival(day):
+            ArrivalRosterRoutingRow._base_manager.filter(pk=row.pk).update(dates_snapshot={
+                'arrival_on': day.isoformat(), 'departure_on': period.ends_on.isoformat(),
+            })
+        set_arrival(effective)
+        decision = create_employee_watch_profile_change_draft(
+            employee_id=person.pk, effective_watch_period_id=period.pk, new_brigade_number=2,
+            new_work_schedule_id=person.work_schedule_id, new_watch_composition_id=period.watch_composition_id,
+            basis_kind=EmployeeWatchProfileChange.BasisKind.OFFICIAL_ORDER, basis_number='QA-queue',
+            basis_date=timezone.localdate(), basis='Перевод на следующую вахту.', actor_access_id=self.timekeeper_access.pk,
+        )
+        self.assertNotContains(self._login().get(self._url()), person.full_name)
+        apply_employee_watch_profile_change(change_id=decision.pk, actor_access_id=self.timekeeper_access.pk)
+        self.assertContains(self.client.get(self._url()), person.full_name)
+        set_arrival(effective - timedelta(days=1))
+        self.assertNotContains(self.client.get(self._url()), person.full_name)
 
     def test_access_is_exact_session_bound_and_get_only(self):
         employee = self._production_employee('Елена Доступ')

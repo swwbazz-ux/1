@@ -536,11 +536,56 @@ def _queue_date_label(value):
         return '—'
 
 
-def deputy_arrival_roster_routing_queue():
+def _pending_rows_for_deputy(rows, deputy):
+    from assignments.deputy_scope import _deputy_extensions, _in_deputy_roster
+    from settlement.models import HousingPreparation
+    from users.deputy_seats import employee_seat, seat_scope
+    from .employee_watch_profile_changes import watch_profiles_on_date
+
+    seat = employee_seat(deputy)
+    if not seat:
+        return []
+    scope = seat_scope(seat)
+    dated = defaultdict(list)
+    for row in rows:
+        day = _routing_snapshot_date(row.dates_snapshot, 'arrival_on')
+        if day:
+            dated[day].append(row)
+    if not dated:
+        return []
+    # A recorded one-off arrival can override the ordinary watch in either direction.
+    # When windows overlap, the preparation describes the next arrival.
+    boards = [
+        (start, end, board_seat, {place['employee'] for place in beds.values()})
+        for start, end, board_seat, beds in HousingPreparation.objects.filter(
+            state__in=(HousingPreparation.State.DRAFT, HousingPreparation.State.ACTIVE),
+            arrival_from__lte=max(dated), arrival_until__gte=min(dated),
+        ).order_by(
+            models.Case(models.When(state=HousingPreparation.State.DRAFT, then=0), default=1),
+            '-arrival_from', '-pk',
+        ).values_list('arrival_from', 'arrival_until', 'incoming_watch_seat', 'beds')
+    ]
+    visible = []
+    for day, group in dated.items():
+        ids = {row.employee_id for row in group}
+        profiles = watch_profiles_on_date(day, ids)
+        extensions = _deputy_extensions(deputy, day, employee_ids=ids)
+        board_seat, members = next(((code, members) for start, end, code, members in boards if start <= day <= end),
+                                   ('', set()))
+        for row in group:
+            if row.employee_id in members:
+                if board_seat == seat:
+                    visible.append(row)
+            elif _in_deputy_roster(row.employee, scope, extensions, profiles):
+                visible.append(row)
+    return visible
+
+
+def deputy_arrival_roster_routing_queue(*, deputy):
     """Return the deputy's safe, read-only pending official-assignment queue."""
     rows = list(
         ArrivalRosterRoutingRow._base_manager.select_related(
-            'batch__arrival_roster_version__watch_period', 'employee',
+            'batch__arrival_roster_version__watch_period', 'employee__base_specialization__access_role',
         )
         .filter(
             batch__arrival_roster_version__status=ArrivalRosterVersion.Status.CONFIRMED,
@@ -555,6 +600,7 @@ def deputy_arrival_roster_routing_queue():
         .distinct()
     )
 
+    rows = _pending_rows_for_deputy(rows, deputy)
     role_labels = {
         'driver': 'Водитель',
         'excavator_operator': 'Машинист экскаватора',

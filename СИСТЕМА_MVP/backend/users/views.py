@@ -164,7 +164,7 @@ from .forms import (
     normalize_phone,
     PersonnelPositionReferenceForm,
 )
-from .schedule_watches import WATCH_BY_BRIGADE
+from .schedule_watches import WATCH_BY_BRIGADE, legacy_employee_watch_labels
 from .models import (
     AdminActionLog,
     AdminConflict,
@@ -3657,6 +3657,7 @@ def _correct_employee_card_schedule(employee, cleaned_data, actor):
 
 
 def system_admin_employee_detail_view(request, employee_id):
+    from .deputy_seat_views import deputy_panel
     from settlement.card_residence import employee_current_residence_label
 
     access = require_admin_access(request)
@@ -3756,6 +3757,8 @@ def system_admin_employee_detail_view(request, employee_id):
             'title': employee.full_name,
             'page_mode': 'detail',
             'employee_card_context': 'admin',
+            'deputy_panel': deputy_panel(employee, access.employee_id),
+            'legacy_watch_label': legacy_employee_watch_labels([employee]).get(employee.pk, ''),
             'current_residence': employee_current_residence_label(employee),
             'stale_employee_card': any(error.code in {'stale_assignment', 'stale_schedule', 'stale_employee_status'}
                                        for error in form.non_field_errors().as_data()),
@@ -4310,11 +4313,13 @@ def system_admin_employee_export_view(request):
         'Дата приема', 'Дата увольнения', 'График работы', 'Бригада',
         'Утверждённый состав вахты', 'Место проживания', 'Вахта по графику и бригаде',
     ])
-    for employee in personnel_only(Employee.objects.all()).select_related(
+    employees = personnel_only(Employee.objects.all()).select_related(
         'personnel_department',
         'work_schedule',
         'watch_composition',
-    ).order_by('full_name'):
+    ).order_by('full_name')
+    legacy_labels = legacy_employee_watch_labels(employees)
+    for employee in employees:
         sheet.append([
             employee.full_name,
             employee.personnel_number,
@@ -4329,7 +4334,7 @@ def system_admin_employee_export_view(request):
             str(employee.watch_composition or ''),
             employee.residence_text,
             WATCH_BY_BRIGADE.get(employee.work_schedule.code, {}).get(employee.brigade_number, '')
-            if employee.work_schedule_id else '',
+            if employee.work_schedule_id else legacy_labels.get(employee.pk, ''),
         ])
     return build_workbook_response(workbook, 'admin_employees.xlsx')
 

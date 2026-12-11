@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
 <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
 {% endif %}
-<link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261211-1">
+<link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261211-2">
 {% endblock %}
 
 {% block body %}
@@ -185,6 +185,7 @@
                                 <button type="button" class="employee-copy-icon" data-copy-target="#{{ form.personnel_position.id_for_label }}" aria-label="Скопировать кадровую должность" title="Скопировать кадровую должность"></button>
                             </div>
                             {{ form.personnel_position }}{{ form.personnel_position.errors }}
+                            {% if deputy_panel %}<a class="employee-card-field-help" href="#deputy-seats">Назначения заместителей участка</a>{% endif %}
                         </div>
                         <div class="employee-card-field" data-card-field data-copy-label="Категория для расселения">
                             <div class="employee-card-label-row">
@@ -279,7 +280,7 @@
                                 <button type="button" class="employee-copy-icon" data-copy-target="#{{ form.brigade_number.id_for_label }}" aria-label="Скопировать бригаду" title="Скопировать бригаду"></button>
                             </div>
                             {{ form.brigade_number }}{{ form.brigade_number.errors }}
-                            <small class="employee-card-field-help" data-schedule-watch aria-live="polite"></small>
+                            <small class="employee-card-field-help" data-schedule-watch data-legacy-watch="{{ legacy_watch_label }}" aria-live="polite">{% if legacy_watch_label %}По данным 1С · {{ legacy_watch_label }}{% endif %}</small>
                         </div>
                         <div class="employee-card-field span-2" data-card-field data-copy-label="Утверждённый состав вахты">
                             <div class="employee-card-label-row">
@@ -464,6 +465,8 @@
                         </section>
                     {% endif %}
 
+                    {% if deputy_panel %}{% include "users/includes/deputy_seats.html" %}{% endif %}
+
                     <section class="employee-card-side-panel employee-card-access-panel">
                         <div class="employee-card-side-heading"><span>Доступ</span><h2>Приложение и вход</h2></div>
 
@@ -610,5 +613,5 @@
 </div>
 {% endif %}
 
-<script src="{% static 'js/employee-card-unified.js' %}?v=20261211-1"></script>
+<script src="{% static 'js/employee-card-unified.js' %}?v=20261211-3"></script>
 {% endblock %}

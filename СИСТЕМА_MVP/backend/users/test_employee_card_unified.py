@@ -364,14 +364,28 @@ class UnifiedEmployeeCardTests(TestCase):
         self.assertIn('Пол', rows[0])
         exported = next(row for row in rows[1:] if row[0] == self.employee.full_name)
         self.assertEqual(exported[rows[0].index('Пол')], 'Женский')
-        self.assertEqual(exported[rows[0].index('Вахта по графику и бригаде')], 'Вахта Косарева')
+        self.assertEqual(exported[rows[0].index('Вахта по графику и бригаде')], 'Вахта №2')
         self.assertIsNone(exported[rows[0].index('Утверждённый состав вахты')])
+
+    def test_legacy_rotation_names_the_same_numbered_watch_in_card_and_export(self):
+        worker = Employee.objects.create(
+            full_name='Сотрудник старого графика', rotation='График №11/1 (ПЕРЕВАХТОВКА) Бригада №2',
+        )
+        self.login_as(self.admin_access)
+        self.assertContains(self.client.get(reverse('system_admin_employee_detail', args=(worker.pk,))),
+                            'По данным 1С · Вахта №2')
+        export = self.client.get(reverse('system_admin_employee_export'))
+        rows = list(load_workbook(BytesIO(export.content), read_only=True).active.values)
+        row = next(item for item in rows[1:] if item[0] == worker.full_name)
+        self.assertEqual(row[rows[0].index('Вахта по графику и бригаде')], 'Вахта №2')
+        worker.refresh_from_db()
+        self.assertIsNone(worker.work_schedule_id)
 
     def test_work_schedule_options_distinguish_ordinary_and_rewatch_brigades(self):
         for number, count in [(11, 2), (12, 4)]:
             WorkSchedule.objects.create(code=f'schedule_{number}_1_2026', name=f'№ {number}/1', brigade_count=count)
         form = EmployeeCardForm(instance=self.employee)
-        arbuzov, kosarev = 'Вахта Арбузова', 'Вахта Косарева'
+        arbuzov, kosarev = 'Вахта №1', 'Вахта №2'
         expected = {
             'schedule_11': [kosarev, arbuzov],
             'schedule_11_1_2026': [arbuzov, kosarev],

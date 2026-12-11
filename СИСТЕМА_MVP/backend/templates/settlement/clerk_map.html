@@ -293,7 +293,8 @@
                 <form method="post" class="settlement-housing-watch__form settlement-preparation-setup"
                       action="{% url 'settlement_preparation_create' %}">
                     {% csrf_token %}
-                    {% for field in housing_preparation.setup_form %}
+                    {{ housing_preparation.setup_form.watch_revision }}
+                    {% for field in housing_preparation.setup_form.visible_fields %}
                         <label>{{ field.label }} {{ field }}</label>
                     {% endfor %}
                     <div class="settlement-housing-watch__actions">

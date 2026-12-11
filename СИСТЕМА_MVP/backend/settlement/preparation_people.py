@@ -1,9 +1,8 @@
 """Read-only personnel suggestions for a housing preparation on its arrival date."""
 from django.db.models import Exists, OuterRef, Q
-from django.db.models.functions import Trim
 
-from assignments.deputy_views import ALL_BRIGADES, _deputy_brigades
 from rotations.employee_watch_profile_changes import applied_watch_profile_changes_on, watch_profiles_on_date
+from users.deputy_seats import seat_scope
 from users.excavator_machine_access import personnel_only
 from users.models import Employee, EmployeeAccess
 from users.schedule_watches import WATCH_BY_BRIGADE, deputy_brigade_numbers
@@ -25,19 +24,6 @@ def _identified_ids(rows):
 def preparation_excluded_people(queue):
     """IDs positively identified in arrival rows marked «Не заезжает»."""
     return _identified_ids(queue.get('excluded', ())) if queue else set()
-
-
-def _board_scope(board):
-    deputy = board.incoming_deputy
-    scope = _deputy_brigades(deputy)
-    if scope == ALL_BRIGADES or not deputy.is_active or deputy.status != Employee.Status.ACTIVE:
-        return None
-    number = (deputy.personnel_number or '').strip()
-    if not number or Employee.objects.filter(is_active=True, status=Employee.Status.ACTIVE).exclude(pk=deputy.pk).alias(
-        clean_number=Trim('personnel_number'),
-    ).filter(clean_number=number).exists():
-        return None
-    return scope
 
 
 def _personnel(board):
@@ -78,11 +64,11 @@ def preparation_employee_profiles(board, employee_ids):
     if board is None:
         return {}
     people = list(_personnel(board).filter(pk__in=employee_ids).values_list('pk', flat=True))
-    return _classify(board, people, _board_scope(board)) if people else {}
+    return _classify(board, people, seat_scope(board.incoming_watch_seat)) if people else {}
 
 
 def preparation_watch_people(board, queue=None):
-    if board is None or not (scope := _board_scope(board)):
+    if board is None or not (scope := seat_scope(board.incoming_watch_seat)):
         return []
     if queue is None:
         from .preparation_import import preparation_queue

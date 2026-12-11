@@ -6,7 +6,7 @@ from django.urls import reverse
 
 from references.models import Equipment, EquipmentType
 from shifts.models import WatchPeriod
-from users.models import Employee, EmployeeAccess, PersonnelPosition, Role, WatchComposition
+from users.models import Employee, EmployeeAccess, PersonnelPosition, Role, WatchComposition, WorkSchedule
 
 from .models import CrewOffEquipment, CrewPlan, CrewPlanSlot, OffEquipmentStatus, WorkShiftType
 from .services import production_work_date
@@ -26,10 +26,14 @@ class OffEquipmentOverviewTests(TestCase):
         WatchPeriod.objects.create(name='Текущая вахта', watch_composition=composition,
                                    starts_on=cls.day, ends_on=cls.day)
 
+        schedule, _ = WorkSchedule.objects.get_or_create(
+            code='schedule_12_1_2026', defaults={'name': 'График №12/1', 'brigade_count': 4},
+        )
+
         def worker(name, **kwargs):
             return Employee.objects.create(
                 full_name=name, work_category=Employee.WorkCategory.DRIVER,
-                status=Employee.Status.ACTIVE, **kwargs,
+                work_schedule=schedule, status=Employee.Status.ACTIVE, **kwargs,
             )
 
         cls.review = worker('Однофамилов Пётр', personnel_number='OA001', personnel_position=position,
@@ -54,6 +58,8 @@ class OffEquipmentOverviewTests(TestCase):
                                            shift_type=WorkShiftType.SHIFT_1)
 
     def setUp(self):
+        from users.models import DeputySeat
+        DeputySeat.objects.update_or_create(code='a', defaults={'employee': self.access.employee})
         session = self.client.session
         session['employee_access_id'] = self.access.pk
         session.save()
@@ -70,7 +76,7 @@ class OffEquipmentOverviewTests(TestCase):
                          {self.review.pk, self.reserve.pk, self.suspended.pk})
         self.assertEqual([card['count'] for card in overview['status_cards']], [3, 1, 1, 0, 1])
         self.assertIn('Машинист тестовой машины', overview['profession_options'])
-        with patch('assignments.off_equipment_views.approved_watch_extensions_on',
+        with patch('assignments.off_equipment_views._deputy_extensions',
                    return_value={self.foreign.pk: object()}):
             extended = self.client.get(self.url).context
         self.assertEqual(extended['summary_total'], 4)

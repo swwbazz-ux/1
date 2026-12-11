@@ -1622,7 +1622,7 @@ def settlement_current_housing_export_view(request):
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         as_attachment=True,
         filename=(
-            f'Расселение {watch_label(draft.incoming_deputy)} {draft.arrival_from:%Y-%m-%d}.xlsx'
+            f'Расселение {watch_label(draft)} {draft.arrival_from:%Y-%m-%d}.xlsx'
             if draft else f'Текущее расселение {business_localtime(moment):%Y-%m-%d}.xlsx'
         ),
     )
@@ -1673,7 +1673,7 @@ def next_housing_import_view(request):
     if source == 'choose' and request.method == 'GET':
         return render(request, 'settlement/external_data.html', {
             'access': access, 'clerk_active_section': 'external-data', 'preparation': board,
-            'next_watch_label': watch_label(board.incoming_deputy) if board else '',
+            'next_watch_label': watch_label(board) if board else '',
         })
     action = request.POST.get('action') if request.method == 'POST' else None
     uploading = action == 'preview'
@@ -1835,7 +1835,7 @@ def settlement_watch_templates_view(request):
             if draft is None:
                 return JsonResponse({'error': 'Подготовительная карта не создана.'}, status=404)
             return JsonResponse({
-                'work_date': draft.arrival_from.isoformat(), 'default_name': watch_label(draft.incoming_deputy),
+                'work_date': draft.arrival_from.isoformat(), 'default_name': watch_label(draft),
                 'preparation_revision': f'{draft.pk}:{draft.revision}',
                 'periods': [], 'recent': [_watch_template_link(template) for template in
                     SettlementWatchTemplate.objects.filter(snapshot__source_kind='next_preparation').defer('snapshot')[:8]],
@@ -2036,7 +2036,7 @@ def settlement_preparation_create_view(request):
         else:
             if request.POST.get('next_step') == 'excel':
                 return redirect(reverse('next_housing_import') + '?upload=1')
-            messages.success(request, f'{watch_label(board.incoming_deputy)} · пустая карта готова.')
+            messages.success(request, f'{watch_label(board)} · пустая карта готова.')
     else:
         messages.error(request, ' '.join(message for field in form.errors.values() for message in field))
     return redirect(reverse('settlement_map') + '?mode=next')
@@ -2155,7 +2155,7 @@ def settlement_preparation_activate_view(request, board_id):
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
         return redirect(reverse('settlement_map') + '?mode=next')
-    messages.success(request, f'{watch_label(board.incoming_deputy)} действует. Проверьте расселение по плану.')
+    messages.success(request, f'{watch_label(board)} действует. Проверьте расселение по плану.')
     return redirect(reverse('settlement_map') + '?housing_plan=1#housing-watch-work')
 
 

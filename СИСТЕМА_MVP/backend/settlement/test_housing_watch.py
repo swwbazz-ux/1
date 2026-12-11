@@ -1,5 +1,4 @@
 from datetime import timedelta
-from hashlib import sha256
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -21,7 +20,7 @@ from rotations.employee_watch_profile_changes import (
 )
 from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion, EmployeeWatchProfileChange
 from shifts.models import WatchPeriod
-from users.models import EmployeeAccess, PersonnelPosition, Role, WatchComposition, WorkSchedule
+from users.models import DeputySeat, EmployeeAccess, PersonnelPosition, Role, WatchComposition, WorkSchedule
 from users.schedule_watches import SCHEDULE_DESIGNATIONS
 
 from .housing_preparation import preparation_watch_people
@@ -61,10 +60,12 @@ class HousingWatchScenario:
             employee=self._employee('Делопроизводитель Тестовый Стенд', phone='+79007770071'),
             role=self.clerk_role, status=EmployeeAccess.Status.ACTIVATED, access_code='471862',
         )
-        for name, composition in [('Арбузов Тестовый Руководитель', self.composition),
-                                  ('Косарев Тестовый Руководитель', incoming)]:
+        for seat, name, composition in [('a', 'Арбузов Тестовый Руководитель', self.composition),
+                                        ('b', 'Косарев Тестовый Руководитель', incoming)]:
+            deputy = self._employee(name, watch_composition=composition)
+            DeputySeat.objects.update_or_create(code=seat, defaults={'employee': deputy})
             EmployeeAccess.objects.create(
-                employee=self._employee(name, watch_composition=composition), role=self.deputy_role,
+                employee=deputy, role=self.deputy_role,
                 status=EmployeeAccess.Status.ACTIVATED, access_code=composition.code,
             )
         self.person = self._employee(
@@ -171,25 +172,33 @@ class HousingWatchTests(TestCase, HousingWatchScenario):
             employee = self._employee(name, watch_composition=composition, work_schedule=schedule, brigade_number=brigade)
             self._routing_row(employee=employee, batch=batch)
 
-        def scope(person):
-            return {'Арбузов': ('1', '2'), 'Косарев': ('3', '4')}.get(
-                person.full_name.split()[0], ('1', '2', '3', '4'),
-            )
-
         add_person('Первый сотрудник', plain, 1)
         add_person('Второй сотрудник', previous, 3)
-        with patch('settlement.housing_watch._deputy_brigades', side_effect=scope):
-            self.assertEqual(watch_title(period, batch=batch), 'Вахта · Косарев')
-            add_person('Третий сотрудник', plain, 3)
-            self.assertEqual(watch_title(period, batch=batch), period.name)
+        self.assertEqual(watch_title(period, batch=batch), 'Вахта №2 · Косарев')
+        add_person('Третий сотрудник', plain, 3)
+        self.assertEqual(watch_title(period, batch=batch), period.name)
+
+    def test_period_title_uses_current_deputy_seat_and_ignores_unseated_or_dismissed_predecessor(self):
+        period = self.target
+        original = EmployeeAccess.objects.get(role=self.deputy_role, access_code=period.watch_composition.code).employee
+        successor = self._employee('Преемник на заезде', watch_composition=period.watch_composition)
+        EmployeeAccess.objects.create(employee=successor, role=self.deputy_role, access_code='qa-period-new',
+                                      status=EmployeeAccess.Status.ACTIVATED)
+        self.assertEqual(watch_title(period), 'Вахта №2 · Косарев')
+        DeputySeat.objects.filter(code='b').update(employee=successor)
+        self.assertEqual(watch_title(period), 'Вахта №2 · Преемник')
+        successor.is_active = False
+        successor.save(update_fields=['is_active'])
+        self.assertEqual(watch_title(period), period.name)
+        self.assertTrue(original.is_active)
 
     def test_excel_activation_preserves_evidence_until_checkout(self):
         initial = list(EmployeeBedOccupancy.objects.values())
         plan = self.prepare()
         self.assertEqual(plan.beds, {str(self.person.pk): self.beds[0].stable_id})
         view = self.client.get(reverse('settlement_map'), {'mode': 'next'})
-        self.assertContains(view, 'Вахта · Арбузов')
-        self.assertContains(view, 'Вахта · Косарев')
+        self.assertContains(view, 'Вахта №1 · Арбузов')
+        self.assertContains(view, 'Вахта №2 · Косарев')
         self.assertContains(view, 'Койка занята в эти даты')
         self.assertContains(view, f'В Excel {self.unnumbered.full_name}')
         self.assertContains(self.change('activate', revision=plan.revision), 'Подтвердите активацию')
@@ -255,8 +264,8 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             'arrival_from': self.today + timedelta(days=6),
             'arrival_until': self.today + timedelta(days=7),
         }, follow=True)
-        self.assertContains(response, 'Вахта · Арбузов')
-        self.assertContains(response, 'Вахта · Косарев')
+        self.assertContains(response, 'Вахта №1 · Арбузов')
+        self.assertContains(response, 'Вахта №2 · Косарев')
         self.assertContains(response, 'пустая карта готова')
         return HousingPreparation.objects.get()
 
@@ -275,17 +284,6 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(board.beds, {})
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), before)
 
-    def recognize_test_deputies(self):
-        test_identities = {}
-        for deputy, number, scope in ((self.outgoing_deputy, 'QA-01', ('1', '2')),
-                                      (self.incoming_deputy, 'QA-02', ('3', '4'))):
-            deputy.personnel_number = number
-            deputy.save(update_fields=['personnel_number'])
-            name = ' '.join(deputy.full_name.casefold().split())
-            identity = f'{deputy.personnel_number or ""}|{name}'
-            test_identities[sha256(identity.encode()).hexdigest()] = scope
-        self.enterContext(patch.dict('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', test_identities))
-
     def schedule_employee(self, code, brigade, *, number, name=None, **fields):
         schedule, _ = WorkSchedule.objects.get_or_create(
             code=code, defaults={'name': SCHEDULE_DESIGNATIONS[code],
@@ -303,7 +301,6 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         return next(row for row in result.json()['results'] if row['id'] == f'employee:{employee.pk}')
 
     def test_schedule_list_uses_incoming_deputy_and_all_four_schedule_variants(self):
-        self.recognize_test_deputies()
         board = self.create_board()
         expected = {'Арбузов': set(), 'Косарев': set()}
         schedule_crews = {
@@ -323,21 +320,127 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
                                               hired_at=board.arrival_from + timedelta(days=1))
         machine = self.schedule_employee('schedule_12', 2, number='@excavator:8162')
         unstructured = self._employee('Сотрудник только со свободным текстом', rotation='Бригада №2')
-        for deputy, crew in ((self.incoming_deputy, 'Косарев'), (self.outgoing_deputy, 'Арбузов')):
+        for seat, crew in (('b', 'Косарев'), ('a', 'Арбузов')):
             with self.subTest(crew=crew):
-                board.incoming_deputy = deputy
+                board.incoming_watch_seat = seat
                 ids = {row['id'] for row in preparation_watch_people(board)}
                 self.assertEqual(ids & (expected['Арбузов'] | expected['Косарев']), expected[crew])
                 self.assertFalse(ids & {inactive.pk, dismissed.pk, future_hire.pk, machine.pk, unstructured.pk})
 
-        # A namesake with another personnel number does not inherit the deputy's identity.
-        board.incoming_deputy = self._employee(self.incoming_deputy.full_name, personnel_number='Q-deputy')
-        board.save(update_fields=['incoming_deputy'])
+        # A manual preparation without a confirmed seat remains available for reconciliation.
+        board.incoming_watch_seat = ''
+        board.save(update_fields=['incoming_watch_seat'])
         self.assertEqual(preparation_watch_people(board), [])
         self.assertIsNone(self.search_result(worker, board)['watch_matches'])
 
+    def test_fixed_watch_keeps_roster_during_vacancy_and_historic_deputy_after_replacement(self):
+        board = self.create_board()
+        self.assertEqual((board.outgoing_watch_seat, board.incoming_watch_seat), ('a', 'b'))
+        person = self.schedule_employee('schedule_11_1_2026', 2, number='Q-handover')
+        DeputySeat.objects.filter(code='b').update(employee=None)
+        self.assertIn(person.pk, {r['id'] for r in preparation_watch_people(board)})
+        self.assertIn('Вахта №2 · вакансия', board.incoming_watch_name)
+        new_deputy = self._employee('Преемник Тестовый Руководитель')
+        DeputySeat.objects.filter(code='b').update(employee=new_deputy)
+        self.assertEqual(board.incoming_watch_name, f'Вахта №2 · {new_deputy.full_name}')
+        self.assertEqual(board.incoming_deputy_id, self.incoming_deputy.pk)
+        board.state = HousingPreparation.State.ARCHIVED
+        board.save(update_fields=['state'])
+        snapshot = self.incoming_deputy.full_name
+        self.incoming_deputy.full_name = 'Переименованный сотрудник QA'
+        self.incoming_deputy.save(update_fields=['full_name'])
+        board.refresh_from_db()
+        self.assertEqual(board.incoming_watch_name, f'Вахта №2 · {snapshot} (снимок карты)')
+
+    def test_stale_setup_rejects_replaced_leader_and_refreshed_form_allows_manual_choice(self):
+        def form_revision():
+            page = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+            return page.context['housing_preparation']['setup_form']['watch_revision'].value()
+
+        data = dict(outgoing_deputy=self.outgoing_deputy.pk, incoming_deputy=self.incoming_deputy.pk,
+                    arrival_from=self.today, arrival_until=self.today, watch_revision=form_revision())
+        successor = self._employee('Преемник на момент подачи')
+        DeputySeat.objects.filter(code='b').update(employee=successor)
+        self.assertContains(self.client.post(self.url, data, follow=True), 'Обновите карту и выберите вахты снова')
+        self.assertFalse(HousingPreparation.objects.exists())
+        data['watch_revision'] = form_revision()
+        self.assertContains(self.client.post(self.url, data, follow=True), 'Вахта не определена')
+        board = HousingPreparation.objects.get()
+        self.assertEqual((board.outgoing_watch_seat, board.incoming_watch_seat), ('a', ''))
+        self.assertEqual(preparation_watch_people(board), [])
+
+    def test_vacant_permanent_watch_can_prepare_export_and_pass_to_new_holder(self):
+        def setup_page():
+            return self.client.get(reverse('settlement_map'), {'mode': 'next'})
+
+        page = setup_page()
+        data = dict(outgoing_deputy='seat:a', incoming_deputy='seat:b',
+                    arrival_from=self.today, arrival_until=self.today,
+                    watch_revision=page.context['housing_preparation']['setup_form']['watch_revision'].value())
+        DeputySeat.objects.filter(code='b').update(employee=None)
+        self.assertContains(self.client.post(self.url, data, follow=True), 'Обновите карту и выберите вахты снова')
+        page = setup_page()
+        self.assertContains(page, 'Вахта №2 · вакансия')
+        data['watch_revision'] = page.context['housing_preparation']['setup_form']['watch_revision'].value()
+        self.assertContains(self.client.post(self.url, data, follow=True), 'пустая карта готова')
+        board = HousingPreparation.objects.get()
+        self.assertEqual((board.outgoing_watch_seat, board.outgoing_deputy_id), ('a', self.outgoing_deputy.pk))
+        self.assertEqual((board.incoming_watch_seat, board.incoming_deputy_id), ('b', None))
+        worker = self.schedule_employee('schedule_11_1_2026', 2, number='QA-vacancy-watch')
+        self.assertIn(worker.pk, {r['id'] for r in preparation_watch_people(board)})
+        export = self.client.get(reverse('settlement_current_housing_export'), {'mode': 'next'})
+        self.assertEqual(export.status_code, 200)
+        with BytesIO(b''.join(export.streaming_content)) as buffer:
+            book = load_workbook(buffer, read_only=True)
+            self.assertIn('КИС-5', book.sheetnames)
+            book.close()
+        replacement = self._employee('Преемник вакантной должности QA')
+        DeputySeat.objects.filter(code='b').update(employee=replacement)
+        self.assertEqual(board.incoming_watch_name, f'Вахта №2 · {replacement.full_name}')
+        from assignments.housing_crew import can_open_housing_crew
+        access = EmployeeAccess.objects.create(employee=replacement, role=self.deputy_role, access_code='qa-new-holder',
+                                               status=EmployeeAccess.Status.ACTIVATED)
+        self.assertTrue(can_open_housing_crew(access, board))
+        board.state = HousingPreparation.State.ARCHIVED
+        board.save(update_fields=['state'])
+        self.assertFalse(can_open_housing_crew(access, board))
+        self.assertIsNone(board.incoming_deputy_id)
+        self.assertIn('Вахта №2 · вакансия', board.incoming_watch_name)
+
+    def test_migration_backfills_proven_watch_seats_only_and_preserves_people_and_beds(self):
+        from hashlib import sha256
+        from importlib import import_module
+
+        from django.apps import apps
+        from django.db import connection
+
+        migration = import_module('settlement.migrations.0034_housing_watch_seats')
+        number = 'QA-historical'
+        self.outgoing_deputy.personnel_number = number
+        self.outgoing_deputy.save(update_fields=['personnel_number'])
+        identity = f'{number}|{self.outgoing_deputy.full_name.casefold()}'
+        board = self.create_board()
+        seat = {self.beds[0].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
+        HousingPreparation.objects.filter(pk=board.pk).update(outgoing_watch_seat='', incoming_watch_seat='', beds=seat)
+        archived = HousingPreparation.objects.create(
+            outgoing_deputy=self.outgoing_deputy, incoming_deputy=self.incoming_deputy, created_by=self.access,
+            state=HousingPreparation.State.ARCHIVED, arrival_from=board.arrival_from, arrival_until=board.arrival_until,
+        )
+        with patch.dict(migration.HISTORICAL_SEATS, {sha256(identity.encode()).hexdigest(): 'a'}):
+            migration.populate_watch_seats(apps, connection.schema_editor())
+            board.refresh_from_db()
+            archived.refresh_from_db()
+            self.assertEqual((board.outgoing_watch_seat, board.incoming_watch_seat), ('a', 'b'))
+            self.assertEqual((archived.outgoing_watch_seat, archived.incoming_watch_seat), ('a', ''))
+            self.assertEqual((board.outgoing_deputy_id, board.incoming_deputy_id, board.beds),
+                             (self.outgoing_deputy.pk, self.incoming_deputy.pk, seat))
+            self._employee('Исторический тёзка по номеру', personnel_number=number)
+            HousingPreparation.objects.filter(pk=archived.pk).update(outgoing_watch_seat='')
+            migration.populate_watch_seats(apps, connection.schema_editor())
+            archived.refresh_from_db()
+            self.assertEqual((archived.outgoing_watch_seat, archived.incoming_watch_seat), ('', ''))
+
     def test_schedule_and_manual_pickers_use_personnel_id_and_refresh_after_each_bed_change(self):
-        self.recognize_test_deputies()
         board = self.create_board()
         same_name = 'Однофамилец Тестовый Сотрудник'
         other = self.schedule_employee('schedule_11', 2, number='186', name=same_name)
@@ -351,7 +454,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(rows[incoming.pk]['number'], '1228')
         self.assertNotIn(other.pk, rows)
         for worker, label, matches in (
-            (other, 'Вахта Арбузова', False), (incoming, 'Вахта Косарева', True),
+            (other, 'Вахта №1', False), (incoming, 'Вахта №2', True),
         ):
             result = self.search_result(worker, board)
             self.assertEqual((result['schedule'], result['brigade']), (worker.work_schedule.name, 2))
@@ -392,7 +495,6 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(self.client.get(search_url, {'q': '1228', 'preparation': board.pk}).status_code, 404)
 
     def test_preparation_watch_changes_only_on_applied_official_period_start(self):
-        self.recognize_test_deputies()
         board = self.create_board()
         worker = self.schedule_employee('schedule_11', 2, number='186', watch_composition=self.composition)
         schedule, _ = WorkSchedule.objects.get_or_create(
@@ -419,13 +521,12 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board.save(update_fields=['arrival_from'])
         self.assertNotIn(worker.pk, {r['id'] for r in preparation_watch_people(board)})
         earlier = self.search_result(worker, board)
-        self.assertEqual((earlier['watch_label'], earlier['schedule']), ('Вахта Арбузова', worker.work_schedule.name))
+        self.assertEqual((earlier['watch_label'], earlier['schedule']), ('Вахта №1', worker.work_schedule.name))
         self.assertIs(earlier['watch_matches'], False)
         worker.refresh_from_db()
         self.assertEqual(worker.work_schedule.code, 'schedule_11')
 
     def test_arrival_queue_and_schedule_picker_handle_same_names_and_exclusion_by_id(self):
-        self.recognize_test_deputies()
         board = self.create_board()
         linked = self.schedule_employee('schedule_12', 2, number='1228')
         twins = [self.schedule_employee('schedule_12', 2, name='Совпадение Учебное', number=n)
@@ -488,7 +589,6 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(self.client.post(seat_url, duplicate).status_code, 409)
 
     def test_manual_picker_preserves_clerk_access_and_accepts_real_staff_with_admin_role(self):
-        self.recognize_test_deputies()
         board = self.create_board()
         admin = self.schedule_employee('schedule_12', 2, number='Q-admin')
         role, _ = Role.objects.get_or_create(code='admin', defaults={'name': 'Администратор'})
@@ -908,7 +1008,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertContains(self.client.post(url, {'revision': board.revision}, follow=True), 'Подтвердите активацию карты')
         original = list(EmployeeBedOccupancy.objects.values())
         response = self.client.post(url, {'revision': board.revision, 'confirm': 1}, follow=True)
-        self.assertContains(response, 'Вахта · Косарев действует')
+        self.assertContains(response, 'Вахта №2 · Косарев действует')
         board.refresh_from_db()
         self.assertEqual(board.state, HousingPreparation.State.ACTIVE)
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)

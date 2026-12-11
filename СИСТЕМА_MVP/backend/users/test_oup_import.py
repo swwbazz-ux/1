@@ -11,6 +11,7 @@ from assignments.models import AssignmentStatus, EquipmentAssignment, WorkShiftT
 from references.models import Equipment, EquipmentType
 from users.models import AdminActionLog, Employee, EmployeeAccess, PersonnelDepartment, PersonnelPosition, ProductionSpecialization, Role, WorkSchedule
 from users.management.commands.import_oup_employees import REQUIRED_COLUMNS
+from users.deputy_seats import change_employee_seat, employee_seat, seat_revision, seat_rows
 
 
 class OupEmployeeImportCommandTests(TestCase):
@@ -59,6 +60,19 @@ class OupEmployeeImportCommandTests(TestCase):
         summary = json.loads(output.read())
         self.assertEqual(summary['created'], 1)
         self.assertEqual(Employee.objects.count(), 0)
+
+    def test_staff_import_updates_hr_position_without_reassigning_functional_seat(self):
+        employee = Employee.objects.create(full_name='Учебный Заместитель', personnel_number='qa-seat',
+                                           phone='+79000000001', status=Employee.Status.ACTIVE)
+        change_employee_seat(employee_id=employee.pk, seat='a', expected_revision=seat_revision(seat_rows()))
+        revision = seat_revision(seat_rows())
+        self.write_rows([self.base_row(full_name=employee.full_name, personnel_number=employee.personnel_number)])
+        call_command('import_oup_employees', str(self.csv_path), '--commit', stdout=StringIO())
+        employee.refresh_from_db()
+        self.assertEqual(employee.personnel_position.code, 'position_001')
+        self.assertEqual(employee_seat(employee), 'a')
+        self.assertEqual(seat_revision(seat_rows()), revision)
+        self.assertFalse(EmployeeAccess.objects.filter(employee=employee, role__code='deputy_mining_manager').exists())
 
     def test_commit_creates_updates_and_skips_conflict_and_invalid_phone(self):
         existing = Employee.objects.create(

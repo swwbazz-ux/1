@@ -571,6 +571,24 @@ class Employee(models.Model):
         ])
 
 
+class DeputySeat(models.Model):
+    """Постоянная функциональная должность заместителя, отдельная от штатной должности 1С."""
+
+    code = models.CharField('Код места', max_length=1, primary_key=True)
+    employee = models.OneToOneField(
+        Employee, verbose_name='Сотрудник', related_name='deputy_seat',
+        on_delete=models.SET_NULL, null=True, blank=True,
+    )
+    revision = models.PositiveBigIntegerField('Версия назначения', default=0, db_default=0)
+
+    class Meta:
+        verbose_name = 'Должность заместителя начальника участка'
+        verbose_name_plural = 'Должности заместителей начальника участка'
+        constraints = [
+            models.CheckConstraint(condition=models.Q(code__in=('a', 'b')), name='users_deputy_seat_valid_code'),
+        ]
+
+
 class Role(models.Model):
     code = models.SlugField('Код роли', max_length=64, unique=True)
     name = models.CharField('Название роли', max_length=128)

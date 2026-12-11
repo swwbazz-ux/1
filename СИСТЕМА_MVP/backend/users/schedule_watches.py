@@ -1,21 +1,24 @@
-"""Соответствие графиков ЗУП именным вахтам и обозначениям приказов."""
+"""Соответствие графиков ЗУП постоянным вахтам и обозначениям приказов."""
 
 import re
 import unicodedata
 
-ARBUZOV = 'Вахта Арбузова'
-KOSAREV = 'Вахта Косарева'
+WATCH_LABELS = {'a': 'Вахта №1', 'b': 'Вахта №2'}
 SCHEDULE_DESIGNATIONS = {
     'schedule_11': 'График №11',
     'schedule_11_1_2026': 'График №11/1',
     'schedule_12': 'График №12',
     'schedule_12_1_2026': 'График №12/1',
 }
+SEAT_BY_BRIGADE = {
+    'schedule_11': {1: 'b', 2: 'a'},
+    'schedule_11_1_2026': {1: 'a', 2: 'b'},
+    'schedule_12': {1: 'b', 2: 'b', 3: 'a', 4: 'a'},
+    'schedule_12_1_2026': {1: 'a', 2: 'a', 3: 'b', 4: 'b'},
+}
 WATCH_BY_BRIGADE = {
-    'schedule_11': {1: KOSAREV, 2: ARBUZOV},
-    'schedule_11_1_2026': {1: ARBUZOV, 2: KOSAREV},
-    'schedule_12': {1: KOSAREV, 2: KOSAREV, 3: ARBUZOV, 4: ARBUZOV},
-    'schedule_12_1_2026': {1: ARBUZOV, 2: ARBUZOV, 3: KOSAREV, 4: KOSAREV},
+    code: {brigade: WATCH_LABELS[seat] for brigade, seat in brigades.items()}
+    for code, brigades in SEAT_BY_BRIGADE.items()
 }
 
 
@@ -37,8 +40,8 @@ def schedule_code_for_document(stored_code, designation):
 
 def deputy_brigade_numbers(scope, schedule_code):
     """Translate a deputy's historical scope to brigade numbers on one schedule."""
-    watch = {('1', '2'): ARBUZOV, ('3', '4'): KOSAREV}.get(tuple(scope))
-    mapping = WATCH_BY_BRIGADE.get(schedule_code)
+    watch = {('1', '2'): 'a', ('3', '4'): 'b'}.get(tuple(scope))
+    mapping = SEAT_BY_BRIGADE.get(schedule_code)
     if watch is None or mapping is None:
         return tuple(scope)
     return tuple(str(number) for number, name in mapping.items() if name == watch)
@@ -136,6 +139,10 @@ def _legacy_schedule_code(title, catalogue):
     key = _schedule_key(title)
     match = _LEGACY_LONG_NAME.fullmatch(key)
     if not match:
+        short = re.fullmatch(r'график№(11|12)/1\s*\(перевахтовка\)', key)
+        if short:
+            code = f'schedule_{short[1]}_1_2026'
+            return code if catalogue.get(key, code) == code else None
         return catalogue.get(key)
     if (match[3], match[4]) != {'11': ('1', '2'), '12': ('2', '4')}[match[1]]:
         return None
@@ -166,7 +173,14 @@ def legacy_watch_profiles(rotations):
     return profiles
 
 
+def legacy_employee_watch_labels(employees):
+    rotations = {person.pk: person.rotation for person in employees
+                 if not person.work_schedule_id and not person.brigade_number and person.rotation}
+    return {pk: WATCH_BY_BRIGADE[code][int(brigade)] for pk, (code, _, brigade)
+            in legacy_watch_profiles(rotations).items() if code}
+
+
 def belongs_to_deputy_watch(profile, scope):
-    if not profile or (profile.schedule_code and profile.schedule_code not in WATCH_BY_BRIGADE):
+    if not profile or profile.schedule_code not in SEAT_BY_BRIGADE:
         return False
     return profile.brigade_code in deputy_brigade_numbers(scope, profile.schedule_code)

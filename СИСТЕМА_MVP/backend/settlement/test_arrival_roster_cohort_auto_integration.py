@@ -400,7 +400,7 @@ class ArrivalRosterCohortAutoIntegrationTests(TestCase):
         session['employee_access_id'] = self.deputy_access.pk
         session.save()
         deputy_queue = deputy.get(reverse('deputy_mining_manager_arrival_roster_routing'))
-        self.assertContains(deputy_queue, 'Проверьте опубликованные назначения')
+        self.assertContains(deputy_queue, 'Исключены из заезда после назначения')
         self.assertEqual([item['personnel_number'] for item in deputy_queue.context['routing_queue']['removed']], ['4202'])
         preparation.refresh_from_db()
         self.assertEqual(preparation.status, SettlementBedPreparation.Status.PREPARED)
