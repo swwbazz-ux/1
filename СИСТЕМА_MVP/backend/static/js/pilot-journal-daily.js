@@ -7,7 +7,6 @@
     const report = document.querySelector("[data-daily-report]");
     const apply = form.querySelector("[data-date-apply]");
     let typingDate = false;
-    apply.hidden = true;
     date.addEventListener("keydown", event => {
         if (event.altKey && event.key === "ArrowDown") typingDate = false;
         else if (/^\d$/.test(event.key) || ["ArrowUp", "ArrowDown", "Backspace", "Delete"].includes(event.key)) typingDate = true;
@@ -54,7 +53,6 @@
         return paragraphs.join("\n");
     }
 
-    button.hidden = false;
     button.addEventListener("click", async () => {
         const status = document.querySelector("[data-daily-copy-status]");
         const fallback = document.querySelector("[data-copy-fallback]");

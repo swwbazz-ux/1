@@ -7,6 +7,8 @@
     const styleSelector = "link[data-management-tab-style]";
     const scriptSelector = "script[data-management-tab-script]";
     const exportSelector = "[data-management-tab-export]";
+    const queryFormSelector = "form[data-management-query]";
+    const queryLinkSelector = "a[data-management-query-link]";
     let tabLifetime = new AbortController();
 
     function updateHeader(header, fresh) {
@@ -108,6 +110,13 @@
             const freshMain = freshHeader.closest("main");
             const freshBoard = freshHeader.parentElement;
             const isDay = main.classList.contains("dispatcher-day");
+            const queryForm = board.querySelector(queryFormSelector);
+            const keepPosition = queryForm && new URL(renderedUrl).pathname === destination.pathname &&
+                freshBoard.querySelector(queryFormSelector);
+            const focused = keepPosition && queryForm.contains(document.activeElement) ? document.activeElement : null;
+            const focusLink = focused?.dataset.managementQueryLink;
+            const scroll = {top: window.scrollY, left: window.scrollX};
+            const mainScrollTop = main.scrollTop;
             for (const name of screenClasses) {
                 if (!page.body.classList.contains(name)) document.body.classList.remove(name);
             }
@@ -137,8 +146,19 @@
                 history.replaceState(history.state, "", destination);
             }
             renderedUrl = destination.href;
-            main.scrollTop = 0;
-            window.scrollTo(0, 0);
+            if (keepPosition) {
+                main.scrollTop = mainScrollTop;
+                window.scrollTo({...scroll, behavior: "instant"});
+                if (focused) {
+                    const form = board.querySelector(queryFormSelector);
+                    const link = focusLink && Array.from(form.querySelectorAll(queryLinkSelector))
+                        .find(item => item.dataset.managementQueryLink === focusLink);
+                    (link || form.querySelector("input:not([type=hidden])"))?.focus({preventScroll: true});
+                }
+            } else {
+                main.scrollTop = 0;
+                window.scrollTo(0, 0);
+            }
         }
 
         async function navigate(url, push) {
@@ -225,6 +245,23 @@
                 event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.target || link.download) return;
             event.preventDefault();
             if (link.href !== location.href || pending) navigate(new URL(link.href), true);
+        });
+        board.addEventListener("click", event => {
+            const link = event.target.closest(queryLinkSelector);
+            if (!link || link.origin !== location.origin || link.pathname !== location.pathname ||
+                event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+                event.shiftKey || event.altKey || link.target || link.download) return;
+            event.preventDefault();
+            navigate(new URL(link.href), true);
+        });
+        board.addEventListener("submit", event => {
+            const form = event.target;
+            if (event.defaultPrevented || !form.matches(queryFormSelector) || form.method !== "get" || form.target) return;
+            const url = new URL(form.action);
+            if (url.origin !== location.origin || url.pathname !== location.pathname) return;
+            url.search = new URLSearchParams(new FormData(form)).toString();
+            event.preventDefault();
+            navigate(url, true);
         });
         window.addEventListener("popstate", event => {
             const url = new URL(location.href);
