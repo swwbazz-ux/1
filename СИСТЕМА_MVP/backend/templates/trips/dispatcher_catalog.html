@@ -48,17 +48,18 @@
             <section class="dispatcher-catalog-panel dispatcher-catalog-list" aria-labelledby="catalog-list-title">
                 <div class="dispatcher-catalog-list-header">
                     <div class="dispatcher-catalog-title">
-                        <h2 id="catalog-list-title">{{ section.title }} <small>{{ rows|length }}</small></h2>
-                        {% if downtime_audiences %}<a class="dispatcher-catalog-button" href="{% if editing_reason %}{{ section_url }}{% if query %}?q={{ query|urlencode }}{% endif %}{% endif %}#reason-editor">+ Добавить причину</a>{% endif %}
+                        <h2 id="catalog-list-title">{{ section.title }} <small>{% if downtime_audiences %}{{ preview_rows|length }}{% else %}{{ rows|length }}{% endif %}</small></h2>
+                        {% if downtime_audiences %}<a class="dispatcher-catalog-button" href="{% if editing_reason %}{{ return_url }}{% endif %}#reason-editor">+ Добавить причину</a>{% endif %}
                     </div>
                     <form class="dispatcher-catalog-search" method="get" action="{{ section_url }}" role="search" autocomplete="off">
+                        {% if audience == 'common' and preview == 'excavator' %}<input type="hidden" name="preview" value="excavator">{% endif %}
                         <input type="search" name="q" value="{{ query }}" placeholder="Поиск по справочнику" aria-label="Поиск по справочнику" maxlength="160">
                         <button class="dispatcher-catalog-button" type="submit">Найти</button>
-                        {% if query %}<a href="{{ section_url }}">Сбросить</a>{% endif %}
+                        {% if query %}<a href="{{ clear_query_url }}">Сбросить</a>{% endif %}
                     </form>
                 </div>
-                {% if downtime_audiences and rows %}
-                    {% include 'includes/dispatcher_downtime_rows.html' with reason_rows=rows %}
+                {% if downtime_audiences %}
+                    {% include 'includes/dispatcher_downtime_preview.html' %}
                 {% elif rows %}
                     <table>
                         <thead>
@@ -108,7 +109,7 @@
                     <strong class="dispatcher-reason-name">{{ form.instance.name }}</strong>
                     <p class="dispatcher-catalog-audience-note">Убрана из выбора</p>
                 {% else %}
-                <form method="post" action="{{ form_url }}{% if query %}?q={{ query|urlencode }}{% endif %}" autocomplete="off">
+                <form method="post" action="{{ form_url }}{{ form_query }}" autocomplete="off"{% if downtime_audiences %} data-downtime-preview-editor{% endif %}>
                     {% csrf_token %}
                     {% if form.non_field_errors %}
                         <div class="dispatcher-catalog-errors" role="alert">{{ form.non_field_errors }}</div>
@@ -128,20 +129,14 @@
                             {% endfor %}
                         </fieldset>
                     {% endif %}
-                    {% if downtime_audiences %}
-                        <div class="dispatcher-reason-preview" data-reason-preview hidden>
-                            <small>Кнопка в приложении</small>
-                            <span><i class="downtime-state-dot" aria-hidden="true"></i><b></b></span>
-                        </div>
-                    {% endif %}
                     <div class="dispatcher-catalog-form-actions">
                         <button class="dispatcher-catalog-button is-primary" type="submit">{% if downtime_audiences %}Применить{% else %}{{ section.add_label }}{% endif %}</button>
-                        {% if editing_reason %}<a class="dispatcher-catalog-button" href="{{ section_url }}{% if query %}?q={{ query|urlencode }}{% endif %}">Отмена</a>{% endif %}
+                        {% if editing_reason %}<a class="dispatcher-catalog-button" href="{{ return_url }}">Отмена</a>{% endif %}
                     </div>
                 </form>
                 {% endif %}
                 {% if editing_reason %}
-                    <form class="dispatcher-reason-status" method="post" action="{{ form_url }}{% if query %}?q={{ query|urlencode }}{% endif %}">
+                    <form class="dispatcher-reason-status" method="post" action="{{ form_url }}{{ form_query }}">
                         {% csrf_token %}
                         {% if form.instance.is_active %}
                             <button class="dispatcher-catalog-button is-remove" type="submit" name="action" value="remove"
@@ -170,21 +165,7 @@
             localStorage.setItem("dispatcher-theme", theme);
             applyTheme(theme);
         });
-        const preview = catalog.querySelector("[data-reason-preview]");
-        if (preview) {
-            const form = preview.closest("form");
-            function updatePreview() {
-                const label = (form.elements.short_label?.value || form.elements.name.value).trim();
-                const selectedDot = form.querySelector(".downtime-state-choice input:checked + span i");
-                preview.hidden = !(label && selectedDot);
-                if (!preview.hidden) {
-                    preview.querySelector("i").dataset.tone = selectedDot.dataset.tone;
-                    preview.querySelector("b").textContent = label;
-                }
-            }
-            form.addEventListener("input", updatePreview);
-            updatePreview();
-        }
     })();
 </script>
+{% if downtime_audiences %}<script src="{% static 'js/dispatcher-downtime-preview-v1.js' %}?v={{ static_asset_release }}" defer></script>{% endif %}
 {% endblock %}

@@ -1,0 +1,45 @@
+<div class="dispatcher-downtime-preview" data-downtime-preview="{{ preview }}">
+    <div class="dispatcher-downtime-preview-header">
+        <h3>Простои · {{ preview_name }}</h3>
+        {% if audience == 'common' %}
+            <nav aria-label="Приложение для предпросмотра" data-downtime-preview-switch>
+                <a class="dispatcher-catalog-button" href="?preview=driver{% if query %}&amp;q={{ query|urlencode }}{% endif %}"{% if preview == 'driver' %} aria-current="true"{% endif %}>Водитель</a>
+                <a class="dispatcher-catalog-button" href="?preview=excavator{% if query %}&amp;q={{ query|urlencode }}{% endif %}"{% if preview == 'excavator' %} aria-current="true"{% endif %}>Машинист</a>
+            </nav>
+        {% endif %}
+    </div>
+    <p class="dispatcher-downtime-order-hint" id="downtime-order-hint">
+        {% if query %}Сбросьте поиск, чтобы менять порядок.
+        {% else %}Перетащите кнопку мышью или используйте Alt + ↑ / ↓. Порядок общих причин влияет на оба приложения.{% endif %}
+    </p>
+    {% if not query %}
+        <form data-downtime-order-form action="{{ return_url }}" method="post" hidden>{% csrf_token %}</form>
+    {% endif %}
+    {% if not preview_rows %}
+        <p class="dispatcher-catalog-empty">{% if query %}По этому запросу кнопок нет.{% else %}В этом приложении пока нет кнопок простоя.{% endif %}</p>
+    {% endif %}
+    <div class="dispatcher-downtime-preview-grid" data-downtime-order-list aria-describedby="downtime-order-hint">
+        {% for card in preview_rows %}
+            {% if card.edit_url %}
+                <a href="{{ card.edit_url }}"
+            {% else %}
+                <div title="Управляется в админке"{% if not query %} tabindex="0"{% endif %}
+            {% endif %}
+                class="dispatcher-downtime-preview-button" id="downtime-preview-{{ card.reason.pk }}"
+                data-downtime-id="{{ card.reason.pk }}" data-tone="{{ card.color }}"
+                {% if card.selected %} data-downtime-editing aria-current="true"{% endif %}
+                {% if not query %} draggable="true" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"{% endif %}>
+                <span data-downtime-label>{{ card.reason.button_label }}</span>
+                {% if preview == 'driver' %}<span class="dispatcher-downtime-preview-star" aria-hidden="true">☆</span>{% endif %}
+            {% if card.edit_url %}</a>{% else %}</div>{% endif %}
+        {% endfor %}
+        {% if not editing_reason %}
+            <div class="dispatcher-downtime-preview-button dispatcher-downtime-preview-draft" data-downtime-draft hidden>
+                <span data-downtime-label></span>
+                {% if preview == 'driver' %}<span class="dispatcher-downtime-preview-star" aria-hidden="true">☆</span>{% endif %}
+                <small>Черновик</small>
+            </div>
+        {% endif %}
+    </div>
+    <p data-downtime-order-status role="status" hidden></p>
+</div>

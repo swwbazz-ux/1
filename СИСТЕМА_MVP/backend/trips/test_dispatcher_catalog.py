@@ -59,21 +59,58 @@ class DispatcherCatalogTests(TestCase):
         html = response.content.decode()
         self.assertLess(html.index(catalog_mode), html.index(fallback_mode))
 
+    def test_reorder_updates_the_worker_catalog_and_preserves_color_and_other_role_order(self):
+        upsert_default_equipment_states()
+        repair = EquipmentState.objects.get(code='repair')
+        driver_url = reverse('dispatcher_catalog_downtimes', args=['driver'])
+        excavator_url = reverse('dispatcher_catalog_downtimes', args=['excavator'])
+        driver = DowntimeReason.for_workplace('truck_driver', self.truck_type)
+        excavator = DowntimeReason.for_workplace('excavator_operator', self.excavator_type)
+        for url, reasons, other, name in (
+            (driver_url, driver, excavator, 'Регулировка проезда QA'),
+            (excavator_url, excavator, driver, 'Подготовка забоя QA'),
+        ):
+            created = self.client.post(url, {'name': name, 'equipment_state': repair.pk})
+            new_reason = DowntimeReason.objects.get(name=name)
+            self.assertRedirects(created, f'{url}#downtime-preview-{new_reason.pk}')
+            previous = [str(pk) for pk in reasons.values_list('pk', flat=True)]
+            self.assertEqual(previous[-1], str(new_reason.pk))
+            self.assertEqual(
+                [str(row['reason'].pk) for row in self.client.get(url).context['preview_rows']], previous,
+            )
+            other_before = list(other.values_list('pk', flat=True))
+            ordered = previous[-1:] + previous[:-1]
+            payload = {'action': 'reorder', 'moved': previous[-1], 'previous': previous, 'ordered': ordered}
+            response = self.client.post(url, payload)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual([str(pk) for pk in reasons.values_list('pk', flat=True)], ordered)
+            self.assertEqual(list(other.values_list('pk', flat=True)), other_before)
+            new_reason.refresh_from_db()
+            self.assertEqual(new_reason.effective_color_group, 'orange')
+            self.assertEqual(self.client.post(url, payload).status_code, 409)
+            unauthorized = {**payload, 'previous': ordered, 'ordered': [*previous[:-1], '0']}
+            self.assertEqual(self.client.post(url, unauthorized).status_code, 400)
+        self.assertEqual(OperationalStateEvent.objects.filter(reason='DowntimeReason:reorder').count(), 2)
+
     def test_creates_downtime_for_chosen_workplace_and_single_dump_point(self):
         upsert_default_equipment_states()
         waiting = EquipmentState.objects.get(code='waiting')
         driver_url = reverse('dispatcher_catalog_downtimes', args=['driver'])
-        self.assertRedirects(
-            self.client.post(driver_url, {'name': 'Проверка отвала', 'equipment_state': waiting.pk, 'workplace': 'common'}),
-            driver_url,
+        created = self.client.post(
+            driver_url, {'name': 'Проверка отвала', 'equipment_state': waiting.pk, 'workplace': 'common'},
         )
         reason = DowntimeReason.objects.get(name='Проверка отвала')
+        self.assertRedirects(created, f'{driver_url}#downtime-preview-{reason.pk}')
         self.assertIn(reason, DowntimeReason.for_workplace('truck_driver', self.truck_type))
         self.assertNotIn(reason, DowntimeReason.for_workplace('excavator_operator', self.excavator_type))
         common_url = reverse('dispatcher_catalog_downtimes', args=['common'])
-        self.assertNotContains(self.client.get(common_url), reason.name)
-        self.assertRedirects(self.client.post(common_url, {'name': 'Общий простой QA', 'equipment_state': waiting.pk}), common_url)
+        common_driver_preview = self.client.get(common_url)
+        self.assertNotIn(reason.name, [row.name for row in common_driver_preview.context['rows']])
+        self.assertContains(common_driver_preview, reason.name)
+        self.assertNotContains(self.client.get(common_url, {'preview': 'excavator'}), reason.name)
+        created = self.client.post(common_url, {'name': 'Общий простой QA', 'equipment_state': waiting.pk})
         common = DowntimeReason.objects.get(name='Общий простой QA')
+        self.assertRedirects(created, f'{common_url}#downtime-preview-{common.pk}')
         self.assertIn(common, DowntimeReason.for_workplace('truck_driver', self.truck_type))
         self.assertIn(common, DowntimeReason.for_workplace('excavator_operator', self.excavator_type))
         self.assertRedirects(
@@ -209,11 +246,13 @@ class DispatcherCatalogTests(TestCase):
         state.save(update_fields=['color_group'])
         url = reverse('dispatcher_catalog_downtimes', args=['common'])
         name = 'Ожидание СВХ QA'
-        self.assertRedirects(self.client.post(url, {'name': name, 'equipment_state': state.pk}), url)
+        created = self.client.post(url, {'name': name, 'equipment_state': state.pk})
         reason = DowntimeReason.objects.get(name=name)
+        self.assertRedirects(created, f'{url}#downtime-preview-{reason.pk}')
         edit_url = reverse('dispatcher_catalog_downtime_edit', args=['common', reason.pk])
         listing = self.client.get(url, {'q': name})
         self.assertEqual(listing.context['rows'][0].state_color, 'blue')
+        self.assertEqual(listing.context['preview_rows'][0]['reason'].pk, reason.pk)
         self.assertContains(listing, 'data-tone="blue"')
         self.assertContains(listing, 'truck-gray.png')
         self.assertContains(listing, 'excavator-gray.png')

@@ -3,14 +3,14 @@ from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.db import IntegrityError, connection, transaction
-from django.db.models import F, Q
-from django.http import Http404, HttpResponseBadRequest, HttpResponseForbidden
+from django.db.models import F, Max, Q
+from django.http import Http404, HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from core.models import OperationalStateVersion, lock_production_state
+from core.models import OperationalStateVersion, bump_operational_state, lock_production_state
 from downtimes.catalog_forms import downtime_state_label, set_downtime_reason_active
 from downtimes.models import DowntimeReason
 from references.dispatcher_forms import (
@@ -21,7 +21,7 @@ from references.dispatcher_forms import (
     RockCatalogForm,
     is_reserved_downtime_name,
 )
-from references.models import DumpPoint, Equipment, RockType
+from references.models import DumpPoint, Equipment, EquipmentType, RockType
 from users.active_role import role_session_state
 from users.views import log_admin_action
 
@@ -74,6 +74,10 @@ DOWNTIME_AUDIENCES = {
     'driver': ('Для водителей', 'В приложении водителя'),
     'excavator': ('Для машинистов', 'В приложении машиниста'),
 }
+PREVIEW_WORKPLACES = {
+    'driver': ('Водитель', 'truck_driver', 'Самосвал'),
+    'excavator': ('Машинист', 'excavator_operator', 'Экскаватор'),
+}
 
 
 def downtime_reasons_for_audience(audience):
@@ -89,6 +93,73 @@ def can_manage_downtime_reason(reason):
 
 def downtime_audit_value(reason):
     return ' · '.join(filter(None, (reason.name, reason.short_label, reason.effective_equipment_state_code)))
+
+
+def preview_downtime_reasons(preview):
+    _, workplace, equipment_name = PREVIEW_WORKPLACES[preview]
+    equipment_type = EquipmentType.objects.filter(name=equipment_name).first()
+    return DowntimeReason.for_workplace(workplace, equipment_type).order_by('sort_order', 'name', 'pk')
+
+
+def downtime_preview_rows(preview, query, edit_id):
+    rows = []
+    reasons = preview_downtime_reasons(preview).filter(Q(name__icontains=query) | Q(short_label__icontains=query))
+    for reason in reasons:
+        audience = 'common' if reason.show_for_truck_driver and reason.show_for_excavator_operator else preview
+        params = {'preview': preview} if audience == 'common' else {}
+        if query:
+            params['q'] = query
+        edit_url = ''
+        if can_manage_downtime_reason(reason):
+            edit_url = reverse('dispatcher_catalog_downtime_edit', args=[audience, reason.pk])
+            if params:
+                edit_url += '?' + urlencode(params)
+            edit_url += '#reason-editor'
+        rows.append({
+            'reason': reason, 'color': reason.effective_color_group,
+            'edit_url': edit_url, 'selected': reason.pk == edit_id,
+        })
+    return rows
+
+
+def reorder_downtime_reasons(request, preview, employee):
+    visible_ids = list(preview_downtime_reasons(preview).values_list('pk', flat=True))
+    previous = request.POST.getlist('previous')
+    ordered = request.POST.getlist('ordered')
+    moved = request.POST.get('moved')
+    if previous != [str(pk) for pk in visible_ids]:
+        return JsonResponse({'error': 'Справочник изменился. Откройте раздел заново перед перестановкой.'}, status=409)
+    if (
+        moved not in previous or len(ordered) != len(previous) or set(ordered) != set(previous)
+        or [pk for pk in ordered if pk != moved] != [pk for pk in previous if pk != moved]
+    ):
+        return JsonResponse({'error': 'Не удалось сохранить порядок кнопок.'}, status=400)
+    if ordered == previous:
+        return JsonResponse({'ok': True})
+
+    # Move only the dragged item so another role's sequence stays intact when
+    # the item belongs to a single role.
+    ranked = list(DowntimeReason.objects.order_by('sort_order', 'name', 'pk'))
+    target_index = ordered.index(moved)
+    moves_forward = target_index > previous.index(moved)
+    target_id = int(previous[target_index])
+    moved_id = int(moved)
+    source = next(reason for reason in ranked if reason.pk == moved_id)
+    ranked.remove(source)
+    target = next(index for index, reason in enumerate(ranked) if reason.pk == target_id)
+    ranked.insert(target + int(moves_forward), source)
+    changes = []
+    for number, reason in enumerate(ranked, start=1):
+        if reason.sort_order != number:
+            reason.sort_order = number
+            changes.append(reason)
+    DowntimeReason.objects.bulk_update(changes, ['sort_order'])
+    bump_operational_state(
+        'DowntimeReason:reorder', event_type='reference_changed',
+        object_type='DowntimeReason', payload={'action': 'reorder'},
+    )
+    log_admin_action(employee, 'Изменён порядок кнопок простоя', comment=PREVIEW_WORKPLACES[preview][0])
+    return JsonResponse({'ok': True})
 
 
 def catalog_rows(section, query, audience):
@@ -153,11 +224,17 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
     section_url = reverse('dispatcher_catalog_section', args=[section_key])
     form_class = section.form_class
     form_kwargs = {'equipment_type_name': section.equipment_type} if section.equipment_type else {}
+    preview = ''
     if section_key == 'downtimes':
         if audience not in DOWNTIME_AUDIENCES:
             raise Http404
         section_url = reverse('dispatcher_catalog_downtimes', args=[audience])
         form_kwargs['workplace'] = audience
+        preview = audience
+        if audience == 'common':
+            preview = request.GET.get('preview', 'driver')
+            if preview not in PREVIEW_WORKPLACES:
+                preview = 'driver'
     form_url = section_url
     if reason_id is not None:
         form_class = DowntimeCatalogEditForm
@@ -165,7 +242,12 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
         form_url = reverse('dispatcher_catalog_downtime_edit', args=[audience, reason_id])
         reasons = downtime_reasons_for_audience(audience)
     query = request.GET.get('q', '').strip()[:160]
-    return_url = f'{section_url}?{urlencode({"q": query})}' if query else section_url
+    params = {'preview': preview} if audience == 'common' and preview == 'excavator' else {}
+    clear_query_url = section_url + ('?' + urlencode(params) if params else '')
+    if query:
+        params['q'] = query
+    query_suffix = '?' + urlencode(params) if params else ''
+    return_url = section_url + query_suffix
     if request.method == 'POST':
         with transaction.atomic():
             if connection.vendor == 'sqlite':
@@ -177,6 +259,8 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
                 return HttpResponseForbidden('Сеанс диспетчера завершён. Войдите снова.')
             lock_production_state()
             action = request.POST.get('action', 'save')
+            if action == 'reorder' and preview and reason_id is None and not query:
+                return reorder_downtime_reasons(request, preview, access.employee)
             previous_value = ''
             if reason_id is not None:
                 reason = get_object_or_404(reasons.select_for_update(), pk=reason_id)
@@ -197,6 +281,9 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
             if form.is_valid():
                 try:
                     with transaction.atomic():
+                        if preview and reason_id is None:
+                            last_rank = DowntimeReason.objects.aggregate(rank=Max('sort_order'))['rank'] or 0
+                            form.instance.sort_order = last_rank + 1
                         item = form.save()
                 except IntegrityError:
                     if not form.report_duplicate():
@@ -211,6 +298,8 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
                     label = item.garage_number if section.equipment_type else item.name
                     verb = 'Изменения сохранены' if reason_id is not None else 'Добавлено'
                     messages.success(request, f'{verb}: «{label}».')
+                    if preview and reason_id is None and not query:
+                        return redirect(f'{return_url}#downtime-preview-{item.pk}')
                     return redirect(return_url)
     else:
         if reason_id is not None:
@@ -219,6 +308,9 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
                 return HttpResponseForbidden('Эта причина управляется в админке.')
             form_kwargs['instance'] = reason
         form = form_class(**form_kwargs)
+
+    if preview:
+        form.fields['equipment_state'].label = 'Вид и цвет простоя'
 
     volume_models = getattr(form, 'volume_models', {})
     rows = catalog_rows(section, query, audience)
@@ -233,6 +325,9 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
         'section_key': section_key,
         'section_url': section_url,
         'form_url': form_url,
+        'form_query': query_suffix,
+        'return_url': return_url,
+        'clear_query_url': clear_query_url,
         'editing_reason': reason_id is not None,
         'rows': rows,
         'archived_rows': archived_rows,
@@ -242,5 +337,8 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
         'volume_fields': [form[name] for name in volume_models],
         'downtime_audiences': DOWNTIME_AUDIENCES.items() if section_key == 'downtimes' else (),
         'audience': audience,
+        'preview': preview,
+        'preview_name': PREVIEW_WORKPLACES[preview][0] if preview else '',
+        'preview_rows': downtime_preview_rows(preview, query, reason_id) if preview else [],
         'audience_hint': DOWNTIME_AUDIENCES[audience][1] if section_key == 'downtimes' else '',
     })
