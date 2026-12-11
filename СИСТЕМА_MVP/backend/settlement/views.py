@@ -53,7 +53,8 @@ from .watch_arrival_transfer import (
 from .housing_watch import CHECKIN_PREFIX, change_housing_watch, housing_checkin_context, watch_map_context
 from .housing_preparation import (
     PreparationBedForm, PreparationSetupForm, activate_preparation, assign_preparation_bed,
-    fill_preparation_from_excel, make_preparation, preparation_context, watch_label,
+    fill_preparation_from_excel, make_preparation, preparation_context, preparation_employee_profiles,
+    preparation_excluded_people, preparation_watch_people, watch_label,
 )
 
 from .control import (
@@ -1958,6 +1959,8 @@ def settlement_map_view(request):
     if auto_settlement_preview is not None:
         _attach_auto_settlement_preview(rooms, auto_settlement_preview)
     preparation = preparation_context(rooms, employee_photo_url=_employee_photo_url)
+    board = preparation['draft']
+    queue = preparation_queue(board)
     dormitories = _dormitory_views(rooms)
     total_beds = sum(room.capacity for room in rooms)
     transferred_rooms = sum(room.is_transferred for room in rooms)
@@ -1984,7 +1987,8 @@ def settlement_map_view(request):
             'project_checkin_error': project_error,
             'housing_watches': watch_map_context(moment, excel_template_id=request.GET.get('excel_template')),
             'housing_preparation': preparation,
-            'preparation_queue': preparation_queue(preparation['draft']),
+            'preparation_queue': queue,
+            'preparation_watch_people': preparation_watch_people(board, queue) if board else [],
             'clerk_admin_login_available': (
                 access.role.code == 'settlement_clerk'
                 and active_access_for_employee_role(access.employee, 'admin') is not None
@@ -2038,6 +2042,15 @@ def settlement_preparation_create_view(request):
     return redirect(reverse('settlement_map') + '?mode=next')
 
 
+def _preparation_watch_fragment(board, queue):
+    return render_to_string('settlement/_preparation_watch_people.html', {
+        'preparation_watch_people': preparation_watch_people(board, queue),
+    })
+
+
+PREPARATION_EXCLUDED_MESSAGE = 'В списке заезда отмечено «Не заезжает». Чтобы включить сотрудника, восстановите строку.'
+
+
 @require_POST
 def settlement_preparation_arrival_decision_view(request, board_id):
     if not settlement_clerk_access_from_request(request):
@@ -2070,7 +2083,10 @@ def settlement_preparation_arrival_decision_view(request, board_id):
         return JsonResponse({'error': ' '.join(error.messages)}, status=409)
     except OSError:
         return JsonResponse({'error': 'Не удалось сохранить решение. Повторите попытку.'}, status=503)
-    return JsonResponse({'remaining': queue['remaining'], 'queue_rows': queue_rows})
+    return JsonResponse({
+        'remaining': queue['remaining'], 'queue_rows': queue_rows,
+        'watch_people_rows': _preparation_watch_fragment(board, queue),
+    })
 
 
 @require_POST
@@ -2082,18 +2098,23 @@ def settlement_preparation_bed_view(request, board_id):
         return JsonResponse({'error': 'Проверьте выбранного сотрудника, койку и смену.'}, status=400)
     data = form.cleaned_data
     try:
-        if data['arrival_key']:
+        if data['arrival_key'] or data['employee']:
             board = get_object_or_404(HousingPreparation, pk=board_id, state=HousingPreparation.State.DRAFT)
-            with preparation_import_storage(board).locked():
+            storage = preparation_import_storage(board)
+            with storage.locked():
                 board.refresh_from_db(fields=('revision', 'beds', 'state'))
                 if board.state != HousingPreparation.State.DRAFT or board.revision != data['revision']:
                     raise ValidationError('Карта изменилась в другой вкладке. Обновите её и повторите.')
-                queue = preparation_queue(board)
-                if not queue or queue['revision'] != data['arrival_revision']:
-                    raise ValidationError('Список заезда изменился. Откройте свежий список на карте.')
-                item = next((row for row in queue['rows'] if row['key'] == data['arrival_key']), None)
-                if not item or (item['choices'] and not any(person['id'] == data['employee'] for person in item['choices'])):
-                    raise ValidationError('Проверьте выбранного сотрудника в списке заезда.')
+                draft = storage.load()
+                queue = preparation_queue(board, draft) if draft else None
+                if data['employee'] in preparation_excluded_people(queue):
+                    raise ValidationError(PREPARATION_EXCLUDED_MESSAGE)
+                if data['arrival_key']:
+                    if not queue or queue['revision'] != data['arrival_revision']:
+                        raise ValidationError('Список заезда изменился. Откройте свежий список на карте.')
+                    item = next((row for row in queue['rows'] if row['key'] == data['arrival_key']), None)
+                    if not item or (item['choices'] and not any(person['id'] == data['employee'] for person in item['choices'])):
+                        raise ValidationError('Проверьте выбранного сотрудника в списке заезда.')
                 board, person, source_person = assign_preparation_bed(board_id=board_id, data=data)
         else:
             board, person, source_person = assign_preparation_bed(board_id=board_id, data=data)
@@ -2108,6 +2129,7 @@ def settlement_preparation_bed_view(request, board_id):
     return JsonResponse({
         'seat': person, 'source_seat': source_person, 'revision': board.revision, 'assigned': len(board.beds),
         'remaining': queue['remaining'] if queue else None,
+        'watch_people_rows': _preparation_watch_fragment(board, queue),
         'queue_rows': render_to_string('settlement/_preparation_queue_rows.html', {'preparation_queue': queue}) if queue else '',
     })
 
@@ -3843,7 +3865,28 @@ def _bed_reserve_payload(reserve):
 def settlement_bed_checkin_people_view(request):
     if not settlement_clerk_access_from_request(request):
         return JsonResponse({'ok': False, 'error': 'Нет доступа к расселению.'}, status=403)
-    return JsonResponse({'results': search_housing_subjects(request.GET.get('q', ''))})
+    query = request.GET.get('q', '')
+    if 'preparation' not in request.GET:
+        return JsonResponse({'results': search_housing_subjects(query)})
+    board_id = request.GET['preparation']
+    if not board_id.isascii() or not board_id.isdigit() or len(board_id) > 19 or int(board_id) >= 2**63:
+        return JsonResponse({'error': 'Некорректный номер карты заезда.'}, status=400)
+    board = HousingPreparation.objects.select_related('incoming_deputy').filter(
+        pk=int(board_id), state=HousingPreparation.State.DRAFT,
+    ).first()
+    if not board:
+        return JsonResponse({'error': 'Карта заезда уже закрыта. Обновите страницу.'}, status=404)
+    people = search_housing_subjects(query, employees_only=True)
+    excluded = preparation_excluded_people(preparation_queue(board)) if people else set()
+    by_id = {int(person['id'].split(':')[1]): person for person in people}
+    profiles = preparation_employee_profiles(board, by_id)
+    for employee_id, person in by_id.items():
+        person.update(profiles.get(employee_id) or {
+            'schedule': '', 'brigade': None, 'watch_label': '', 'watch_matches': None,
+        })
+        person['can_pick'] = employee_id not in excluded
+        person['pick_reason'] = '' if person['can_pick'] else PREPARATION_EXCLUDED_MESSAGE
+    return JsonResponse({'results': people})
 
 
 def _bed_checkin_subject_id(subject):

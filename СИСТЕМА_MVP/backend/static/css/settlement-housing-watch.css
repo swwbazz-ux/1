@@ -250,15 +250,17 @@
     align-items: center;
     gap: 4px 8px;
 }
-.settlement-queue-row .settlement-queue-decision {
-    border: 0;
-    background: transparent;
-    color: var(--admin-muted);
-    text-decoration: underline;
-    text-underline-offset: .15em;
-    cursor: pointer;
+.settlement-queue-row .settlement-auto-preview-trigger.settlement-queue-decision {
+    border-color: color-mix(in srgb, var(--admin-red) 58%, var(--admin-line));
+    background: var(--admin-red-soft);
+    color: color-mix(in srgb, var(--admin-red) 70%, var(--admin-ink));
 }
-.settlement-queue-decision:hover { color: var(--admin-ink); }
+.settlement-queue-row .settlement-queue-decision:is(:hover, :focus-visible):not(:disabled) {
+    border-color: var(--admin-red);
+    background: color-mix(in srgb, var(--admin-red) 12%, var(--admin-red-soft));
+}
+.settlement-queue-row .settlement-queue-decision:focus-visible { outline-color: var(--admin-red); }
+.settlement-queue-decision:disabled { opacity: .58; cursor: not-allowed; }
 .settlement-queue-feedback {
     margin: 0;
     padding: 8px 12px;

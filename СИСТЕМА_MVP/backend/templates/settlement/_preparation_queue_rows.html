@@ -51,9 +51,9 @@
         {% elif not row.choices %}
         <button type="button" class="settlement-auto-preview-trigger"
                 data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
-                data-queue-name="{{ row.name }}">Найти сотрудника и выбрать койку</button>
+                data-queue-name="{{ row.name }}" data-queue-number="{{ row.excel_number|default:'' }}">Найти сотрудника и выбрать койку</button>
         {% endif %}
-        <button type="button" class="settlement-queue-decision"
+        <button type="button" class="settlement-auto-preview-trigger settlement-queue-decision"
                 data-queue-decision="exclude" data-decision-key="{{ row.key }}"
                 data-decision-revision="{{ preparation_queue.revision }}"
                 aria-label="Не заезжает — {{ row.name }}">Не заезжает</button>

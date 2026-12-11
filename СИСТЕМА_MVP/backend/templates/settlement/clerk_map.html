@@ -5,9 +5,9 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v13-external-data">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v14-watch-people">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v9-queue-decision">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v10-queue-button">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -191,6 +191,7 @@
                 <div class="settlement-search-popup" data-resident-popup hidden>
                     <div id="settlement-resident-matches" role="listbox" aria-label="Найденные жильцы"></div>
                     <p role="status" data-resident-search-empty hidden>На карте совпадений нет. Для заселения выберите свободную койку.</p>
+                    <p role="status" data-preparation-search-status hidden></p>
                 </div>
             </div>
 
@@ -210,6 +211,10 @@
                 </button>
 
                 {% if housing_preparation.draft %}
+                <button type="button" class="settlement-work-badge" data-preparation-watch-open hidden
+                        aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
+                    По графику <b data-preparation-watch-count>{{ preparation_watch_people|length }}</b>
+                </button>
                 {% if preparation_queue %}
                 <button type="button" class="settlement-work-badge" data-preparation-queue-open hidden
                         aria-haspopup="dialog" aria-controls="settlement-preparation-queue">
@@ -247,7 +252,7 @@
             </div>
         </section>
 
-        {% if housing_preparation.draft and preparation_queue %}
+        {% if housing_preparation.draft %}
         <section class="settlement-preparation-pick" data-preparation-queue-pick hidden aria-label="Подбор койки">
             <div class="settlement-preparation-pick-person">
                 <span data-preparation-queue-caption>Подбор койки</span>
@@ -457,6 +462,16 @@
 
     {% if housing_preparation.draft %}
         {% include "settlement/_preparation_editor.html" with board=housing_preparation.draft %}
+        <dialog class="settlement-room-panel settlement-preparation-editor" id="settlement-preparation-watch"
+                data-preparation-watch-list aria-labelledby="preparation-watch-title">
+            <header class="settlement-room-panel-header">
+                <div><h2 id="preparation-watch-title">Сотрудники вахты по графику</h2><p>{{ housing_preparation.next_label }} · Без койки в плане заезда</p></div>
+                <button type="button" class="settlement-room-panel-close" data-watch-dialog-close aria-label="Закрыть список">×</button>
+            </header>
+            <div class="settlement-room-panel-body" data-preparation-watch-rows>
+                {% include "settlement/_preparation_watch_people.html" %}
+            </div>
+        </dialog>
         {% if preparation_queue %}
         <dialog class="settlement-room-panel settlement-preparation-editor" id="settlement-preparation-queue"
                 data-preparation-queue data-decision-url="{% url 'settlement_preparation_arrival_decision' housing_preparation.draft.pk %}"
@@ -1275,8 +1290,8 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v7-project"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v59-external-data"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v10-queue-decision"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v60-watch-people"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v11-watch-people"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

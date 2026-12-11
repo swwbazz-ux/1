@@ -8,8 +8,10 @@ from django.db.models import Q
 from django.utils import timezone
 
 from assignments.housing_crew import housing_crew_shifts
+from users.excavator_machine_access import personnel_only
 from users.models import Employee, EmployeeAccess
 
+from .preparation_people import preparation_employee_profiles, preparation_excluded_people, preparation_watch_people
 from .models import HousingPreparation, PhysicalBed, PhysicalRoom
 
 
@@ -172,9 +174,9 @@ def assign_preparation_bed(*, board_id, data):
 
     employee = None
     if data['employee']:
-        employee = Employee.objects.filter(
+        employee = personnel_only(Employee.objects.filter(
             pk=data['employee'], is_active=True, status=Employee.Status.ACTIVE,
-        ).first()
+        )).first()
         if employee is None:
             raise ValidationError('Выберите действующего сотрудника из справочника.')
         if any(seat['employee'] == employee.pk for key, seat in board.beds.items() if key != code):

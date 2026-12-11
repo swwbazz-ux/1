@@ -17,6 +17,7 @@ from openpyxl import load_workbook
 from core.production_time import business_localtime, production_day_bounds
 from references.models import Dormitory
 from rotations.arrival_roster_parser import MAX_FILE_SIZE, validate_xlsx_archive
+from users.excavator_machine_access import personnel_only
 from users.models import Employee, PersonnelPosition
 
 from .control import (
@@ -741,19 +742,25 @@ def external_housing_card_exists(values):
     )
 
 
-def search_housing_subjects(query):
+def search_housing_subjects(query, *, employees_only=False):
     """Search the directory across departments and the existing external cards."""
     tokens = _name_key(query).split()
     if sum(map(len, tokens)) < 2 or len(query) > 100:
         return []
-    employees = Employee.objects.filter(is_active=True, status=Employee.Status.ACTIVE).order_by(
-        'full_name', 'pk',
-    ).values_list('pk', 'full_name', 'personnel_department__name', 'department',
-                  'personnel_position__name', 'position', 'personnel_number',
-                  'personnel_position__settlement_category')
-    cards = SettlementResident.objects.filter(employee_id__isnull=True, status='ACTIVE').order_by(
-        'full_name', 'pk',
-    ).values_list('pk', 'full_name', 'organization', 'position_title', 'resident_type', 'external_personnel_number')
+    employees = Employee.objects.filter(is_active=True, status=Employee.Status.ACTIVE)
+    if employees_only:
+        employees = personnel_only(employees)
+    employees = employees.order_by('full_name', 'pk').values_list(
+        'pk', 'full_name', 'personnel_department__name', 'department',
+        'personnel_position__name', 'position', 'personnel_number', 'personnel_position__settlement_category',
+    )
+    cards = SettlementResident.objects.none() if employees_only else SettlementResident.objects.filter(
+        employee_id__isnull=True, status='ACTIVE',
+    )
+    cards = cards.order_by('full_name', 'pk').values_list(
+        'pk', 'full_name', 'organization', 'position_title', 'resident_type', 'external_personnel_number',
+    )
+
     def relevance(full_name):
         name = _name_key(full_name)
         surname = name.split(' ', 1)[0]
@@ -781,7 +788,11 @@ def search_housing_subjects(query):
                 'personnel_number': number or '',
                 'kind': SettlementResident.ResidentType(resident_type).label,
             })
-    return sorted(results, key=lambda item: relevance(item["name"]))[:24]
+    def rank(item):
+        exact_number = _name_key(str(item['personnel_number'])) == ' '.join(tokens)
+        return (not exact_number, relevance(item['name']))
+
+    return sorted(results, key=rank)[:24]
 
 
 def _apply_review_decisions(rows, review):

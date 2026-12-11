@@ -1,4 +1,5 @@
 from datetime import timedelta
+from hashlib import sha256
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -15,10 +16,15 @@ from assignments import test_deputy_arrival_roster_routing as routing_fixture
 from assignments.models import CrewPlan, CrewPlanSlot, CrewPlanStatus
 from core.production_time import business_localtime, production_work_date
 from references.models import Dormitory, Equipment, EquipmentType
-from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion
+from rotations.employee_watch_profile_changes import (
+    apply_employee_watch_profile_change, create_employee_watch_profile_change_draft,
+)
+from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion, EmployeeWatchProfileChange
 from shifts.models import WatchPeriod
-from users.models import EmployeeAccess, PersonnelPosition, WatchComposition, WorkSchedule
+from users.models import EmployeeAccess, PersonnelPosition, Role, WatchComposition, WorkSchedule
+from users.schedule_watches import SCHEDULE_DESIGNATIONS
 
+from .housing_preparation import preparation_watch_people
 from .housing_watch import operator_plan, watch_slots, watch_title
 from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementWatchTemplate, WatchHousingPlan
 from .preparation_import import preparation_import_storage, preparation_queue
@@ -268,6 +274,245 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(board.state, HousingPreparation.State.DRAFT)
         self.assertEqual(board.beds, {})
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), before)
+
+    def recognize_test_deputies(self):
+        test_identities = {}
+        for deputy, number, scope in ((self.outgoing_deputy, 'QA-01', ('1', '2')),
+                                      (self.incoming_deputy, 'QA-02', ('3', '4'))):
+            deputy.personnel_number = number
+            deputy.save(update_fields=['personnel_number'])
+            name = ' '.join(deputy.full_name.casefold().split())
+            identity = f'{deputy.personnel_number or ""}|{name}'
+            test_identities[sha256(identity.encode()).hexdigest()] = scope
+        self.enterContext(patch.dict('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', test_identities))
+
+    def schedule_employee(self, code, brigade, *, number, name=None, **fields):
+        schedule, _ = WorkSchedule.objects.get_or_create(
+            code=code, defaults={'name': SCHEDULE_DESIGNATIONS[code],
+                                 'brigade_count': 2 if code.startswith('schedule_11') else 4},
+        )
+        return self._employee(name or f'Сотрудник проверки {number}', personnel_number=number,
+                              work_schedule=schedule, brigade_number=brigade, **fields)
+
+    def search_result(self, employee, board=None):
+        params = {'q': employee.personnel_number}
+        if board:
+            params['preparation'] = board.pk
+        result = self.client.get(reverse('settlement_bed_checkin_people'), params)
+        self.assertEqual(result.status_code, 200)
+        return next(row for row in result.json()['results'] if row['id'] == f'employee:{employee.pk}')
+
+    def test_schedule_list_uses_incoming_deputy_and_all_four_schedule_variants(self):
+        self.recognize_test_deputies()
+        board = self.create_board()
+        expected = {'Арбузов': set(), 'Косарев': set()}
+        schedule_crews = {
+            'schedule_11': ('Косарев', 'Арбузов'),
+            'schedule_11_1_2026': ('Арбузов', 'Косарев'),
+            'schedule_12': ('Косарев', 'Косарев', 'Арбузов', 'Арбузов'),
+            'schedule_12_1_2026': ('Арбузов', 'Арбузов', 'Косарев', 'Косарев'),
+        }
+        for index, (code, crews) in enumerate(schedule_crews.items()):
+            for brigade, crew in enumerate(crews, start=1):
+                worker = self.schedule_employee(code, brigade, number=f'Q{index}{brigade}')
+                expected[crew].add(worker.pk)
+        inactive = self.schedule_employee('schedule_12', 2, number='Q-inactive', is_active=False)
+        dismissed = self.schedule_employee('schedule_12', 2, number='Q-dismissed',
+                                            dismissed_at=board.arrival_from - timedelta(days=1))
+        future_hire = self.schedule_employee('schedule_12', 2, number='Q-future',
+                                              hired_at=board.arrival_from + timedelta(days=1))
+        machine = self.schedule_employee('schedule_12', 2, number='@excavator:8162')
+        unstructured = self._employee('Сотрудник только со свободным текстом', rotation='Бригада №2')
+        for deputy, crew in ((self.incoming_deputy, 'Косарев'), (self.outgoing_deputy, 'Арбузов')):
+            with self.subTest(crew=crew):
+                board.incoming_deputy = deputy
+                ids = {row['id'] for row in preparation_watch_people(board)}
+                self.assertEqual(ids & (expected['Арбузов'] | expected['Косарев']), expected[crew])
+                self.assertFalse(ids & {inactive.pk, dismissed.pk, future_hire.pk, machine.pk, unstructured.pk})
+
+        # A namesake with another personnel number does not inherit the deputy's identity.
+        board.incoming_deputy = self._employee(self.incoming_deputy.full_name, personnel_number='Q-deputy')
+        board.save(update_fields=['incoming_deputy'])
+        self.assertEqual(preparation_watch_people(board), [])
+        self.assertIsNone(self.search_result(worker, board)['watch_matches'])
+
+    def test_schedule_and_manual_pickers_use_personnel_id_and_refresh_after_each_bed_change(self):
+        self.recognize_test_deputies()
+        board = self.create_board()
+        same_name = 'Однофамилец Тестовый Сотрудник'
+        other = self.schedule_employee('schedule_11', 2, number='186', name=same_name)
+        incoming = self.schedule_employee('schedule_12', 2, number='1228', name=same_name)
+        unknown = self._employee('Неуточнённый профиль', personnel_number='Q-unknown')
+        baseline = list(EmployeeBedOccupancy.objects.values())
+        map_page = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+        for mark in ('data-preparation-watch-open', 'data-preparation-queue-open', 'data-preparation-query'):
+            self.assertContains(map_page, mark)
+        rows = {row['id']: row for row in map_page.context['preparation_watch_people']}
+        self.assertEqual(rows[incoming.pk]['number'], '1228')
+        self.assertNotIn(other.pk, rows)
+        for worker, label, matches in (
+            (other, 'Вахта Арбузова', False), (incoming, 'Вахта Косарева', True),
+        ):
+            result = self.search_result(worker, board)
+            self.assertEqual((result['schedule'], result['brigade']), (worker.work_schedule.name, 2))
+            self.assertEqual(result['watch_label'], label)
+            self.assertIs(result['watch_matches'], matches)
+        self.assertIsNone(self.search_result(unknown, board)['watch_matches'])
+        self.assertTrue({'watch_label', 'watch_matches', 'schedule', 'brigade'}.isdisjoint(
+            self.search_result(other),
+        ))
+
+        search_url = reverse('settlement_bed_checkin_people')
+        self.assertEqual(Client().get(search_url, {'q': '186', 'preparation': board.pk}).status_code, 403)
+        url = reverse('settlement_preparation_bed', args=[board.pk])
+        first, second = [bed.stable_id for bed in self.beds[:2]]
+        payload = {'revision': board.revision, 'bed': first, 'employee': other.pk, 'shift': 'day'}
+        self.assertEqual(Client().post(url, payload).status_code, 403)
+        manual = self.client.post(url, payload)
+        self.assertEqual(manual.status_code, 200)
+        self.assertEqual(manual.json()['seat']['personnel_number'], '186')
+        marker = f'data-queue-person="{incoming.pk}"'
+        self.assertIn(marker, manual.json()['watch_people_rows'])
+        payload.update(revision=manual.json()['revision'], bed=second, employee=incoming.pk)
+        selection = self.client.post(url, payload)
+        self.assertEqual(selection.status_code, 200)
+        self.assertNotIn(marker, selection.json()['watch_people_rows'])
+        self.assertEqual(self.client.post(url, payload).status_code, 409)
+        duplicate = {**payload, 'revision': selection.json()['revision'], 'bed': self.beds[2].stable_id}
+        self.assertEqual(self.client.post(url, duplicate).status_code, 409)
+        board.refresh_from_db()
+        self.assertEqual({bed: seat['employee'] for bed, seat in board.beds.items()},
+                         {first: other.pk, second: incoming.pk})
+        cleared = self.client.post(url, {**payload, 'revision': board.revision, 'employee': ''})
+        self.assertEqual(cleared.status_code, 200)
+        self.assertIn(marker, cleared.json()['watch_people_rows'])
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), baseline)
+        board.state = HousingPreparation.State.ARCHIVED
+        board.save(update_fields=['state'])
+        self.assertEqual(self.client.get(search_url, {'q': '1228', 'preparation': board.pk}).status_code, 404)
+
+    def test_preparation_watch_changes_only_on_applied_official_period_start(self):
+        self.recognize_test_deputies()
+        board = self.create_board()
+        worker = self.schedule_employee('schedule_11', 2, number='186', watch_composition=self.composition)
+        schedule, _ = WorkSchedule.objects.get_or_create(
+            code='schedule_11_1_2026', defaults={'name': 'График №11/1', 'brigade_count': 2},
+        )
+        period = WatchPeriod.objects.create(
+            name='Официальный перевод QA', watch_composition=self.target.watch_composition,
+            starts_on=board.arrival_from, ends_on=board.arrival_from + timedelta(days=14),
+        )
+        decision = create_employee_watch_profile_change_draft(
+            employee_id=worker.pk, effective_watch_period_id=period.pk,
+            new_work_schedule_id=schedule.pk, new_brigade_number=2,
+            new_watch_composition_id=period.watch_composition_id,
+            basis_kind=EmployeeWatchProfileChange.BasisKind.OFFICIAL_ORDER, basis_number='QA-186',
+            basis_date=self.today, basis='Проверочный перевод на заезд.', actor_access_id=self.timekeeper_access.pk,
+        )
+        self.assertNotIn(worker.pk, {r['id'] for r in preparation_watch_people(board)})
+        self.assertIs(self.search_result(worker, board)['watch_matches'], False)
+        apply_employee_watch_profile_change(change_id=decision.pk, actor_access_id=self.timekeeper_access.pk)
+        row = next(r for r in preparation_watch_people(board) if r['id'] == worker.pk)
+        self.assertEqual((row['schedule'], row['brigade']), (schedule.name, 2))
+        self.assertIs(self.search_result(worker, board)['watch_matches'], True)
+        board.arrival_from -= timedelta(days=1)
+        board.save(update_fields=['arrival_from'])
+        self.assertNotIn(worker.pk, {r['id'] for r in preparation_watch_people(board)})
+        earlier = self.search_result(worker, board)
+        self.assertEqual((earlier['watch_label'], earlier['schedule']), ('Вахта Арбузова', worker.work_schedule.name))
+        self.assertIs(earlier['watch_matches'], False)
+        worker.refresh_from_db()
+        self.assertEqual(worker.work_schedule.code, 'schedule_11')
+
+    def test_arrival_queue_and_schedule_picker_handle_same_names_and_exclusion_by_id(self):
+        self.recognize_test_deputies()
+        board = self.create_board()
+        linked = self.schedule_employee('schedule_12', 2, number='1228')
+        twins = [self.schedule_employee('schedule_12', 2, name='Совпадение Учебное', number=n)
+                 for n in ('Q-601', 'Q-602')]
+        workbook = Workbook()
+        workbook.active.append(['ФИО', 'Таб. №'])
+        workbook.active.append([linked.full_name, linked.personnel_number])
+        workbook.active.append([twins[0].full_name, ''])
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+        self.client.post(reverse('next_housing_import') + '?source=arrivals', {
+            'action': 'preview', 'arrivals': SimpleUploadedFile('preparation-qa.xlsx', data.getvalue()),
+        })
+        page = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+        queue = page.context['preparation_queue']
+        exact, ambiguous = queue['rows']
+        self.assertEqual(exact['employee']['id'], linked.pk)
+        self.assertFalse(exact['verify_identity'])
+        self.assertTrue(ambiguous['verify_identity'])
+        self.assertEqual({row['id'] for row in ambiguous['choices']}, {t.pk for t in twins})
+        ids = {row['id'] for row in page.context['preparation_watch_people']}
+        self.assertNotIn(linked.pk, ids)
+        self.assertTrue({t.pk for t in twins}.issubset(ids))
+        decision_url = reverse('settlement_preparation_arrival_decision', args=[board.pk])
+        seat_url = reverse('settlement_preparation_bed', args=[board.pk])
+        payload = {'revision': board.revision, 'bed': self.beds[1].stable_id, 'employee': linked.pk}
+        excluded = self.client.post(decision_url, {
+            'key': exact['key'], 'action': 'exclude', 'revision': queue['revision'],
+        })
+        self.assertEqual(excluded.status_code, 200)
+        self.assertNotIn(f'data-queue-person="{linked.pk}"', excluded.json()['watch_people_rows'])
+        self.assertIn(f'data-queue-person="{twins[0].pk}"', excluded.json()['watch_people_rows'])
+        queue = preparation_queue(board)
+        self.assertNotIn(linked.pk, {r['id'] for r in preparation_watch_people(board, queue)})
+        result = self.search_result(linked, board)
+        self.assertIs(result['can_pick'], False)
+        self.assertIn('Не заезжает', result['pick_reason'])
+        denied = self.client.post(seat_url, payload)
+        self.assertEqual(denied.status_code, 409)
+        self.assertIn('Не заезжает', denied.json()['error'])
+        board.refresh_from_db()
+        self.assertEqual(board.beds, {})
+        restored = self.client.post(decision_url, {
+            'key': exact['key'], 'action': 'restore', 'revision': queue['revision'],
+        })
+        self.assertEqual(restored.status_code, 200)
+        self.assertNotIn(f'data-queue-person="{linked.pk}"', restored.json()['watch_people_rows'])
+        self.assertIs(self.search_result(linked, board)['can_pick'], True)
+        queue = preparation_queue(board)
+        chosen = self.client.post(seat_url, {
+            **payload, 'arrival_key': exact['key'], 'arrival_revision': queue['revision'],
+        })
+        self.assertEqual(chosen.status_code, 200)
+        self.assertEqual(chosen.json()['seat']['id'], linked.pk)
+        self.assertNotIn(f'data-queue-person="{linked.pk}"', chosen.json()['watch_people_rows'])
+        for person in twins:
+            self.assertIn(f'data-queue-person="{person.pk}"', chosen.json()['watch_people_rows'])
+        duplicate = {**payload, 'bed': self.beds[2].stable_id, 'revision': chosen.json()['revision']}
+        self.assertEqual(self.client.post(seat_url, duplicate).status_code, 409)
+
+    def test_manual_picker_preserves_clerk_access_and_accepts_real_staff_with_admin_role(self):
+        self.recognize_test_deputies()
+        board = self.create_board()
+        admin = self.schedule_employee('schedule_12', 2, number='Q-admin')
+        role, _ = Role.objects.get_or_create(code='admin', defaults={'name': 'Администратор'})
+        EmployeeAccess.objects.create(employee=admin, role=role, access_code='qa-housing-admin',
+                                      status=EmployeeAccess.Status.ACTIVATED)
+        machine = self.schedule_employee('schedule_12', 2, number='@excavator:8162')
+        self.assertFalse({admin.pk, machine.pk} & {r['id'] for r in preparation_watch_people(board)})
+        self.assertIs(self.search_result(admin, board)['can_pick'], True)
+        search_url = reverse('settlement_bed_checkin_people')
+        params = {'q': machine.personnel_number, 'preparation': board.pk}
+        self.assertNotIn(f'employee:{machine.pk}', {r['id'] for r in self.client.get(search_url, params).json()['results']})
+        seat_url = reverse('settlement_preparation_bed', args=[board.pk])
+        payload = {'revision': board.revision, 'bed': self.beds[0].stable_id, 'employee': machine.pk}
+        self.assertEqual(self.client.post(seat_url, payload).status_code, 409)
+        payload['employee'] = admin.pk
+        denied = Client()
+        session = denied.session
+        session['employee_access_id'] = self.timekeeper_access.pk
+        session.save()
+        self.assertEqual(denied.get(search_url, {'q': admin.personnel_number, 'preparation': board.pk}).status_code, 403)
+        self.assertEqual(denied.post(seat_url, payload).status_code, 403)
+        placed = self.client.post(seat_url, payload)
+        self.assertEqual(placed.status_code, 200)
+        self.assertEqual(placed.json()['seat']['id'], admin.pk)
 
     def test_fill_empty_map_without_calendar_or_checkout(self):
         initial = list(EmployeeBedOccupancy.objects.values())
