@@ -58,7 +58,7 @@
                         {% elif source_board.arrival_from > current_production_date %}
                             <small>Перенос станет доступен {{ source_board.arrival_from|date:"d.m.Y" }}.</small>
                         {% else %}
-                            <small>Вся техника, обе смены. Без перетаскивания — через меню «Действия».</small>
+                            <small>Вся техника, обе смены.</small>
                         {% endif %}
                     </div>
                 {% elif source_board.state == 'draft' %}
@@ -122,10 +122,6 @@
                 <details class="deputy-aux-actions" data-deputy-aux-actions>
                     <summary class="admin-button admin-button-secondary">Действия</summary>
                     <div class="deputy-aux-options">
-                        {% if source_placement_url and not placement_snapshot %}
-                        <button type="button" data-deputy-watch-transfer aria-haspopup="dialog"
-                                aria-controls="deputy-watch-transfer-dialog">Перенести всю вахту</button>
-                        {% endif %}
                         <a class="deputy-export-button" href="#" data-export-excel
                            aria-label="Скачать расстановку в Excel для печати"
                            aria-disabled="true" title="Скачать Excel для печати">Скачать Excel</a>
@@ -472,6 +468,6 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261211-whole-watch" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261211-watch-drag" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}
