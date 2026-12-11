@@ -92,12 +92,13 @@ _LEGACY_LONG_NAME = re.compile(
 
 def _legacy_schedule_code(title, catalogue):
     key = _schedule_key(title)
-    if key in catalogue:
-        return catalogue[key]
     match = _LEGACY_LONG_NAME.fullmatch(key)
-    if match and (match[3], match[4]) == {'11': ('1', '2'), '12': ('2', '4')}[match[1]]:
-        return f'schedule_{match[1]}' + ('_1_2026' if match[2] else '')
-    return None
+    if not match:
+        return catalogue.get(key)
+    if (match[3], match[4]) != {'11': ('1', '2'), '12': ('2', '4')}[match[1]]:
+        return None
+    code = f'schedule_{match[1]}' + ('_1_2026' if match[2] else '')
+    return code if catalogue.get(key, code) == code else None
 
 
 def _classify(board, people, scope):
