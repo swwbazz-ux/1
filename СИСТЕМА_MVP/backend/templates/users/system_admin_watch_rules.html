@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}Графики и бригады вахт{% endblock %}
 {% block extra_head %}{{ block.super }}
-<link rel="stylesheet" href="{% static 'css/admin-watch-rules.css' %}?v=1">
+<link rel="stylesheet" href="{% static 'css/admin-watch-rules.css' %}?v=2">
 {% endblock %}
 {% block reference_heading %}<h1 class="watch-rules-heading">Графики и бригады вахт</h1>{% endblock %}
 {% block reference_back %}{% url 'system_admin_references' %}{% endblock %}
@@ -24,7 +24,7 @@
         </div>
         <div><strong>Кто занимает должности сейчас</strong>
         <dl class="watch-rule-holders">
-            {% for seat in seats %}<div><dt>{{ seat.watch }} · {{ seat.label }}</dt><dd>{% if seat.person %}{{ seat.person.full_name }}{% else %}Вакансия{% endif %}</dd></div>{% endfor %}
+            {% for seat in seats %}<div><dt>{{ seat.watch }} · {{ seat.position }}</dt><dd>{% if seat.person %}{{ seat.person.full_name }}{% else %}Вакансия{% endif %}</dd></div>{% endfor %}
         </dl></div>
     </section>
     <section class="references-control-card watch-rule-list" aria-labelledby="watch-rules-heading">

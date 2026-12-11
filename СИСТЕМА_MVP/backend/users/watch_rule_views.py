@@ -9,13 +9,44 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from .deputy_seats import seat_label, seat_rows
+from .deputy_seats import seat_holder, seat_label
 from .schedule_watches import SCHEDULE_DESIGNATIONS, WATCH_LABELS
 from .views import require_admin_access
 from .watch_rules import save_watch_rules, watch_rule_editor
 
 
-def _schedule_rows(editor):
+def _watch_choice_label(watch, person):
+    name_parts = person.full_name.split(maxsplit=1) if person else []
+    if not name_parts:
+        return f'{watch} · вакансия'
+    surname = name_parts[0]
+    # Use the genitive for common surname endings and preserve other names as entered.
+    if surname.isalpha():
+        for ending, replacement in (
+            ('ова', 'овой'), ('ева', 'евой'), ('ина', 'иной'), ('ына', 'ыной'),
+            ('ов', 'ова'), ('ев', 'ева'), ('ин', 'ина'), ('ын', 'ына'),
+            ('ский', 'ского'), ('цкий', 'цкого'), ('ская', 'ской'), ('цкая', 'цкой'),
+        ):
+            if surname.casefold().endswith(ending):
+                number = watch.removeprefix('Вахта ')
+                return f'Вахта {surname[:-len(ending)]}{replacement} · {number}'
+    return f'{watch} · {surname}'
+
+
+def _watch_choices():
+    choices = {}
+    for code, watch in WATCH_LABELS.items():
+        person = seat_holder(code)
+        choices[code] = {
+            'watch': watch,
+            'position': seat_label(code),
+            'person': person,
+            'choice_label': _watch_choice_label(watch, person),
+        }
+    return choices
+
+
+def _schedule_rows(editor, labels):
     rows = []
     for schedule in editor['schedules']:
         code = schedule['code']
@@ -25,10 +56,10 @@ def _schedule_rows(editor):
         for number in range(1, schedule['brigade_count'] + 1):
             seat = values.get(number, '')
             brigades.append({'number': number, 'value': seat or whole,
-                             'label': WATCH_LABELS.get(seat, 'Без привязки')})
+                             'label': labels.get(seat, 'Без привязки')})
         rows.append({**schedule, 'title': SCHEDULE_DESIGNATIONS.get(code, schedule['name']),
                      'mode': whole or ('split' if any(values.values()) else 'unset'),
-                     'whole_label': WATCH_LABELS.get(whole), 'brigades': brigades})
+                     'whole_label': labels.get(whole), 'brigades': brigades})
     order = {code: index for index, code in enumerate(SCHEDULE_DESIGNATIONS)}
     return sorted(rows, key=lambda row: (order.get(row['code'], len(order)), row['name'].casefold()))
 
@@ -94,10 +125,10 @@ def system_admin_watch_rules_view(request):
                       f'{title} — действующее назначение уже совпадает с выбранным.')
             messages.success(request, notice)
             return redirect(reverse('system_admin_watch_rules') + '?' + urlencode({'date': day.isoformat()}) + '#rule-' + code)
-    seats = [{'watch': WATCH_LABELS[row.code], 'label': seat_label(row.code), 'person': row.employee}
-             for row in seat_rows()]
+    choices = _watch_choices()
+    labels = {code: seat['choice_label'] for code, seat in choices.items()}
     return render(request, 'users/system_admin_watch_rules.html', {
-        'access': access, 'day': day, 'editor': editor, 'schedule_rows': _schedule_rows(editor), 'seats': seats,
-        'watch_choices': WATCH_LABELS.items(), 'can_edit': day >= today and raw_day == day.isoformat(),
+        'access': access, 'day': day, 'editor': editor, 'schedule_rows': _schedule_rows(editor, labels), 'seats': choices.values(),
+        'watch_choices': labels.items(), 'can_edit': day >= today and raw_day == day.isoformat(),
         'form_error': error, 'open_code': code,
     }, status=status)

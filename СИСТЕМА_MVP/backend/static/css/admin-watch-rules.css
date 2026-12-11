@@ -19,13 +19,14 @@
 .watch-rule-row summary::-webkit-details-marker { display: none; }
 .watch-rule-row summary strong, .watch-rule-source { overflow-wrap: anywhere; }
 .watch-rule-distribution { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.watch-rule-distribution > span { white-space: nowrap; }
+.watch-rule-distribution > span { max-width: 100%; overflow-wrap: anywhere; }
 .watch-rule-edit { text-decoration: underline; text-underline-offset: .15em; font-weight: 600; }
 .watch-rule-form { display: grid; gap: 10px; padding: 8px 0 16px; }
 .watch-rule-form label { display: grid; gap: 4px; font-weight: 600; }
 .watch-rule-form > label { max-width: 25rem; }
 .watch-rule-form button { justify-self: start; }
 .watch-rule-brigades { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.watch-rule-brigades label { min-width: 0; max-width: 100%; }
 .watch-rule-form:has(select[name="mode"] option:checked:not([value="split"])) .watch-rule-brigades { display: none; }
 .watch-rules-notice { margin: 0; padding: 10px 12px; border-inline-start: 3px solid var(--admin-green); background: var(--admin-panel); }
 .watch-rules-notice.is-error { border-color: var(--admin-red); }

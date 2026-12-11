@@ -1,13 +1,3 @@
-СИСТЕМА_MVP/backend/assignments/housing_crew.py
-СИСТЕМА_MVP/backend/settlement/housing_preparation.py
-СИСТЕМА_MVP/backend/settlement/personnel_categories.py
-СИСТЕМА_MVP/backend/settlement/views.py
-СИСТЕМА_MVP/backend/static/css/settlement-clerk.css
-СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
-СИСТЕМА_MVP/backend/static/js/settlement-housing-watch.js
-СИСТЕМА_MVP/backend/templates/clerk/base.html
-СИСТЕМА_MVP/backend/templates/settlement/_map_bed.html
-СИСТЕМА_MVP/backend/templates/settlement/_preparation_bed.html
-СИСТЕМА_MVP/backend/templates/settlement/_preparation_editor.html
-СИСТЕМА_MVP/backend/templates/settlement/_preparation_queue_rows.html
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
+СИСТЕМА_MVP/backend/static/css/admin-watch-rules.css
+СИСТЕМА_MVP/backend/templates/users/system_admin_watch_rules.html
+СИСТЕМА_MVP/backend/users/watch_rule_views.py

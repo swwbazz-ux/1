@@ -5,7 +5,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import test_employee_card_unified as fixture
-from .models import WorkSchedule
+from .models import DeputySeat, Employee, WorkSchedule
 from .watch_rules import watch_rule_editor, watch_rules_on
 
 
@@ -33,6 +33,27 @@ class WatchRuleScreenTests(TestCase):
         conflict = self.client.post(self.url, {**data, 'mode': 'a'})
         self.assertContains(conflict, 'уже изменились', status_code=409)
         self.assertEqual(watch_rules_on(self.day)['qa_17'], {0: 'b'})
+
+    def test_brigade_choices_display_current_card_surname_and_vacancy(self):
+        deputy = Employee.objects.create(full_name='Смирнов Иван Иванович', is_active=True,
+                                         status=Employee.Status.ACTIVE)
+        DeputySeat.objects.update_or_create(code='b', defaults={'employee': deputy})
+        DeputySeat.objects.update_or_create(code='a', defaults={'employee': None})
+        rules_before = watch_rules_on(self.day)
+
+        view = self.client.get(self.url, {'date': self.day})
+        self.assertContains(view, 'Бригада №1 — Вахта Смирнова · №2')
+        self.assertContains(view, '<option value="b" selected>Вахта Смирнова · №2</option>', html=True)
+        self.assertContains(view, 'Весь график — Вахта Смирнова · №2')
+        self.assertContains(view, 'Вахта №1 · вакансия')
+
+        replacement = Employee.objects.create(full_name='Орлова Анна Петровна', is_active=True,
+                                               status=Employee.Status.ACTIVE)
+        DeputySeat.objects.filter(code='b').update(employee=replacement)
+        reloaded = self.client.get(self.url, {'date': self.day})
+        self.assertContains(reloaded, 'Бригада №1 — Вахта Орловой · №2')
+        self.assertNotContains(reloaded, 'Смирнов')
+        self.assertEqual(watch_rules_on(self.day), rules_before)
 
     def test_partial_split_post_and_past_edit_do_not_clear_any_cell(self):
         before = watch_rule_editor(self.day)
