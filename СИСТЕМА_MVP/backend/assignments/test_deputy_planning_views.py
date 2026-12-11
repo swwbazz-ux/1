@@ -2162,6 +2162,53 @@ class DeputyPlanningViewTests(TestCase):
             self.assertIn('нет согласованного продления', denied.json()['error'])
             self.assertFalse(plan.slots.filter(employee=other).exists())
 
+    def test_legacy_1c_schedules_scope_deputy_candidates_and_keep_assigned_equipment(self):
+        day = production_work_date()
+        old11 = 'График №11/1 (1 сменный, 2-х бригадный) (вахта 30 дней) Бригада №2'
+        old12 = 'График сменности №12/1 (2-х сменный, 4-х бригадный)(30 дней, 30 ночей) Бригада №3'
+        workers = []
+        rotations = (
+            old11, old12, old11.replace('/1', ''), old12.replace('/1', ''), old11 + ', затем Бригада №1',
+            'Дневная смена, бригада 2', 'Участок А Бригада №3',
+        )
+        for i, rotation in enumerate(rotations):
+            person, _ = self.create_employee_with_access(
+                f'Водитель из кадрового списка {i}', self.driver_role, phone=f'+7900000610{i}',
+                access_code=f'97100{i}', rotation=rotation,
+            )
+            workers.append(person.pk)
+        booked, _ = self.create_employee_with_access(
+            'Назначенный водитель из кадрового списка', self.driver_role, phone='+79000006110',
+            access_code='971010', rotation=old11,
+        )
+        assignment, _ = set_active_equipment_assignment(
+            employee=booked, role=self.driver_role, equipment=self.truck_2, shift_type=WorkShiftType.SHIFT_2,
+            assigned_by=self.deputy,
+        )
+        plan = self.create_draft()
+        identity = sha256(f'|{self.deputy.full_name.casefold()}'.encode()).hexdigest()
+        arbuzov = {workers[2], workers[3], workers[5]}
+        kosarev = {workers[0], workers[1], workers[6]}
+        for scope, expected in [(('1', '2'), arbuzov), (('3', '4'), kosarev)]:
+            with self.subTest(scope=scope), patch(
+                'assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {identity: scope},
+            ):
+                board = self.client.get(reverse('deputy_mining_manager_placement')).context['planning_payload']
+                search = self.client.get(reverse('deputy_placement_people'), {'date': day.isoformat()}).json()
+                self.assertEqual({row['id'] for row in board['employees']}.intersection(workers), expected)
+                self.assertEqual({row['id'] for row in search['people']}.intersection(workers), expected)
+                denied = self.client.post(reverse('deputy_mining_manager_slot'), {
+                    'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
+                    'shift_type': WorkShiftType.SHIFT_1, 'employee_id': workers[4],
+                }, content_type='application/json')
+                self.assertEqual(denied.status_code, 400, denied.content)
+                self.assertTrue(plan.slots.filter(
+                    employee=booked, equipment=self.truck_2, shift_type=WorkShiftType.SHIFT_2,
+                ).exists())
+                assignment.refresh_from_db()
+                self.assertIsNone(assignment.ended_at)
+                self.assertEqual(assignment.equipment_id, self.truck_2.pk)
+
     def test_mixed_schedules_follow_applied_profile_on_plan_date_for_display_and_writes(self):
         from rotations.employee_watch_profile_changes import (
             apply_employee_watch_profile_change, create_employee_watch_profile_change_draft, watch_profiles_on_date,
@@ -2172,9 +2219,7 @@ class DeputyPlanningViewTests(TestCase):
         today = production_work_date()
         start = timezone.localdate() + timedelta(days=3)
         regular = WorkSchedule.objects.get(code='schedule_12')
-        rewatch, _ = WorkSchedule.objects.get_or_create(
-            code='schedule_12_1_2026', defaults={'name': 'График №12/1 для расстановки', 'brigade_count': 4},
-        )
+        legacy_rotation = 'График №12/1 Бригада №1'
         composition = WatchComposition.objects.create(name='Состав для проверки перевода', code='test-transfer-watch')
         previous = WatchComposition.objects.create(name='Состав до перевода', code='test-previous-watch')
         WatchPeriod.objects.create(name='Заезд прежнего состава', starts_on=start, ends_on=start + timedelta(days=29),
@@ -2189,11 +2234,11 @@ class DeputyPlanningViewTests(TestCase):
         )
         before, _ = self.create_employee_with_access(
             'Сотрудник Перед Переходом', self.driver_role, phone='+79000006012', access_code='970012',
-            work_schedule=rewatch, brigade_number=1,
+            rotation=legacy_rotation,
         )
         after, _ = self.create_employee_with_access(
             'Сотрудник После Перехода', self.driver_role, phone='+79000006013', access_code='970013',
-            work_schedule=regular, brigade_number=1, watch_composition=previous,
+            work_schedule=regular, brigade_number=1, watch_composition=previous, rotation=legacy_rotation,
         )
         for employee, brigade in [(before, 2), (after, 4)]:
             change = create_employee_watch_profile_change_draft(
@@ -2247,7 +2292,9 @@ class DeputyPlanningViewTests(TestCase):
             self.assertEqual(denied.status_code, 400, denied.content)
             self.autosave_slot(future, equipment=self.truck_2, shift_type=WorkShiftType.SHIFT_1, employee=after)
             before.refresh_from_db()
-            self.assertEqual((before.work_schedule_id, before.brigade_number), (rewatch.pk, 1))
+            self.assertEqual(
+                (before.work_schedule_id, before.brigade_number, before.rotation), (None, None, legacy_rotation),
+            )
 
     def test_move_reported_crew_keeps_warning_and_checks_source_and_target(self):
         person, _ = self.create_employee_with_access(

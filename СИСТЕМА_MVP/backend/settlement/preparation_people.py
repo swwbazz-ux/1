@@ -1,14 +1,12 @@
 """Read-only personnel suggestions for a housing preparation on its arrival date."""
-import re
-
 from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Trim
 
 from assignments.deputy_views import ALL_BRIGADES, _deputy_brigades
 from rotations.employee_watch_profile_changes import applied_watch_profile_changes_on, watch_profiles_on_date
 from users.excavator_machine_access import personnel_only
-from users.models import Employee, EmployeeAccess, WorkSchedule
-from users.schedule_watches import SCHEDULE_DESIGNATIONS, WATCH_BY_BRIGADE, deputy_brigade_numbers
+from users.models import Employee, EmployeeAccess
+from users.schedule_watches import WATCH_BY_BRIGADE, deputy_brigade_numbers
 
 
 def _identified_ids(rows):
@@ -61,64 +59,13 @@ def _admin_only():
             & ~Exists(other_roles))
 
 
-def _schedule_key(text):
-    return re.sub(r'\s*([№/])\s*', r'\1', ' '.join(text.casefold().split()))
-
-
-def _legacy_schedule_names():
-    names = {code: title for code, title in SCHEDULE_DESIGNATIONS.items()}
-    names.update(WorkSchedule.objects.filter(code__in=names).values_list('code', 'name'))
-    lookup = {}
-    for code, name in names.items():
-        for label in (name, SCHEDULE_DESIGNATIONS[code], SCHEDULE_DESIGNATIONS[code].removeprefix('График ')):
-            key = _schedule_key(label)
-            if key in lookup and lookup[key] != code:
-                lookup[key] = None
-            else:
-                lookup[key] = code
-    return lookup, names
-
-
-_LEGACY_PROFILE = re.compile(r'(.+?)[\s,;]+(?:бригада|бр\.?|б)\s*№?\s*([1-4])\s*\.?', re.I)
-
-
-# 1C exports predate the separate /1 schedule entries. Only accept the known shift
-# and crew counts for each number, with ordinary duration or changeover annotations.
-_LEGACY_LONG_NAME = re.compile(
-    r'график(?: сменности)?№(11|12)(/1)?\s*\(([12])(?:-?х)?\s+сменный,\s*([24])(?:-?х)?\s+бригадный\)'
-    r'(?:\s*\((?:перевахтовка|(?:вахта\s+)?\d+\s+дней(?:,\s*\d+\s+ночей)?)\))*',
-)
-
-
-def _legacy_schedule_code(title, catalogue):
-    key = _schedule_key(title)
-    match = _LEGACY_LONG_NAME.fullmatch(key)
-    if not match:
-        return catalogue.get(key)
-    if (match[3], match[4]) != {'11': ('1', '2'), '12': ('2', '4')}[match[1]]:
-        return None
-    code = f'schedule_{match[1]}' + ('_1_2026' if match[2] else '')
-    return code if catalogue.get(key, code) == code else None
-
-
 def _classify(board, people, scope):
     profiles = watch_profiles_on_date(board.arrival_from, people)
-    legacy = {pk for pk, profile in profiles.items()
-              if profile.work_schedule_id is None and profile.brigade_number is None and people[pk]['rotation']}
-    if legacy:
-        # A dated decision which cleared the structured profile supersedes the old free text as well.
-        legacy.difference_update(applied_watch_profile_changes_on(board.arrival_from).filter(
-            employee_id__in=legacy,
-        ).values_list('employee_id', flat=True))
-    if legacy:
-        legacy_names, labels = _legacy_schedule_names()
     result = {}
     for pk, profile in profiles.items():
         code, name, brigade = profile.schedule_code, profile.schedule_name, profile.brigade_number
-        if pk in legacy and (match := _LEGACY_PROFILE.fullmatch(people[pk]['rotation'].strip())):
-            code = _legacy_schedule_code(match[1], legacy_names)
-            if code:
-                name, brigade = labels[code], int(match[2])
+        if code and profile.brigade_code:
+            brigade = int(profile.brigade_code)
         watch = WATCH_BY_BRIGADE.get(code, {}).get(brigade, '')
         result[pk] = {
             'schedule': name, 'brigade': brigade, 'watch_label': watch,
@@ -130,7 +77,7 @@ def _classify(board, people, scope):
 def preparation_employee_profiles(board, employee_ids):
     if board is None:
         return {}
-    people = {row['pk']: row for row in _personnel(board).filter(pk__in=employee_ids).values('pk', 'rotation')}
+    people = list(_personnel(board).filter(pk__in=employee_ids).values_list('pk', flat=True))
     return _classify(board, people, _board_scope(board)) if people else {}
 
 
@@ -155,7 +102,7 @@ def preparation_watch_people(board, queue=None):
     people = {
         row['pk']: row for row in _personnel(board).exclude(_admin_only()).exclude(pk__in=occupied)
         .filter(baseline | Q(pk__in=decisions.values('employee_id')))
-        .order_by('full_name', 'pk').values('pk', 'full_name', 'personnel_number', 'rotation')
+        .order_by('full_name', 'pk').values('pk', 'full_name', 'personnel_number')
     }
     profiles = _classify(board, people, scope)
     return [

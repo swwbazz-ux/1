@@ -8,7 +8,7 @@ from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
 from shifts.models import WatchPeriod
-from users.schedule_watches import legacy_brigade_code
+from users.schedule_watches import legacy_watch_profiles
 from users.models import (
     Employee,
     EmployeeAccess,
@@ -1380,6 +1380,8 @@ def _replay_watch_profile(employee, applied_history):
 
 @dataclass(frozen=True, slots=True)
 class DatedEmployeeWatchProfile:
+    """IDs and brigade_number are structured values; text can supply display codes only."""
+
     work_schedule_id: int | None
     schedule_code: str
     schedule_name: str
@@ -1397,6 +1399,10 @@ def watch_profiles_on_date(work_date, employee_ids, *, strict=False):
     histories = {}
     for change in _watch_profile_history(work_date, people):
         histories.setdefault(change.employee_id, []).append(change)
+    legacy = legacy_watch_profiles({
+        pk: employee.rotation for pk, employee in people.items()
+        if pk not in histories and not employee.work_schedule_id and not employee.brigade_number and employee.rotation
+    })
     profiles = {}
     for pk, employee in people.items():
         schedule, brigade, composition_id = employee.work_schedule, employee.brigade_number, employee.watch_composition_id
@@ -1408,12 +1414,12 @@ def watch_profiles_on_date(work_date, employee_ids, *, strict=False):
                     raise
                 continue
             _, brigade, composition_id = profile
-        brigade_code = str(brigade) if brigade else ''
-        if not schedule and not brigade:
-            brigade_code = legacy_brigade_code(employee.rotation)
+        code, name, brigade_code = legacy.get(pk, (
+            schedule.code if schedule else '', schedule.name if schedule else '', str(brigade) if brigade else '',
+        ))
         profiles[pk] = DatedEmployeeWatchProfile(
             work_schedule_id=schedule.pk if schedule else None,
-            schedule_code=schedule.code if schedule else '', schedule_name=schedule.name if schedule else '',
+            schedule_code=code, schedule_name=name,
             brigade_number=brigade, brigade_code=brigade_code, watch_composition_id=composition_id,
         )
     return profiles
