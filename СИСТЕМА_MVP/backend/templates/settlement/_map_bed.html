@@ -19,6 +19,8 @@
         data-tooltip-shift-label="{{ bed.tooltip_shift_label }}"
         {% if bed.on_extension %}data-on-extension="true"{% endif %}
         data-work-label="{{ bed.work_label }}"
+        data-category-label="{{ bed.category_label }}"
+        data-job-label="{{ bed.position_label }}"
         data-work-caption="{{ bed.work_caption }}"
         data-assignment-warning="{{ bed.assignment_warning }}"
         data-category-exception="{{ bed.category_exception }}"
@@ -62,8 +64,9 @@
               aria-hidden="true">
             <strong>{{ bed.occupant_name }}</strong>
             {% include "settlement/_personnel_number.html" with number=bed.personnel_number only %}
-            {% if bed.tooltip_work_label %}<span>{{ bed.tooltip_work_label }}</span>{% endif %}
-            <strong>Смена: {{ bed.tooltip_shift_label }}</strong>
+            {% if bed.category_label %}<span>{{ bed.category_label }}{% if bed.position_label %} · {{ bed.position_label }}{% endif %}</span>{% endif %}
+            {% if bed.tooltip_work_label and bed.work_caption != "Должность" %}<span>{{ bed.tooltip_work_label }}</span>{% endif %}
+            <strong>{% if bed.tooltip_shift_label == 'Смена не указана' %}{{ bed.tooltip_shift_label }}{% else %}Смена: {{ bed.tooltip_shift_label }}{% endif %}</strong>
             {% if bed.assignment_warning %}<strong>{{ bed.assignment_warning }}</strong>{% endif %}
             {% if bed.category_exception %}<strong>{{ bed.category_exception }}</strong>{% endif %}
             {% if bed.on_extension %}<span class="settlement-bed-extension-label">На продлении</span>{% endif %}

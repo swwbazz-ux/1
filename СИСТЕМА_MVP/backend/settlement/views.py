@@ -135,6 +135,7 @@ from .models import (
 from .personnel_categories import (
     MISSING_CATEGORY,
     MISSING_CATEGORY_MESSAGE,
+    resident_profile_labels,
     ROOM_CATEGORY_CONFLICT,
     ROOM_CATEGORY_CONFLICT_MESSAGE,
 )
@@ -1170,6 +1171,10 @@ def _housing_work_by_resident(residents, occupancies, moment):
             elif change.watch_period_id:
                 shift_source = 'назначение на вахту'
             work.update(shift_label=shift, tooltip_shift_label=f'{shift} · {shift_source}')
+        if resident.employee_id:
+            work.update(resident_profile_labels(resident.employee))
+        else:
+            work.update(category_label='Внешний жилец', position_label='')
         result[resident.pk] = work
     return result
 
@@ -1582,6 +1587,7 @@ def settlement_map_assignments(request):
         'beds': {
             str(bed.active_occupancy.pk): {
                 'shiftLabel': bed.shift_label, 'tooltipShiftLabel': bed.tooltip_shift_label,
+                'categoryLabel': bed.category_label, 'jobLabel': bed.position_label,
                 'workCaption': bed.work_caption, 'workLabel': bed.work_label, 'tooltipWorkLabel': bed.tooltip_work_label,
                 'assignmentWarning': bed.assignment_warning, 'categoryException': bed.category_exception,
                 'occupied': 'true', 'occupancyId': str(bed.active_occupancy.pk),

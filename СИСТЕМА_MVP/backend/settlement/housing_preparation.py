@@ -7,7 +7,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from assignments.housing_crew import housing_crew_shifts
+from assignments.housing_crew import housing_crew_assignment_labels
 from users.deputy_seats import SEATS, employee_seat, seat_holder, seat_revision, seat_rows
 from users.excavator_machine_access import personnel_only
 from users.models import DeputySeat, Employee, EmployeeAccess
@@ -15,6 +15,7 @@ from users.schedule_watches import WATCH_LABELS
 
 from .preparation_people import preparation_employee_profiles, preparation_excluded_people, preparation_watch_people
 from .models import HousingPreparation, PhysicalBed, PhysicalRoom
+from .personnel_categories import resident_profile_labels
 
 
 SHIFT_LABELS = {'day': 'День', 'night': 'Ночь'}
@@ -95,20 +96,20 @@ def preparation_context(rooms, *, employee_photo_url):
     current_label = (
         watch_label(draft, incoming=False) if draft else watch_label(active) if active else ''
     )
-    employees = Employee.objects.in_bulk({
+    employees = Employee.objects.select_related('personnel_position').in_bulk({
         seat['employee'] for board in boards.values() for seat in board.beds.values()
     })
-    shifts = housing_crew_shifts([board.pk for board in boards.values()])
+    assignments = housing_crew_assignment_labels([board.pk for board in boards.values()])
     if draft or active:
         for room in rooms:
             room.prepared_occupied = 0
             for bed in room.beds.all():
                 if draft:
-                    person = _seat_display(draft.beds.get(bed.stable_id), employees, shifts=shifts, board_id=draft.pk)
+                    person = _seat_display(draft.beds.get(bed.stable_id), employees, assignments=assignments, board_id=draft.pk)
                     bed.prepared_map_bed = _map_bed(bed, person, employees, employee_photo_url)
                     room.prepared_occupied += bool(person)
                 if active:
-                    bed.prepared_active = _seat_display(active.beds.get(bed.stable_id), employees, shifts=shifts, board_id=active.pk)
+                    bed.prepared_active = _seat_display(active.beds.get(bed.stable_id), employees, assignments=assignments, board_id=active.pk)
             room.prepared_free = len(room.beds.all()) - room.prepared_occupied
     return {
         'draft': draft, 'active': active, 'current_label': current_label,
@@ -128,23 +129,27 @@ def _map_bed(bed, person, employees, photo_url):
         result.occupant_photo_url = photo_url(employees[person['id']])
         result.shift_label = person['shift_label']
         result.tooltip_shift_label = person['shift_label']
-        if person['crew_shift_label']:
-            result.tooltip_work_label = f"По расстановке: {person['crew_shift_label']}"
+        result.category_label = person['category_label']
+        result.position_label = person['position_label']
+        result.tooltip_work_label = person['assignment_label']
         result.preparation_shift = person['shift']
     return result
 
 
-def _seat_display(seat, employees, *, shifts=None, board_id=None):
+def _seat_display(seat, employees, *, assignments=None, board_id=None):
     employee = employees.get(seat['employee']) if seat else None
     if employee is None:
         return None
-    crew_shift = (shifts or {}).get((board_id, employee.pk))
+    slots = (assignments or {}).get((board_id, employee.pk), ())
+    assignment = ' / '.join(dict.fromkeys(label for label, _ in slots))
     parts = employee.full_name.split()
     return {
         'id': employee.pk, 'name': employee.full_name, 'personnel_number': employee.personnel_number or '',
         'initials': ''.join(part[0] for part in parts[:2]).upper(),
         'shift': seat['shift'], 'shift_label': SHIFT_LABELS.get(seat['shift'], 'Смена не указана'),
-        'crew_shift_label': SHIFT_LABELS.get(crew_shift, ''),
+        **resident_profile_labels(employee),
+        'crew_shift_label': ' / '.join(dict.fromkeys(shift for _, shift in slots)),
+        'assignment_label': f'По плану: {assignment}' if assignment else '',
     }
 
 
@@ -199,19 +204,19 @@ def assign_preparation_bed(*, board_id, data):
         board.beds[code] = board.beds.pop(source)
         if destination:
             board.beds[source] = destination
-        employees = Employee.objects.in_bulk({seat['employee'] for seat in (origin, destination) if seat})
+        employees = Employee.objects.select_related('personnel_position').in_bulk({seat['employee'] for seat in (origin, destination) if seat})
 
         board.revision += 1
         board.save(update_fields=['beds', 'revision'])
-        shifts = housing_crew_shifts([board.pk])
+        assignments = housing_crew_assignment_labels([board.pk])
         return (
-            board, _seat_display(origin, employees, shifts=shifts, board_id=board.pk),
-            _seat_display(destination, employees, shifts=shifts, board_id=board.pk),
+            board, _seat_display(origin, employees, assignments=assignments, board_id=board.pk),
+            _seat_display(destination, employees, assignments=assignments, board_id=board.pk),
         )
 
     employee = None
     if data['employee']:
-        employee = personnel_only(Employee.objects.filter(
+        employee = personnel_only(Employee.objects.select_related("personnel_position").filter(
             pk=data['employee'], is_active=True, status=Employee.Status.ACTIVE,
         )).first()
         if employee is None:
@@ -239,7 +244,7 @@ def assign_preparation_bed(*, board_id, data):
             board.beds.pop(code, None)
         board.revision += 1
         board.save(update_fields=['beds', 'revision'])
-    person = _seat_display(new_seat, {employee.pk: employee}, shifts=housing_crew_shifts([board.pk]),
+    person = _seat_display(new_seat, {employee.pk: employee}, assignments=housing_crew_assignment_labels([board.pk]),
                            board_id=board.pk) if employee else None
     return board, person, None
 

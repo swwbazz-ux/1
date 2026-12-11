@@ -175,10 +175,17 @@
             queueProfile.hidden = !source;
         }
 
+        let selectedCategory = "";
         function updateBedFitWarning() {
             const fit = queueSelection ? fitForBed(bed, form.elements.shift.value) : null;
-            fitWarning.textContent = fit?.message || "";
-            fitWarning.hidden = !fit?.message;
+            const room = bed.closest("[data-room-card]");
+            const others = Array.from(room.querySelectorAll('[data-bed][data-occupied="true"]')).filter(item => item !== bed);
+            const mismatch = selectedCategory === "Рабочий" && room.dataset.roomType === "itr" ||
+                others.some(item => ["Рабочий", "ИТР"].includes(item.dataset.categoryLabel) &&
+                    ["Рабочий", "ИТР"].includes(selectedCategory) && item.dataset.categoryLabel !== selectedCategory);
+            const messages = [mismatch ? "Проверьте категорию: рабочие и ИТР размещаются отдельно." : "", fit?.message];
+            fitWarning.textContent = messages.filter(Boolean).join(" ");
+            fitWarning.hidden = !fitWarning.textContent;
             submitButton.textContent = fit?.kind === "warning" ? "Сохранить с исключением" : "Сохранить в плане";
         }
 
@@ -335,7 +342,9 @@
             form.elements.shift.value = queueSelection && !queueSelection.queueAssigned ? queueShift.value : bed.dataset.preparationShift;
             form.elements.arrival_key.value = queueSelection?.queueKey || "";
             form.elements.arrival_revision.value = queueSelection?.queueRevision || "";
-            selection.textContent = bed.dataset.occupantName;
+            selectedCategory = queueSelection?.queueCategory || bed.dataset.categoryLabel || "";
+            window.settlementRoomResidentSummary(bed.closest("[data-room-card]"), dialog.querySelector("[data-room-resident-summary]"));
+            selection.textContent = [bed.dataset.occupantName, bed.dataset.categoryLabel, bed.dataset.jobLabel, bed.dataset.tooltipWorkLabel].filter(Boolean).join(" · ");
             if (queueSelection?.queuePerson) {
                 form.elements.employee.value = queueSelection.queuePerson;
                 selection.textContent = queueSelection.queueName;
@@ -367,6 +376,7 @@
             if (!room) return;
             form.hidden = true;
             roomPanel.hidden = false;
+            window.settlementRoomResidentSummary(room, dialog.querySelector("[data-room-resident-summary]"));
             title.textContent = "Комната " + room.dataset.roomNumber;
             address.textContent = ["КИС-" + room.dataset.dormitory, room.dataset.floor + " этаж"].join(" · ");
             roomConflict.textContent = roomButton.getAttribute("aria-description") || "";
@@ -377,6 +387,9 @@
                 button.className = "settlement-room-bed-card";
                 button.disabled = room.dataset.transferStatus !== "transferred";
                 button.textContent = item.dataset.bedNumber + " · " + (item.dataset.occupantName || (button.disabled ? "Недоступно" : "Свободно"));
+                if (item.dataset.occupied === "true") {
+                    button.textContent = [button.textContent, item.dataset.categoryLabel, item.dataset.jobLabel, item.dataset.tooltipWorkLabel].filter(Boolean).join(" · ");
+                }
                 if (!canChooseQueuedBed(item)) button.disabled = true;
                 button.addEventListener("click", () => selectBed(item));
                 return button;
@@ -400,6 +413,8 @@
             const sequence = ++requestNumber;
             form.elements.employee.value = "";
             selection.textContent = "";
+            selectedCategory = "";
+            updateBedFitWarning();
             error.textContent = "";
             results.replaceChildren();
             if (value.length < 2) return;
@@ -440,6 +455,8 @@
                         button.addEventListener("click", () => {
                             form.elements.employee.value = person.id.split(":")[1];
                             selection.textContent = button.textContent;
+                            selectedCategory = person.category_label;
+                            updateBedFitWarning();
                             results.replaceChildren();
                         });
                         results.append(button);
@@ -456,7 +473,8 @@
                 occupantName: person?.name ?? "", personnelNumber: person?.personnel_number ?? "",
                 preparationShift: person?.shift ?? "", shiftLabel: person?.shift_label ?? "",
                 tooltipShiftLabel: person?.shift_label ?? "", occupantPhotoUrl: person?.photo_url ?? "",
-                tooltipWorkLabel: person?.crew_shift_label ? "По расстановке: " + person.crew_shift_label : "",
+                categoryLabel: person?.category_label ?? "", jobLabel: person?.position_label ?? "",
+                tooltipWorkLabel: person?.assignment_label ?? "",
                 occupied: String(Boolean(person)),
             });
             root.dispatchEvent(new CustomEvent("settlement:preparation-updated", {detail: {bed: target}}));

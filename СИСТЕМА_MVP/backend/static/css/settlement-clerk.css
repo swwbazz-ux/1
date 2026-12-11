@@ -1510,7 +1510,9 @@
     z-index: 30;
     display: grid;
     width: max-content;
-    max-width: min(230px, calc(100vw - 24px));
+    max-width: min(28ch, calc(100vw - 24px));
+    text-align: start;
+    font-weight: normal;
     gap: calc(2 * var(--settlement-density-unit));
     padding: calc(7 * var(--settlement-density-unit));
     border: var(--settlement-line) solid color-mix(in srgb, var(--admin-cyan) 58%, var(--admin-line));
@@ -2174,6 +2176,19 @@
     color: var(--admin-ink);
     font-size: 22px;
     font-weight: 900;
+}
+
+[data-room-resident-summary] {
+    margin-block: .25rem;
+    color: var(--admin-muted);
+    font-size: .875rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+[data-room-resident-summary] summary {
+    cursor: pointer;
+    color: var(--admin-ink);
 }
 
 .settlement-room-panel-header p {

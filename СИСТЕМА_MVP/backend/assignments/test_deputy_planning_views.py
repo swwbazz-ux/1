@@ -396,7 +396,7 @@ class DeputyPlanningViewTests(TestCase):
         preparation_context(rooms, employee_photo_url=lambda _: '')
         preview_bed = next(bed for bed in rooms[0].beds.all() if bed.stable_id == 'qa-bed-1').prepared_map_bed
         self.assertEqual(preview_bed.preparation_shift, 'day')
-        self.assertEqual(preview_bed.tooltip_work_label, 'По расстановке: Ночь')
+        self.assertEqual(preview_bed.tooltip_work_label, f'По плану: {self.truck_2} · Ночь')
         occupancy_before = EmployeeBedOccupancy.objects.count()
         activate_preparation(board_id=future.pk, revision=future.revision, access=clerk_access)
         current.refresh_from_db()

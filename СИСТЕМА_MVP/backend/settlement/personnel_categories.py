@@ -23,6 +23,15 @@ def employee_settlement_category(employee):
     return None
 
 
+def resident_profile_labels(employee):
+    category = employee_settlement_category(employee)
+    position = employee.personnel_position.name if employee.personnel_position_id else employee.position
+    return {
+        'category_label': PersonnelPosition.SettlementCategory(category).label if category else 'Категория не указана',
+        'position_label': position or 'Должность не указана',
+    }
+
+
 def room_allows_personnel_category(room_type, category, roommate_categories=()):
     return (
         category is not None

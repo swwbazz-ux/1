@@ -67,6 +67,22 @@ def housing_crew_shifts(board_ids):
     return shifts
 
 
+def housing_crew_assignment_labels(board_ids):
+    labels = {}
+    slots = CrewPlanSlot.objects.filter(
+        plan__housing_preparation_id__in=board_ids,
+    ).filter(Q(employee__isnull=False) | Q(secondary_employee__isnull=False)).select_related(
+        'plan', 'equipment__equipment_type',
+    ).order_by('equipment_id', 'shift_type', 'pk')
+    for slot in slots:
+        shift = {'day': 'День', 'night': 'Ночь'}.get(slot.shift_type, '')
+        label = ' · '.join(filter(None, (str(slot.equipment), shift)))
+        for employee_id in (slot.employee_id, slot.secondary_employee_id):
+            if employee_id:
+                labels.setdefault((slot.plan.housing_preparation_id, employee_id), []).append((label, shift))
+    return labels
+
+
 def housing_crew_url(role_code, *, board=None):
     query = {'role': role_code}
     if board:

@@ -413,9 +413,12 @@
         var name = document.createElement("strong");
         name.textContent = bed.dataset.occupantName || "";
         var shift = document.createElement("strong");
-        shift.textContent = "Смена: " + (String(bed.dataset.tooltipShiftLabel || bed.dataset.shiftLabel || "").trim() || "Не указано");
+        var shiftText = bed.dataset.tooltipShiftLabel || bed.dataset.shiftLabel;
+        shift.textContent = !shiftText || shiftText === "Смена не указана" ? "Смена не указана" : "Смена: " + shiftText;
         hoverCard.replaceChildren(name, window.settlementPersonnelNumber(bed.dataset.personnelNumber));
-        if (bed.dataset.tooltipWorkLabel) {
+        var profile = [bed.dataset.categoryLabel, bed.dataset.jobLabel].filter(Boolean).join(" · ");
+        if (profile) hoverCard.appendChild(element("span", "", profile));
+        if (bed.dataset.tooltipWorkLabel && bed.dataset.workCaption !== "Должность") {
             var work = document.createElement("span");
             work.textContent = bed.dataset.tooltipWorkLabel;
             hoverCard.appendChild(work);
@@ -1012,8 +1015,32 @@
         return "Блок " + bed.dataset.blockLabel + " · " + bed.dataset.positionLabel;
     }
 
+    window.settlementRoomResidentSummary = function (room, container) {
+        var categories = new Map(), jobs = new Map();
+        room.querySelectorAll('[data-bed][data-occupied="true"]').forEach(function (item) {
+            var category = item.dataset.categoryLabel || "Категория не указана";
+            categories.set(category, (categories.get(category) || 0) + 1);
+            if (item.dataset.jobLabel) jobs.set(item.dataset.jobLabel, (jobs.get(item.dataset.jobLabel) || 0) + 1);
+        });
+        var counts = Array.from(categories, ([label, count]) => label + " × " + count);
+        var label = (room.dataset.roomType === "itr" ? "Комната ИТР. " : "") +
+            (counts.length ? "В комнате: " + counts.join(", ") : "В комнате пока никого.");
+        if (!jobs.size) {
+            container.textContent = label;
+            return;
+        }
+        var expanded = container.querySelector("details")?.open && container.dataset.roomId === room.dataset.roomId;
+        var details = document.createElement("details");
+        details.open = Boolean(expanded);
+        details.appendChild(element("summary", "", label + " · Должности (" + jobs.size + ")"));
+        for (const [job, count] of jobs) details.appendChild(element("div", "", job + " × " + count));
+        container.dataset.roomId = room.dataset.roomId;
+        container.replaceChildren(details);
+    };
+
     function renderBedCards() {
         if (!activeRoom || !panelBeds) return;
+        window.settlementRoomResidentSummary(activeRoom, panel.querySelector("[data-room-resident-summary]"));
         panelBeds.replaceChildren();
         var beds = selectedBed ? [selectedBed] : activeRoom.querySelectorAll("[data-bed]");
         beds.forEach(function (bed) {
@@ -1039,7 +1066,8 @@
                 addBedDetail(details, "Табельный номер", "", window.settlementPersonnelNumber(bed.dataset.personnelNumber, {label: false}));
                 addBedDetail(details, "День / ночь", bed.dataset.tooltipShiftLabel || bed.dataset.shiftLabel);
                 if (bed.dataset.shiftConflict) addBedDetail(details, "Конфликт смен", bed.dataset.shiftConflict);
-                addBedDetail(details, bed.dataset.workCaption || "Техника / должность", bed.dataset.workLabel);
+                addBedDetail(details, "Категория и должность", [bed.dataset.categoryLabel, bed.dataset.jobLabel].filter(Boolean).join(" · "));
+                if (bed.dataset.workCaption !== "Должность") addBedDetail(details, bed.dataset.workCaption || "Назначение", bed.dataset.workLabel);
                 if (bed.dataset.assignmentWarning) addBedDetail(details, "Требует внимания", bed.dataset.assignmentWarning);
                 if (bed.dataset.categoryException) addBedDetail(details, "Исключение при заселении", bed.dataset.categoryException);
                 addBedDetail(details, "Закрепление", bed.dataset.assignmentTypeLabel);
@@ -3061,6 +3089,8 @@
         destination.dataset.onExtension = occupancy.on_extension ? "true" : "false";
         destination.dataset.assignmentWarning = occupancy.assignment_warning || "";
         destination.dataset.categoryException = occupancy.category_exception || "";
+        destination.dataset.categoryLabel = occupancy.category_label || "";
+        destination.dataset.jobLabel = occupancy.position_label || "";
         destination.dataset.workLabel = occupancy.work_label;
         destination.dataset.workCaption = occupancy.work_caption || "";
         destination.dataset.tooltipWorkLabel = occupancy.tooltip_work_label || "";
@@ -3093,6 +3123,8 @@
         bed.dataset.assignmentType = "";
         bed.classList.remove("is-occupied");
         bed.classList.add("is-free");
+        bed.dataset.categoryLabel = "";
+        bed.dataset.jobLabel = "";
         bed.dataset.workCaption = "";
         renderMapBed(bed);
     }

@@ -7,7 +7,7 @@
         data-preparation-shift="{{ person.shift|default:'' }}"
         data-shift-label="{{ person.shift_label|default:'' }}"
         aria-label="Комната {{ room.number }}, {{ block.label }}{{ bed.position }}{% if person %}, {{ person.name }}{% endif %}"
-        {% if person %}title="{{ person.name }}{% if person.personnel_number %} · таб. № {{ person.personnel_number }}{% endif %}{% if person.crew_shift_label %} · По расстановке: {{ person.crew_shift_label }}{% endif %}"{% endif %}
+        {% if person %}title="{{ person.name }}{% if person.personnel_number %} · таб. № {{ person.personnel_number }}{% endif %}{% if person.assignment_label %} · {{ person.assignment_label }}{% endif %}"{% endif %}
         {% if not editable or not room.is_transferred %}disabled{% endif %}>
     <span class="settlement-bed-visual" aria-hidden="true">
         <span class="settlement-bed-photo-placeholder">

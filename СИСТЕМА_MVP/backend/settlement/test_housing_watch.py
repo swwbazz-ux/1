@@ -661,7 +661,10 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(Client().post(url, first).status_code, 403)
         response = self.client.post(url, first)
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(response.json()['seat']['personnel_number'], self.person.personnel_number)
+        seat = response.json()['seat']
+        self.assertEqual(seat['personnel_number'], self.person.personnel_number)
+        self.assertEqual((seat['category_label'], seat['position_label']), ('Рабочий', self.position.name))
+        self.assertEqual(seat['assignment_label'], '')
         self.assertEqual(self.client.post(url, first).status_code, 409)
         board.refresh_from_db()
         first['revision'] = board.revision
@@ -672,6 +675,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         planned = planned.split('</template>', 1)[0]
         self.assertIn(f'data-preparation-bed="{self.beds[0].stable_id}"', planned)
         self.assertIn(f'data-occupant-name="{self.person.full_name}"', planned)
+        self.assertIn(f'data-job-label="{self.position.name}"', planned)
         self.assertNotIn(f'data-occupant-name="{self.person.full_name}"', current)
         for marker in ('settlement-floor-heading', 'data-floor-section', 'data-room-card', 'data-bed-card'):
             self.assertIn(marker, current)

@@ -34,7 +34,7 @@
     {% for person in row.choices %}
         <button type="button" class="settlement-auto-preview-trigger settlement-queue-choice"
                 data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
-                data-queue-person="{{ person.id }}" data-queue-name="{{ person.name }}"
+                data-queue-category="{{ person.category_label }}" data-queue-person="{{ person.id }}" data-queue-name="{{ person.name }}"
                 data-queue-number="{{ person.number }}"{% if person.assigned %} data-queue-assigned="true"{% endif %}>
             <strong>Выбрать таб. № {{ person.number|default:"не указан" }}{% if person.assigned %} · уже в плане{% endif %}</strong>
             {% include "settlement/_preparation_queue_profile.html" with person=person department=True only %}
@@ -46,7 +46,7 @@
         {% if row.employee %}
         <button type="button" class="settlement-auto-preview-trigger"
                 data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
-                data-queue-person="{{ row.employee.id }}" data-queue-name="{{ row.employee.name }}"
+                data-queue-category="{{ row.employee.category_label }}" data-queue-person="{{ row.employee.id }}" data-queue-name="{{ row.employee.name }}"
                 data-queue-number="{{ row.employee.number }}" data-queue-next>Подобрать койку</button>
         {% elif not row.choices %}
         <button type="button" class="settlement-auto-preview-trigger"
