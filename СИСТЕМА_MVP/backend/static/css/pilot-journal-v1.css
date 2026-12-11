@@ -84,7 +84,8 @@
 }
 .pilot-journal .pilot-table th { color: var(--pilot-ink); }
 .pilot-table thead th { background: color-mix(in srgb, var(--pilot-accent) 10%, var(--pilot-panel)); }
-.pilot-date-col { width: 120px; }
+.pilot-date-col { width: 110px; }
+.pilot-shift-col { width: 72px; white-space: nowrap; }
 .pilot-table time { white-space: nowrap; }
 .pilot-edit-link { display: block; margin-top: 6px; color: var(--pilot-accent); font-weight: 500; }
 .pilot-slot + .pilot-slot { border-top: 1px solid var(--pilot-line); margin-top: 8px; padding-top: 8px; }
@@ -106,14 +107,15 @@
     .pilot-table, .pilot-table tbody, .pilot-table tr, .pilot-table th, .pilot-table td { display: block; }
     .pilot-table { border: 0; background: transparent; }
     .pilot-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    .pilot-table tr {
+    .pilot-table .pilot-day-group {
         border: 1px solid var(--pilot-line);
         border-radius: 6px;
-        margin-bottom: 10px;
+        margin-bottom: 12px;
+        overflow: hidden;
         background: var(--pilot-panel);
     }
     .pilot-table th, .pilot-table td { border-width: 0 0 1px; }
-    .pilot-table td:last-child { border-bottom-width: 0; }
+    .pilot-night-row td:last-child { border-bottom-width: 0; }
     .pilot-table td::before { display: block; font-weight: 700; margin-bottom: 5px; content: attr(data-label); }
     .pilot-edit-link { display: inline-block; margin: 6px 9px 0 0; }
 }
@@ -158,7 +160,17 @@
 .pilot-document .pilot-table { font-size: .92em; }
 .pilot-document .pilot-table thead th { background: #e8eff4; }
 .pilot-document .pilot-table th, .pilot-document .pilot-table td { padding: 9px 10px; }
-.pilot-document .pilot-table tbody th { background: #f3f6f8; }
+.pilot-document .pilot-table .pilot-date-cell {
+    background: #f3f6f8;
+    vertical-align: middle;
+}
+.pilot-document .pilot-table .pilot-shift-cell { color: #88591e; font-weight: 650; vertical-align: middle; }
+.pilot-table .pilot-night-row > td {
+    /* The light report uses the same graphite tint as the night cells in placement. */
+    background: color-mix(in srgb, #1b2532 14%, var(--pilot-panel));
+}
+.pilot-document .pilot-table .pilot-night-row > .pilot-shift-cell { background: #343e4a; color: #f5f7fa; }
+.pilot-table td > p + p { margin-top: 5px; }
 .pilot-document .pilot-date-col { width: 106px; }
 .pilot-document .pilot-conclusion { background: #f6f2e8; }
 .pilot-document .pilot-table thead .pilot-conclusion { background: #eee8d8; }
@@ -184,13 +196,47 @@
 
 @media screen and (max-width: 900px) {
     .pilot-document { padding: 12px; }
-    .pilot-document .pilot-table tr { display: flex; flex-direction: column; margin-bottom: 12px; }
-    .pilot-document .pilot-table tbody th { order: -2; }
-    .pilot-document .pilot-table td.pilot-conclusion { order: -1; border-bottom-width: 1px; }
-    .pilot-document .pilot-table:has(.pilot-conclusion) td:nth-last-child(2) { border-bottom-width: 0; }
     .pilot-document .pilot-table td::before { color: #233b50; }
-    .pilot-document .pilot-table tbody th { border-radius: 5px 5px 0 0; }
+    .pilot-document .pilot-table .pilot-shift-cell { padding-block: 5px; }
 }
+@supports (grid-template-columns: subgrid) {
+    @media screen and (min-width: 901px) {
+        .pilot-table {
+            --pilot-content-columns: 3;
+            display: grid;
+            grid-template-columns: 110px 72px repeat(var(--pilot-content-columns), minmax(0, 1fr));
+        }
+        .pilot-table-published { --pilot-content-columns: 4; }
+        .pilot-table-internal { --pilot-content-columns: 5; }
+        .pilot-table :is(thead, tbody) {
+            display: grid;
+            grid-column: 1 / -1;
+            grid-template-columns: subgrid;
+        }
+        .pilot-table .pilot-day-group { grid-template-rows: repeat(2, minmax(62px, 1fr)); }
+        .pilot-table tr { display: contents; }
+        .pilot-table th, .pilot-table td { border-width: 0 1px 1px 0; min-width: 0; }
+        .pilot-table tr > :last-child { border-inline-end: 0; }
+        .pilot-table .pilot-date-col, .pilot-table .pilot-shift-col { width: auto; }
+        .pilot-shift-row > * { grid-row: 1; }
+        .pilot-night-row > * { grid-row: 2; }
+        .pilot-table .pilot-shift-cell { display: grid; align-content: center; }
+        .pilot-table .pilot-date-cell {
+            display: grid;
+            align-content: center;
+            grid-area: 1 / 1 / span 2;
+            position: relative;
+        }
+        .pilot-date-cell .pilot-edit-link {
+            position: absolute;
+            inset-inline: 10px;
+            inset-block-end: 8px;
+            font-size: .9em;
+        }
+        .pilot-day-group:last-child :is(.pilot-date-cell, .pilot-night-row > *) { border-bottom: 0; }
+    }
+}
+
 /* В отчёте сначала видна отметка, первичные данные раскрываются по запросу. */
 .pilot-overview {
     border-block: 1px solid var(--pilot-line);
@@ -296,9 +342,12 @@
     .pilot-document .pilot-table { font-size: 9pt; line-height: 1.35; }
     .pilot-document .pilot-table thead { display: table-header-group; }
     .pilot-document .pilot-table tr { break-inside: avoid; }
-    .pilot-document .pilot-table tr.pilot-long-row { break-inside: auto; }
+    .pilot-document .pilot-table .pilot-day-group { break-inside: avoid; }
+    .pilot-document .pilot-table .pilot-long-row,
+    .pilot-document .pilot-table .pilot-long-row > tr { break-inside: auto; }
     .pilot-document .pilot-table th, .pilot-document .pilot-table td { padding: 5px; }
     .pilot-document .pilot-date-col { width: 79px; }
+    .pilot-document .pilot-shift-col { width: 54px; }
     .pilot-document .pilot-complaint-col { width: 28%; }
     .pilot-document .pilot-slot + .pilot-slot { padding-top: 4px; margin-top: 4px; }
 }

@@ -1,106 +1,76 @@
-<table class="pilot-table" aria-label="Дни испытаний">
-  <thead>
-    <tr>
-      <th scope="col" class="pilot-date-col">Дата</th>
-      <th scope="col">Горные мастера</th>
-      <th scope="col">Горные диспетчеры</th>
-      <th scope="col" class="pilot-complaint-col">Жалобы водителей и экскаваторщиков</th>
+<table class="pilot-table{% if not public %} pilot-table-internal{% elif has_public_report %} pilot-table-published{% endif %}" role="table" aria-label="Дни испытаний">
+  <thead role="rowgroup">
+    <tr role="row">
+      <th scope="col" role="columnheader" class="pilot-date-col">Дата</th>
+      <th scope="col" role="columnheader" class="pilot-shift-col">Смена</th>
+      <th scope="col" role="columnheader">Горные мастера</th>
+      <th scope="col" role="columnheader">Горные диспетчеры</th>
+      <th scope="col" role="columnheader" class="pilot-complaint-col">Жалобы водителей и экскаваторщиков</th>
       {% if not public %}
-        <th scope="col">Меры ответственного</th>
-        <th scope="col" class="pilot-conclusion">Итог дня</th>
+        <th scope="col" role="columnheader">Меры ответственного</th>
+        <th scope="col" role="columnheader" class="pilot-conclusion">Итог дня</th>
       {% elif has_public_report %}
-        <th scope="col" class="pilot-conclusion">Итог и меры</th>
+        <th scope="col" role="columnheader" class="pilot-conclusion">Итог и меры</th>
       {% endif %}
     </tr>
   </thead>
-  <tbody>
-    {% for day in days %}
-      <tr{% if not public %} id="day-{{ day.date|date:'Y-m-d' }}"{% endif %}{% if day.long_text %} class="pilot-long-row"{% endif %}>
-        <th scope="row">
-          {% if public %}
-            <time datetime="{{ day.date }}">{{ day.display_date }}</time>
-          {% else %}
-            <a href="{% url 'management_pilot_journal_daily' %}?day={{ day.date|date:'Y-m-d' }}" aria-label="Доклад за {{ day.date|date:'d.m.Y' }}"><time datetime="{{ day.date|date:'Y-m-d' }}">{{ day.date|date:'d.m.Y' }}</time></a>
-            {% if day.edit_url %}
-              <a class="pilot-edit-link pilot-no-print" href="{{ day.edit_url }}"
-                 aria-label="Дополнить запись за {{ day.date|date:'d.m.Y' }}, {{ day.edit_label }}">Дополнить {{ day.edit_label }}</a>
-            {% endif %}
-          {% endif %}
-        </th>
-        <td data-label="Горные мастера">
-          {% for slot in day.slots %}
-            {% include 'reports/includes/pilot_journal_role.html' with label=slot.label facts=slot.master evidence=slot.master_evidence note=slot.entry.master_note only %}
-          {% endfor %}
-          {% if not public and day.edit_url %}<a class="pilot-source pilot-no-print" href="{% url 'management_master_tablet_usage' %}?date={{ day.date|date:'Y-m-d' }}">Шкала планшета</a>{% endif %}
-        </td>
-        <td data-label="Горные диспетчеры">
-          {% for slot in day.slots %}
-            {% include 'reports/includes/pilot_journal_role.html' with label=slot.label facts=slot.dispatcher evidence=slot.dispatcher_evidence note=slot.entry.dispatcher_note only %}
-          {% endfor %}
-          {% if not public and day.dispatcher_url %}<a class="pilot-source pilot-no-print" href="{{ day.dispatcher_url }}">Журнал дежурств</a>{% endif %}
-        </td>
-        <td data-label="Жалобы водителей и экскаваторщиков">
-          {% if day.has_complaints %}
-            {% for slot in day.slots %}
-              {% if slot.has_complaints %}
-                <div class="pilot-slot">
-                  <strong class="pilot-shift">{{ slot.label }}</strong>
-                  {% if slot.driver_count == 0 and slot.excavator_count == 0 and not slot.entry.complaints %}
-                    <p>Жалоб нет.</p>
-                  {% else %}
-                    <p>Водители — {{ slot.driver_count|default_if_none:"нет сведений" }}<br>
-                      Экскаваторщики — {{ slot.excavator_count|default_if_none:"нет сведений" }}</p>
-                  {% endif %}
-                  {% if slot.entry.complaints %}<p class="pilot-note">{{ slot.entry.complaints }}</p>{% endif %}
-                </div>
-              {% elif slot.phase == 'finished' %}
-                <div class="pilot-slot"><strong class="pilot-shift">{{ slot.label }}</strong><p class="pilot-empty">Сведения не внесены</p></div>
-              {% endif %}
-            {% endfor %}
-          {% else %}
-            <p class="pilot-empty">Сведения не внесены</p>
-          {% endif %}
-        </td>
-        {% if not public %}
-          <td data-label="Меры ответственного">
-            {% if day.has_measures %}
-              {% for slot in day.slots %}
-                {% if slot.entry.measures %}
-                  <div class="pilot-slot">
-                    <strong class="pilot-shift">{{ slot.label }}</strong>
-                    <p class="pilot-note">{{ slot.entry.measures }}</p>
-                  </div>
+  {% for day in days %}
+    <tbody role="rowgroup" class="pilot-day-group{% if day.long_text %} pilot-long-row{% endif %}"{% if not public %} id="day-{{ day.date|date:'Y-m-d' }}"{% endif %}>
+      {% for slot in day.slots %}
+        <tr role="row" class="pilot-shift-row{% if not forloop.first %} pilot-night-row{% endif %}">
+          {% if forloop.first %}
+            <th scope="rowgroup" role="rowheader" rowspan="2" class="pilot-date-cell">
+              {% if public %}
+                <time datetime="{{ day.date }}">{{ day.display_date }}</time>
+              {% else %}
+                <a href="{% url 'management_pilot_journal_daily' %}?day={{ day.date|date:'Y-m-d' }}" aria-label="Доклад за {{ day.date|date:'d.m.Y' }}"><time datetime="{{ day.date|date:'Y-m-d' }}">{{ day.date|date:'d.m.Y' }}</time></a>
+                {% if day.edit_url %}
+                  <a class="pilot-edit-link pilot-no-print" href="{{ day.edit_url }}"
+                     aria-label="Дополнить запись за {{ day.date|date:'d.m.Y' }}, {{ day.edit_label }}">Дополнить {{ day.edit_label }}</a>
                 {% endif %}
-              {% endfor %}
+              {% endif %}
+            </th>
+          {% endif %}
+          <th scope="row" role="rowheader" class="pilot-shift-cell">{{ slot.label }}</th>
+          <td role="cell" data-label="Горные мастера">
+            {% include 'reports/includes/pilot_journal_role.html' with facts=slot.master evidence=slot.master_evidence note=slot.entry.master_note only %}
+            {% if not public and forloop.first and day.edit_url %}<a class="pilot-source pilot-no-print" href="{% url 'management_master_tablet_usage' %}?date={{ day.date|date:'Y-m-d' }}">Шкала планшета</a>{% endif %}
+          </td>
+          <td role="cell" data-label="Горные диспетчеры">
+            {% include 'reports/includes/pilot_journal_role.html' with facts=slot.dispatcher evidence=slot.dispatcher_evidence note=slot.entry.dispatcher_note only %}
+            {% if not public and forloop.first and day.dispatcher_url %}<a class="pilot-source pilot-no-print" href="{{ day.dispatcher_url }}">Журнал дежурств</a>{% endif %}
+          </td>
+          <td role="cell" data-label="Жалобы водителей и экскаваторщиков">
+            {% if slot.has_complaints %}
+              {% if slot.driver_count == 0 and slot.excavator_count == 0 and not slot.entry.complaints %}
+                <p>Жалоб нет.</p>
+              {% else %}
+                <p>Водители — {{ slot.driver_count|default_if_none:"нет сведений" }}<br>
+                  Экскаваторщики — {{ slot.excavator_count|default_if_none:"нет сведений" }}</p>
+              {% endif %}
+              {% if slot.entry.complaints %}<p class="pilot-note">{{ slot.entry.complaints }}</p>{% endif %}
             {% else %}
-              <p class="pilot-empty">—</p>
+              <p class="pilot-empty">Сведения не внесены</p>
             {% endif %}
           </td>
-          <td class="pilot-conclusion" data-label="Итог дня">
-            {% for slot in day.slots %}
-              <div class="pilot-slot">
-                <strong class="pilot-shift">{{ slot.label }}</strong>
-                {% if slot.entry.conclusion %}<p class="pilot-note">{{ slot.entry.conclusion }}</p>
-                {% elif slot.phase == 'finished' %}<p class="pilot-pending">Итог не внесён</p>
-                {% elif slot.phase == 'live' %}<p class="pilot-empty">Смена идёт</p>
-                {% else %}<p class="pilot-empty">Смена предстоит</p>{% endif %}
-              </div>
-            {% endfor %}
-          </td>
-        {% elif has_public_report %}
-          <td class="pilot-conclusion" data-label="Итог и меры">
-            {% for slot in day.slots %}
-              {% if slot.published %}
-                <div class="pilot-slot">
-                  <strong class="pilot-shift">{{ slot.label }}</strong>
-                  {% if slot.published.conclusion %}<p class="pilot-note">{{ slot.published.conclusion }}</p>{% endif %}
-                  {% if slot.published.measures %}<p class="pilot-note"><b>Меры</b> · {{ slot.published.measures }}</p>{% endif %}
-                </div>
-              {% endif %}
-            {% endfor %}
-          </td>
-        {% endif %}
-      </tr>
-    {% endfor %}
-  </tbody>
+          {% if not public %}
+            <td role="cell" data-label="Меры ответственного">
+              {% if slot.entry.measures %}<p class="pilot-note">{{ slot.entry.measures }}</p>{% else %}<p class="pilot-empty">—</p>{% endif %}
+            </td>
+            <td role="cell" class="pilot-conclusion" data-label="Итог дня">
+              {% if slot.entry.conclusion %}<p class="pilot-note">{{ slot.entry.conclusion }}</p>
+              {% elif slot.phase == 'finished' %}<p class="pilot-pending">Итог не внесён</p>
+              {% elif slot.phase == 'live' %}<p class="pilot-empty">Смена идёт</p>
+              {% else %}<p class="pilot-empty">Смена предстоит</p>{% endif %}
+            </td>
+          {% elif has_public_report %}
+            <td role="cell" class="pilot-conclusion" data-label="Итог и меры">
+              {% if slot.published.conclusion %}<p class="pilot-note">{{ slot.published.conclusion }}</p>{% endif %}
+              {% if slot.published.measures %}<p class="pilot-note"><b>Меры</b> · {{ slot.published.measures }}</p>{% endif %}
+            </td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+    </tbody>
+  {% endfor %}
 </table>

@@ -1,5 +1,5 @@
 <div class="pilot-slot">
-  <strong class="pilot-shift">{{ label }}</strong>
+  {% if label %}<strong class="pilot-shift">{{ label }}</strong>{% endif %}
   {% if evidence and evidence.code != 'future' %}
     <details class="pilot-evidence">
       <summary><span class="pilot-verdict pilot-verdict-{{ evidence.code }}">{{ evidence.label }}</span>{% if evidence.brief %}<small>{{ evidence.brief }}</small>{% endif %}</summary>

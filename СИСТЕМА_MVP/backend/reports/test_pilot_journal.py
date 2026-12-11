@@ -167,7 +167,9 @@ class PilotJournalTests(TestCase):
                 updated_at=self.at, updated_by=self.manager.employee,
             )
         page = self.client.get(self.journal_url)
-        self.assertContains(page, 'class="pilot-long-row"')
+        self.assertContains(page, 'class="pilot-day-group pilot-long-row"')
+        self.assertContains(page, 'rowspan="2" class="pilot-date-cell"')
+        self.assertContains(page, 'class="pilot-shift-row pilot-night-row"')
         response = self.client.get(reverse('management_pilot_journal_export', query=self.period))
         workbook = load_workbook(BytesIO(response.content))
         sheet = workbook.active
