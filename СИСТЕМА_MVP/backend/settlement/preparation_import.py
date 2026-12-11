@@ -8,15 +8,18 @@ from io import BytesIO
 from django.core.exceptions import ValidationError
 from openpyxl import load_workbook
 
+from assignments.housing_crew import housing_crew_shifts
 from rotations.arrival_roster_parser import validate_xlsx_archive
-from users.models import Employee
+from users.models import Employee, PersonnelPosition
 
 from .current_housing_draft import CurrentHousingDraftStorage
 from .current_housing_import import (
     _bed_for_row, _excel_conflicts, _housing_rooms, _name_key, _resolve_row_dates,
     _text, _workbook_end, parse_current_housing_workbook,
 )
+from .housing_preparation import SHIFT_LABELS
 from .models import PhysicalBed
+from .personnel_categories import employee_settlement_category
 
 
 def preparation_import_storage(board):
@@ -40,7 +43,7 @@ def _arrival_rows(payload):
                 if 'фио' in labels or 'фиосотрудника' in labels:
                     name_column = next(i for i, label in enumerate(labels) if label in {'фио', 'фиосотрудника'})
                     number_column = next((i for i, label in enumerate(labels)
-                                          if label in {'табномер', 'табельныйномер', 'таб№'}), None)
+                                          if label in {'табномер', 'табельныйномер', 'табno', 'табельныйno'}), None)
                     position_column = next((i for i, label in enumerate(labels)
                                             if label in {'должность', 'профессия'}), None)
                     break
@@ -57,7 +60,7 @@ def _arrival_rows(payload):
                 if len(_name_key(name).split()) < 2:
                     continue
                 number = _text(row[number_column])[:64] if number_column is not None else ''
-                position = _name_key(_text(row[position_column])) if position_column is not None else ''
+                position = _text(row[position_column])[:255] if position_column is not None else ''
                 rows.append((name, number, position))
     finally:
         book.close()
@@ -159,6 +162,9 @@ def build_preparation_import(*, arrivals, housing, filename, as_of):
         if not same_tab:
             choices = [person for person in directory[name_key] if person['number'] in {number, housing_number}]
             employee = None
+        verify_identity = not employee or not employee['number'] or (
+            not exact_number and (not position or _name_key(position) != employee['position'])
+        )
         reason = ''
         if not same_tab:
             reason = 'В двух файлах разные табельные номера.'
@@ -176,10 +182,12 @@ def build_preparation_import(*, arrivals, housing, filename, as_of):
             reason = 'К прежней койке есть противоречивая пометка в Excel.'
         elif not employee['number']:
             reason = 'В карточке сотрудника нет табельного номера. Подтвердите выбор вручную.'
-        elif not exact_number and (not position or position != employee['position']):
+        elif verify_identity:
             reason = 'Сверьте сотрудника. В списке нет табельного номера или должность отличается.'
         rows.append({
             'key': key, 'name': name, 'employee': employee, 'choices': choices,
+            'excel_position': position, 'excel_number': number,
+            'verify_identity': verify_identity,
             'reason': reason, 'places': suggestions, 'bed_id': previous['code'] if previous else '',
         })
 
@@ -195,6 +203,34 @@ def build_preparation_import(*, arrivals, housing, filename, as_of):
         elif bed_counts[row['bed_id']] > 1:
             row['reason'] = 'Эту койку указали нескольким заезжающим.'
     return {'guided': True, 'rows': rows, 'entries': [], 'source_kind': 'next_excel'}
+
+
+def _add_queue_profiles(board, rows):
+    """Resolve current directory data by the IDs already saved in this import."""
+    ids = {person['id'] for row in rows for person in row['choices']}
+    if not ids:
+        return
+    employees = Employee.objects.select_related('personnel_position', 'personnel_department').in_bulk(ids)
+    shifts = housing_crew_shifts([board.pk])
+    profiles = {}
+    for pk, employee in employees.items():
+        position = employee.personnel_position.name if employee.personnel_position_id else employee.position
+        category = employee_settlement_category(employee)
+        profiles[pk] = {
+            'number': employee.personnel_number or '', 'name': employee.full_name,
+            'position_label': position, 'department_label': employee.department_label, 'category': category or '',
+            'category_label': PersonnelPosition.SettlementCategory(category).label if category else '',
+            'crew_shift_label': SHIFT_LABELS.get(shifts.get((board.pk, pk)), ''),
+            'detail': ' · '.join(filter(None, (employee.department_label, position))),
+        }
+    for row in rows:
+        for person in row['choices']:
+            person.update(profiles.get(person['id'], {}))
+        if person := row['employee']:
+            profile = profiles.get(person['id'], {})
+            if person['number'] != profile.get('number') or person['name'] != profile.get('name'):
+                row['verify_identity'] = True
+            row['employee'] = {**person, **profile}
 
 
 def preparation_queue(board, draft=None):
@@ -215,6 +251,11 @@ def preparation_queue(board, draft=None):
         if row['key'] in linked_rows or (employee and employee['id'] in seats):
             continue
         current = dict(row)
+        # Older reviews didn't store the arrival file's number or job title.
+        if 'verify_identity' not in row:
+            current['verify_identity'] = not (employee and employee['number'] and any(
+                place.get('number') == employee['number'] for place in row['places']
+            ))
         current['choices'] = [
             {**person, 'assigned': person['id'] in seats} for person in row['choices']
         ]
@@ -228,6 +269,7 @@ def preparation_queue(board, draft=None):
             })
             current['reason'] = 'Прежняя койка готова к переносу.'
         rows.append(current)
+    _add_queue_profiles(board, rows)
     return {
         'rows': rows, 'ready': ready, 'revision': draft.revision,
         'total': len(draft.review['rows']), 'remaining': len(rows), 'review_count': len(rows) - len(ready),

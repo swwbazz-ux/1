@@ -11,14 +11,16 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
 
 from assignments import test_deputy_arrival_roster_routing as routing_fixture
+from assignments.models import CrewPlan, CrewPlanSlot, CrewPlanStatus
 from core.production_time import business_localtime, production_work_date
-from references.models import Dormitory
+from references.models import Dormitory, Equipment, EquipmentType
 from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion
 from shifts.models import WatchPeriod
 from users.models import EmployeeAccess, PersonnelPosition, WatchComposition
 
 from .housing_watch import operator_plan, watch_slots
 from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementWatchTemplate, WatchHousingPlan
+from .preparation_import import preparation_import_storage, preparation_queue
 
 
 class HousingWatchScenario:
@@ -489,6 +491,63 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board.refresh_from_db()
         self.assertEqual(board.state, HousingPreparation.State.DRAFT)
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+
+    def test_queue_profiles_follow_directory_ids_and_keep_excel_separate(self):
+        board = self.create_board()
+        itr = PersonnelPosition.objects.create(code='qa-itr-queue', name='Инженер QA', settlement_category='itr')
+        homonym = self._employee(self.unnumbered.full_name, personnel_position=itr, personnel_number='77003')
+        unknown = 'Новая Строка Excel'
+        workbook = Workbook()
+        workbook.active.append(['ФИО', 'Таб. №', 'Должность'])
+        workbook.active.append([self.person.full_name, self.person.personnel_number, 'Должность из файла'])
+        workbook.active.append([self.unnumbered.full_name, '', 'Слесарь из Excel'])
+        workbook.active.append([unknown, 'QA-987', 'Начальник смены'])
+        payload = BytesIO()
+        workbook.save(payload)
+        workbook.close()
+        preview = self.client.post(reverse('next_housing_import') + '?source=arrivals', {
+            'action': 'preview', 'arrivals': SimpleUploadedFile('arrivals.xlsx', payload.getvalue()),
+        }, follow=True)
+        rows = {row['name']: row for row in preview.context['preparation_queue']['rows']}
+        linked, ambiguous, missing = rows[self.person.full_name], rows[self.unnumbered.full_name], rows[unknown]
+        self.assertEqual(linked['excel_position'], 'Должность из файла')
+        self.assertEqual(linked['excel_number'], self.person.personnel_number)
+        self.assertFalse(linked['verify_identity'])
+        self.assertEqual(linked['employee']['position_label'], self.position.name)
+        self.assertEqual(linked['employee']['category_label'], 'Рабочий')
+        self.assertTrue(ambiguous['verify_identity'])
+        self.assertIsNone(ambiguous['employee'])
+        self.assertEqual(ambiguous['excel_position'], 'Слесарь из Excel')
+        self.assertEqual({p['id']: p['category_label'] for p in ambiguous['choices']},
+                         {self.unnumbered.pk: 'Рабочий', homonym.pk: 'ИТР'})
+        self.assertIsNone(missing['employee'])
+        self.assertEqual(missing['choices'], [])
+        self.assertEqual((missing['excel_number'], missing['excel_position']), ('QA-987', 'Начальник смены'))
+
+        # Previously uploaded files only had candidate IDs and normalized job titles.
+        storage = preparation_import_storage(board)
+        draft = storage.load()
+        for row in draft.review['rows']:
+            for key in ('excel_number', 'excel_position', 'verify_identity'):
+                del row[key]
+        storage.save(draft)
+        self.person.personnel_position = itr
+        self.person.save(update_fields=['personnel_position'])
+        equipment = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='QA техника'),
+                                             garage_number='Q-1')
+        prepared = CrewPlan.objects.create(work_date=board.arrival_from, status=CrewPlanStatus.PREPARATION,
+                                           role=self.driver_role, housing_preparation=board)
+        current = CrewPlan.objects.create(work_date=self.today, status=CrewPlanStatus.PUBLISHED, role=self.driver_role)
+        CrewPlanSlot.objects.create(plan=current, equipment=equipment, shift_type='day', employee=self.person)
+        CrewPlanSlot.objects.create(plan=prepared, equipment=equipment, shift_type='night', secondary_employee=self.person)
+        with self.assertNumQueries(2):
+            profile = preparation_queue(board)['rows'][0]['employee']
+        self.assertEqual((profile['id'], profile['category_label'], profile['position_label'], profile['crew_shift_label']),
+                         (self.person.pk, 'ИТР', itr.name, 'Ночь'))
+        self.assertEqual(storage.load().revision, draft.revision)
+        self.assertEqual(board.beds, {})
+        search = self.client.get(reverse('settlement_bed_checkin_people'), {'q': self.person.personnel_number})
+        self.assertEqual(search.json()['results'][0]['position_label'], itr.name)
 
     def test_move_and_swap_update_only_the_preparation(self):
         original = list(EmployeeBedOccupancy.objects.values())

@@ -1,0 +1,7 @@
+<span class="settlement-queue-profile" data-queue-profile>
+    {% if verify %}<span class="settlement-queue-source">Возможное совпадение в ОУП</span>{% endif %}
+    <span class="settlement-queue-category" title="Категория для расселения из ОУП">{{ person.category_label|default:"Категория не указана" }}</span>
+    <span class="settlement-queue-job">{{ person.position_label|default:"Должность не указана" }}</span>
+    {% if department and person.department_label %}<span class="settlement-queue-meta">{{ person.department_label }}</span>{% endif %}
+    <span class="settlement-queue-meta">{% if person.crew_shift_label %}{{ person.crew_shift_label }} по плану{% else %}Смена не указана{% endif %}</span>
+</span>

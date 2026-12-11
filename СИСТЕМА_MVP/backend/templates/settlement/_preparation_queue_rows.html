@@ -1,30 +1,57 @@
 {% for row in preparation_queue.rows %}
-<section class="settlement-room-bed-section" data-preparation-queue-row>
-    <h3>{{ row.name }}</h3>
-    <p>{{ row.reason }}</p>
+<section class="settlement-queue-row" data-preparation-queue-row>
+    <div class="settlement-queue-heading">
+        <h3>{{ row.name }}</h3>
+        {% if row.employee %}{% include "settlement/_personnel_number.html" with number=row.employee.number only %}{% endif %}
+    </div>
+    {% if row.employee %}
+        {% include "settlement/_preparation_queue_profile.html" with person=row.employee verify=row.verify_identity only %}
+    {% endif %}
+    {% if row.verify_identity %}
+    {% if row.excel_position or row.excel_number or not row.employee %}
+    <p class="settlement-queue-excel"{% if not row.employee %} data-queue-profile{% endif %}>
+        {% if row.excel_position or row.excel_number %}
+            <strong>В Excel</strong> {{ row.excel_position }}
+            {% if row.excel_number %}Таб. № {{ row.excel_number }}{% endif %}
+            {% if not row.employee %} · {% endif %}
+        {% endif %}
+        {% if not row.employee %}Категория уточняется при сверке с ОУП{% endif %}
+    </p>
+    {% endif %}
+    {% endif %}
+    <p class="settlement-queue-note">
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.4"/></svg>
+        <span>{{ row.reason }}</span>
+    </p>
     {% if row.places %}
-    <ul>{% for place in row.places %}<li>{{ place.label }}</li>{% endfor %}</ul>
+    <div class="settlement-queue-note settlement-queue-location">
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 5v15m18-9v9M3 16h18M3 12h18v4M6 12V8h4v4m3 0V8h5a3 3 0 0 1 3 3v1"/></svg>
+        <span>Прежнее место{% if row.places|length > 1 %} (варианты){% endif %} · {% for place in row.places %}{{ place.label }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</span>
+    </div>
     {% endif %}
     {% if row.employee %}
-    <button type="button" class="settlement-auto-preview-trigger"
+    <button type="button" class="settlement-auto-preview-trigger settlement-queue-action"
             data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
             data-queue-person="{{ row.employee.id }}" data-queue-name="{{ row.employee.name }}"
             data-queue-number="{{ row.employee.number }}" data-queue-next>Подобрать койку</button>
     {% elif row.choices %}
+    <div class="settlement-queue-choices" role="group" aria-label="Варианты из ОУП для {{ row.name }}">
     {% for person in row.choices %}
-    <button type="button" class="settlement-auto-preview-trigger"
-            data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
-            data-queue-person="{{ person.id }}" data-queue-name="{{ person.name }}"
-            data-queue-number="{{ person.number }}"{% if person.assigned %} data-queue-assigned="true"{% endif %}>
-        Выбрать таб. № {{ person.number|default:"не указан" }}{% if person.detail %} · {{ person.detail }}{% endif %}{% if person.assigned %} · уже в плане{% endif %}
-    </button>
+        <button type="button" class="settlement-auto-preview-trigger settlement-queue-choice"
+                data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
+                data-queue-person="{{ person.id }}" data-queue-name="{{ person.name }}"
+                data-queue-number="{{ person.number }}"{% if person.assigned %} data-queue-assigned="true"{% endif %}>
+            <strong>Выбрать таб. № {{ person.number|default:"не указан" }}{% if person.assigned %} · уже в плане{% endif %}</strong>
+            {% include "settlement/_preparation_queue_profile.html" with person=person department=True only %}
+        </button>
     {% endfor %}
+    </div>
     {% else %}
-    <button type="button" class="settlement-auto-preview-trigger"
+    <button type="button" class="settlement-auto-preview-trigger settlement-queue-action"
             data-queue-key="{{ row.key }}" data-queue-revision="{{ preparation_queue.revision }}"
             data-queue-name="{{ row.name }}">Найти сотрудника и выбрать койку</button>
     {% endif %}
 </section>
 {% empty %}
-<p>Всем заезжающим из списка назначены койки.</p>
+<p class="settlement-queue-empty">Всем заезжающим из списка назначены койки.</p>
 {% endfor %}

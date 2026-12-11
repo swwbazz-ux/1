@@ -167,15 +167,104 @@
 .settlement-preparation-editor .settlement-placement-panel form { display: grid; gap: 10px; }
 .settlement-preparation-editor :is([data-preparation-error], [data-preparation-selected]) { margin: 0; }
 .settlement-preparation-editor .settlement-preparation-results:empty { display: none; }
-[data-preparation-queue-row] {
-    padding: 10px;
-    border: 1px solid var(--admin-line);
-    border-radius: 6px;
+[data-preparation-queue-rows] {
+    container-type: inline-size;
     background: var(--admin-panel);
 }
-[data-preparation-queue-row] :is(h3, p, ul) { margin: 0 0 6px; }
-[data-preparation-queue-row] + [data-preparation-queue-row] { margin-top: 8px; }
-[data-preparation-queue-row] button { width: auto; }
+.settlement-queue-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 4px 12px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--admin-line);
+    overflow-wrap: anywhere;
+}
+.settlement-queue-heading,
+.settlement-queue-profile:not([hidden]) {
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+}
+.settlement-queue-heading h3,
+.settlement-queue-row p { margin: 0; }
+.settlement-queue-heading h3 { font-size: 1rem; line-height: 1.25; }
+.settlement-queue-heading .settlement-personnel-number {
+    font-size: .8rem;
+    white-space: nowrap;
+}
+.settlement-queue-row > .settlement-queue-profile { grid-column: 1; }
+.settlement-queue-profile,
+.settlement-queue-excel,
+.settlement-queue-note {
+    font-size: .875rem;
+    line-height: 1.35;
+}
+.settlement-queue-category {
+    padding: 0 6px;
+    border: 1px solid var(--admin-line);
+    border-radius: 4px;
+    background: var(--admin-panel-soft);
+    font-weight: 600;
+}
+.settlement-queue-job { color: var(--admin-ink); }
+.settlement-queue-source,
+.settlement-queue-meta,
+.settlement-queue-location { color: var(--admin-muted); }
+.settlement-queue-source { font-weight: 600; }
+.settlement-queue-meta { border-inline-start: 1px solid var(--admin-line); padding-inline-start: 8px; }
+.settlement-queue-excel,
+.settlement-queue-note,
+.settlement-queue-choices { grid-column: 1 / -1; }
+.settlement-queue-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+}
+.settlement-queue-note svg {
+    flex: none;
+    width: 1em;
+    height: 1em;
+    margin-block-start: .16em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.settlement-queue-row button {
+    width: auto;
+    max-width: 100%;
+    min-height: 34px;
+    padding: 4px 10px;
+    line-height: 1.25;
+}
+.settlement-queue-action {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    justify-self: end;
+}
+.settlement-queue-choices { display: grid; gap: 4px; }
+.settlement-queue-choices .settlement-queue-choice {
+    display: grid;
+    grid-template-columns: 9em minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    text-align: start;
+}
+.settlement-queue-choice .settlement-queue-profile { font-weight: 400; }
+.settlement-queue-row button:focus-visible { outline: 2px solid var(--settlement-accent); outline-offset: 1px; }
+.settlement-queue-empty { margin: 12px; }
+@container (max-width: 440px) {
+    .settlement-queue-row { grid-template-columns: minmax(0, 1fr); }
+    .settlement-queue-action { grid-column: 1; grid-row: auto; justify-self: start; }
+    .settlement-queue-choices .settlement-queue-choice {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+    }
+}
 .settlement-preparation-editor .settlement-placement-panel label { display: grid; gap: 4px; }
 .settlement-preparation-editor .settlement-placement-panel input,
 .settlement-preparation-editor .settlement-placement-panel select { min-width: 0; width: 100%; }

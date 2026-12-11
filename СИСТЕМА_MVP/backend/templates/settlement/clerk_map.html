@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
 <link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v13-external-data">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v7-bed-fit">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v8-queue-profile">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -252,8 +252,9 @@
             <div class="settlement-preparation-pick-person">
                 <span data-preparation-queue-caption>Подбор койки</span>
                 <strong data-preparation-queue-pick-title></strong>
+                <div class="settlement-queue-profile" data-preparation-pick-profile hidden></div>
             </div>
-            <label data-preparation-fit-shift-label>Смена
+            <label data-preparation-fit-shift-label>Смена для подбора
                 <select data-preparation-fit-shift>
                     <option value="">Не указана</option>
                     <option value="day">День</option>
@@ -1273,7 +1274,7 @@
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v7-project"></script>
 <script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v59-external-data"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v8-crew-preview"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v9-queue-profile"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

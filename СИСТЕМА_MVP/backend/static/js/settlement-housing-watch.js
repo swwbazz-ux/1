@@ -82,6 +82,7 @@
         const queueCounter = root.querySelector("[data-preparation-queue-count]");
         const queuePicker = root.querySelector("[data-preparation-queue-pick]");
         const queueTitle = queuePicker?.querySelector("[data-preparation-queue-pick-title]");
+        const queueProfile = queuePicker?.querySelector("[data-preparation-pick-profile]");
         const queueCaption = queuePicker?.querySelector("[data-preparation-queue-caption]");
         const queueNext = queuePicker?.querySelector("[data-preparation-queue-next]");
         const queueShift = queuePicker?.querySelector("[data-preparation-fit-shift]");
@@ -155,8 +156,17 @@
         function clearQueuePick() {
             queueSelection = null;
             if (!queuePicker) return;
+            showQueueProfile(null);
             queuePicker.hidden = true;
             renderQueueFit();
+        }
+
+        function showQueueProfile(source) {
+            queueProfile.replaceChildren();
+            if (source) {
+                for (const node of source.childNodes) queueProfile.append(node.cloneNode(true));
+            }
+            queueProfile.hidden = !source;
         }
 
         function updateBedFitWarning() {
@@ -174,7 +184,12 @@
                 clearMove();
                 queueSelection = choice.dataset;
                 queueTitle.textContent = queueSelection.queueName;
-                queueTitle.append(" ", window.settlementPersonnelNumber(queueSelection.queueNumber));
+                if (queueSelection.queuePerson) {
+                    queueTitle.append(" ", window.settlementPersonnelNumber(queueSelection.queueNumber));
+                }
+                const profile = choice.querySelector("[data-queue-profile]") ||
+                    choice.closest("[data-preparation-queue-row]").querySelector("[data-queue-profile]");
+                showQueueProfile(profile);
                 queueCaption.textContent = queueSelection.queueAssigned ? "Подтвердите койку жильца" : "Подбор койки";
                 queueShift.value = "";
                 queueShiftLabel.hidden = Boolean(queueSelection.queueAssigned);
@@ -324,7 +339,9 @@
                         const button = document.createElement("button");
                         button.type = "button";
                         button.className = "settlement-auto-preview-trigger";
-                        button.textContent = person.name + (person.personnel_number ? " · таб. № " + person.personnel_number : "");
+                        const name = person.name + (person.personnel_number ? " · таб. № " + person.personnel_number : "");
+                        const profile = [person.category_label || "Категория не указана", person.position_label || "Должность не указана"].join(" · ");
+                        button.textContent = name + " · " + profile;
                         button.addEventListener("click", () => {
                             form.elements.employee.value = person.id.split(":")[1];
                             selection.textContent = button.textContent;
@@ -413,6 +430,7 @@
                 }
                 if (queueSelection) {
                     queueSelection = null;
+                    showQueueProfile(null);
                     renderQueueFit();
                     queueCaption.textContent = "Койка сохранена в плане";
                     queueTitle.textContent = person.name + " · " + [target.dataset.dormitoryLabel, target.dataset.roomLabel, target.dataset.bedNumber].join(" · ");
