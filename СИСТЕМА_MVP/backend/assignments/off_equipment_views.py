@@ -152,8 +152,8 @@ def deputy_off_equipment_view(request):
         workers = Employee.objects.filter(
             Employee.work_eligibility_q(work_date), pk__in=member_ids, is_active=True, status=Employee.Status.ACTIVE,
         )
-        brigades = ()
-        extensions = {}
+        brigades = _deputy_brigades(housing.incoming_deputy)
+        extensions = _deputy_extensions(housing.incoming_deputy, work_date, employee_ids=member_ids)
     else:
         brigades = _deputy_brigades(access.employee)
         extensions = _deputy_extensions(access.employee, work_date)
@@ -201,9 +201,9 @@ def deputy_off_equipment_view(request):
     watch_shifts = {} if housing else watch_shifts_on(
         work_date, employee_ids=[worker.pk for worker in workers if worker.pk not in assigned_ids],
     )
-    profiles = {} if housing else watch_profiles_on_date(work_date, [worker.pk for worker in workers])
+    profiles = watch_profiles_on_date(work_date, [worker.pk for worker in workers])
     for employee in workers:
-        if not housing and not _in_deputy_roster(employee, brigades, extensions, profiles):
+        if not _in_deputy_roster(employee, brigades, extensions, profiles):
             continue
         entry = entries.get(employee.pk)
         if not entry and employee.pk in assigned_ids:

@@ -2162,6 +2162,64 @@ class DeputyPlanningViewTests(TestCase):
             self.assertIn('нет согласованного продления', denied.json()['error'])
             self.assertFalse(plan.slots.filter(employee=other).exists())
 
+    def test_stale_brigade_numbers_stay_in_watch_roster_without_extra_buttons(self):
+        schedule = WorkSchedule.objects.get(code='schedule_12')
+        legacy, _ = self.create_employee_with_access(
+            'Водитель без нового графика', self.driver_role, phone='+79000105101', access_code='625101',
+            position='Водитель самосвала', rotation='Бригада 2',
+        )
+        third, _ = self.create_employee_with_access(
+            'Водитель третьей бригады', self.driver_role, phone='+79000105102', access_code='625102',
+            position='Водитель самосвала', work_schedule=schedule, brigade_number=3,
+        )
+        fourth, _ = self.create_employee_with_access(
+            'Водитель четвертой бригады', self.driver_role, phone='+79000105103', access_code='625103',
+            position='Водитель самосвала', work_schedule=schedule, brigade_number=4,
+        )
+        foreign, _ = self.create_employee_with_access(
+            'Водитель чужой вахты на технике', self.driver_role, phone='+79000105104', access_code='625104',
+            position='Водитель самосвала', work_schedule=schedule, brigade_number=1,
+        )
+        plan = self.create_draft()
+        plan.slots.filter(equipment=self.truck_2, shift_type='night').update(employee=foreign)
+        identity = sha256(f'|{self.deputy.full_name.casefold()}'.encode()).hexdigest()
+        with patch.dict('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {identity: ('1', '2')}):
+            page = self.client.get(reverse('deputy_mining_manager_placement'))
+            payload = page.context['planning_payload']
+            self.assertEqual(payload['brigade_filters'], ['3', '4'])
+            self.assertEqual({row['id'] for row in payload['employees']}, {legacy.pk, third.pk, fourth.pk})
+            people = self.client.get(reverse('deputy_placement_people')).json()['people']
+            self.assertNotIn(foreign.pk, {row['id'] for row in people})
+            seat = plan.slots.get(equipment=self.truck_2, shift_type='night')
+            self.assertEqual(seat.employee_id, foreign.pk)
+
+    def test_prepared_watch_does_not_offer_foreign_employee_from_housing_map(self):
+        _, board, _, _, _, _ = self.housing_workspaces()
+        schedule = WorkSchedule.objects.get(code='schedule_12')
+        own, _ = self.create_employee_with_access(
+            'Водитель заезда своей вахты', self.driver_role, phone='+79000105105', access_code='625105',
+            position='Водитель самосвала', work_schedule=schedule, brigade_number=1,
+        )
+        foreign, _ = self.create_employee_with_access(
+            'Водитель заезда чужой вахты', self.driver_role, phone='+79000105106', access_code='625106',
+            position='Водитель самосвала', work_schedule=schedule, brigade_number=3,
+        )
+        board.beds['qa-bed-1']['employee'] = own.pk
+        board.beds['qa-bed-2']['employee'] = foreign.pk
+        board.save(update_fields=['beds'])
+        identity = sha256(f'|{self.deputy.full_name.casefold()}'.encode()).hexdigest()
+        with patch.dict('assignments.deputy_views.DEPUTY_BRIGADES_BY_IDENTITY', {identity: ('3', '4')}):
+            payload = self.client.get(reverse('deputy_mining_manager_placement_data'), {
+                'housing': board.pk, 'role': 'driver',
+            }).json()['payload']
+            self.assertEqual(payload['brigade_filters'], ['1'])
+            self.assertEqual({row['id'] for row in payload['employees']}, {own.pk})
+            people = self.client.get(reverse('deputy_placement_people'), {'housing': board.pk}).json()['people']
+            self.assertEqual({row['id'] for row in people}, {own.pk})
+            plan = CrewPlan.objects.get(pk=payload['plan']['id'])
+            self.assertEqual(self.set_housing_seat(plan, foreign).status_code, 400)
+            self.assertEqual(self.set_housing_seat(plan, own).status_code, 200)
+
     def test_mixed_schedules_follow_applied_profile_on_plan_date_for_display_and_writes(self):
         from rotations.employee_watch_profile_changes import (
             apply_employee_watch_profile_change, create_employee_watch_profile_change_draft, watch_profiles_on_date,

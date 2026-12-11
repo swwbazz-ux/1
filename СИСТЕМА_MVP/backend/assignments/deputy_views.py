@@ -759,7 +759,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
     extensions = _deputy_extensions(housing.incoming_deputy if housing else deputy, plan.work_date,
                                     employee_ids=payload_employee_ids) if deputy else {}
     profiles = watch_profiles_on_date(plan.work_date, payload_employee_ids)
-    if brigades != ALL_BRIGADES and not housing:
+    if brigades != ALL_BRIGADES:
         eligible_employees = [employee for employee in eligible_employees
                               if _in_deputy_roster(employee, brigades, extensions, profiles)]
         transfer_candidates = [employee for employee in transfer_candidates if _in_deputy_roster(employee, brigades, extensions, profiles)]
@@ -946,6 +946,9 @@ def build_crew_plan_payload(plan, *, deputy=None):
                     ],
                 ),
                 'reported_name': slot.reported_employee.full_name if slot.reported_employee_id else '',
+                'reported_in_deputy_watch': bool(slot.reported_employee_id and _in_deputy_roster(
+                    slot.reported_employee, brigades, extensions, profiles,
+                )),
                 'specialization_review': specialization_review,
                 'secondary_label': secondary_label,
                 'changed': changed,
@@ -995,11 +998,14 @@ def build_crew_plan_payload(plan, *, deputy=None):
     if brigades != ALL_BRIGADES:
         visible = [*eligible_employees, *(person for slot in slots
                                          for person in (slot.employee, slot.secondary_employee) if person)]
-        brigade_filters = sorted({
-            number for person in visible
-            if (housing and person.pk in member_ids) or _in_deputy_roster(person, brigades, (), profiles)
-            if (number := _employee_brigade_code(person, profiles)) in ALL_BRIGADES
-        })
+        own_profiles = [
+            profile for person in visible
+            if (profile := profiles.get(person.pk)) and belongs_to_deputy_watch(profile, brigades)
+        ]
+        # Legacy brigade numbers can use the opposite numbering convention.
+        # Keep these workers in the watch roster without mixing the two scales.
+        scheduled_profiles = [profile for profile in own_profiles if profile.schedule_code]
+        brigade_filters = sorted({profile.brigade_code for profile in scheduled_profiles or own_profiles})
     return {
         'plan': {
             'id': plan.id,
@@ -1129,14 +1135,15 @@ def deputy_placement_people(request):
     access = deputy_access_from_request(request)
     if not access:
         return JsonResponse({'error': 'Требуется вход в расстановку.'}, status=403)
-    brigades = _deputy_brigades(access.employee)
     housing_key = request.GET.get('housing', '')
     housing = get_housing_workspace(access, housing_key) if housing_key else None
+    deputy = housing.incoming_deputy if housing else access.employee
+    brigades = _deputy_brigades(deputy)
     people = placement_people_index(
         _work_date_from_request(request, allow_future=True),
         visible_candidate=lambda employee, extensions, profiles: _in_deputy_roster(employee, brigades, extensions, profiles),
         extension_lookup=lambda work_date, employee_ids: _deputy_extensions(
-            access.employee, work_date, employee_ids=employee_ids,
+            deputy, work_date, employee_ids=employee_ids,
         ),
         housing=housing,
     )
@@ -1629,17 +1636,21 @@ def deputy_mining_manager_slot_view(request):
         if watch and not deputy_can_access_draft(watch, brigades):
             raise ValidationError('Нет доступа к проекту этой бригады.')
 
-        def validate_new_employee(candidate, work_date):
-            profiles = watch_profiles_on_date(work_date, [candidate.pk])
-            if _in_deputy_roster(candidate, brigades, (), profiles):
+        def validate_new_employee(candidate, work_date, deputy=access.employee):
+            scope = _deputy_brigades(deputy)
+            if scope == ALL_BRIGADES:
                 return
-            extensions = _deputy_extensions(access.employee, work_date, employee_ids=[candidate.pk])
-            if not _in_deputy_roster(candidate, brigades, extensions, profiles):
+            profiles = watch_profiles_on_date(work_date, [candidate.pk])
+            if _in_deputy_roster(candidate, scope, (), profiles):
+                return
+            extensions = _deputy_extensions(deputy, work_date, employee_ids=[candidate.pk])
+            if not _in_deputy_roster(candidate, scope, extensions, profiles):
                 raise ValidationError('У сотрудника другой бригады нет согласованного продления на эту дату.')
 
         def update_slot(board=None):
             def validate_housing_employee(candidate, _work_date):
                 check_housing_member(candidate, board)
+                validate_new_employee(candidate, _work_date, board.incoming_deputy)
 
             validate = validate_housing_employee if board else validate_new_employee if brigades != ALL_BRIGADES else None
             return update_crew_draft_slot(

@@ -111,6 +111,7 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
     locations, reserved_roles = _placement_locations(
         work_date, roles, current=current, include_drafts=current or bool(future_roles), housing=housing,
     )
+    member_ids = housing_crew_member_ids(housing) if housing else None
     eligible = defaultdict(set)
     free = []
     off_equipment = {}
@@ -118,7 +119,6 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
     if current or housing or future_roles:
         if future_roles:
             roles = roles.intersection(future_roles)
-        member_ids = housing_crew_member_ids(housing) if housing else None
         entries = {entry.employee_id: entry for entry in off_equipment_on(
             max(work_date, today), employee_ids=member_ids,
         )}
@@ -149,21 +149,19 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
     employees = {employee.pk: employee for employee in free}
     employees.update(Employee.objects.filter(pk__in=locations).only('full_name', 'personnel_number').in_bulk())
     employees.update(off_equipment)
-    extension_candidates = {employee.pk for employee in free} | off_equipment.keys()
-    extensions = extension_lookup(work_date, extension_candidates) if not housing and extension_candidates else {}
-    profiles = {} if housing else watch_profiles_on_date(work_date, extension_candidates)
+    extensions = extension_lookup(work_date, employees.keys()) if employees else {}
+    profiles = watch_profiles_on_date(work_date, employees.keys())
     result = []
     for employee in employees.values():
+        if (housing and employee.pk not in member_ids) or not visible_candidate(employee, extensions, profiles):
+            continue
         places = locations.get(employee.pk, [])
         available = sorted(role for role in eligible[employee.pk]
                            if not (reserved_roles[employee.pk] - {role}))
-        if not housing and not places and available and not visible_candidate(employee, extensions, profiles):
-            available = []
         duty = ''
         if not places and employee.pk in off_equipment and (employee.pk in entries or not available):
-            if housing or visible_candidate(employee, extensions, profiles):
-                entry = entries.get(employee.pk)
-                duty = entry.get_status_display() if entry else 'Требует уточнения'
+            entry = entries.get(employee.pk)
+            duty = entry.get_status_display() if entry else 'Требует уточнения'
         if not (places or available or duty):
             continue
         result.append(dict(id=employee.pk, full_name=employee.full_name, personnel_number=employee.personnel_number,

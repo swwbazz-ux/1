@@ -312,7 +312,7 @@
 
     function inDeputyRoster(employee) {
         var brigades = state.brigades || [];
-        return Boolean(state.plan.housing_preparation) || brigades.length !== 2
+        return brigades.length !== 2
             || Boolean(activeRosterExtensionUntil(employee)) || employee.in_deputy_watch === true;
     }
 
@@ -363,13 +363,13 @@
     }
 
     function personMatchesSearch(employee, query) {
-        return employee && peopleSearch.matches(employeeName(employee), query);
+        return employee && inDeputyRoster(employee) && peopleSearch.matches(employeeName(employee), query);
     }
 
     function crewMatchesSearch(slot, query) {
         return personMatchesSearch(slot.employee, query)
             || personMatchesSearch(slot.secondary_employee, query)
-            || (slot.reported_name && peopleSearch.matches(slot.reported_name, query));
+            || (slot.reported_name && slot.reported_in_deputy_watch && peopleSearch.matches(slot.reported_name, query));
     }
 
     function searchContext() {
@@ -1687,19 +1687,13 @@
             return choicesForCrewPosition(employee, currentSlot.position).length;
         });
         var candidatesForPosition = showFactual ? state.factual_candidates : candidateEmployees.concat(candidatesWithChoices);
-        function visibleInPicker(employee) {
-            if (employee.source_equipment_id) {
-                return currentBrigade === "all" || currentBrigade === "watch" || employee.brigade_code === currentBrigade;
-            }
-            return inDeputyRoster(employee) && employeeMatchesBrigade(employee);
-        }
-        var visibleEmployees = candidatesForPosition.filter(visibleInPicker);
+        var visibleEmployees = candidatesForPosition.filter(employeeMatchesBrigade);
         var candidates = rankedEmployeeMatches(visibleEmployees, query).map(function (match) {
             return match.employee;
         });
         if (query && !showFactual && currentSlot.position === "primary") {
             var otherSpecializations = state.factual_candidates.filter(function (employee) {
-                return !choicesForCrewPosition(employee, currentSlot.position).length && visibleInPicker(employee);
+                return !choicesForCrewPosition(employee, currentSlot.position).length && employeeMatchesBrigade(employee);
             });
             candidates = candidates.concat(rankedEmployeeMatches(otherSpecializations, query).map(function (match) {
                 return Object.assign({}, match.employee, {disabled: true});
