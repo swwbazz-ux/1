@@ -2414,7 +2414,6 @@ class DeputyPlanningViewTests(TestCase):
 
     def test_number_without_schedule_cannot_grant_watch_or_add_brigade_buttons(self):
         schedule = WorkSchedule.objects.get(code='schedule_12')
-        Employee.objects.filter(pk=self.driver.pk).update(work_schedule=schedule, brigade_number=3)
         legacy, _ = self.create_employee_with_access(
             'Водитель без нового графика', self.driver_role, phone='+79000105101', access_code='625101',
             position='Водитель самосвала', rotation='Бригада 2',
@@ -2435,7 +2434,8 @@ class DeputyPlanningViewTests(TestCase):
         plan.slots.filter(equipment=self.truck_2, shift_type='night').update(employee=foreign)
         page = self.client.get(reverse('deputy_mining_manager_placement'))
         payload = page.context['planning_payload']
-        self.assertEqual(payload['brigade_filters'], ['3', '4'])
+        # The existing driver is on №12/1 Б1; the new hires are on №12 Б3 and Б4.
+        self.assertEqual(payload['brigade_filters'], ['1', '3', '4'])
         self.assertNotIn(legacy.pk, {row['id'] for row in payload['employees']})
         self.assertTrue({third.pk, fourth.pk} <= {row['id'] for row in payload['employees']})
         people = self.client.get(reverse('deputy_placement_people')).json()['people']
