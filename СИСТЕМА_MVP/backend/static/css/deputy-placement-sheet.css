@@ -57,52 +57,72 @@
     outline-offset: 2px;
 }
 
-.deputy-shell .admin-console-page { gap: 8px; padding: 8px 12px 12px; }
+.deputy-shell.admin-day {
+    --placement-toolbar-surface: #dfece7;
+    --placement-toolbar-divider: #a4b9b1;
+    --placement-toolbar-active: #16794c;
+    --placement-toolbar-on-active: #fff;
+}
+.deputy-shell.admin-night {
+    --placement-toolbar-surface: #203532;
+    --placement-toolbar-divider: #496963;
+    --placement-toolbar-active: #9bd6b7;
+    --placement-toolbar-on-active: #162a20;
+}
 
-.deputy-workspaces {
-    gap: 4px 12px;
-    padding-inline: 8px;
-    border: 1px solid var(--admin-line);
+.deputy-shell .deputy-planning-page {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    width: 100%;
+    padding: 4px clamp(6px, .75vw, 16px) 8px;
+}
+
+.deputy-planning-page > * { flex: none; }
+.deputy-planning-page > .deputy-planning-workspace { flex: 1 1 auto; }
+
+.deputy-planning-page :is(.deputy-workspaces, .deputy-planning-toolbar) {
+    padding: 6px 8px;
+    gap: 6px 8px;
+    border: 1px solid var(--placement-toolbar-divider);
     border-radius: 8px;
-    background: var(--admin-panel);
+    background: var(--placement-toolbar-surface);
 }
 
 .deputy-watch-cards {
-    gap: 0;
+    gap: 5px;
     grid-auto-columns: minmax(124px, auto);
 }
 
 .deputy-watch-card {
-    min-height: 48px;
-    padding: 4px 8px;
-    border-color: transparent;
-    border-radius: 0;
+    min-height: 36px;
+    padding: 2px 10px;
+    border-color: var(--placement-toolbar-divider);
+    border-radius: 6px;
     background: transparent;
 }
 
 .deputy-watch-card small { font-size: 11px; }
-.deputy-watch-card strong { font-weight: 600; }
+.deputy-watch-card strong { font-size: 15px; font-weight: 650; }
 .deputy-watch-card[aria-current="page"] {
-    border-color: transparent;
-    box-shadow: inset 0 -2px var(--admin-green);
-    background: var(--admin-green-soft);
-    color: var(--admin-green);
+    border-color: var(--placement-toolbar-active);
+    background: var(--placement-toolbar-active);
+    color: var(--placement-toolbar-on-active);
 }
 
-.deputy-watch-card.is-watch-drop-target { color: var(--admin-green); }
-.deputy-workspaces .deputy-watch-transfer { min-height: 32px; padding-inline: 8px; }
+.deputy-watch-card.is-watch-drop-target { outline-color: var(--admin-ink); }
+.deputy-workspaces .deputy-watch-transfer { min-height: 36px; padding-inline: 10px; }
 .deputy-watch-instructions,
 .deputy-watch-instructions small { font-size: 12px; line-height: 1.3; }
 .deputy-watch-instructions small { margin-top: 0; }
 
 .deputy-planning-toolbar {
-    grid-template-columns: auto minmax(160px, 1fr) auto;
-    gap: 8px 12px;
-    padding: 8px 12px;
+    grid-template-columns: max-content minmax(10rem, 1fr) max-content;
     box-shadow: none;
 }
 
-.deputy-planning-scope { grid-column: auto; gap: 12px; }
+.deputy-planning-scope { grid-column: auto; gap: 8px; }
+.deputy-plan-stamp { display: flex; align-items: center; gap: 8px; }
 .deputy-work-date { gap: 4px; white-space: nowrap; }
 .deputy-work-date :is(span, strong) {
     min-height: 0;
@@ -118,15 +138,16 @@
 .deputy-category-nav {
     gap: 4px;
     flex-wrap: nowrap;
-    border-bottom: 1px solid var(--admin-line-soft);
+    border-bottom: 0;
 }
 
 .deputy-shell .deputy-category-nav a {
     min-height: 36px;
     padding: 4px 8px;
-    border-color: transparent;
-    border-radius: 4px 4px 0 0;
-    background: transparent;
+    border-color: var(--admin-line);
+    border-radius: 6px;
+    background: var(--admin-panel-soft);
+    color: var(--admin-ink);
     font-size: 13px;
 }
 
@@ -150,6 +171,7 @@
 }
 
 .deputy-shell .deputy-category-nav a.is-active {
+    border-color: var(--admin-green);
     box-shadow: inset 0 -2px var(--admin-green);
     background: var(--admin-green-soft);
     color: var(--admin-green);
@@ -161,7 +183,13 @@
     text-transform: none;
 }
 
-.deputy-brigade-switch button { min-width: 28px; min-height: 32px; padding-inline: 6px; }
+.deputy-brigade-switch button { min-width: 28px; min-height: 34px; padding-inline: 6px; border-radius: 0; }
+.deputy-brigade-switch button.is-active { box-shadow: inset 0 -2px var(--admin-green); }
+.deputy-watch-cards :focus-visible,
+.deputy-planning-page :is(.deputy-category-nav a, .deputy-brigade-switch button, .deputy-filter-counts button, .deputy-watch-shifts summary):focus-visible {
+    outline: 2px solid var(--admin-green);
+    outline-offset: -2px;
+}
 .deputy-planning-toolbar .deputy-search-field > label {
     position: absolute;
     width: 1px;
@@ -261,12 +289,37 @@
 .deputy-aux-options button:disabled { color: var(--admin-muted); opacity: .7; cursor: default; }
 .deputy-aux-options .deputy-export-button::before { content: none; }
 
-.deputy-filter-counts { gap: 4px; padding: 4px 8px; }
+.deputy-board-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+    align-items: start;
+    justify-content: space-between;
+    min-width: 0;
+    padding: 3px 8px;
+    border: 1px solid var(--admin-line);
+    border-radius: 8px;
+    background: var(--admin-panel);
+}
+
+.deputy-board-summary > .deputy-filter-counts {
+    gap: 4px;
+    padding: 0;
+    max-width: 100%;
+    border: 0;
+}
+
+.deputy-board-summary > .deputy-watch-shifts {
+    max-width: 100%;
+    border: 0;
+}
+.deputy-watch-shifts:has(details[open]) { flex: 1 1 100%; }
+.deputy-watch-shifts summary { min-height: 32px; padding: 6px 8px; font-size: 13px; }
 .deputy-filter-counts button {
     flex: 0 0 auto;
     min-width: 0;
     gap: 8px;
-    min-height: 28px;
+    min-height: 32px;
     padding-inline: 8px;
     font-size: 13px;
     font-weight: 500;
@@ -500,6 +553,13 @@
     font-size: 13px;
 }
 
+.deputy-seat-guide:not(.has-choice) {
+    min-height: 26px;
+    padding-block: 2px;
+    border-color: transparent;
+    background: transparent;
+}
+
 .deputy-seat-guide.has-choice {
     border-inline-start-color: var(--admin-green);
     background: var(--admin-green-soft);
@@ -635,9 +695,14 @@
 .deputy-seat-write-note { margin: 12px 0 0; color: var(--admin-muted); }
 .deputy-seat-confirm .deputy-dialog-actions { justify-content: flex-end; }
 
+@media (min-width: 781px) and (max-width: 1100px) {
+    .deputy-planning-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+    .deputy-planning-scope { grid-column: 1 / -1; }
+}
+
 @media (max-width: 780px) {
     .deputy-shell { overflow: visible; }
-    .deputy-shell .admin-console-page { min-height: 0; height: auto; padding: 8px; overflow: visible; }
+    .deputy-shell .deputy-planning-page { min-height: 0; height: auto; padding: 4px; overflow: visible; }
     .deputy-workspaces { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 4px; column-gap: 4px; }
     .deputy-watch-cards { grid-auto-columns: minmax(0, 1fr); }
     .deputy-workspaces .deputy-watch-transfer { grid-area: 1 / 2; width: auto; }
@@ -646,7 +711,6 @@
     .deputy-planning-toolbar { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 4px 8px; }
     .deputy-planning-scope { display: flex; flex-wrap: wrap; gap: 4px 8px; }
     .deputy-work-date { margin-inline-end: auto; }
-    .deputy-mobile-duty { order: 2; min-height: 32px; padding-inline: 4px; }
     .deputy-brigade-switch { order: 3; }
     .deputy-toolbar-actions { min-height: 36px; justify-content: flex-end; }
     .deputy-autosave-state { margin-inline-end: auto; }
@@ -682,6 +746,31 @@
 }
 
 @media (max-width: 720px) {
+    .deputy-planning-page .deputy-planning-toolbar {
+        grid-template-columns: minmax(0, 1fr) auto;
+        padding: 4px 6px;
+        gap: 4px;
+    }
+    .deputy-planning-page .deputy-workspaces {
+        padding: 4px 6px;
+        gap: 3px 6px;
+    }
+    .deputy-workspaces .deputy-watch-card { padding-inline: 6px; }
+    .deputy-workspaces .deputy-watch-transfer { padding-inline: 6px; font-size: 12px; }
+    .deputy-watch-instructions { padding: 0; }
+    .deputy-planning-scope, .deputy-toolbar-actions { grid-column: 1 / -1; }
+    .deputy-planning-scope { justify-content: space-between; gap: 2px 6px; }
+    .deputy-plan-stamp { display: grid; width: min-content; gap: 0; }
+    .deputy-plan-stamp .deputy-work-date strong { min-width: 0; }
+    .deputy-plan-stamp .deputy-working-copy { font-size: 11px; line-height: 1.15; white-space: normal; }
+    .deputy-planning-toolbar > .deputy-mobile-duty {
+        grid-column: 2;
+        grid-row: auto;
+        order: 0;
+        align-self: stretch;
+        padding-inline: 8px;
+    }
+    .deputy-planning-toolbar > .deputy-search-field:not(:has(+ .deputy-mobile-duty)) { grid-column: 1 / -1; }
     .deputy-board-scroll[data-visible-shift] th:first-child { width: 24%; }
     .deputy-board-scroll[data-visible-shift] th:not(:first-child) { width: 76%; }
     .deputy-equipment-cell { grid-template-columns: minmax(0, 1fr); }
@@ -711,9 +800,35 @@
     .deputy-seat-tools .admin-button { flex: 1 1 auto; }
 }
 
+@media (max-width: 370px) {
+    .deputy-brigade-switch {
+        display: grid;
+        grid-auto-columns: minmax(0, auto);
+        grid-auto-flow: column;
+        row-gap: 2px;
+        border: 0;
+        background: transparent;
+    }
+    .deputy-brigade-switch > span {
+        grid-column: 1 / -1;
+        grid-row: 1;
+        padding: 0;
+        font-size: 11px;
+    }
+    .deputy-brigade-switch button {
+        grid-row: 2;
+        border: 1px solid var(--admin-line);
+        background: var(--admin-panel-soft);
+    }
+    .deputy-brigade-switch button + button { border-inline-start: 0; }
+    .deputy-brigade-switch button:first-of-type { border-radius: 6px 0 0 6px; }
+    .deputy-brigade-switch button:last-of-type { border-radius: 0 6px 6px 0; }
+    .deputy-brigade-switch button.is-active { background: var(--admin-green-soft); }
+}
 @media (max-width: 350px) {
     .deputy-toolbar-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .deputy-autosave-state { grid-column: 1 / -1; }
+    .deputy-toolbar-actions:has(.deputy-publish-button[hidden]) { display: flex; }
     .deputy-toolbar-actions :is(.deputy-publish-button, .deputy-aux-actions summary) {
         width: 100%;
         justify-content: center;
@@ -722,6 +837,10 @@
 }
 
 @media (pointer: coarse) {
+    .deputy-planning-page :is(.deputy-watch-card, .deputy-watch-transfer, .deputy-category-nav a, .deputy-brigade-switch button,
+                             .deputy-search-field input, .deputy-aux-actions summary, .deputy-publish-button, .deputy-watch-shifts summary,
+                             .deputy-filter-counts button, .deputy-mobile-duty) { min-height: 44px; }
+    .deputy-brigade-switch button { min-width: 44px; }
     .deputy-seat-grip, .deputy-watch-grip { display: none; }
     .deputy-watch-card[draggable="true"] { padding-inline-end: 8px; }
 }
