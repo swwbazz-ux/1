@@ -3077,3 +3077,25 @@ button.deputy-avatar {
 .arrival-actions > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .arrival-actions [hidden], .arrival-actions[hidden] { display: none; }
 .arrival-actions p { line-height: 1.45; margin: 6px 0 12px; }
+
+.deputy-shell .deputy-employee-card:has(.deputy-role-choices) .deputy-employee-main {
+    grid-column: 2 / -1;
+}
+.deputy-shell .deputy-employee-card:has(.deputy-role-choices) > .deputy-avatar { align-self: start; }
+.deputy-shell .deputy-employee-card:has(.deputy-role-choices) > .deputy-employee-pick {
+    grid-column: 2 / -1; width: 100%; justify-content: center;
+}
+.deputy-shell .deputy-employee-card:has(.deputy-role-choices) small { white-space: normal; }
+.deputy-shell .deputy-role-choices {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-block: 6px;
+}
+.deputy-shell .deputy-role-choices button:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+.deputy-shell .deputy-role-choices button {
+    padding: 5px 8px; min-height: 34px; font-size: 13px; white-space: normal; min-width: 0; width: 100%; overflow-wrap: anywhere;
+}
+.deputy-shell .deputy-role-choices button[aria-current=true] {
+    background: var(--admin-accent, #146449); color: white;
+}
+.deputy-shell .deputy-employee-main .deputy-choice-note { white-space: normal; color: var(--admin-muted); }
+.deputy-shell .deputy-employee-card:has(.deputy-role-choices):not([draggable=true]) { cursor: default; }
+.deputy-shell .duty-pick { margin: 0 16px 8px; min-height: 34px; padding: 5px 10px; }

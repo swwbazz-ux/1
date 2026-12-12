@@ -75,6 +75,7 @@
                             {% endif %}
                         </div></details>
                         {% elif row.unconfirmed and housing.state == 'draft' %}<button type="button" class="admin-button admin-button-secondary" data-arrival-open>{% if row.declined %}Вернуть в подбор{% else %}Уточнить заезд{% endif %}</button>{% else %}<small class="duty-readonly">{{ row.readonly_reason }}</small></div>{% endif %}
+                    {% if row.pick_url %}<a class="admin-button admin-button-secondary duty-pick" href="{{ row.pick_url }}">Выбрать технику</a>{% endif %}
                 </article>
                 {% endfor %}
             </div>

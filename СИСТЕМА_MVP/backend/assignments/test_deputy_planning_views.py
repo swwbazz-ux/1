@@ -1247,6 +1247,53 @@ class DeputyPlanningViewTests(TestCase):
         self.assertTrue(EquipmentAssignment.objects.filter(employee=person, equipment=self.truck_2).exists())
         self.assertFalse(EmployeeAccess.objects.filter(employee=person).exists())
 
+    def test_confirmed_arrival_enters_daily_list_only_when_watch_is_active(self):
+        from settlement.housing_preparation import activate_preparation
+        _, board, _, _, outgoing, _ = self.housing_workspaces()
+        person = Employee.objects.create(
+            full_name='Подтверждённый Тестовый Водитель', status=Employee.Status.ACTIVE,
+            personnel_position=PersonnelPosition.objects.get(name='Водитель автомобиля грузового'),
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=1,
+        )
+        decision = self.client.post(reverse('deputy_arrival_decision', args=[board.pk]), {
+            'employee': person.pk, 'decision': 'confirm', 'revision': board.revision,
+        })
+        self.assertEqual(decision.status_code, 200)
+        url = reverse('deputy_off_equipment')
+        self.assertNotContains(self.client.get(url), person.full_name)
+        self.assertContains(self.client.get(url, {'q': person.full_name}), 'Вне списка суток')
+        activate_preparation(board_id=board.pk, revision=board.revision + 1, access=outgoing)
+        self.assertContains(self.client.get(url), person.full_name)
+        self.assertNotContains(self.client.get(url, {'q': person.full_name}), 'Вне списка суток')
+
+    def test_driver_with_multiple_specializations_is_searchable_before_choosing_machine(self):
+        call_command('prepare_deputy_fleet')
+        person = Employee.objects.create(
+            full_name='Мирсанов Тестовый Водитель', personnel_number='QA-1240',
+            personnel_position=PersonnelPosition.objects.get(name='Водитель автомобиля грузового'),
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3, status=Employee.Status.ACTIVE,
+        )
+        def result():
+            return next(p for p in self.client.get(reverse('deputy_placement_people')).json()['people']
+                        if p['id'] == person.pk)
+        def duty():
+            return self.client.get(reverse('deputy_off_equipment'), {'q': person.full_name})
+        hit = result()
+        self.assertEqual(hit['off_equipment'], '')
+        self.assertEqual(hit['roles'], [])
+        self.assertTrue({'crew_prm', 'crew_kdm'}.issubset(hit['choice_roles']))
+        self.assertNotIn('driver', hit['choice_roles'])
+        self.assertContains(duty(), f'#pick-{person.pk}"')
+        self.assertFalse(CrewPlan.objects.exists())
+        person.refresh_from_db()
+        self.assertIsNone(person.base_specialization_id)
+        CrewOffEquipment.objects.create(
+            work_date=production_work_date(), employee=person, status=OffEquipmentStatus.SUSPENDED,
+        )
+        self.assertFalse(result()['choice_roles'])
+        self.assertIn('Отстранён', result()['off_equipment'])
+        self.assertNotContains(duty(), f'#pick-{person.pk}"')
+
     def test_deputy_can_save_a_matching_specialization_with_the_assignment(self):
         role, _ = Role.objects.get_or_create(code='crew_kdm', defaults={'name': 'КДМ'})
         equipment_type, _ = EquipmentType.objects.get_or_create(name='КДМ')

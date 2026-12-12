@@ -72,7 +72,9 @@ window.deputyPeopleSearch = function (ui) {
         if (place.equipment) {
             parts.push("№ " + place.number, place.shift === "day" ? "1-я смена" : "2-я смена");
             if (place.position === "secondary") parts.push("Второе место");
-        } else if (!place.offEquipment) parts.push("Свободен");
+        } else if (place.chooseCategory) return ["Выберите технику", ...hit.person.choice_roles.map(ui.categoryLabel),
+            hit.person.personnel_number && "Таб. " + hit.person.personnel_number].filter(Boolean).join(" · ");
+        else if (!place.offEquipment) parts.push("Свободен");
         if (hit.person.personnel_number) parts.push("Таб. " + hit.person.personnel_number);
         return parts.join(" · ");
     }
@@ -153,6 +155,15 @@ window.deputyPeopleSearch = function (ui) {
         }
     }
 
+    function freePlace(person) {
+        if (person.off_equipment) return {offEquipment: person.off_equipment};
+        const roles = person.choice_roles?.length ? person.choice_roles : person.roles;
+        if (person.choice_roles?.length > 1 && !roles.includes(ui.role())) {
+            return {role: ui.role(), chooseCategory: true};
+        }
+        return {role: roles.includes(ui.role()) ? ui.role() : roles[0]};
+    }
+
     async function search(ticket, query) {
         try {
             if (!request || Date.now() - fetchedAt > 30000) {
@@ -165,8 +176,7 @@ window.deputyPeopleSearch = function (ui) {
             for (const person of people) {
                 if (!nameMatch(person.full_name, query)) continue;
                 const places = person.places.length ? person.places :
-                    [person.off_equipment ? {offEquipment: person.off_equipment} :
-                        {role: person.roles.includes(ui.role()) ? ui.role() : person.roles[0]}];
+                    [freePlace(person)];
                 for (const place of places) hits.push({person, place});
             }
             hits.sort((a, b) => a.person.full_name.localeCompare(b.person.full_name, "ru") ||
@@ -266,7 +276,8 @@ window.deputyPeopleSearch = function (ui) {
     choices.addEventListener("keydown", handleKeys);
     function reveal(person, place) {
         clear(true);
-        return select({person, place}, generation);
+        if (!place?.equipment) input.value = person.full_name;
+        return select({person, place: place || freePlace(person)}, generation);
     }
 
     return {target: () => target, matches: nameMatch, highlight, clear, reveal};

@@ -1,15 +1,18 @@
 """Compact cross-category index for the deputy's placement search."""
 from collections import defaultdict
 
+from django.utils import timezone
+
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
-from users.models import Employee, Role
-from users.work_profiles import effective_specializations_by_employee_id
+from users.models import Employee, Role, TemporaryWorkTransfer
+from users.work_profiles import active_specializations_for_positions, effective_specializations_by_employee_id
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS
 from .housing_crew import housing_crew_member_ids
 from .models import AssignmentStatus, CrewPlan, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment, WorkShiftType
 from .off_equipment import BLOCKING_STATUSES, booked_on_equipment_ids, off_equipment_on, off_equipment_workers
-from .services import WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, eligible_crew_employee_ids, production_work_date
+from .services import (WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, crew_specialization_choices,
+                       eligible_crew_employee_ids, production_work_date)
 
 
 def _placement_roles():
@@ -97,6 +100,40 @@ def placement_shift_conflicts(work_date, changes):
     return conflicts
 
 
+def free_candidate_roles(free, roles, *, allow_choices):
+    # Keep regular eligibility separate from a position with several permitted specializations.
+    eligible = defaultdict(set)
+    if not free:
+        return eligible, {}
+    specs = effective_specializations_by_employee_id(free, infer_from_position=True)
+    for role in roles.intersection({'driver', 'excavator_operator'}):
+        for person in eligible_crew_employee_ids(role):
+            eligible[person].add(role)
+    for person, spec in specs.items():
+        if spec and spec.is_active:
+            if spec.code == 'assistant_excavator_operator' and 'excavator_operator' in roles:
+                eligible[person].add('excavator_operator')
+            eligible[person].update(role for role, category in AUXILIARY_CATEGORIES.items()
+                                    if role in roles and category.specialization == spec.code)
+
+    options = {}
+    if allow_choices:
+        undecided = [worker for worker in free if not specs.get(worker.pk) and worker.personnel_position_id
+                     and not eligible.get(worker.pk) and not worker.is_protected]
+        if undecided:
+            active_roles = list(Role.objects.filter(code__in=roles, is_active=True))
+            positions = active_specializations_for_positions({w.personnel_position_id for w in undecided})
+            pending = set(TemporaryWorkTransfer.objects.filter(
+                status__in=[TemporaryWorkTransfer.Status.REQUESTED, TemporaryWorkTransfer.Status.APPROVED],
+                effective_to__gte=timezone.localdate(), employee_id__in=[w.pk for w in undecided],
+            ).values_list('employee_id', flat=True))
+            for worker in undecided:
+                if worker.pk not in pending:
+                    options[worker.pk] = {role.code for role in active_roles
+                                          if crew_specialization_choices(worker, role, positions)}
+    return eligible, options
+
+
 def placement_people_index(work_date, *, visible_candidate, extension_lookup, housing=None):
     today = production_work_date()
     current = not housing and work_date == today
@@ -113,6 +150,7 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
     )
     member_ids = housing_crew_member_ids(housing) if housing else None
     eligible = defaultdict(set)
+    options = {}
     free = []
     off_equipment = {}
     entries = {}
@@ -129,16 +167,7 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
         if housing:
             workers = workers.filter(pk__in=member_ids)
         free = list(workers.exclude(pk__in=unavailable_ids).select_related('base_specialization'))
-        specs = effective_specializations_by_employee_id(free, infer_from_position=True)
-        for role in roles.intersection({'driver', 'excavator_operator'}):
-            for person in eligible_crew_employee_ids(role):
-                eligible[person].add(role)
-        for person, spec in specs.items():
-            if spec and spec.is_active:
-                if spec.code == 'assistant_excavator_operator' and 'excavator_operator' in roles:
-                    eligible[person].add('excavator_operator')
-                eligible[person].update(role for role, category in AUXILIARY_CATEGORIES.items()
-                                        if role in roles and category.specialization == spec.code)
+        eligible, options = free_candidate_roles(free, roles, allow_choices=current)
         booked = set(locations) if housing else booked_on_equipment_ids(work_date, include_drafts=True)
         duty_workers = workers if housing else off_equipment_workers(work_date, entries)
         if current or housing:
@@ -158,12 +187,13 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
         places = locations.get(employee.pk, [])
         available = sorted(role for role in eligible[employee.pk]
                            if not (reserved_roles[employee.pk] - {role}))
+        choices = sorted(options.get(employee.pk, ())) if not reserved_roles[employee.pk] else []
         duty = ''
-        if not places and employee.pk in off_equipment and (employee.pk in entries or not available):
+        if not places and employee.pk in off_equipment and (employee.pk in entries or not (available or choices)):
             entry = entries.get(employee.pk)
             duty = entry.get_status_display() if entry else 'Требует уточнения'
-        if not (places or available or duty):
+        if not (places or available or choices or duty):
             continue
         result.append(dict(id=employee.pk, full_name=employee.full_name, personnel_number=employee.personnel_number,
-                           places=places, roles=available, off_equipment=duty))
+                           places=places, roles=available, choice_roles=choices, off_equipment=duty))
     return result

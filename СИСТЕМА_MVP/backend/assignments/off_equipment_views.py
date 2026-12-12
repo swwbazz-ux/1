@@ -13,12 +13,13 @@ from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.vary import vary_on_headers
 
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
-from settlement.models import EmployeeBedOccupancy
+from settlement.models import EmployeeBedOccupancy, HousingPreparation
 from settlement.services import effective_occupancy_at_q, unsettled_current_roster_employees
 from shifts.watch_shift_changes import watch_shifts_on
 from users.models import Employee
 
 from .crew_off_equipment_transfer import transfer_off_equipment
+from .crew_search import _placement_roles, free_candidate_roles
 from users.deputy_seats import seat_holder, seat_scope
 
 from .deputy_views import (
@@ -26,7 +27,7 @@ from .deputy_views import (
     _crew_category_navigation, _deputy_brigades, _deputy_extensions, _in_deputy_roster, _json_payload, _validation_response,
     build_crew_plan_payload, deputy_access_from_request,
 )
-from .housing_crew import get_housing_workspace, housing_roster, housing_crew_shifts
+from .housing_crew import get_housing_workspace, housing_roster, housing_crew_shifts, housing_crew_url
 from .models import OffEquipmentStatus, WorkShiftType
 from .off_equipment import booked_on_equipment_ids, off_equipment_on, off_equipment_workers, publish_off_equipment
 from .services import production_work_date
@@ -88,7 +89,13 @@ def _overview_workers(workers, moment, entries, extensions, query, *, housing=No
     else:
         housed = EmployeeBedOccupancy.objects.filter(effective_occupancy_at_q(moment)).values('resident__employee_id')
         expected = unsettled_current_roster_employees(moment).values('pk')
-        daily_scope = Q(pk__in=entries) | Q(pk__in=extensions) | Q(pk__in=housed) | Q(pk__in=expected)
+        # Manual confirmation joins the daily list only after this watch becomes active.
+        decisions = HousingPreparation.objects.filter(
+            state=HousingPreparation.State.ACTIVE, arrival_from__lte=production_work_date(moment),
+        ).values_list('arrival_decisions', flat=True).first() or {}
+        confirmed = [int(pk) for pk, decision in decisions.items() if decision['coming']]
+        daily_scope = (Q(pk__in=entries) | Q(pk__in=extensions) | Q(pk__in=housed)
+                       | Q(pk__in=expected) | Q(pk__in=confirmed))
     if not query:
         return workers.filter(daily_scope)
 
@@ -202,7 +209,7 @@ def deputy_off_equipment_view(request):
     professions = set()
     outside_count = 0
     rows = []
-    workers = list(workers.select_related('personnel_position').order_by('full_name', 'pk'))
+    workers = list(workers.select_related('personnel_position', 'base_specialization').order_by('full_name', 'pk'))
     watch_shifts = {} if housing else watch_shifts_on(
         work_date, employee_ids=[worker.pk for worker in workers if worker.pk not in assigned_ids],
     )
@@ -258,6 +265,17 @@ def deputy_off_equipment_view(request):
             'choices': [item for item in options if status != OffEquipmentStatus.SUSPENDED or item[0] == status],
             'editable': not readonly_reason, 'readonly_reason': readonly_reason,
         })
+    free = [row['employee'] for row in rows if not row['entry'] and not row['declined']
+            and not row['employee'].is_protected]
+    if free:
+        eligible, choices = free_candidate_roles(free, _placement_roles(), allow_choices=not housing)
+        for row in rows:
+            person = row['employee']
+            if row['entry'] or row['declined'] or person.is_protected:
+                continue
+            roles = sorted(eligible.get(person.pk) or choices.get(person.pk, ()))
+            if roles:
+                row['pick_url'] = housing_crew_url(roles[0], board=housing) + f'#pick-{person.pk}'
     summary_total = sum(status_counts.values())
     status_cards = [
         {'key': key, 'label': label, 'count': summary_total if key == 'all' else status_counts[key]}

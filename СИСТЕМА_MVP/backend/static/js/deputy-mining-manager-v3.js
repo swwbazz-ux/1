@@ -372,14 +372,28 @@
             || (slot.reported_name && slot.reported_in_deputy_watch && peopleSearch.matches(slot.reported_name, query));
     }
 
+    function freeEmployees() {
+        if (!state.endpoints.off_equipment_transfer) return state.employees;
+        var regular = new Set(state.employees.map(employee => employee.id));
+        var pending = state.factual_candidates.filter(employee =>
+            employee.specialization_choices?.length && !regular.has(employee.id));
+        if (!pending.length) return state.employees;
+        return state.employees.concat(pending.map(employee => Object.assign({}, employee, {
+            eligible_positions: [...new Set(employee.specialization_choices.flatMap(choice => choice.positions))]
+        }))).sort((a, b) => nameOrder.compare(a.full_name, b.full_name));
+    }
+
     function searchContext() {
         var query = currentQuery();
-        var brigadeEmployees = state.employees.filter(employeeMatchesBrigade);
+        var pool = freeEmployees();
+        var brigadeEmployees = pool.filter(employeeMatchesBrigade);
         var hit = peopleSearch && peopleSearch.target();
         if (hit && hit.place.role === state.role.code) {
-            var free = state.employees.find(function (employee) {
-                return employee.id === hit.person.id && inDeputyRoster(employee);
-            });
+            var free = hit.place.chooseCategory ? Object.assign({}, hit.person, {chooseCategory: true}) :
+                pool.find(employee => employee.id === hit.person.id && inDeputyRoster(employee));
+            if (free && hit.person.choice_roles?.length > 1) {
+                free = Object.assign({}, free, {choice_roles: hit.person.choice_roles});
+            }
             return {
                 query: query, brigadeEmployees: brigadeEmployees, employeeMode: !hit.place.equipment,
                 employeeMatches: free ? [{employee: free}] : [],
@@ -899,6 +913,11 @@
             return;
         }
         var employee = choice.employee;
+        var choices = choicesForCrewPosition(employee, target.position);
+        if (choices.length && !choice.specializationId && !choice.factual) {
+            openSpecializationChoice(employee, target, choices);
+            return;
+        }
         var occupant = seatOccupant(target);
         var action = seatVerb(choice, target);
         var source = sourceForEmployee(employee);
@@ -1497,7 +1516,7 @@
         var card = createElement("article", "deputy-employee-card");
         card.setAttribute("data-search-employee", employee.id);
         card.setAttribute("role", "listitem");
-        var canAssign = inDeputyRoster(employee);
+        var canAssign = inDeputyRoster(employee) && !employee.chooseCategory;
         card.appendChild(createAvatar(employee));
         var main = createElement("span", "deputy-employee-main");
         var details = createElement(canAssign ? "button" : "strong", canAssign ? "deputy-employee-details" : "", employeeName(employee));
@@ -1507,6 +1526,22 @@
             details.addEventListener("click", function () { openEmployeeRecord(employee); });
         }
         main.appendChild(details);
+        if (employee.choice_roles?.length > 1) {
+            main.appendChild(createElement("small", "", "Выберите вид техники"));
+            var routes = createElement("span", "deputy-role-choices");
+            state.categories.filter(category => employee.choice_roles.includes(category.code)).forEach(category => {
+                var tab = createElement("button", "admin-button admin-button-secondary", category.label);
+                tab.type = "button";
+                if (category.code === state.role.code && !employee.chooseCategory) tab.setAttribute("aria-current", "true");
+                tab.addEventListener("click", () => peopleSearch.reveal(employee, {role: category.code}));
+                routes.appendChild(tab);
+            });
+            main.appendChild(routes);
+            if (employee.chooseCategory) {
+                card.appendChild(main);
+                return card;
+            }
+        }
         var positionLabel = employeeMeta(employee) || "Сотрудник";
         var position = createElement("small", "", positionLabel);
         position.title = positionLabel;
@@ -1523,9 +1558,12 @@
             main.appendChild(createElement("small", "", "Бригада " + employee.brigade_code + " · только просмотр"));
             return card;
         }
-        main.appendChild(createPresenceBadge(employee, false));
+        if (employee.specialization_choices?.length) {
+            main.appendChild(createElement("small", "deputy-choice-note", "Уточните специализацию при назначении"));
+        } else main.appendChild(createPresenceBadge(employee, false));
         bindDragSource(card, employee);
-        if (card.draggable) card.appendChild(createSeatChoice(employee, "Выбрать", "deputy-employee-pick"));
+        if (card.draggable) card.appendChild(createSeatChoice(employee,
+            employee.choice_roles?.length ? "Выбрать машину" : "Выбрать", "deputy-employee-pick"));
         return card;
     }
 
@@ -3051,4 +3089,20 @@
 
     updateAutosave("saved", savedPlacementLabel());
     renderAll();
+
+    var requestedPerson = /^#pick-([1-9][0-9]*)$/.exec(location.hash);
+    if (requestedPerson && peopleSearch && !new URL(location.href).searchParams.has("plan")) {
+        history.replaceState(history.state, "", location.pathname + location.search);
+        var requestedPlan = state.plan.id;
+        loadSearchPeople().then(function (people) {
+            if (currentQuery() || categoryRequest || pickedSeat || dragPayload || saving ||
+                state.plan.id !== requestedPlan || document.querySelector("dialog[open]")) return;
+            var person = people.find(item => String(item.id) === requestedPerson[1]);
+            if (!person || person.off_equipment || person.places.length) {
+                showNotice("Состав изменился. Найдите сотрудника ещё раз.");
+                return;
+            }
+            return peopleSearch.reveal(person);
+        }).catch(() => showNotice("Не удалось открыть карточку. Повторите поиск."));
+    }
 })();
