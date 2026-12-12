@@ -90,6 +90,7 @@ from .cohort_readiness import build_arrival_roster_cohort_overview, build_arriva
 from .current_housing_draft import CurrentHousingDraft, CurrentHousingDraftStorage
 from .preparation_extensions import (
     preparation_extension_review, preparation_extension_storage, read_preparation_extensions,
+    update_extension_dates,
 )
 from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
 from .current_housing_export import build_current_housing_export
@@ -1685,7 +1686,8 @@ def next_housing_import_view(request):
     uploading = action == 'preview'
     form = PreviousHousingWorkbookForm(request.POST if uploading else None, request.FILES if uploading else None)
     uploading_extensions = action == 'preview_extensions'
-    if uploading_extensions:
+    saving_dates = action == 'save_extension_dates'
+    if uploading_extensions or saving_dates:
         source = 'extensions'
     extension_form = PreparationExtensionWorkbookForm(
         request.POST if uploading_extensions else None,
@@ -1737,6 +1739,25 @@ def next_housing_import_view(request):
                 draft = legacy.load()
             if source == 'arrivals' and board:
                 saved_previous = previous_storage.load()
+            if saving_dates:
+                if not board or request.POST.get('preparation_id') != str(board.pk):
+                    raise ValidationError('Карта следующего заезда изменилась. Откройте свежий список.')
+                extension_storage = preparation_extension_storage(board)
+                with extension_storage.locked(), transaction.atomic():
+                    current = HousingPreparation.objects.select_for_update().filter(
+                        pk=board.pk, state=HousingPreparation.State.DRAFT,
+                    ).first()
+                    if not current:
+                        raise ValidationError('Карта следующего заезда изменилась. Откройте свежий список.')
+                    updated, ready, placed = update_extension_dates(current, extension_storage.load(), draft, request.POST)
+                    extension_storage.save(updated)
+                result = [f'Даты сохранены. Сотрудников — {ready + placed}.']
+                if ready:
+                    result.append(f'Нужно выбрать койку — {ready}.')
+                if placed:
+                    result.append(f'Койка уже назначена — {placed}.')
+                messages.success(request, ' '.join(result))
+                return redirect(reverse('next_housing_import') + '?source=extensions')
             if uploading and form.is_valid():
                 file = form.cleaned_data['workbook']
                 arrivals = form.cleaned_data['arrivals']
@@ -1803,6 +1824,8 @@ def next_housing_import_view(request):
         status = 503
     if draft and not draft.review.get('guided'):
         form.initial['as_of'] = draft.as_of
+    if source == 'extensions' and error:
+        extension_error = error if status == 400 else 'Не удалось прочитать или сохранить список. Повторите попытку.'
     recent = SettlementWatchTemplate.objects.filter(snapshot__source_kind='next_excel').defer('snapshot')[:20]
     queue = preparation_queue(board, draft)
     return render(request, 'settlement/next_housing_import.html', {

@@ -1660,7 +1660,8 @@
     font-weight: bold;
 }
 .extension-group--ready .extension-group__count { background: var(--admin-green-soft); }
-.extension-group--review .extension-group__count { background: var(--admin-yellow-soft); }
+.extension-group--review .extension-group__count,
+.extension-group--dates .extension-group__count { background: var(--admin-yellow-soft); }
 .extension-group ul { list-style: none; margin: 0; padding: 0 .85rem; }
 .extension-group li {
     display: grid;
@@ -1670,6 +1671,39 @@
     overflow-wrap: anywhere;
 }
 .extension-group small { color: var(--admin-muted); }
+.extension-guide .extension-dates,
+.extension-group label {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem .8rem;
+    align-items: center;
+    justify-content: space-between;
+}
+.extension-group--dates .extension-dates {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--admin-panel);
+    padding: .5rem .85rem;
+}
+.extension-group input[type="date"] {
+    width: 11rem;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 2.75rem;
+    padding: .4rem .6rem;
+    border: 1px solid var(--admin-line);
+    border-radius: .45rem;
+    background: var(--admin-panel-soft);
+    color: inherit;
+    font: inherit;
+    scroll-margin-top: 9rem;
+}
+@media (min-width: 48rem) {
+    .extension-date-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .extension-date-row label { grid-column: 2; grid-row: 1 / 3; flex-wrap: nowrap; margin: 0; }
+    .extension-date-row > div { align-self: end; }
+}
 
 @media (max-width: 47rem) {
     .import-guide__choices { grid-template-columns: 1fr; }

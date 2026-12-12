@@ -1,6 +1,7 @@
 <section id="preparation-extensions" class="arrival-import__panel extension-guide" aria-labelledby="preparation-extensions-title">
   {% if not extension_review or show_extension_upload %}
   <h2 id="preparation-extensions-title">Кто остаётся на следующую вахту?</h2>
+  {% if extension_review %}<p>При замене Excel даты, введённые вручную, придётся указать заново. Назначенные койки сохранятся.</p>{% endif %}
   <ol class="arrival-import__steps" aria-label="Как загрузить продлёнщиков">
     <li aria-current="step">Выберите файл</li><li>Проверьте результат</li><li>Подберите койки</li>
   </ol>
@@ -28,17 +29,23 @@
     <div><h2 id="preparation-extensions-title">Список загружен</h2><p>{{ extension_review.filename }} · {{ extension_review.rows|length }} строк</p></div>
     <a class="arrival-import__secondary" href="{% url 'next_housing_import' %}?source=extensions&amp;upload=1">Заменить Excel</a>
   </div>
+  {% for message in messages %}<strong role="status">{{ message }}</strong>{% endfor %}
   {% if extension_error %}<p class="arrival-import__alert" role="alert">{{ extension_error }}</p>{% endif %}
   <div class="extension-guide__next">
     <div>
       {% if extension_review.counts.ready %}
         <strong>После заезжающих подберите койки продлёнщикам</strong>
         <p>Нажмите «Выбрать койку» рядом с фамилией. На карте нажмите свободное место и «Сохранить в плане».</p>
+      {% elif extension_review.counts.dates %}
+        <strong>До какого числа остаются сотрудники?</strong>
+        <p>Укажите последний день продления. Сохраните даты, чтобы перейти к выбору коек.</p>
       {% elif extension_review.counts.review %}
-        <strong>Проверьте строки в разделе «Нужно уточнить»</strong>
-        <p>Под каждой фамилией указано, чего не хватает для подбора койки.</p>
+        <strong>Проверьте данные в списке</strong>
+        <p>Под каждой фамилией указано, что проверить.</p>
+      {% elif extension_review.counts.placed %}
+        <strong>Все согласованные продлёнщики уже с местами</strong>
       {% else %}
-        <strong>Готовых строк без койки нет</strong>
+        <strong>В этом списке нет согласованных продлений</strong>
       {% endif %}
       <p>Занятые койки согласованных продлёнщиков с однозначным совпадением в ОУП отмечены жёлтым.</p>
     </div>
@@ -46,21 +53,53 @@
   </div>
   <div class="extension-guide__groups" aria-label="Результат сверки продлёнщиков">
     {% for group in extension_review.groups %}
-    <details class="extension-group extension-group--{{ group.status }}"{% if group.status == 'ready' or extension_review.groups|length == 1 or group.status == 'review' and not extension_review.counts.ready %} open{% endif %}>
+    <details class="extension-group extension-group--{{ group.status }}"{% if group.status == 'ready' or group.status == 'dates' or extension_review.groups|length == 1 or group.status == 'review' and not extension_review.counts.ready %} open{% endif %}>
       <summary><span class="extension-group__count">{{ group.rows|length }}</span> <strong>{{ group.label }}</strong></summary>
+      {% if group.status == 'dates' %}
+      <form method="post" id="extension-dates" class="extension-dates">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_extension_dates">
+        <input type="hidden" name="preparation_id" value="{{ preparation.pk }}">
+        <input type="hidden" name="revision" value="{{ extension_review.revision }}">
+        <span>Заполните только известные даты. Остальные можно указать позже.</span>
+        <button type="submit" class="arrival-import__primary">Сохранить даты</button>
+      </form>
+      {% endif %}
       <ul>
         {% for row in group.rows %}
-        <li>
+        <li{% if row.status == 'dates' %} class="extension-date-row"{% endif %}>
           <div><strong>{{ row.person.full_name|default:row.name }}</strong>
             {% if row.person.personnel_number %}{% include "settlement/_personnel_number.html" with number=row.person.personnel_number only %}{% endif %}
             {% if row.person.brigade_number %}<small>Бригада №{{ row.person.brigade_number }}</small>{% endif %}
           </div>
-          {% if row.status == 'ready' %}
+          {% if row.status == 'dates' %}
+            <label>Остаётся по
+              <input form="extension-dates" name="{{ row.date_field }}" type="date" min="{{ extension_review.earliest|date:'Y-m-d' }}" aria-label="Остаётся по — {{ row.person.full_name }}">
+            </label>
+            <small>В Excel — {{ row.period|default:"срок не указан" }} · {% if row.has_bed %}Койка уже назначена{% else %}После сохранения выберите койку{% endif %}</small>
+          {% elif row.status == 'ready' %}
             <a class="arrival-import__primary" href="{% url 'settlement_map' %}?mode=next&amp;extension_person={{ row.person.id }}">Выбрать койку</a>
           {% else %}
             <div>{{ row.reason }}</div>
           {% endif %}
-          <small>{{ row.sheet }} · строка {{ row.line }} · {{ row.approval|default:"Согласование не указано" }} · {% if row.ends_on %}{% if row.starts_on %}с {{ row.starts_on|date:"d.m.Y" }} {% endif %}по {{ row.ends_on|date:"d.m.Y" }}{% else %}{{ row.period|default:"Срок не указан" }}{% endif %}</small>
+          {% if row.status != 'dates' %}
+            <small>{{ row.sheet }} · строка {{ row.line }} · {{ row.approval|default:"Согласование не указано" }} · {% if row.ends_on %}{% if row.starts_on %}с {{ row.starts_on|date:"d.m.Y" }} {% endif %}по {{ row.ends_on|date:"d.m.Y" }}{% else %}{{ row.period|default:"Срок не указан" }}{% endif %}</small>
+          {% endif %}
+          {% if row.corrected and row.date_field %}
+            <details>
+              <summary>Изменить дату</summary>
+              <form method="post" class="extension-dates">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="save_extension_dates">
+                <input type="hidden" name="preparation_id" value="{{ preparation.pk }}">
+                <input type="hidden" name="revision" value="{{ extension_review.revision }}">
+                <label>Остаётся по
+                  <input type="date" name="{{ row.date_field }}" required min="{{ extension_review.earliest|date:'Y-m-d' }}" value="{{ row.ends_on|date:'Y-m-d' }}">
+                </label>
+                <button type="submit" class="arrival-import__secondary">Сохранить дату</button>
+              </form>
+            </details>
+          {% endif %}
         </li>
         {% endfor %}
       </ul>

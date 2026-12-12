@@ -9,6 +9,7 @@ import re
 from django.core.exceptions import ValidationError
 from openpyxl import load_workbook
 
+from core.production_time import production_work_date
 from rotations.arrival_roster_parser import validate_xlsx_archive
 from users.excavator_machine_access import personnel_only
 from users.models import Employee
@@ -157,30 +158,40 @@ def preparation_extension_review(board, draft, arrivals):
     } if arrivals and arrivals.review.get('guided') else set()
     placed = {seat['employee'] for seat in board.beds.values()}
     grouped_rows = defaultdict(list)
-    for row in rows:
+    earliest = max(board.arrival_from, production_work_date())
+    for index, row in enumerate(rows):
         approval = _name_key(row['approval']).rstrip('.')
         person = row['person']
+        manual = row.get('manual_end')
+        if manual and person and manual['employee'] == person['id']:
+            row['end'] = manual['date']
+            row['corrected'] = True
         status, reason = 'review', ''
         if approval in _DECLINED:
             status, reason = 'declined', 'В файле указан отказ.'
         elif approval not in _APPROVED:
-            reason = 'Уточните согласование.'
+            reason = 'В Excel нет решения. После согласования внесите его в файл и нажмите «Заменить Excel».'
         elif not person:
-            reason = 'Сверьте ФИО и табельный номер с карточкой ОУП.'
+            reason = 'Сверьте ФИО и табельный номер с карточкой ОУП. Исправьте строку в Excel и замените файл.'
         elif occurrences[person['id']] > 1:
-            reason = 'Сотрудник указан несколько раз.'
+            reason = 'Сотрудник указан несколько раз. Оставьте одну верную строку в Excel и замените файл.'
         elif person['id'] in arriving:
-            reason = 'Сотрудник уже есть в списке заезда. Уточните, по какому списку его учитывать.'
+            reason = 'Сотрудник уже есть в списке заезда. Проверьте его на карте следующей вахты. Вторую койку выбирать не нужно.'
         elif not row['end']:
-            reason = 'Укажите точную дату окончания.'
+            status = 'dates'
         elif row['end'] < board.arrival_from.isoformat():
-            reason = 'Продление заканчивается до начала заезда.'
+            reason = 'Продление заканчивается до начала заезда. Если срок верный, койка на эту вахту не нужна.'
+        elif row['end'] < earliest.isoformat():
+            reason = 'Срок продления истёк. Проверьте дату окончания в Excel.'
         elif person['id'] in placed:
             status, reason = 'placed', 'Место уже выбрано на подготовительной карте.'
         else:
             status, reason = 'ready', 'Можно учитывать при подборе койки.'
+        if status == 'dates' or (row.get('corrected') and status in ('ready', 'placed')):
+            row['date_field'] = f"end_{index}_{person['id']}"
         row.update(
             status=status, reason=reason,
+            has_bed=bool(person and person['id'] in placed),
             listed=bool(person and approval in _APPROVED and occurrences[person['id']] == 1
                         and (not row['end'] or row['end'] >= board.arrival_from.isoformat())),
             starts_on=date.fromisoformat(row['start']) if row['start'] else None,
@@ -190,12 +201,45 @@ def preparation_extension_review(board, draft, arrivals):
     groups = [
         {'status': status, 'label': label, 'rows': grouped_rows[status]}
         for status, label in (
-            ('ready', 'Выбрать койку'), ('review', 'Нужно уточнить'),
+            ('ready', 'Выбрать койку'), ('dates', 'Укажите дату окончания продления'),
+            ('review', 'Проверьте данные в списке'),
             ('placed', 'Койки на следующую вахту назначены'), ('declined', 'Продление не согласовано'),
         )
         if status in grouped_rows
     ]
     return {
         'filename': draft.filename, 'rows': rows, 'groups': groups,
+        'revision': draft.revision, 'earliest': earliest,
         'counts': {status: len(items) for status, items in grouped_rows.items()},
     }
+
+
+def update_extension_dates(board, draft, arrivals, data):
+    """Apply only explicit dates to the reviewed workbook, never to occupancy."""
+    if not draft or data.get('revision') != draft.revision:
+        raise ValidationError('Список изменился. Проверьте новые данные и снова укажите даты.')
+    review = preparation_extension_review(board, draft, arrivals)
+    fields = {row['date_field']: index for index, row in enumerate(review['rows']) if 'date_field' in row}
+    sources = list(draft.review['extensions'])
+    ready = placed = 0
+    for key, value in data.items():
+        if not key.startswith('end_') or not value:
+            continue
+        if key not in fields:
+            raise ValidationError('Строка изменилась. Сверьте сотрудника и его статус в списке.')
+        index = fields[key]
+        row = review['rows'][index]
+        try:
+            end = date.fromisoformat(value)
+        except ValueError:
+            raise ValidationError(f"{row['name']} — выберите дату окончания в календаре.")
+        if end < review['earliest']:
+            raise ValidationError(f"{row['name']} — выберите дату не раньше {review['earliest']:%d.%m.%Y}.")
+        sources[index] = {**sources[index], 'manual_end': {'employee': row['person']['id'], 'date': end.isoformat()}}
+        if row['has_bed']:
+            placed += 1
+        else:
+            ready += 1
+    if not (ready or placed):
+        raise ValidationError('Укажите дату окончания хотя бы у одного сотрудника.')
+    return draft.with_review({**draft.review, 'extensions': sources}), ready, placed

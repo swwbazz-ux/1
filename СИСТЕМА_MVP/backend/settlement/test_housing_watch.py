@@ -781,9 +781,9 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertNotContains(checked, 'Кто заезжает')
         self.assertEqual(checked.context['preparation_queue']['revision'], arrival_revision)
         self.assertEqual(checked.context['extension_review']['counts'],
-                         {'ready': 1, 'review': 3, 'placed': 1, 'declined': 1})
+                         {'ready': 1, 'dates': 1, 'review': 2, 'placed': 1, 'declined': 1})
         self.assertEqual([(group['status'], len(group['rows'])) for group in checked.context['extension_review']['groups']],
-                         [('ready', 1), ('review', 3), ('placed', 1), ('declined', 1)])
+                         [('ready', 1), ('dates', 1), ('review', 2), ('placed', 1), ('declined', 1)])
         first = checked.context['extension_review']['rows'][0]
         self.assertEqual(first['person']['id'], employee.pk)
         self.assertEqual(first['ends_on'], end)
@@ -794,7 +794,9 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(set(mapped.context['listed_extension_ids']), {employee.pk, uncertain.pk, self.person.pk, self.unnumbered.pk})
         review = self.client.get(map_url, {'mode': 'next', 'extension_person': uncertain.pk})
         self.assertIsNone(review.context['extension_pick'])
-        self.assertContains(checked, 'Укажите точную дату окончания.')
+        self.assertContains(checked, 'Укажите дату окончания продления')
+        self.assertContains(checked, 'form="extension-dates"', count=1)
+        self.assertNotContains(checked, 'Нужно уточнить')
         self.assertContains(checked, 'Сверьте ФИО и табельный номер с карточкой ОУП.')
         self.assertContains(checked, 'Сотрудник уже есть в списке заезда.')
         board.refresh_from_db()
@@ -811,6 +813,68 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertIsNone(repeated.context['extension_pick'])
         self.assertIn(employee.pk, repeated.context['listed_extension_ids'])
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+
+    def test_extension_dates_save_only_filled_rows_and_preserve_both_maps(self):
+        board = self.create_board()
+        board.beds = {self.beds[1].stable_id: {'employee': self.unnumbered.pk, 'shift': 'day'}}
+        board.save(update_fields=['beds'])
+        beds = board.beds.copy()
+        current = list(EmployeeBedOccupancy.objects.values())
+        other = self._employee('Тестов Второй Сотрудник', personnel_number='77213')
+        page = self.extension_upload(board, [
+            [self.person.full_name, 'на вахту', 'согласован'],
+            [self.unnumbered.full_name, 'по январь', 'согласован'],
+            [other.full_name, '', 'согласован'],
+        ])
+        review = page.context['extension_review']
+        first, second, third = [row['date_field'] for row in review['rows']]
+        self.assertContains(page, 'Сохранить даты')
+        self.assertContains(page, 'Койка уже назначена')
+        url = reverse('next_housing_import') + '?source=extensions'
+        end = board.arrival_from + timedelta(days=14)
+        data = {'action': 'save_extension_dates', 'preparation_id': board.pk, 'revision': review['revision'],
+                first: end.isoformat(), second: board.arrival_from.isoformat(), third: ''}
+        saved = self.client.post(url, data, follow=True)
+        self.assertRedirects(saved, url)
+        self.assertContains(saved, 'Даты сохранены')
+        self.assertContains(saved, 'Изменить дату', count=2)
+        self.assertContains(saved, f'extension_person={self.person.pk}')
+        self.assertNotContains(saved, f'extension_person={self.unnumbered.pk}')
+        self.assertEqual(saved.context['extension_review']['counts'], {'ready': 1, 'placed': 1, 'dates': 1})
+        self.assertContains(self.client.post(url, data), 'Список изменился', status_code=400)
+        data = {'action': 'save_extension_dates', 'preparation_id': board.pk,
+                'revision': saved.context['extension_review']['revision'], first: board.arrival_from.isoformat()}
+        self.assertRedirects(self.client.post(url, data), url)
+        reopened = self.client.get(url).context['extension_review']['rows']
+        self.assertEqual(reopened[0]['ends_on'], board.arrival_from)
+        self.assertEqual(reopened[0]['period'], 'на вахту')
+        self.assertIsNone(reopened[2]['ends_on'])
+        mapped = self.client.get(reverse('settlement_map'), {'mode': 'next', 'extension_person': self.person.pk})
+        self.assertEqual(mapped.context['extension_pick']['id'], self.person.pk)
+        board.refresh_from_db()
+        self.assertEqual(board.state, HousingPreparation.State.DRAFT)
+        self.assertEqual(board.beds, beds)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), current)
+
+    def test_extension_dates_reject_invalid_or_stale_batch_without_partial_save(self):
+        board = self.create_board()
+        rows = [[self.person.full_name, '', 'согласован'], [self.unnumbered.full_name, '', 'не согласован']]
+        review = self.extension_upload(board, rows).context['extension_review']
+        url = reverse('next_housing_import') + '?source=extensions'
+        field = review['rows'][0]['date_field']
+        data = {'action': 'save_extension_dates', 'preparation_id': board.pk, 'revision': review['revision'],
+                field: board.arrival_from.isoformat()}
+        for invalid in ({field: ''}, {field: '2026-02-31'}, {field: self.today.isoformat()},
+                        {f'end_1_{self.unnumbered.pk}': board.arrival_from.isoformat()},
+                        {f'end_0_{self.unnumbered.pk}': board.arrival_from.isoformat()},
+                        {'preparation_id': board.pk + 1}):
+            rejected = self.client.post(url, {**data, **invalid})
+            self.assertEqual(rejected.status_code, 400)
+            self.assertTrue(rejected.context['extension_error'])
+        self.assertEqual(self.client.get(url).context['extension_review']['revision'], review['revision'])
+        self.extension_upload(board, rows)
+        self.assertContains(self.client.post(url, data), 'Список изменился', status_code=400)
+        self.assertEqual(self.client.get(url).context['extension_review']['counts'], {'dates': 1, 'declined': 1})
 
     def test_extension_import_rejects_stale_board_and_bad_headers_without_losing_review(self):
         board = self.create_board()
