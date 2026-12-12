@@ -119,6 +119,19 @@ test("new styles are additive and the map geometry is untouched", () => {
     assert.doesNotMatch(CSS, /--settlement-bed-card-min-height:\s*\d+px/);
 });
 
+test("bed confirmations use one non-blocking overlay outside the map layout", () => {
+    const watch = read("../settlement-housing-watch.js");
+    const styles = read("../../css/settlement-housing-watch.css");
+    assert.equal(TEMPLATE.match(/data-map-notice/g)?.length, 1);
+    assert.doesNotMatch(TEMPLATE, /data-preparation-status|data-swap-notice/);
+    assert.match(styles, /\.settlement-map-notice \{[^}]*position: fixed;[^}]*pointer-events: none;/);
+    assert.match(watch, /if \(!queueSelection\) notifyMap\(/);
+    assert.match(watch, /new CustomEvent\("settlement:map-notice"/);
+    assert.match(MAP_JS, /addEventListener\("settlement:map-notice"/);
+    assert.match(MAP_JS, /clearTimeout\(noticeTimer\)/);
+    assert.match(MAP_JS, /setTimeout\(clearMapNotice, isError \? 6000 : 2500\)/);
+});
+
 test("check-in, map, watch plan, preparation and clerk shift assets are versioned and load in order", () => {
     const mapIndex = TEMPLATE.indexOf("js/settlement-clerk.js");
     const shiftIndex = TEMPLATE.indexOf("js/settlement-clerk-shift.js");
@@ -133,8 +146,8 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
     assert.equal(versionedScripts?.length, 8);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v7-project/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v63-extension-list/);
-    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v13-extension-pick">/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v64-notice/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v14-map-notice">/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v41-shared-map/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v40/);
 });

@@ -154,7 +154,26 @@
     var swapActions = swapDialog.querySelector("[data-swap-actions]");
     var swapBack = swapDialog.querySelector("[data-swap-back]");
     var swapCancel = swapDialog.querySelector("[data-swap-cancel]");
-    var swapNotice = root.querySelector("[data-swap-notice]");
+    var mapNotice = root.querySelector("[data-map-notice]");
+    var noticeTimer;
+
+    function clearMapNotice() {
+        clearTimeout(noticeTimer);
+        mapNotice.replaceChildren();
+    }
+
+    function showMapNotice(message, isError, personnelNumber) {
+        clearMapNotice();
+        mapNotice.classList.toggle("is-error", Boolean(isError));
+        mapNotice.append(message);
+        if (personnelNumber) mapNotice.append(" ", personnelNumber);
+        noticeTimer = setTimeout(clearMapNotice, isError ? 6000 : 2500);
+    }
+
+    root.addEventListener("settlement:map-notice", function (event) {
+        showMapNotice(event.detail.message, event.detail.isError);
+    });
+    root.addEventListener("settlement:map-mode-changed", clearMapNotice);
     var swapError = swapDialog.querySelector("[data-swap-error]");
     var swapWarning = "";
     var swapConfirm = swapDialog.querySelector("[data-swap-confirm]");
@@ -1155,7 +1174,7 @@
     function startBedSwap(bed, destination) {
         if (!controlHeld || saving || swapDialog.open || !bed || !isTransferredBed(bed) || !Number(bed.dataset.occupancyId)) return;
         swapSource = swapParticipant(bed);
-        swapNotice.hidden = true;
+        clearMapNotice();
         closePanel();
         if (destination) {
             if (canSwapWith(destination)) openSwapConfirmation(destination);
@@ -1290,8 +1309,7 @@
             updateShiftConflicts();
             updateSelectionSummary();
             refreshWatchExtensions();
-            swapNotice.textContent = "Жильцы поменялись местами.";
-            swapNotice.hidden = false;
+            showMapNotice("Жильцы поменялись местами.");
             swapDialog.close();
             swapSource = swapTarget = null;
             refreshResidentSearch();
@@ -2759,7 +2777,7 @@
         ) return;
         if (!destinationBed || destinationBed.disabled || !isTransferredBed(destinationBed)
             || destinationBed.dataset.occupied === "true") return;
-        swapNotice.hidden = true;
+        clearMapNotice();
         closeUnsettledPanel(false);
         activeRoom = destinationBed.closest("[data-room-card]");
         relocationSourceBed = sourceBed;
@@ -2811,7 +2829,7 @@
         closeUnsettledPanel(false);
         closePanel();
         moveSource = bed;
-        swapNotice.hidden = true;
+        clearMapNotice();
         root.classList.add("is-picking-move");
         movePicker.querySelector("[data-move-person]").replaceChildren(
             "Переселение · " + bed.dataset.occupantName + " ", window.settlementPersonnelNumber(bed.dataset.personnelNumber)
@@ -3212,9 +3230,8 @@
                 if (temporaryMove) root.dispatchEvent(new Event("settlement:checked-in"));
                 if (source && relocationSourceBed === source) {
                     closeRelocationModal(true);
-                    swapNotice.replaceChildren(destination.dataset.occupantName + " · " + bedLocation(destination) + " ",
+                    showMapNotice(destination.dataset.occupantName + " · " + bedLocation(destination), false,
                         window.settlementPersonnelNumber(destination.dataset.personnelNumber));
-                    swapNotice.hidden = false;
                     destination.focus({preventScroll: true});
                     destination.scrollIntoView({block: "nearest", inline: "nearest"});
                 } else if (selectedBed === destination) {

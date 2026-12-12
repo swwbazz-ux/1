@@ -551,7 +551,9 @@
         }
 
         const movePicker = root.querySelector("[data-move-picker]");
-        const status = root.querySelector("[data-preparation-status]");
+        function notifyMap(message, isError = false) {
+            root.dispatchEvent(new CustomEvent("settlement:map-notice", {detail: {message, isError}}));
+        }
         const clearMove = () => {
             if (!moveSource) return;
             moveSource = null;
@@ -610,8 +612,8 @@
                 dialog.dataset.bedsFingerprint = payload.beds_fingerprint;
                 root.querySelector("[data-preparation-confirm-revision]").value = payload.revision;
                 root.querySelector("[data-preparation-confirm-count]").textContent = payload.assigned;
-                status.textContent = queueSelection ? "" : person ? "Койка сохранена в плане." : "Койка освобождена в плане.";
                 dialog.close();
+                if (!queueSelection) notifyMap(person ? "Койка сохранена в плане." : "Койка освобождена в плане.");
                 if (queue && payload.remaining !== null && payload.queue_rows) {
                     updateQueue(payload);
                 }
@@ -629,7 +631,7 @@
             } catch (failure) {
                 const message = failure.message || "Не удалось сохранить койку.";
                 if (dialog.open) error.textContent = message;
-                else status.textContent = message;
+                else notifyMap(message, true);
             } finally {
                 saving = false;
             }

@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
 <link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v14-watch-people">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v10-queue-button">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v11-map-notice">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -133,8 +133,7 @@
                 </div>
             </section>
         </div>
-        <p class="settlement-swap-notice" data-swap-notice role="status" hidden></p>
-        <p class="settlement-swap-notice" data-preparation-status role="status"></p>
+        <p class="settlement-map-notice" data-map-notice role="status" aria-atomic="true"></p>
         {{ watch_extensions|json_script:"settlement-watch-extension-state" }}
         {% for message in messages %}
             <p class="settlement-placement-feedback{% if message.level_tag == 'error' %} is-error{% endif %}" role="status">{{ message }}</p>
@@ -1294,8 +1293,8 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v7-project"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v64-crew"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v14-crew"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v64-notice"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v14-map-notice"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
