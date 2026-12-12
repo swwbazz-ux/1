@@ -4850,6 +4850,23 @@ class SettlementMapAccessTests(TestCase):
         )
         self.assertNotEqual(response['Location'], '/home/')
 
+    def test_map_swaps_corridor_rows_only_on_second_floors(self):
+        self.authenticate(self.client, self.clerk_access)
+        response = self.client.get(reverse('settlement_map'))
+        rows = {
+            (dorm['model'].number, floor['number']): [
+                [pair[side].number for pair in floor['rows'] if pair[side]]
+                for side in ('left', 'right')
+            ]
+            for dorm in response.context['dormitories'] for floor in dorm['floors']
+        }
+        self.assertEqual(rows, {
+            ('5', 1): [list(range(1, 20, 2)), list(range(2, 19, 2))],
+            ('5', 2): [list(range(20, 39, 2)), list(range(21, 38, 2))],
+            ('6', 1): [list(range(1, 12, 2)), list(range(2, 13, 2))],
+            ('6', 2): [list(range(40, 51, 2)), list(range(41, 50, 2))],
+        })
+
     def test_clerk_opens_complete_settlement_map(self):
         self.authenticate(self.client, self.clerk_access)
         response = self.client.get(reverse('settlement_map'))

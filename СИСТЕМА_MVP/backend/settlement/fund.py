@@ -307,6 +307,9 @@ def room_map_positions(rooms):
         side, position = room.corridor_side, room.side_position
         if _is_own_map_dormitory(room.dormitory):
             side = _numbered_corridor_side(room.number)
+            # На вторых этажах КИС-5 и КИС-6 верхний ряд карты — чётный.
+            if room.floor == 2:
+                side = 'right' if side == 'left' else 'left'
             row = (room.dormitory_id, room.floor, side)
             numbered_rows[row] += 1
             position = numbered_rows[row]
