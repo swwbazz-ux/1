@@ -1,5 +1,4 @@
-СИСТЕМА_MVP/backend/static/css/settlement-clerk.css
-СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
-СИСТЕМА_MVP/backend/templates/clerk/base.html
-СИСТЕМА_MVP/backend/templates/settlement/_map_bed.html
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
+СИСТЕМА_MVP/backend/users/forms.py
+СИСТЕМА_MVP/backend/users/management/commands/import_oup_employees.py
+СИСТЕМА_MVP/backend/users/oup_excel.py
+СИСТЕМА_MVP/backend/users/work_profiles.py
