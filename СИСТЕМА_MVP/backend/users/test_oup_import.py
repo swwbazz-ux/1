@@ -139,7 +139,7 @@ class OupEmployeeImportCommandTests(TestCase):
         self.assertNotIn('sex', REQUIRED_COLUMNS)
         self.assertEqual(employee.sex, Employee.Sex.MALE)
 
-    def test_import_resolves_unique_specialization_and_requires_an_explicit_ambiguous_choice(self):
+    def test_import_resolves_unique_specialization_and_accepts_unselected_cargo_driver(self):
         generic_position = PersonnelPosition.objects.get(code='position_003')
         self.write_rows([
             self.base_row(work_category=Employee.WorkCategory.OTHER),
@@ -155,8 +155,8 @@ class OupEmployeeImportCommandTests(TestCase):
         self.assertEqual(employee.personnel_position.code, 'position_001')
         self.assertEqual(employee.base_specialization, self.truck_specialization)
         self.assertEqual(employee.work_category, Employee.WorkCategory.DRIVER)
-        self.assertFalse(Employee.objects.filter(personnel_number='102').exists())
-        self.assertEqual(json.loads(output.getvalue())['skipped_rows'][0]['row'], 3)
+        self.assertIsNone(Employee.objects.get(personnel_number='102').base_specialization_id)
+        self.assertEqual(json.loads(output.getvalue())['skipped_rows'], [])
         self.assertEqual(Employee.objects.get(personnel_number='103').base_specialization.code, 'cargo_kdm_driver')
         self.assertFalse(EmployeeAccess.objects.exists())
 

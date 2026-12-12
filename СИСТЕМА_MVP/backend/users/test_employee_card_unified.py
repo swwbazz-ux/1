@@ -457,6 +457,35 @@ class UnifiedEmployeeCardTests(TestCase):
         self.assertFalse(oup_form.is_valid())
         self.assertEqual(admin_form.errors['phone'], oup_form.errors['phone'])
 
+    def test_oup_and_admin_cards_accept_a_cargo_driver_without_specialization(self):
+        position = PersonnelPosition.objects.get(code='position_003')
+        data = {
+            'full_name': 'Тестовый Водитель Грузового',
+            'phone': '+79009991323',
+            'status': Employee.Status.ACTIVE,
+            'personnel_position': position.pk,
+        }
+        for form_class in (OupEmployeeForm, AdminEmployeeForm):
+            with self.subTest(form=form_class.__name__):
+                form = form_class(data=data)
+                self.assertTrue(form.is_valid(), form.errors)
+                self.assertIsNone(form.save(commit=False).base_specialization_id)
+
+        employee = Employee.objects.create(
+            full_name=data['full_name'],
+            phone=data['phone'],
+            status=Employee.Status.ACTIVE,
+            personnel_position=position,
+            position=position.name,
+        )
+        kdm = ProductionSpecialization.objects.get(code='cargo_kdm_driver')
+        finalized = OupEmployeeForm(data={**data, 'base_specialization': kdm.pk}, instance=employee)
+        self.assertTrue(finalized.is_valid(), finalized.errors)
+        finalized.save()
+        later_edit = OupEmployeeForm(data=data, instance=employee)
+        self.assertTrue(later_edit.is_valid(), later_edit.errors)
+        self.assertEqual(later_edit.save().base_specialization_id, kdm.pk)
+
     def test_phone_is_normalized_before_save(self):
         form = AdminEmployeeForm(data={
             'full_name': 'Смирнов Семен',

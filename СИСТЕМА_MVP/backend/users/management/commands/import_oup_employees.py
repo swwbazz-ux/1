@@ -339,6 +339,7 @@ class Command(BaseCommand):
         specialization = resolve_base_specialization(
             personnel_position=position, selected=selected,
             previous=employee.base_specialization if employee else None,
+            allow_unselected=True,
         )
         category = legacy_work_category_for_specialization(specialization)
         if item['work_category'] not in {Employee.WorkCategory.OTHER, category}:

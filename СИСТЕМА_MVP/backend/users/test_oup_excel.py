@@ -9,12 +9,20 @@ from django.urls import reverse
 from django.utils import timezone
 from openpyxl import Workbook
 
-from shifts.models import EmployeeShift
+from assignments.off_equipment import off_equipment_workers
+from assignments.services import eligible_crew_employee_ids
+from settlement.models import HousingPreparation
+from settlement.preparation_people import preparation_watch_people
+from shifts.models import EmployeeShift, WatchPeriod
 
 from . import oup_views
 
-from .models import AdminActionLog, Employee, EmployeeAccess, PersonnelDepartment, PersonnelPosition, Role
+from .models import (
+    AdminActionLog, Employee, EmployeeAccess, PersonnelDepartment, PersonnelPosition, ProductionSpecialization, Role,
+    WorkSchedule,
+)
 from .oup_undo import OUP_ACTION_BULK_EMPLOYEE_CREATED, OUP_ACTION_BULK_EMPLOYEE_UPDATED, OUP_ACTION_EMPLOYEE_DISMISSED
+from .work_profiles import approve_temporary_work_transfer, request_temporary_work_transfer
 
 
 HEADERS = (
@@ -119,6 +127,42 @@ class OupExcelTests(TestCase):
         self.assertEqual(repeated.context['ready'], 0)
         self.assertEqual(repeated.context['existing'], 2)
         self.assertEqual(Employee.objects.filter(personnel_number='9911').count(), 1)
+
+    def test_cargo_driver_can_be_hired_and_housed_before_equipment_is_decided(self):
+        day = timezone.localdate()
+        position = PersonnelPosition.objects.get(code='position_003')
+        schedule = WorkSchedule.objects.get(code='schedule_12')
+        row = (
+            'Тестовый Водитель Грузового', '1209', 'Мужской', None, day.strftime('%d.%m.%Y'), None,
+            position.name, self.department.name, f'{schedule.name} Бригада №2',
+        )
+        preview = self.upload(row)
+        self.assertEqual(preview.context['ready'], 1)
+        self.assertEqual(preview.context['review'], 0)
+        self.assertContains(preview, 'Добавить сотрудников (1)')
+        self.assertContains(self.action(preview, 'apply'), 'Добавлено сотрудников — 1')
+        employee = Employee.objects.get(personnel_number='1209')
+        self.assertEqual(employee.personnel_position, position)
+        self.assertIsNone(employee.base_specialization_id)
+        self.assertEqual((employee.work_schedule_id, employee.brigade_number), (schedule.pk, 2))
+        self.assertFalse(employee.accesses.exists())
+
+        board = HousingPreparation(arrival_from=day, incoming_watch_seat='b', beds={})
+        self.assertIn(employee.pk, {person['id'] for person in preparation_watch_people(board, queue={})})
+        self.assertTrue(off_equipment_workers(day, []).filter(pk=employee.pk).exists())
+        self.assertNotIn(employee.pk, eligible_crew_employee_ids('crew_kdm'))
+
+        watch = WatchPeriod.objects.create(name='Тестовая вахта', starts_on=day, ends_on=day, is_active=True)
+        assignment = request_temporary_work_transfer(
+            employee=employee, target_specialization=ProductionSpecialization.objects.get(code='cargo_kdm_driver'),
+            watch_period=watch, requested_by=self.actor,
+        )
+        approve_temporary_work_transfer(transfer=assignment, reviewed_by=self.actor)
+        self.assertIn(employee.pk, eligible_crew_employee_ids('crew_kdm'))
+
+        repeated = self.upload(row, start=False)
+        self.assertEqual(repeated.context['existing'], 1)
+        self.assertEqual(Employee.objects.filter(personnel_number='1209').count(), 1)
 
     def test_new_employee_has_no_access_and_missing_staff_stay_in_directory(self):
         preview = self.upload((

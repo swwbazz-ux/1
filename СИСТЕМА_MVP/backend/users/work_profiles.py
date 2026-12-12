@@ -368,8 +368,8 @@ def validate_base_specialization(*, personnel_position, specialization):
         raise ValidationError('Эта специализация не разрешена для выбранной кадровой должности.')
 
 
-def resolve_base_specialization(*, personnel_position, selected=None, previous=None):
-    """Use an explicit choice, a compatible saved value, or the only active option."""
+def resolve_base_specialization(*, personnel_position, selected=None, previous=None, allow_unselected=False):
+    """Resolve a choice and let HR defer selection when several active options exist."""
     if selected:
         validate_base_specialization(personnel_position=personnel_position, specialization=selected)
         return selected
@@ -380,6 +380,8 @@ def resolve_base_specialization(*, personnel_position, selected=None, previous=N
     if len(active) == 1:
         return active[0]
     if len(active) > 1:
+        if allow_unselected:
+            return None
         raise ValidationError('Выберите производственную специализацию для этой должности.')
     if allowed or personnel_position.default_specialization_id or personnel_position.requires_specialization:
         raise ValidationError('У должности нет действующей производственной специализации. Проверьте справочник должностей.')

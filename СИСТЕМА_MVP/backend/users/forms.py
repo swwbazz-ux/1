@@ -537,10 +537,16 @@ class EmployeeCardForm(forms.ModelForm):
         ):
             self.add_error('personnel_position', 'Выберите кадровую должность.')
         if personnel_position:
+            previous_specialization = (
+                self.instance.base_specialization
+                if not specialization and self.instance.personnel_position_id == personnel_position.pk else None
+            )
             try:
                 specialization = resolve_base_specialization(
                     personnel_position=personnel_position,
                     selected=specialization,
+                    previous=previous_specialization,
+                    allow_unselected=True,
                 )
             except ValidationError as error:
                 self.add_error('base_specialization', error)

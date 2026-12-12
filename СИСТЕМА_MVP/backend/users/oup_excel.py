@@ -217,7 +217,7 @@ def _position_and_department(values, positions, departments):
     department = departments.get(_key(values['department']))
     if department is None:
         raise ValidationError('Сверьте подразделение с действующим справочником подразделений.')
-    specialization = resolve_base_specialization(personnel_position=position)
+    specialization = resolve_base_specialization(personnel_position=position, allow_unselected=True)
     return {
         'position': position.name, 'personnel_position': position, 'base_specialization': specialization,
         'work_category': legacy_work_category_for_specialization(specialization),
