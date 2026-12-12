@@ -1,3 +1,1 @@
-СИСТЕМА_MVP/backend/assignments/deputy_scope.py
-СИСТЕМА_MVP/backend/assignments/deputy_views.py
-СИСТЕМА_MVP/backend/assignments/housing_crew.py
+СИСТЕМА_MVP/backend/settlement/preparation_extensions.py
