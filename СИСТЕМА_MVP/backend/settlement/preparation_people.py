@@ -7,6 +7,8 @@ from users.models import Employee, EmployeeAccess
 from users.schedule_watches import WATCH_LABELS
 from users.watch_rules import watch_rules_on
 
+from .personnel_categories import resident_profile_labels
+
 
 def _identified_ids(rows):
     ids = set()
@@ -95,16 +97,20 @@ def preparation_watch_people(board, queue=None):
         changed |= decision
     decisions = applied_watch_profile_changes_on(board.arrival_from).filter(changed)
     people = {
-        row['pk']: row for row in _personnel(board).exclude(_admin_only()).exclude(pk__in=occupied)
+        row.pk: row for row in _personnel(board).exclude(_admin_only()).exclude(pk__in=occupied)
         .filter(baseline | Q(pk__in=decisions.values('employee_id')))
-        .order_by('full_name', 'pk').values('pk', 'full_name', 'personnel_number')
+        .select_related('personnel_position').only(
+            'full_name', 'personnel_number', 'position', 'personnel_position__name',
+            'personnel_position__settlement_category',
+        ).order_by('full_name', 'pk')
     }
     profiles = _classify(board, people, rules)
     from assignments.housing_crew import housing_crew_assignment_labels
     from .housing_preparation import planned_work
     assignments = housing_crew_assignment_labels([board.pk])
     return [
-        {'id': pk, 'name': row['full_name'], 'number': row['personnel_number'] or '', **profiles[pk],
+        {'id': pk, 'name': row.full_name, 'number': row.personnel_number or '',
+         **resident_profile_labels(row), **profiles[pk],
          'confirmed': board.arrival_decisions.get(str(pk), {}).get('coming', False),
          **planned_work(assignments.get((board.pk, pk), ()))}
         for pk, row in people.items() if pk in profiles and profiles[pk]['watch_matches'] is True

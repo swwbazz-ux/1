@@ -144,7 +144,21 @@
 .settlement-preparation-map .settlement-preparation-bed:disabled { cursor: default; }
 .settlement-preparation-map [data-preparation-floor][hidden] { display: none; }
 .settlement-preparation-results { display: grid; gap: 4px; max-height: 12rem; overflow: auto; }
-.settlement-preparation-results button { text-align: start; }
+.settlement-preparation-results button,
+.settlement-employee-results .settlement-employee-result {
+    width: 100%;
+    text-align: start;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: start;
+    justify-items: start;
+}
+.settlement-preparation-results .settlement-employee-result {
+    border-color: var(--admin-line);
+    font-size: .875rem;
+}
+.settlement-preparation-results .settlement-employee-result:is(:hover, :focus-visible) {
+    border-color: var(--settlement-accent);
+}
 .settlement-preparation-other { margin-block: 6px; }
 .settlement-preparation-other + * { min-width: 0; }
 .settlement-housing-watch-dialog input[type="search"] { display: block; box-sizing: border-box; width: 100%; }
@@ -210,6 +224,37 @@
     font-weight: 600;
 }
 .settlement-queue-job { color: var(--admin-ink); }
+.settlement-search-popup[data-resident-popup] {
+    width: min(100%, 31rem);
+    max-height: min(23rem, 42dvh);
+}
+[data-resident-popup] [role="option"],
+.settlement-employee-result,
+[data-preparation-selected] {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+}
+.settlement-employee-result:disabled { cursor: not-allowed; color: var(--admin-muted); }
+.settlement-search-profile {
+    display: block;
+    color: var(--admin-ink);
+    font-size: .875rem;
+    font-weight: 500;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.settlement-search-profile .settlement-queue-category {
+    display: inline-block;
+    margin-inline-end: .15rem;
+    font-size: .92em;
+}
+.settlement-search-profile .is-itr {
+    background: var(--admin-green-soft);
+    border-color: var(--settlement-accent);
+    font-weight: 800;
+}
+.settlement-search-detail { color: var(--admin-muted); }
 .settlement-queue-source,
 .settlement-queue-meta,
 .settlement-queue-location { color: var(--admin-muted); }

@@ -763,9 +763,11 @@
                 option.setAttribute("aria-selected", "false");
                 if (match.disabled) option.setAttribute("aria-disabled", "true");
                 var labels = describe(match);
-                var heading = element("strong", "settlement-person-identity", labels[0]);
-                if (labels.length > 2) heading.append(window.settlementPersonnelNumber(labels[2]));
-                option.append(heading, element("small", "", labels[1]));
+                var heading = element("strong", "settlement-person-identity", labels.name);
+                if ("number" in labels) heading.append(window.settlementPersonnelNumber(labels.number));
+                option.append(heading);
+                if (labels.profile) option.append(labels.profile);
+                option.append(element("small", "", labels.context));
                 list.appendChild(option);
             });
             empty.hidden = matches.length > 0;
@@ -787,7 +789,7 @@
                 || Number(left.dataset.floor) - Number(right.dataset.floor);
         });
         renderRoomOptions(matches, function (room) {
-            return ["Комната " + room.dataset.roomNumber, "КИС-" + room.dataset.dormitory + " · " + room.dataset.floor + " этаж"];
+            return {name: "Комната " + room.dataset.roomNumber, context: "КИС-" + room.dataset.dormitory + " · " + room.dataset.floor + " этаж"};
         });
     }
 
@@ -834,6 +836,16 @@
         });
     }
 
+    function searchProfile(category, position, detail) {
+        var profile = element("span", "settlement-search-profile");
+        var badge = element("span", "settlement-queue-category", category || "Категория не указана");
+        badge.classList.toggle("is-itr", category === "ИТР");
+        profile.append(badge, " ", position || "Должность не указана");
+        if (detail) profile.append(element("span", "settlement-search-detail", " · " + detail));
+        return profile;
+    }
+    window.settlementSearchProfile = searchProfile;
+
     function preparationCandidates(query) {
         var candidates = [];
         var known = new Set();
@@ -846,23 +858,25 @@
             if (!query.split(" ").every(part => name.includes(part)) && !number.startsWith(query)) return;
             var imported = Boolean(data.queueKey);
             var context = imported ? "Список заезда" : "По графику";
+            if (data.queueVerify) context += " · сверьте с ОУП";
             if (data.queueAssigned) context += " · подтвердить койку в плане";
             else if (!data.queuePerson) context += " · требуется сверка";
             else context += " · подобрать койку";
-            candidates.push({choice, labels: [data.queueName, context, data.queueNumber]});
+            candidates.push({choice, context});
         });
         directoryResults.forEach(person => {
             var id = String(person.id).replace(/^employee:/, "");
             if (!String(person.id).startsWith("employee:") || known.has(id)) return;
-            var details = [person.schedule, person.brigade ? "Бригада №" + person.brigade : ""].filter(Boolean);
+            var details = [];
             if (person.watch_matches === false) details.push("Другая вахта по карточке: " + person.watch_label);
             else if (person.watch_label) details.push(person.watch_label);
             else details.push("Вахта по карточке не определена");
             if (person.can_pick === false) details.unshift(person.pick_reason || "Подбор койки недоступен");
             else details.unshift("Ручной подбор");
-            var context = details.join(" · ");
-            candidates.push({person: {id, name: person.name, number: person.personnel_number, context},
-                disabled: person.can_pick === false, labels: [person.name, context, person.personnel_number]});
+            if (person.brigade) details.push("Бригада №" + person.brigade);
+            candidates.push({context: details.join(" · "), person: {id, name: person.name, number: person.personnel_number,
+                context: details.concat(person.schedule || []).join(" · "),
+                category: person.category_label, position: person.position_label}, disabled: person.can_pick === false});
         });
         return candidates;
     }
@@ -915,11 +929,26 @@
             directoryFeedback.textContent = directoryStatus;
         }
         renderResidentOptions(items, function (match) {
-            if (match.labels) return match.labels;
-            var bed = match.bed;
-            var location = [bed.dataset.dormitoryLabel, bed.dataset.floorLabel, bed.dataset.roomLabel,
-                "блок " + bed.dataset.blockLabel, bed.dataset.positionLabel].join(" · ");
-            return [bed.dataset.occupantName, location, bed.dataset.personnelNumber];
+            if (match.choice) {
+                var data = match.choice.dataset;
+                var plan = match.choice.querySelector("[data-plan-label]") ||
+                    match.choice.closest("[data-preparation-watch-row], [data-preparation-queue-row]")?.querySelector("[data-plan-label]");
+                var assignment = plan?.textContent.trim();
+                return {name: data.queueName, number: data.queueNumber, context: match.context,
+                    profile: searchProfile(data.queueCategory, data.queuePosition, assignment === "Смена не указана" ? "" : assignment)};
+            }
+            if (match.person) {
+                var person = match.person;
+                return {name: person.name, number: person.number, context: match.context,
+                    profile: searchProfile(person.category, person.position)};
+            }
+            var bed = match.bed.dataset;
+            var location = [bed.dormitoryLabel, bed.floorLabel, bed.roomLabel, "блок " + bed.blockLabel, bed.positionLabel].join(" · ");
+            var work = bed.workCaption !== "Должность" ? bed.tooltipWorkLabel : "";
+            var shift = ["День", "Ночь"].includes(bed.shiftLabel) ? bed.shiftLabel : "";
+            return {name: bed.occupantName, number: bed.personnelNumber, context: location,
+                profile: bed.occupantId ? searchProfile(bed.categoryLabel, bed.jobLabel, [work, shift].filter(Boolean).join(" · "))
+                    : element("span", "settlement-search-profile", work || "Внешний жилец")};
         });
         if (showingPreparation && directoryStatus) root.querySelector("[data-resident-search-empty]").hidden = true;
     }
@@ -2676,8 +2705,10 @@
 
     function employeeMeta(employee) {
         var meta = element("small", "settlement-person-identity");
-        meta.append(window.settlementPersonnelNumber(employee.personnel_number),
-            [employee.shift_label, employee.work_label].filter(Boolean).join(" · "));
+        var work = employee.work_label !== employee.position_label ? employee.work_label : "";
+        meta.append(window.settlementPersonnelNumber(employee.personnel_number));
+        if (employee.employee_id) meta.append(searchProfile(employee.category_label, employee.position_label));
+        meta.append([employee.shift_label, work].filter(Boolean).join(" · "));
         return meta;
     }
 
@@ -2788,6 +2819,8 @@
             employee_id: Number(sourceBed.dataset.occupantId),
             full_name: sourceBed.dataset.occupantName,
             personnel_number: sourceBed.dataset.personnelNumber || "Не указан",
+            category_label: sourceBed.dataset.categoryLabel,
+            position_label: sourceBed.dataset.jobLabel,
             shift_label: sourceBed.dataset.shiftLabel,
             work_label: sourceBed.dataset.workLabel
         };

@@ -4,9 +4,16 @@
         <h3>{{ person.name }}</h3>
         {% include "settlement/_personnel_number.html" with number=person.number only %}
     </div>
-    <p data-queue-profile data-plan-person="{{ person.id }}" data-plan-shift="{{ person.shift }}">{% if person.confirmed %}<strong>Заезд подтверждён · </strong>{% endif %}{{ person.schedule }}{% if person.brigade %} · Бригада №{{ person.brigade }}{% endif %} <strong data-plan-label>{{ person.assignment_label }}</strong></p>
+    <div class="settlement-queue-profile" data-queue-profile data-plan-person="{{ person.id }}" data-plan-shift="{{ person.shift }}">
+        {% if person.confirmed %}<strong>Заезд подтверждён</strong>{% endif %}
+        <span class="settlement-queue-category">{{ person.category_label }}</span>
+        <span class="settlement-queue-job">{{ person.position_label }}</span>
+        <span class="settlement-queue-meta">{{ person.schedule }}{% if person.brigade %} · Бригада №{{ person.brigade }}{% endif %}</span>
+        <strong data-plan-label>{{ person.assignment_label }}</strong>
+    </div>
     <button type="button" class="settlement-auto-preview-trigger settlement-queue-action"
             data-watch-person data-queue-person="{{ person.id }}" data-queue-name="{{ person.name }}"
+            data-queue-category="{{ person.category_label }}" data-queue-position="{{ person.position_label }}"
             data-queue-number="{{ person.number|default:'' }}">Подобрать койку</button>
 </section>
 {% empty %}

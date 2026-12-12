@@ -2307,6 +2307,7 @@ def settlement_employee_search_view(request):
                 'personnel_number': employee.personnel_number or UNKNOWN_LABEL,
                 'shift_label': profiles[employee.pk]['shift_label'],
                 'work_label': profiles[employee.pk]['work_label'],
+                **resident_profile_labels(employee),
             }
             for employee in employees
         ],

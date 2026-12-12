@@ -444,7 +444,8 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board = self.create_board()
         same_name = 'Однофамилец Тестовый Сотрудник'
         other = self.schedule_employee('schedule_11', 2, number='186', name=same_name)
-        incoming = self.schedule_employee('schedule_12', 2, number='1228', name=same_name)
+        incoming = self.schedule_employee('schedule_12', 2, number='1228', name=same_name,
+                                          personnel_position=self.position)
         unknown = self._employee('Неуточнённый профиль', personnel_number='Q-unknown')
         baseline = list(EmployeeBedOccupancy.objects.values())
         map_page = self.client.get(reverse('settlement_map'), {'mode': 'next'})
@@ -452,6 +453,8 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             self.assertContains(map_page, mark)
         rows = {row['id']: row for row in map_page.context['preparation_watch_people']}
         self.assertEqual(rows[incoming.pk]['number'], '1228')
+        self.assertEqual(rows[incoming.pk]['category_label'], 'Рабочий')
+        self.assertContains(map_page, f'data-queue-category="Рабочий" data-queue-position="{self.position.name}"')
         self.assertNotIn(other.pk, rows)
         for worker, label, matches in (
             (other, 'Вахта №1', False), (incoming, 'Вахта №2', True),
@@ -1095,6 +1098,10 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertIsNone(missing['employee'])
         self.assertEqual(missing['choices'], [])
         self.assertEqual((missing['excel_number'], missing['excel_position']), ('QA-987', 'Начальник смены'))
+        page = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+        self.assertContains(page, f'data-queue-position="{self.position.name}"')
+        self.assertContains(page, f'data-queue-position="{itr.name}" data-queue-verify="true"')
+        self.assertContains(page, 'data-queue-position="В Excel — Начальник смены"')
 
         # Previously uploaded files only had candidate IDs and normalized job titles.
         storage = preparation_import_storage(board)

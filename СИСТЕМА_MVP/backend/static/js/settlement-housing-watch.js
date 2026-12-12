@@ -255,6 +255,17 @@
                     queueTitle.append(" ", window.settlementPersonnelNumber(queueSelection.queueNumber));
                 }
                 showQueueProfile(profile);
+                if (!profile && data.queuePerson) {
+                    queueProfile.append(window.settlementSearchProfile(data.queueCategory, data.queuePosition));
+                    queueProfile.hidden = false;
+                }
+                if (data.queuePerson && !data.queueAssigned) {
+                    const hint = document.createElement("span");
+                    hint.className = "settlement-queue-meta";
+                    hint.textContent = data.queueCategory === "ИТР" ? "Выберите комнату с ИТР или пустую" :
+                        data.queueCategory === "Рабочий" ? "Выберите комнату с рабочими или пустую без отметки ИТР" : "Уточните категорию в ОУП";
+                    queueProfile.append(hint);
+                }
                 queueCaption.textContent = queueSelection.queueAssigned ? "Подтвердите койку жильца" :
                     data.queueKey ? "Подбор койки · Список заезда" : data.caption;
                 queueShift.value = profile?.dataset.planShift || "";
@@ -288,6 +299,7 @@
                 const person = event.detail;
                 pickResident({
                     queuePerson: person.id, queueName: person.name, queueNumber: person.number,
+                    queueCategory: person.category, queuePosition: person.position,
                     caption: person.context,
                 }, null, watchList);
             });
@@ -329,6 +341,7 @@
                 queueMicrotask(() => pickResident({
                     queuePerson: String(person.id), queueName: person.full_name,
                     queueNumber: person.personnel_number, queueCategory: person.category_label,
+                    queuePosition: person.position_label,
                     caption: "Продлёнщик · Нажмите свободную койку", extension: true,
                 }, null, null));
             }
@@ -363,6 +376,7 @@
                 form.elements.employee.value = queueSelection.queuePerson;
                 selection.textContent = queueSelection.queueName;
                 selection.append(" ", window.settlementPersonnelNumber(queueSelection.queueNumber));
+                selection.append(window.settlementSearchProfile(queueSelection.queueCategory, queueSelection.queuePosition));
             }
             if (bed.dataset.occupantId && !queueSelection?.queuePerson) selection.append(" ", window.settlementPersonnelNumber(bed.dataset.personnelNumber));
             query.closest("[data-preparation-query-label]").hidden = Boolean(queueSelection?.queuePerson);
@@ -456,19 +470,20 @@
                     for (const person of people) {
                         const button = document.createElement("button");
                         button.type = "button";
-                        button.className = "settlement-auto-preview-trigger";
-                        const name = person.name + (person.personnel_number ? " · таб. № " + person.personnel_number : "");
-                        const profile = [person.category_label || "Категория не указана", person.position_label || "Должность не указана"].join(" · ");
-                        button.textContent = name + " · " + profile;
+                        button.className = "settlement-employee-result";
+                        const heading = document.createElement("strong");
+                        heading.className = "settlement-person-identity";
+                        heading.append(person.name, window.settlementPersonnelNumber(person.personnel_number));
+                        button.append(heading, window.settlementSearchProfile(person.category_label, person.position_label));
                         if (person.can_pick === false) {
                             button.disabled = true;
-                            button.append(" · " + (person.pick_reason || "Подбор койки недоступен"));
+                            button.append(person.pick_reason || "Подбор койки недоступен");
                         } else if (person.watch_matches === false) {
-                            button.append(" · Другая вахта по карточке: " + person.watch_label);
+                            button.append("Другая вахта по карточке: " + person.watch_label);
                         }
                         button.addEventListener("click", () => {
                             form.elements.employee.value = person.id.split(":")[1];
-                            selection.textContent = button.textContent;
+                            selection.replaceChildren(...button.childNodes);
                             selectedCategory = person.category_label;
                             updateBedFitWarning();
                             results.replaceChildren();

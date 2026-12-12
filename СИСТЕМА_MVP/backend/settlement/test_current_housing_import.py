@@ -277,6 +277,7 @@ class CurrentHousingPreviewTests(TestCase):
         self.assertIn({
             'id': f'employee:{person.pk}', 'name': person.full_name,
             'details': 'Горный участок № 1 · Рабочая должность QA', 'kind': 'Сотрудник',
+            'department_label': 'Горный участок № 1',
             'position_label': 'Рабочая должность QA',
             'personnel_number': '', 'category_label': 'Рабочий',
         }, matches)

@@ -146,16 +146,22 @@ window.createSettlementBedCheckin = function (form, applied) {
                     label.className = "settlement-person-identity";
                     label.textContent = person.name;
                     label.append(window.settlementPersonnelNumber(person.personnel_number));
-                    const meta = document.createElement("small");
-                    meta.textContent = [person.kind, person.category_label, person.details].filter(Boolean).join(" · ");
-                    button.append(label, meta);
+                    button.append(label);
+                    const employee = person.id.startsWith("employee:");
+                    if (employee) button.append(window.settlementSearchProfile(person.category_label, person.position_label));
+                    const detail = employee ? person.department_label : [person.kind, person.details].filter(Boolean).join(" · ");
+                    if (detail) {
+                        const meta = document.createElement("small");
+                        meta.textContent = detail;
+                        button.append(meta);
+                    }
                     button.addEventListener("click", function () {
                         subject = person.id;
                         name.value = person.name;
                         name.setCustomValidity("");
                         clearResults();
                         selection.replaceChildren(window.settlementPersonnelNumber(person.personnel_number));
-                        if (person.category_label) selection.append(person.category_label);
+                        if (employee) selection.append(window.settlementSearchProfile(person.category_label, person.position_label));
                         selection.hidden = false;
                         if (subject.startsWith("employee:")) checkRoom();
                         else notify("");

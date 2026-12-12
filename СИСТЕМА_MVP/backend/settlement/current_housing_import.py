@@ -777,6 +777,7 @@ def search_housing_subjects(query, *, employees_only=False):
         if all(token in _name_key(f'{name} {details} {number or ""}') for token in tokens):
             results.append({
                 'id': f'employee:{pk}', 'name': name, 'details': details, 'kind': 'Сотрудник',
+                'department_label': directory_department or department or '',
                 'position_label': directory_position or position or '',
                 'personnel_number': number or '', 'category_label': categories.get(category, ''),
             })

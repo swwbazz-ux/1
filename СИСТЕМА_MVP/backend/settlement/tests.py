@@ -6656,6 +6656,8 @@ class SettlementOccupancyWorkflowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         result_ids = {item['id'] for item in response.json()['results']}
         self.assertEqual(result_ids, {self.second_candidate_resident.pk})
+        candidate = response.json()['results'][0]
+        self.assertEqual((candidate['category_label'], candidate['position_label']), ('Рабочий', self.worker_position.name))
 
     def test_clerk_changes_shared_work_shift_until_watch_end_without_touching_hours(self):
         from rotations.timekeeper_auth import start_timekeeper_app_session
