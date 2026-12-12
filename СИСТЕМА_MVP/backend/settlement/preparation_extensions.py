@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from openpyxl import load_workbook
 
 from rotations.arrival_roster_parser import validate_xlsx_archive
+from users.excavator_machine_access import personnel_only
 from users.models import Employee
 
 from .current_housing_draft import CurrentHousingDraftStorage
@@ -130,7 +131,7 @@ def preparation_extension_review(board, draft, arrivals):
         return None
     directory = defaultdict(list)
     by_number = defaultdict(list)
-    people = Employee.objects.filter(is_active=True, status=Employee.Status.ACTIVE).values(
+    people = personnel_only(Employee.objects.filter(is_active=True, status=Employee.Status.ACTIVE)).values(
         'id', 'full_name', 'personnel_number', 'brigade_number',
     )
     for person in people.iterator():
@@ -180,6 +181,8 @@ def preparation_extension_review(board, draft, arrivals):
             status, reason = 'ready', 'Можно учитывать при подборе койки.'
         row.update(
             status=status, reason=reason,
+            listed=bool(person and approval in _APPROVED and occurrences[person['id']] == 1
+                        and (not row['end'] or row['end'] >= board.arrival_from.isoformat())),
             starts_on=date.fromisoformat(row['start']) if row['start'] else None,
             ends_on=date.fromisoformat(row['end']) if row['end'] else None,
         )
@@ -187,7 +190,7 @@ def preparation_extension_review(board, draft, arrivals):
     groups = [
         {'status': status, 'label': label, 'rows': grouped_rows[status]}
         for status, label in (
-            ('ready', 'Можно выбрать койку'), ('review', 'Нужно уточнить'),
+            ('ready', 'Выбрать койку'), ('review', 'Нужно уточнить'),
             ('placed', 'Койка уже в плане'), ('declined', 'Продление не согласовано'),
         )
         if status in grouped_rows

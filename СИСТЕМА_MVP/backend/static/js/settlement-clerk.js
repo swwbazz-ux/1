@@ -4,6 +4,8 @@
     var root = document.querySelector("[data-settlement-root]");
     if (!root) return;
 
+    var listedExtensions = new Set(JSON.parse(root.querySelector('#settlement-listed-extension-ids')?.textContent || '[]').map(String));
+
     var state = {
         dormitory: "5",
         floor: "1",
@@ -427,10 +429,10 @@
         if (bed.dataset.shiftConflict) hoverCard.appendChild(element("strong", "", bed.dataset.shiftConflict));
         if (bed.dataset.assignmentWarning) hoverCard.appendChild(element("strong", "", bed.dataset.assignmentWarning));
         if (bed.dataset.categoryException) hoverCard.appendChild(element("strong", "", bed.dataset.categoryException));
-        if (bed.dataset.onExtension === "true") {
+        if (bed.dataset.onExtension === "true" || bed.hasAttribute("data-extension-listed")) {
             var extension = document.createElement("span");
             extension.className = "settlement-bed-extension-label";
-            extension.textContent = "На продлении";
+            extension.textContent = bed.dataset.onExtension === "true" ? "На продлении" : "В списке продлёнщиков из Excel";
             hoverCard.appendChild(extension);
         }
     }
@@ -458,6 +460,7 @@
 
     function renderMapBed(bed) {
         var occupied = bed.dataset.occupied === "true";
+        bed.toggleAttribute("data-extension-listed", occupied && listedExtensions.has(bed.dataset.occupantId));
         var unavailable = !isTransferredBed(bed) || Boolean(bed.disabled);
         var occupantName = shortPersonName(bed.dataset.occupantName);
         var shiftLabel = compactShiftLabel(bed.dataset.shiftLabel);
@@ -481,6 +484,7 @@
             if (bed.dataset.assignmentWarning) label.push(bed.dataset.assignmentWarning);
             if (bed.dataset.categoryException) label.push(bed.dataset.categoryException);
             if (bed.dataset.onExtension === "true") label.push("на продлении");
+            else if (bed.hasAttribute("data-extension-listed")) label.push("в списке продлёнщиков из Excel");
         } else {
             label.push(unavailable ? "недоступно" : "свободно");
         }

@@ -25,25 +25,28 @@
   {% if extension_review %}<a class="arrival-import__secondary" href="{% url 'next_housing_import' %}?source=extensions">Вернуться к проверенному списку</a>{% endif %}
   {% else %}
   <div class="arrival-import__panel-heading">
-    <div><h2 id="preparation-extensions-title">Список проверен</h2><p>{{ extension_review.filename }} · Строк в файле — {{ extension_review.rows|length }}</p></div>
+    <div><h2 id="preparation-extensions-title">Список загружен</h2><p>{{ extension_review.filename }} · {{ extension_review.rows|length }} строк</p></div>
     <a class="arrival-import__secondary" href="{% url 'next_housing_import' %}?source=extensions&amp;upload=1">Заменить Excel</a>
   </div>
   {% if extension_error %}<p class="arrival-import__alert" role="alert">{{ extension_error }}</p>{% endif %}
   <div class="extension-guide__next">
-    {% if extension_review.counts.ready %}
-      <div><strong>Можно подобрать койку</strong><p>Откройте свободное место на карте после расселения заезжающих. Найдите сотрудника по табельному номеру.</p></div>
-      <a class="arrival-import__primary" href="{% url 'settlement_map' %}?mode=next&amp;vacancies=1">К свободным койкам</a>
-    {% elif extension_review.counts.review %}
-      <div><strong>Уточните данные в файле</strong><p>У каждой строки ниже указана причина. Исправьте эти строки в Excel и выберите файл ещё раз.</p></div>
-      <a class="arrival-import__primary" href="{% url 'next_housing_import' %}?source=extensions&amp;upload=1">Загрузить исправленный Excel</a>
-    {% else %}
-      <div><strong>Подбирать места по этому списку больше не требуется</strong></div>
-      <a class="arrival-import__secondary" href="{% url 'settlement_map' %}?mode=next">К подготовительной карте</a>
-    {% endif %}
+    <div>
+      {% if extension_review.counts.ready %}
+        <strong>После заезжающих подберите койки продлёнщикам</strong>
+        <p>Нажмите «Выбрать койку» рядом с фамилией. На карте нажмите свободное место и «Сохранить в плане».</p>
+      {% elif extension_review.counts.review %}
+        <strong>Проверьте строки в разделе «Нужно уточнить»</strong>
+        <p>Под каждой фамилией указано, чего не хватает для подбора койки.</p>
+      {% else %}
+        <strong>Готовых строк без койки нет</strong>
+      {% endif %}
+      <p>Занятые койки согласованных продлёнщиков с однозначным совпадением в ОУП отмечены жёлтым.</p>
+    </div>
+    <a class="arrival-import__secondary" href="{% url 'settlement_map' %}?mode=next">Показать на карте</a>
   </div>
   <div class="extension-guide__groups" aria-label="Результат сверки продлёнщиков">
     {% for group in extension_review.groups %}
-    <details class="extension-group extension-group--{{ group.status }}"{% if extension_review.groups|length == 1 or group.status == 'review' and not extension_review.counts.ready %} open{% endif %}>
+    <details class="extension-group extension-group--{{ group.status }}"{% if group.status == 'ready' or extension_review.groups|length == 1 or group.status == 'review' and not extension_review.counts.ready %} open{% endif %}>
       <summary><span class="extension-group__count">{{ group.rows|length }}</span> <strong>{{ group.label }}</strong></summary>
       <ul>
         {% for row in group.rows %}
@@ -52,7 +55,11 @@
             {% if row.person.personnel_number %}{% include "settlement/_personnel_number.html" with number=row.person.personnel_number only %}{% endif %}
             {% if row.person.brigade_number %}<small>Бригада №{{ row.person.brigade_number }}</small>{% endif %}
           </div>
-          <div>{{ row.reason }}</div>
+          {% if row.status == 'ready' %}
+            <a class="arrival-import__primary" href="{% url 'settlement_map' %}?mode=next&amp;extension_person={{ row.person.id }}">Выбрать койку</a>
+          {% else %}
+            <div>{{ row.reason }}</div>
+          {% endif %}
           <small>{{ row.sheet }} · строка {{ row.line }} · {{ row.approval|default:"Согласование не указано" }} · {% if row.ends_on %}{% if row.starts_on %}с {{ row.starts_on|date:"d.m.Y" }} {% endif %}по {{ row.ends_on|date:"d.m.Y" }}{% else %}{{ row.period|default:"Срок не указан" }}{% endif %}</small>
         </li>
         {% endfor %}

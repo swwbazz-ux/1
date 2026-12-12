@@ -1456,7 +1456,7 @@
     --bed-shift-soft: var(--settlement-night-soft);
 }
 
-.settlement-bed.is-occupied[data-on-extension="true"] {
+.settlement-bed.is-occupied:is([data-on-extension="true"], [data-extension-listed]) {
     --bed-shift-ink: var(--admin-yellow);
     --bed-shift-soft: var(--admin-yellow-soft);
 }

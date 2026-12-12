@@ -156,7 +156,9 @@
             const warned = warnings.get(key) || 0;
             fitSummary.textContent = queueShift.value
                 ? `Койки на этаже · ${count} подходят по смене · ${warned} с предупреждением`
-                : `На этаже ${count} свободных · выберите смену для проверки`;
+                : queueSelection.extension
+                    ? `Свободных коек на этаже: ${count}`
+                    : `На этаже ${count} свободных · выберите смену для проверки`;
         }
 
         function clearQueuePick() {
@@ -238,6 +240,7 @@
         }
 
         if (queuePicker) {
+            const extensionsLink = root.querySelector("[data-preparation-extensions]");
             const openList = (list) => {
                 returnList = list;
                 if (!list.open) list.showModal();
@@ -258,7 +261,7 @@
                 queueShiftLabel.hidden = Boolean(queueSelection.queueAssigned);
                 queueNext.hidden = true;
                 queuePicker.hidden = false;
-                if (list.open) list.close();
+                if (list?.open) list.close();
                 renderQueueFit();
                 if (!queueShiftLabel.hidden) queueShift.focus({preventScroll: true});
             };
@@ -290,11 +293,12 @@
             });
             queuePicker.querySelector("[data-preparation-queue-cancel]").addEventListener("click", () => {
                 clearQueuePick();
-                openList(returnList);
+                if (returnList) openList(returnList);
+                else window.location.assign(extensionsLink.href);
             });
             queuePicker.querySelector("[data-preparation-queue-done]").addEventListener("click", () => {
                 clearQueuePick();
-                (returnList === watchList ? watchOpen : queueOpen).focus();
+                (returnList === watchList ? watchOpen : returnList ? queueOpen : extensionsLink).focus();
             });
             queueNext.addEventListener("click", () => {
                 const next = queue?.querySelector("[data-preparation-queue-row]")?.querySelector("[data-queue-next]");
@@ -318,6 +322,16 @@
                 if (decision) decideArrival(decision);
             });
             if (queue && window.location.hash === "#preparation-queue" && root.hasAttribute("data-showing-preparation")) openList(queue);
+            const extensionPick = root.querySelector("#settlement-extension-pick");
+            if (extensionPick) {
+                const person = JSON.parse(extensionPick.textContent);
+                // Open after the editor and its event handlers have been initialized.
+                queueMicrotask(() => pickResident({
+                    queuePerson: String(person.id), queueName: person.full_name,
+                    queueNumber: person.personnel_number, queueCategory: person.category_label,
+                    caption: "Продлёнщик · Нажмите свободную койку", extension: true,
+                }, null, null));
+            }
         }
 
         const roomPanel = dialog.querySelector("[data-preparation-room]");

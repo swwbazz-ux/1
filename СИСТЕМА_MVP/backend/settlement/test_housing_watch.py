@@ -776,7 +776,8 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             ['Пробелов', end, 'согласован', ''],
         ])
         self.assertRedirects(checked, url + '?source=extensions')
-        self.assertContains(checked, 'К свободным койкам')
+        self.assertContains(checked, f'extension_person={employee.pk}')
+        self.assertContains(checked, 'Показать на карте')
         self.assertNotContains(checked, 'Кто заезжает')
         self.assertEqual(checked.context['preparation_queue']['revision'], arrival_revision)
         self.assertEqual(checked.context['extension_review']['counts'],
@@ -786,12 +787,29 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         first = checked.context['extension_review']['rows'][0]
         self.assertEqual(first['person']['id'], employee.pk)
         self.assertEqual(first['ends_on'], end)
+        map_url = reverse('settlement_map')
+        mapped = self.client.get(map_url, {'mode': 'next', 'extension_person': employee.pk})
+        self.assertEqual(mapped.context['extension_pick']['id'], employee.pk)
+        self.assertContains(mapped, 'id="settlement-extension-pick"')
+        self.assertEqual(set(mapped.context['listed_extension_ids']), {employee.pk, uncertain.pk, self.person.pk, self.unnumbered.pk})
+        review = self.client.get(map_url, {'mode': 'next', 'extension_person': uncertain.pk})
+        self.assertIsNone(review.context['extension_pick'])
         self.assertContains(checked, 'Укажите точную дату окончания.')
         self.assertContains(checked, 'Сверьте ФИО и табельный номер с карточкой ОУП.')
         self.assertContains(checked, 'Сотрудник уже есть в списке заезда.')
         board.refresh_from_db()
         self.assertEqual(board.beds, {self.beds[1].stable_id: {'employee': self.unnumbered.pk, 'shift': 'day'}})
         self.assertEqual(board.state, HousingPreparation.State.DRAFT)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+
+        assign_url = reverse('settlement_preparation_bed', args=[board.pk])
+        saved = self.client.post(assign_url, {'revision': board.revision, 'bed': self.beds[2].stable_id,
+                                             'employee': employee.pk})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()['seat']['id'], employee.pk)
+        repeated = self.client.get(map_url, {'mode': 'next', 'extension_person': employee.pk})
+        self.assertIsNone(repeated.context['extension_pick'])
+        self.assertIn(employee.pk, repeated.context['listed_extension_ids'])
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
 
     def test_extension_import_rejects_stale_board_and_bad_headers_without_losing_review(self):

@@ -15,7 +15,9 @@
     </div>
     <nav class="arrival-import__actions" aria-label="Действия с подготовительной картой">
       <a class="arrival-import__secondary" href="{% url 'next_housing_import' %}?source=choose">Другие данные</a>
+      {% if import_source != 'extensions' or not extension_review or show_extension_upload %}
       <a class="arrival-import__secondary" href="{% url 'settlement_map' %}?mode=next">Назад к карте</a>
+      {% endif %}
     </nav>
   </header>
 

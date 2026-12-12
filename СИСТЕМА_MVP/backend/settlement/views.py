@@ -1967,6 +1967,30 @@ def settlement_map_view(request):
     preparation = preparation_context(rooms, employee_photo_url=_employee_photo_url)
     board = preparation['draft']
     queue = preparation_queue(board)
+    extension_board = board or preparation['active']
+    try:
+        extension_draft = preparation_extension_storage(extension_board).load() if extension_board else None
+        arrivals = preparation_import_storage(board).load() if board and extension_draft else None
+    except OSError:
+        extension_draft = arrivals = None
+    extension_review = preparation_extension_review(extension_board, extension_draft, arrivals)
+    extension_rows = extension_review['rows'] if extension_review else ()
+    today = production_work_date(moment)
+    listed_extension_ids = [
+        row['person']['id'] for row in extension_rows
+        if row['listed'] and (not row['ends_on'] or row['ends_on'] >= today)
+    ]
+    requested_extension = request.GET.get('extension_person')
+    extension_pick = next((
+        row['person'] for row in extension_rows
+        if board and row['status'] == 'ready' and row['ends_on'] >= today
+        and str(row['person']['id']) == requested_extension
+    ), None) if requested_extension else None
+    if extension_pick:
+        employee = Employee.objects.select_related('personnel_position').filter(pk=extension_pick['id']).first()
+        extension_pick = {**extension_pick, **resident_profile_labels(employee)} if employee else None
+    if requested_extension and not extension_pick:
+        messages.info(request, 'Проверьте список продлёнщиков. Для сотрудника уже выбрана койка или требуется уточнение.')
     dormitories = _dormitory_views(rooms)
     total_beds = sum(room.capacity for room in rooms)
     transferred_rooms = sum(room.is_transferred for room in rooms)
@@ -1994,6 +2018,8 @@ def settlement_map_view(request):
             'housing_watches': watch_map_context(moment, excel_template_id=request.GET.get('excel_template')),
             'housing_preparation': preparation,
             'preparation_queue': queue,
+            'listed_extension_ids': listed_extension_ids,
+            'extension_pick': extension_pick,
             'preparation_watch_people': preparation_watch_people(board, queue) if board else [],
             'clerk_admin_login_available': (
                 access.role.code == 'settlement_clerk'
