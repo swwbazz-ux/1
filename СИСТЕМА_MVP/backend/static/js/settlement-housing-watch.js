@@ -518,7 +518,7 @@
                 const beds = [...root.querySelectorAll("[data-preparation-bed][data-bed]")];
                 if (data.beds_fingerprint) {
                     if (dialog.dataset.bedsFingerprint !== data.beds_fingerprint) {
-                        status.textContent = "Состав комнаты изменился. Обновите карту.";
+                        notifyMap("Состав комнаты изменился. Обновите карту.", true);
                         return;
                     }
                     if (queue && data.queue_rows) updateQueue(data);

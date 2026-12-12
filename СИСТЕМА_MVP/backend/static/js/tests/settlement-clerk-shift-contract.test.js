@@ -126,6 +126,7 @@ test("bed confirmations use one non-blocking overlay outside the map layout", ()
     assert.doesNotMatch(TEMPLATE, /data-preparation-status|data-swap-notice/);
     assert.match(styles, /\.settlement-map-notice \{[^}]*position: fixed;[^}]*pointer-events: none;/);
     assert.match(watch, /if \(!queueSelection\) notifyMap\(/);
+    assert.match(watch, /notifyMap\("Состав комнаты изменился\. Обновите карту\.", true\)/);
     assert.match(watch, /new CustomEvent\("settlement:map-notice"/);
     assert.match(MAP_JS, /addEventListener\("settlement:map-notice"/);
     assert.match(MAP_JS, /clearTimeout\(noticeTimer\)/);
