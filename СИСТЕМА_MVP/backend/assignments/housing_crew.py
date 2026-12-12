@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from settlement.models import HousingPreparation
+from users.active_role import active_access_for_employee_role
 from users.deputy_seats import employee_seat
 from users.models import DeputySeat
 
@@ -27,12 +28,21 @@ def housing_workspaces():
     return boards.get(HousingPreparation.State.ACTIVE), boards.get(HousingPreparation.State.DRAFT)
 
 
+def unseated_placement_admin(employee):
+    # The caller already checked the deputy session. Never inherit observer privileges.
+    return bool(
+        employee and active_access_for_employee_role(employee, 'admin')
+        and active_access_for_employee_role(employee, 'deputy_mining_manager')
+    )
+
+
 def _owns_housing_crew(employee, board, *, lock=False):
     if not board.incoming_watch_seat or board.state == HousingPreparation.State.ARCHIVED:
         return False
     if lock:
         list(DeputySeat.objects.select_for_update().filter(code=board.incoming_watch_seat))
-    return employee_seat(employee) == board.incoming_watch_seat
+    seat = employee_seat(employee)
+    return seat == board.incoming_watch_seat if seat else unseated_placement_admin(employee)
 
 
 def can_open_housing_crew(access, board):

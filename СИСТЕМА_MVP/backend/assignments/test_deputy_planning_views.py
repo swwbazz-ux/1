@@ -1838,6 +1838,27 @@ class DeputyPlanningViewTests(TestCase):
             self.assertContains(response, 'deputy-mining-manager-180.png')
             self.assertContains(response, 'deputy-mining-manager-pwa-v1.js')
 
+    def test_unseated_admin_requires_both_accesses_and_keeps_housing_scope(self):
+        current, future, incoming, _, _, _ = self.housing_workspaces()
+        DeputySeat.objects.filter(employee=self.deputy).update(employee=None)
+        url = reverse('deputy_mining_manager_placement')
+        data = reverse('deputy_mining_manager_placement_data')
+        self.assertEqual(self.client.get(url).status_code, 403)
+        role, _ = Role.objects.get_or_create(code='admin', defaults={'name': 'Администратор'})
+        admin = EmployeeAccess.objects.create(
+            employee=self.deputy, role=role, access_code='110098', status=EmployeeAccess.Status.ACTIVATED,
+        )
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.get(data).json()['payload']['brigades'], ['1', '2', '3', '4'])
+        for board, scope in ((current, ['1', '2']), (future, ['3', '4'])):
+            result = self.client.get(data, {'housing': board.pk})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()['payload']['brigades'], scope)
+        self.assertFalse(DeputySeat.objects.filter(employee=self.deputy).exists())
+        admin.is_active = False
+        admin.save(update_fields=['is_active'])
+        self.assertEqual(self.client.get(data).status_code, 403)
+
     def test_deputy_header_identity_uses_own_active_admin_profile_and_photo(self):
         admin_access = EmployeeAccess.objects.create(
             employee=self.deputy, role=Role.objects.create(code='admin', name='Администратор'),

@@ -3,14 +3,17 @@ from rotations.services import approved_watch_extensions_on
 from users.deputy_seats import employee_seat, seat_scope
 from users.schedule_watches import belongs_to_deputy_watch
 
-from .housing_crew import housing_crew_member_ids, housing_workspaces
+from .housing_crew import housing_crew_member_ids, housing_workspaces, unseated_placement_admin
 
 
 ALL_BRIGADES = ('1', '2', '3', '4')
 
 
 def _deputy_brigades(deputy):
-    return seat_scope(employee_seat(deputy)) if deputy else ()
+    seat = employee_seat(deputy)
+    if not seat and unseated_placement_admin(deputy):
+        return ALL_BRIGADES
+    return seat_scope(seat)
 
 
 def _deputy_extensions(deputy, work_date, *, employee_ids=None):
