@@ -1,0 +1,11 @@
+<div class="arrival-actions" data-arrival-actions hidden>
+    {% csrf_token %}
+    <strong class="arrival-label" data-arrival-title>Нет в списке заезда</strong>
+    <p data-arrival-description></p>
+    <div>
+        <button type="button" class="admin-button admin-button-primary" data-decision="confirm">Подтвердить заезд</button>
+        <button type="button" class="admin-button admin-button-secondary" data-decision="decline">Не заезжает</button>
+        <button type="button" class="admin-button admin-button-primary" data-decision="restore" hidden>Вернуть в подбор</button>
+    </div>
+    <p data-arrival-error role="alert" hidden></p>
+</div>

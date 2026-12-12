@@ -91,7 +91,7 @@ def swap_crew_shifts(*, plan, expected_version, access, preview, versions):
     if not updates:
         raise ValidationError('В выбранной расстановке пока нет экипажей для обмена.')
     if housing and employee_ids - housing_crew_member_ids(housing):
-        raise ValidationError('В плане есть сотрудники вне связанной карты расселения.')
+        raise ValidationError('В плане есть сотрудники вне состава этой вахты.')
 
     # Keep baseline occupants on their original shifts. Clear unique assignments
     # before writing the swapped occupants so the same IDs can change rows.

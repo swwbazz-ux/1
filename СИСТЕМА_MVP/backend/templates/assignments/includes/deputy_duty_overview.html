@@ -43,9 +43,9 @@
             <div class="duty-list" aria-label="Список сотрудников" tabindex="0">
                 <div class="duty-columns" aria-hidden="true"><span>Сотрудник / должность</span><span>Состояние</span><span>Смена / место работы</span><span></span></div>
                 {% for row in rows %}
-                <article class="deputy-duty-row" id="duty-employee-{{ row.employee.pk }}" tabindex="-1">
+                <article class="deputy-duty-row{% if row.unconfirmed and not row.declined %} arrival-missing{% endif %}" id="duty-employee-{{ row.employee.pk }}" tabindex="-1">
                     {% if row.editable %}<details{% if row.employee.pk|stringformat:"s" == editing_employee_id %} open{% endif %}><summary class="duty-row-head">{% else %}<div class="duty-row-head">{% endif %}
-                        <span class="duty-person"><strong>{{ row.employee.full_name }}</strong><small>{{ row.profession|default:"Должность не указана" }}{% if row.employee.personnel_number %} · Таб. {{ row.employee.personnel_number }}{% endif %}</small>{% if row.outside_roster %}<small class="duty-outside">Вне списка суток</small>{% endif %}</span>
+                        <span class="duty-person">{% if row.unconfirmed and housing.state == 'draft' %}<button type="button" class="arrival-name" data-arrival-person="{{ row.employee.pk }}" data-arrival-revision="{{ housing.revision }}" data-arrival-job="{{ row.profession }}" data-arrival-number="{{ row.employee.personnel_number|default:'' }}" data-declined="{{ row.declined|yesno:'1,0' }}">{{ row.employee.full_name }}</button>{% else %}<strong>{{ row.employee.full_name }}</strong>{% endif %}<small>{{ row.profession|default:"Должность не указана" }}{% if row.employee.personnel_number %} · Таб. {{ row.employee.personnel_number }}{% endif %}</small>{% if row.declined %}<small>Не заезжает</small>{% elif row.unconfirmed %}<small class="arrival-label">Нет в списке заезда</small>{% endif %}{% if row.outside_roster and not housing %}<small class="duty-outside">Вне списка суток</small>{% endif %}</span>
                         <span class="duty-badge duty-{{ row.status }}"><svg aria-hidden="true"><use href="{{ duty_icons }}#{{ row.status }}"/></svg>{{ row.label }}</span>
                         <span class="duty-shift">{% if row.shift %}{{ row.shift_label }}{% else %}Смена не указана{% endif %}{% if row.entry.location %}<small>{{ row.entry.location }}</small>{% endif %}</span>
                         {% if row.editable %}<span class="duty-edit"><svg aria-hidden="true"><use href="{{ duty_icons }}#edit"/></svg>{% if row.entry %}Изменить статус{% else %}Указать статус{% endif %}</span></summary>
@@ -74,7 +74,7 @@
                             </form>
                             {% endif %}
                         </div></details>
-                        {% else %}<small class="duty-readonly">{{ row.readonly_reason }}</small></div>{% endif %}
+                        {% elif row.unconfirmed and housing.state == 'draft' %}<button type="button" class="admin-button admin-button-secondary" data-arrival-open>{% if row.declined %}Вернуть в подбор{% else %}Уточнить заезд{% endif %}</button>{% else %}<small class="duty-readonly">{{ row.readonly_reason }}</small></div>{% endif %}
                 </article>
                 {% endfor %}
             </div>

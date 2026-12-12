@@ -24,7 +24,7 @@
             <div class="deputy-publications-list">
                 <form method="post" enctype="multipart/form-data" data-crew-import-form>
                     {% csrf_token %}
-                    <p class="deputy-import-instructions">Сверим Excel с картой расселения заезда. Совпавшие назначения попадут на прежнюю технику и смену после подтверждения. Заполненные места в плане сохранятся.</p>
+                    <p class="deputy-import-instructions">Сверим Excel с составом заезда. Койка для назначения не нужна. Сотрудников без подтверждения заезда можно назначить вручную. Совпавшие назначения попадут на прежнюю технику и смену после подтверждения. Заполненные места в плане сохранятся.</p>
                     <p>
                         <label for="deputy-crew-workbook">Файл .xlsx до 2 МБ</label>
                         <input type="file" id="deputy-crew-workbook" name="workbook"

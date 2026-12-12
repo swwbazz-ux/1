@@ -563,6 +563,35 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         worker.refresh_from_db()
         self.assertEqual(worker.work_schedule.code, 'schedule_11')
 
+    def test_arrivals_before_beds_respect_deputy_decisions_across_imports(self):
+        from assignments.housing_crew import housing_roster
+        board = self.create_board()
+        person = self.schedule_employee('schedule_12', 2, number='1228')
+        workbook = Workbook()
+        workbook.active.append(['ФИО', 'Таб. №'])
+        workbook.active.append([person.full_name, person.personnel_number])
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+        self.assertIn(person.pk, housing_roster(board)[0])
+        self.assertNotIn(person.pk, housing_roster(board)[1])
+        board.arrival_decisions = {str(person.pk): {'coming': False, 'actor': self.access.pk, 'at': self.moment.isoformat()}}
+        board.save(update_fields=['arrival_decisions'])
+        self.client.post(reverse('next_housing_import') + '?source=arrivals', {
+            'action': 'preview', 'arrivals': SimpleUploadedFile('preparation-qa.xlsx', data.getvalue()),
+        })
+        queue = preparation_queue(board)
+        self.assertEqual(queue['remaining'], 0)
+        self.assertTrue(queue['excluded'][0]['deputy_declined'])
+        self.assertNotIn(person.pk, housing_roster(board)[0])
+        self.assertIn(person.pk, housing_roster(board, include_declined=True)[0])
+        self.assertFalse(self.search_result(person, board)['can_pick'])
+        board.arrival_decisions = {}
+        board.save(update_fields=['arrival_decisions'])
+        self.assertIn(person.pk, housing_roster(board)[1])
+        self.assertEqual(preparation_queue(board)['remaining'], 1)
+        self.assertTrue(self.search_result(person, board)['can_pick'])
+
     def test_arrival_queue_and_schedule_picker_handle_same_names_and_exclusion_by_id(self):
         board = self.create_board()
         linked = self.schedule_employee('schedule_12', 2, number='1228')

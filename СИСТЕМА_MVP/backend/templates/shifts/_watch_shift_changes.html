@@ -1,6 +1,11 @@
 {% load static %}
 {% if watch_shift_viewer == 'deputy' %}
 <div class="deputy-watch-shifts" data-deputy-watch-shifts {% if not watch_shift_changes %}hidden{% endif %}>
+    <details class="deputy-watch-conflicts" data-housing-conflicts hidden>
+        <summary><span class="deputy-watch-conflict-dot" aria-hidden="true"></span>Конфликты расселения <strong data-housing-count aria-live="polite"></strong></summary>
+        <p>Проверьте смену или согласуйте переселение с делопроизводителем. Назначение можно сохранить.</p>
+        <ul data-housing-rows></ul>
+    </details>
     <details class="deputy-watch-conflicts" data-watch-shift-conflicts hidden>
         <summary><span class="deputy-watch-conflict-dot" aria-hidden="true"></span>Конфликты смен <strong data-watch-conflict-count aria-live="polite"></strong></summary>
         <p>Откройте назначение, измените смену на технике или снимите сотрудника с неё. Затем опубликуйте правку.</p>
@@ -23,4 +28,4 @@
 {% else %}
 </section>
 {% endif %}
-<script src="{% static 'js/watch-shift-changes.js' %}?v=5" defer></script>
+<script src="{% static 'js/watch-shift-changes.js' %}?v=6" defer></script>

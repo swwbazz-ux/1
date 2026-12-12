@@ -136,20 +136,30 @@ def _map_bed(bed, person, employees, photo_url):
     return result
 
 
+def planned_work(slots, fallback=''):
+    shifts = {shift for _, shift in slots}
+    shift = next(iter(shifts)) if len(shifts) == 1 else ''
+    code = next((key for key, label in SHIFT_LABELS.items() if label == shift), '')
+    if not slots:
+        code = fallback
+    assignment = ' / '.join(dict.fromkeys(label for label, _ in slots))
+    return {
+        'shift': code, 'shift_label': SHIFT_LABELS.get(code, 'Смена не указана'),
+        'crew_shift_label': shift, 'assignment_label': f'По плану: {assignment}' if assignment else '',
+    }
+
+
 def _seat_display(seat, employees, *, assignments=None, board_id=None):
     employee = employees.get(seat['employee']) if seat else None
     if employee is None:
         return None
     slots = (assignments or {}).get((board_id, employee.pk), ())
-    assignment = ' / '.join(dict.fromkeys(label for label, _ in slots))
     parts = employee.full_name.split()
     return {
         'id': employee.pk, 'name': employee.full_name, 'personnel_number': employee.personnel_number or '',
         'initials': ''.join(part[0] for part in parts[:2]).upper(),
-        'shift': seat['shift'], 'shift_label': SHIFT_LABELS.get(seat['shift'], 'Смена не указана'),
+        **planned_work(slots, seat['shift']),
         **resident_profile_labels(employee),
-        'crew_shift_label': ' / '.join(dict.fromkeys(shift for _, shift in slots)),
-        'assignment_label': f'По плану: {assignment}' if assignment else '',
     }
 
 
@@ -221,6 +231,8 @@ def assign_preparation_bed(*, board_id, data):
         )).first()
         if employee is None:
             raise ValidationError('Выберите действующего сотрудника из справочника.')
+        if board.arrival_decisions.get(str(employee.pk), {}).get('coming') is False:
+            raise ValidationError('Замначальника отметил «Не заезжает». Сначала уточните заезд.')
         if any(seat['employee'] == employee.pk for key, seat in board.beds.items() if key != code):
             raise ValidationError('Этот сотрудник уже есть на другой койке в плане.')
     current_seat = board.beds.get(code) or {}
@@ -275,6 +287,7 @@ def fill_preparation_from_excel(*, board_token, entries):
             not employee or not entry['workbook_personnel_number']
             or entry['workbook_personnel_number'] != employee.personnel_number
             or (entry.get('expected_name') and entry['expected_name'] != employee.full_name)
+            or board.arrival_decisions.get(str(employee.pk), {}).get('coming') is False
             or employee_counts[employee.pk] != 1 or bed_counts[code] != 1
             or code not in available or code in board.beds or employee.pk in assigned
         ):

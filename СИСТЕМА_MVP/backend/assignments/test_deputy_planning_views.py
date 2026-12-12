@@ -395,7 +395,7 @@ class DeputyPlanningViewTests(TestCase):
         rooms = list(PhysicalRoom.objects.filter(pk=room.pk).prefetch_related('beds'))
         preparation_context(rooms, employee_photo_url=lambda _: '')
         preview_bed = next(bed for bed in rooms[0].beds.all() if bed.stable_id == 'qa-bed-1').prepared_map_bed
-        self.assertEqual(preview_bed.preparation_shift, 'day')
+        self.assertEqual(preview_bed.preparation_shift, 'night')
         self.assertEqual(preview_bed.tooltip_work_label, f'По плану: {self.truck_2} · Ночь')
         occupancy_before = EmployeeBedOccupancy.objects.count()
         activate_preparation(board_id=future.pk, revision=future.revision, access=clerk_access)
@@ -429,7 +429,7 @@ class DeputyPlanningViewTests(TestCase):
         plan.slots.filter(equipment=self.truck_2, shift_type='night').update(employee=driver, secondary_employee=trainee)
         excavator = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'), garage_number='3')
         operator, _ = self.create_employee_with_access(
-            'Тестовый машинист', self.excavator_role, phone='+79000006004', access_code='690004', position='Машинист экскаватора',
+            'Тестовый машинист', self.excavator_role, rotation='График №12 Бригада 1', phone='+79000006004', access_code='690004', position='Машинист экскаватора',
         )
         bed = PhysicalBed.objects.create(room=room, stable_id='qa-bed-3', block='A', position=3)
         board.beds[bed.stable_id] = {'employee': operator.pk, 'shift': 'day'}
@@ -446,7 +446,7 @@ class DeputyPlanningViewTests(TestCase):
             role, _ = Role.objects.get_or_create(code=code, defaults={'name': category.label})
             kind, _ = EquipmentType.objects.get_or_create(name=category.equipment_type)
             equipment = Equipment.objects.create(equipment_type=kind, garage_number=f'{kind.name} № {category.numbers[0]}')
-            person = Employee.objects.create(full_name=f'Тест {category.label}', status=Employee.Status.ACTIVE,
+            person = Employee.objects.create(full_name=f'Тест {category.label}', rotation='График №12 Бригада 1', status=Employee.Status.ACTIVE,
                                              base_specialization=ProductionSpecialization.objects.get(code=category.specialization))
             board.beds[code] = {'employee': person.pk, 'shift': 'day'}
             prepared = open_housing_crew(board, role=role, actor=self.deputy)
@@ -2495,8 +2495,68 @@ class DeputyPlanningViewTests(TestCase):
         seat = plan.slots.get(equipment=self.truck_2, shift_type='night')
         self.assertEqual(seat.employee_id, foreign.pk)
 
+    def test_arrival_without_bed_decision_is_scoped_and_reversible(self):
+        from .housing_crew import housing_roster
+        from settlement.preparation_people import preparation_watch_people
+        _, board, person, other, outgoing, _ = self.housing_workspaces()
+        board.beds = {}
+        board.save(update_fields=['beds'])
+        plan = self.housing_plan(board)
+        url = reverse('deputy_arrival_decision', args=[board.pk])
+        duty = reverse('deputy_off_equipment')
+        response = self.client.get(duty, {'housing': board.pk, 'q': person.full_name})
+        self.assertContains(response, 'Нет в списке заезда')
+        self.assertEqual(housing_roster(board), ({person.pk, other.pk}, set()))
+        def decide(action, employee=person):
+            return self.client.post(url, {'employee': employee.pk, 'revision': board.revision, 'decision': action})
+        other_client = Client()
+        self.authenticate(other_client, outgoing)
+        self.assertEqual(other_client.post(url).status_code, 404)
+        self.assertEqual(decide('confirm', self.driver).status_code, 404)
+        self.assertEqual(decide('decline').status_code, 200)
+        self.assertEqual(decide('confirm').status_code, 409)
+        board.refresh_from_db()
+        self.assertNotIn(person.pk, housing_roster(board)[0])
+        self.assertNotIn(person.pk, {r['id'] for r in preparation_watch_people(board)})
+        self.assertEqual(self.set_housing_seat(plan, person).status_code, 400)
+        self.assertContains(self.client.get(duty, {'housing': board.pk, 'q': person.full_name}), 'Вернуть в подбор')
+        self.assertEqual(decide('restore').status_code, 200)
+        board.refresh_from_db()
+        self.assertEqual(self.set_housing_seat(plan, person).status_code, 200)
+        self.assertEqual(decide('decline').status_code, 409)
+        self.assertEqual(decide('confirm').status_code, 200)
+        board.refresh_from_db()
+        self.assertEqual(housing_roster(board)[1], {person.pk})
+        row = next(r for r in preparation_watch_people(board) if r['id'] == person.pk)
+        self.assertTrue(row['confirmed'])
+        self.assertEqual(row['shift'], 'night')
+        self.assertIn(str(self.truck_2), row['assignment_label'])
+        self.assertEqual(board.beds, {})
+
+    def test_room_conflict_uses_crew_shift_and_clears_after_reversal(self):
+        _, board, person, _, _, room = self.housing_workspaces()
+        room.dormitory.number = '5'
+        room.dormitory.save(update_fields=['number'])
+        PhysicalBed.objects.create(room=room, stable_id='qa-bed-3', block='A', position=3)
+        board.beds['qa-bed-2']['shift'] = 'night'
+        board.beds['qa-bed-3'] = {'employee': self.driver.pk, 'shift': 'night'}
+        board.save(update_fields=['beds'])
+        plan = self.housing_plan(board)
+        def issues():
+            return self.client.get(reverse('deputy_mining_manager_placement'), {
+                'housing': board.pk, 'watch_shift_changes': '1',
+            }).json()['housing_conflicts']
+        self.assertEqual(issues(), [])
+        self.assertEqual(self.set_housing_seat(plan, person).status_code, 200)
+        conflict, = issues()
+        self.assertIn('3 в ночную смену', conflict['location'])
+        self.assertIn(person.full_name, conflict['employees'])
+        self.assertNotIn(self.driver.full_name, conflict['employees'])
+        plan.slots.filter(employee=person).update(employee=None)
+        self.assertEqual(issues(), [])
+
     def test_prepared_watch_does_not_offer_foreign_employee_from_housing_map(self):
-        _, board, _, _, _, _ = self.housing_workspaces()
+        _, board, first, second, _, _ = self.housing_workspaces()
         schedule = WorkSchedule.objects.get(code='schedule_12')
         own, _ = self.create_employee_with_access(
             'Водитель заезда своей вахты', self.driver_role, phone='+79000105105', access_code='625105',
@@ -2513,9 +2573,9 @@ class DeputyPlanningViewTests(TestCase):
             'housing': board.pk, 'role': 'driver',
         }).json()['payload']
         self.assertEqual(payload['brigade_filters'], ['1'])
-        self.assertEqual({row['id'] for row in payload['employees']}, {own.pk})
+        self.assertEqual({row['id'] for row in payload['employees']}, {own.pk, first.pk, second.pk})
         people = self.client.get(reverse('deputy_placement_people'), {'housing': board.pk}).json()['people']
-        self.assertEqual({row['id'] for row in people}, {own.pk})
+        self.assertEqual({row['id'] for row in people}, {own.pk, first.pk, second.pk})
         plan = CrewPlan.objects.get(pk=payload['plan']['id'])
         self.assertEqual(self.set_housing_seat(plan, foreign).status_code, 400)
         self.assertEqual(self.set_housing_seat(plan, own).status_code, 200)

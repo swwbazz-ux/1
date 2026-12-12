@@ -4,7 +4,7 @@
         <h3>{{ person.name }}</h3>
         {% include "settlement/_personnel_number.html" with number=person.number only %}
     </div>
-    <p data-queue-profile>{{ person.schedule }}{% if person.brigade %} · Бригада №{{ person.brigade }}{% endif %}</p>
+    <p data-queue-profile data-plan-person="{{ person.id }}" data-plan-shift="{{ person.shift }}">{% if person.confirmed %}<strong>Заезд подтверждён · </strong>{% endif %}{{ person.schedule }}{% if person.brigade %} · Бригада №{{ person.brigade }}{% endif %} <strong data-plan-label>{{ person.assignment_label }}</strong></p>
     <button type="button" class="settlement-auto-preview-trigger settlement-queue-action"
             data-watch-person data-queue-person="{{ person.id }}" data-queue-name="{{ person.name }}"
             data-queue-number="{{ person.number|default:'' }}">Подобрать койку</button>

@@ -51,7 +51,7 @@ from .crew_search import placement_people_index, placement_shift_conflicts
 from .crew_shift_swap import swap_crew_shifts
 from .housing_crew import (
     can_open_housing_crew, can_transfer_housing_crew, check_housing_member, get_housing_workspace,
-    housing_crew_member_ids, housing_crew_url, housing_watch_preview, housing_workspaces, open_housing_crew,
+    housing_roster, housing_crew_url, housing_watch_preview, housing_workspaces, open_housing_crew,
     transfer_housing_watch,
 )
 from .deputy_scope import ALL_BRIGADES, _deputy_brigades, _deputy_extensions, _in_deputy_roster
@@ -68,7 +68,7 @@ from .housing_crew_excel import (
     build_housing_crew_import, confirm_housing_crew_import, housing_crew_import_snapshot,
 )
 from .models import (
-    CrewPlan,
+    CrewPlan, CrewPlanSlot,
     CrewPlanStatus,
     WorkShiftType,
 )
@@ -610,7 +610,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
     from settlement.watch_arrival_transfer import watch_publication_context
 
     housing = plan.housing_preparation if plan and plan.housing_preparation_id else None
-    member_ids = housing_crew_member_ids(housing) if housing else None
+    member_ids, confirmed = housing_roster(housing) if housing else (None, set())
     brigades = seat_scope(housing.incoming_watch_seat) if housing else _deputy_brigades(deputy)
     if not plan:
         return {
@@ -787,7 +787,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
                 local_bookings[employee_id] = location
     conflicting_bookings = {**other_bookings, **repeated}
     if housing:
-        conflicting_bookings.update(dict.fromkeys(assigned_employee_ids - member_ids, 'Сотрудника нет в связанной карте расселения'))
+        conflicting_bookings.update(dict.fromkeys(assigned_employee_ids - member_ids, 'Сотрудник не входит в состав этой вахты'))
 
     equipment_items = []
     seen_equipment_ids = set()
@@ -997,6 +997,10 @@ def build_crew_plan_payload(plan, *, deputy=None):
             'editable': bool(editable),
             'watch_publication': watch_publication,
             'housing_preparation': housing.pk if housing else None,
+            'unconfirmed': sorted((visible_ids & member_ids) - confirmed) if housing else [],
+            'arrival_revision': housing.revision if housing else None,
+            'arrival_url': reverse('deputy_arrival_decision', args=[housing.pk])
+                           if housing and housing.state == housing.State.DRAFT else '',
             'housing_state': housing.state if housing else '',
             'preparation_transferred': bool(plan.preparation_transferred_at),
             'status': plan.status,
@@ -1413,7 +1417,11 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
     if request.GET.get('watch_shift_changes') == '1':
         rows = [] if housing else watch_shift_changes_for_display(selected_date, brigades=watch_scope)
         conflicts = placement_shift_conflicts(today, rows) if selected_date == today and not requested_plan_id else []
-        return JsonResponse({'rows': rows, 'conflicts': conflicts})
+        from settlement.crew_conflicts import housing_conflicts
+        issues = housing_conflicts(housing, selected_date, access.employee, brigades) if (
+            not requested_plan_id and (housing or selected_date == today)
+        ) else []
+        return JsonResponse({'rows': rows, 'conflicts': conflicts, 'housing_conflicts': issues})
     role = _role_from_request(request)
     if housing:
         selected_date = housing.arrival_from
@@ -1534,7 +1542,7 @@ def deputy_mining_manager_housing_import_view(request, board_id):
                 if board.state != board.State.DRAFT:
                     raise ValidationError('Вахта уже вышла из режима подготовки. Откройте свежий план.')
                 deputy = seat_holder(board.incoming_watch_seat)
-                members = housing_crew_member_ids(board)
+                _, members = housing_roster(board)
                 scope = seat_scope(board.incoming_watch_seat)
                 if scope != ALL_BRIGADES:
                     profiles = watch_profiles_on_date(board.arrival_from, members)
@@ -1650,6 +1658,42 @@ def _validation_response(error):
     status = 409 if code in {'stale_version', 'stale_baseline', 'plan_work_date_closed'} else 400
     messages = getattr(error, 'messages', None) or [str(error)]
     return JsonResponse({'ok': False, 'error': messages[0], 'code': code}, status=status)
+
+
+@require_POST
+@deputy_seat_transaction
+def deputy_arrival_decision(request, board_id):
+    access = deputy_access_from_request(request)
+    if not access:
+        return JsonResponse({'error': 'Требуется вход в расстановку.'}, status=403)
+    board = get_housing_workspace(access, str(board_id), lock=True)
+    action = request.POST.get('decision')
+    raw_id = request.POST.get('employee', '')
+    if action not in ('confirm', 'decline', 'restore') or not re.fullmatch(r'[1-9][0-9]{0,17}', raw_id):
+        return JsonResponse({'error': 'Проверьте сотрудника и решение.'}, status=400)
+    if board.state != board.State.DRAFT or request.POST.get('revision') != str(board.revision):
+        return JsonResponse({'error': 'План изменился. Обновите список перед решением.'}, status=409)
+    pk = int(raw_id)
+    candidates, confirmed = housing_roster(board, include_declined=True)
+    if pk not in candidates:
+        raise Http404
+    previous = board.arrival_decisions.get(raw_id)
+    declined = previous and not previous['coming']
+    if pk in confirmed or bool(declined) != (action == 'restore'):
+        return JsonResponse({'error': 'Состав заезда изменился. Обновите список.'}, status=409)
+    if action == 'decline' and CrewPlanSlot.objects.filter(plan__housing_preparation=board).filter(
+        Q(employee_id=pk) | Q(secondary_employee_id=pk) | Q(reported_employee_id=pk)
+    ).exists():
+        return JsonResponse({'error': 'Сначала снимите сотрудника с техники в плане заезда.'}, status=409)
+    if action == 'restore':
+        del board.arrival_decisions[raw_id]
+    else:
+        board.arrival_decisions[raw_id] = {
+            'coming': action == 'confirm', 'actor': access.pk, 'at': timezone.now().isoformat(),
+        }
+    board.revision += 1
+    board.save(update_fields=['arrival_decisions', 'revision'])
+    return JsonResponse({'ok': True})
 
 
 @require_POST

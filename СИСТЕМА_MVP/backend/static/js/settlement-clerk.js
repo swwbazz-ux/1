@@ -3507,6 +3507,12 @@
         });
     }
 
+    root.addEventListener("settlement:crew-updated", function (event) {
+        if (!showingPreparation) return;
+        event.detail.forEach(bed => renderMapBed(bed));
+        updateShiftConflicts();
+        applyFilters();
+    });
     root.addEventListener("settlement:preparation-updated", function (event) {
         if (!showingPreparation) return;
         renderMapBed(event.detail.bed);

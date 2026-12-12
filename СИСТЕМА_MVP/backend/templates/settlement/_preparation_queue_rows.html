@@ -69,10 +69,14 @@
     {% for row in preparation_queue.excluded %}
         <li>
             <span>{{ row.name }}{% if row.excel_number %} · Таб. № {{ row.excel_number }}{% endif %}</span>
+            {% if row.deputy_declined %}
+            <span>Отмечен в расстановке. Вернуть можно в разделе «Без техники».</span>
+            {% else %}
             <button type="button" class="settlement-auto-preview-trigger"
                     data-queue-decision="restore" data-decision-key="{{ row.key }}"
                     data-decision-revision="{{ preparation_queue.revision }}"
                     aria-label="Вернуть в список — {{ row.name }}">Вернуть в список</button>
+            {% endif %}
         </li>
     {% endfor %}
     </ul>

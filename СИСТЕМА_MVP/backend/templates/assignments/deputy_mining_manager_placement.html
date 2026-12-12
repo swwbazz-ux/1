@@ -5,7 +5,7 @@
 {% block body_class %}deputy-mining-manager-screen deputy-placement-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261211-watch">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261213-arrival">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=9">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=1">
 {% endblock %}
@@ -348,6 +348,7 @@
         <div><dt>Бригада</dt><dd data-record-brigade></dd></div>
     </dl>
     <dl class="deputy-record-fields" data-record-fields></dl>
+    {% include 'assignments/includes/arrival_actions.html' %}
     <div class="deputy-dialog-actions" data-record-actions>
         <button type="button" class="admin-button admin-button-secondary" data-record-close>Закрыть</button>
     </div>
@@ -473,6 +474,7 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=6" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261211-watch-brigades" defer></script>
+<script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261213-arrival" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

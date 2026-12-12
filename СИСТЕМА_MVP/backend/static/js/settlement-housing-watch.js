@@ -257,7 +257,7 @@
                 showQueueProfile(profile);
                 queueCaption.textContent = queueSelection.queueAssigned ? "Подтвердите койку жильца" :
                     data.queueKey ? "Подбор койки · Список заезда" : data.caption;
-                queueShift.value = "";
+                queueShift.value = profile?.dataset.planShift || "";
                 queueShiftLabel.hidden = Boolean(queueSelection.queueAssigned);
                 queueNext.hidden = true;
                 queuePicker.hidden = false;
@@ -481,6 +481,62 @@
             }, 170);
         });
 
+        let loadingWork = false;
+        function mayRefreshWork() {
+            return root.hasAttribute("data-showing-preparation") && !document.hidden &&
+                !saving && !moveSource && !queueSelection &&
+                !document.querySelector("dialog[open], .app-confirm-modal:not([hidden]), .is-dragging") &&
+                !root.querySelector("input:focus, select:focus, textarea:focus");
+        }
+        async function refreshWork() {
+            if (loadingWork || !root.dataset.assignmentsUrl || !mayRefreshWork()) return;
+            loadingWork = true;
+            const revision = dialog.dataset.preparationRevision;
+            const url = new URL(root.dataset.assignmentsUrl, location.href);
+            url.searchParams.set("preparation", dialog.dataset.preparationBoard);
+            url.searchParams.set("revision", revision);
+            try {
+                const response = await fetch(url, {cache: "no-store"});
+                if (!response.ok || response.redirected) return;
+                const data = await response.json();
+                if (!mayRefreshWork() || revision !== dialog.dataset.preparationRevision || !data.work) return;
+                const beds = [...root.querySelectorAll("[data-preparation-bed][data-bed]")];
+                if (data.beds_fingerprint) {
+                    if (dialog.dataset.bedsFingerprint !== data.beds_fingerprint) {
+                        status.textContent = "Состав комнаты изменился. Обновите карту.";
+                        return;
+                    }
+                    if (queue && data.queue_rows) updateQueue(data);
+                    updateWatchPeople(data);
+                    dialog.dataset.preparationRevision = data.revision;
+                    root.querySelector("[data-preparation-confirm-revision]").value = data.revision;
+                }
+                root.querySelectorAll("[data-plan-person]").forEach(profile => {
+                    const work = data.work[profile.dataset.planPerson];
+                    profile.dataset.planShift = work?.shift || "";
+                    profile.querySelector("[data-plan-label]").textContent = work?.assignment_label || "Смена не указана";
+                });
+                const changed = [];
+                beds.forEach(item => {
+                    const work = data.work[item.dataset.occupantId];
+                    if (!work || (work.shift === item.dataset.preparationShift &&
+                        work.assignment_label === item.dataset.tooltipWorkLabel)) return;
+                    Object.assign(item.dataset, {preparationShift: work.shift, shiftLabel: work.shift_label,
+                        tooltipShiftLabel: work.shift_label, tooltipWorkLabel: work.assignment_label});
+                    changed.push(item);
+                });
+                if (changed.length) root.dispatchEvent(new CustomEvent("settlement:crew-updated", {detail: changed}));
+            } catch {
+                // Keep the last complete map until the next successful snapshot.
+            } finally {
+                loadingWork = false;
+            }
+        }
+        root.addEventListener("settlement:map-mode-changed", refreshWork);
+        window.setInterval(refreshWork, 15000);
+        window.addEventListener("focus", refreshWork);
+        document.addEventListener("visibilitychange", refreshWork);
+
         function syncBed(target, person) {
             Object.assign(target.dataset, {
                 occupantId: person?.id ?? "", residentId: person ? "plan:" + person.id : "",
@@ -551,6 +607,7 @@
                 if (source) syncBed(source, payload.source_seat);
                 syncBed(target, person);
                 dialog.dataset.preparationRevision = payload.revision;
+                dialog.dataset.bedsFingerprint = payload.beds_fingerprint;
                 root.querySelector("[data-preparation-confirm-revision]").value = payload.revision;
                 root.querySelector("[data-preparation-confirm-count]").textContent = payload.assigned;
                 status.textContent = queueSelection ? "" : person ? "Койка сохранена в плане." : "Койка освобождена в плане.";

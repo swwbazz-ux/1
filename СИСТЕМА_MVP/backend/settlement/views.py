@@ -1580,6 +1580,24 @@ def settlement_vacancies(request):
 def settlement_map_assignments(request):
     if not settlement_clerk_access_from_request(request):
         return JsonResponse({'ok': False}, status=403)
+    if request.GET.get('preparation'):
+        from .crew_conflicts import preparation_work
+        board = HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).first()
+        if not board or str(board.pk) != request.GET['preparation']:
+            return JsonResponse({'error': 'Заезд изменился.'}, status=409)
+        data = {'work': preparation_work(board), 'revision': board.revision}
+        if request.GET.get('revision') != str(board.revision):
+            data['beds_fingerprint'] = board.beds_fingerprint
+            queue = preparation_queue(board)
+            data['watch_people_rows'] = _preparation_watch_fragment(board, queue)
+            if queue:
+                data['remaining'] = queue['remaining']
+                data['queue_rows'] = render_to_string(
+                    'settlement/_preparation_queue_rows.html', {'preparation_queue': queue},
+                )
+        snapshot = JsonResponse(data)
+        snapshot['Cache-Control'] = 'private, no-store'
+        return snapshot
     moment = timezone.now()
     rooms = list(_clerk_map_rooms(moment))
     _attach_occupancy_view(rooms, moment)
@@ -2123,9 +2141,9 @@ def settlement_preparation_arrival_decision_view(request, board_id):
                 raise ValidationError('Список заезда изменился. Обновите страницу.')
             queue = preparation_queue(board, draft)
             group = 'rows' if action == 'exclude' else 'excluded'
-            if not queue or not any(row['key'] == key for row in queue[group]):
+            if not queue or not any(row['key'] == key and not row.get('deputy_declined') for row in queue[group]):
                 raise ValidationError('Строка изменилась. Откройте свежий список на карте.')
-            excluded = {row['key'] for row in queue['excluded']}
+            excluded = set(draft.review.get('excluded_keys', ()))
             if action == 'exclude':
                 excluded.add(key)
             else:
@@ -2183,6 +2201,7 @@ def settlement_preparation_bed_view(request, board_id):
     queue = preparation_queue(board)
     return JsonResponse({
         'seat': person, 'source_seat': source_person, 'revision': board.revision, 'assigned': len(board.beds),
+        'beds_fingerprint': board.beds_fingerprint,
         'remaining': queue['remaining'] if queue else None,
         'watch_people_rows': _preparation_watch_fragment(board, queue),
         'queue_rows': render_to_string('settlement/_preparation_queue_rows.html', {'preparation_queue': queue}) if queue else '',
@@ -3939,7 +3958,8 @@ def settlement_bed_checkin_people_view(request):
         person.update(profiles.get(employee_id) or {
             'schedule': '', 'brigade': None, 'watch_label': '', 'watch_matches': None,
         })
-        person['can_pick'] = employee_id not in excluded
+        person['can_pick'] = (employee_id not in excluded and
+                              board.arrival_decisions.get(str(employee_id), {}).get('coming') is not False)
         person['pick_reason'] = '' if person['can_pick'] else PREPARATION_EXCLUDED_MESSAGE
     return JsonResponse({'results': people})
 

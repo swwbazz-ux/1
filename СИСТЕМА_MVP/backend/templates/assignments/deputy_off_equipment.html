@@ -4,7 +4,7 @@
 {% block body_class %}deputy-mining-manager-screen deputy-reports-screen deputy-duty-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261213-arrival">
 <link rel="stylesheet" href="{% static 'css/deputy-duty-overview.css' %}?v=4">
 {% endblock %}
 
@@ -15,7 +15,7 @@
         <div class="deputy-duty-navigation">
             <div class="deputy-view-context">
                 <a href="{% url 'deputy_mining_manager_placement' %}{% if housing %}?housing={{ housing.pk }}{% endif %}">← К расстановке</a>
-                {% if housing %}<span>{{ housing.incoming_watch_short_name }} · Только просмотр</span>{% endif %}
+                {% if housing %}<span>{{ housing.incoming_watch_short_name }} · Состояния только для просмотра</span>{% endif %}
             </div>
             <nav class="deputy-category-nav" aria-label="Категории расстановки">
             {% for category in categories %}<a href="{{ category.url }}"><strong>{{ category.label }}</strong></a>{% endfor %}
@@ -23,8 +23,18 @@
             </nav>
         </div>
         {% include 'assignments/includes/deputy_duty_overview.html' %}
+        {% if housing.state == 'draft' %}
+        <dialog class="deputy-dialog arrival-dialog" data-arrival-dialog data-url="{% url 'deputy_arrival_decision' housing.pk %}" aria-labelledby="arrival-heading">
+            <h2 id="arrival-heading"></h2>
+            <p data-arrival-job-label></p>
+            <p>{{ housing.incoming_watch_short_name }} · {{ work_date|date:"d.m.Y" }}</p>
+            {% include 'assignments/includes/arrival_actions.html' %}
+            <form method="dialog"><button class="admin-button admin-button-secondary">Закрыть</button></form>
+        </dialog>
+        {% endif %}
     </main>
 </div>
 <script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261128-employee-duty" defer></script>
-<script src="{% static 'js/deputy-duty-overview.js' %}?v=20261210" defer></script>
+<script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
+<script src="{% static 'js/deputy-duty-overview.js' %}?v=20261213" defer></script>
 {% endblock %}

@@ -3,7 +3,7 @@ from rotations.services import approved_watch_extensions_on
 from users.deputy_seats import employee_seat, seat_scope
 from users.schedule_watches import belongs_to_deputy_watch
 
-from .housing_crew import housing_crew_member_ids, housing_workspaces, unseated_placement_admin
+from .housing_crew import housing_workspaces, unseated_placement_admin
 
 
 ALL_BRIGADES = ('1', '2', '3', '4')
@@ -32,7 +32,7 @@ def _deputy_extensions(deputy, work_date, *, employee_ids=None):
     if (not active or work_date < active.arrival_from or not active.incoming_watch_seat
             or active.incoming_watch_seat != employee_seat(deputy)):
         return {}
-    members = housing_crew_member_ids(active)
+    members = {seat['employee'] for seat in active.beds.values()}
     if employee_ids is not None:
         members.intersection_update(employee_ids)
     return approved_watch_extensions_on(work_date, employee_ids=members)

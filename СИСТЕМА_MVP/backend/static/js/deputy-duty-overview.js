@@ -76,6 +76,24 @@
         }
     }
 
+    const arrival = document.querySelector("[data-arrival-dialog]");
+    if (arrival) overview.addEventListener("click", event => {
+        const row = event.target.closest(".deputy-duty-row.arrival-missing, [data-arrival-person], [data-arrival-open]");
+        if (!row) return;
+        const person = row.closest(".deputy-duty-row").querySelector("[data-arrival-person]");
+        if (!person) return;
+        const data = person.dataset;
+        arrival.querySelector("h2").textContent = person.textContent;
+        arrival.querySelector("[data-arrival-job-label]").textContent =
+            data.arrivalJob + (data.arrivalNumber ? " · Таб. " + data.arrivalNumber : "");
+        window.prepareArrivalDecision(arrival, arrival.dataset.url, data.arrivalPerson,
+            data.arrivalRevision, data.declined === "1", () => {
+                arrival.close();
+                show(filterUrl());
+            });
+        arrival.showModal();
+    });
+
     function filterNow() {
         typing = false;
         show(filterUrl(), "pushState");

@@ -991,6 +991,8 @@
         if (recordDutyForm) recordDutyForm.hidden = true;
         recordVisual.replaceChildren();
         recordFields.replaceChildren();
+        const arrival = recordDialog.querySelector("[data-arrival-actions]");
+        if (arrival) arrival.hidden = true;
         if (recordActions) {
             recordActions.querySelectorAll("[data-review-action]").forEach(function (action) { action.remove(); });
         }
@@ -1061,6 +1063,14 @@
                         + (client.version ? " · " + textValue(client.version) : "");
                 }).join(", ")
             ));
+        }
+        if (state.plan.arrival_url && (state.plan.unconfirmed || []).includes(employee.id)) {
+            window.prepareArrivalDecision(recordDialog, state.plan.arrival_url, employee.id, state.plan.arrival_revision,
+                false, async function (decision) {
+                    closeDialog(recordDialog);
+                    await switchCategory(new URL(location.href), true);
+                    showToast(decision === "confirm" ? "Заезд подтверждён" : "Сотрудник отмечен как не заезжающий");
+                });
         }
         if (employee.can_change_off_equipment && inDeputyRoster(employee)) prepareRecordDuty(employee.id, shiftType);
         openDialog(recordDialog);
@@ -1477,6 +1487,12 @@
         node.addEventListener("dragend", finishDrag);
     }
 
+    function markArrival(card, main, employee) {
+        if (!(state.plan.unconfirmed || []).includes(Number(employee.id))) return;
+        card.classList.add("arrival-missing");
+        main.appendChild(createElement("small", "arrival-label", "Нет в списке заезда"));
+    }
+
     function createEmployeeCard(employee) {
         var card = createElement("article", "deputy-employee-card");
         card.setAttribute("data-search-employee", employee.id);
@@ -1496,6 +1512,12 @@
         position.title = positionLabel;
         main.appendChild(position);
         appendExtensionBadge(main, activeRosterExtensionUntil(employee));
+        markArrival(card, main, employee);
+        if (canAssign && card.classList.contains("arrival-missing")) {
+            card.addEventListener("click", event => {
+                if (!event.target.closest("button, a")) openEmployeeRecord(employee);
+            });
+        }
         card.appendChild(main);
         if (!canAssign) {
             main.appendChild(createElement("small", "", "Бригада " + employee.brigade_code + " · только просмотр"));
@@ -1544,7 +1566,7 @@
         var nextEmployeeNodes = new Map();
         var cards = visible.map(function (employee) {
             var id = textValue(employee.id);
-            var fingerprint = JSON.stringify([employee, activeRosterExtensionUntil(employee)]);
+            var fingerprint = JSON.stringify([employee, activeRosterExtensionUntil(employee), (state.plan.unconfirmed || []).includes(employee.id)]);
             var previous = reuseNodes && employeeCardNodes.get(id);
             var node = previous && previous.fingerprint === fingerprint ? previous.node : createEmployeeCard(employee);
             nextEmployeeNodes.set(id, { node: node, fingerprint: fingerprint });
@@ -1895,6 +1917,7 @@
             var main = createElement("span", "deputy-employee-main");
             main.appendChild(createElement("strong", "", employeeName(occupant)));
             main.appendChild(createElement("small", "", isSecondary ? positionLabel : employeeMeta(occupant) || positionLabel));
+            markArrival(button, main, occupant);
             appendExtensionBadge(main, occupant.extension_until);
             person.appendChild(main);
             var flags = createElement("span", "deputy-slot-flags");

@@ -3923,6 +3923,7 @@ class HousingPreparation(models.Model):
     incoming_deputy_name = models.CharField(max_length=255, blank=True, default='', db_default='')
     arrival_from = models.DateField()
     arrival_until = models.DateField()
+    arrival_decisions = models.JSONField(default=dict, db_default={}, editable=False)
     beds = models.JSONField(default=dict)
     state = models.CharField(max_length=8, choices=State.choices, default=State.DRAFT)
     revision = models.PositiveIntegerField(default=1)
@@ -3930,6 +3931,12 @@ class HousingPreparation(models.Model):
     activated_at = models.DateTimeField(null=True, blank=True)
     activated_by = models.ForeignKey('users.EmployeeAccess', null=True, blank=True, on_delete=models.PROTECT,
                                     related_name='+')
+
+    @property
+    def beds_fingerprint(self):
+        import hashlib
+        import json
+        return hashlib.sha256(json.dumps(self.beds, sort_keys=True).encode()).hexdigest()
 
     def watch_leader_name(self, *, incoming=True, short=False):
         from users.deputy_seats import seat_holder

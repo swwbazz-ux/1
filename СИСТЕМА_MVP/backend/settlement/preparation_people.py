@@ -23,7 +23,7 @@ def _identified_ids(rows):
 
 def preparation_excluded_people(queue):
     """IDs positively identified in arrival rows marked «Не заезжает»."""
-    return _identified_ids(queue.get('excluded', ())) if queue else set()
+    return _identified_ids(row for row in queue.get('excluded', ()) if not row.get('deputy_declined')) if queue else set()
 
 
 def _personnel(board):
@@ -74,6 +74,7 @@ def preparation_watch_people(board, queue=None):
         from .preparation_import import preparation_queue
         queue = preparation_queue(board)
     occupied = {seat['employee'] for seat in board.beds.values()}
+    occupied.update(int(pk) for pk, decision in board.arrival_decisions.items() if not decision['coming'])
     if queue:
         occupied.update(_identified_ids(queue.get('rows', ())))
         occupied.update(preparation_excluded_people(queue))
@@ -99,7 +100,12 @@ def preparation_watch_people(board, queue=None):
         .order_by('full_name', 'pk').values('pk', 'full_name', 'personnel_number')
     }
     profiles = _classify(board, people, rules)
+    from assignments.housing_crew import housing_crew_assignment_labels
+    from .housing_preparation import planned_work
+    assignments = housing_crew_assignment_labels([board.pk])
     return [
-        {'id': pk, 'name': row['full_name'], 'number': row['personnel_number'] or '', **profiles[pk]}
+        {'id': pk, 'name': row['full_name'], 'number': row['personnel_number'] or '', **profiles[pk],
+         'confirmed': board.arrival_decisions.get(str(pk), {}).get('coming', False),
+         **planned_work(assignments.get((board.pk, pk), ()))}
         for pk, row in people.items() if pk in profiles and profiles[pk]['watch_matches'] is True
     ]

@@ -9,6 +9,7 @@ from .views import (
 )
 from .off_equipment_views import deputy_off_equipment_transfer_view, deputy_off_equipment_view
 from .deputy_views import (
+    deputy_arrival_decision,
     deputy_mining_manager_export_view,
     deputy_mining_manager_import_view,
     deputy_mining_manager_housing_import_view,
@@ -39,6 +40,7 @@ urlpatterns = [
     path('deputy-mining-manager/', deputy_mining_manager_placement_view, name='deputy_mining_manager_placement'),
     path('deputy-mining-manager/off-equipment/', deputy_off_equipment_view, name='deputy_off_equipment'),
     path('deputy-mining-manager/off-equipment/transfer/', deputy_off_equipment_transfer_view, name='deputy_off_equipment_transfer'),
+    path('deputy-mining-manager/arrival/<int:board_id>/', deputy_arrival_decision, name='deputy_arrival_decision'),
     path('deputy-mining-manager/api/people/', deputy_placement_people, name='deputy_placement_people'),
     path('deputy-mining-manager/watch-import/<int:board_id>/', deputy_mining_manager_housing_import_view,
          name='deputy_mining_manager_housing_import'),

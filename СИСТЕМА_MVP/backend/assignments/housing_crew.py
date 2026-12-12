@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from settlement.models import HousingPreparation
 from users.active_role import active_access_for_employee_role
-from users.deputy_seats import employee_seat
+from users.deputy_seats import employee_seat, seat_holder
 from users.models import DeputySeat
 
 from .crew_categories import CATEGORY_LABELS
@@ -61,8 +61,32 @@ def get_housing_workspace(access, value, *, lock=False):
     return board
 
 
+def housing_roster(board, *, include_declined=False):
+    """Return (manual candidates, confirmed arrivals) for this watch only."""
+    from rotations.employee_watch_profile_changes import watch_profiles_on_date
+    from settlement.preparation_import import preparation_queue
+    from settlement.preparation_people import _identified_ids, _personnel, preparation_excluded_people
+    from .deputy_scope import _deputy_extensions
+
+    queue = preparation_queue(board) or {}
+    excluded = preparation_excluded_people(queue)
+    arrived = {seat['employee'] for seat in board.beds.values()}
+    arrived.update(_identified_ids(queue.get('rows', ())))
+    people = set(_personnel(board).exclude(pk__in=excluded).values_list('pk', flat=True))
+    profiles = watch_profiles_on_date(board.arrival_from, people)
+    own = {pk for pk, profile in profiles.items()
+           if profile.watch_seat and profile.watch_seat == board.incoming_watch_seat}
+    extensions = set(_deputy_extensions(
+        seat_holder(board.incoming_watch_seat), board.arrival_from, employee_ids=people,
+    )) & people
+    declined = {int(pk) for pk, decision in board.arrival_decisions.items() if not decision['coming']}
+    arrived.update(int(pk) for pk, decision in board.arrival_decisions.items() if decision['coming'])
+    candidates = own | extensions
+    return (candidates if include_declined else candidates - declined), ((own & arrived) | extensions) - declined
+
+
 def housing_crew_member_ids(board):
-    return {seat['employee'] for seat in board.beds.values()}
+    return housing_roster(board)[0]
 
 
 def housing_crew_shifts(board_ids):
@@ -117,9 +141,9 @@ def open_housing_crew(board, *, role, actor):
     return plan
 
 
-def check_housing_member(employee, board):
-    if employee.pk not in housing_crew_member_ids(board):
-        raise ValidationError(f'{employee.full_name}: сотрудника нет в связанной карте расселения.')
+def check_housing_member(employee, board, *, members=None):
+    if employee.pk not in (housing_crew_member_ids(board) if members is None else members):
+        raise ValidationError(f'{employee.full_name} не входит в состав этой вахты на дату заезда.')
 
 
 def can_transfer_housing_crew(plan, board, today):
@@ -174,9 +198,10 @@ def transfer_housing_watch(board_id, *, access, snapshot=None, legacy_plan=None)
     plans = CrewPlan.objects.select_for_update(of=('self',)).select_related('role').filter(
         housing_preparation=board, pk__in=versions,
     ).order_by('role_id')
+    members = housing_crew_member_ids(board)
     for plan in plans:
         try:
-            _copy_housing_category(plan, board, today, access.employee)
+            _copy_housing_category(plan, board, today, access.employee, members)
         except ValidationError as error:
             category = CATEGORY_LABELS.get(plan.role.code, plan.role.name)
             raise ValidationError(
@@ -185,7 +210,7 @@ def transfer_housing_watch(board_id, *, access, snapshot=None, legacy_plan=None)
     return preview
 
 
-def _copy_housing_category(plan, board, today, actor):
+def _copy_housing_category(plan, board, today, actor, members):
     slots = plan.slots.filter(
         Q(employee__isnull=False) | Q(secondary_employee__isnull=False) | Q(reported_employee__isnull=False),
     ).select_related('employee', 'secondary_employee', 'equipment').order_by('equipment_id', 'shift_type')
@@ -205,7 +230,7 @@ def _copy_housing_category(plan, board, today, actor):
             employee = getattr(slot, field)
             if not employee:
                 continue
-            check_housing_member(employee, board)
+            check_housing_member(employee, board, members=members)
             existing = getattr(target, field + '_id')
             if (position == 'primary' and target.reported_employee_id) or existing not in (None, employee.pk):
                 raise ValidationError(

@@ -101,7 +101,8 @@
             currentRows = data.rows;
             conflicts = data.conflicts || [];
             annotateCrew();
-            const renderKey = JSON.stringify([currentRows, conflicts]);
+            const housing = data.housing_conflicts || [];
+            const renderKey = JSON.stringify([currentRows, conflicts, housing]);
             if (previous === renderKey) return;
             previous = renderKey;
             const items = currentRows.map(change => {
@@ -115,7 +116,19 @@
             list.replaceChildren(...items);
             panel.hidden = !currentRows.length;
             if (deputy) {
-                deputy.hidden = !currentRows.length && !conflicts.length;
+                deputy.hidden = !currentRows.length && !conflicts.length && !housing.length;
+                const section = deputy.querySelector("[data-housing-conflicts]");
+                if (section) {
+                    section.hidden = !housing.length;
+                    section.querySelector("[data-housing-count]").textContent = String(housing.length);
+                    section.querySelector("[data-housing-rows]").replaceChildren(...housing.map(issue => {
+                        const row = document.createElement("li");
+                        const names = document.createElement("span");
+                        names.textContent = issue.employees.join(", ");
+                        row.append(issue.location, names);
+                        return row;
+                    }));
+                }
                 renderConflicts();
             }
         } catch {

@@ -3048,3 +3048,32 @@ button.deputy-avatar {
     font-weight: 700;
     line-height: 1.25;
 }
+
+.deputy-shell .arrival-missing {
+    box-shadow: inset 4px 0 #c33b35;
+    background-color: color-mix(in srgb, #e44741 10%, var(--admin-card, transparent));
+}
+.deputy-shell .arrival-label, .deputy-dialog .arrival-label, [data-arrival-error] {
+    color: light-dark(#ac2724, #ffaaa5);
+    font-weight: 700;
+    white-space: normal;
+}
+.deputy-employee-card.arrival-missing, .deputy-duty-row.arrival-missing, .arrival-name { cursor: pointer; }
+.deputy-shell .arrival-name {
+    color: inherit;
+    text-align: left;
+    font: inherit;
+    font-weight: 700;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.arrival-dialog { width: min(540px, 94vw); padding: 20px; }
+.arrival-dialog h2 { margin: 0; overflow-wrap: anywhere; }
+.arrival-actions { padding: 14px; border-left: 4px solid #c33b35; background: #e4474112; margin-block: 14px; }
+.deputy-record-dialog .arrival-actions { margin-inline: var(--record-gutter); }
+.arrival-actions > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.arrival-actions [hidden], .arrival-actions[hidden] { display: none; }
+.arrival-actions p { line-height: 1.45; margin: 6px 0 12px; }

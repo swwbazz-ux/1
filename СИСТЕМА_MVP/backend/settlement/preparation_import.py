@@ -8,7 +8,7 @@ from io import BytesIO
 from django.core.exceptions import ValidationError
 from openpyxl import load_workbook
 
-from assignments.housing_crew import housing_crew_shifts
+from assignments.housing_crew import housing_crew_assignment_labels
 from rotations.arrival_roster_parser import validate_xlsx_archive
 from users.models import Employee, PersonnelPosition
 
@@ -17,7 +17,7 @@ from .current_housing_import import (
     _bed_for_row, _excel_conflicts, _housing_rooms, _name_key, _resolve_row_dates,
     _text, _workbook_end, parse_current_housing_workbook,
 )
-from .housing_preparation import SHIFT_LABELS
+from .housing_preparation import SHIFT_LABELS, planned_work
 from .models import PhysicalBed
 from .personnel_categories import employee_settlement_category
 
@@ -211,7 +211,7 @@ def _add_queue_profiles(board, rows):
     if not ids:
         return
     employees = Employee.objects.select_related('personnel_position', 'personnel_department').in_bulk(ids)
-    shifts = housing_crew_shifts([board.pk])
+    assignments = housing_crew_assignment_labels([board.pk])
     profiles = {}
     for pk, employee in employees.items():
         position = employee.personnel_position.name if employee.personnel_position_id else employee.position
@@ -220,7 +220,7 @@ def _add_queue_profiles(board, rows):
             'number': employee.personnel_number or '', 'name': employee.full_name,
             'position_label': position, 'department_label': employee.department_label, 'category': category or '',
             'category_label': PersonnelPosition.SettlementCategory(category).label if category else '',
-            'crew_shift_label': SHIFT_LABELS.get(shifts.get((board.pk, pk)), ''),
+            **planned_work(assignments.get((board.pk, pk), ())),
             'detail': ' · '.join(filter(None, (employee.department_label, position))),
         }
     for row in rows:
@@ -260,6 +260,11 @@ def preparation_queue(board, draft=None):
             current['verify_identity'] = not (employee and employee['number'] and any(
                 place.get('number') == employee['number'] for place in row['places']
             ))
+        if employee and not current['verify_identity'] and (
+            board.arrival_decisions.get(str(employee['id']), {}).get('coming') is False
+        ):
+            excluded.append({**current, 'deputy_declined': True})
+            continue
         current['choices'] = [
             {**person, 'assigned': person['id'] in seats} for person in row['choices']
         ]

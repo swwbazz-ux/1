@@ -26,7 +26,7 @@ from .deputy_views import (
     _crew_category_navigation, _deputy_brigades, _deputy_extensions, _in_deputy_roster, _json_payload, _validation_response,
     build_crew_plan_payload, deputy_access_from_request,
 )
-from .housing_crew import get_housing_workspace, housing_crew_member_ids, housing_crew_shifts
+from .housing_crew import get_housing_workspace, housing_roster, housing_crew_shifts
 from .models import OffEquipmentStatus, WorkShiftType
 from .off_equipment import booked_on_equipment_ids, off_equipment_on, off_equipment_workers, publish_off_equipment
 from .services import production_work_date
@@ -84,7 +84,7 @@ def _russian_search_pattern(term, *, fold_yo=False):
 
 def _overview_workers(workers, moment, entries, extensions, query, *, housing=None):
     if housing:
-        daily_scope = Q(pk__in=housing_crew_member_ids(housing))
+        daily_scope = ~Q(pk__in=[int(pk) for pk, item in housing.arrival_decisions.items() if not item['coming']])
     else:
         housed = EmployeeBedOccupancy.objects.filter(effective_occupancy_at_q(moment)).values('resident__employee_id')
         expected = unsettled_current_roster_employees(moment).values('pk')
@@ -152,7 +152,7 @@ def deputy_off_equipment_view(request):
     if housing:
         work_date = housing.arrival_from
         status_date = max(production_work_date(moment), work_date)
-        member_ids = housing_crew_member_ids(housing)
+        member_ids, confirmed = housing_roster(housing, include_declined=True)
         entries = {entry.employee_id: entry for entry in off_equipment_on(status_date, employee_ids=member_ids)}
         workers = Employee.objects.filter(
             Employee.work_eligibility_q(work_date), pk__in=member_ids, is_active=True, status=Employee.Status.ACTIVE,
@@ -247,6 +247,8 @@ def deputy_off_equipment_view(request):
         rows.append({
             'employee': employee, 'entry': entry, 'status': status,
             'profession': profession, 'outside_roster': outside_roster,
+            'unconfirmed': bool(housing and employee.pk not in confirmed),
+            'declined': bool(housing and housing.arrival_decisions.get(str(employee.pk), {}).get('coming') is False),
             'label': entry.get_status_display() if entry else 'Требует уточнения',
             'shift': shift, 'shift_label': dict(WorkShiftType.choices).get(shift, 'Смена требует уточнения'),
             'version': version,
