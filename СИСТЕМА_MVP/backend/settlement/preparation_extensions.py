@@ -176,7 +176,7 @@ def preparation_extension_review(board, draft, arrivals):
         elif row['end'] < board.arrival_from.isoformat():
             reason = 'Продление заканчивается до начала заезда.'
         elif person['id'] in placed:
-            status, reason = 'placed', 'Койка уже указана в плане.'
+            status, reason = 'placed', 'Место уже выбрано на подготовительной карте.'
         else:
             status, reason = 'ready', 'Можно учитывать при подборе койки.'
         row.update(
@@ -191,7 +191,7 @@ def preparation_extension_review(board, draft, arrivals):
         {'status': status, 'label': label, 'rows': grouped_rows[status]}
         for status, label in (
             ('ready', 'Выбрать койку'), ('review', 'Нужно уточнить'),
-            ('placed', 'Койка уже в плане'), ('declined', 'Продление не согласовано'),
+            ('placed', 'Койки на следующую вахту назначены'), ('declined', 'Продление не согласовано'),
         )
         if status in grouped_rows
     ]
