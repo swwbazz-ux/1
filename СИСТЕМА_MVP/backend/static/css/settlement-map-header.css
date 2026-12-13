@@ -148,7 +148,10 @@
 
 .settlement-map-entry .settlement-map-entry__excel .settlement-export-icon {
     position: relative;
+    display: inline-flex;
+    align-items: center;
     justify-content: center;
+    inline-size: var(--bar-control-size);
     min-inline-size: var(--bar-control-size);
     padding-inline: 5px;
 }
@@ -215,14 +218,14 @@
 }
 
 .settlement-map-entry :is(.settlement-template-trigger, .settlement-max-copy):hover { border-color: var(--settlement-accent); }
-.settlement-map-entry .settlement-max-copy {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    background: var(--admin-green-soft);
+.settlement-max-copy svg {
+    box-sizing: border-box;
+    padding: 3px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #00bfff, #471aff 48%, #9500ff);
+    color: #fff;
+    stroke: none;
 }
-.settlement-max-copy svg { width: 16px; height: 16px; }
 .settlement-max-copy:disabled { cursor: wait; opacity: .7; }
 .settlement-copy-dialog textarea {
     box-sizing: border-box;
@@ -640,17 +643,17 @@
     .settlement-page .settlement-map-entry { --bar-control-size: 44px; padding: 4px; gap: 4px; }
     .settlement-page .settlement-map-entry {
         display: grid;
-        grid-template-columns: repeat(2, var(--bar-control-size)) minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-columns: repeat(3, var(--bar-control-size)) minmax(0, 1.5fr) minmax(0, 1fr);
     }
     .settlement-map-entry .settlement-map-modes,
     .settlement-map-entry .settlement-map-entry__excel { width: 100%; }
     .settlement-map-entry .settlement-map-modes,
     .settlement-map-entry .settlement-control-panel { grid-column: 1 / -1; }
     .settlement-map-entry .settlement-map-entry__excel:not([hidden]) { display: contents; }
-    .settlement-map-entry .settlement-max-copy { grid-column: 3 / -1; }
-    .settlement-map-entry .settlement-template-trigger { grid-column: 1 / 4; }
-    .settlement-map-entry .settlement-map-links { grid-column: 4; justify-content: center; }
-    .settlement-map-entry .settlement-map-entry__excel[hidden] + .settlement-map-links {
+    .settlement-map-entry .settlement-map-links { grid-column: 5; justify-content: center; }
+    .settlement-map-entry:has(.settlement-map-links a + a) .settlement-template-trigger { grid-column: 4 / -1; }
+    .settlement-map-entry .settlement-map-entry__excel[hidden] + .settlement-map-links,
+    .settlement-map-entry .settlement-map-links:has(a + a) {
         grid-column: 1 / -1;
         justify-content: start;
     }

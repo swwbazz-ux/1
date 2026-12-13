@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v16-max">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v17-max-icon">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v12-search-profile">
 {% endblock %}
@@ -98,13 +98,12 @@
                         <path d="M5.5 11 8 19l3-7 3 7 2.5-8" stroke-width="2.2"/>
                     </svg>
                 </a>
-                <button type="button" class="settlement-max-copy" data-max-copy-url="{% url 'settlement_housing_list_text' %}"
-                        title="Скопировать список выбранной вахты по всем общежитиям и этажам">
-                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                        <rect x="8" y="8" width="13" height="13" rx="2"/>
-                        <path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/>
+                <button type="button" class="settlement-export-icon settlement-max-copy"
+                        data-max-copy-url="{% url 'settlement_housing_list_text' %}"
+                        aria-label="Скопировать для МАКС" title="Скопировать для МАКС">
+                    <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+                        <path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M50.7571.2617C78.2929.2617 99.8857 22.5974 99.8857 50.1474S77.6071 99.4903 51.0214 99.4903c-9.4357 0-14.0071-1.3286-21.3714-6.5429-.5071-.3571-1.2-.2643-1.6286.1929C22.3571 99.1831 7.85 103.426 7.1857 95.176c0-14.3857-7.1857-23.7286-7.1857-45.3C0 21.5546 23.2214.2617 50.7571.2617Zm.7715 24.55c-13.0643-.6857-23.2643 8.3857-25.5143 22.5714-1.8643 11.75 1.4357 26.0715 4.2643 26.7929 1.2.3072 4.0785-1.9 6.1785-3.8786.3929-.3714.9929-.4357 1.45-.15 3.2715 2 6.9715 3.5 11.05 3.7143 13.4143.7 25.3-9.8 26.0072-23.2143.7-13.4143-10.0214-25.1428-23.4357-25.8357Z"/>
                     </svg>
-                    Скопировать для МАКС
                 </button>
                 <button type="button" class="settlement-template-trigger" data-watch-template-open
                         title="Сохранить текущее расселение как шаблон вахты"
