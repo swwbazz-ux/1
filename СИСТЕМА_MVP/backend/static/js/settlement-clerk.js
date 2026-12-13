@@ -36,7 +36,7 @@
     var directoryRequest = 0;
     var quickSearchOrigin = null;
     var renderRoomOptions = bindSearchList(searchInput, root.querySelector("[data-room-popup]"), refreshRoomOptions, showFoundRoom);
-    var renderResidentOptions = bindSearchList(residentFinder, root.querySelector("[data-resident-popup]"), refreshResidentSearch, showResidentBed);
+    var renderResidentOptions = bindSearchList(residentFinder, root.querySelector("[data-resident-popup]"), refreshResidentSearch, showResidentBed, highlightSearchList);
     var residentMatches = [];
     var chosenRoomId = "";
     var chosenResidentId = "";
@@ -700,7 +700,7 @@
         });
     }
 
-    function bindSearchList(input, popup, refresh, choose) {
+    function bindSearchList(input, popup, refresh, choose, pointToList) {
         if (!input || !popup) return function () {};
         var list = popup.querySelector('[role="listbox"]');
         var empty = popup.querySelector('[role="status"]');
@@ -711,6 +711,7 @@
             input.setAttribute("aria-expanded", "false");
             input.removeAttribute("aria-activedescendant");
             active = -1;
+            if (pointToList) pointToList(null);
         }
         input.addEventListener("focus", refresh);
         input.addEventListener("click", function () {
@@ -744,8 +745,22 @@
                 option.setAttribute("aria-selected", "true");
                 input.setAttribute("aria-activedescendant", option.id);
                 option.scrollIntoView({block: "nearest"});
+                if (pointToList) pointToList(matches[active].listButton);
             }
         });
+        function commonList() {
+            const button = matches[0]?.listButton;
+            return button && matches.every(match => match.listButton === button) ? button : null;
+        }
+        if (pointToList) {
+            list.addEventListener("pointerover", event => {
+                const option = event.target.closest("[data-match-index]");
+                if (!popup.hidden && option) pointToList(matches[Number(option.dataset.matchIndex)]?.listButton);
+            });
+            list.addEventListener("pointerleave", () => {
+                if (!popup.hidden) pointToList(matches[active]?.listButton || commonList());
+            });
+        }
         list.addEventListener("pointerdown", function (event) {
             if (event.target.closest('[role="option"]')) event.preventDefault();
         });
@@ -776,6 +791,10 @@
             empty.hidden = matches.length > 0;
             popup.hidden = false;
             popup.scrollTop = 0;
+            if (pointToList) {
+                popup.style.setProperty("--search-space-above", Math.max(100, input.getBoundingClientRect().top - 12) + "px");
+                pointToList(commonList());
+            }
             input.setAttribute("aria-expanded", "true");
         };
     }
@@ -849,30 +868,66 @@
     }
     window.settlementSearchProfile = searchProfile;
 
+    var highlightedList = null;
+    function highlightSearchList(button) {
+        if (highlightedList === button) return;
+        highlightedList?.classList.remove("is-search-list-match");
+        highlightedList = button;
+        highlightedList?.classList.add("is-search-list-match");
+    }
+
+    // Use the leaders of the displayed boards. Either watch can be the incoming one.
+    function searchWatchLabel(label) {
+        if (!label) return "Вахта не определена";
+        for (const button of mapModeButtons) {
+            const [watch, surname] = (button.querySelector("strong")?.title || "").split(" · ");
+            if (watch !== label || !surname || surname === "вакансия") continue;
+            if (/(ов|ев|ёв|ин|ын)$/i.test(surname)) return "Вахта " + surname + "а";
+            if (/(ова|ева|ёва|ина|ына)$/i.test(surname)) return "Вахта " + surname.slice(0, -1) + "ой";
+            if (/(ский|цкий)$/i.test(surname)) return "Вахта " + surname.slice(0, -2) + "ого";
+            return "Вахта · " + surname;
+        }
+        return label + " · руководитель не указан";
+    }
+    window.settlementSearchWatchLabel = searchWatchLabel;
+
     function preparationCandidates(query) {
         var candidates = [];
+        const profiles = new Map(directoryResults.map(person => [person.id, person]));
+        const pendingButton = root.querySelector("[data-watch-pending-open]");
+        const outsideButton = root.querySelector("[data-preparation-watch-open]");
+        const queueButton = root.querySelector("[data-preparation-queue-open]");
         var known = new Set();
         mapList.querySelectorAll('[data-occupied="true"]').forEach(bed => known.add(bed.dataset.occupantId));
-        root.querySelectorAll("[data-queue-key], [data-watch-person]").forEach(choice => {
+        root.querySelectorAll('[data-queue-key], [data-watch-person], [data-watch-status="return"]').forEach(choice => {
             var data = choice.dataset;
-            if (data.queuePerson) known.add(data.queuePerson);
+            const pending = data.watchStatus === "return";
+            const employeeId = pending ? data.employee : data.queuePerson;
+            if (employeeId) known.add(employeeId);
             var name = residentSearchName(data.queueName);
             var number = residentSearchName(data.queueNumber || "");
             if (!query.split(" ").every(part => name.includes(part)) && !number.startsWith(query)) return;
             var imported = Boolean(data.queueKey);
-            var context = imported ? "Список заезда" : "Вне списка заезда";
-            if (data.queueVerify) context += " · сверьте с ОУП";
-            if (data.queueAssigned) context += " · подтвердить койку в плане";
-            else if (!data.queuePerson) context += " · требуется сверка";
-            else context += " · подобрать койку";
-            candidates.push({choice, context});
+            const row = choice.closest("[data-preparation-watch-row]")?.dataset;
+            const profile = profiles.get("employee:" + employeeId);
+            const watch = row?.watchLabel || profile?.watch_label;
+            const brigade = row?.brigade || profile?.brigade;
+            const listButton = pending ? pendingButton : imported ? queueButton : outsideButton;
+            const listName = pending ? "Заезд не подтверждён" : imported ? "Нерасселённые" : "Вне списка заезда";
+            const details = [listName, brigade && "Бригада №" + brigade];
+            if (watch) details.unshift(searchWatchLabel(watch));
+            else if (profile) details.push("Вахта не определена");
+            if (data.queueVerify) details.push("сверьте с ОУП");
+            if (data.queueAssigned) details.push("подтвердить койку в плане");
+            else if (!employeeId) details.push("требуется сверка");
+            candidates.push({choice, listButton, pending, context: details.filter(Boolean).join(" · ")});
         });
         directoryResults.forEach(person => {
             var id = String(person.id).replace(/^employee:/, "");
             if (!String(person.id).startsWith("employee:") || known.has(id)) return;
             var details = [];
-            if (person.watch_matches === false) details.push("Другая вахта по карточке: " + person.watch_label);
-            else if (person.watch_label) details.push(person.watch_label);
+            if (person.watch_matches === false) details.push("Другая вахта по карточке: " + searchWatchLabel(person.watch_label));
+            else if (person.watch_label) details.push(searchWatchLabel(person.watch_label));
             else details.push("Вахта по карточке не определена");
             if (person.can_pick === false) details.unshift(person.pick_reason || "Подбор койки недоступен");
             else details.unshift("Ручной подбор");
@@ -969,7 +1024,12 @@
         if (match.choice || match.person) {
             if (!showingPreparation || (match.choice && !match.choice.isConnected)) return refreshResidentSearch();
             residentFinder.blur();
-            if (match.choice) match.choice.click();
+            // The pending row's action changes the plan. Search may only reveal it.
+            if (match.pending) {
+                match.listButton.click();
+                match.choice.scrollIntoView({block: "center"});
+                match.choice.focus({preventScroll: true});
+            } else if (match.choice) match.choice.click();
             else root.dispatchEvent(new CustomEvent("settlement:pick-preparation-person", {detail: match.person}));
             return;
         }

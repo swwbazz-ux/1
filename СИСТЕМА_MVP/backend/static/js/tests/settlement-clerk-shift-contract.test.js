@@ -17,6 +17,37 @@ const CSS = read("../../css/settlement-clerk.css");
 const JS = read("../settlement-clerk-shift.js");
 const MAP_JS = read("../settlement-clerk.js");
 
+test("search reveals the pending employee without confirming an arrival or confusing a namesake", () => {
+    const opened = [];
+    const row = (dataset) => ({
+        dataset: {queueName: "Примеров Иван", ...dataset}, isConnected: true,
+        closest: () => ({dataset: {watchLabel: "Вахта №2", brigade: "3"}}),
+        click: () => assert.fail("Search must not confirm an arrival"),
+        scrollIntoView() {}, focus() { opened.push(dataset.employee); },
+    });
+    const choices = [
+        row({watchStatus: "return", employee: "17", queueNumber: "77"}),
+        row({queuePerson: "18", queueNumber: "78"}),
+    ];
+    const source = (start, end) => MAP_JS.slice(MAP_JS.indexOf(start), MAP_JS.indexOf(end, MAP_JS.indexOf(start)));
+    const {lookup, choose} = require("node:vm").runInNewContext(
+        source("function searchWatchLabel(", "function updateDirectoryQuery(") +
+        source("function showResidentBed(", "function element(") +
+        "({lookup: preparationCandidates, choose: showResidentBed})", {
+            window: {}, showingPreparation: true, residentFinder: {blur() {}},
+            residentSearchName: value => value.toLowerCase(), mapList: {querySelectorAll: () => []},
+            mapModeButtons: ["Вахта №2 · Косарев", "Вахта №1 · Арбузов"].map(title => ({querySelector: () => ({title})})),
+            directoryResults: [{id: "employee:17"}, {id: "employee:18"}],
+            root: {querySelectorAll: () => choices, querySelector: selector => ({click: () => opened.push(selector)})},
+        });
+    const matches = lookup("примеров");
+    assert.equal(matches.length, 2);
+    assert.equal(matches[0].context, "Вахта Косарева · Заезд не подтверждён · Бригада №3");
+    assert.match(matches[1].context, /Вне списка заезда/);
+    choose(matches[0]);
+    assert.deepEqual(opened, ["[data-watch-pending-open]", "17"]);
+});
+
 test("shift routes come from data attributes of the settlement root", () => {
     [
         "data-clerk-shift-state-url=\"{% url 'settlement_clerk_shift_state' %}\"",
@@ -146,12 +177,12 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.ok(mapIndex < watchIndex && watchIndex < prepIndex && prepIndex < shiftIndex);
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
     assert.equal(versionedScripts?.length, 8);
-    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v13-pending/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v14-list-search/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v8-search-profile/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v68-outside/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v69-list-search/);
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
-    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v17-outside">/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v18-list-search">/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v41-shared-map/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v40/);
 });
