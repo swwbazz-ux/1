@@ -25,24 +25,8 @@ def _ordered_rooms(rooms):
     return sorted(rooms, key=lambda room: (room.dormitory.number, room.floor, room.number))
 
 
-def build_housing_word_export(rooms, *, draft=None):
-    """По одному абзацу на строку, чтобы список можно было скопировать в MAX."""
-    document = Document()
-    section = document.sections[0]
-    section.page_width, section.page_height = Mm(210), Mm(297)
-    section.top_margin = section.bottom_margin = Mm(15)
-    style = document.styles['Normal']
-    style.font.name = 'Arial'
-    style.font.size = Pt(12)
-    style.font.color.rgb = RGBColor(0, 0, 0)
-    style.paragraph_format.space_before = style.paragraph_format.space_after = Pt(0)
-    style.paragraph_format.line_spacing = 1.0
-
-    def heading(text):
-        paragraph = document.add_paragraph()
-        paragraph.paragraph_format.keep_with_next = True
-        paragraph.add_run(text).bold = True
-
+def _housing_room_groups(rooms, *, draft):
+    """Общие заголовки и строки жильцов для Word и буфера обмена."""
     previous_building = None
     # Такой отступ сохраняется при вставке простого текста в мессенджер.
     gap = '\u00a0' * 8 + ' '
@@ -59,10 +43,40 @@ def build_housing_word_export(rooms, *, draft=None):
         if not lines:
             continue
         dormitory = room.dormitory
+        headings = []
         if dormitory.number != previous_building:
-            heading(f'КИС-{dormitory.number}' if dormitory.kind == Dormitory.Kind.OWN else str(dormitory))
+            headings.append(f'КИС-{dormitory.number}' if dormitory.kind == Dormitory.Kind.OWN else str(dormitory))
             previous_building = dormitory.number
-        heading(f'КОМНАТА № {room.number}')
+        headings.append(f'КОМНАТА № {room.number}')
+        yield headings, lines
+
+
+def build_housing_list_text(rooms, *, draft=None):
+    result = []
+    for headings, lines in _housing_room_groups(rooms, draft=draft):
+        result.extend(headings)
+        result.extend(lines)
+    return '\n'.join(result)
+
+
+def build_housing_word_export(rooms, *, draft=None):
+    """По одному абзацу на строку, чтобы список можно было скопировать в MAX."""
+    document = Document()
+    section = document.sections[0]
+    section.page_width, section.page_height = Mm(210), Mm(297)
+    section.top_margin = section.bottom_margin = Mm(15)
+    style = document.styles['Normal']
+    style.font.name = 'Arial'
+    style.font.size = Pt(12)
+    style.font.color.rgb = RGBColor(0, 0, 0)
+    style.paragraph_format.space_before = style.paragraph_format.space_after = Pt(0)
+    style.paragraph_format.line_spacing = 1.0
+
+    for headings, lines in _housing_room_groups(rooms, draft=draft):
+        for text in headings:
+            paragraph = document.add_paragraph()
+            paragraph.paragraph_format.keep_with_next = True
+            paragraph.add_run(text).bold = True
         for index, line in enumerate(lines):
             paragraph = document.add_paragraph(line)
             paragraph.paragraph_format.keep_with_next = index < len(lines) - 1

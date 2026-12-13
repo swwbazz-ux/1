@@ -131,8 +131,14 @@ urlpatterns = [
     path(
         'clerk/settlement/current-housing/export.docx',
         settlement_current_housing_export_view,
-        {'word': True},
+        {'export_format': 'docx'},
         name='settlement_housing_word_export',
+    ),
+    path(
+        'clerk/settlement/current-housing/list.json',
+        settlement_current_housing_export_view,
+        {'export_format': 'text'},
+        name='settlement_housing_list_text',
     ),
     path(
         'clerk/settlement/current-housing/',

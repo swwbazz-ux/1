@@ -728,7 +728,22 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), current)
         self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
 
-    def test_word_includes_all_floors_and_buildings_even_with_one_floor_selected(self):
+    def test_copy_list_access_and_empty_plan(self):
+        url = reverse('settlement_housing_list_text')
+        self.assertEqual(Client().get(url).status_code, 403)
+        self.assertEqual(self.client.post(url).status_code, 405)
+        self.assertEqual(self.client.get(url, {'mode': 'next'}).status_code, 404)
+        board = self.create_board()
+        response = self.client.get(url, {'mode': 'next'})
+        self.assertEqual(response.json(), {'text': ''})
+        self.assertIn('no-store', response['Cache-Control'])
+        self.assertNotIn('Content-Disposition', response)
+        page = self.client.get(reverse('settlement_map'))
+        self.assertContains(page, f'data-max-copy-url="{url}"')
+        self.assertContains(page, 'Скопировать для МАКС')
+        self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
+
+    def test_word_and_copy_include_all_floors_and_buildings_even_with_one_floor_selected(self):
         board = self.create_board()
         board.beds = {self.beds[0].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
         first = self.beds[0].room.dormitory
@@ -747,10 +762,14 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
                 person = self._employee(f'Жилец комнаты {number}')
                 board.beds[bed.stable_id] = {'employee': person.pk, 'shift': 'day'}
         board.save(update_fields=['beds'])
-        response = self.client.get(reverse('settlement_housing_word_export'), {
-            'mode': 'next', 'floor': '1', 'dormitory': '5',
-        })
+        params = {'mode': 'next', 'floor': '1', 'dormitory': '5'}
+        response = self.client.get(reverse('settlement_housing_word_export'), params)
         document = Document(BytesIO(b''.join(response.streaming_content)))
+        with patch('settlement.current_housing_export.Document') as word:
+            copied = self.client.get(reverse('settlement_housing_list_text'), params)
+        word.assert_not_called()
+        self.assertEqual(copied.json(), {'text': '\n'.join(p.text for p in document.paragraphs)})
+        self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
         self.assertEqual([' '.join(p.text.split()) for p in document.paragraphs], [
             'КИС-5',
             'КОМНАТА № 1', f'А-1 {self.person.full_name}',

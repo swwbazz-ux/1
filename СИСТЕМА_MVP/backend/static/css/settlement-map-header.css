@@ -128,6 +128,7 @@
 .settlement-map-entry .settlement-map-modes { box-shadow: none; }
 .settlement-map-entry .settlement-map-modes button,
 .settlement-map-entry .settlement-map-entry__excel a,
+.settlement-map-entry .settlement-max-copy,
 .settlement-map-entry .settlement-template-trigger,
 .settlement-map-entry .settlement-control-actions button,
 .settlement-map-entry .settlement-clerk-shift-actions button {
@@ -201,7 +202,7 @@
     font-size: 13px;
 }
 
-.settlement-map-entry .settlement-template-trigger {
+.settlement-map-entry :is(.settlement-template-trigger, .settlement-max-copy) {
     width: auto;
     height: auto;
     padding-block: 4px;
@@ -213,7 +214,26 @@
     cursor: pointer;
 }
 
-.settlement-map-entry .settlement-template-trigger:hover { border-color: var(--settlement-accent); }
+.settlement-map-entry :is(.settlement-template-trigger, .settlement-max-copy):hover { border-color: var(--settlement-accent); }
+.settlement-map-entry .settlement-max-copy {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: var(--admin-green-soft);
+}
+.settlement-max-copy svg { width: 16px; height: 16px; }
+.settlement-max-copy:disabled { cursor: wait; opacity: .7; }
+.settlement-copy-dialog textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 8px;
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    color: var(--admin-ink);
+    background: var(--admin-panel-soft);
+    font: 14px/1.35 "Segoe UI", Arial, sans-serif;
+}
 
 .settlement-watch-template-form {
     display: grid;
@@ -559,7 +579,7 @@
 
 @media (min-width: 1280px) {
     .settlement-map-entry .settlement-control-panel {
-        flex: 1 1 340px;
+        flex: 1 1 510px;
         flex-wrap: nowrap;
         min-width: 0;
         justify-content: end;
@@ -569,8 +589,9 @@
         flex-wrap: nowrap;
     }
     .settlement-map-entry .settlement-control-copy {
-        flex: 0 1 24ch;
+        flex: 0 1 40ch;
         min-width: 0;
+        max-inline-size: 40ch;
     }
 }
 
@@ -580,8 +601,7 @@
 
 @media (min-width: 901px) and (max-width: 1450px) {
     .settlement-page .settlement-map-entry { gap: 4px; padding-inline: 5px; }
-    .settlement-map-entry .settlement-control-copy { max-inline-size: 18ch; }
-    .settlement-map-entry :is(.settlement-map-modes button, .settlement-map-entry__excel a, .settlement-template-trigger, .settlement-control-actions button, .settlement-clerk-shift-actions button) {
+    .settlement-map-entry :is(.settlement-map-modes button, .settlement-map-entry__excel a, .settlement-max-copy, .settlement-template-trigger, .settlement-control-actions button, .settlement-clerk-shift-actions button) {
         padding-inline: 7px;
         font-size: 13px;
     }
@@ -627,6 +647,8 @@
     .settlement-map-entry .settlement-map-modes,
     .settlement-map-entry .settlement-control-panel { grid-column: 1 / -1; }
     .settlement-map-entry .settlement-map-entry__excel:not([hidden]) { display: contents; }
+    .settlement-map-entry .settlement-max-copy { grid-column: 3 / -1; }
+    .settlement-map-entry .settlement-template-trigger { grid-column: 1 / 4; }
     .settlement-map-entry .settlement-map-links { grid-column: 4; justify-content: center; }
     .settlement-map-entry .settlement-map-entry__excel[hidden] + .settlement-map-links {
         grid-column: 1 / -1;

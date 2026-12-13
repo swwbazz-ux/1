@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v15-word">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v16-max">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v12-search-profile">
 {% endblock %}
@@ -81,7 +81,7 @@
                             aria-controls="settlement-watch-activation" title="Активировать следующую вахту">Активировать</button>
                 {% endif %}
             </nav>
-            <div class="settlement-map-entry__excel" data-current-excel role="group" aria-label="Файлы и шаблон выбранной вахты">
+            <div class="settlement-map-entry__excel" data-current-excel role="group" aria-label="Список расселения и шаблон выбранной вахты">
                 <a class="settlement-export-icon settlement-excel-icon" href="{% url 'settlement_current_housing_export' %}"
                    data-preparation-href="{% url 'settlement_current_housing_export' %}?mode=next"
                    aria-label="Скачать в Excel" title="Скачать в Excel">
@@ -98,6 +98,14 @@
                         <path d="M5.5 11 8 19l3-7 3 7 2.5-8" stroke-width="2.2"/>
                     </svg>
                 </a>
+                <button type="button" class="settlement-max-copy" data-max-copy-url="{% url 'settlement_housing_list_text' %}"
+                        title="Скопировать список выбранной вахты по всем общежитиям и этажам">
+                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                        <rect x="8" y="8" width="13" height="13" rx="2"/>
+                        <path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/>
+                    </svg>
+                    Скопировать для МАКС
+                </button>
                 <button type="button" class="settlement-template-trigger" data-watch-template-open
                         title="Сохранить текущее расселение как шаблон вахты"
                         aria-haspopup="dialog" aria-controls="settlement-watch-template-dialog">Сохранить шаблон</button>
@@ -1196,6 +1204,15 @@
         </div>
     </aside>
 
+    <dialog class="settlement-swap-dialog settlement-copy-dialog" data-max-copy-dialog aria-labelledby="max-copy-title">
+        <header class="settlement-swap-heading">
+            <h2 id="max-copy-title">Скопируйте список вручную</h2>
+            <button type="button" class="settlement-swap-close" aria-label="Закрыть">×</button>
+        </header>
+        <p id="max-copy-help">Браузер не разрешил копирование. Текст выделен. Нажмите Ctrl+C или выберите «Копировать» в меню выделения.</p>
+        <textarea readonly aria-label="Список расселения для МАКС" aria-describedby="max-copy-help" rows="10" spellcheck="false"></textarea>
+    </dialog>
+
     <dialog class="settlement-swap-dialog settlement-watch-template-dialog" id="settlement-watch-template-dialog"
             data-watch-template-dialog aria-labelledby="settlement-watch-template-title">
         <header class="settlement-swap-heading">
@@ -1301,7 +1318,7 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v8-search-profile"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v65-search-profile"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v66-max"></script>
 <script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v15-search-profile"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

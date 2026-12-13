@@ -9362,7 +9362,7 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
             int(visible),
         )
 
-    def test_word_includes_current_residents_on_all_floors_and_in_rented_housing(self):
+    def test_word_and_copy_include_current_residents_on_all_floors_and_in_rented_housing(self):
         from io import BytesIO
         from docx import Document
         from users.models import ContractorOrganization
@@ -9383,8 +9383,10 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
         self.create_occupancy(6, starts_at=self.moment + timedelta(hours=1))
         with mock.patch('settlement.views.timezone.now', return_value=self.moment):
             response = self.client.get(reverse('settlement_housing_word_export'), {'floor': 1, 'dormitory': 5})
+            copied = self.client.get(reverse('settlement_housing_list_text'), {'floor': 1, 'dormitory': 5})
         self.assertEqual(response.status_code, 200)
         document = Document(BytesIO(b''.join(response.streaming_content)))
+        self.assertEqual(copied.json(), {'text': '\n'.join(p.text for p in document.paragraphs)})
         self.assertEqual([' '.join(p.text.split()) for p in document.paragraphs], [
             'КИС-5',
             'КОМНАТА № 101', f'А-1 {self.employees[0].full_name}',

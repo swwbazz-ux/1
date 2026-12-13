@@ -1837,6 +1837,60 @@
         setVacancyFocus(!root.classList.contains("is-focusing-vacancies"));
     });
 
+    const copyListButton = root.querySelector("[data-max-copy-url]");
+    if (copyListButton) {
+        const dialog = root.querySelector("[data-max-copy-dialog]");
+        const field = dialog.querySelector("textarea");
+        let pending;
+        dialog.querySelector("button").addEventListener("click", () => dialog.close());
+        dialog.addEventListener("close", () => { field.value = ""; });
+        root.addEventListener("settlement:map-mode-changed", () => pending?.abort());
+
+        copyListButton.addEventListener("click", async () => {
+            if (pending) return;
+            const planned = showingPreparation;
+            const url = copyListButton.dataset.maxCopyUrl + (planned ? "?mode=next" : "");
+            pending = new AbortController();
+            copyListButton.disabled = true;
+            copyListButton.setAttribute("aria-busy", "true");
+            try {
+                const response = await fetch(url, {
+                    cache: "no-store", credentials: "same-origin", signal: pending.signal,
+                    headers: {Accept: "application/json"},
+                });
+                if (response.status === 403 || response.redirected) {
+                    showMapNotice("Нет доступа к списку. Войдите в приложение заново.", true);
+                    return;
+                }
+                if (!response.ok) throw new Error();
+                const {text} = await response.json();
+                if (pending.signal.aborted || activeMapMode !== (planned ? "next" : "current")) return;
+                if (typeof text !== "string") throw new Error();
+                if (!text.trim()) {
+                    showMapNotice(planned ? "В плане пока нет назначенных коек." : "Заселённых мест пока нет.");
+                    return;
+                }
+                try {
+                    await navigator.clipboard.writeText(text);
+                } catch {
+                    if (pending.signal.aborted) return;
+                    field.value = text;
+                    dialog.showModal();
+                    field.focus();
+                    field.select();
+                    return;
+                }
+                if (!pending.signal.aborted) showMapNotice("Список скопирован. Вставьте его в группу МАКС.");
+            } catch {
+                if (!pending.signal.aborted) showMapNotice("Не удалось получить список. Повторите копирование.", true);
+            } finally {
+                pending = null;
+                copyListButton.disabled = false;
+                copyListButton.removeAttribute("aria-busy");
+            }
+        });
+    }
+
     if (watchTemplateButton) {
         const dialog = root.querySelector("[data-watch-template-dialog]");
         const form = dialog.querySelector("form");
