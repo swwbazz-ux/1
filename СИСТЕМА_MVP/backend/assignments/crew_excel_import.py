@@ -218,27 +218,31 @@ def _read_archived_crew_excel(sheet):
 
 def _read_exported_crew_excel(sheet):
     category = _text(sheet['A3'].value).removeprefix('Категория: ')
-    role = next((code for code, label in CATEGORY_LABELS.items() if category == label), None)
-    if not role or [_text(sheet[f'{column}7'].value) for column in 'ACD'] != ['Техника', 'Первая смена', 'Вторая смена']:
-        raise ValidationError('Не удалось определить категорию или столбцы смен в выгрузке расстановки.')
-    records = []
+    roles = {label: code for code, label in CATEGORY_LABELS.items()}
+    multi = category == 'Все виды техники' and _text(sheet['B7'].value) == 'Вид техники'
+    if not multi and category not in roles:
+        raise ValidationError('Не удалось определить категорию в выгрузке расстановки.')
+    records = defaultdict(list)
     for row_number, cells in enumerate(sheet.iter_rows(min_row=8, max_row=MAX_ROWS + 8, max_col=4), start=8):
-        number, _, *assignments = [_text(cell.value) for cell in cells]
+        number, label, *assignments = [_text(cell.value) for cell in cells]
         if not number and not any(assignments):
             break
         if row_number > MAX_ROWS + 7:
             raise ValidationError(f'Таблица расстановки должна занимать до {MAX_ROWS} строк.')
         if any(cell.data_type == 'f' for cell in cells):
             raise ValidationError(f'Строка {row_number}. Замени формулы готовыми значениями.')
+        role = roles.get(label if multi else category)
+        if not role:
+            raise ValidationError(f'B{row_number}. Неизвестный вид техники.')
         number = number.removesuffix(' · Робот')
         for field, shift, value in zip('CD', SHIFT_COLUMNS, assignments):
             if len(value) > 400:
                 raise ValidationError(f'{field}{row_number}. В ячейке слишком длинное назначение.')
             if value and value != 'Не назначен':
-                records.append(ExcelSlot(number, shift, value, f'{field}{row_number}', exported=True))
+                records[role].append(ExcelSlot(number, shift, value, f'{field}{row_number}', exported=True))
     if not records:
         raise ValidationError('В выгрузке нет заполненных назначений по технике.')
-    return {role: records}, {}
+    return dict(records), {}
 
 
 

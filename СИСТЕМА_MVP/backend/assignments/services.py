@@ -421,11 +421,11 @@ def _validate_crew_equipment(equipment, role):
         )
 
 
-def _refresh_expired_watch_seats(plan):
+def _expired_watch_seats(plan, slots):
     """Refresh copied seats at shift end without touching an operator's draft edits."""
     now = timezone.now()
     if plan.work_date != production_work_date(now):
-        return 0
+        return []
     day_start, _ = production_day_bounds(plan.work_date)
     assignments = EquipmentAssignment.objects.filter(
         role=plan.role, status=AssignmentStatus.ACCEPTED, shift__isnull=True,
@@ -434,10 +434,10 @@ def _refresh_expired_watch_seats(plan):
         'equipment_id', 'shift_type', 'employee_id',
     ))
     if not expired:
-        return 0
+        return []
     active = set(assignments.within_watch(now).filter(ended_at__isnull=True).values_list('equipment_id', 'shift_type'))
     changed = []
-    for slot in plan.slots.filter(baseline_employee_id__in={person for _, _, person in expired}):
+    for slot in slots:
         key = (slot.equipment_id, slot.shift_type)
         if key in active or (*key, slot.baseline_employee_id) not in expired:
             continue
@@ -445,6 +445,11 @@ def _refresh_expired_watch_seats(plan):
             slot.employee_id = None
         slot.baseline_employee_id = None
         changed.append(slot)
+    return changed
+
+
+def _refresh_expired_watch_seats(plan):
+    changed = _expired_watch_seats(plan, plan.slots.filter(baseline_employee_id__isnull=False))
     CrewPlanSlot.objects.bulk_update(changed, ['employee', 'baseline_employee'])
     return len(changed)
 
@@ -480,6 +485,30 @@ def _sync_crew_draft_equipment_slots(plan, *, actor=None, bump_version=True):
     if not missing_equipment_ids and not removed_slot_count and not refreshed_count:
         return 0
 
+    used_employee_ids = set(
+        plan.slots.exclude(employee_id__isnull=True).values_list('employee_id', flat=True)
+    )
+    used_employee_ids.update(
+        plan.slots.exclude(secondary_employee_id__isnull=True).values_list(
+            'secondary_employee_id',
+            flat=True,
+        )
+    )
+    slots = _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, used_employee_ids)
+    CrewPlanSlot.objects.bulk_create(slots)
+    if (slots or removed_slot_count or refreshed_count) and bump_version:
+        plan.version += 1
+        update_fields = ['version', 'updated_at']
+        if actor is not None:
+            plan.updated_by = actor
+            update_fields.append('updated_by')
+        plan.save(update_fields=update_fields)
+    return len(slots) + removed_slot_count + refreshed_count
+
+
+def _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, used_employee_ids):
+    # Both the board and its read-only export inherit the same people on first open.
+    prepared = plan.housing_preparation_id is not None
     active_assignments = (
         EquipmentAssignment.objects.within_watch()
         .filter(
@@ -528,15 +557,6 @@ def _sync_crew_draft_equipment_slots(plan, *, actor=None, bump_version=True):
                 reported_employee__isnull=False,
             ).values_list('equipment_id', 'shift_type', 'reported_employee_id')
         }
-    used_employee_ids = set(
-        plan.slots.exclude(employee_id__isnull=True).values_list('employee_id', flat=True)
-    )
-    used_employee_ids.update(
-        plan.slots.exclude(secondary_employee_id__isnull=True).values_list(
-            'secondary_employee_id',
-            flat=True,
-        )
-    )
     slots = []
     for item in equipment:
         if item.id not in missing_equipment_ids:
@@ -567,15 +587,35 @@ def _sync_crew_draft_equipment_slots(plan, *, actor=None, bump_version=True):
                 baseline_secondary_employee_id=secondary_employee_id,
             ))
 
-    CrewPlanSlot.objects.bulk_create(slots)
-    if (slots or removed_slot_count or refreshed_count) and bump_version:
-        plan.version += 1
-        update_fields = ['version', 'updated_at']
-        if actor is not None:
-            plan.updated_by = actor
-            update_fields.append('updated_by')
-        plan.save(update_fields=update_fields)
-    return len(slots) + removed_slot_count + refreshed_count
+    return slots
+
+
+def crew_export_slots(plan, slots):
+    """Project the editable board without opening drafts or persisting slot changes."""
+    if plan.status not in (CrewPlanStatus.DRAFT, CrewPlanStatus.PREPARATION) or plan.preparation_transferred_at:
+        return slots
+    if plan.status == CrewPlanStatus.DRAFT and plan.work_date < production_work_date():
+        return slots
+    equipment = list(equipment_queryset_for_work_role(plan.role.code))
+    active = {item.pk for item in equipment}
+    slots = [slot for slot in slots if slot.equipment_id in active]
+    if not plan.housing_preparation_id:
+        _expired_watch_seats(plan, slots)
+    existing = {(slot.equipment_id, slot.shift_type) for slot in slots}
+    missing = {pk for pk in active if any((pk, shift) not in existing for shift in WorkShiftType.values)}
+    if missing:
+        used = {pk for slot in slots for pk in (slot.employee_id, slot.secondary_employee_id) if pk}
+        added = _missing_crew_slots(plan, equipment, missing, existing, used)
+        person_fields = ('employee', 'secondary_employee', 'reported_employee')
+        people = Employee.objects.select_related(
+            'personnel_position', 'contractor_organization', 'base_specialization', 'work_schedule',
+        ).in_bulk({pk for slot in added for field in person_fields if (pk := getattr(slot, field + '_id'))})
+        for slot in added:
+            for field in person_fields:
+                if pk := getattr(slot, field + '_id'):
+                    setattr(slot, field, people[pk])
+        slots.extend(added)
+    return slots
 
 
 @transaction.atomic

@@ -422,7 +422,7 @@ function createDeputyRuntime(options = {}) {
         innerWidth: 1280,
         innerHeight: 720,
         fetch: fetchStub,
-        location: {reload() {}},
+        location: {href: "https://localhost/deputy-mining-manager/", hash: "", reload() {}},
         getComputedStyle() {
             return {getPropertyValue() { return ""; }};
         },
@@ -454,6 +454,7 @@ function createDeputyRuntime(options = {}) {
         {
             window,
             document,
+            location: window.location,
             navigator: {},
             console,
             URL,
@@ -612,6 +613,17 @@ test("sidebar presence shows the connection status without app badges", () => {
 
     assert.equal(card.querySelector(".application-presence__line").querySelector("b").textContent, "Нет связи");
     assert.equal(card.querySelector(".application-presence__clients"), null);
+});
+
+test("Excel link keeps the plan URL when the machine list is filtered", () => {
+    const payload = planningPayload();
+    const runtime = createDeputyRuntime({locked: false, payload});
+    const link = runtime.root.querySelector("[data-export-excel]");
+    runtime.searchInput.value = "99999";
+    runtime.searchInput.dispatchEvent({type: "input"});
+    assert.equal(link.href, payload.endpoints.export);
+    assert.equal(link.getAttribute("aria-disabled"), "false");
+    assert.equal(runtime.fetchCalls.length, 0);
 });
 
 test("expired extensions leave the other deputy's open sidebar", () => {

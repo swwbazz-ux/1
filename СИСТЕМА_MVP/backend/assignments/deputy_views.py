@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 import re
 from datetime import date
 from functools import wraps
@@ -77,6 +78,7 @@ from .services import (
     CREW_SLOT_POSITION_PRIMARY,
     CREW_SLOT_POSITION_SECONDARY,
     crew_bookings_on_other_equipment,
+    crew_export_slots,
     crew_specialization_choices,
     eligible_crew_employee_ids,
     employee_matches_work_role,
@@ -606,7 +608,7 @@ def _crew_category_navigation(work_date, *, housing=None):
     return categories
 
 
-def build_crew_plan_payload(plan, *, deputy=None):
+def build_crew_plan_payload(plan, *, deputy=None, for_export=False):
     from settlement.watch_arrival_transfer import watch_publication_context
 
     housing = plan.housing_preparation if plan and plan.housing_preparation_id else None
@@ -652,14 +654,18 @@ def build_crew_plan_payload(plan, *, deputy=None):
             'reported_employee__base_specialization',
         )
         .order_by('equipment__garage_number', 'shift_type')
-    )
+    ) if plan.pk else []
+    if for_export:
+        slots = crew_export_slots(plan, slots)
+        if not slots:
+            return {'rows': [], 'summary': {}}
     assigned_employee_ids = {
         employee_id
         for slot in slots
         for employee_id in (slot.employee_id, slot.secondary_employee_id, slot.reported_employee_id)
         if employee_id
     }
-    if not housing:
+    if not housing and not for_export:
         expire_due_temporary_work_transfers()
     eligible_employee_ids = eligible_crew_employee_ids(plan.role.code)
     secondary_eligible_employee_ids = _secondary_eligible_employee_ids(plan.role.code, eligible_employee_ids)
@@ -668,7 +674,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
     other_bookings = {} if plan.status == CrewPlanStatus.SUPERSEDED else crew_bookings_on_other_equipment(plan)
     other_role_assignment_employee_ids = set(other_bookings)
     today = production_work_date()
-    watch_publication = None if housing else watch_publication_context(plan)
+    watch_publication = None if housing or for_export else watch_publication_context(plan)
     editable = plan.status == CrewPlanStatus.DRAFT and (
         plan.work_date >= today or watch_publication and today.isoformat() <= watch_publication['ends_on']
     )
@@ -678,6 +684,8 @@ def build_crew_plan_payload(plan, *, deputy=None):
     if housing:
         editable = housing.state != housing.State.ARCHIVED and plan.preparation_transferred_at is None
         can_publish = can_transfer_housing_crew(plan, housing, today) and bool(assigned_employee_ids)
+    if for_export:
+        editable = False  # Printed rows need no picker, transfer forms, or online presence.
     eligible_employees = []
     transfer_candidates = []
     factual_candidates = []
@@ -737,13 +745,15 @@ def build_crew_plan_payload(plan, *, deputy=None):
     for slot in slots:
         slot_map[(slot.equipment_id, slot.shift_type)] = slot
 
-    payload_employee_ids = set(all_eligible_employee_ids) | assigned_employee_ids
+    payload_employee_ids = set(assigned_employee_ids)
+    if not for_export:
+        payload_employee_ids.update(all_eligible_employee_ids)
     payload_employee_ids.update(employee.id for employee in transfer_candidates)
     payload_employee_ids.update(employee.id for employee in factual_candidates)
     watch_deputy = seat_holder(housing.incoming_watch_seat) if housing else deputy
     extensions = _deputy_extensions(
         watch_deputy, plan.work_date, employee_ids=payload_employee_ids,
-    ) if watch_deputy else {}
+    ) if watch_deputy and not for_export else {}
     profiles = watch_profiles_on_date(plan.work_date, payload_employee_ids)
     if brigades != ALL_BRIGADES:
         eligible_employees = [employee for employee in eligible_employees
@@ -751,7 +761,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
         transfer_candidates = [employee for employee in transfer_candidates if _in_deputy_roster(employee, brigades, extensions, profiles)]
         factual_candidates = [employee for employee in factual_candidates if _in_deputy_roster(employee, brigades, extensions, profiles)]
     visible_ids = assigned_employee_ids | {employee.pk for employee in eligible_employees}
-    presence_by_employee = application_presence_by_employee_ids(visible_ids)
+    presence_by_employee = {} if for_export else application_presence_by_employee_ids(visible_ids)
     reported_employees = {
         slot.reported_employee_id: slot.reported_employee for slot in slots if slot.reported_employee_id
     }
@@ -978,6 +988,16 @@ def build_crew_plan_payload(plan, *, deputy=None):
             'slots': row_slots,
         })
 
+    summary = {
+        'equipment_total': len(rows),
+        'assigned_count': assigned_count,
+        'secondary_assigned_count': secondary_assigned_count,
+        'unfilled_count': unfilled_count,
+        'conflict_count': conflict_count,
+        'changed_count': changed_count,
+    }
+    if for_export:
+        return {'rows': rows, 'summary': summary}
 
     factual_specializations = effective_specializations_by_employee_id(factual_candidates, infer_from_position=True)
     brigade_filters = list(ALL_BRIGADES)
@@ -1028,14 +1048,7 @@ def build_crew_plan_payload(plan, *, deputy=None):
             'export': reverse('deputy_mining_manager_export', args=[plan.id]),
             'temporary_transfer_request': '' if housing else reverse('deputy_mining_manager_temporary_transfer_request'),
         },
-        'summary': {
-            'equipment_total': len(rows),
-            'assigned_count': assigned_count,
-            'secondary_assigned_count': secondary_assigned_count,
-            'unfilled_count': unfilled_count,
-            'conflict_count': conflict_count,
-            'changed_count': changed_count,
-        },
+        'summary': summary,
         'employees': [
             _employee_payload(
                 employee,
@@ -1191,8 +1204,52 @@ def _style_merged_range(sheet, cell_range, *, fill, font, alignment, border):
     return anchor
 
 
+def _crew_export_plans(plan):
+    """One source per category, ordered like the board. Never open a draft on download."""
+    roles = Role.objects.filter(is_active=True, code__in=CATEGORY_LABELS).in_bulk(field_name='code')
+    roles[plan.role.code] = plan.role
+    plans = CrewPlan.objects.filter(
+        work_date=plan.work_date, housing_preparation_id=plan.housing_preparation_id,
+        role__code__in=CATEGORY_LABELS,
+    ).select_related('role', 'housing_preparation')
+    if plan.housing_preparation_id:
+        plans = plans.filter(status=CrewPlanStatus.PREPARATION)
+    elif plan.status == CrewPlanStatus.SUPERSEDED:
+        # Only revisions already published at the instant of this archived snapshot.
+        plans = plans.filter(status__in=[CrewPlanStatus.PUBLISHED, CrewPlanStatus.SUPERSEDED],
+                             published_at__lte=plan.published_at) if plan.published_at else plans.none()
+    elif plan.status == CrewPlanStatus.PUBLISHED:
+        plans = plans.filter(status=CrewPlanStatus.PUBLISHED)
+    else:
+        plans = plans.filter(status__in=[CrewPlanStatus.DRAFT, CrewPlanStatus.PUBLISHED])
+    selected = {}
+    for item in plans.order_by('-revision'):
+        if item.role.code not in selected or item.status == CrewPlanStatus.DRAFT:
+            selected[item.role.code] = item
+    selected[plan.role.code] = plan
+    # Immediately after publishing, the button points to the approved revision.
+    # Fill unopened tabs from active assignments only, never from unapproved edits.
+    include_live = plan.status == CrewPlanStatus.PUBLISHED and plan.work_date == production_work_date()
+    for code in CATEGORY_LABELS:
+        if code in selected:
+            yield selected[code]
+        elif code in roles and (include_live or plan.status in (CrewPlanStatus.DRAFT, CrewPlanStatus.PREPARATION)):
+            yield CrewPlan(
+                work_date=plan.work_date, role=roles[code], housing_preparation=plan.housing_preparation,
+                status=CrewPlanStatus.PREPARATION if plan.housing_preparation_id else CrewPlanStatus.DRAFT,
+            )
+
+
 def build_deputy_crew_plan_workbook(plan, *, actor):
-    payload = build_crew_plan_payload(plan)
+    rows = []
+    summary = Counter()
+    includes_live = False
+    for source in _crew_export_plans(plan):
+        payload = build_crew_plan_payload(source, for_export=True)
+        if plan.status == CrewPlanStatus.PUBLISHED and not source.pk and payload['rows']:
+            includes_live = True
+        summary.update(payload['summary'])
+        rows.extend((CATEGORY_LABELS[source.role.code], row) for row in payload['rows'])
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = 'Расстановка'
@@ -1226,7 +1283,7 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
 
     title = _style_merged_range(
         sheet,
-        'A1:E1',
+        'A1:F1',
         fill=title_fill,
         font=Font(name='Arial', size=18, bold=True, color=colors['white']),
         alignment=Alignment(horizontal='left', vertical='center'),
@@ -1237,15 +1294,14 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
 
     subtitle = _style_merged_range(
         sheet,
-        'A2:E2',
+        'A2:F2',
         fill=PatternFill('solid', fgColor=colors['ink']),
         font=Font(name='Arial', size=11, bold=True, color='DFF5EA'),
         alignment=Alignment(horizontal='left', vertical='center'),
         border=Border(bottom=Side(style='medium', color=colors['green'])),
     )
-    subtitle.value = _excel_text(
-        f"{payload['role']['category_label']} · дата расстановки {plan.work_date:%d.%m.%Y}"
-    )
+    scope = plan.housing_preparation.incoming_watch_name if plan.housing_preparation_id else 'Вся техника'
+    subtitle.value = _excel_text(f'{scope} · дата расстановки {plan.work_date:%d.%m.%Y}')
     sheet.row_dimensions[2].height = 22
 
     status_fill, status_color = {
@@ -1255,12 +1311,15 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
     }.get(plan.status, (panel_soft_fill, colors['muted']))
     metadata_alignment = Alignment(horizontal='left', vertical='center')
     metadata_font = Font(name='Arial', size=10, bold=True, color=colors['ink'])
+    status = plan.get_status_display()
+    if includes_live:
+        status += ' + действующие назначения'
     metadata_ranges = (
-        ('A3:B3', panel_fill, metadata_font, f"Категория: {payload['role']['category_label']}"),
-        ('C3:D3', status_fill, Font(name='Arial', size=10, bold=True, color=status_color), f"Статус: {plan.get_status_display()}"),
-        ('E3', panel_fill, metadata_font, f"Ревизия: {plan.revision} · версия: {plan.version}"),
+        ('A3:B3', panel_fill, metadata_font, 'Все виды техники'),
+        ('C3:D3', status_fill, Font(name='Arial', size=10, bold=True, color=status_color), f"Статус: {status}"),
+        ('E3:F3', panel_fill, metadata_font, f"Видов техники: {len({label for label, _ in rows})}"),
         (
-            'A4:E4',
+            'A4:F4',
             panel_fill,
             metadata_font,
             f"Сформировал: {actor.full_name or 'Пользователь'}   ·   "
@@ -1280,10 +1339,9 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
     sheet.row_dimensions[3].height = 23
     sheet.row_dimensions[4].height = 23
 
-    summary = payload['summary']
     summary_cell = _style_merged_range(
         sheet,
-        'A5:E5',
+        'A5:F5',
         fill=green_soft_fill,
         font=Font(name='Arial', size=10, bold=True, color=colors['green']),
         alignment=Alignment(horizontal='left', vertical='center'),
@@ -1294,7 +1352,8 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
     )
     summary_cell.value = (
         f"Техника: {summary['equipment_total']}    "
-        f"Назначено: {summary['assigned_count']}    "
+        f"Основных мест занято: {summary['assigned_count']}    "
+        f"Дополнительных: {summary['secondary_assigned_count']}    "
         f"Не заполнено: {summary['unfilled_count']}    "
         f"Конфликты: {summary['conflict_count']}    "
         f"Изменено: {summary['changed_count']}"
@@ -1302,7 +1361,7 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
     sheet.row_dimensions[5].height = 24
     sheet.row_dimensions[6].height = 8
 
-    headers = ('Техника', 'Модель', 'Первая смена', 'Вторая смена', 'Примечание')
+    headers = ('Техника', 'Вид техники', 'Первая смена', 'Вторая смена', 'Модель', 'Примечание')
     for column, header in enumerate(headers, start=1):
         cell = sheet.cell(DEPUTY_XLSX_TABLE_HEADER_ROW, column, header)
         cell.fill = green_fill
@@ -1312,7 +1371,10 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
     sheet.row_dimensions[DEPUTY_XLSX_TABLE_HEADER_ROW].height = 28
 
     data_start_row = DEPUTY_XLSX_TABLE_HEADER_ROW + 1
-    for row_index, row in enumerate(payload['rows'], start=data_start_row):
+    widths = {'A': 14, 'B': 23, 'C': 35, 'D': 35, 'E': 21, 'F': 24}
+    previous_category = None
+    section_border = Border(left=thin, right=thin, top=Side(style='medium', color=colors['green']), bottom=thin)
+    for row_index, (category, row) in enumerate(rows, start=data_start_row):
         equipment = row['equipment']
         slots = {slot['shift_type']: slot for slot in row['slots']}
         day_slot = slots.get(WorkShiftType.SHIFT_1, {})
@@ -1325,9 +1387,10 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
                 issues.append(f"{slot.get('label') or 'Смена'}: {slot['issue']}")
         values = (
             _excel_text(equipment.get('label')),
-            _excel_text(equipment.get('model_label') or equipment.get('type_label')),
+            category,
             _crew_slot_excel_value(day_slot),
             _crew_slot_excel_value(night_slot),
+            _excel_text(equipment.get('model_label') or equipment.get('type_label')),
             _excel_text('\n'.join(issues)),
         )
         base_fill = panel_fill if (row_index - data_start_row) % 2 == 0 else PatternFill('solid', fgColor='FFFFFF')
@@ -1340,32 +1403,36 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
                 vertical='center',
                 wrap_text=True,
             )
-            cell.border = table_border
+            cell.border = section_border if category != previous_category else table_border
+        if category != previous_category:
+            sheet.cell(row_index, 2).fill = green_soft_fill
+            sheet.cell(row_index, 2).font = metadata_font
+        previous_category = category
         for column, slot in ((3, day_slot), (4, night_slot)):
             cell = sheet.cell(row_index, column)
             if slot.get('conflict'):
                 cell.fill = red_fill
                 cell.font = Font(name='Arial', size=9, bold=True, color=colors['red'])
-            elif not slot.get('employee'):
+            elif not slot.get('employee') and not slot.get('reported_name'):
                 cell.fill = yellow_fill
                 cell.font = Font(name='Arial', size=9, italic=True, color='8A5B00')
         if issues:
-            sheet.cell(row_index, 5).fill = red_fill
-            sheet.cell(row_index, 5).font = Font(name='Arial', size=9, bold=True, color=colors['red'])
-        sheet.row_dimensions[row_index].height = (
-            58
-            if day_slot.get('secondary_employee') or night_slot.get('secondary_employee')
-            else 34
+            sheet.cell(row_index, 6).fill = red_fill
+            sheet.cell(row_index, 6).font = Font(name='Arial', size=9, bold=True, color=colors['red'])
+        # A second seat and long names can span more than five lines on paper.
+        lines = max(
+            sum(max(1, (len(line) + width - 3) // (width - 2)) for line in value.split('\n'))
+            for value, width in zip(values, widths.values())
         )
+        sheet.row_dimensions[row_index].height = min(409, max(34, 5 + 13 * lines))
 
     last_row = max(DEPUTY_XLSX_TABLE_HEADER_ROW, sheet.max_row)
-    widths = {'A': 16, 'B': 23, 'C': 34, 'D': 34, 'E': 24}
     for column, width in widths.items():
         sheet.column_dimensions[column].width = width
 
     sheet.freeze_panes = f'C{data_start_row}'
-    sheet.auto_filter.ref = f'A{DEPUTY_XLSX_TABLE_HEADER_ROW}:E{last_row}'
-    sheet.print_area = f'A1:E{last_row}'
+    sheet.auto_filter.ref = f'A{DEPUTY_XLSX_TABLE_HEADER_ROW}:F{last_row}'
+    sheet.print_area = f'A1:F{last_row}'
     sheet.print_title_rows = f'{DEPUTY_XLSX_TABLE_HEADER_ROW}:{DEPUTY_XLSX_TABLE_HEADER_ROW}'
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
     sheet.page_setup.orientation = sheet.ORIENTATION_LANDSCAPE
@@ -1384,15 +1451,14 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
 
 
 def _deputy_crew_plan_filename(plan):
-    category = TARGET_ROLE_LABELS.get(plan.role.code, plan.role.name).replace(' ', '_')
     status = {
         CrewPlanStatus.DRAFT: 'черновик',
         CrewPlanStatus.PREPARATION: 'подготовка',
         CrewPlanStatus.PUBLISHED: 'опубликовано',
         CrewPlanStatus.SUPERSEDED: 'архив',
     }.get(plan.status, plan.status)
-    localized = f'Расстановка_{category}_{plan.work_date:%Y-%m-%d}_{status}.xlsx'
-    ascii_name = f'crew_plan_{plan.role.code}_{plan.work_date:%Y-%m-%d}_r{plan.revision}.xlsx'
+    localized = f'Расстановка_вся_техника_{plan.work_date:%Y-%m-%d}_{status}.xlsx'
+    ascii_name = f'crew_plan_all_{plan.work_date:%Y-%m-%d}_{plan.status}.xlsx'
     return ascii_name, localized
 
 

@@ -2244,6 +2244,140 @@ class DeputyPlanningViewTests(TestCase):
             ['2', '10'],
         )
 
+    def test_excel_export_all_categories_from_any_tab_without_creating_plans(self):
+        from .crew_categories import CATEGORY_LABELS
+        from .crew_excel_import import read_crew_excel
+
+        call_command('prepare_deputy_fleet')
+        machine = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'),
+                                           garage_number='Экскаватор № 1')
+        operator, _ = self.create_employee_with_access(
+            'Машинист Александр Викторович', self.excavator_role, phone='+79000000012',
+            access_code='210012', position='Машинист экскаватора',
+        )
+        excavators, _ = get_or_create_crew_draft(role=self.excavator_role, actor=self.deputy)
+        excavators.slots.filter(equipment=machine, shift_type='night').update(employee=operator)
+        self.assertFalse(CrewPlan.objects.filter(role=self.driver_role).exists())
+        before = list(CrewPlanSlot.objects.order_by('pk').values())
+        response = self.client.get(reverse('deputy_mining_manager_export', args=[excavators.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(CrewPlan.objects.count(), 1)
+        self.assertEqual(list(CrewPlanSlot.objects.order_by('pk').values()), before)
+        workbook = load_workbook(BytesIO(response.content))
+        self.assertEqual(workbook.sheetnames, ['Расстановка'])
+        sheet = workbook.active
+        rows = list(sheet.iter_rows(min_row=8, values_only=True))
+        self.assertEqual(list(dict.fromkeys(r[1] for r in rows)), list(CATEGORY_LABELS.values()))
+        self.assertEqual(len(rows), len({r[:2] for r in rows}))
+        self.assertEqual(len(rows), Equipment.objects.filter(is_active=True).count())
+        self.assertEqual(sheet.auto_filter.ref, f'A7:F{len(rows) + 7}')
+        self.assertIn(f'Техника: {len(rows)} ', sheet['A5'].value)
+        self.assertIn('Основных мест занято: 2 ', sheet['A5'].value)
+        self.assertIn(('007', 'Вахтовые автобусы'), [r[:2] for r in rows])
+        grouped, _ = read_crew_excel(response.content, allow_export=True)
+        self.assertEqual(set(grouped), {'driver', 'excavator_operator'})
+        self.assertIn(self.driver.full_name, grouped['driver'][0].value)
+        self.assertEqual(grouped['driver'][0].shift, 'day')
+        self.assertEqual(grouped['excavator_operator'][0].number, '1')
+        self.assertEqual(grouped['excavator_operator'][0].shift, 'night')
+        self.assertIn(operator.full_name, grouped['excavator_operator'][0].value)
+        trucks = self.create_draft()
+        from_trucks = self.client.get(reverse('deputy_mining_manager_export', args=[trucks.pk]))
+        self.assertEqual(list(load_workbook(BytesIO(from_trucks.content)).active.iter_rows(
+            min_row=8, values_only=True)), rows)
+        trucks.slots.filter(employee=self.driver).update(employee=None)
+        again = self.client.get(reverse('deputy_mining_manager_export', args=[excavators.pk]))
+        self.assertNotIn('driver', read_crew_excel(again.content, allow_export=True)[0])
+
+    def test_excel_export_separates_housing_from_current_and_other_arrivals(self):
+        from .crew_excel_import import read_crew_excel
+
+        _, board, incoming, _, _, _ = self.housing_workspaces()
+        current = self.create_draft()
+        prepared = self.housing_plan(board)
+        prepared.slots.filter(equipment=self.truck_2, shift_type='night').update(employee=incoming)
+        Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'), garage_number='3')
+        other, _ = get_or_create_crew_draft(role=self.excavator_role, actor=self.deputy)
+        other.slots.filter(shift_type='day').update(reported_employee=self.driver)
+        response = self.client.get(reverse('deputy_mining_manager_export', args=[prepared.pk]))
+        grouped, _ = read_crew_excel(response.content, allow_export=True)
+        self.assertEqual(list(grouped), ['driver'])
+        self.assertEqual(len(grouped['driver']), 1)
+        self.assertIn(incoming.full_name, grouped['driver'][0].value)
+        sheet = load_workbook(BytesIO(response.content)).active
+        self.assertEqual(sheet['B10'].value, 'Экскаваторы')
+        self.assertEqual(sheet['C10'].value, 'Не назначен')
+        self.assertEqual(CrewPlan.objects.filter(housing_preparation=board).count(), 1)
+        daily = self.client.get(reverse('deputy_mining_manager_export', args=[current.pk]))
+        grouped, _ = read_crew_excel(daily.content, allow_export=True)
+        self.assertEqual(len(grouped['driver']), 1)
+        self.assertIn(self.driver.full_name, grouped['driver'][0].value)
+        self.assertIn(self.driver.full_name, grouped['excavator_operator'][0].value)
+
+    def test_excel_export_published_excludes_pending_edits_and_unrelated_dates(self):
+        published = self.create_draft()
+        self.publish(published)
+        machine = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'),
+                                           garage_number='3')
+        for delta, status, revision in ((0, CrewPlanStatus.PUBLISHED, 1), (0, CrewPlanStatus.DRAFT, 2),
+                                        (-1, CrewPlanStatus.PUBLISHED, 1)):
+            plan = CrewPlan.objects.create(work_date=published.work_date + timedelta(days=delta),
+                                           role=self.excavator_role, status=status, revision=revision)
+            CrewPlanSlot.objects.create(plan=plan, equipment=machine, shift_type='night',
+                                        employee=self.driver if delta or revision == 2 else None)
+        response = self.client.get(reverse('deputy_mining_manager_export', args=[published.pk]))
+        sheet = load_workbook(BytesIO(response.content)).active
+        self.assertEqual(sheet.max_row, 10)
+        self.assertEqual(sheet['B10'].value, 'Экскаваторы')
+        self.assertEqual(sheet['D10'].value, 'Не назначен')
+
+    def test_excel_export_after_publication_keeps_unopened_fleet_and_excludes_other_drafts(self):
+        plan = self.create_draft()
+        self.publish(plan)
+        call_command('prepare_deputy_fleet')
+        bus, _ = get_or_create_crew_draft(role='crew_bus', actor=self.deputy)
+        bus.slots.filter(shift_type='day').update(reported_employee=self.driver)
+        response = self.client.get(reverse('deputy_mining_manager_export', args=[plan.pk]))
+        sheet = load_workbook(BytesIO(response.content)).active
+        rows = list(sheet.iter_rows(min_row=8, values_only=True))
+        self.assertIn('Статус: Опубликован', sheet['C3'].value)
+        self.assertIn('Катки', {r[1] for r in rows})
+        self.assertEqual([r[2] for r in rows if r[1] == 'Вахтовые автобусы'], ['Не назначен'] * 3)
+        self.assertFalse(CrewPlan.objects.filter(role__code='crew_roller').exists())
+
+    def test_excel_export_archive_uses_only_revisions_published_at_that_time(self):
+        point = timezone.now()
+        day = production_work_date() - timedelta(days=1)
+        plan = CrewPlan.objects.create(work_date=day, role=self.driver_role, status=CrewPlanStatus.SUPERSEDED,
+                                       published_at=point)
+        machine = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'),
+                                           garage_number='3')
+        for revision, delta, status in ((1, -1, CrewPlanStatus.SUPERSEDED), (2, 1, CrewPlanStatus.PUBLISHED)):
+            other = CrewPlan.objects.create(
+                work_date=day, role=self.excavator_role, status=status, revision=revision,
+                published_at=point + timedelta(minutes=delta),
+            )
+            CrewPlanSlot.objects.create(plan=other, equipment=machine, shift_type='night',
+                                        reported_employee=self.driver if revision == 1 else None)
+        response = self.client.get(reverse('deputy_mining_manager_export', args=[plan.pk]))
+        sheet = load_workbook(BytesIO(response.content)).active
+        self.assertEqual(sheet.max_row, 8)
+        self.assertIn(self.driver.full_name, sheet['D8'].value)
+
+    def test_previous_watch_import_keeps_single_category_export_compatibility(self):
+        from .crew_excel_import import read_crew_excel
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet['A3'] = 'Категория: Самосвалы'
+        sheet['A7'], sheet['C7'], sheet['D7'] = 'Техника', 'Первая смена', 'Вторая смена'
+        sheet['A8'], sheet['B8'], sheet['C8'] = 'Т-01', 'БелАЗ', self.driver.full_name
+        data = BytesIO()
+        workbook.save(data)
+        rows, _ = read_crew_excel(data.getvalue(), allow_export=True)
+        self.assertEqual(list(rows), ['driver'])
+        self.assertEqual(rows['driver'][0].number, 'Т-01')
+
     def test_excel_export_contains_current_draft_and_is_ready_for_print(self):
         plan = self.create_draft()
         _response, plan = self.autosave_slot(
@@ -2263,7 +2397,7 @@ class DeputyPlanningViewTests(TestCase):
             response['Content-Type'],
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         )
-        self.assertIn('attachment; filename="crew_plan_driver_', response['Content-Disposition'])
+        self.assertIn('attachment; filename="crew_plan_all_', response['Content-Disposition'])
         self.assertIn("filename*=UTF-8''", response['Content-Disposition'])
         self.assertEqual(response['Cache-Control'], 'private, no-store, max-age=0')
         workbook = load_workbook(BytesIO(response.content))
@@ -2285,7 +2419,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(sheet.page_setup.fitToHeight, 0)
         self.assertEqual(sheet.freeze_panes, 'C8')
         self.assertEqual(sheet.print_title_rows, '$7:$7')
-        self.assertIn('$A$1:$E$', str(sheet.print_area))
+        self.assertIn('$A$1:$F$', str(sheet.print_area))
         self.assertEqual(sheet.oddFooter.center.text, 'Страница &P из &N')
 
     def test_excel_export_never_turns_employee_text_into_formula(self):
