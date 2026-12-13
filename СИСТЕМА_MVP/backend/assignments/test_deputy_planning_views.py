@@ -2240,7 +2240,7 @@ class DeputyPlanningViewTests(TestCase):
         )
         sheet = load_workbook(BytesIO(export_response.content))['Расстановка']
         self.assertEqual(
-            [sheet.cell(row_index, 1).value for row_index in range(8, sheet.max_row + 1)],
+            [sheet.cell(row_index, 1).value for row_index in range(3, sheet.max_row + 1)],
             ['2', '10'],
         )
 
@@ -2266,13 +2266,13 @@ class DeputyPlanningViewTests(TestCase):
         workbook = load_workbook(BytesIO(response.content))
         self.assertEqual(workbook.sheetnames, ['Расстановка'])
         sheet = workbook.active
-        rows = list(sheet.iter_rows(min_row=8, values_only=True))
+        rows = list(sheet.iter_rows(min_row=3, values_only=True))
         self.assertEqual(list(dict.fromkeys(r[1] for r in rows)), list(CATEGORY_LABELS.values()))
         self.assertEqual(len(rows), len({r[:2] for r in rows}))
         self.assertEqual(len(rows), Equipment.objects.filter(is_active=True).count())
-        self.assertEqual(sheet.auto_filter.ref, f'A7:F{len(rows) + 7}')
-        self.assertIn(f'Техника: {len(rows)} ', sheet['A5'].value)
-        self.assertIn('Основных мест занято: 2 ', sheet['A5'].value)
+        self.assertEqual(sheet.auto_filter.ref, f'A2:D{len(rows) + 2}')
+        self.assertEqual(sheet.max_column, 4)
+        self.assertEqual(sum(bool(name) for row in rows for name in row[2:]), 2)
         self.assertIn(('007', 'Вахтовые автобусы'), [r[:2] for r in rows])
         grouped, _ = read_crew_excel(response.content, allow_export=True)
         self.assertEqual(set(grouped), {'driver', 'excavator_operator'})
@@ -2284,7 +2284,7 @@ class DeputyPlanningViewTests(TestCase):
         trucks = self.create_draft()
         from_trucks = self.client.get(reverse('deputy_mining_manager_export', args=[trucks.pk]))
         self.assertEqual(list(load_workbook(BytesIO(from_trucks.content)).active.iter_rows(
-            min_row=8, values_only=True)), rows)
+            min_row=3, values_only=True)), rows)
         trucks.slots.filter(employee=self.driver).update(employee=None)
         again = self.client.get(reverse('deputy_mining_manager_export', args=[excavators.pk]))
         self.assertNotIn('driver', read_crew_excel(again.content, allow_export=True)[0])
@@ -2305,8 +2305,8 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(len(grouped['driver']), 1)
         self.assertIn(incoming.full_name, grouped['driver'][0].value)
         sheet = load_workbook(BytesIO(response.content)).active
-        self.assertEqual(sheet['B10'].value, 'Экскаваторы')
-        self.assertEqual(sheet['C10'].value, 'Не назначен')
+        self.assertEqual(sheet['B5'].value, 'Экскаваторы')
+        self.assertIsNone(sheet['C5'].value)
         self.assertEqual(CrewPlan.objects.filter(housing_preparation=board).count(), 1)
         daily = self.client.get(reverse('deputy_mining_manager_export', args=[current.pk]))
         grouped, _ = read_crew_excel(daily.content, allow_export=True)
@@ -2327,9 +2327,9 @@ class DeputyPlanningViewTests(TestCase):
                                         employee=self.driver if delta or revision == 2 else None)
         response = self.client.get(reverse('deputy_mining_manager_export', args=[published.pk]))
         sheet = load_workbook(BytesIO(response.content)).active
-        self.assertEqual(sheet.max_row, 10)
-        self.assertEqual(sheet['B10'].value, 'Экскаваторы')
-        self.assertEqual(sheet['D10'].value, 'Не назначен')
+        self.assertEqual(sheet.max_row, 5)
+        self.assertEqual(sheet['B5'].value, 'Экскаваторы')
+        self.assertIsNone(sheet['D5'].value)
 
     def test_excel_export_after_publication_keeps_unopened_fleet_and_excludes_other_drafts(self):
         plan = self.create_draft()
@@ -2339,10 +2339,10 @@ class DeputyPlanningViewTests(TestCase):
         bus.slots.filter(shift_type='day').update(reported_employee=self.driver)
         response = self.client.get(reverse('deputy_mining_manager_export', args=[plan.pk]))
         sheet = load_workbook(BytesIO(response.content)).active
-        rows = list(sheet.iter_rows(min_row=8, values_only=True))
-        self.assertIn('Статус: Опубликован', sheet['C3'].value)
+        rows = list(sheet.iter_rows(min_row=3, values_only=True))
+        self.assertIn('Опубликован', sheet.parent.properties.contentStatus)
         self.assertIn('Катки', {r[1] for r in rows})
-        self.assertEqual([r[2] for r in rows if r[1] == 'Вахтовые автобусы'], ['Не назначен'] * 3)
+        self.assertEqual([r[2] for r in rows if r[1] == 'Вахтовые автобусы'], [None] * 3)
         self.assertFalse(CrewPlan.objects.filter(role__code='crew_roller').exists())
 
     def test_excel_export_archive_uses_only_revisions_published_at_that_time(self):
@@ -2361,8 +2361,8 @@ class DeputyPlanningViewTests(TestCase):
                                         reported_employee=self.driver if revision == 1 else None)
         response = self.client.get(reverse('deputy_mining_manager_export', args=[plan.pk]))
         sheet = load_workbook(BytesIO(response.content)).active
-        self.assertEqual(sheet.max_row, 8)
-        self.assertIn(self.driver.full_name, sheet['D8'].value)
+        self.assertEqual(sheet.max_row, 3)
+        self.assertIn(self.driver.full_name, sheet['D3'].value)
 
     def test_previous_watch_import_keeps_single_category_export_compatibility(self):
         from .crew_excel_import import read_crew_excel
@@ -2377,6 +2377,23 @@ class DeputyPlanningViewTests(TestCase):
         rows, _ = read_crew_excel(data.getvalue(), allow_export=True)
         self.assertEqual(list(rows), ['driver'])
         self.assertEqual(rows['driver'][0].number, 'Т-01')
+
+    def test_previous_watch_import_keeps_previous_all_equipment_export(self):
+        from .crew_excel_import import read_crew_excel
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet['A3'] = 'Все виды техники'
+        sheet['A7'], sheet['B7'] = 'Техника', 'Вид техники'
+        sheet['C7'], sheet['D7'] = 'Первая смена', 'Вторая смена'
+        sheet.append(['01', 'Самосвалы', self.driver.full_name, 'Не назначен'])
+        sheet.append(['01', 'Экскаваторы', 'Не назначен', 'Иванов Пётр Сергеевич'])
+        data = BytesIO()
+        workbook.save(data)
+        rows, _ = read_crew_excel(data.getvalue(), allow_export=True)
+        self.assertEqual([(key, slot.address, slot.shift) for key in rows for slot in rows[key]], [
+            ('driver', 'C8', 'day'), ('excavator_operator', 'D9', 'night'),
+        ])
 
     def test_excel_export_contains_current_draft_and_is_ready_for_print(self):
         plan = self.create_draft()
@@ -2402,25 +2419,30 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(response['Cache-Control'], 'private, no-store, max-age=0')
         workbook = load_workbook(BytesIO(response.content))
         sheet = workbook['Расстановка']
-        self.assertEqual(sheet['A1'].value, 'COPPER RESOURCES · РАССТАНОВКА ПО ТЕХНИКЕ')
-        self.assertIn('Статус: Черновик', sheet['C3'].value)
+        self.assertEqual(sheet['A1'].value.date(), plan.work_date)
+        self.assertEqual([cell.value for cell in sheet[2]], ['№', 'Вид техники', 'День', 'Ночь'])
+        self.assertTrue(sheet.page_setup.blackAndWhite)
+        for row in sheet.iter_rows(min_row=2):
+            for cell in row:
+                self.assertIsNone(cell.fill.patternType)
+                self.assertEqual(cell.font.name, 'Times New Roman')
+                self.assertEqual(cell.border.bottom.style, 'thin')
+        self.assertEqual(workbook.properties.contentStatus, 'Черновик')
         rows_by_equipment = {
             sheet.cell(row_index, 1).value: row_index
-            for row_index in range(8, sheet.max_row + 1)
+            for row_index in range(3, sheet.max_row + 1)
         }
         truck_2_row = rows_by_equipment['Т-02']
-        self.assertEqual(sheet.cell(truck_2_row, 3).value, 'Не назначен')
-        self.assertIn('Иванов Сергей Петрович', sheet.cell(truck_2_row, 4).value)
-        self.assertIn('Таб. № Т-001', sheet.cell(truck_2_row, 4).value)
-        self.assertIn('Бригада 1', sheet.cell(truck_2_row, 4).value)
-        self.assertEqual(sheet.page_setup.orientation, 'landscape')
+        self.assertIsNone(sheet.cell(truck_2_row, 3).value)
+        self.assertEqual(sheet.cell(truck_2_row, 4).value, 'Иванов Сергей Петрович')
+        self.assertEqual(sheet.page_setup.orientation, 'portrait')
         self.assertEqual(sheet.page_setup.paperSize, 9)
         self.assertEqual(sheet.page_setup.fitToWidth, 1)
         self.assertEqual(sheet.page_setup.fitToHeight, 0)
-        self.assertEqual(sheet.freeze_panes, 'C8')
-        self.assertEqual(sheet.print_title_rows, '$7:$7')
-        self.assertIn('$A$1:$F$', str(sheet.print_area))
-        self.assertEqual(sheet.oddFooter.center.text, 'Страница &P из &N')
+        self.assertEqual(sheet.freeze_panes, 'C3')
+        self.assertEqual(sheet.print_title_rows, '$1:$2')
+        self.assertIn('$A$1:$D$', str(sheet.print_area))
+        self.assertIsNone(sheet.oddFooter.center.text)
 
     def test_excel_export_never_turns_employee_text_into_formula(self):
         self.driver.full_name = '=HYPERLINK("https://example.invalid";"Открыть")'
@@ -2436,7 +2458,7 @@ class DeputyPlanningViewTests(TestCase):
         sheet = workbook['Расстановка']
         employee_cell = next(
             sheet.cell(row_index, 3)
-            for row_index in range(8, sheet.max_row + 1)
+            for row_index in range(3, sheet.max_row + 1)
             if sheet.cell(row_index, 1).value == 'Т-01'
         )
         self.assertTrue(employee_cell.value.startswith("'="))
@@ -3055,7 +3077,7 @@ class DeputyPlanningViewTests(TestCase):
             published_export_url,
             HTTP_HOST='localhost',
         ).content))['Расстановка']
-        self.assertIn('Статус: Опубликован', exported_sheet['C3'].value)
+        self.assertIn('Опубликован', exported_sheet.parent.properties.contentStatus)
         self.original_assignment.refresh_from_db()
         self.assertIsNotNone(self.original_assignment.ended_at)
         self.assertEqual(self.original_assignment.ended_by, self.deputy)

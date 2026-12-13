@@ -1,5 +1,4 @@
 import json
-from collections import Counter
 import re
 from datetime import date
 from functools import wraps
@@ -19,7 +18,7 @@ from django.views.decorators.gzip import gzip_page
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST, require_safe
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles import Alignment, Border, Font, Side
 from openpyxl.worksheet.page import PageMargins
 
 from core.production_time import production_day_bounds
@@ -57,6 +56,7 @@ from .housing_crew import (
 )
 from .deputy_scope import ALL_BRIGADES, _deputy_brigades, _deputy_extensions, _in_deputy_roster
 from .crew_excel_import import (
+    CREW_EXPORT_HEADERS,
     CrewExcelSheetChoiceRequired,
     DraftConfirmationRequired,
     EmployeeChoiceRequired,
@@ -1125,7 +1125,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False):
 
 
 DEPUTY_XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-DEPUTY_XLSX_TABLE_HEADER_ROW = 7
+DEPUTY_XLSX_TABLE_HEADER_ROW = 2
 
 
 @never_cache
@@ -1157,51 +1157,13 @@ def _excel_text(value):
     return text
 
 
-def _employee_excel_value(employee):
-    if not employee:
-        return 'Не назначен'
-    details = []
-    if employee.get('personnel_number'):
-        details.append(f"Таб. № {employee['personnel_number']}")
-    brigade_label = employee.get('brigade_label') or ''
-    if brigade_label and brigade_label != 'Не указана':
-        details.append(brigade_label)
-    lines = [_excel_text(employee.get('full_name') or 'Сотрудник')]
-    if details:
-        lines.append(_excel_text(' · '.join(details)))
-    return '\n'.join(lines)
-
-
 def _crew_slot_excel_value(slot):
-    primary = _employee_excel_value(slot.get('employee'))
-    if slot.get('reported_name'):
-        primary = _excel_text(slot['reported_name'])
-        if (slot.get('specialization_review') or {}).get('warning', True):
-            primary += '\nСпециализация отличается'
+    primary = _excel_text(slot.get('reported_name') or (slot.get('employee') or {}).get('full_name'))
     secondary = slot.get('secondary_employee')
     if not secondary:
         return primary
-    secondary_label = slot.get('secondary_label') or 'Дополнительный участник'
-    return f'{primary}\n{_excel_text(secondary_label)}:\n{_employee_excel_value(secondary)}'
-
-
-def _style_merged_range(sheet, cell_range, *, fill, font, alignment, border):
-    anchor_reference = cell_range.split(':', 1)[0]
-    if ':' in cell_range and cell_range.split(':', 1)[1] != anchor_reference:
-        sheet.merge_cells(cell_range)
-    selected_cells = sheet[cell_range]
-    if not isinstance(selected_cells, tuple):
-        selected_cells = ((selected_cells,),)
-    elif selected_cells and not isinstance(selected_cells[0], tuple):
-        selected_cells = (selected_cells,)
-    for row in selected_cells:
-        for cell in row:
-            cell.fill = fill
-            cell.border = border
-            cell.alignment = alignment
-    anchor = sheet[anchor_reference]
-    anchor.font = font
-    return anchor
+    label = _excel_text(slot.get('secondary_label') or 'Дополнительный участник')
+    return f"{primary}\n{label}:\n{_excel_text(secondary.get('full_name'))}".lstrip()
 
 
 def _crew_export_plans(plan):
@@ -1242,211 +1204,79 @@ def _crew_export_plans(plan):
 
 def build_deputy_crew_plan_workbook(plan, *, actor):
     rows = []
-    summary = Counter()
-    includes_live = False
     for source in _crew_export_plans(plan):
         payload = build_crew_plan_payload(source, for_export=True)
-        if plan.status == CrewPlanStatus.PUBLISHED and not source.pk and payload['rows']:
-            includes_live = True
-        summary.update(payload['summary'])
         rows.extend((CATEGORY_LABELS[source.role.code], row) for row in payload['rows'])
     workbook = Workbook()
+    workbook.properties.contentStatus = plan.get_status_display()
+    workbook.properties.creator = actor.full_name or 'Пользователь'
     sheet = workbook.active
     sheet.title = 'Расстановка'
     sheet.sheet_view.showGridLines = False
-    sheet.sheet_view.zoomScale = 90
-
-    colors = {
-        'ink': '162022',
-        'muted': '647277',
-        'line': 'CDD7DA',
-        'line_soft': 'DDE5E7',
-        'panel': 'F7FAF9',
-        'panel_soft': 'E9F0EE',
-        'green': '198E55',
-        'green_soft': 'DFF5EA',
-        'yellow_soft': 'FFF0C9',
-        'red': 'D64A42',
-        'red_soft': 'FFE2DF',
-        'white': 'FFFFFF',
-    }
-    thin = Side(style='thin', color=colors['line'])
+    font_name = 'Times New Roman'
+    regular = Font(name=font_name, size=11)
+    bold = Font(name=font_name, size=11, bold=True)
+    centered = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    left = Alignment(horizontal='left', vertical='center', wrap_text=True)
+    thin = Side(style='thin', color='000000')
+    medium = Side(style='medium', color='000000')
     table_border = Border(left=thin, right=thin, top=thin, bottom=thin)
-    metadata_border = Border(bottom=Side(style='thin', color=colors['line_soft']))
-    title_fill = PatternFill('solid', fgColor=colors['ink'])
-    green_fill = PatternFill('solid', fgColor=colors['green'])
-    green_soft_fill = PatternFill('solid', fgColor=colors['green_soft'])
-    panel_fill = PatternFill('solid', fgColor=colors['panel'])
-    panel_soft_fill = PatternFill('solid', fgColor=colors['panel_soft'])
-    yellow_fill = PatternFill('solid', fgColor=colors['yellow_soft'])
-    red_fill = PatternFill('solid', fgColor=colors['red_soft'])
+    section_border = Border(left=thin, right=thin, top=medium, bottom=thin)
+    sheet.merge_cells('A1:D1')
+    sheet['A1'] = plan.work_date
+    sheet['A1'].number_format = '"Расстановка на "dd.mm.yyyy'
+    sheet['A1'].font = Font(name=font_name, size=13, bold=True)
+    sheet['A1'].alignment = centered
+    sheet.row_dimensions[1].height = 24
 
-    title = _style_merged_range(
-        sheet,
-        'A1:F1',
-        fill=title_fill,
-        font=Font(name='Arial', size=18, bold=True, color=colors['white']),
-        alignment=Alignment(horizontal='left', vertical='center'),
-        border=Border(),
-    )
-    title.value = 'COPPER RESOURCES · РАССТАНОВКА ПО ТЕХНИКЕ'
-    sheet.row_dimensions[1].height = 32
-
-    subtitle = _style_merged_range(
-        sheet,
-        'A2:F2',
-        fill=PatternFill('solid', fgColor=colors['ink']),
-        font=Font(name='Arial', size=11, bold=True, color='DFF5EA'),
-        alignment=Alignment(horizontal='left', vertical='center'),
-        border=Border(bottom=Side(style='medium', color=colors['green'])),
-    )
-    scope = plan.housing_preparation.incoming_watch_name if plan.housing_preparation_id else 'Вся техника'
-    subtitle.value = _excel_text(f'{scope} · дата расстановки {plan.work_date:%d.%m.%Y}')
-    sheet.row_dimensions[2].height = 22
-
-    status_fill, status_color = {
-        CrewPlanStatus.DRAFT: (yellow_fill, '8A5B00'),
-        CrewPlanStatus.PUBLISHED: (green_soft_fill, colors['green']),
-        CrewPlanStatus.SUPERSEDED: (panel_soft_fill, colors['muted']),
-    }.get(plan.status, (panel_soft_fill, colors['muted']))
-    metadata_alignment = Alignment(horizontal='left', vertical='center')
-    metadata_font = Font(name='Arial', size=10, bold=True, color=colors['ink'])
-    status = plan.get_status_display()
-    if includes_live:
-        status += ' + действующие назначения'
-    metadata_ranges = (
-        ('A3:B3', panel_fill, metadata_font, 'Все виды техники'),
-        ('C3:D3', status_fill, Font(name='Arial', size=10, bold=True, color=status_color), f"Статус: {status}"),
-        ('E3:F3', panel_fill, metadata_font, f"Видов техники: {len({label for label, _ in rows})}"),
-        (
-            'A4:F4',
-            panel_fill,
-            metadata_font,
-            f"Сформировал: {actor.full_name or 'Пользователь'}   ·   "
-            f"Сформировано: {timezone.localtime():%d.%m.%Y %H:%M}",
-        ),
-    )
-    for cell_range, fill, font, value in metadata_ranges:
-        anchor = _style_merged_range(
-            sheet,
-            cell_range,
-            fill=fill,
-            font=font,
-            alignment=metadata_alignment,
-            border=metadata_border,
-        )
-        anchor.value = _excel_text(value)
-    sheet.row_dimensions[3].height = 23
-    sheet.row_dimensions[4].height = 23
-
-    summary_cell = _style_merged_range(
-        sheet,
-        'A5:F5',
-        fill=green_soft_fill,
-        font=Font(name='Arial', size=10, bold=True, color=colors['green']),
-        alignment=Alignment(horizontal='left', vertical='center'),
-        border=Border(
-            top=Side(style='thin', color=colors['green']),
-            bottom=Side(style='thin', color=colors['green']),
-        ),
-    )
-    summary_cell.value = (
-        f"Техника: {summary['equipment_total']}    "
-        f"Основных мест занято: {summary['assigned_count']}    "
-        f"Дополнительных: {summary['secondary_assigned_count']}    "
-        f"Не заполнено: {summary['unfilled_count']}    "
-        f"Конфликты: {summary['conflict_count']}    "
-        f"Изменено: {summary['changed_count']}"
-    )
-    sheet.row_dimensions[5].height = 24
-    sheet.row_dimensions[6].height = 8
-
-    headers = ('Техника', 'Вид техники', 'Первая смена', 'Вторая смена', 'Модель', 'Примечание')
-    for column, header in enumerate(headers, start=1):
+    for column, header in enumerate(CREW_EXPORT_HEADERS, start=1):
         cell = sheet.cell(DEPUTY_XLSX_TABLE_HEADER_ROW, column, header)
-        cell.fill = green_fill
-        cell.font = Font(name='Arial', size=10, bold=True, color=colors['white'])
-        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        cell.font = bold
+        cell.alignment = centered
         cell.border = table_border
-    sheet.row_dimensions[DEPUTY_XLSX_TABLE_HEADER_ROW].height = 28
+    sheet.row_dimensions[DEPUTY_XLSX_TABLE_HEADER_ROW].height = 24
 
     data_start_row = DEPUTY_XLSX_TABLE_HEADER_ROW + 1
-    widths = {'A': 14, 'B': 23, 'C': 35, 'D': 35, 'E': 21, 'F': 24}
+    widths = {'A': 11, 'B': 20, 'C': 37, 'D': 37}
     previous_category = None
-    section_border = Border(left=thin, right=thin, top=Side(style='medium', color=colors['green']), bottom=thin)
     for row_index, (category, row) in enumerate(rows, start=data_start_row):
         equipment = row['equipment']
         slots = {slot['shift_type']: slot for slot in row['slots']}
-        day_slot = slots.get(WorkShiftType.SHIFT_1, {})
-        night_slot = slots.get(WorkShiftType.SHIFT_2, {})
-        issues = []
-        if not equipment.get('is_active'):
-            issues.append('Техника недоступна')
-        for slot in (day_slot, night_slot):
-            if slot.get('issue'):
-                issues.append(f"{slot.get('label') or 'Смена'}: {slot['issue']}")
         values = (
             _excel_text(equipment.get('label')),
             category,
-            _crew_slot_excel_value(day_slot),
-            _crew_slot_excel_value(night_slot),
-            _excel_text(equipment.get('model_label') or equipment.get('type_label')),
-            _excel_text('\n'.join(issues)),
+            _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_1, {})),
+            _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_2, {})),
         )
-        base_fill = panel_fill if (row_index - data_start_row) % 2 == 0 else PatternFill('solid', fgColor='FFFFFF')
         for column, value in enumerate(values, start=1):
             cell = sheet.cell(row_index, column, value)
-            cell.fill = base_fill
-            cell.font = Font(name='Arial', size=9, color=colors['ink'], bold=column == 1)
-            cell.alignment = Alignment(
-                horizontal='left',
-                vertical='center',
-                wrap_text=True,
-            )
+            cell.font = bold if column == 1 else regular
+            cell.alignment = centered if column <= 2 else left
             cell.border = section_border if category != previous_category else table_border
-        if category != previous_category:
-            sheet.cell(row_index, 2).fill = green_soft_fill
-            sheet.cell(row_index, 2).font = metadata_font
         previous_category = category
-        for column, slot in ((3, day_slot), (4, night_slot)):
-            cell = sheet.cell(row_index, column)
-            if slot.get('conflict'):
-                cell.fill = red_fill
-                cell.font = Font(name='Arial', size=9, bold=True, color=colors['red'])
-            elif not slot.get('employee') and not slot.get('reported_name'):
-                cell.fill = yellow_fill
-                cell.font = Font(name='Arial', size=9, italic=True, color='8A5B00')
-        if issues:
-            sheet.cell(row_index, 6).fill = red_fill
-            sheet.cell(row_index, 6).font = Font(name='Arial', size=9, bold=True, color=colors['red'])
-        # A second seat and long names can span more than five lines on paper.
+        # Leave room for long names and for a second crew member.
         lines = max(
             sum(max(1, (len(line) + width - 3) // (width - 2)) for line in value.split('\n'))
             for value, width in zip(values, widths.values())
         )
-        sheet.row_dimensions[row_index].height = min(409, max(34, 5 + 13 * lines))
+        sheet.row_dimensions[row_index].height = min(409, 6 + 16 * lines)
 
     last_row = max(DEPUTY_XLSX_TABLE_HEADER_ROW, sheet.max_row)
     for column, width in widths.items():
         sheet.column_dimensions[column].width = width
 
     sheet.freeze_panes = f'C{data_start_row}'
-    sheet.auto_filter.ref = f'A{DEPUTY_XLSX_TABLE_HEADER_ROW}:F{last_row}'
-    sheet.print_area = f'A1:F{last_row}'
-    sheet.print_title_rows = f'{DEPUTY_XLSX_TABLE_HEADER_ROW}:{DEPUTY_XLSX_TABLE_HEADER_ROW}'
+    sheet.auto_filter.ref = f'A{DEPUTY_XLSX_TABLE_HEADER_ROW}:D{last_row}'
+    sheet.print_area = f'A1:D{last_row}'
+    sheet.print_title_rows = f'1:{DEPUTY_XLSX_TABLE_HEADER_ROW}'
+    sheet.page_setup.blackAndWhite = True
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
-    sheet.page_setup.orientation = sheet.ORIENTATION_LANDSCAPE
+    sheet.page_setup.orientation = sheet.ORIENTATION_PORTRAIT
     sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
     sheet.page_setup.fitToWidth = 1
     sheet.page_setup.fitToHeight = 0
     sheet.print_options.horizontalCentered = True
     sheet.page_margins = PageMargins(left=.25, right=.25, top=.35, bottom=.45, header=.15, footer=.2)
-    sheet.oddFooter.center.text = 'Страница &P из &N'
-    sheet.oddFooter.center.size = 9
-    sheet.oddFooter.center.color = colors['muted']
-    sheet.oddFooter.right.text = 'Коппер Ресорсез'
-    sheet.oddFooter.right.size = 9
-    sheet.oddFooter.right.color = colors['muted']
     return workbook
 
 

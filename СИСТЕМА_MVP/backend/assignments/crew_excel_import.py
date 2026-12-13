@@ -32,6 +32,7 @@ from .services import (
 
 MAX_FILE_SIZE = 2 * 1024 * 1024
 MAX_ROWS = 400
+CREW_EXPORT_HEADERS = ('№', 'Вид техники', 'День', 'Ночь')
 CONFIRMATION_SALT = 'deputy-crew-excel-replace'
 EXCEL_CATEGORIES = {
     'самосвал': 'driver', 'экскаватор': 'excavator_operator', 'робот': 'driver',
@@ -102,8 +103,8 @@ def read_crew_excel(payload, *, allow_export=False, sheet_name=''):
     try:
         if allow_export:
             sheet, layout = _previous_crew_sheet(workbook, sheet_name)
-            if layout == 'export':
-                return _read_exported_crew_excel(sheet)
+            if layout in ('export', 'compact'):
+                return _read_exported_crew_excel(sheet, compact=layout == 'compact')
             if layout == 'archive':
                 return _read_archived_crew_excel(sheet)
         else:
@@ -169,6 +170,8 @@ def _previous_crew_sheet(workbook, requested):
             continue
         if [_key(_text(sheet[cell].value)) for cell in ('C1', 'D1')] == ['смена 1', 'смена 2']:
             recognized[sheet.title] = (sheet, 'standard')
+        elif tuple(_text(sheet[f'{column}2'].value) for column in 'ABCD') == CREW_EXPORT_HEADERS:
+            recognized[sheet.title] = (sheet, 'compact')
         elif [_text(sheet[f'{column}7'].value) for column in 'ACD'] == ['Техника', 'Первая смена', 'Вторая смена']:
             recognized[sheet.title] = (sheet, 'export')
         elif _archived_crew_columns(sheet):
@@ -216,18 +219,20 @@ def _read_archived_crew_excel(sheet):
     return grouped, skipped
 
 
-def _read_exported_crew_excel(sheet):
-    category = _text(sheet['A3'].value).removeprefix('Категория: ')
+def _read_exported_crew_excel(sheet, *, compact):
+    start = 3 if compact else 8
+    category = '' if compact else _text(sheet['A3'].value).removeprefix('Категория: ')
     roles = {label: code for code, label in CATEGORY_LABELS.items()}
-    multi = category == 'Все виды техники' and _text(sheet['B7'].value) == 'Вид техники'
+    multi = compact or (category == 'Все виды техники' and _text(sheet['B7'].value) == 'Вид техники')
     if not multi and category not in roles:
         raise ValidationError('Не удалось определить категорию в выгрузке расстановки.')
     records = defaultdict(list)
-    for row_number, cells in enumerate(sheet.iter_rows(min_row=8, max_row=MAX_ROWS + 8, max_col=4), start=8):
+    rows = sheet.iter_rows(min_row=start, max_row=MAX_ROWS + start, max_col=4)
+    for row_number, cells in enumerate(rows, start=start):
         number, label, *assignments = [_text(cell.value) for cell in cells]
         if not number and not any(assignments):
             break
-        if row_number > MAX_ROWS + 7:
+        if row_number >= MAX_ROWS + start:
             raise ValidationError(f'Таблица расстановки должна занимать до {MAX_ROWS} строк.')
         if any(cell.data_type == 'f' for cell in cells):
             raise ValidationError(f'Строка {row_number}. Замени формулы готовыми значениями.')
