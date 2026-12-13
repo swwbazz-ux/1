@@ -229,7 +229,7 @@
                 {% if housing_preparation.draft %}
                 <button type="button" class="settlement-work-badge" data-preparation-watch-open hidden
                         aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
-                    По графику <b data-preparation-watch-count>{{ preparation_watch_people|length }}</b>
+                    Вне списка заезда <b data-preparation-watch-count>{{ preparation_watch_people|length }}</b>
                 </button>
                 <button type="button" class="settlement-work-badge" data-watch-pending-open hidden
                         aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
@@ -491,7 +491,7 @@
                 data-status-url="{% url 'settlement_preparation_watch_status' housing_preparation.draft.pk %}">
             <header class="settlement-room-panel-header">
                 <div>
-                    <h2 id="preparation-watch-title">Сотрудники вахты по графику</h2>
+                    <h2 id="preparation-watch-title">Вне списка заезда</h2>
                     <p>{{ housing_preparation.next_label }} · Без койки в плане заезда</p>
                     <p data-watch-feedback role="status"></p>
                 </div>
@@ -1329,8 +1329,8 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v8-search-profile"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v67-vacancies"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v16-pending"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v68-outside"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v17-outside"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

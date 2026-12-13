@@ -860,7 +860,7 @@
             var number = residentSearchName(data.queueNumber || "");
             if (!query.split(" ").every(part => name.includes(part)) && !number.startsWith(query)) return;
             var imported = Boolean(data.queueKey);
-            var context = imported ? "Список заезда" : "По графику";
+            var context = imported ? "Список заезда" : "Вне списка заезда";
             if (data.queueVerify) context += " · сверьте с ОУП";
             if (data.queueAssigned) context += " · подтвердить койку в плане";
             else if (!data.queuePerson) context += " · требуется сверка";

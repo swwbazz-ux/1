@@ -282,7 +282,7 @@
             const pickChoice = (choice, list) => {
                 const profile = choice.querySelector("[data-queue-profile]") ||
                     choice.closest("[data-preparation-queue-row], [data-preparation-watch-row]")?.querySelector("[data-queue-profile]");
-                pickResident({...choice.dataset, caption: "Подбор койки · По графику"}, profile, list);
+                pickResident({...choice.dataset, caption: "Подбор койки · Вне списка заезда"}, profile, list);
             };
             const connectList = (list, trigger) => {
                 if (!list) return;
@@ -300,7 +300,7 @@
             function showWatchGroup(pending) {
                 watchList.toggleAttribute("data-show-pending", pending);
                 watchList.querySelector("#preparation-watch-title").textContent = pending
-                    ? "Заезд не подтверждён" : "Сотрудники вахты по графику";
+                    ? "Заезд не подтверждён" : "Вне списка заезда";
                 watchFeedback.textContent = "";
                 watchList.querySelector("[data-preparation-watch-rows]").scrollTop = 0;
             }
