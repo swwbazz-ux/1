@@ -656,7 +656,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False):
         .order_by('equipment__garage_number', 'shift_type')
     ) if plan.pk else []
     if for_export:
-        slots = crew_export_slots(plan, slots)
+        slots = [slot for slot in crew_export_slots(plan, slots) if slot.equipment.is_own]
         if not slots:
             return {'rows': [], 'summary': {}}
     assigned_employee_ids = {

@@ -32,6 +32,7 @@ from shifts.models import EmployeeShift, EmployeeWatchShiftChange, WatchPeriod
 from users.active_role import ACTIVE_ROLE_GENERATION_SESSION_KEY
 from users.live_monitor import create_observer_token
 from users.models import (
+    ContractorOrganization,
     DeputySeat,
     DriverPrimaryRegistration,
     Employee,
@@ -2269,7 +2270,7 @@ class DeputyPlanningViewTests(TestCase):
         rows = list(sheet.iter_rows(min_row=3, values_only=True))
         self.assertEqual(list(dict.fromkeys(r[1] for r in rows)), list(CATEGORY_LABELS.values()))
         self.assertEqual(len(rows), len({r[:2] for r in rows}))
-        self.assertEqual(len(rows), Equipment.objects.filter(is_active=True).count())
+        self.assertEqual(len(rows), Equipment.objects.filter(is_active=True, is_own=True).count())
         self.assertEqual(sheet.auto_filter.ref, f'A2:D{len(rows) + 2}')
         self.assertEqual(sheet.max_column, 4)
         self.assertEqual(sum(bool(name) for row in rows for name in row[2:]), 2)
@@ -2288,6 +2289,51 @@ class DeputyPlanningViewTests(TestCase):
         trucks.slots.filter(employee=self.driver).update(employee=None)
         again = self.client.get(reverse('deputy_mining_manager_export', args=[excavators.pk]))
         self.assertNotIn('driver', read_crew_excel(again.content, allow_export=True)[0])
+
+    def test_excel_export_only_own_equipment_in_current_and_incoming_plans(self):
+        contractor = ContractorOrganization.objects.create(name='Тестовый подрядчик')
+        truck = Equipment.objects.create(
+            equipment_type=self.truck_type, garage_number='Т-03',
+            is_own=False, contractor_organization=contractor,
+        )
+        _, board, person, _, _, _ = self.housing_workspaces()
+        current = self.create_draft()
+        incoming = self.housing_plan(board)
+        incoming.slots.filter(equipment=truck, shift_type='night').update(reported_employee=person)
+        # This category has no saved plan and is added in memory during export.
+        Equipment.objects.create(
+            equipment_type=EquipmentType.objects.create(name='Экскаватор'), garage_number='17',
+            is_own=False, contractor_organization=contractor,
+        )
+        for plan in (current, incoming):
+            with self.subTest(status=plan.status):
+                self.assertEqual(plan.slots.filter(equipment=truck).count(), 2)
+                response = self.client.get(reverse('deputy_mining_manager_export', args=[plan.pk]))
+                self.assertEqual(response.status_code, 200)
+                sheet = load_workbook(BytesIO(response.content)).active
+                rows = list(sheet.iter_rows(min_row=3, values_only=True))
+                self.assertEqual([row[:2] for row in rows], [('Т-01', 'Самосвалы'), ('Т-02', 'Самосвалы')])
+                self.assertEqual(rows[1][2:], (None, None))
+                self.assertEqual(plan.slots.filter(equipment=truck).count(), 2)
+        self.assertEqual(incoming.slots.get(equipment=truck, shift_type='night').reported_employee_id, person.pk)
+        response = self.client.get(reverse('deputy_mining_manager_placement_data'), {'housing': board.pk, 'role': 'driver'})
+        self.assertIn(truck.id, [row['equipment']['id'] for row in response.json()['payload']['rows']])
+
+    def test_excel_export_only_own_equipment_in_published_and_archive(self):
+        truck = Equipment.objects.create(
+            equipment_type=self.truck_type, garage_number='Т-03', is_own=False,
+            contractor_organization=ContractorOrganization.objects.create(name='Тестовый подрядчик'),
+        )
+        plan = self.create_draft()
+        self.publish(plan)
+        for status in (CrewPlanStatus.PUBLISHED, CrewPlanStatus.SUPERSEDED):
+            with self.subTest(status=status):
+                if status == CrewPlanStatus.SUPERSEDED:
+                    CrewPlan.objects.filter(pk=plan.pk).update(status=status)
+                response = self.client.get(reverse('deputy_mining_manager_export', args=[plan.pk]))
+                sheet = load_workbook(BytesIO(response.content)).active
+                self.assertEqual([row[0].value for row in sheet.iter_rows(min_row=3)], ['Т-01', 'Т-02'])
+                self.assertEqual(plan.slots.filter(equipment=truck).count(), 2)
 
     def test_excel_export_separates_housing_from_current_and_other_arrivals(self):
         from .crew_excel_import import read_crew_excel
