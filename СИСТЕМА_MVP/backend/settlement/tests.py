@@ -9362,6 +9362,40 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
             int(visible),
         )
 
+    def test_word_includes_current_residents_on_all_floors_and_in_rented_housing(self):
+        from io import BytesIO
+        from docx import Document
+        from users.models import ContractorOrganization
+
+        kis5 = self.beds[0].room.dormitory
+        kis6 = Dormitory.objects.create(number='6')
+        rented = Dormitory.objects.create(
+            number='Р-7', kind=Dormitory.Kind.RENTED,
+            contractor_organization=ContractorOrganization.objects.create(name='Арендодатель'),
+        )
+        start = self.moment - timedelta(hours=2)
+        for index, (dormitory, floor) in enumerate([(kis5, 1), (kis5, 2), (kis6, 1), (kis6, 2), (rented, 1)]):
+            room = self.beds[index].room
+            room.dormitory, room.floor = dormitory, floor
+            room.save(update_fields=['dormitory', 'floor'])
+            self.create_occupancy(index, starts_at=start)
+        self.create_occupancy(5, starts_at=start, ends_at=self.moment)
+        self.create_occupancy(6, starts_at=self.moment + timedelta(hours=1))
+        with mock.patch('settlement.views.timezone.now', return_value=self.moment):
+            response = self.client.get(reverse('settlement_housing_word_export'), {'floor': 1, 'dormitory': 5})
+        self.assertEqual(response.status_code, 200)
+        document = Document(BytesIO(b''.join(response.streaming_content)))
+        self.assertEqual([' '.join(p.text.split()) for p in document.paragraphs], [
+            'КИС-5',
+            'КОМНАТА № 101', f'А-1 {self.employees[0].full_name}',
+            'КОМНАТА № 102', f'А-1 {self.employees[1].full_name}',
+            'КИС-6',
+            'КОМНАТА № 103', f'А-1 {self.employees[2].full_name}',
+            'КОМНАТА № 104', f'А-1 {self.employees[3].full_name}',
+            'Общежитие Р-7',
+            'КОМНАТА № 105', f'А-1 {self.employees[4].full_name}',
+        ])
+
     def test_download_contains_all_current_beds_and_effective_dates(self):
         from io import BytesIO
         from openpyxl import load_workbook

@@ -1,10 +1,13 @@
 from io import BytesIO
 
+from docx import Document
+from docx.shared import Mm, Pt, RGBColor
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from core.production_time import business_localtime
+from references.models import Dormitory
 
 from .bed_availability import active_prepared_bed_ids, active_reserved_bed_ids
 from .intervals import occupancy_interval
@@ -18,11 +21,65 @@ COLUMNS = (
 )
 
 
+def _ordered_rooms(rooms):
+    return sorted(rooms, key=lambda room: (room.dormitory.number, room.floor, room.number))
+
+
+def build_housing_word_export(rooms, *, draft=None):
+    """По одному абзацу на строку, чтобы список можно было скопировать в MAX."""
+    document = Document()
+    section = document.sections[0]
+    section.page_width, section.page_height = Mm(210), Mm(297)
+    section.top_margin = section.bottom_margin = Mm(15)
+    style = document.styles['Normal']
+    style.font.name = 'Arial'
+    style.font.size = Pt(12)
+    style.font.color.rgb = RGBColor(0, 0, 0)
+    style.paragraph_format.space_before = style.paragraph_format.space_after = Pt(0)
+    style.paragraph_format.line_spacing = 1.0
+
+    def heading(text):
+        paragraph = document.add_paragraph()
+        paragraph.paragraph_format.keep_with_next = True
+        paragraph.add_run(text).bold = True
+
+    previous_building = None
+    # Такой отступ сохраняется при вставке простого текста в мессенджер.
+    gap = '\u00a0' * 8 + ' '
+    for room in _ordered_rooms(rooms):
+        lines = []
+        for bed in room.beds.all():
+            if draft:
+                name = getattr(bed.prepared_map_bed, 'occupant_name', '')
+            else:
+                name = bed.active_occupancies[0].resident.display_name if bed.active_occupancies else ''
+            name = ' '.join(name.split())
+            if name:
+                lines.append(f'{bed.get_block_display()}-{bed.position}{gap}{name}')
+        if not lines:
+            continue
+        dormitory = room.dormitory
+        if dormitory.number != previous_building:
+            heading(f'КИС-{dormitory.number}' if dormitory.kind == Dormitory.Kind.OWN else str(dormitory))
+            previous_building = dormitory.number
+        heading(f'КОМНАТА № {room.number}')
+        for index, line in enumerate(lines):
+            paragraph = document.add_paragraph(line)
+            paragraph.paragraph_format.keep_with_next = index < len(lines) - 1
+
+    if not document.paragraphs:
+        document.add_paragraph('В плане пока нет назначенных коек.' if draft else 'Заселённых мест пока нет.')
+    output = BytesIO()
+    document.save(output)
+    output.seek(0)
+    return output
+
+
 def build_current_housing_export(rooms, moment, *, draft=None):
     workbook = Workbook()
     workbook.remove(workbook.active)
     beds_by_building = {'5': [], '6': []}
-    for room in sorted(rooms, key=lambda room: (room.floor, room.number)):
+    for room in _ordered_rooms(rooms):
         beds_by_building[room.dormitory.number].extend((room, bed) for bed in room.beds.all())
     bed_ids = [bed.pk for beds in beds_by_building.values() for _, bed in beds]
     prepared = set() if draft else active_prepared_bed_ids(bed_ids=bed_ids, moment=moment)

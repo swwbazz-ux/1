@@ -129,6 +129,12 @@ urlpatterns = [
         name='settlement_current_housing_export',
     ),
     path(
+        'clerk/settlement/current-housing/export.docx',
+        settlement_current_housing_export_view,
+        {'word': True},
+        name='settlement_housing_word_export',
+    ),
+    path(
         'clerk/settlement/current-housing/',
         settlement_current_housing_import_view,
         name='settlement_current_housing_import',

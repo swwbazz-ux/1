@@ -8,6 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
+from docx import Document
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
 
@@ -682,6 +683,83 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         placed = self.client.post(seat_url, payload)
         self.assertEqual(placed.status_code, 200)
         self.assertEqual(placed.json()['seat']['id'], admin.pk)
+
+    def test_housing_word_download_follows_selected_watch_without_editing(self):
+        url = reverse('settlement_housing_word_export')
+        self.assertEqual(Client().get(url).status_code, 403)
+        self.assertEqual(self.client.post(url).status_code, 405)
+        self.assertEqual(self.client.get(url, {'mode': 'next'}).status_code, 404)
+        board = self.create_board()
+        current = list(EmployeeBedOccupancy.objects.values())
+
+        def download(params):
+            response = self.client.get(url, params)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response['Content-Type'],
+                             'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+            self.assertIn('attachment', response['Content-Disposition'])
+            self.assertIn('.docx', response['Content-Disposition'])
+            self.assertIn('no-store', response['Cache-Control'])
+            document = Document(BytesIO(b''.join(response.streaming_content)))
+            self.assertFalse(document.tables)
+            for paragraph in document.paragraphs:
+                spacing = paragraph.style.paragraph_format
+                self.assertEqual((spacing.space_before, spacing.space_after, spacing.line_spacing), (0, 0, 1.0))
+            return [paragraph.text for paragraph in document.paragraphs]
+
+        self.assertEqual(download({'mode': 'next'}), ['В плане пока нет назначенных коек.'])
+        other = PhysicalBed.objects.create(
+            room=self.beds[0].room, stable_id='KIS5-F1-R01-B2', block='B', position=2,
+        )
+        board.beds = {
+            other.stable_id: {'employee': self.unnumbered.pk, 'shift': 'night'},
+            self.beds[0].stable_id: {'employee': self.person.pk, 'shift': 'day'},
+        }
+        board.save(update_fields=['beds'])
+        gap = '\u00a0' * 8 + ' '
+        self.assertEqual(download({'mode': 'next'}), [
+            'КИС-5', 'КОМНАТА № 1', f'А-1{gap}{self.person.full_name}', f'Б-2{gap}{self.unnumbered.full_name}',
+        ])
+        self.assertEqual(download({}), ['КИС-5', 'КОМНАТА № 1', f'А-1{gap}Выездов Тестовый Сотрудник'])
+        page = self.client.get(reverse('settlement_map'))
+        self.assertContains(page, f'href="{url}"')
+        self.assertContains(page, f'data-preparation-href="{url}?mode=next"')
+        self.assertContains(page, 'aria-label="Скачать список расселения в Word"')
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), current)
+        self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
+
+    def test_word_includes_all_floors_and_buildings_even_with_one_floor_selected(self):
+        board = self.create_board()
+        board.beds = {self.beds[0].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
+        first = self.beds[0].room.dormitory
+        second = Dormitory.objects.create(number='6')
+        rooms = [(second, 2, 40), (second, 1, 10), (first, 2, 20), (second, 1, 2), (second, 1, 1)]
+        for index, (dormitory, floor, number) in enumerate(rooms, start=1):
+            room = PhysicalRoom.objects.create(
+                dormitory=dormitory, floor=floor, number=number, capacity=6,
+                transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+                corridor_side='left', side_position=index,
+            )
+            bed = PhysicalBed.objects.create(
+                room=room, stable_id=f'KIS{dormitory.number}-R{number}-A1', block='A', position=1,
+            )
+            if number != 2:
+                person = self._employee(f'Жилец комнаты {number}')
+                board.beds[bed.stable_id] = {'employee': person.pk, 'shift': 'day'}
+        board.save(update_fields=['beds'])
+        response = self.client.get(reverse('settlement_housing_word_export'), {
+            'mode': 'next', 'floor': '1', 'dormitory': '5',
+        })
+        document = Document(BytesIO(b''.join(response.streaming_content)))
+        self.assertEqual([' '.join(p.text.split()) for p in document.paragraphs], [
+            'КИС-5',
+            'КОМНАТА № 1', f'А-1 {self.person.full_name}',
+            'КОМНАТА № 20', 'А-1 Жилец комнаты 20',
+            'КИС-6',
+            'КОМНАТА № 1', 'А-1 Жилец комнаты 1',
+            'КОМНАТА № 10', 'А-1 Жилец комнаты 10',
+            'КОМНАТА № 40', 'А-1 Жилец комнаты 40',
+        ])
 
     def test_fill_empty_map_without_calendar_or_checkout(self):
         initial = list(EmployeeBedOccupancy.objects.values())

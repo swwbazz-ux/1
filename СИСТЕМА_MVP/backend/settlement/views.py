@@ -93,7 +93,7 @@ from .preparation_extensions import (
     update_extension_dates,
 )
 from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
-from .current_housing_export import build_current_housing_export
+from .current_housing_export import build_current_housing_export, build_housing_word_export
 from .watch_templates import active_template_periods, save_preparation_template, save_watch_template, store_watch_snapshot
 from .next_housing import next_housing_snapshot
 from .current_housing_import import (
@@ -1449,7 +1449,7 @@ self.addEventListener("fetch", event => {
     return response
 
 
-def _clerk_map_rooms(moment):
+def _housing_rooms_with_occupancies(moment):
     return (
         PhysicalRoom.objects
         .select_related('dormitory')
@@ -1478,13 +1478,6 @@ def _clerk_map_rooms(moment):
                 ),
             )
         )
-        .filter(
-            dormitory__number__in=['5', '6'],
-            # T-029 m3 (review-8): карта только собственный фонд. Арендованное
-            # общежитие с номером 5/6 (заведённое в обход панели) на карту не
-            # попадает и в счётчики не входит.
-            dormitory__kind=Dormitory.Kind.OWN,
-        )
         .order_by(
             'dormitory__number',
             'floor',
@@ -1492,6 +1485,15 @@ def _clerk_map_rooms(moment):
             'side_position',
             'number',
         )
+    )
+
+
+def _clerk_map_rooms(moment):
+    # T-029 m3 (review-8): на карте только собственный фонд, даже если
+    # у арендованного общежития указан номер 5 или 6.
+    return _housing_rooms_with_occupancies(moment).filter(
+        dormitory__number__in=['5', '6'],
+        dormitory__kind=Dormitory.Kind.OWN,
     )
 
 
@@ -1629,27 +1631,37 @@ def settlement_map_assignments(request):
 
 @require_GET
 @never_cache
-def settlement_current_housing_export_view(request):
+def settlement_current_housing_export_view(request, *, word=False):
     if not settlement_clerk_access_from_request(request):
         return JsonResponse({'ok': False, 'error': 'Нет доступа к расселению.'}, status=403)
     moment = timezone.now()
-    rooms = list(_clerk_map_rooms(moment))
+    planned = request.GET.get('mode') == 'next'
+    # Для текущего списка Word нужны также жильцы за пределами карты КИС.
+    rooms = list(_housing_rooms_with_occupancies(moment) if word and not planned else _clerk_map_rooms(moment))
     draft = None
-    if request.GET.get('mode') == 'next':
+    if planned:
         context = preparation_context(rooms, employee_photo_url=_employee_photo_url)
         draft = context['draft']
         if not draft:
             return JsonResponse({'error': 'Подготовительная карта не создана.'}, status=404)
-    else:
+    elif not word:
         _attach_occupancy_view(rooms, moment)
+    filename = (
+        f'Расселение {watch_label(draft)} {draft.arrival_from:%Y-%m-%d}'
+        if draft else f'Текущее расселение {business_localtime(moment):%Y-%m-%d}'
+    )
+    if word:
+        return FileResponse(
+            build_housing_word_export(rooms, draft=draft),
+            content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            as_attachment=True,
+            filename=f'{filename}.docx',
+        )
     return FileResponse(
         build_current_housing_export(rooms, moment, draft=draft),
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         as_attachment=True,
-        filename=(
-            f'Расселение {watch_label(draft)} {draft.arrival_from:%Y-%m-%d}.xlsx'
-            if draft else f'Текущее расселение {business_localtime(moment):%Y-%m-%d}.xlsx'
-        ),
+        filename=f'{filename}.xlsx',
     )
 
 

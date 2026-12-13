@@ -145,14 +145,17 @@
     border-inline-start: 1px solid var(--admin-line);
 }
 
-.settlement-map-entry .settlement-map-entry__excel .settlement-excel-icon {
+.settlement-map-entry .settlement-map-entry__excel .settlement-export-icon {
     position: relative;
     justify-content: center;
     min-inline-size: var(--bar-control-size);
     padding-inline: 5px;
 }
 
-.settlement-excel-icon:focus-visible::after {
+.settlement-word-icon svg { stroke: #1b5db7; }
+.admin-night .settlement-word-icon svg { stroke: #8dbfff; }
+
+.settlement-export-icon:focus-visible::after {
     content: attr(aria-label);
     position: absolute;
     inset-block-start: calc(100% + 4px);

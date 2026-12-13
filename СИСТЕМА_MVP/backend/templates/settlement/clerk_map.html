@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v14-watch-people">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v15-word">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v12-search-profile">
 {% endblock %}
@@ -81,13 +81,21 @@
                             aria-controls="settlement-watch-activation" title="Активировать следующую вахту">Активировать</button>
                 {% endif %}
             </nav>
-            <div class="settlement-map-entry__excel" data-current-excel role="group" aria-label="Файлы и шаблон текущей вахты">
-                <a class="settlement-excel-icon" href="{% url 'settlement_current_housing_export' %}"
+            <div class="settlement-map-entry__excel" data-current-excel role="group" aria-label="Файлы и шаблон выбранной вахты">
+                <a class="settlement-export-icon settlement-excel-icon" href="{% url 'settlement_current_housing_export' %}"
                    data-preparation-href="{% url 'settlement_current_housing_export' %}?mode=next"
                    aria-label="Скачать в Excel" title="Скачать в Excel">
                     <svg viewBox="0 0 30 26" aria-hidden="true" focusable="false">
                         <path d="M3 2h11l5 5v17H3z M14 2v5h5 M6 11h10v8H6z M6 15h10 M11 11v8"/>
                         <path d="M25 12v10m-4-4 4 4 4-4"/>
+                    </svg>
+                </a>
+                <a class="settlement-export-icon settlement-word-icon" href="{% url 'settlement_housing_word_export' %}"
+                   data-preparation-href="{% url 'settlement_housing_word_export' %}?mode=next"
+                   aria-label="Скачать список расселения в Word" title="Скачать в Word для MAX — все общежития и этажи">
+                    <svg viewBox="0 0 30 26" aria-hidden="true" focusable="false">
+                        <path d="M3 2h11l5 5v17H3z M14 2v5h5 M25 12v10m-4-4 4 4 4-4"/>
+                        <path d="M5.5 11 8 19l3-7 3 7 2.5-8" stroke-width="2.2"/>
                     </svg>
                 </a>
                 <button type="button" class="settlement-template-trigger" data-watch-template-open
