@@ -1,3 +1,6 @@
-СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
-СИСТЕМА_MVP/backend/static/js/settlement-housing-watch.js
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
+СИСТЕМА_MVP/backend/static/css/employee-card-unified.css
+СИСТЕМА_MVP/backend/static/js/employee-card-unified.js
+СИСТЕМА_MVP/backend/templates/users/employee_card.html
+СИСТЕМА_MVP/backend/templates/users/includes/deputy_seats.html
+СИСТЕМА_MVP/backend/users/deputy_seat_views.py
+СИСТЕМА_MVP/backend/users/deputy_seats.py

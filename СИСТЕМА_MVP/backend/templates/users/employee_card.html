@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
 <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
 {% endif %}
-<link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261211-2">
+<link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261214-1">
 {% endblock %}
 
 {% block body %}
@@ -95,6 +95,13 @@
                     <div>
                         <span class="employee-card-eyebrow">{% if page_mode == 'create' %}Новая карточка{% else %}Карточка сотрудника{% endif %}</span>
                         <h2>{% if page_mode == 'create' %}Основные сведения{% else %}{{ employee.full_name }}{% endif %}</h2>
+                        {% if deputy_panel %}
+                            <div class="employee-card-watch" data-card-watch="{{ deputy_panel.watch }}" aria-live="polite">
+                                <span data-watch-source>По графику</span>
+                                <strong data-watch-label>{{ deputy_panel.watch|default:"Вахта не определена" }}</strong>
+                                <span data-watch-leader>{% if deputy_panel.leader %}— {{ deputy_panel.leader }}{% elif deputy_panel.watch %}Руководитель не назначен{% else %}Проверьте график и бригаду{% endif %}</span>
+                            </div>
+                        {% endif %}
                     </div>
                     <div class="employee-card-heading-actions">
                         {% if employee_presence %}{% include "users/includes/application_presence.html" with presence=employee_presence compact=True show_time=True show_apps=True %}{% endif %}
@@ -613,5 +620,5 @@
 </div>
 {% endif %}
 
-<script src="{% static 'js/employee-card-unified.js' %}?v=20261211-4"></script>
+<script src="{% static 'js/employee-card-unified.js' %}?v=20261214-2"></script>
 {% endblock %}

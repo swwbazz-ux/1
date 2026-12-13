@@ -298,6 +298,10 @@
 
         var watchHint = document.querySelector("[data-schedule-watch]");
         var profileReadOnly = schedule.disabled && brigade.disabled;
+        var heading = document.querySelector("[data-card-watch]");
+        var savedWatch = heading && heading.dataset.cardWatch;
+        var initialSchedule = schedule.value;
+        var initialBrigade = brigade.value;
 
         function showScheduleWatch() {
             if (!watchHint) return;
@@ -305,6 +309,18 @@
             var watch = option && (option.getAttribute("data-watch-0") || option.getAttribute("data-watch-" + brigade.value));
             var legacyWatch = !schedule.value && !brigade.value && watchHint.dataset.legacyWatch;
             watchHint.textContent = watch ? "По графику и бригаде: " + watch : legacyWatch ? "По данным 1С · " + legacyWatch : "";
+            if (!heading) return;
+            var edited = schedule.value !== initialSchedule || brigade.value !== initialBrigade;
+            var label = edited ? watch || legacyWatch || "" : savedWatch;
+            var seat = Array.from(document.querySelectorAll("[data-seat-watch]")).find(function (item) {
+                return item.dataset.seatWatch === label;
+            });
+            var leader = seat && seat.dataset.seatLeader;
+            heading.dataset.cardWatch = label;
+            heading.querySelector("[data-watch-source]").textContent = edited ? "После сохранения" : "По графику";
+            heading.querySelector("[data-watch-label]").textContent = label || "Вахта не определена";
+            heading.querySelector("[data-watch-leader]").textContent = !label ? "Проверьте график и бригаду"
+                : leader ? "— " + leader : "Руководитель не назначен";
         }
 
         function syncBrigades(preserveSelection) {
@@ -335,6 +351,7 @@
         syncBrigades(schedule.form.dataset.cardMode === "detail");
         schedule.addEventListener("change", function () { syncBrigades(false); });
         brigade.addEventListener("change", showScheduleWatch);
+        document.addEventListener("deputy-seats-updated", showScheduleWatch);
     }
 
     function initAssignment() {
@@ -469,6 +486,7 @@
                 var replacement = doc.querySelector("#deputy-seats");
                 if (!replacement || response.redirected) throw new Error("Не удалось получить подтверждение. Обновите карточку и проверьте назначение.");
                 panel.replaceWith(replacement);
+                document.dispatchEvent(new Event("deputy-seats-updated"));
                 replacement.querySelector("[data-seat-notice]")?.focus({preventScroll: true});
             } catch (error) {
                 showNotice(error.message || "Не удалось получить подтверждение.", "error");

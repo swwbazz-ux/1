@@ -3,7 +3,8 @@
     {% if seat_notice %}<div class="employee-card-notice {% if seat_error %}error{% else %}success{% endif %}" role="{% if seat_error %}alert{% else %}status{% endif %}" tabindex="-1" data-seat-notice>{{ seat_notice }}</div>{% endif %}
     {% if not deputy_panel.editable %}<p>Эта карточка защищена. Изменить назначение может её владелец.</p>{% elif not deputy_panel.available %}<p>Назначить заместителем можно действующего сотрудника.</p>{% endif %}
     {% for seat in deputy_panel.seats %}
-        <div class="employee-deputy-seat" data-deputy-seat="{{ seat.code }}">
+        <div class="employee-deputy-seat" data-deputy-seat="{{ seat.code }}"
+             data-seat-watch="{{ seat.watch }}" data-seat-leader="{{ seat.leader }}">
             <h3>{{ seat.label }}</h3>
             <p>{{ seat.watch }} · {% if seat.own %}{{ seat.holder.full_name }} · Сотрудник этой карточки{% elif seat.holder %}{{ seat.holder.full_name }}{% if seat.holder.personnel_number %} · Таб. № {{ seat.holder.personnel_number }}{% endif %}{% else %}Вакансия{% endif %}</p>
             {% if seat.enabled %}

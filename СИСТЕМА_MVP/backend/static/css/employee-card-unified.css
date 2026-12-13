@@ -156,6 +156,38 @@
     overflow-wrap: anywhere;
 }
 
+.employee-card-watch {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin-top: 6px;
+    color: var(--employee-text);
+    font-size: 16px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.employee-card-watch [data-watch-source] {
+    font-size: 14px;
+}
+
+.employee-card-watch [data-watch-leader] {
+    font-weight: 600;
+}
+
+.employee-card-watch strong {
+    padding: 3px 9px;
+    border-radius: 6px;
+    color: var(--employee-primary-hover);
+    background: var(--employee-primary-soft);
+}
+
+.employee-card-watch[data-card-watch=""] strong {
+    color: var(--employee-text);
+    background: var(--employee-warning-soft);
+}
+
 .employee-card-screen .employee-card-heading-actions {
     flex-wrap: wrap;
     max-width: 100%;

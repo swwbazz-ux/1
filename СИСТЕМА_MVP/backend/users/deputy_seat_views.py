@@ -4,9 +4,12 @@ from django.db import transaction
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from .deputy_seats import can_hold_seat, change_employee_seat, seat_label, seat_revision, seat_rows
+from rotations.employee_watch_profile_changes import watch_profiles_on_date
+
+from .deputy_seats import change_employee_seat, eligible_seat_holder_ids, seat_label, seat_revision, seat_rows
 from .excavator_machine_access import personnel_only
 from .models import Employee
 from .schedule_watches import WATCH_LABELS
@@ -16,18 +19,25 @@ from .views import log_admin_action, require_admin_access
 def deputy_panel(employee, actor_id):
     rows = seat_rows()
     current = next((row for row in rows if row.employee_id == employee.pk), None)
-    available = can_hold_seat(employee.pk)
+    eligible = eligible_seat_holder_ids({employee.pk} | {row.employee_id for row in rows if row.employee_id})
+    available = employee.pk in eligible
+    profile = watch_profiles_on_date(timezone.localdate(), [employee.pk]).get(employee.pk)
+    watch_code = profile.watch_seat if profile else ''
     editable = not employee.is_protected or employee.pk == actor_id
     seats = []
     for row in rows:
         own = row.employee_id == employee.pk
         holder = row.employee
+        name_parts = holder.full_name.split(maxsplit=1) if row.employee_id in eligible else []
         protected = holder and holder.is_protected and holder.pk != actor_id
         seats.append({
             'code': row.code, 'label': seat_label(row.code), 'watch': WATCH_LABELS[row.code], 'holder': holder,
+            'leader': name_parts[0] if name_parts else '',
             'own': own, 'protected_holder': protected, 'enabled': editable and not protected and (available or own),
         })
     return {'employee': employee, 'seats': seats, 'revision': seat_revision(rows),
+            'watch': WATCH_LABELS.get(watch_code, ''),
+            'leader': next((seat['leader'] for seat in seats if seat['code'] == watch_code), ''),
             'current_label': seat_label(current.code) if current else '',
             'editable': editable, 'available': available}
 

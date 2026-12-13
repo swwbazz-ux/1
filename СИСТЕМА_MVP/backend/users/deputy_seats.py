@@ -41,6 +41,10 @@ def can_hold_seat(employee_id):
     return _active_employees().filter(pk=employee_id).exists()
 
 
+def eligible_seat_holder_ids(employee_ids):
+    return set(_active_employees().filter(pk__in=employee_ids).values_list('pk', flat=True))
+
+
 def seat_holder(seat):
     if seat not in SEATS:
         return None

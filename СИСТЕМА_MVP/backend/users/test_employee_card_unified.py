@@ -20,6 +20,7 @@ from .forms import (
 )
 from .role_apps import ROLE_APPS_BY_CODE
 from .models import (
+    DeputySeat,
     Employee,
     EmployeeAccess,
     PersonnelDepartment,
@@ -199,6 +200,37 @@ class UnifiedEmployeeCardTests(TestCase):
         session['employee_access_id'] = access.id
         session.save()
 
+    def watch_heading(self, employee):
+        response = self.client.get(reverse('system_admin_employee_detail', args=(employee.pk,)))
+        self.assertContains(response, 'data-card-watch=')
+        return response.content.decode().split('data-card-watch=', 1)[1].split('</div>', 1)[0]
+
+    def test_admin_heading_follows_schedule_and_current_deputy(self):
+        self.login_as(self.admin_access)
+        first = Employee.objects.create(full_name='Соколов Виктор Леонидович', status=Employee.Status.ACTIVE)
+        second = Employee.objects.create(full_name='Смирнов Алексей Николаевич', status=Employee.Status.ACTIVE)
+        DeputySeat.objects.update_or_create(code='a', defaults={'employee': first})
+        DeputySeat.objects.update_or_create(code='b', defaults={'employee': second})
+        rewatch = WorkSchedule.objects.create(code='schedule_12_1_2026', name='№ 12/1', brigade_count=4)
+        for schedule, watch, leader, other in [
+            (self.schedule, 'Вахта №1', first, second), (rewatch, 'Вахта №2', second, first),
+        ]:
+            with self.subTest(schedule=schedule.code):
+                person = Employee.objects.create(full_name=f'Сотрудник {schedule.name}',
+                                                 work_schedule=schedule, brigade_number=3)
+                heading = self.watch_heading(person)
+                self.assertIn(watch, heading)
+                self.assertIn(f'<span data-watch-leader>— {leader.full_name.split()[0]}</span>', heading)
+                self.assertNotIn(other.full_name.split()[0], heading)
+        DeputySeat.objects.filter(code='b').update(employee=None)
+        self.assertIn('Руководитель не назначен', self.watch_heading(self.employee))
+
+    def test_admin_heading_when_schedule_unknown(self):
+        self.login_as(self.admin_access)
+        heading = self.watch_heading(self.admin_employee)
+        self.assertIn('Вахта не определена', heading)
+        self.assertIn('Проверьте график и бригаду', heading)
+
     def test_admin_create_and_edit_use_the_same_template(self):
         self.login_as(self.admin_access)
         create_response = self.client.get(reverse('system_admin_employee_create'))
@@ -375,6 +407,7 @@ class UnifiedEmployeeCardTests(TestCase):
             full_name='Сотрудник старого графика', rotation='График №11/1 (ПЕРЕВАХТОВКА) Бригада №2',
         )
         self.login_as(self.admin_access)
+        self.assertIn('Вахта №2', self.watch_heading(worker))
         self.assertContains(self.client.get(reverse('system_admin_employee_detail', args=(worker.pk,))),
                             'По данным 1С · Вахта №2')
         export = self.client.get(reverse('system_admin_employee_export'))
