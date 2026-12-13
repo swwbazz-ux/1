@@ -79,7 +79,7 @@ def housing_roster(board, *, include_declined=False):
     extensions = set(_deputy_extensions(
         seat_holder(board.incoming_watch_seat), board.arrival_from, employee_ids=people,
     )) & people
-    declined = {int(pk) for pk, decision in board.arrival_decisions.items() if not decision['coming']}
+    declined = {int(pk) for pk, decision in board.arrival_decisions.items() if decision['coming'] is False}
     arrived.update(int(pk) for pk, decision in board.arrival_decisions.items() if decision['coming'])
     candidates = own | extensions
     return (candidates if include_declined else candidates - declined), ((own & arrived) | extensions) - declined

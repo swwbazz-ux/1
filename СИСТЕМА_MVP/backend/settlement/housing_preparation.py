@@ -255,7 +255,12 @@ def assign_preparation_bed(*, board_id, data):
         else:
             board.beds.pop(code, None)
         board.revision += 1
-        board.save(update_fields=['beds', 'revision'])
+        fields = ['beds', 'revision']
+        # A bed chosen directly via search also resolves a pending arrival.
+        if employee and board.arrival_decisions.get(str(employee.pk), {}).get('coming', True) is None:
+            del board.arrival_decisions[str(employee.pk)]
+            fields.append('arrival_decisions')
+        board.save(update_fields=fields)
     person = _seat_display(new_seat, {employee.pk: employee}, assignments=housing_crew_assignment_labels([board.pk]),
                            board_id=board.pk) if employee else None
     return board, person, None

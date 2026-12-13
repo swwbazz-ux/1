@@ -1,4 +1,4 @@
-{% for person in preparation_watch_people %}
+{% for person in people %}
 <section class="settlement-queue-row" data-preparation-watch-row>
     <div class="settlement-queue-heading">
         <h3>{{ person.name }}</h3>
@@ -11,11 +11,22 @@
         <span class="settlement-queue-meta">{{ person.schedule }}{% if person.brigade %} · Бригада №{{ person.brigade }}{% endif %}</span>
         <strong data-plan-label>{{ person.assignment_label }}</strong>
     </div>
-    <button type="button" class="settlement-auto-preview-trigger settlement-queue-action"
+    <div class="settlement-queue-action settlement-watch-actions">
+        {% if pending %}
+        <button type="button" class="settlement-auto-preview-trigger" data-watch-status="return"
+                data-employee="{{ person.id }}" aria-label="Заезжает, подобрать койку — {{ person.name }}">Заезжает</button>
+        {% else %}
+        <button type="button" class="settlement-auto-preview-trigger"
             data-watch-person data-queue-person="{{ person.id }}" data-queue-name="{{ person.name }}"
             data-queue-category="{{ person.category_label }}" data-queue-position="{{ person.position_label }}"
             data-queue-number="{{ person.number|default:'' }}">Подобрать койку</button>
+        {% if not person.confirmed %}
+        <button type="button" class="settlement-auto-preview-trigger" data-watch-status="defer"
+                data-employee="{{ person.id }}" title="Перенести в «Заезд не подтверждён»" aria-label="Уточнить позже — {{ person.name }}, заезд не подтверждён">Уточнить позже</button>
+        {% endif %}
+        {% endif %}
+    </div>
 </section>
 {% empty %}
-<p class="settlement-queue-empty">Свободных кандидатов по графику этой вахты нет.</p>
+<p class="settlement-queue-empty">{% if pending %}Нет сотрудников, ожидающих подтверждения заезда.{% else %}В этом списке больше некому подбирать койку.{% endif %}</p>
 {% endfor %}

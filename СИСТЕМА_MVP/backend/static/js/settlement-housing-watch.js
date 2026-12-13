@@ -81,6 +81,8 @@
         const queue = root.querySelector("[data-preparation-queue]");
         const watchList = root.querySelector("[data-preparation-watch-list]");
         const watchOpen = root.querySelector("[data-preparation-watch-open]");
+        const pendingOpen = root.querySelector("[data-watch-pending-open]");
+        const watchFeedback = watchList?.querySelector("[data-watch-feedback]");
         const queueOpen = root.querySelector("[data-preparation-queue-open]");
         let returnList = queue || watchList;
         const queueCounter = root.querySelector("[data-preparation-queue-count]");
@@ -203,6 +205,7 @@
             if (watchList && typeof payload.watch_people_rows === "string") {
                 watchList.querySelector("[data-preparation-watch-rows]").innerHTML = payload.watch_people_rows;
                 watchOpen.querySelector("[data-preparation-watch-count]").textContent = watchList.querySelectorAll("[data-watch-person]").length;
+                pendingOpen.querySelector("[data-watch-pending-count]").textContent = watchList.querySelectorAll('[data-watch-status="return"]').length;
             }
             root.dispatchEvent(new Event("settlement:preparation-people-updated"));
         }
@@ -294,7 +297,65 @@
                 });
             };
             connectList(queue, queueOpen);
+            function showWatchGroup(pending) {
+                watchList.toggleAttribute("data-show-pending", pending);
+                watchList.querySelector("#preparation-watch-title").textContent = pending
+                    ? "Заезд не подтверждён" : "Сотрудники вахты по графику";
+                watchFeedback.textContent = "";
+                watchList.querySelector("[data-preparation-watch-rows]").scrollTop = 0;
+            }
+            watchOpen?.addEventListener("click", () => showWatchGroup(false));
+            pendingOpen?.addEventListener("click", () => {
+                clearMove();
+                clearQueuePick();
+                showWatchGroup(true);
+                openList(watchList);
+            });
             connectList(watchList, watchOpen);
+            watchList?.addEventListener("click", async event => {
+                const button = event.target.closest("[data-watch-status]");
+                if (!button || saving) return;
+                const {watchStatus: action, employee} = button.dataset;
+                const name = button.closest("[data-preparation-watch-row]").querySelector("h3").textContent;
+                const body = new URLSearchParams({
+                    csrfmiddlewaretoken: form.elements.csrfmiddlewaretoken.value,
+                    revision: dialog.dataset.preparationRevision, action, employee,
+                });
+                saving = true;
+                button.disabled = true;
+                watchFeedback.removeAttribute("data-error");
+                watchFeedback.textContent = "Сохраняем…";
+                try {
+                    const response = await fetch(watchList.dataset.statusUrl, {
+                        method: "POST", body, headers: {"X-Requested-With": "XMLHttpRequest"},
+                    });
+                    const data = await response.json().catch(() => ({}));
+                    if (!response.ok || !data.watch_people_rows) {
+                        throw new Error(data.error || "Не удалось сохранить статус. Откройте список заново.");
+                    }
+                    dialog.dataset.preparationRevision = data.revision;
+                    root.querySelector("[data-preparation-confirm-revision]").value = data.revision;
+                    updateWatchPeople(data);
+                    if (!watchList.open) return;
+                    if (action === "return") {
+                        showWatchGroup(false);
+                        const choice = watchList.querySelector('[data-watch-person][data-queue-person="' + employee + '"]');
+                        if (choice) {
+                            saving = false;
+                            pickChoice(choice, watchList);
+                        }
+                    } else {
+                        watchFeedback.textContent = name + " в списке «Заезд не подтверждён».";
+                    }
+                } catch (failure) {
+                    watchFeedback.toggleAttribute("data-error", true);
+                    watchFeedback.textContent = failure instanceof TypeError
+                        ? "Нет связи. Проверьте статус после восстановления связи." : failure.message;
+                } finally {
+                    saving = false;
+                    button.disabled = false;
+                }
+            });
             root.addEventListener("settlement:pick-preparation-person", event => {
                 const person = event.detail;
                 pickResident({

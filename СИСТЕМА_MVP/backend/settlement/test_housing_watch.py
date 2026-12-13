@@ -450,7 +450,10 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         unknown = self._employee('Неуточнённый профиль', personnel_number='Q-unknown')
         baseline = list(EmployeeBedOccupancy.objects.values())
         map_page = self.client.get(reverse('settlement_map'), {'mode': 'next'})
-        for mark in ('data-preparation-watch-open', 'data-preparation-queue-open', 'data-preparation-query'):
+        self.assertContains(map_page, '<b data-preparation-extension-count>0</b>')
+        self.assertContains(map_page, '<b data-watch-pending-count>0</b>')
+        for mark in ('data-preparation-watch-open', 'data-preparation-queue-open', 'data-preparation-query',
+                     'data-vacancy-count', 'data-watch-pending-open'):
             self.assertContains(map_page, mark)
         rows = {row['id']: row for row in map_page.context['preparation_watch_people']}
         self.assertEqual(rows[incoming.pk]['number'], '1228')
@@ -595,6 +598,70 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertIn(person.pk, housing_roster(board)[1])
         self.assertEqual(preparation_queue(board)['remaining'], 1)
         self.assertTrue(self.search_result(person, board)['can_pick'])
+
+    def test_clerk_pending_status_is_reversible_and_neutral_for_crew(self):
+        from assignments.housing_crew import housing_roster
+
+        board = self.create_board()
+        person, twin = [self.schedule_employee('schedule_12', 2, number=number, name='Сотрудник Учебный')
+                        for number in ('Q-701', 'Q-702')]
+        roster = housing_roster(board)
+        self.assertIn(person.pk, roster[0])
+        url = reverse('settlement_preparation_watch_status', args=[board.pk])
+        data = {'revision': board.revision, 'employee': person.pk, 'action': 'defer'}
+        self.assertEqual(Client().post(url, data).status_code, 403)
+        self.assertEqual(self.client.post(url, {**data, 'action': 'decline'}).status_code, 400)
+        self.assertEqual(self.client.post(url, {**data, 'employee': self.outgoing_deputy.pk}).status_code, 409)
+        result = self.client.post(url, data)
+        self.assertEqual(result.status_code, 200)
+        html = result.json()['watch_people_rows']
+        self.assertIn('data-watch-status="return"', html)
+        self.assertNotIn(f'data-queue-person="{person.pk}"', html)
+        self.assertIn(f'data-queue-person="{twin.pk}"', html)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        board.refresh_from_db()
+        self.assertEqual(board.beds, {})
+        self.assertEqual(board.revision, result.json()['revision'])
+        self.assertEqual(housing_roster(board), roster)
+        page = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+        self.assertEqual([p['id'] for p in page.context['pending_watch_people']], [person.pk])
+        self.assertNotIn(person.pk, {p['id'] for p in page.context['preparation_watch_people']})
+        self.assertContains(page, 'data-watch-pending-count>1<')
+        self.assertContains(page, 'data-vacancy-count')
+        self.assertTrue(self.search_result(person, board)['can_pick'])
+        result = self.client.post(url, {**data, 'revision': board.revision, 'action': 'return'})
+        self.assertEqual(result.status_code, 200)
+        self.assertIn(f'data-queue-person="{person.pk}"', result.json()['watch_people_rows'])
+        board.refresh_from_db()
+        self.assertEqual(board.arrival_decisions, {})
+        self.assertEqual(housing_roster(board), roster)
+        self.assertEqual(board.beds, {})
+
+    def test_pending_clerk_cannot_override_crew_and_direct_bed_resolves_pending(self):
+        board = self.create_board()
+        person = self.schedule_employee('schedule_12', 2, number='Q-703')
+        url = reverse('settlement_preparation_watch_status', args=[board.pk])
+        for coming in (True, False):
+            board.arrival_decisions = {str(person.pk): {'coming': coming}}
+            board.save(update_fields=['arrival_decisions'])
+            for action in ('defer', 'return'):
+                response = self.client.post(url, {'revision': board.revision, 'employee': person.pk, 'action': action})
+                self.assertEqual(response.status_code, 409)
+        board.arrival_decisions = {}
+        board.save(update_fields=['arrival_decisions'])
+        data = {'revision': board.revision, 'employee': person.pk, 'action': 'defer'}
+        result = self.client.post(url, data)
+        self.assertEqual(result.status_code, 200)
+        seat = self.client.post(reverse('settlement_preparation_bed', args=[board.pk]), {
+            'revision': result.json()['revision'], 'employee': person.pk, 'bed': self.beds[0].stable_id,
+        })
+        self.assertEqual(seat.status_code, 200)
+        board.refresh_from_db()
+        self.assertNotIn(str(person.pk), board.arrival_decisions)
+        self.assertEqual(self.client.post(url, {**data, 'revision': board.revision}).status_code, 409)
+        board.state = HousingPreparation.State.ACTIVE
+        board.save(update_fields=['state'])
+        self.assertEqual(self.client.post(url, data).status_code, 404)
 
     def test_arrival_queue_and_schedule_picker_handle_same_names_and_exclusion_by_id(self):
         board = self.create_board()
@@ -920,6 +987,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         mapped = self.client.get(map_url, {'mode': 'next', 'extension_person': employee.pk})
         self.assertEqual(mapped.context['extension_pick']['id'], employee.pk)
         self.assertContains(mapped, 'id="settlement-extension-pick"')
+        self.assertContains(mapped, '<b data-preparation-extension-count>4</b>')
         self.assertEqual(set(mapped.context['listed_extension_ids']), {employee.pk, uncertain.pk, self.person.pk, self.unnumbered.pk})
         review = self.client.get(map_url, {'mode': 'next', 'extension_person': uncertain.pk})
         self.assertIsNone(review.context['extension_pick'])

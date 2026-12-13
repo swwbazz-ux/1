@@ -85,7 +85,7 @@ def _russian_search_pattern(term, *, fold_yo=False):
 
 def _overview_workers(workers, moment, entries, extensions, query, *, housing=None):
     if housing:
-        daily_scope = ~Q(pk__in=[int(pk) for pk, item in housing.arrival_decisions.items() if not item['coming']])
+        daily_scope = ~Q(pk__in=[int(pk) for pk, item in housing.arrival_decisions.items() if item['coming'] is False])
     else:
         housed = EmployeeBedOccupancy.objects.filter(effective_occupancy_at_q(moment)).values('resident__employee_id')
         expected = unsettled_current_roster_employees(moment).values('pk')

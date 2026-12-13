@@ -181,6 +181,7 @@
 .settlement-preparation-editor .settlement-placement-panel form { display: grid; gap: 10px; }
 .settlement-preparation-editor :is([data-preparation-error], [data-preparation-selected]) { margin: 0; }
 .settlement-preparation-editor .settlement-preparation-results:empty { display: none; }
+[data-preparation-watch-rows],
 [data-preparation-queue-rows] {
     container-type: inline-size;
     background: var(--admin-panel);
@@ -306,6 +307,33 @@
 }
 .settlement-queue-row .settlement-queue-decision:focus-visible { outline-color: var(--admin-red); }
 .settlement-queue-decision:disabled { opacity: .58; cursor: not-allowed; }
+[data-preparation-watch-list]:not([data-show-pending]) [data-watch-pending],
+[data-preparation-watch-list][data-show-pending] [data-watch-available],
+[data-watch-feedback]:empty,
+.settlement-resident-lists [data-watch-pending-open][hidden] { display: none; }
+[data-watch-feedback] { font-size: .875rem; overflow-wrap: anywhere; }
+[data-watch-feedback][data-error] { color: var(--admin-red); }
+.settlement-resident-lists [data-watch-pending-open],
+.settlement-resident-lists [data-vacancy-toggle] {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.settlement-resident-lists :is([data-watch-pending-count], [data-vacancy-count]) {
+    background: var(--admin-gray-soft);
+    color: var(--admin-ink);
+    font-variant-numeric: tabular-nums;
+    padding-inline: 5px;
+    border-radius: 5px;
+}
+.settlement-watch-actions { flex-direction: column; align-items: stretch; }
+.settlement-queue-row .settlement-watch-actions button { min-height: 36px; }
+.settlement-watch-actions [data-watch-status="defer"] { color: var(--admin-muted); }
+.settlement-watch-actions [data-watch-status="return"] {
+    color: var(--admin-green);
+    background: var(--admin-green-soft);
+    border-color: var(--admin-green);
+}
 .settlement-queue-feedback {
     margin: 0;
     padding: 8px 12px;
@@ -341,6 +369,7 @@
 @container (max-width: 440px) {
     .settlement-queue-row { grid-template-columns: minmax(0, 1fr); }
     .settlement-queue-action { grid-column: 1; grid-row: auto; justify-self: start; }
+    .settlement-watch-actions { flex-direction: row; }
     .settlement-queue-choices .settlement-queue-choice {
         grid-template-columns: minmax(0, 1fr);
         gap: 2px;

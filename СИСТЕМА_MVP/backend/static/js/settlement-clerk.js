@@ -639,6 +639,9 @@
             }).length;
         });
 
+        const vacancies = vacancyToggle?.querySelector("[data-vacancy-count]");
+        if (vacancies && vacancies.textContent !== String(freeBeds)) vacancies.textContent = String(freeBeds);
+
         var counts = {
             "selected-room-count": selectedRooms.length,
             "selected-transferred-room-count": transferredRooms.length,
@@ -1791,6 +1794,7 @@
         const watchPeople = root.querySelector("[data-preparation-watch-open]");
         if (watchPeople) {
             watchPeople.hidden = !showingPreparation;
+            root.querySelector("[data-watch-pending-open]").hidden = !showingPreparation;
             root.querySelector("label[for='settlement-resident-finder'] span").textContent = showingPreparation
                 ? "Фамилия сотрудника или табельный номер" : "Фамилия жильца или табельный номер во всех общежитиях";
             root.querySelector("[data-resident-search-empty]").textContent = showingPreparation

@@ -1,0 +1,6 @@
+<div data-watch-available>
+    {% include "settlement/_preparation_watch_people.html" with people=preparation_watch_people only %}
+</div>
+<div data-watch-pending>
+    {% include "settlement/_preparation_watch_people.html" with people=pending_watch_people pending=True only %}
+</div>

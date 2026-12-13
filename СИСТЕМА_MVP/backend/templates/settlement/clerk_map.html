@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
 <link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v17-max-icon">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v12-search-profile">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v13-pending">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -214,7 +214,7 @@
             <div class="settlement-resident-lists" role="group" aria-label="Места и жильцы">
                 <button type="button" class="settlement-vacancy-trigger" data-vacancy-toggle
                         aria-pressed="false" aria-controls="settlement-map-list"
-                        title="Выделить свободные койки на плане">Свободные места</button>
+                        title="Свободные койки на выбранном этаже">Свободные места <b data-vacancy-count>0</b></button>
                 <button type="button"
                         class="settlement-work-badge"
                         data-unsettled-panel-toggle
@@ -230,6 +230,10 @@
                 <button type="button" class="settlement-work-badge" data-preparation-watch-open hidden
                         aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
                     По графику <b data-preparation-watch-count>{{ preparation_watch_people|length }}</b>
+                </button>
+                <button type="button" class="settlement-work-badge" data-watch-pending-open hidden
+                        aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
+                    Заезд не подтверждён <b data-watch-pending-count>{{ pending_watch_people|length }}</b>
                 </button>
                 {% if preparation_queue %}
                 <button type="button" class="settlement-work-badge" data-preparation-queue-open hidden
@@ -252,7 +256,10 @@
                 </button>
                 {% if housing_preparation.draft %}
                 <a class="settlement-work-badge" data-preparation-extensions hidden
-                   href="{% url 'next_housing_import' %}?source=extensions">Продлёнщики</a>
+                   href="{% url 'next_housing_import' %}?source=extensions"
+                   title="Согласованные продлёнщики из списка, включая тех, кому уже назначили койку">
+                    Продлёнщики <b data-preparation-extension-count>{{ listed_extension_ids|length }}</b>
+                </a>
                 {% endif %}
                 <details class="settlement-watch-extensions" data-watch-extensions>
                     <summary><span>На продлении</span> <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></summary>
@@ -480,13 +487,18 @@
     {% if housing_preparation.draft %}
         {% include "settlement/_preparation_editor.html" with board=housing_preparation.draft %}
         <dialog class="settlement-room-panel settlement-preparation-editor" id="settlement-preparation-watch"
-                data-preparation-watch-list aria-labelledby="preparation-watch-title">
+                data-preparation-watch-list aria-labelledby="preparation-watch-title"
+                data-status-url="{% url 'settlement_preparation_watch_status' housing_preparation.draft.pk %}">
             <header class="settlement-room-panel-header">
-                <div><h2 id="preparation-watch-title">Сотрудники вахты по графику</h2><p>{{ housing_preparation.next_label }} · Без койки в плане заезда</p></div>
+                <div>
+                    <h2 id="preparation-watch-title">Сотрудники вахты по графику</h2>
+                    <p>{{ housing_preparation.next_label }} · Без койки в плане заезда</p>
+                    <p data-watch-feedback role="status"></p>
+                </div>
                 <button type="button" class="settlement-room-panel-close" data-watch-dialog-close aria-label="Закрыть список">×</button>
             </header>
             <div class="settlement-room-panel-body" data-preparation-watch-rows>
-                {% include "settlement/_preparation_watch_people.html" %}
+                {% include "settlement/_preparation_watch_lists.html" %}
             </div>
         </dialog>
         {% if preparation_queue %}
@@ -1317,8 +1329,8 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v8-search-profile"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v66-max"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v15-search-profile"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v67-vacancies"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v16-pending"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

@@ -1574,7 +1574,7 @@ def deputy_arrival_decision(request, board_id):
     if pk not in candidates:
         raise Http404
     previous = board.arrival_decisions.get(raw_id)
-    declined = previous and not previous['coming']
+    declined = previous and previous['coming'] is False
     if pk in confirmed or bool(declined) != (action == 'restore'):
         return JsonResponse({'error': 'Состав заезда изменился. Обновите список.'}, status=409)
     if action == 'decline' and CrewPlanSlot.objects.filter(plan__housing_preparation=board).filter(

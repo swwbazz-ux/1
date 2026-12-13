@@ -2744,6 +2744,30 @@ class DeputyPlanningViewTests(TestCase):
         seat = plan.slots.get(equipment=self.truck_2, shift_type='night')
         self.assertEqual(seat.employee_id, foreign.pk)
 
+    def test_pending_housing_status_keeps_planned_equipment_and_allows_confirmation(self):
+        from .housing_crew import housing_roster
+        from settlement.preparation_people import preparation_watch_people
+
+        _, board, person, _, _, _ = self.housing_workspaces()
+        board.beds = {}
+        board.save(update_fields=['beds'])
+        plan = self.housing_plan(board)
+        self.assertEqual(self.set_housing_seat(plan, person).status_code, 200)
+        board.refresh_from_db()
+        roster = housing_roster(board)
+        board.arrival_decisions = {str(person.pk): {'coming': None}}
+        board.save(update_fields=['arrival_decisions'])
+        self.assertEqual(housing_roster(board), roster)
+        row = next(r for r in preparation_watch_people(board) if r['id'] == person.pk)
+        self.assertFalse(row['confirmed'])
+        self.assertIn(str(self.truck_2), row['assignment_label'])
+        result = self.client.post(reverse('deputy_arrival_decision', args=[board.pk]), {
+            'employee': person.pk, 'revision': board.revision, 'decision': 'confirm',
+        })
+        self.assertEqual(result.status_code, 200)
+        board.refresh_from_db()
+        self.assertIn(person.pk, housing_roster(board)[1])
+
     def test_arrival_without_bed_decision_is_scoped_and_reversible(self):
         from .housing_crew import housing_roster
         from settlement.preparation_people import preparation_watch_people
