@@ -1,5 +1,6 @@
 {% for person in people %}
-<section class="settlement-queue-row" data-preparation-watch-row>
+<section class="settlement-queue-row" data-preparation-watch-row
+         data-watch-label="{{ person.watch_label }}" data-brigade="{{ person.brigade|default:'' }}">
     <div class="settlement-queue-heading">
         <h3>{{ person.name }}</h3>
         {% include "settlement/_personnel_number.html" with number=person.number only %}
@@ -14,6 +15,8 @@
     <div class="settlement-queue-action settlement-watch-actions">
         {% if pending %}
         <button type="button" class="settlement-auto-preview-trigger" data-watch-status="return"
+                data-queue-name="{{ person.name }}" data-queue-number="{{ person.number|default:'' }}"
+                data-queue-category="{{ person.category_label }}" data-queue-position="{{ person.position_label }}"
                 data-employee="{{ person.id }}" aria-label="Заезжает, подобрать койку — {{ person.name }}">Заезжает</button>
         {% else %}
         <button type="button" class="settlement-auto-preview-trigger"

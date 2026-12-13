@@ -540,7 +540,7 @@
                             button.disabled = true;
                             button.append(person.pick_reason || "Подбор койки недоступен");
                         } else if (person.watch_matches === false) {
-                            button.append("Другая вахта по карточке: " + person.watch_label);
+                            button.append("Другая вахта по карточке: " + window.settlementSearchWatchLabel(person.watch_label));
                         }
                         button.addEventListener("click", () => {
                             form.elements.employee.value = person.id.split(":")[1];

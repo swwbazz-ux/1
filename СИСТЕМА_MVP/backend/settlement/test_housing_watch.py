@@ -616,6 +616,8 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(result.status_code, 200)
         html = result.json()['watch_people_rows']
         self.assertIn('data-watch-status="return"', html)
+        self.assertIn('data-watch-label="Вахта №2" data-brigade="2"', html)
+        self.assertIn('data-queue-name="Сотрудник Учебный" data-queue-number="Q-701"', html)
         self.assertNotIn(f'data-queue-person="{person.pk}"', html)
         self.assertIn(f'data-queue-person="{twin.pk}"', html)
         self.assertEqual(self.client.post(url, data).status_code, 409)
