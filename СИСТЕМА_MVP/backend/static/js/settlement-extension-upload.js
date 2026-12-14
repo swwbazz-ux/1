@@ -37,7 +37,7 @@
         for (const item of all(".ext-row")) {
             const data = item.dataset;
             const key = normalize(data.name + " " + data.number);
-            item.hidden = (filter !== "all" && !data.flags.split(" ").includes(filter)) || !words.every(word => key.includes(word));
+            item.hidden = (filter === "all" ? data.status === "removed" : !data.flags.split(" ").includes(filter)) || !words.every(word => key.includes(word));
             if (!item.hidden) count++;
         }
         find("[data-ext-empty]").hidden = count > 0;
@@ -77,12 +77,20 @@
         const edit = mode === "edit_extension";
         const cancel = mode === "cancel_extension";
         const restore = mode === "restore_extension";
+        const remove = mode === "remove_extension";
+        const recover = mode === "recover_extension";
         find("#ext-title").textContent = edit ? "Изменить продление" : cancel ? "Отправить на межвахту?" :
-            restore ? "Вернуть с межвахты?" : "Вернуть строку?";
+            restore ? "Вернуть с межвахты?" : remove ? "Удалить из списка?" :
+            recover ? "Вернуть в список?" : "Вернуть строку?";
         find("[data-ext-person]").textContent = data.name + (data.number ? " · Таб. № " + data.number : "");
-        find("[data-ext-source]").textContent = data.source ? "Excel · " + data.source : "";
+        find("[data-ext-source]").textContent = data.source && (edit || !data.employee || item.hasAttribute("data-duplicate")) ? "Excel · " + data.source : "";
         const note = find("[data-ext-reason]");
-        note.textContent = cancel ? [
+        note.textContent = remove ? [
+            "Строку можно будет вернуть из «Удалённых».",
+            data.status === "off_watch" && "Статус «На межвахте» сохранится.",
+            data.bed && "Койка " + data.bed + " останется за сотрудником.",
+            data.bed && item.querySelector("[data-extension-leave]") && "Если сотрудник уезжает, выберите «На межвахту».",
+        ].filter(Boolean).join(" ") : recover ? "Строка вернётся в список. Решение о заезде и койка сохранятся." : cancel ? [
             "Продление в плане отменится.", data.bed && "Освободится койка " + data.bed + ".",
             item.hasAttribute("data-arriving") && "Человек также есть в списке заезда. Проверьте, что он уезжает.",
             "Действующее расселение сохранится.",
@@ -105,10 +113,11 @@
         find("[data-ext-apply-link]").disabled = true;
         find("[data-ext-ignore]").hidden = !edit || !item.hasAttribute("data-duplicate");
         const submit = find("[data-ext-submit]");
-        submit.classList.toggle("extension-leave", cancel);
-        submit.textContent = cancel ? "Отправить на межвахту" : restore ? "Вернуть с межвахты" : edit ? "Сохранить" : "Вернуть строку";
+        submit.classList.toggle("extension-leave", cancel || remove);
+        submit.textContent = remove ? "Удалить из списка" : recover ? "Вернуть в список" :
+            cancel ? "Отправить на межвахту" : restore ? "Вернуть с межвахты" : edit ? "Сохранить" : "Вернуть строку";
         find("[data-ext-dialog]").showModal();
-        (link.open ? find("[data-ext-directory]") : cancel ? find(".ext-dialog-actions [data-ext-close]") : edit && !controls.hidden ? editor.elements.choice : submit).focus();
+        (link.open ? find("[data-ext-directory]") : cancel || remove ? find(".ext-dialog-actions [data-ext-close]") : edit && !controls.hidden ? editor.elements.choice : submit).focus();
     }
 
     function searchDirectory(input) {
@@ -149,6 +158,7 @@
         if (saving) return;
         const dates = find("#extension-dates");
         const bulk = mode === "save_extension_dates";
+        const quick = mode === "full_watch_extension";
         const form = bulk ? dates : find("#ext-editor");
         const data = new FormData(dates);
         const pending = new Map();
@@ -158,12 +168,12 @@
         }
         const target = bulk ? "" : row.dataset.index;
         if (!bulk) {
-            for (const [k,v] of new FormData(form)) data.set(k, v);
+            if (!quick) for (const [k,v] of new FormData(form)) data.set(k, v);
             data.set("index", target);
             data.set("employee", row.dataset.employee);
             data.set("action", mode);
         }
-        const error = form.querySelector('[role="alert"]');
+        const error = quick ? find("[data-ext-error]") : form.querySelector('[role="alert"]');
         error.hidden = true;
         saving = true;
         const panel = find("#preparation-extensions");
@@ -186,11 +196,13 @@
             applyFilter();
             find("#extension-dates").hidden = !all(".ext-row input[type=date]").some(input => input.value);
             const notice = find("[data-extension-notice]");
-            notice.textContent = result.message;
+            notice.textContent = quick ? row.dataset.name + " · по " + find(".ext-list").dataset.watchEnd + " включительно" : result.message;
             notice.hidden = false;
             setTimeout(() => { notice.hidden = true; }, 3500);
             const updated = target && find('.ext-row[data-index="' + target + '"]');
-            if (updated && !updated.hidden) {
+            if (updated?.hidden) {
+                find('[data-ext-filter][aria-pressed="true"]')?.focus({preventScroll:true});
+            } else if (updated) {
                 updated.classList.add("ext-updated");
                 updated.querySelector("button")?.focus({preventScroll:true});
                 updated.scrollIntoView({block:"nearest"});
@@ -198,6 +210,10 @@
         } catch (failure) {
             error.textContent = failure instanceof TypeError || failure instanceof SyntaxError ?
                 "Не удалось проверить результат. Обновите список." : failure.message;
+            if (quick) {
+                row.after(error);
+                error.scrollIntoView({block:"nearest"});
+            }
             error.hidden = false;
         } finally {
             panel.inert = false;
@@ -236,7 +252,14 @@
         if (button.matches("[data-ext-apply-link]")) save("link_extension");
         if (button.matches("[data-ext-ignore]")) save("ignore_extension");
         const item = button.closest(".ext-row");
-        if (item) openEditor(item, button.matches("[data-extension-leave]") ? "cancel_extension" :
+        if (item && button.matches("[data-ext-full]")) {
+            row = item;
+            save("full_watch_extension");
+            return;
+        }
+        if (item) openEditor(item, button.matches("[data-ext-remove]") ? "remove_extension" :
+            button.matches("[data-ext-recover]") ? "recover_extension" :
+            button.matches("[data-extension-leave]") ? "cancel_extension" :
             button.matches("[data-ext-restore]") ? "restore_extension" : button.matches("[data-ext-unignore]") ? "unignore_extension" : "edit_extension");
     });
     applyFilter();

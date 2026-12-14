@@ -1722,7 +1722,10 @@ def next_housing_import_view(request):
     form = PreviousHousingWorkbookForm(request.POST if uploading else None, request.FILES if uploading else None)
     uploading_extensions = action == 'preview_extensions'
     saving_dates = action == 'save_extension_dates'
-    editing_extension = action in ('edit_extension', 'link_extension', 'ignore_extension', 'unignore_extension')
+    editing_extension = action in (
+        'edit_extension', 'link_extension', 'ignore_extension', 'unignore_extension',
+        'remove_extension', 'recover_extension', 'full_watch_extension',
+    )
     changing_extension = editing_extension or action in ('cancel_extension', 'restore_extension')
     if uploading_extensions or saving_dates or changing_extension:
         source = 'extensions'
@@ -1790,7 +1793,11 @@ def next_housing_import_view(request):
                     if editing_extension:
                         latest = edit_extension_row(current, latest, draft, request.POST, access)
                         extension_storage.save(latest)
-                        message = 'Изменения сохранены в списке продлёнщиков.'
+                        message = {
+                            'remove_extension': 'Строка перенесена в «Удалённые».',
+                            'recover_extension': 'Строка возвращена в список.',
+                            'full_watch_extension': 'Продление на всю вахту сохранено.',
+                        }.get(action, 'Изменения сохранены в списке продлёнщиков.')
                     elif saving_dates:
                         latest, ready, placed = update_extension_dates(current, latest, draft, request.POST)
                         extension_storage.save(latest)

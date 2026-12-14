@@ -1,7 +1,7 @@
 <section id="preparation-extensions" class="arrival-import__panel extension-guide" aria-labelledby="preparation-extensions-title">
   {% if not extension_review or show_extension_upload %}
   <h2 id="preparation-extensions-title">Кто остаётся на следующую вахту?</h2>
-  {% if extension_review %}<p>Новый Excel заменит исправления фамилий, решений и дат в списке. Назначенные койки и отметки о межвахте сохранятся.</p>{% endif %}
+  {% if extension_review %}<p>Новый Excel заменит исправления фамилий, решений и дат. Удалённые строки из нового файла снова попадут в список. Назначенные койки и отметки о межвахте сохранятся.</p>{% endif %}
   <ol class="arrival-import__steps" aria-label="Как загрузить продлёнщиков">
     <li aria-current="step">Выберите файл</li><li>Проверьте результат</li><li>Подберите койки</li>
   </ol>
@@ -25,18 +25,28 @@
   </details>
   {% if extension_review %}<a class="arrival-import__secondary" href="{% url 'next_housing_import' %}?source=extensions">Вернуться к проверенному списку</a>{% endif %}
   {% else %}
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="ext-i-all" viewBox="0 0 24 24"><path d="M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M16 4a3.5 3.5 0 0 1 0 7 M18 14q4 1 4 6"/></symbol>
+    <symbol id="ext-i-bed" viewBox="0 0 24 24"><path d="M2 5v15m0-4h20v4m0-4v-4a3 3 0 0 0-3-3h-8v7 M9 11a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></symbol>
+    <symbol id="ext-i-date" viewBox="0 0 24 24"><path d="M3 5h18v16H3z M7 3v4m10-4v4M3 10h18M8 15h3m3 0h2"/></symbol>
+    <symbol id="ext-i-review" viewBox="0 0 24 24"><path d="M12 3 1.8 21h20.4z M12 10v4m0 3v.2"/></symbol>
+    <symbol id="ext-i-away" viewBox="0 0 24 24"><path d="M11 3H4v18h7 M9 12h12m-5-5 5 5-5 5"/></symbol>
+    <symbol id="ext-i-removed" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="ext-i-edit" viewBox="0 0 24 24"><path d="M3 21l1-5L17 3l4 4L8 20zM14 6l4 4"/></symbol>
+    <symbol id="ext-i-undo" viewBox="0 0 24 24"><path d="M9 4 3 10l6 6M3 10h12a6 6 0 0 1 0 12"/></symbol>
+    <symbol id="ext-i-check" viewBox="0 0 24 24"><path d="M4 13l5 5L20 6"/></symbol>
+    <symbol id="ext-i-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></symbol>
+    <symbol id="ext-i-file" viewBox="0 0 24 24"><path d="M14 2H4v20h16V8zM14 2v6h6M9 12l6 6m0-6-6 6"/></symbol>
+  </svg>
   <div class="ext-tools">
-    <div>
-      <h2 id="preparation-extensions-title">Список продлёнщиков</h2>
-      <small>{{ extension_review.filename }} · <a href="{% url 'next_housing_import' %}?source=extensions&amp;upload=1">Заменить Excel</a></small>
-    </div>
-    <input type="search" data-ext-query placeholder="Фамилия или таб. №" aria-label="Поиск по фамилии или табельному номеру">
+    <label class="ext-search"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-search"></use></svg><input type="search" data-ext-query placeholder="Фамилия или таб. №" aria-label="Поиск по фамилии или табельному номеру"></label>
+    <a class="ext-file" title="{{ extension_review.filename }}" href="{% url 'next_housing_import' %}?source=extensions&amp;upload=1"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-file"></use></svg>Заменить Excel</a>
   </div>
   {% for message in messages %}<strong role="status">{{ message }}</strong>{% endfor %}
   {% if extension_error %}<p class="arrival-import__alert" role="alert">{{ extension_error }}</p>{% endif %}
-  <div class="ext-filters" role="group" aria-label="Показать сотрудников">
+  <div id="preparation-extensions-title" class="ext-filters" role="group" aria-label="Показать сотрудников">
     {% for key, title, count in extension_review.filters %}
-    <button type="button" data-ext-filter="{{ key }}" aria-pressed="{% if key == 'all' %}true{% else %}false{% endif %}">{{ title }} <b>{{ count }}</b></button>
+    <button type="button" data-ext-filter="{{ key }}" aria-pressed="{% if key == 'all' %}true{% else %}false{% endif %}"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-{{ key }}"></use></svg>{{ title }} <b>{{ count }}</b></button>
     {% endfor %}
   </div>
   <div class="extension-notice" data-extension-notice role="status" hidden></div>
@@ -50,47 +60,57 @@
     <button type="submit" class="arrival-import__primary">Сохранить даты</button>
     <span role="alert" hidden></span>
   </form>
-  <div class="ext-list">
+  <div class="ext-list" data-watch-end="{{ extension_review.watch_end|date:'d.m.Y' }}">
     <div class="ext-grid ext-head" aria-hidden="true"><span>Сотрудник</span><span>Продление</span><span>Остаётся по</span><span>Койка в плане</span><span>Действия</span></div>
     {% for row in extension_review.items %}
     <article class="ext-grid ext-row" data-employee="{{ row.person.id }}" data-index="{{ row.index }}" data-flags="{{ row.flags|join:' ' }}"
         data-choice="{{ row.decision_code }}" data-end="{{ row.ends_on|date:'Y-m-d' }}" data-name="{{ row.person.full_name|default:row.name }}"
-        data-number="{{ row.person.personnel_number|default:row.number }}" data-status="{{ row.status }}"
+        data-number="{{ row.person.personnel_number|default:row.number }}" data-status="{{ row.status }}" {% if row.status == "removed" %}hidden{% endif %}
         data-source="{% if row.sheet %}{{ row.sheet }} · строка {{ row.line }} · {{ row.name }} · {{ row.approval|default:'без решения' }} · {{ row.period_display|default:'без даты' }}{% endif %}"
         data-reason="{{ row.reason }}" data-hint="{{ row.cancel_hint }}" data-bed="{{ row.bed_label }}"
         {% if row.can_edit %}data-editable{% endif %} {% if row.can_link %}data-linkable{% endif %}
         {% if row.duplicate %}data-duplicate{% endif %} {% if row.also_arriving %}data-arriving{% endif %}>
       <div class="ext-person">
         <strong>{{ row.person.full_name|default:row.name }}</strong>
-        <small>{% if row.person.personnel_number or row.number %}Таб. № {{ row.person.personnel_number|default:row.number }}{% if row.person.brigade_number %} · {% endif %}{% endif %}{% if row.person.brigade_number %}Бригада №{{ row.person.brigade_number }}{% endif %}{% if row.duplicate %} · Строка {{ row.line }}{% endif %}</small>
-        {% if row.job %}<small title="{{ row.job }}">{{ row.job }}</small>{% endif %}
+        <small title="{{ row.job }}">{% if row.person.personnel_number or row.number %}Таб. № {{ row.person.personnel_number|default:row.number }} · {% endif %}{% if row.person.brigade_number %}Бр. {{ row.person.brigade_number }} · {% endif %}{% if row.duplicate %}Строка {{ row.line }} · {% endif %}{{ row.short_job|default:row.job|default:"Должность не указана" }}</small>
       </div>
       <span class="ext-state">{{ row.label }}</span>
       <div class="ext-end">
         {% if row.status == 'dates' %}
           <input form="extension-dates" name="{{ row.date_field }}" type="date" min="{{ extension_review.earliest|date:'Y-m-d' }}" aria-label="Укажите дату окончания продления — {{ row.person.full_name }}">
-        {% elif row.status == 'off_watch' or row.status == 'ignored' or row.status == 'declined' %}—
+        {% elif row.status == 'off_watch' or row.status == 'ignored' or row.status == 'declined' or row.status == 'removed' %}—
         {% elif row.ends_on %}<time {% if row.corrected %}title="Изменить дату можно в карточке"{% endif %}>{{ row.ends_on|date:"d.m.Y" }}</time>
         {% else %}Не указано{% endif %}
+        {% if row.can_full_watch %}
+          <button type="button" class="ext-quick" data-ext-full title="Сохранить по {{ extension_review.watch_end|date:'d.m.Y' }} включительно" aria-label="На всю вахту по {{ extension_review.watch_end|date:'d.m.Y' }} — {{ row.person.full_name }}">На всю вахту</button>
+        {% elif row.can_edit and row.ends_on == extension_review.watch_end and row.decision_code == 'stay' %}
+          <span class="ext-whole"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-check"></use></svg>Вся вахта</span>
+        {% endif %}
       </div>
       <div class="ext-place{% if not row.bed_code and row.status != 'ready' and row.status != 'dates' and not row.also_arriving %} ext-no-place{% endif %}">
-        {% if row.bed_code %}<a title="Койка уже назначена · Показать на карте" href="{% url 'settlement_map' %}?mode=next&amp;bed={{ row.bed_code|urlencode }}&amp;resident={{ row.person.id }}">{{ row.bed_label }}</a>
+        {% if row.bed_code %}<a title="Койка уже назначена · Показать на карте" href="{% url 'settlement_map' %}?mode=next&amp;bed={{ row.bed_code|urlencode }}&amp;resident={{ row.person.id }}"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-bed"></use></svg>{{ row.bed_label }}</a>
         {% elif row.status == 'ready' %}<a class="arrival-import__primary" href="{% url 'settlement_map' %}?mode=next&amp;extension_person={{ row.person.id }}">Выбрать койку</a>
         {% elif row.status == 'dates' %}<small>Сначала дата</small>
         {% elif row.also_arriving and row.status == 'review' %}<small>В списке заезда</small>
         {% else %}—{% endif %}
       </div>
       <div class="ext-actions">
-        {% if row.status == 'off_watch' %}<button type="button" class="arrival-import__secondary" data-ext-restore>Вернуть с межвахты</button>
-        {% elif row.status == 'ignored' %}<button type="button" class="arrival-import__secondary" data-ext-unignore>Вернуть строку</button>
+        {% if row.status == 'removed' %}
+          <button type="button" data-ext-recover><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-undo"></use></svg>Вернуть в список</button>
         {% else %}
-          <button type="button" class="arrival-import__secondary" data-ext-edit>{% if row.can_edit or row.can_link %}Изменить{% else %}Почему?{% endif %}</button>
-          {% if row.can_cancel %}<button type="button" class="arrival-import__secondary extension-leave" data-extension-leave>На межвахту</button>{% endif %}
+          {% if row.status == 'off_watch' %}<button type="button" data-ext-restore><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-undo"></use></svg>Вернуть с межвахты</button>
+          {% elif row.status == 'ignored' %}<button type="button" data-ext-unignore><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-undo"></use></svg>Вернуть строку</button>
+          {% else %}
+            <button type="button" data-ext-edit title="{% if row.can_edit or row.can_link %}Изменить{% else %}Почему?{% endif %}" aria-label="Открыть продление — {{ row.person.full_name|default:row.name }}">{% if row.can_edit or row.can_link %}<svg class="ext-icon" aria-hidden="true"><use href="#ext-i-edit"></use></svg>{% else %}Почему?{% endif %}</button>
+            {% if row.can_cancel %}<button type="button" data-extension-leave><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-away"></use></svg>На межвахту</button>{% endif %}
+          {% endif %}
+          <button type="button" data-ext-remove title="Удалить из списка" aria-label="Удалить из списка — {{ row.person.full_name|default:row.name }}"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-removed"></use></svg></button>
         {% endif %}
       </div>
     </article>
     {% endfor %}
-    <p data-ext-empty hidden>По этому запросу никого нет. <button type="button" class="arrival-import__secondary" data-ext-reset>Показать всех</button></p>
+    <p role="alert" data-ext-error hidden></p>
+    <p data-ext-empty hidden>Нет сотрудников по выбранным условиям. <button type="button" class="arrival-import__secondary" data-ext-reset>Показать всех</button></p>
   </div>
   <dialog class="extension-confirm" aria-labelledby="ext-title" data-ext-dialog>
     <form method="post" id="ext-editor" data-search="{% url 'settlement_bed_checkin_people' %}">

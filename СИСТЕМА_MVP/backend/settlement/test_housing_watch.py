@@ -1182,6 +1182,94 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), current)
 
+    def test_extension_remove_and_recover_preserve_bed_and_off_watch(self):
+        board = self.create_board()
+        employee = self.person
+        away = self.unnumbered
+        board.arrival_decisions = {str(away.pk): {'coming': False, 'housing_reason': 'extension_cancelled'}}
+        board.beds = {self.beds[1].stable_id: {'employee': employee.pk, 'shift': 'day'}}
+        board.save(update_fields=['arrival_decisions', 'beds'])
+        page = self.extension_upload(board, [
+            [employee.full_name, board.arrival_until, 'согласован', employee.personnel_number],
+            [away.full_name, '', 'согласован', ''],
+            ['Нет В. Базе', '', 'согласован', ''],
+        ])
+        url = reverse('next_housing_import') + '?source=extensions'
+        self.assertContains(page, 'data-ext-remove', count=3)
+        data = {'preparation_id': board.pk, 'board_revision': board.revision,
+                'revision': page.context['extension_review']['revision'],
+                'employee': employee.pk, 'index': 0, 'action': 'remove_extension'}
+        self.assertEqual(self.client.post(url, {**data, 'index': 1}).status_code, 400)
+        for index, person in enumerate([employee.pk, away.pk, '']):
+            data.update(index=index, employee=person)
+            result = self.client.post(url, data, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+            self.assertIn('data-ext-recover', result.json()['html'])
+            self.assertEqual(self.client.post(url, data).status_code, 400)
+            review = self.client.get(url).context['extension_review']
+            data['revision'] = review['revision']
+            self.assertEqual(review['filters'][0][-1], 2 - index)
+            self.assertEqual(review['filters'][-1][-1], index + 1)
+        self.assertEqual(review['counts'], {'removed': 3})
+        self.assertEqual(self.client.get(reverse('settlement_map'), {'mode': 'next'}).context['listed_extension_ids'], [])
+        self.assertEqual(self.client.post(url, {**data, 'action': 'restore_extension', 'employee': away.pk}).status_code, 400)
+        for index, person in enumerate([employee.pk, away.pk, '']):
+            data.update(index=index, employee=person, action='recover_extension')
+            review = self.client.post(url, data, follow=True).context['extension_review']
+            data['revision'] = review['revision']
+        self.assertEqual(review['counts'], {'placed': 1, 'off_watch': 1, 'review': 1})
+        saved = HousingPreparation.objects.get(pk=board.pk)
+        self.assertEqual(saved.beds, board.beds)
+        self.assertEqual(saved.arrival_decisions, board.arrival_decisions)
+        page = self.extension_upload(board, [[employee.full_name, '', 'согласован', employee.personnel_number]])
+        data.update(index=f'away-{away.pk}', employee=away.pk, action='remove_extension',
+                    revision=page.context['extension_review']['revision'])
+        review = self.client.post(url, data, follow=True).context['extension_review']
+        self.assertEqual(review['counts'], {'dates': 1, 'removed': 1})
+
+    def test_extension_full_watch_saves_only_approved_employee_through_next_fourteenth(self):
+        board = self.create_board()
+        board.arrival_from = self.today.replace(year=self.today.year + 1, month=12, day=13)
+        board.arrival_until = board.arrival_from.replace(day=14)
+        board.save(update_fields=['arrival_from', 'arrival_until'])
+        page = self.extension_upload(board, [
+            [self.person.full_name, 'вахта', 'согласован', self.person.personnel_number],
+            [self.unnumbered.full_name, '', 'не согласовано', ''],
+        ])
+        url = reverse('next_housing_import') + '?source=extensions'
+        self.assertContains(page, 'data-ext-full', count=1)
+        data = {'preparation_id': board.pk, 'board_revision': board.revision,
+                'revision': page.context['extension_review']['revision'],
+                'employee': self.person.pk, 'index': 0, 'action': 'full_watch_extension', 'end': '2099-12-31'}
+        for bad in ({'index': 1, 'employee': self.unnumbered.pk}, {'board_revision': -1}):
+            self.assertEqual(self.client.post(url, {**data, **bad}).status_code, 400)
+        self.assertEqual(self.client.post(url, data, HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code, 200)
+        saved = self.client.get(url)
+        review = saved.context['extension_review']
+        self.assertEqual(review['rows'][0]['end'], f'{self.today.year + 2}-01-14')
+        self.assertEqual(review['counts'], {'ready': 1, 'declined': 1})
+        self.assertNotContains(saved, 'data-ext-full')
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+
+    def test_removed_duplicate_excluded_from_matching_and_recovery_restores_conflict(self):
+        board = self.create_board()
+        employee = self.person
+        duplicate = [employee.full_name, '', 'согласован', employee.personnel_number]
+        page = self.extension_upload(board, [duplicate, duplicate])
+        url = reverse('next_housing_import') + '?source=extensions'
+        data = {'preparation_id': board.pk, 'board_revision': board.revision,
+                'revision': page.context['extension_review']['revision'],
+                'employee': employee.pk, 'index': 1, 'action': 'remove_extension'}
+        review = self.client.post(url, data, follow=True).context['extension_review']
+        self.assertEqual(review['counts'], {'dates': 1, 'removed': 1})
+        self.assertTrue(review['rows'][0]['listed'])
+        self.assertFalse(review['rows'][1]['listed'])
+        data.update(revision=review['revision'])
+        for action in ['full_watch_extension', 'edit_extension']:
+            self.assertEqual(self.client.post(url, {**data, 'action': action, 'choice': 'stay'}).status_code, 400)
+        review = self.client.post(url, {**data, 'action': 'recover_extension'}, follow=True).context['extension_review']
+        self.assertEqual(review['counts'], {'review': 2})
+        self.assertFalse(any(row['listed'] for row in review['rows']))
+
     def test_extension_resolution_and_duplicate_controls_are_scoped_to_a_single_row(self):
         board = self.create_board()
         employee = self.person
