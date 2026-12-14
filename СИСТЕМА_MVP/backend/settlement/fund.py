@@ -63,14 +63,16 @@ PHYSICAL_FUND_SPECS = tuple(
     _room_specs(
         dormitory_number='5',
         floor=1,
-        room_numbers=range(1, 20),
-        transferred_numbers=(*range(1, 18), 19),
+        room_numbers=range(1, 19),
+        transferred_numbers=range(1, 18),
     )
     + _room_specs(
         dormitory_number='5',
         floor=2,
-        room_numbers=range(20, 39),
-        transferred_numbers=(*range(20, 29), 36, 37, 38),
+        # Сохраняем позиции комнат 20–38 в БД. На карте room_map_positions
+        # сортирует номера, поэтому 19-я идёт первой в ряду нечётных.
+        room_numbers=(*range(20, 39), 19),
+        transferred_numbers=(*range(19, 29), 36, 37, 38),
         itr_numbers=(36, 37, 38),
     )
     + _room_specs(
@@ -96,7 +98,9 @@ def bed_specs(room_spec):
 
 
 def _room_bed_specs(dormitory_number, floor, room_number, room_type, capacity):
-    room_code = f'KIS{dormitory_number}-F{floor}-R{room_number:02d}'
+    # Ключи коек уже записаны в планах и шаблонах. Этаж берётся из комнаты.
+    id_floor = 1 if (dormitory_number, room_number) == ('5', 19) else floor
+    room_code = f'KIS{dormitory_number}-F{id_floor}-R{room_number:02d}'
     if room_type == 'itr':
         return tuple(
             {
@@ -116,6 +120,46 @@ def _room_bed_specs(dormitory_number, floor, room_number, room_type, capacity):
         for block in ('A', 'B')
         for position in range(1, 4)
     )[:capacity]
+
+
+@transaction.atomic
+def correct_kis5_room19_floor(*, apply):
+    """Исправить этаж существующей комнаты без пересоздания коек и заселений."""
+    from references.models import Dormitory
+    from .models import PhysicalRoom
+
+    dormitories = Dormitory.objects.filter(kind=Dormitory.Kind.OWN, number='5')
+    dormitory = (dormitories.select_for_update() if apply else dormitories).get()
+    rooms = PhysicalRoom.objects.filter(dormitory=dormitory)
+    if apply:
+        rooms = rooms.select_for_update()
+    # Одинаковые номера на двух этажах разрешены схемой. Не объединять их.
+    candidates = list(rooms.filter(number=19))
+    if len(candidates) != 1:
+        raise ValidationError('В КИС-5 должна быть ровно одна комната № 19.')
+    room = candidates[0]
+    beds = room.beds.order_by('block', 'position')
+    if apply:
+        beds = beds.select_for_update()
+    bed_rows = list(beds.values_list('pk', 'stable_id', 'block', 'position'))
+    expected = [(block, n) for block in ('A', 'B') for n in (1, 2, 3)]
+    if room.capacity != 6 or [row[2:] for row in bed_rows] != expected:
+        raise ValidationError('Проверьте шесть коек комнаты № 19 в КИС-5.')
+    before = room.floor
+    if before == 1:
+        occupied = set(rooms.filter(floor=2, corridor_side=room.corridor_side).values_list('side_position', flat=True))
+        if room.side_position in occupied:
+            room.side_position = max(occupied) + 1
+        if apply:
+            room.floor = 2
+            room.save(update_fields=['floor', 'side_position'])
+            room.refresh_from_db()
+            if room.floor != 2 or list(beds.values_list('pk', 'stable_id', 'block', 'position')) != bed_rows:
+                raise ValidationError('Не удалось подтвердить перенос комнаты с сохранением коек.')
+    return {
+        'dormitory': '5', 'room': 19, 'before': before, 'target': 2,
+        'after': room.floor, 'beds': len(bed_rows), 'changed': room.floor != before,
+    }
 
 
 def expected_fund_totals():
@@ -527,6 +571,11 @@ def create_room(
                 'settlement.fund.dormitory_closed',
             )
         if own:
+            if (dormitory.number, room_number) == ('5', 19) and PhysicalRoom.objects.filter(
+                dormitory=dormitory, number=room_number,
+            ).exclude(floor=floor_number).exists():
+                raise _fund_error('Комната № 19 в КИС-5 уже существует на другом этаже.',
+                                  'settlement.fund.room_number_taken')
             corridor_side = _numbered_corridor_side(room_number)
             side_position = None
         elif corridor_side not in PhysicalRoom.CorridorSide.values:

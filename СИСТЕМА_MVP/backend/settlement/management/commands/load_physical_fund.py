@@ -5,6 +5,7 @@ from references.models import Dormitory
 from settlement.fund import (
     PHYSICAL_FUND_SPECS,
     bed_specs,
+    correct_kis5_room19_floor,
     expected_fund_totals,
 )
 from settlement.models import PhysicalBed, PhysicalRoom
@@ -78,6 +79,9 @@ class Command(BaseCommand):
                 },
             )
             dormitories[number] = dormitory
+
+        if PhysicalRoom.objects.filter(dormitory=dormitories['5'], floor=1, number=19).exists():
+            correct_kis5_room19_floor(apply=True)
 
         for spec in PHYSICAL_FUND_SPECS:
             room, _created = PhysicalRoom.objects.update_or_create(

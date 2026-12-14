@@ -72,7 +72,7 @@ from .cohorts import (
     create_settlement_cohort,
 )
 from .control import SettlementControlWriteContext, acquire_control_lease
-from .fund import PHYSICAL_FUND_SPECS, expected_fund_totals
+from .fund import PHYSICAL_FUND_SPECS, correct_kis5_room19_floor, expected_fund_totals
 from .models import (
     AccommodationAnchor,
     AccommodationAnchorBedAssignment,
@@ -3805,6 +3805,39 @@ class PhysicalFundTests(TestCase):
         self.assertIn('KIS6-F2-R50-B3', stable_ids)
         self.assertIn('KIS6-F1-R12-B3', stable_ids)
 
+    def test_room_19_keeps_its_bed_keys_on_fresh_and_existing_fund(self):
+        room = PhysicalRoom.objects.get(dormitory__number='5', number=19)
+        self.assertEqual(room.floor, 2)
+        keys = dict(room.beds.values_list('stable_id', 'pk'))
+        self.assertEqual(set(keys), {f'KIS5-F1-R19-{side}{n}' for side in 'AB' for n in (1, 2, 3)})
+        room.floor = 1
+        room.save(update_fields=['floor'])
+        call_command('load_physical_fund', stdout=StringIO())
+        call_command('load_physical_fund', check=True, stdout=StringIO())
+        room.refresh_from_db()
+        self.assertEqual(room.floor, 2)
+        self.assertEqual(keys, dict(room.beds.values_list('stable_id', 'pk')))
+
+    def test_room_19_does_not_merge_two_rooms_or_overwrite_a_neighbour(self):
+        room = PhysicalRoom.objects.get(dormitory__number='5', number=19)
+        room.floor = 1
+        room.save(update_fields=['floor'])
+        neighbour = PhysicalRoom.objects.create(
+            dormitory=room.dormitory, number=19, floor=2, capacity=6,
+            corridor_side=room.corridor_side, side_position=room.side_position,
+        )
+        with self.assertRaises(ValidationError):
+            correct_kis5_room19_floor(apply=True)
+        room.refresh_from_db()
+        self.assertEqual(room.floor, 1)
+        neighbour.number = 39
+        neighbour.save(update_fields=['number'])
+        correct_kis5_room19_floor(apply=True)
+        room.refresh_from_db()
+        self.assertEqual(room.floor, 2)
+        self.assertNotEqual(room.side_position, neighbour.side_position)
+        self.assertEqual(PhysicalRoom.objects.get(pk=neighbour.pk).side_position, neighbour.side_position)
+
     def test_bed_identifier_cannot_be_changed(self):
         bed = PhysicalBed.objects.get(stable_id='KIS5-F1-R01-A1')
         bed.stable_id = 'CHANGED'
@@ -4850,6 +4883,60 @@ class SettlementMapAccessTests(TestCase):
         )
         self.assertNotEqual(response['Location'], '/home/')
 
+    def test_room_19_correction_keeps_residents_and_both_watch_plans(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from .models import HousingPreparation
+
+        self.authenticate(self.client, self.clerk_access)
+        room = PhysicalRoom.objects.get(dormitory__number='5', number=19)
+        room.floor = 1
+        room.save(update_fields=['floor'])
+        bed = room.beds.get(block='A', position=1)
+        now = timezone.now()
+        EmployeeBedOccupancy.objects.create(
+            resident=_resident_for_employee(self.driver_employee), physical_bed=bed,
+            assignment_type=EmployeeBedOccupancy.AssignmentType.PERMANENT,
+            settled_at=now - timedelta(days=1), starts_at=now - timedelta(days=1), settled_by=self.clerk_employee,
+        )
+        for state, worker in [('active', self.driver_employee), ('draft', self.switch_employee)]:
+            HousingPreparation.objects.create(
+                state=state, created_by=self.clerk_access, arrival_from=now.date(), arrival_until=now.date(),
+                outgoing_watch_seat='b' if state == 'active' else 'a',
+                incoming_watch_seat='a' if state == 'active' else 'b',
+                beds={bed.stable_id: {'employee': worker.pk, 'shift': 'day'}},
+            )
+
+        def linked_data():
+            return [list(model.objects.order_by('pk').values()) for model in (
+                PhysicalBed, EmployeeBedOccupancy, HousingPreparation,
+            )]
+
+        original = linked_data()
+        rooms = list(PhysicalRoom.objects.exclude(pk=room.pk).order_by('pk').values())
+        self.assertEqual(correct_kis5_room19_floor(apply=False)['after'], 1)
+        room.refresh_from_db()
+        self.assertEqual(room.floor, 1)
+        self.assertTrue(correct_kis5_room19_floor(apply=True)['changed'])
+        self.assertFalse(correct_kis5_room19_floor(apply=True)['changed'])
+        self.assertEqual(rooms, list(PhysicalRoom.objects.exclude(pk=room.pk).order_by('pk').values()))
+        self.assertEqual(original, linked_data())
+        from .fund import create_room
+        with self.assertRaisesMessage(ValidationError, 'Комната № 19 в КИС-5 уже существует'):
+            create_room(dormitory=room.dormitory, floor=1, number=19, capacity=6,
+                        actor_access=self.clerk_access, reason='Повторная попытка')
+        for mode, name in [('current', self.driver_employee.full_name), ('watch', self.driver_employee.full_name),
+                           ('next', self.switch_employee.full_name)]:
+            export = self.client.get(reverse('settlement_current_housing_export'), {'mode': mode})
+            book = load_workbook(BytesIO(b''.join(export.streaming_content)), read_only=True)
+            try:
+                rows = [row for row in book['КИС-5'].values if row[1] == 19]
+                self.assertEqual(len(rows), 6)
+                self.assertEqual({row[0] for row in rows}, {2})
+                self.assertEqual([row[4] for row in rows if row[4]], [name])
+            finally:
+                book.close()
+
     def test_map_swaps_corridor_rows_only_on_second_floors(self):
         self.authenticate(self.client, self.clerk_access)
         response = self.client.get(reverse('settlement_map'))
@@ -4861,8 +4948,8 @@ class SettlementMapAccessTests(TestCase):
             for dorm in response.context['dormitories'] for floor in dorm['floors']
         }
         self.assertEqual(rows, {
-            ('5', 1): [list(range(1, 20, 2)), list(range(2, 19, 2))],
-            ('5', 2): [list(range(20, 39, 2)), list(range(21, 38, 2))],
+            ('5', 1): [list(range(1, 19, 2)), list(range(2, 19, 2))],
+            ('5', 2): [list(range(20, 39, 2)), list(range(19, 38, 2))],
             ('6', 1): [list(range(1, 12, 2)), list(range(2, 13, 2))],
             ('6', 2): [list(range(40, 51, 2)), list(range(41, 50, 2))],
         })
