@@ -1827,8 +1827,17 @@
         return parts.length === 3 ? parts[2] + "." + parts[1] + "." + parts[0] : value;
     }
 
+    const hasWatchLayout = Boolean(root.querySelector('[data-map-mode-panel="watch"]'));
+    const hasReturnLayout = Boolean(root.querySelector("[data-return-layout]"));
+
+    function exportMode() {
+        if (activeMapMode === "watch") return "watch";
+        if (activeMapMode === "next") return showingPreparation ? "next" : hasReturnLayout ? "return" : "";
+        return "";
+    }
+
     function setMapMode(mode) {
-        activeMapMode = mode === "next" ? "next" : "current";
+        activeMapMode = mode === "watch" && hasWatchLayout ? "watch" : mode === "next" ? "next" : "current";
         const showPreparation = Boolean(preparationFloors && activeMapMode === "next");
         if (showPreparation !== showingPreparation) {
             const previousFloor = floorSections.find(section => !section.hidden);
@@ -1870,7 +1879,8 @@
         }
         const currentExcel = root.querySelector("[data-current-excel]");
         fileActions.forEach(function (item) {
-            item.link.href = showingPreparation ? item.link.dataset.preparationHref : item.current;
+            const mode = exportMode();
+            item.link.href = showingPreparation ? item.link.dataset.preparationHref : item.current + (mode ? "?mode=" + mode : "");
         });
         const liveDate = root.querySelector("[data-watch-current-date]");
         const arrivalDate = root.querySelector("[data-watch-arrival-date]");
@@ -1906,7 +1916,7 @@
             preparationQueue.hidden = !showingPreparation;
             root.querySelector(".settlement-resident-lists [data-unsettled-panel-toggle]").hidden = showingPreparation;
         }
-        if (currentExcel) currentExcel.hidden = activeMapMode === "next" && !showingPreparation;
+        if (currentExcel) currentExcel.hidden = activeMapMode === "next" && !exportMode();
         const housingWork = root.querySelector("#housing-watch-work");
         if (housingWork) housingWork.hidden = activeMapMode === "next";
         const preparationExtensions = root.querySelector("[data-preparation-extensions]");
@@ -1916,7 +1926,7 @@
             if (watchExtensionDetails.hidden) watchExtensionDetails.open = false;
             if (watchExtensionCount) watchExtensionCount.textContent = watchExtensionList.children.length;
         }
-        if (watchTemplateButton) watchTemplateButton.hidden = activeMapMode === "next" && !showingPreparation;
+        if (watchTemplateButton) watchTemplateButton.hidden = activeMapMode !== "current" && !showingPreparation;
         mapModeButtons.forEach(function (button) {
             var active = button.dataset.mapMode === activeMapMode;
             button.classList.toggle("is-active", active);
@@ -1927,10 +1937,10 @@
         });
         clearDragState();
         clearPlanDragState();
-        if (activeMapMode === "next") {
+        if (activeMapMode !== "current") {
             endMovePicker();
             cancelBedSwap();
-            if (!showingPreparation) loadAutoState(autoCohort && autoCohort.value, 0);
+            if (activeMapMode === "next" && !showingPreparation && !hasReturnLayout) loadAutoState(autoCohort && autoCohort.value, 0);
         }
     }
 
@@ -1954,8 +1964,8 @@
 
         copyListButton.addEventListener("click", async () => {
             if (pending) return;
-            const planned = showingPreparation;
-            const url = copyListButton.dataset.maxCopyUrl + (planned ? "?mode=next" : "");
+            const planned = exportMode();
+            const url = copyListButton.dataset.maxCopyUrl + (planned ? "?mode=" + planned : "");
             pending = new AbortController();
             copyListButton.disabled = true;
             copyListButton.setAttribute("aria-busy", "true");
@@ -1970,7 +1980,7 @@
                 }
                 if (!response.ok) throw new Error();
                 const {text} = await response.json();
-                if (pending.signal.aborted || activeMapMode !== (planned ? "next" : "current")) return;
+                if (pending.signal.aborted || exportMode() !== planned) return;
                 if (typeof text !== "string") throw new Error();
                 if (!text.trim()) {
                     showMapNotice(planned ? "В плане пока нет назначенных коек." : "Заселённых мест пока нет.");
@@ -3542,7 +3552,7 @@
         button.addEventListener("click", function () {
             setMapMode(button.dataset.mapMode);
             var url = new URL(window.location.href);
-            if (activeMapMode === "next") url.searchParams.set("mode", "next");
+            if (activeMapMode === "next" || hasWatchLayout) url.searchParams.set("mode", activeMapMode);
             else url.searchParams.delete("mode");
             url.searchParams.delete("bed");
             window.history.replaceState({}, "", url.pathname + url.search + url.hash);
@@ -4122,7 +4132,7 @@
     restoreMapSelection();
     applyFilters();
     var entryParams = new URLSearchParams(window.location.search);
-    setMapMode(entryParams.get("mode"));
+    setMapMode(entryParams.get("mode") || (entryParams.has("bed") ? "current" : "watch"));
     if (showingPreparation && entryParams.get("vacancies") === "1") setVacancyFocus(true);
     var requestedBed = entryParams.get("bed");
     if (requestedBed && showingPreparation) {

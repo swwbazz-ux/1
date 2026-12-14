@@ -32,7 +32,7 @@
             <div class="settlement-side settlement-side-left" aria-label="Верхний ряд комнат">
                 {% for row in floor.rows %}
                     {% if preparation %}
-                        {% include "settlement/_preparation_room.html" with room=row.left side="left" editable=editable only %}
+                        {% include "settlement/_preparation_room.html" with room=row.left side="left" editable=editable returning=returning only %}
                     {% else %}
                         {% include "settlement/_room_card.html" with room=row.left side="left" picker=picker planned=planned only %}
                     {% endif %}
@@ -44,7 +44,7 @@
             <div class="settlement-side settlement-side-right" aria-label="Нижний ряд комнат">
                 {% for row in floor.rows %}
                     {% if preparation %}
-                        {% include "settlement/_preparation_room.html" with room=row.right side="right" editable=editable only %}
+                        {% include "settlement/_preparation_room.html" with room=row.right side="right" editable=editable returning=returning only %}
                     {% else %}
                         {% include "settlement/_room_card.html" with room=row.right side="right" picker=picker planned=planned only %}
                     {% endif %}

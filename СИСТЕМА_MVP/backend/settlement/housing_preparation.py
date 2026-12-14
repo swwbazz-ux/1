@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import timedelta
 from types import SimpleNamespace
 
 from django import forms
@@ -8,14 +9,17 @@ from django.db.models import Q
 from django.utils import timezone
 
 from assignments.housing_crew import housing_crew_assignment_labels
+from core.production_time import production_day_bounds
 from users.deputy_seats import SEATS, employee_seat, seat_holder, seat_revision, seat_rows
 from users.excavator_machine_access import personnel_only
 from users.models import DeputySeat, Employee, EmployeeAccess
 from users.schedule_watches import WATCH_LABELS
 
 from .preparation_people import preparation_employee_profiles, preparation_excluded_people, preparation_watch_people
-from .models import HousingPreparation, PhysicalBed, PhysicalRoom, SettlementResident
+from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementResident
 from .personnel_categories import resident_profile_labels
+from .preparation_extensions import preparation_extension_review, preparation_extension_storage
+from .services import effective_occupancy_at_q
 
 
 SHIFT_LABELS = {'day': 'День', 'night': 'Ночь'}
@@ -86,7 +90,86 @@ def watch_label(board, *, incoming=True):
     return board.watch_leader_name(incoming=incoming, short=True)
 
 
-def preparation_context(rooms, *, employee_photo_url):
+def _staff_on_plan(beds):
+    ids = {seat['employee'] for seat in beds.values() if seat.get('employee')}
+    return Employee.objects.filter(pk__in=ids, is_active=True, status=Employee.Status.ACTIVE)
+
+
+def _without_departed(board, staff):
+    # Never rewrite history on a read. Recheck under the board lock before a write.
+    decisions = getattr(board, 'arrival_decisions', {})
+    return {code: seat for code, seat in board.beds.items()
+            if (seat.get('external_resident') or seat.get('employee') in staff)
+            and not (seat.get('carried') and decisions.get(str(seat['employee']), {}).get('coming') is False)}
+
+
+def filter_plan_residents(board):
+    """Filter the in-memory working map. Archived plans are historical evidence."""
+    if board.state == HousingPreparation.State.ARCHIVED:
+        return
+    board.beds = _without_departed(board, set(_staff_on_plan(board.beds).values_list('pk', flat=True)))
+
+
+def _legacy_layout(transition):
+    # Before the first activation the outgoing watch only had dated stays.
+    # Read the last instant before turnover, never extend the stays themselves.
+    end = production_day_bounds(transition.arrival_until)[0]
+    if transition.activated_at:
+        end = min(end, transition.activated_at)
+    rows = EmployeeBedOccupancy.objects.filter(
+        effective_occupancy_at_q(end - timedelta(microseconds=1)),
+        physical_bed__room__dormitory__number__in=('5', '6'),
+        physical_bed__room__dormitory__kind='own',
+        physical_bed__room__dormitory__is_active=True,
+        physical_bed__room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+    ).values_list('physical_bed__stable_id', 'resident__employee_id', 'resident_id', 'work_shift')
+    beds = {}
+    for code, employee_id, resident_id, shift in rows:
+        seat = {'employee': employee_id, 'shift': shift or ''}
+        if not employee_id:
+            seat['external_resident'] = resident_id
+        beds[code] = seat
+    return beds
+
+
+def _watch_choice(board, incoming):
+    seat = board.incoming_watch_seat if incoming else board.outgoing_watch_seat
+    deputy = board.incoming_deputy_id if incoming else board.outgoing_deputy_id
+    return f'seat:{seat}' if seat else deputy
+
+
+def _return_beds(active):
+    # The permanent watch, not the current leader or the order of the tabs, owns its layout.
+    previous = HousingPreparation.objects.filter(state=HousingPreparation.State.ARCHIVED)
+    if active.outgoing_watch_seat:
+        previous = previous.filter(incoming_watch_seat=active.outgoing_watch_seat)
+    elif active.outgoing_deputy_id:
+        previous = previous.filter(incoming_watch_seat='', incoming_deputy_id=active.outgoing_deputy_id)
+    else:
+        return {}
+    previous = previous.order_by('-activated_at', '-pk').first()
+    excluded = set()
+    if previous:
+        beds = previous.beds
+        review = preparation_extension_review(previous, preparation_extension_storage(previous).load(), None)
+        if review:
+            excluded.update(row['person']['id'] for row in review['rows'] if row['listed'])
+    elif not HousingPreparation.objects.filter(state=HousingPreparation.State.ARCHIVED).exists():
+        beds = _legacy_layout(active)
+    else:
+        # Never borrow residents of a different watch when a manual pair was selected.
+        return {}
+    available = set(PhysicalBed.objects.filter(
+        stable_id__in=beds, room__dormitory__number__in=('5', '6'), room__dormitory__is_active=True,
+        room__dormitory__kind='own', room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+    ).values_list('stable_id', flat=True))
+    staff = set(_staff_on_plan(beds).values_list('pk', flat=True)) - excluded
+    # Guests, extension decisions, import row IDs and old day/night shifts belong to one visit.
+    return {code: {'employee': seat['employee'], 'shift': '', 'carried': True}
+            for code, seat in beds.items() if code in available and seat.get('employee') in staff}
+
+
+def preparation_context(rooms, *, employee_photo_url, export_mode=None):
     boards = {
         board.state: board for board in HousingPreparation.objects.exclude(
             state=HousingPreparation.State.ARCHIVED,
@@ -94,29 +177,59 @@ def preparation_context(rooms, *, employee_photo_url):
     }
     draft = boards.get(HousingPreparation.State.DRAFT)
     active = boards.get(HousingPreparation.State.ACTIVE)
-    current_label = (
-        watch_label(draft, incoming=False) if draft else watch_label(active) if active else ''
-    )
-    employees = Employee.objects.select_related('personnel_position').in_bulk({
-        seat['employee'] for board in boards.values() for seat in board.beds.values() if seat.get('employee')
+    current_label = watch_label(active) if active else watch_label(draft, incoming=False) if draft else ''
+    next_label = watch_label(draft) if draft else watch_label(active, incoming=False) if active else ''
+    saved = active
+    returning = None
+    initial = {}
+    return_error = False
+    if not active and draft and timezone.now() >= production_day_bounds(draft.arrival_until)[0]:
+        beds = _legacy_layout(draft)
+        if beds:
+            saved = SimpleNamespace(pk=None, beds=beds)
+    if active and not draft:
+        initial = {'outgoing_deputy': _watch_choice(active, True), 'incoming_deputy': _watch_choice(active, False)}
+        try:
+            returning = SimpleNamespace(pk=None, beds=_return_beds(active))
+        except OSError:
+            return_error = True
+
+    layouts = [board for board in (draft, saved, returning) if board]
+    employees = Employee.objects.filter(is_active=True, status=Employee.Status.ACTIVE).select_related(
+        'personnel_position',
+    ).in_bulk({
+        seat['employee'] for board in layouts for seat in board.beds.values() if seat.get('employee')
     })
-    guests = _external_cards(seat for board in boards.values() for seat in board.beds.values())
+    for layout in layouts:
+        layout.beds = _without_departed(layout, employees)
+    guests = _external_cards(seat for board in layouts for seat in board.beds.values())
     assignments = housing_crew_assignment_labels([board.pk for board in boards.values()])
-    if draft or active:
+    export = {'watch': saved, 'return': returning, 'next': draft}.get(export_mode)
+    if export and export_mode != 'next':
+        export.layout_title = 'Прежние места' if export_mode == 'return' else 'План вахты'
+        export.layout_title += ' · ' + (next_label if export_mode == 'return' else current_label)
+
+    def display(board, bed):
+        return _seat_display(board.beds.get(bed.stable_id), employees, guests,
+                             assignments=assignments, board_id=board.pk)
+
+    if layouts:
         for room in rooms:
             room.prepared_occupied = 0
             for bed in room.beds.all():
-                if draft:
-                    person = _seat_display(draft.beds.get(bed.stable_id), employees, guests, assignments=assignments, board_id=draft.pk)
+                if export or draft:
+                    person = display(export or draft, bed)
                     bed.prepared_map_bed = _map_bed(bed, person, employees, employee_photo_url)
                     room.prepared_occupied += bool(person)
-                if active:
-                    bed.prepared_active = _seat_display(active.beds.get(bed.stable_id), employees, guests, assignments=assignments, board_id=active.pk)
+                if saved and not export_mode:
+                    bed.prepared_active = display(saved, bed)
+                if returning and not export_mode:
+                    bed.prepared_return = display(returning, bed)
             room.prepared_free = len(room.beds.all()) - room.prepared_occupied
     return {
-        'draft': draft, 'active': active, 'current_label': current_label,
-        'next_label': watch_label(draft) if draft else '',
-        'setup_form': PreparationSetupForm() if not draft else None,
+        'draft': draft, 'active': active, 'current_label': current_label, 'next_label': next_label,
+        'saved': saved, 'returning': returning, 'return_error': return_error, 'export': export,
+        'setup_form': PreparationSetupForm(initial=initial) if not draft and not export_mode else None,
     }
 
 
@@ -183,7 +296,7 @@ def _seat_display(seat, employees, guests=None, *, assignments=None, board_id=No
     }
 
 
-def make_preparation(*, data, access):
+def make_preparation(*, data, access, previous_id=None):
     try:
         with transaction.atomic():
             locked = list(DeputySeat.objects.select_for_update().order_by('code'))
@@ -203,6 +316,19 @@ def make_preparation(*, data, access):
                 fields[f'{side}_deputy_name'] = person.full_name if person else ''
             if fields['outgoing_watch_seat'] and fields['outgoing_watch_seat'] == fields['incoming_watch_seat']:
                 raise ValidationError('Выберите разные вахты для действующего состава и следующего заезда.')
+            if previous_id:
+                active = HousingPreparation.objects.select_for_update().filter(
+                    state=HousingPreparation.State.ACTIVE,
+                ).first()
+                target = HousingPreparation(**fields)
+                if not active or str(active.pk) != str(previous_id) or any(
+                    _watch_choice(active, side) != _watch_choice(target, not side) for side in (True, False)
+                ):
+                    raise ValidationError('Вахты изменились. Обновите карту перед переносом прежних мест.')
+                try:
+                    fields['beds'] = _return_beds(active)
+                except OSError as error:
+                    raise ValidationError('Не удалось проверить продления. Повторите перенос позже.') from error
             return HousingPreparation.objects.create(**fields, created_by=access)
     except IntegrityError as error:
         if HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).exists():
@@ -217,6 +343,7 @@ def assign_preparation_bed(*, board_id, data):
     ).first()
     if not board or board.revision != data['revision']:
         raise ValidationError('Карта изменилась в другой вкладке. Обновите её и повторите.')
+    filter_plan_residents(board)
     code = data['bed']
     source = data['source_bed']
     bed_codes = {code, source} if source else {code}
@@ -319,6 +446,7 @@ def fill_preparation_from_excel(*, board_token, entries):
     board = HousingPreparation.objects.select_for_update().filter(state=HousingPreparation.State.DRAFT).first()
     if not board or board_token != f'{board.pk}:{board.revision}':
         raise ValidationError('Подготовительная карта изменилась. Проверьте расселение и повторите.')
+    filter_plan_residents(board)
     employees = Employee.objects.filter(
         pk__in=[entry['employee_id'] for entry in entries if entry['employee_id']],
         is_active=True, status=Employee.Status.ACTIVE,
@@ -367,6 +495,7 @@ def activate_preparation(*, board_id, revision, access):
         return board
     if not board or board.state != HousingPreparation.State.DRAFT or board.revision != revision:
         raise ValidationError('Подготовительная карта изменилась. Откройте свежую версию.')
+    filter_plan_residents(board)
     if not board.beds:
         raise ValidationError('Добавьте жильцов на подготовительную карту.')
     HousingPreparation.objects.filter(state=HousingPreparation.State.ACTIVE).update(
@@ -376,5 +505,5 @@ def activate_preparation(*, board_id, revision, access):
     board.revision += 1
     board.activated_at = timezone.now()
     board.activated_by = access
-    board.save(update_fields=['state', 'revision', 'activated_at', 'activated_by'])
+    board.save(update_fields=['state', 'revision', 'activated_at', 'activated_by', 'beds'])
     return board

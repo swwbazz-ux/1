@@ -206,12 +206,12 @@ def build_preparation_import(*, arrivals, housing, filename, as_of):
     return {'guided': True, 'rows': rows, 'entries': [], 'source_kind': 'next_excel'}
 
 
-def _add_queue_profiles(board, rows):
+def _add_queue_profiles(board, rows, directory):
     """Resolve current directory data by the IDs already saved in this import."""
     ids = {person['id'] for row in rows for person in row['choices']}
     if not ids:
         return
-    employees = Employee.objects.select_related('personnel_position', 'personnel_department').in_bulk(ids)
+    employees = {pk: directory[pk] for pk in ids if pk in directory}
     assignments = housing_crew_assignment_labels([board.pk])
     profiles = {}
     for pk, employee in employees.items():
@@ -247,13 +247,23 @@ def preparation_queue(board, draft=None):
     seats = {seat['employee']: code for code, seat in board.beds.items() if seat.get('employee')}
     linked_rows = {seat.get('arrival_key') for seat in board.beds.values()}
     excluded_keys = set(draft.review.get('excluded_keys', ()))
-    rows, ready, excluded = [], [], []
+    # An upload can outlive employment. Keep the original file but never offer
+    # a dismissed person a new bed when their previous bed is released.
+    directory_ids = {person['id'] for row in draft.review['rows'] for person in row['choices']}
+    directory = Employee.objects.select_related('personnel_position', 'personnel_department').in_bulk(directory_ids)
+    dismissed = {pk for pk, employee in directory.items() if employee.status == Employee.Status.DISMISSED}
+    rows, ready, excluded, placed = [], [], [], []
     for row in draft.review['rows']:
+        if dismissed:
+            if row['employee'] and row['employee']['id'] in dismissed:
+                continue
+            row = {**row, 'choices': [p for p in row['choices'] if p['id'] not in dismissed]}
         if row['key'] in excluded_keys:
             excluded.append(row)
             continue
         employee = row['employee']
         if row['key'] in linked_rows or (employee and employee['id'] in seats):
+            placed.append(row)
             continue
         current = dict(row)
         # Older reviews didn't store the arrival file's number or job title.
@@ -280,7 +290,7 @@ def preparation_queue(board, draft=None):
             })
             current['reason'] = 'Прежняя койка готова к переносу.'
         rows.append(current)
-    _add_queue_profiles(board, rows)
+    _add_queue_profiles(board, rows, directory)
     # Only verified identities can leave the import queue. Never auto-place a held row.
     held = []
     for row in rows:
@@ -297,8 +307,9 @@ def preparation_queue(board, draft=None):
         rows = [row for row in rows if row['key'] not in held_keys]
         ready = [entry for entry in ready if entry['arrival_key'] not in held_keys]
     return {
-        'held': held, 'rows': rows, 'ready': ready, 'excluded': excluded, 'revision': draft.revision,
-        'total': len(draft.review['rows']), 'remaining': len(rows), 'review_count': len(rows) - len(ready),
+        'held': held, 'placed': placed, 'rows': rows, 'ready': ready, 'excluded': excluded, 'revision': draft.revision,
+        'total': len(rows) + len(held) + len(placed) + len(excluded),
+        'remaining': len(rows), 'review_count': len(rows) - len(ready),
     }
 
 

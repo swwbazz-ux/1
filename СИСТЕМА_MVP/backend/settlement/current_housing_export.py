@@ -101,7 +101,7 @@ def build_current_housing_export(rooms, moment, *, draft=None):
     for building, beds in beds_by_building.items():
         sheet = workbook.create_sheet(f'КИС-{building}')
         sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(COLUMNS))
-        heading = (
+        heading = getattr(draft, 'layout_title', '') or (
             f'План заезда {draft.arrival_from:%d.%m.%Y}–{draft.arrival_until:%d.%m.%Y}' if draft
             else f'Текущее расселение на {business_localtime(moment):%d.%m.%Y %H:%M} (Владивосток)'
         )

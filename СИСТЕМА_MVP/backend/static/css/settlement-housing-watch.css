@@ -603,3 +603,78 @@
     background: var(--admin-yellow-soft);
     color: var(--admin-ink);
 }
+
+.settlement-map-entry .settlement-map-links .settlement-live-housing {
+    color: var(--admin-ink);
+    width: auto;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid var(--settlement-tools-divider);
+    border-radius: 6px;
+    background: var(--admin-panel);
+    min-height: 34px;
+    padding: 4px 8px;
+    white-space: nowrap;
+}
+.settlement-map-entry .settlement-map-links .settlement-live-housing.is-active {
+    background: var(--admin-green);
+    color: white;
+}
+.settlement-watch-dates > summary {
+    cursor: pointer;
+    width: fit-content;
+    padding: 6px 10px;
+    color: var(--admin-green);
+    font-weight: 700;
+}
+.settlement-page .settlement-preparation-map {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+    margin: 0;
+}
+.settlement-page .settlement-preparation-map .settlement-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px 14px;
+}
+.settlement-preparation-map [data-layout-match] {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+.settlement-preparation-map .settlement-bed-itr { display: block; }
+.settlement-preparation-map .settlement-room.is-transferred .settlement-preparation-bed:disabled {
+    opacity: 1;
+}
+.settlement-page .settlement-preparation-map .settlement-toolbar label {
+    font-size: 13px;
+    margin: 0;
+}
+.settlement-page .settlement-preparation-map .settlement-toolbar select {
+    height: var(--bar-control-size);
+    padding-block: 0;
+    border-radius: 6px;
+}
+@media (max-width: 720px) {
+    .settlement-map-entry:has(.settlement-live-housing) .settlement-template-trigger {
+        grid-column: 4 / -1;
+    }
+    .settlement-map-entry:has(.settlement-live-housing) .settlement-map-links {
+        grid-column: 1 / -1;
+        justify-content: flex-start;
+    }
+    .settlement-map-entry:has(.settlement-template-trigger[hidden]) .settlement-map-links:has(.settlement-live-housing) {
+        grid-column: 4 / -1;
+    }
+    .settlement-map-entry .settlement-map-links .settlement-live-housing {
+        max-width: 100%;
+        white-space: normal;
+        min-height: 38px;
+    }
+}
+.settlement-preparation-map .settlement-bed.is-layout-match {
+    outline: 3px solid var(--admin-green);
+    outline-offset: -3px;
+}

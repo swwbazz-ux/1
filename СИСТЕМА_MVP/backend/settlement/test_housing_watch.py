@@ -14,7 +14,7 @@ from openpyxl.styles import PatternFill
 
 from assignments import test_deputy_arrival_roster_routing as routing_fixture
 from assignments.models import CrewPlan, CrewPlanSlot, CrewPlanStatus
-from core.production_time import business_localtime, production_work_date
+from core.production_time import business_localtime, production_day_bounds, production_work_date
 from references.models import Dormitory, Equipment, EquipmentType
 from rotations.employee_watch_profile_changes import (
     apply_employee_watch_profile_change, create_employee_watch_profile_change_draft,
@@ -24,7 +24,7 @@ from shifts.models import WatchPeriod
 from users.models import DeputySeat, Employee, EmployeeAccess, PersonnelPosition, Role, WatchComposition, WorkSchedule
 from users.schedule_watches import SCHEDULE_DESIGNATIONS
 
-from .housing_preparation import preparation_watch_people
+from .housing_preparation import activate_preparation, preparation_watch_people
 from .housing_watch import operator_plan, watch_slots, watch_title
 from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementWatchTemplate, WatchHousingPlan
 from .preparation_import import preparation_import_storage, preparation_queue
@@ -1734,6 +1734,159 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             second: {'employee': self.incoming_deputy.pk, 'shift': 'night'},
         })
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+
+    def _activate(self, board):
+        return activate_preparation(board_id=board.pk, revision=board.revision, access=self.access)
+
+    def _reuse_layout(self, active, **changes):
+        day = active.arrival_until + timedelta(days=28)
+        form = self.client.get(reverse('settlement_map')).context['housing_preparation']['setup_form']
+        return self.client.post(self.url, {
+            **form.initial, 'watch_revision': form.fields['watch_revision'].initial, 'previous_id': active.pk,
+            'arrival_from': day, 'arrival_until': day + timedelta(days=1), **changes,
+        }, follow=True)
+
+    def test_turnover_keeps_both_layouts_after_checkout_without_creating_stays(self):
+        board = self.create_board()
+        day = production_work_date()
+        first, second, third = [bed.stable_id for bed in self.beds]
+        board.arrival_from = day - timedelta(days=1)
+        board.arrival_until = day
+        board.beds = {second: {'employee': self.person.pk, 'shift': 'night', 'arrival_key': 'old-key'}}
+        board.save()
+        old = self.stay.resident.employee
+        EmployeeBedOccupancy._base_manager.filter(pk=self.stay.pk).update(ends_at=production_day_bounds(day)[0])
+        original = list(EmployeeBedOccupancy.objects.values())
+        url = reverse('settlement_housing_list_text')
+
+        def names(mode):
+            return self.client.get(url, {'mode': mode}).json()['text']
+
+        self.assertIn(old.full_name, names('watch'))
+        self.assertNotIn(old.full_name, names('current'))
+        self.assertIn(self.person.full_name, names('next'))
+        self.assertEqual(HousingPreparation.objects.count(), 1)
+        active = self._activate(board)
+        self.assertIn(self.person.full_name, names('watch'))
+        self.assertNotIn(old.full_name, names('watch'))
+        self.assertIn(old.full_name, names('return'))
+        self.assertNotIn(self.person.full_name, names('return'))
+        for route in ['settlement_current_housing_export', 'settlement_housing_word_export']:
+            result = self.client.get(reverse(route), {'mode': 'return'})
+            data = BytesIO(b''.join(result.streaming_content))
+            if route.endswith('word_export'):
+                self.assertIn(old.full_name, ' '.join(row.text for row in Document(data).paragraphs))
+            else:
+                book = load_workbook(data, read_only=True)
+                self.assertIn(old.full_name, {row[4] for row in book['КИС-5'].values})
+                book.close()
+        self.assertContains(self._reuse_layout(active, previous_id=active.pk + 1), 'Вахты изменились')
+        self.assertEqual(HousingPreparation.objects.count(), 1)
+        self._reuse_layout(active)
+        new = HousingPreparation.objects.get(state='draft')
+        self.assertEqual(new.incoming_watch_seat, 'a')
+        self.assertEqual(new.beds, {first: {'employee': old.pk, 'shift': '', 'carried': True}})
+        new.beds = {third: new.beds[first]}
+        new.save()
+        self.assertIn('А-3', names('next'))
+        self.assertNotIn('А-1', names('next'))
+        self._reuse_layout(self._activate(new))
+        again = HousingPreparation.objects.get(state='draft')
+        self.assertEqual(again.incoming_watch_seat, 'b')
+        self.assertEqual(again.beds, {second: {'employee': self.person.pk, 'shift': '', 'carried': True}})
+        self.assertEqual(again.arrival_decisions, {})
+        self._activate(again)
+        self.assertIn('А-3', names('return'))
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+        board.refresh_from_db()
+        self.assertEqual(board.beds[second]['arrival_key'], 'old-key')
+
+    def test_dismissal_frees_draft_and_active_beds_but_keeps_archived_evidence(self):
+        board = self.create_board()
+        first, second, third = [bed.stable_id for bed in self.beds]
+        extra = self._employee('Тестов Действующий Работник')
+        board.beds = {first: {'employee': self.person.pk, 'shift': ''},
+                      second: {'employee': self.unnumbered.pk, 'shift': ''}}
+        board.save()
+        Employee._base_manager.filter(pk=self.person.pk).update(
+            is_active=False, status=Employee.Status.DISMISSED, dismissed_at=production_work_date(),
+        )
+        page = self.client.get(reverse('settlement_map'))
+        self.assertNotIn(first, page.context['housing_preparation']['draft'].beds)
+        board.refresh_from_db()
+        self.assertIn(first, board.beds)
+        result = self.client.post(reverse('settlement_preparation_bed', args=[board.pk]), {
+            'revision': board.revision, 'bed': first, 'employee': extra.pk, 'shift': 'night',
+        })
+        self.assertEqual(result.status_code, 200)
+        board.refresh_from_db()
+        self._activate(board)
+        Employee._base_manager.filter(pk=extra.pk).update(
+            is_active=False, status=Employee.Status.DISMISSED, dismissed_at=production_work_date(),
+        )
+        page = self.client.get(reverse('settlement_map'))
+        self.assertNotIn(first, page.context['housing_preparation']['saved'].beds)
+        board.refresh_from_db()
+        self.assertEqual(board.beds[first]['employee'], extra.pk)
+        self._reuse_layout(board)
+        back = HousingPreparation.objects.get(state='draft')
+        back.beds = {third: {'employee': self.stay.resident.employee_id, 'shift': ''}}
+        back.save()
+        self._reuse_layout(self._activate(back))
+        self.assertEqual(set(HousingPreparation.objects.get(state='draft').beds), {second})
+        board.refresh_from_db()
+        self.assertEqual(board.beds[first]['employee'], extra.pk)
+
+    def test_previous_place_does_not_confirm_arrival_without_current_roster(self):
+        from assignments.housing_crew import housing_roster
+        board = self.create_board()
+        employee = self.schedule_employee('schedule_12', 2, number='48016')
+        code = self.beds[0].stable_id
+        board.beds = {code: {'employee': employee.pk, 'shift': '', 'carried': True}}
+        board.save()
+        candidates, confirmed = housing_roster(board)
+        self.assertIn(employee.pk, candidates)
+        self.assertNotIn(employee.pk, confirmed)
+        workbook = Workbook()
+        workbook.active.append(['ФИО', 'Табельный номер'])
+        workbook.active.append([employee.full_name, employee.personnel_number])
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+        self.client.post(reverse('next_housing_import'), {
+            'action': 'preview', 'arrivals': SimpleUploadedFile('arrival.xlsx', data.getvalue()),
+        }, follow=True)
+        self.assertIn(employee.pk, housing_roster(board)[1])
+        board.arrival_decisions = {str(employee.pk): {'coming': False}}
+        board.save()
+        page = self.client.get(reverse('settlement_map'))
+        self.assertNotIn(code, page.context['housing_preparation']['draft'].beds)
+        board.arrival_decisions = {}
+        board.save()
+        Employee._base_manager.filter(pk=employee.pk).update(
+            is_active=False, status=Employee.Status.DISMISSED, dismissed_at=production_work_date(),
+        )
+        page = self.client.get(reverse('settlement_map'))
+        draft = page.context['housing_preparation']['draft']
+        self.assertFalse(draft.beds)
+        self.assertEqual(preparation_queue(draft)['total'], 0)
+        self.assertNotIn(employee.pk, housing_roster(board)[1])
+
+    def test_last_watch_extensions_do_not_become_permanent_assignments(self):
+        board = self.create_board()
+        self.extension_upload(board, [[self.unnumbered.full_name, board.arrival_until, 'согласован',
+                                       self.unnumbered.personnel_number]])
+        board.refresh_from_db()
+        first, second, third = [bed.stable_id for bed in self.beds]
+        board.beds = {first: {'employee': self.person.pk, 'shift': 'day'},
+                      second: {'employee': self.unnumbered.pk, 'shift': 'night'}}
+        board.save()
+        self._reuse_layout(self._activate(board))
+        outgoing = HousingPreparation.objects.get(state='draft')
+        outgoing.beds = {third: {'employee': self.stay.resident.employee_id, 'shift': ''}}
+        outgoing.save()
+        self._reuse_layout(self._activate(outgoing))
+        self.assertEqual(set(HousingPreparation.objects.get(state='draft').beds), {first})
 
     def test_activation_requires_confirmation_and_preserves_cohabitants(self):
         board = self.create_board()

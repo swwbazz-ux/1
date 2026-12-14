@@ -3,7 +3,7 @@ from collections import defaultdict
 
 from django.utils import timezone
 
-from .housing_preparation import planned_work
+from .housing_preparation import filter_plan_residents, planned_work
 from references.models import Dormitory
 from .models import PhysicalBed
 from .watch_templates import _block_conflicts
@@ -11,6 +11,7 @@ from .watch_templates import _block_conflicts
 
 def preparation_work(board):
     from assignments.housing_crew import housing_crew_assignment_labels
+    filter_plan_residents(board)
     assignments = housing_crew_assignment_labels([board.pk])
     people = {pk: planned_work(slots) for (_, pk), slots in assignments.items()}
     for seat in board.beds.values():

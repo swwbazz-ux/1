@@ -1,6 +1,6 @@
-<div class="settlement-preparation-map" data-preparation-map
- >
+<div class="settlement-preparation-map" data-preparation-map{% if returning %} data-return-layout{% endif %}>
     <div class="settlement-toolbar">
+        <strong>{% if returning %}Прежние места{% else %}План вахты{% endif %} · {{ board.beds|length }}</strong>
         <label>Общежитие
             <select data-preparation-dorm-select>
                 {% for dormitory in dormitories %}<option value="{{ dormitory.model.number }}">{{ dormitory.label }}</option>{% endfor %}
@@ -13,7 +13,10 @@
                 {% endfor %}{% endfor %}
             </select>
         </label>
-        <span role="status">Назначено <strong data-preparation-assigned>{{ board.beds|length }}</strong></span>
+        <label class="settlement-search-field">
+            <input type="search" data-layout-search placeholder="Фамилия / таб. №" aria-label="Поиск по сохранённым местам" autocomplete="off">
+        </label>
+        <span data-layout-match role="status" aria-live="polite"></span>
         {% if editable %}
             <span data-preparation-status role="status"></span>
         {% endif %}
@@ -21,7 +24,7 @@
     <div class="settlement-map-list settlement-preparation-floors">
         {% for dormitory in dormitories %}
             {% for floor in dormitory.floors %}
-                {% include "settlement/_map_floor.html" with dormitory=dormitory floor=floor preparation=True editable=editable only %}
+                {% include "settlement/_map_floor.html" with dormitory=dormitory floor=floor preparation=True returning=returning editable=editable only %}
             {% endfor %}
         {% empty %}<p>Жилфонд пока пуст.</p>{% endfor %}
     </div>

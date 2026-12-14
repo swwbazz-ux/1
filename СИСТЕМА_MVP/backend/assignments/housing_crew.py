@@ -76,7 +76,10 @@ def housing_roster_with_extensions(board, *, include_declined=False):
 
     queue = preparation_queue(board) or {}
     excluded = preparation_excluded_people(queue)
-    arrived = {seat['employee'] for seat in board.beds.values() if seat.get('employee')}
+    # A previous bed alone does not confirm this arrival for the deputy.
+    arrived = {seat['employee'] for seat in board.beds.values() if seat.get('employee') and not seat.get('carried')}
+    carried = {seat['employee'] for seat in board.beds.values() if seat.get('carried')}
+    arrived.update(carried & _identified_ids(queue.get('placed', ())))
     arrived.update(_identified_ids(queue.get('rows', ())))
     # Deferring a bed does not revoke a verified arrival in the imported roster.
     arrived.update(_identified_ids(queue.get('held', ())))

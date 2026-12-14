@@ -10,6 +10,8 @@
                         {% for bed in block.beds %}
                             {% if editable %}
                                 {% include "settlement/_preparation_bed.html" with person=bed.prepared_next bed=bed room=room block=block editable=editable only %}
+                            {% elif returning %}
+                                {% include "settlement/_preparation_bed.html" with person=bed.prepared_return bed=bed room=room block=block only %}
                             {% else %}
                                 {% include "settlement/_preparation_bed.html" with person=bed.prepared_active bed=bed room=room block=block editable=editable only %}
                             {% endif %}

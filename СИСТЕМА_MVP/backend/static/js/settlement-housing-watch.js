@@ -64,6 +64,46 @@
         floor.addEventListener("change", showFloor);
         selectDorm();
 
+        const search = map.querySelector("[data-layout-search]");
+        const result = map.querySelector("[data-layout-match]");
+        const normalize = value => value.trim().toLowerCase().replaceAll("ё", "е");
+        const people = Array.from(map.querySelectorAll("[data-layout-bed][data-preparation-name]"))
+            .filter(bed => bed.dataset.preparationName);
+        let matches = [], index = 0;
+        function showMatch() {
+            const bed = matches[index];
+            if (!bed) {
+                result.textContent = search.value.trim() ? "Никого не нашли" : "";
+                return;
+            }
+            const section = bed.closest("[data-preparation-floor]");
+            dorm.value = section.dataset.preparationDorm;
+            selectDorm();
+            floor.value = section.dataset.preparationFloor;
+            showFloor();
+            bed.scrollIntoView({block: "nearest", inline: "nearest"});
+            const more = matches.length > 1 ? " · " + (index + 1) + "/" + matches.length + " · далее Enter" : "";
+            result.textContent = bed.dataset.preparationName + " · " + bed.dataset.preparationPlace + more;
+        }
+        search?.addEventListener("input", () => {
+            const query = normalize(search.value);
+            matches = people.filter(bed => {
+                const found = query && (normalize(bed.dataset.preparationName).includes(query)
+                    || normalize(bed.dataset.preparationNumber).includes(query));
+                bed.classList.toggle("is-layout-match", Boolean(found));
+                return found;
+            });
+            index = 0;
+            showMatch();
+        });
+        search?.addEventListener("keydown", event => {
+            if (event.key === "Enter" && matches.length > 1) {
+                event.preventDefault();
+                index = (index + 1) % matches.length;
+                showMatch();
+            }
+        });
+
     });
 
     const dialog = root.querySelector("[data-preparation-dialog]");

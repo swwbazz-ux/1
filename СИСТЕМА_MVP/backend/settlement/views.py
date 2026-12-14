@@ -1638,21 +1638,22 @@ def settlement_current_housing_export_view(request, *, export_format='xlsx'):
     if not settlement_clerk_access_from_request(request):
         return JsonResponse({'ok': False, 'error': 'Нет доступа к расселению.'}, status=403)
     moment = timezone.now()
-    planned = request.GET.get('mode') == 'next'
+    mode = request.GET.get('mode')
+    planned = mode in ('next', 'watch', 'return')
     # Word и буфер обмена включают также жильцов за пределами карты КИС.
     all_buildings = not planned and export_format in ('docx', 'text')
     rooms = list(_housing_rooms_with_occupancies(moment) if all_buildings else _clerk_map_rooms(moment))
     draft = None
     if planned:
-        context = preparation_context(rooms, employee_photo_url=_employee_photo_url)
-        draft = context['draft']
+        context = preparation_context(rooms, employee_photo_url=_employee_photo_url, export_mode=mode)
+        draft = context['export']
         if not draft:
             return JsonResponse({'error': 'Подготовительная карта не создана.'}, status=404)
     elif export_format == 'xlsx':
         _attach_occupancy_view(rooms, moment)
     if export_format == 'text':
         return JsonResponse({'text': build_housing_list_text(rooms, draft=draft)})
-    filename = (
+    filename = getattr(draft, 'layout_title', '') or (
         f'Расселение {watch_label(draft)} {draft.arrival_from:%Y-%m-%d}'
         if draft else f'Текущее расселение {business_localtime(moment):%Y-%m-%d}'
     )
@@ -2151,13 +2152,18 @@ def settlement_preparation_create_view(request):
     form = PreparationSetupForm(request.POST)
     if form.is_valid():
         try:
-            board = make_preparation(data=form.cleaned_data, access=access)
+            board = make_preparation(
+                data=form.cleaned_data, access=access, previous_id=request.POST.get('previous_id'),
+            )
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
         else:
             if request.POST.get('next_step') == 'excel':
                 return redirect(reverse('next_housing_import') + '?upload=1')
-            messages.success(request, f'{watch_label(board)} · пустая карта готова.')
+            if board.beds:
+                messages.success(request, f'{watch_label(board)} · перенесено прежних мест — {len(board.beds)}.')
+            else:
+                messages.success(request, f'{watch_label(board)} · пустая карта готова.')
     else:
         messages.error(request, ' '.join(message for field in form.errors.values() for message in field))
     return redirect(reverse('settlement_map') + '?mode=next')
@@ -2360,7 +2366,7 @@ def settlement_preparation_activate_view(request, board_id):
         messages.error(request, ' '.join(error.messages))
         return redirect(reverse('settlement_map') + '?mode=next')
     messages.success(request, f'{watch_label(board)} действует. Проверьте расселение по плану.')
-    return redirect(reverse('settlement_map') + '?housing_plan=1#housing-watch-work')
+    return redirect(reverse('settlement_map') + '?mode=watch')
 
 
 class WatchHousingChangeForm(forms.Form):
