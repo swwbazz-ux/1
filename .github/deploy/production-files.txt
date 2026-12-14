@@ -1,11 +1,4 @@
-СИСТЕМА_MVP/backend/settlement/preparation_people.py
-СИСТЕМА_MVP/backend/settlement/views.py
-СИСТЕМА_MVP/backend/static/css/settlement-housing-watch.css
-СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
-СИСТЕМА_MVP/backend/static/js/settlement-extension-upload.js
-СИСТЕМА_MVP/backend/static/js/settlement-housing-watch.js
-СИСТЕМА_MVP/backend/templates/settlement/_preparation_bed.html
-СИСТЕМА_MVP/backend/templates/settlement/_preparation_extensions.html
-СИСТЕМА_MVP/backend/templates/settlement/_preparation_map.html
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
-СИСТЕМА_MVP/backend/templates/settlement/next_housing_import.html
+СИСТЕМА_MVP/backend/static/css/dispatcher-canvas-v1.css
+СИСТЕМА_MVP/backend/static/js/dispatcher-board-dnd-v1.js
+СИСТЕМА_MVP/backend/static/js/dispatcher-canvas-v1.js
+СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
