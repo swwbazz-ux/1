@@ -61,6 +61,8 @@ function runCanvas({width, height, phone = false, coarse = false, phoneFit = tru
     };
     const state = {phone, coarse};
     const rootAttributes = new Set();
+    const overlay = {style: makeStyle()};
+    const frames = [];
     const window = {
         innerWidth: width,
         innerHeight: height,
@@ -77,7 +79,15 @@ function runCanvas({width, height, phone = false, coarse = false, phoneFit = tru
         addEventListener(name, handler) {
             (listeners[name] ||= []).push(handler);
         },
+        requestAnimationFrame(handler) {
+            frames.push(handler);
+        },
         visualViewport: {
+            width,
+            height,
+            offsetLeft: 0,
+            offsetTop: 0,
+            scale: 1,
             addEventListener(name, handler) {
                 (viewportListeners[name] ||= []).push(handler);
             },
@@ -94,13 +104,16 @@ function runCanvas({width, height, phone = false, coarse = false, phoneFit = tru
         querySelector(selector) {
             return selector === "[data-dispatcher-canvas]" ? canvas : null;
         },
+        querySelectorAll() {
+            return [overlay];
+        },
     };
     vm.runInNewContext(SCRIPT, {
         document,
         window,
         setTimeout: (handler) => handler(),
     });
-    return {attributes, canvas, listeners, rootAttributes, shell, state, window};
+    return {attributes, canvas, frames, listeners, overlay, rootAttributes, shell, state, viewportListeners, window};
 }
 
 test("desktop canvas fills the viewport with one proportional transform", () => {
@@ -158,6 +171,28 @@ test("touch phone uses the proportional workstation canvas in both orientations"
     runtime.state.phone = false;
     runtime.listeners.resize[0]();
     assert.equal(runtime.rootAttributes.has("data-dispatcher-phone-layout"), false);
+});
+
+test("phone pinch leaves the canvas unchanged and fits overlays to the visible area once per frame", () => {
+    const runtime = runCanvas({width: 844, height: 390, phone: true, coarse: true});
+    runtime.frames.shift()();
+    const canvasScale = runtime.canvas.style.getPropertyValue("--dispatcher-canvas-scale");
+    const layoutWidth = runtime.canvas.style.getPropertyValue("--dispatcher-canvas-w");
+
+    Object.assign(runtime.window.visualViewport, {
+        scale: 2, width: 422, height: 195, offsetLeft: 80, offsetTop: 24,
+    });
+    runtime.viewportListeners.resize[0]();
+    runtime.viewportListeners.scroll[0]();
+    assert.equal(runtime.frames.length, 1);
+    runtime.frames.shift()();
+    assert.equal(runtime.canvas.style.getPropertyValue("--dispatcher-canvas-scale"), canvasScale);
+    assert.equal(runtime.canvas.style.getPropertyValue("--dispatcher-canvas-w"), layoutWidth);
+    assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-left"), "80px");
+    assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-top"), "24px");
+    assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-width"), "844px");
+    assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-height"), "390px");
+    assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-scale"), "0.5");
 });
 
 test("deputy viewer uses readable flow on narrow displays and keeps desktop canvas at 1152px", () => {
