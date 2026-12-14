@@ -1,16 +1,4 @@
-СИСТЕМА_MVP/backend/static/css/oup-card.css
-СИСТЕМА_MVP/backend/static/css/oup-excel-v1.css
-СИСТЕМА_MVP/backend/static/css/oup-ui.css
-СИСТЕМА_MVP/backend/static/js/oup-excel-upload.js
 СИСТЕМА_MVP/backend/static/js/oup-search.js
-СИСТЕМА_MVP/backend/static/js/oup-workplace.js
-СИСТЕМА_MVP/backend/templates/includes/oup_header.html
-СИСТЕМА_MVP/backend/templates/includes/oup_icon.html
-СИСТЕМА_MVP/backend/templates/includes/oup_search.html
-СИСТЕМА_MVP/backend/templates/users/employee_card.html
 СИСТЕМА_MVP/backend/templates/users/includes/employee_register_row.html
-СИСТЕМА_MVP/backend/templates/users/oup_employee_dismiss.html
-СИСТЕМА_MVP/backend/templates/users/oup_employee_excel.html
 СИСТЕМА_MVP/backend/templates/users/oup_employees.html
-СИСТЕМА_MVP/backend/templates/users/oup_logs.html
 СИСТЕМА_MVP/backend/users/oup_views.py

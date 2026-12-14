@@ -1757,6 +1757,20 @@ class OupWorkplaceTests(TestCase):
         self.assertNotContains(response, '&amp;q=')
         self.assertContains(response, 'name="page" value="1"')
 
+    def test_directory_surname_prefix_does_not_match_patronymics(self):
+        for index, name in enumerate((
+            'Сергеев Степан Петрович', 'Сергеева Анна Олеговна',
+            'Алексеев Фёдор Сергеевич', 'Петрова Ольга Сергеевна',
+        )):
+            Employee.objects.create(full_name=name, personnel_number=f'T-{index}')
+        for query, numbers in (
+            ('сергеев', ['T-0', 'T-1']), ('СЕРГЕЕВ  ст', ['T-0']),
+            ('Сергеевич', ['T-2']), ('федор', ['T-2']), ('+7 (900) 000-00-08', ['ОУП-001']),
+        ):
+            with self.subTest(query=query):
+                result = self.client.get(reverse('oup_employees'), {'q': query})
+                self.assertCountEqual([e.personnel_number for e in result.context['employees']], numbers)
+
     def test_directory_number_search_and_missing_photo_file(self):
         self.oup_employee.photo = 'employees/invalid-photo-path-test-oup.jpg'
         self.oup_employee.save(update_fields=['photo'])
