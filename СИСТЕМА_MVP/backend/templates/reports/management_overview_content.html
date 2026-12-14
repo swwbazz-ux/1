@@ -20,6 +20,9 @@
         </div>
     </section>
 
+    {% if overview_live_fleet %}
+    {% include "reports/includes/management_overview_live_fleet.html" with fleet=overview_live_fleet only %}
+    {% endif %}
     <div class="overview-insights">
         <section class="overview-panel overview-outcomes" aria-labelledby="overview-outcome-title">
             <div class="overview-section-head">
@@ -97,7 +100,7 @@
     </div>
 
     <section class="overview-panel overview-attention" aria-labelledby="overview-attention-title">
-        <div class="overview-section-head"><h2 id="overview-attention-title">Сейчас на участке</h2><span>{{ current_date }} · {{ current_time }}</span></div>
+        <div class="overview-section-head"><h2 id="overview-attention-title">{% if overview_live_fleet %}Рейсы и простои сейчас{% else %}Сейчас на участке{% endif %}</h2><span>{{ current_date }} · {{ current_time }}</span></div>
         <dl class="overview-status">
             <div><dt>Открытые рейсы</dt><dd>{{ active_trip_count }}</dd></div>
             <div><dt>Из них переходящие</dt><dd{% if carryover_trip_count %} class="overview-attention-value"{% endif %}>{{ carryover_trip_count }}</dd></div>

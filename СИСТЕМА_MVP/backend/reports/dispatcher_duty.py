@@ -6,6 +6,7 @@ from functools import wraps
 
 from django import forms
 from django.contrib import messages
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpResponseNotFound, JsonResponse
 from django.shortcuts import redirect, render
@@ -495,7 +496,14 @@ def management_dispatcher_history(request, access):
         history_from = None
     else:
         return HttpResponseBadRequest('Неизвестное действие с историей смен.')
-    DispatcherDutyTracking.objects.update_or_create(pk=1, defaults={'history_from': history_from})
+    with transaction.atomic():
+        tracking, _ = DispatcherDutyTracking.objects.select_for_update().get_or_create(pk=1)
+        previous = tracking.history_from.isoformat() if tracking.history_from else ''
+        if request.POST.get('previous_from', previous) != previous:
+            messages.error(request, 'Другой руководитель изменил начало истории. Проверьте текущую дату.')
+            return redirect('management_dispatcher_duty')
+        tracking.history_from = history_from
+        tracking.save(update_fields=['history_from'])
     if history_from:
         messages.success(request, f'История смен показывается с {history_from:%d.%m.%Y}.')
     else:

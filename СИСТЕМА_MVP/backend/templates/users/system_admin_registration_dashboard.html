@@ -5,7 +5,7 @@
 {% block body_class %}{% if management_mode %}dispatcher-control-screen management-registration-dashboard-screen{% else %}system-admin-registration-dashboard-screen{% endif %}{% endblock %}
 {% block extra_head %}
 {% if not management_mode %}{% include "users/includes/system_admin_workspace_styles.html" %}{% endif %}
-<link data-management-tab-style rel="stylesheet" href="{% static 'css/system-admin-registration-dashboard-v1.css' %}?v=20260909-7">
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/system-admin-registration-dashboard-v1.css' %}?v=20261214-search1">
 {% if management_mode %}
     {% include "includes/role_app_pwa_head.html" with role_code="manager" manifest_url="/management.webmanifest" service_worker_url="/management-sw.js" legacy_scope="/reports/management/" theme_color="#5058A4" apple_title="Руководство" icon_180="img/pwa/management-180.png" %}
     {% include "reports/includes/management_workplace_assets.html" %}
@@ -46,6 +46,10 @@
     </header>
     <main class="admin-console-page admin-registration-page" data-registration-dashboard aria-busy="false">
 {% endif %}
+        <div data-adoption-navigation-error role="alert" hidden>
+            Список не обновился. Показаны прежние данные. Проверьте связь и вход в систему.
+            <button type="button" class="admin-button" data-adoption-navigation-retry>Повторить</button>
+        </div>
         <div class="adoption-loading" data-adoption-loading hidden role="status" aria-live="polite">
             <span aria-hidden="true"></span>
             <strong>Обновляем данные…</strong>
@@ -299,8 +303,14 @@
 
         <section class="adoption-panel adoption-people-panel" id="people-list" aria-labelledby="people-list-title">
             <header class="adoption-panel-heading adoption-people-heading">
-                <div><span>Рабочий список</span><h2 id="people-list-title">Сотрудники из расстановки</h2><p>Показано <b data-visible-people>{% if visible_total is not None %}{{ visible_total }}{% else %}{{ rows|length }}{% endif %}</b> из {{ total|default:"0" }}. Сначала — сотрудники, которым требуется действие.</p></div>
-                <label class="adoption-search" hidden><span>Поиск сотрудника</span><input type="search" data-adoption-search placeholder="ФИО, роль, техника…" autocomplete="off" aria-controls="adoption-people-table"></label>
+                <div><span>Рабочий список</span><h2 id="people-list-title">Сотрудники из расстановки</h2><p aria-live="polite">Показано <b data-visible-people>{% if visible_total is not None %}{{ visible_total }}{% else %}{{ rows|length }}{% endif %}</b> из {{ visible_total|default:"0" }} по фильтрам. Всего в расстановке {{ total|default:"0" }}. Сначала — сотрудники, которым требуется действие.</p></div>
+                <div class="adoption-search" hidden>
+                    <label for="adoption-query">Поиск сотрудника</label>
+                    <div class="adoption-search-controls">
+                        <input id="adoption-query" type="search" data-adoption-search placeholder="ФИО, роль, техника…" autocomplete="off" aria-controls="adoption-people-table">
+                        {% if management_mode %}<button type="button" data-management-search-clear aria-label="Очистить поиск сотрудника" title="Очистить поиск (дважды Esc)">Очистить</button>{% endif %}
+                    </div>
+                </div>
             </header>
             <nav class="adoption-state-tabs" aria-label="Статус сотрудников">
                 {% for item in state_tabs %}<a class="{% if item.is_active %}is-active{% endif %}" data-server-filter data-state-code="{{ item.code }}" href="{{ item.url }}#people-list" {% if item.is_active %}aria-current="page"{% endif %}><span>{% if item.code == 'prepared' %}Доступ подготовлен (включая готовых){% else %}{{ item.label }}{% endif %}</span><strong>{{ item.count }}</strong></a>{% empty %}<span class="is-active">Все сотрудники <strong>{{ visible_total|default:"0" }}</strong></span>{% endfor %}
@@ -323,7 +333,7 @@
                     </tbody>
                 </table>
             </div>
-            <div class="adoption-empty adoption-search-empty" data-adoption-search-empty hidden>По этому запросу сотрудники не найдены.</div>
+            <div class="adoption-empty adoption-search-empty" data-adoption-search-empty hidden>Совпадений нет. Измените запрос или проверьте фильтры выше.</div>
         </section>
         {% endif %}
 {% if management_mode %}
@@ -353,5 +363,5 @@ document.addEventListener("DOMContentLoaded", function () {
 });
 </script>
 {% endif %}
-<script data-management-tab-script src="{% static 'js/registration-dashboard-v2.js' %}?v=20260909-6-tabs1" defer></script>
+<script data-management-tab-script src="{% static 'js/registration-dashboard-v2.js' %}?v=20261214-search1" defer></script>
 {% endblock %}

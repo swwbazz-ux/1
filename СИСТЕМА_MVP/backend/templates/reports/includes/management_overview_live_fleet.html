@@ -1,0 +1,49 @@
+{% load static %}
+<section class="overview-panel overview-live-fleet" aria-labelledby="overview-live-fleet-title">
+    <header class="overview-live-intro">
+        <h2 id="overview-live-fleet-title">Сейчас на участке</h2>
+        <p>{% if fleet.period.shift_type == 'night' %}Ночная{% else %}Дневная{% endif %} смена · <time datetime="{{ fleet.period.local_datetime|date:'c' }}">{{ fleet.period.local_datetime|date:"d.m H:i" }}</time></p>
+        <p>По открытым сменам в приложении</p>
+    </header>
+    {% for group in fleet.groups %}
+    <section class="overview-live-group" aria-labelledby="live-title-{{ group.key }}">
+        <header><img src="{% static group.icon %}" width="38" height="28" alt=""><h3 id="live-title-{{ group.key }}">{{ group.title }}</h3><span>Всего <b>{{ group.total }}</b></span></header>
+        <div class="overview-live-counts">
+        {% for bucket in group.buckets %}
+            <button type="button" class="overview-live-count" data-state="{{ bucket.key }}"
+                aria-haspopup="dialog" aria-controls="live-{{ group.key }}-{{ bucket.key }}"
+                aria-label="{{ group.title }}, {{ bucket.label|lower }}: {{ bucket.rows|length }}"
+                data-overview-source-button="live-{{ group.key }}-{{ bucket.key }}">
+                <strong>{{ bucket.rows|length }}</strong><span>{{ bucket.label }}</span>
+            </button>
+        {% endfor %}
+        </div>
+    </section>
+    {% endfor %}
+</section>
+{% for group in fleet.groups %}{% for bucket in group.buckets %}
+<dialog class="overview-dialog overview-live-dialog" id="live-{{ group.key }}-{{ bucket.key }}"
+    aria-labelledby="live-heading-{{ group.key }}-{{ bucket.key }}" data-state="{{ bucket.key }}">
+    <header class="overview-dialog-head">
+        <div><p>{% if fleet.period.shift_type == 'night' %}Ночная{% else %}Дневная{% endif %} смена · на {{ fleet.period.local_datetime|date:"d.m H:i" }}</p>
+            <h2 id="live-heading-{{ group.key }}-{{ bucket.key }}">{{ group.title }} {{ bucket.label|lower }}</h2></div>
+        <form method="dialog"><button class="overview-close" aria-label="Закрыть список техники">Закрыть</button></form>
+    </header>
+    {% if bucket.rows %}
+    <p class="overview-live-hint">Показано {{ bucket.rows|length }} из {{ group.total }}. Выберите машину, чтобы открыть историю смены.{% if bucket.key == 'outside' %} У машин, которые уже завершили смену, есть отметка о закрытии.{% endif %}</p>
+    <ul class="overview-live-tiles">
+    {% for machine in bucket.rows %}
+        <li><a href="{% url 'management_shift_history_detail' machine.id %}?date={{ fleet.period.production_date|date:'Y-m-d' }}&amp;shift_type={{ fleet.period.shift_type }}#history-card"
+            data-overview-machine aria-haspopup="dialog" aria-label="{{ group.label }} №{{ machine.number }}"
+            aria-description="{{ machine.status_label|default:'В текущей смене нет открытия' }}">
+            <span class="overview-live-tile-number">№{{ machine.number }}</span>
+            <img src="{% static group.icon %}" width="66" height="40" alt="">
+            {% if machine.status_label %}<small>{{ machine.status_label }}</small>{% endif %}
+        </a></li>
+    {% endfor %}
+    </ul>
+    {% else %}
+    <p class="overview-dialog-empty">{% if not group.total %}В доступном парке нет техники этого вида.{% elif bucket.key == 'open' %}На этой технике пока нет открытых смен.{% else %}На всей технике этой группы смена открыта.{% endif %}</p>
+    {% endif %}
+</dialog>
+{% endfor %}{% endfor %}

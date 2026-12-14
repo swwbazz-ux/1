@@ -8,8 +8,9 @@
     function normalizeSearchValue(value) {
         return String(value || "")
             .toLocaleLowerCase("ru-RU")
-            .normalize("NFKD")
-            .replace(/[\u0300-\u036f]/g, "")
+            .normalize("NFC")
+            .replace(/ё/g, "е")
+            .replace(/[-‐‑–—]/g, " ")
             .replace(/\s+/g, " ")
             .trim();
     }
@@ -54,8 +55,8 @@
                 panel.hidden = true;
                 if (typeof retryNavigation === "function") retryNavigation();
             };
-            try { button.focus({ preventScroll: true }); }
-            catch (error) { button.focus(); }
+            button.focus();
+            panel.scrollIntoView({block: "nearest"});
         }
     }
 
@@ -216,6 +217,14 @@
         }
     }
 
+    function cancelNavigation(root) {
+        if (navigationRequest) navigationRequest.abort();
+        navigationRequest = null;
+        clearLoading(root);
+        const error = root.querySelector("[data-adoption-navigation-error]");
+        if (error) error.hidden = true;
+    }
+
     function enhancedNavigate(root, destination, options) {
         var settings = options || {};
         var url = new URL(destination, window.location.href);
@@ -227,7 +236,7 @@
             return;
         }
 
-        if (navigationRequest) navigationRequest.abort();
+        cancelNavigation(root);
         var controller = typeof window.AbortController === "function" ? new window.AbortController() : null;
         navigationRequest = controller;
         scheduleLoading(root);
@@ -244,10 +253,22 @@
             if (!response.ok) throw new Error("HTTP " + response.status);
             return response.text();
         }).then(function (html) {
-            if (!root.isConnected || lifetime?.aborted) return;
+            if (!root.isConnected || lifetime?.aborted || navigationRequest !== controller) return;
             var documentCopy = new window.DOMParser().parseFromString(html, "text/html");
             var replacement = documentCopy.querySelector("[data-registration-dashboard]");
             if (!replacement) throw new Error("Dashboard fragment missing");
+            const previousInput = root.querySelector("[data-adoption-search]");
+            const nextInput = replacement.querySelector("[data-adoption-search]");
+            const typing = previousInput && previousInput === document.activeElement;
+            if (previousInput && nextInput) nextInput.value = previousInput.value;
+            if (managementHeader) {
+                const fresh = documentCopy.querySelector("[data-management-workplace-header]");
+                if (!fresh || fresh.dataset.managementRole !== managementHeader.dataset.managementRole) {
+                    window.location.assign(url);
+                    return;
+                }
+                window.ManagementTabs.updateHeader(managementHeader, fresh);
+            }
             if (root._adoptionDestroy) root._adoptionDestroy();
             root.replaceWith(replacement);
             if (!settings.fromHistory) {
@@ -256,10 +277,15 @@
             initDashboard(replacement);
             document.title = documentCopy.title || document.title;
             clearLoading(replacement);
-            focusAfterNavigation(replacement, url, restoreFocus);
-            scrollAfterNavigation(replacement, url);
+            if (typing && nextInput) {
+                nextInput.focus({preventScroll: true});
+                nextInput.setSelectionRange(previousInput.selectionStart, previousInput.selectionEnd, previousInput.selectionDirection);
+            } else {
+                focusAfterNavigation(replacement, url, restoreFocus);
+                scrollAfterNavigation(replacement, url);
+            }
         }).catch(function (error) {
-            if (error && error.name === "AbortError" && navigationRequest !== controller) return;
+            if (navigationRequest !== controller || !root.isConnected || lifetime?.aborted) return;
             var retryCount = Number(settings.retryCount || 0);
             showNavigationError(root, function () {
                 if (retryCount >= 1) {
@@ -323,6 +349,7 @@
                 }
                 targetUrl.hash = "people-list";
                 if (targetUrl.pathname === window.location.pathname && targetUrl.search === window.location.search) {
+                    cancelNavigation(root);
                     var peopleList = root.querySelector("#people-list");
                     if (peopleList) peopleList.scrollIntoView({ block: "start" });
                     if (window.location.hash !== "#people-list") window.history.replaceState(null, "", targetUrl.toString());
@@ -340,6 +367,7 @@
             if (url.origin !== window.location.origin) return;
             if (url.pathname === window.location.pathname && url.search === window.location.search) {
                 event.preventDefault();
+                cancelNavigation(root);
                 scrollAfterNavigation(root, url);
                 return;
             }
@@ -363,14 +391,14 @@
         if (searchLabel) searchLabel.hidden = false;
 
         rows.forEach(function (row) {
-            row.dataset.searchValue = normalizeSearchValue(row.textContent);
+            row.searchFields = Array.from(row.cells, cell => normalizeSearchValue(cell.innerText || cell.textContent));
         });
 
         function applySearch() {
             var query = normalizeSearchValue(input.value);
             var visible = 0;
             rows.forEach(function (row) {
-                var matches = !query || row.dataset.searchValue.indexOf(query) !== -1;
+                var matches = !query || row.searchFields.some(field => field.includes(query));
                 row.hidden = !matches;
                 if (matches) visible += 1;
             });
@@ -380,6 +408,7 @@
 
         input.addEventListener("input", applySearch);
         input.addEventListener("search", applySearch);
+        applySearch();
     }
 
     function initBreakdownDisclosure(root) {
@@ -943,6 +972,9 @@
 
     var managementHeader = document.querySelector("[data-management-workplace-header]");
     var lifetime = managementHeader && window.ManagementTabs?.signal;
+    if (managementHeader) {
+        window.bindManagementSearch(() => document.querySelector(".adoption-search:not([hidden]) [data-adoption-search]"), lifetime);
+    }
     var managementPath = managementHeader?.querySelector('[data-management-tab="registrations"]')?.pathname;
     lifetime?.addEventListener("abort", function () {
         navigationRequest?.abort();
@@ -955,7 +987,7 @@
     }, {once: true});
 
     window.addEventListener("popstate", function (event) {
-        if (managementPath && (window.location.pathname !== managementPath || event.state?.managementTab)) return;
+        if (managementPath && window.location.pathname !== managementPath) return;
         var root = document.querySelector("[data-registration-dashboard]");
         if (!root) return;
         if (!supportsEnhancedNavigation()) {

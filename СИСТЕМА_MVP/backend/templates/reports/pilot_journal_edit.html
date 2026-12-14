@@ -28,7 +28,7 @@
     {% endif %}
   </header>
 
-  <form method="post" class="pilot-form pilot-shift-editor" aria-labelledby="pilot-journal-title" data-pilot-entry{% if form.errors %} data-pilot-unsaved{% endif %}>
+  <form method="post" class="pilot-form pilot-shift-editor" aria-labelledby="pilot-journal-title" data-pilot-entry data-track-draft data-publish-review="Открыть итог и меры за {{ work_date|date:'d.m.Y' }} ({{ shift_label }}) по постоянной гостевой ссылке? Проверьте, что в них нет личных данных."{% if form.errors %} data-pilot-unsaved data-draft-error{% endif %}>
     {% csrf_token %}
     {{ form.revision }}
     {% if form.revision.errors or form.non_field_errors %}

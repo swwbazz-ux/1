@@ -12,18 +12,20 @@
     <section class="metric-grid">
         <div class="metric-card success">
             <div>Общий объем по выполненным рейсам</div>
-            <div class="metric">{{ total_volume }} м3</div>
+            <div class="metric">{{ total_volume|floatformat:"-2g" }} м³</div>
         </div>
         <div class="metric-card">
             <div>Общий тоннаж по выполненным рейсам</div>
-            <div class="metric">{{ total_tonnage }} т</div>
+            <div class="metric">{{ total_tonnage|floatformat:"-2g" }} т</div>
         </div>
     </section>
 
     <section class="card dispatcher-linked-actions-card">
         <div class="actions">
             <a class="button-link" href="{% url 'volume_report_export' %}{% if filters.query_string %}?{{ filters.query_string }}{% endif %}">Выгрузить в Excel</a>
+            {% if access.role.code == 'admin' or access.role.code == 'dispatcher' %}
             <a class="button-link button-secondary" href="{% url 'report_template_builder' %}">Конструктор шаблонов</a>
+            {% endif %}
             <a class="button-link button-secondary" href="{% url 'customer_daily_report' %}{% if access.role.code != 'dispatcher' and not request.mining_master_tablet_control and filters.date_from %}?date={{ filters.date_from|urlencode }}{% endif %}">Суточный отчет заказчику</a>
             <a class="button-link button-secondary" href="{% url 'dispatcher_control' %}">Вернуться на диспетчерский пульт</a>
         </div>
@@ -31,7 +33,7 @@
 
     <section class="card dispatcher-linked-filter-card">
         <h2>Фильтры</h2>
-        <form method="get" class="filters">
+        <form method="get"{% if access.role.code == 'manager' %} data-management-query{% endif %} class="filters">
             <div>
                 <label for="template">Шаблон отчета</label>
                 <select id="template" name="template">

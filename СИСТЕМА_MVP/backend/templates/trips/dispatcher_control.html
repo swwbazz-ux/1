@@ -16,6 +16,33 @@
 {% endblock %}
 {% block viewport_extra %}{% if mining_master_mobile_enabled %}, viewport-fit=cover{% elif not deputy_dispatcher_viewer %}, interactive-widget=resizes-content{% endif %}{% endblock %}
 {% block extra_head %}
+    {% if access.role.code == 'manager' %}
+    <style>
+        body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-command-main:has(.dispatcher-equipment-search[role=search]) {
+            grid-template-columns: auto minmax(158px, 1fr);
+            grid-template-areas: "ctx ctx" "nav search";
+        }
+        .dispatcher-equipment-search[role=search]:not(.has-query) button,
+        .dispatcher-equipment-search[role=search].has-query svg { display: none; }
+        .dispatcher-equipment-search[role=search].has-query input { grid-column: 2; }
+        body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-equipment-search[role=search] input::placeholder,
+        body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-equipment-search[role=search] .dispatcher-equipment-search-count {
+            font-size: 17px;
+            line-height: 26px;
+        }
+        .dispatcher-equipment-search[role=search] button {
+            grid-column: 1;
+            grid-row: 1;
+            padding: 0;
+            width: 36px;
+            min-height: 34px;
+            font-size: 24px;
+            color: var(--gd-ink);
+            background: transparent;
+            border: 1px solid var(--gd-line-soft);
+        }
+    </style>
+    {% endif %}
     {% if request.mining_master_tablet_control %}
         <link rel="stylesheet" href="{% static 'css/mining-master-tablet-auth-v1.css' %}?v=tablet-entry-cancel-1">
     {% endif %}
@@ -87,6 +114,8 @@
                 }
             }
         </style>
+    {% elif app_role_code == 'manager' %}
+        {% include "reports/includes/management_pwa_head.html" %}
     {% else %}
         <link rel="manifest" href="{% url 'dispatcher_manifest' %}">
         <meta name="theme-color" content="#B33A4C">
@@ -656,7 +685,7 @@
     {% include "trips/includes/dispatcher_equipment_detail.html" %}
 </main>
 </div>
-{% if not mining_master_mobile_enabled and not deputy_dispatcher_viewer %}
+{% if not mining_master_mobile_enabled and not deputy_dispatcher_viewer and access.role.code != 'manager' %}
 {% include "trips/includes/dispatcher_push_invite.html" %}
 {% endif %}
 {% endspaceless %}
@@ -6935,7 +6964,8 @@ document.addEventListener("DOMContentLoaded", function () {
 <script src="{% static 'js/equipment-label-fit-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-detail-v1.js' %}?v=dispatcher-desktop-shell-v171-trip-list" defer></script>
 <script src="{% static 'js/dispatcher-equipment-card-trigger-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
-<script src="{% static 'js/dispatcher-equipment-search-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
+{% if access.role.code == 'manager' %}<script src="{% static 'js/management-search.js' %}?v=1" defer></script>{% endif %}
+<script src="{% static 'js/dispatcher-equipment-search-v1.js' %}?v=dispatcher-desktop-shell-v171-management1" defer></script>
 <script src="{% static 'js/dispatcher-board-layout-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-complex-truck-racks-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-haul-assignment-state-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
@@ -6945,6 +6975,6 @@ document.addEventListener("DOMContentLoaded", function () {
 <script src="{% static 'js/dispatcher-board-v1.js' %}?v=dispatcher-desktop-shell-v171&amp;placement=1" defer></script>
 <script src="{% static 'js/dispatcher-fragment-reconciler-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-realtime-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
-<script src="{% static 'js/dispatcher-control-v1.js' %}?v={% if deputy_dispatcher_viewer %}20261125-deputy-view{% else %}dispatcher-desktop-shell-v171{% endif %}&amp;placement=1" defer></script>
+<script src="{% static 'js/dispatcher-control-v1.js' %}?v={% if app_role_code == 'manager' %}management1{% elif deputy_dispatcher_viewer %}20261125-deputy-view{% else %}dispatcher-desktop-shell-v171{% endif %}&amp;placement=1" defer></script>
 {% endif %}
 {% endblock %}

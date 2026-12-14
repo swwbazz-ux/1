@@ -1,6 +1,7 @@
 """Вкладка испытаний и отдельная страница просмотра опубликованного отчёта."""
 
 import hashlib
+import json
 import re
 import secrets
 from datetime import timedelta
@@ -13,6 +14,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.utils.http import urlsafe_base64_encode
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
@@ -289,8 +291,10 @@ def share(request, access):
     days = public_days(journal_days(**period, now=now))
     submitted = request.method == 'POST'
     form = ShareForm(request.POST if submitted else None, label_suffix='')
+    preview = hashlib.sha256(json.dumps(days, sort_keys=True).encode()).hexdigest()
     context = {
         'access': access, 'form': form, 'period': period,
+        'request_id': secrets.token_urlsafe(24), 'preview': preview,
         'selected_date': period['date_to'],
         'back_url': (reverse('management_pilot_journal_daily', query={'day': period['date_to'].isoformat()})
                      if from_daily else report_url('management_pilot_journal', period)),
@@ -304,12 +308,24 @@ def share(request, access):
     status = 200
     if submitted:
         status = 400
+        if form.is_valid() and request.POST.get('preview', preview) != preview:
+            form.add_error(None, 'Журнал изменился. Проверьте обновлённый предпросмотр перед созданием ссылки.')
+            status = 409
         if form.is_valid():
-            token = secrets.token_urlsafe(32)
-            PilotJournalShare.objects.create(
-                **period, days=days, token_digest=token_digest(token), created_by=access.employee,
-                summary=form.cleaned_data['summary'], expires_at=now + timedelta(days=form.cleaned_data['duration']),
+            # A double submit or a browser POST replay must not create another guest link.
+            request_id = request.POST.get('request_id') or secrets.token_urlsafe(24)
+            token = urlsafe_base64_encode(
+                salted_hmac('reports.journal.snapshot', f'{access.pk}:{request_id}', algorithm='sha256').digest()
             )
+            _, created = PilotJournalShare.objects.get_or_create(
+                token_digest=token_digest(token),
+                defaults=dict(**period, days=days, created_by=access.employee,
+                              summary=form.cleaned_data['summary'],
+                              expires_at=now + timedelta(days=form.cleaned_data['duration'])),
+            )
+            if not created:
+                messages.info(request, 'Эта ссылка уже создавалась. Проверьте список действующих ссылок.')
+                return redirect(request.get_full_path())
             context['shared_url'] = request.build_absolute_uri(reverse('pilot_journal_shared', kwargs={'token': token}))
             status = 201
     context['preview_days'] = mark_public_complaint_counts(days)

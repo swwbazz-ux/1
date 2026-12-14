@@ -9,7 +9,7 @@ from shifts.models import EmployeeShift, ShiftType
 from trips.models import Trip, TripClientAction, TripStatus
 from users.models import Employee, EmployeeAccess, Role
 
-from .management_shift_history import build_shift_history
+from .management_shift_history import build_live_fleet, build_shift_history
 from .management_overview_hours import equipment_hour_breakdown
 from .test_management_shift_history import _at
 
@@ -32,6 +32,23 @@ class ManagementHistoryTimeEvidenceTests(TestCase):
             employee=cls.operator, equipment=cls.excavator, shift_type=ShiftType.NIGHT,
             workplace_code=role.code, opened_at=_at(26, 19), closed_at=_at(27, 7),
         )
+
+    def test_live_fleet_moves_a_closed_machine_without_showing_receipt_time_as_action(self):
+        self.night.closed_at = _at(27, 1)
+        self.night.save(update_fields=['closed_at'])
+        for sequence, action, at in ((1, 'opened', self.night.opened_at), (2, 'closed', self.night.closed_at)):
+            OfflineFieldEvent.objects.create(
+                actor=self.operator, access=self.access, role_code='excavator_operator', shift=self.night,
+                event_id=f'fleet-{action}', event_type=f'excavator.shift.{action}', device_id='test', sequence=sequence,
+                occurred_at=at, received_at=at, status=OfflineFieldEventStatus.ACCEPTED,
+                result_payload={'time_source': 'server_receipt'},
+            )
+        for as_of, key, label in ((_at(27, 0, 59), 'open', 'Открыта'), (_at(27, 1), 'outside', 'Закрыта')):
+            with self.subTest(as_of=as_of):
+                group = build_live_fleet(as_of)['groups'][0]
+                self.assertEqual(group['total'], 1)
+                self.assertEqual([(bucket['key'], row['status_label']) for bucket in group['buckets']
+                                  for row in bucket['rows']], [(key, label)])
 
     def trip(self, **times):
         return Trip.objects.create(

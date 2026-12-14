@@ -16,7 +16,7 @@
         <h2>Работа диспетчеров за период</h2>
         <a class="duty-period-link" href="{% url 'management_dispatcher_duty' %}">К списку смен</a>
       </header>
-      <form class="period-form" method="get" action="{% url 'management_dispatcher_period' %}">
+      <form class="period-form" method="get"{% if access.role.code == 'manager' %} data-management-query{% endif %} action="{% url 'management_dispatcher_period' %}">
         <div><label for="{{ form.date_from.id_for_label }}">Начало периода</label>{{ form.date_from }}{{ form.date_from.errors }}</div>
         <div><label for="{{ form.date_to.id_for_label }}">Конец периода</label>{{ form.date_to }}{{ form.date_to.errors }}</div>
         <button type="submit">Сформировать</button>

@@ -1,15 +1,17 @@
 {% extends "reports/shift_duty_base.html" %}
 {% block duty_heading_action %}<a class="duty-period-link" href="{% url 'management_dispatcher_period' %}">Отчёт за период</a>{% endblock %}
 {% block duty_tools %}
+      {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
       <details class="duty-history">
         <summary>Настроить историю</summary>
         <form method="post" action="{% url 'management_dispatcher_history' %}">
           {% csrf_token %}
+          <input type="hidden" name="previous_from" value="{{ history_from|date:'Y-m-d' }}">
           <p>Настройка действует для всех руководителей. Смены до выбранной даты скрываются в журнале и отчёте. Их можно вернуть в любой момент.</p>
           <div class="duty-history-controls">
             <div>{{ history_form.history_from.label_tag }}{{ history_form.history_from }}</div>
-            <button type="submit" name="action" value="save">Применить</button>
-            <button type="submit" name="action" value="restore" formnovalidate>Показать всю историю</button>
+            <button type="submit" name="action" value="save" data-review="Скрыть для всех руководителей смены до {history_from} в журнале и отчёте? Записи сохранятся.">Применить</button>
+            <button type="submit" name="action" value="restore" data-review="Показать всю историю смен в журнале и отчёте для всех руководителей?" formnovalidate>Показать всю историю</button>
           </div>
         </form>
       </details>

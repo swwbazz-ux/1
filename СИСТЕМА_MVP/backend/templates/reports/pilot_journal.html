@@ -3,7 +3,7 @@
 {% block journal_content %}
 <div class="pilot-controls pilot-no-print">
   {% include 'reports/includes/pilot_journal_modes.html' %}
-  <form method="get" class="pilot-filter pilot-period-filter">
+  <form method="get"{% if access.role.code == 'manager' %} data-management-query{% endif %} class="pilot-filter pilot-period-filter">
     {{ period_form.non_field_errors }}
     {% for field in period_form %}
       <div>{{ field.label_tag }} {{ field }} {{ field.errors }}</div>

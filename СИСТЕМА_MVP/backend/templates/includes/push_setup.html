@@ -140,7 +140,7 @@
       <div class="push-setup__panel">
         <div class="push-setup__stage" data-push-setup-stage="permission" hidden>
             <h2 class="push-setup__title" id="push-setup-title">Настроим уведомления</h2>
-            <p class="push-setup__text">Экскаваторщик назначит точку разгрузки, горный мастер сменит наряд — телефон сообщит об этом сам, даже когда приложение закрыто. Займёт полминуты.</p>
+            <p class="push-setup__text">{% if access.role.code == 'manager' %}Браузер запросит разрешение. После этого вы сможете проверить, приходят ли уведомления на это устройство.{% else %}Экскаваторщик назначит точку разгрузки, горный мастер сменит наряд — телефон сообщит об этом сам, даже когда приложение закрыто. Займёт полминуты.{% endif %}</p>
             <div class="push-setup__actions">
                 <button class="push-setup__button" type="button" data-push-setup-allow>Разрешить уведомления</button>
                 <button class="push-setup__button push-setup__button--quiet" type="button" data-push-setup-later>Позже</button>

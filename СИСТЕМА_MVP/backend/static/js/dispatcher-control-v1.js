@@ -304,7 +304,7 @@ document.addEventListener("DOMContentLoaded", function () {
     });
 
     // 6. Dispatcher service worker and runtime diagnostics.
-    if (!viewOnly && "serviceWorker" in navigator) {
+    if (!viewOnly && document.body.dataset.appRoleCode !== "manager" && "serviceWorker" in navigator) {
 
         navigator.serviceWorker.register("/dispatcher-sw.js", {
             scope: runtimeConfig.dispatcherServiceWorkerScope || "/dispatcher/"

@@ -193,3 +193,122 @@ body:has(.management-connection-dot) > .app-connection-dot {
         transform: none;
     }
 }
+
+.management-workplace-header .management-dashboard-header {
+    padding: 7px 12px;
+}
+.management-workplace-header .management-dashboard-header-title h1 {
+    font-size: clamp(19px, 2vw, 25px);
+}
+.management-workplace-header .dispatcher-analytics-toolbar {
+    gap: 5px;
+    padding-block: 0 6px;
+}
+.management-workplace-header .dispatcher-subnav a {
+    padding-inline: 9px;
+    font: 600 14px/1.2 "Segoe UI", Arial, sans-serif;
+    text-transform: none;
+    letter-spacing: normal;
+}
+.management-workplace-header .management-tab-step {
+    flex: none;
+    width: 34px;
+    min-height: 34px;
+    padding: 0;
+    background: var(--gd-panel);
+    border: 1px solid var(--gd-line);
+    color: var(--gd-ink);
+    font: 600 24px/1 Arial, sans-serif;
+}
+.management-workplace-header .management-tab-step[hidden] { display: none; }
+.management-workplace-header .management-tab-step:disabled { opacity: .45; }
+.management-workplace-header :is(a, button):focus-visible {
+    outline: 2px solid var(--gd-cyan);
+    outline-offset: -3px;
+}
+.management-dashboard-board:has([data-management-workplace-header]) .management-linked-report-content .metric-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 174px), 1fr));
+}
+.management-dashboard-board:has([data-management-workplace-header]) .metric-card {
+    min-height: 0;
+    overflow-wrap: anywhere;
+}
+.management-dashboard-board:has([data-management-workplace-header]) .metric-card .metric {
+    white-space: normal;
+    font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+    .management-workplace-header .dispatcher-analytics-toolbar { flex-wrap: wrap; }
+    .management-workplace-header .dispatcher-subnav { flex: 1 1 0; }
+    .management-workplace-header .dispatcher-report-actions { flex-basis: 100%; justify-content: end; }
+    .management-workplace-header .dispatcher-subnav a,
+    .management-workplace-header .management-tab-step { min-height: 40px; }
+    .management-dashboard-board:has([data-management-workplace-header]) .management-linked-report-content :is(.dashboard-grid, .checklist-grid) {
+        grid-template-columns: minmax(0, 1fr);
+        overflow-wrap: anywhere;
+    }
+    .management-dashboard-board:has([data-management-workplace-header]) .management-linked-report-content .metric-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+    .management-dashboard-board:has([data-management-workplace-header]) .metric-card {
+        padding: 9px;
+    }
+    .management-dashboard-board:has([data-management-workplace-header]) .metric-card .metric { font-size: 19px; }
+    .management-dashboard-board:has([data-management-workplace-header]) .card h2 {
+        font-size: 17px;
+        overflow-wrap: anywhere;
+    }
+}
+
+.management-dashboard-board:has([data-management-workplace-header]) .management-dashboard-kpis {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+.management-dashboard-board .management-dashboard-kpis .dispatcher-report-tile-head {
+    flex-wrap: wrap;
+    row-gap: 6px;
+}
+.management-dashboard-board .management-dynamics-page .management-dynamics-segment {
+    text-transform: none;
+    letter-spacing: normal;
+    font: 600 13px "Segoe UI", sans-serif;
+    min-height: 36px;
+    padding-inline: 5px;
+}
+@media (max-width: 1170px) {
+    .management-dashboard-board .management-dynamics-page .management-dynamics-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .management-dashboard-board .management-dynamics-page .management-dynamics-filters > :is(label, div, fieldset) {
+        grid-column: auto;
+        min-width: 0;
+    }
+    .management-dashboard-board .management-dynamics-page .management-dynamics-filters > fieldset.management-dynamics-excavators {
+        grid-column: 1 / -1;
+    }
+}
+@media (max-width: 600px) {
+    .management-dashboard-board .management-dynamics-page .management-dynamics-filters > div {
+        grid-column: 1 / -1;
+    }
+    .management-dashboard-board .management-dynamics-page .management-dynamics-filters input[type=date] {
+        min-width: 0;
+        width: 100%;
+        min-height: 40px;
+    }
+}
+
+@media (max-width: 760px) {
+    .management-dashboard-board .management-dynamics-page .management-dynamics-chart-head,
+    .management-dashboard-board .management-dynamics-page .management-dynamics-chart-head-actions {
+        display: flex;
+        flex-wrap: wrap;
+        min-width: 0;
+    }
+}
+
+/* Hover must not move the target while choosing a neighbouring report. */
+.management-workplace-header :is(a, button):hover {
+    animation: none;
+    transform: none;
+}

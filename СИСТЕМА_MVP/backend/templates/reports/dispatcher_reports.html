@@ -48,7 +48,11 @@
                         <p>{{ tile.secondary }}</p>
                         <em>{{ tile.readiness }}</em>
                         <div class="dispatcher-report-actions-row">
-                            <a href="{{ tile.view_url }}{{ query_suffix }}">Открыть</a>
+                            {% if access.role.code == 'manager' and tile.kind == 'templates' %}
+                                <span>Настраивает диспетчер или администратор</span>
+                            {% else %}
+                                <a href="{{ tile.view_url }}{{ query_suffix }}">Открыть</a>
+                            {% endif %}
                             {% if tile.export_url %}
                                 <a href="{{ tile.export_url }}{{ query_suffix }}">Excel</a>
                             {% endif %}
@@ -73,7 +77,7 @@
                     {% endfor %}
                 </div>
                 <div class="dispatcher-report-actions-row dispatcher-report-actions-row-wide">
-                    <a href="{% url 'report_template_builder' %}">Конструктор</a>
+                    {% if access.role.code != 'manager' %}<a href="{% url 'report_template_builder' %}">Конструктор</a>{% endif %}
                     <a href="{% url 'volume_report' %}">Объемы</a>
                     <a href="{% url 'customer_daily_report' %}">Заказчику</a>
                 </div>

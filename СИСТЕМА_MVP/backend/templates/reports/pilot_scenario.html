@@ -1,8 +1,15 @@
-{% extends "base.html" %}
+{% extends "reports/management_linked_base.html" %}
+{% block body_class %}{% if access.role.code == 'manager' %}dispatcher-control-screen{% endif %}{% endblock %}
 
 {% block title %}Сценарий пилотного запуска{% endblock %}
 
 {% block body %}
+{% if access.role.code == 'manager' %}
+<main class="dispatcher-shell dispatcher-analytics-shell management-linked-report" data-dispatcher-theme>
+    <section class="dispatcher-analytics-board management-dashboard-board management-linked-report-board">
+        {% include "reports/includes/management_report_header.html" with active="pilot" title="Сценарий пилотного запуска" %}
+        <div class="management-linked-report-content">
+{% else %}
 <header class="app-header">
     <div class="header-inner">
         <div class="topline">
@@ -15,6 +22,7 @@
 </header>
 
 <main class="page">
+{% endif %}
     <section class="metric-grid">
         <div class="metric-card">
             <div>Текущий этап</div>
@@ -36,9 +44,13 @@
     <section class="card">
         <h2>Как пользоваться</h2>
         <p class="muted">Идем по шагам сверху вниз. Если на шаге появляется ошибка, лишнее действие или расхождение со старой Excel-формой, фиксируем это в журнале замечаний пилота.</p>
+        {% if access.role.code == 'manager' %}
+        <p class="muted">Попросите сотрудника указанной роли проверить свой экран. Отметки сохраняются в этом браузере.</p>
+        {% else %}
         <p class="muted">Для проверки следующей роли нажмите <strong>Выйти</strong> и войдите заново под кодом, указанным в карточке шага. Например: 4000 - горный мастер, 3000 - машинист экскаватора, 2000 - водитель, 7000 - механик.</p>
+        {% endif %}
         <div class="actions">
-            <a class="button-link" href="{% url 'system_admin_dashboard' %}">Админка MVP</a>
+            {% if access.role.code == 'admin' %}<a class="button-link" href="{% url 'system_admin_dashboard' %}">Админка MVP</a>{% endif %}
             <a class="button-link" href="{% url 'pilot_feedback' %}">Журнал замечаний</a>
             <a class="button-link" href="{% url 'pilot_report_checklist' %}">Чеклист отчетов</a>
             <a class="button-link button-secondary" href="{% url 'interface_map' %}">Карта интерфейсов</a>
@@ -51,8 +63,12 @@
             <article class="card checklist-section">
                 <h2>{{ step.title }}</h2>
                 <p><strong>Роль:</strong> {{ step.role }}</p>
-                <p><strong>Код:</strong> {{ step.access_code }}</p>
-                <p><strong>Экран:</strong> <a href="{{ step.url }}">{{ step.url }}</a></p>
+                {% if access.role.code == 'manager' and step.url != '/interfaces/' and step.url != '/dispatcher/control/' and step.url != '/mechanic/downtimes/' and step.url != '/reports/pilot-checklist/' %}
+                <p class="muted">Проверяет сотрудник указанной роли.</p>
+                {% else %}
+                {% if access.role.code != 'manager' %}<p><strong>Код:</strong> {{ step.access_code }}</p>{% endif %}
+                <p><a href="{{ step.url }}">Открыть экран</a></p>
+                {% endif %}
                 <div class="checklist-items">
                     {% for check in step.checks %}
                         <div class="checklist-item">
@@ -80,9 +96,11 @@
                 </div>
             {% endfor %}
         </div>
-        <p class="muted">Итоги и замечания фиксируются на странице /reports/pilot-feedback/ и в документе ПРОГРЕСС_ПРОЕКТА/31_ЖУРНАЛ_ЗАМЕЧАНИЙ_ПИЛОТА.md.</p>
+        <p class="muted"><a href="{% url 'pilot_feedback' %}">Записать замечание по итогам проверки</a></p>
     </section>
+{% if access.role.code == 'manager' %}</div></section>{% endif %}
 </main>
+{% if access.role.code == 'manager' %}{% include "reports/includes/management_report_theme.html" %}{% endif %}
 <script>
 document.addEventListener("DOMContentLoaded", function () {
     var storagePrefix = "pilot-scenario:";

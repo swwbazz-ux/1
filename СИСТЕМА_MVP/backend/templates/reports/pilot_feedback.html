@@ -6,7 +6,8 @@
 {% block body %}
 <main class="dispatcher-shell dispatcher-analytics-shell management-linked-report" data-dispatcher-theme>
     <section class="dispatcher-analytics-board management-dashboard-board management-linked-report-board" aria-label="Замечания">
-        {% include "reports/includes/management_report_header.html" with active="feedback" title="Замечания" subtitle="Журнал замечаний, решений и переносов по пилотной проверке." %}
+        {% url 'pilot_feedback_export' as feedback_export %}
+        {% include "reports/includes/management_report_header.html" with export_url=feedback_export active="feedback" title="Замечания" subtitle="Журнал замечаний, решений и переносов по пилотной проверке." %}
         <div class="management-linked-report-content">
 
     <section class="metric-grid">
@@ -50,7 +51,7 @@
 
     <section class="card">
         <h2>Добавить замечание</h2>
-        <form method="post">
+        <form method="post" data-track-draft{% if form.errors %} data-draft-error{% endif %}>
             {% csrf_token %}
             {% if form.errors %}
                 <div class="errors">{{ form.errors }}</div>
@@ -132,6 +133,7 @@
                                 {% csrf_token %}
                                 <input type="hidden" name="action" value="change_status">
                                 <input type="hidden" name="feedback_id" value="{{ item.id }}">
+                                <input type="hidden" name="previous_revision" value="{{ item.updated_at|date:'c' }}">
                                 <input type="hidden" name="status" value="in_work">
                                 <button type="submit" class="button-small">В работу</button>
                             </form>
@@ -139,15 +141,17 @@
                                 {% csrf_token %}
                                 <input type="hidden" name="action" value="change_status">
                                 <input type="hidden" name="feedback_id" value="{{ item.id }}">
+                                <input type="hidden" name="previous_revision" value="{{ item.updated_at|date:'c' }}">
                                 <input type="hidden" name="status" value="decided">
-                                <button type="submit" class="button-small">Решено</button>
+                                <button type="submit" class="button-small" data-review="Закрыть замечание «{{ item.title }}» как решённое?">Решено</button>
                             </form>
                             <form method="post" class="inline-action">
                                 {% csrf_token %}
                                 <input type="hidden" name="action" value="change_status">
                                 <input type="hidden" name="feedback_id" value="{{ item.id }}">
+                                <input type="hidden" name="previous_revision" value="{{ item.updated_at|date:'c' }}">
                                 <input type="hidden" name="status" value="rejected">
-                                <button type="submit" class="button-small button-muted">Отклонено</button>
+                                <button type="submit" class="button-small button-muted" data-review="Отклонить замечание «{{ item.title }}»? Оно исчезнет из числа открытых.">Отклонить</button>
                             </form>
                         </td>
                     </tr>

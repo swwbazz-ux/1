@@ -94,10 +94,98 @@
         const main = header.closest("main");
         const status = header.querySelector("[data-management-tab-status]");
         const pageClasses = body => [...body.classList].filter(name => name.endsWith("-screen"));
+        const nav = header.querySelector(".dispatcher-subnav");
+        const [previous, next] = header.querySelectorAll("[data-tab-step]");
+        function updateSteps() {
+            previous.disabled = nav.scrollLeft <= 1;
+            next.disabled = nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 1;
+        }
+        function revealActive() {
+            const active = nav.querySelector(activeSelector);
+            if (!active) return;
+            const bounds = nav.getBoundingClientRect();
+            const link = active.getBoundingClientRect();
+            if (link.left < bounds.left || link.right > bounds.right) {
+                nav.scrollLeft += link.left - bounds.left - (bounds.width - link.width) / 2;
+            }
+            updateSteps();
+        }
+        function sizeNavigation() {
+            previous.hidden = next.hidden = true;
+            previous.hidden = next.hidden = nav.scrollWidth <= nav.clientWidth + 1;
+            revealActive();
+        }
+        for (const step of [previous, next]) {
+            step.addEventListener("click", () => {
+                nav.scrollBy({left: Number(step.dataset.tabStep) * Math.max(100, nav.clientWidth - 100)});
+            });
+        }
+        nav.addEventListener("scroll", updateSteps, {passive: true});
+        window.addEventListener("resize", sizeNavigation);
+        document.fonts.ready.then(sizeNavigation);
+        sizeNavigation();
+
         let screenClasses = pageClasses(document.body);
         let renderedUrl = location.href;
         let pending;
         let activation = Promise.resolve();
+
+        let submitting = false;
+        let confirmed = null;
+        function draftExists(except) {
+            return [...board.querySelectorAll("[data-track-draft]")].some(form =>
+                form !== except && (form.hasAttribute("data-draft-error") || [...form.elements].some(field => {
+                    if (field.matches("input[type=checkbox],input[type=radio]")) return field.checked !== field.defaultChecked;
+                    if (field.matches("select")) return [...field.options].some(option =>
+                        option.defaultSelected && !option.selected);
+                    return field.matches("textarea,input:not([type=hidden])") && field.value !== field.defaultValue;
+                })));
+        }
+        window.addEventListener("beforeunload", event => {
+            if (submitting || !draftExists()) return;
+            event.preventDefault();
+            event.returnValue = "";
+        });
+        window.addEventListener("pageshow", () => { submitting = false; });
+        board.addEventListener("submit", event => {
+            const form = event.target;
+            if (form.method !== "post" || event.defaultPrevented) return;
+            if (submitting || !navigator.onLine) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!navigator.onLine) {
+                    status.textContent = "Нет связи. Данные не отправлены. Проверьте подключение и повторите.";
+                    status.scrollIntoView({block: "nearest"});
+                }
+                return;
+            }
+            const button = event.submitter;
+            let review = button?.dataset.review || form.dataset.review;
+            if (form.elements.publish_summary?.checked) review = form.dataset.publishReview;
+            if (draftExists(form)) {
+                review = (review || "Продолжить?") + " Несохранённые изменения в другой форме будут потеряны.";
+            }
+            if (review && confirmed !== form) {
+                event.preventDefault();
+                event.stopPropagation();
+                const data = new FormData(form);
+                const message = review.replace(/\{(history_from|approved_end|duration)\}/g, (_, key) => {
+                    const value = data.get(key);
+                    if (!value) return _;
+                    return key === "duration" ? value : value.split("-").reverse().join(".");
+                });
+                window.openAppConfirmDialog(message, () => {
+                    if (!form.isConnected) return;
+                    confirmed = form;
+                    try { form.requestSubmit(button || undefined); }
+                    finally { confirmed = null; }
+                }, 0, button?.textContent.trim() || "Подтвердить");
+                return;
+            }
+            submitting = true;
+            status.textContent = "Сохраняем…";
+            pending?.abort();
+        }, true);
 
         function getTab(url) {
             const links = [...header.querySelectorAll(tabSelector)];
@@ -139,6 +227,7 @@
             }
             board.after(...[...freshMain.children].filter(child => child !== freshBoard && child.tagName !== "SCRIPT"));
             updateHeader(header, freshHeader);
+            sizeNavigation();
             document.title = page.title;
             if (push) {
                 history.pushState({managementTab: true}, "", destination);
@@ -153,7 +242,8 @@
                     const form = board.querySelector(queryFormSelector);
                     const link = focusLink && Array.from(form.querySelectorAll(queryLinkSelector))
                         .find(item => item.dataset.managementQueryLink === focusLink);
-                    (link || form.querySelector("input:not([type=hidden])"))?.focus({preventScroll: true});
+                    const field = form.elements.namedItem(focused.name);
+                    (link || (field instanceof HTMLElement && field) || form.querySelector("input:not([type=hidden])"))?.focus({preventScroll: true});
                 }
             } else {
                 main.scrollTop = 0;
@@ -170,6 +260,9 @@
             const timeout = window.setTimeout(() => request.abort(), 12000);
             main.setAttribute("aria-busy", "true");
             status.textContent = "";
+            const progress = window.setTimeout(() => {
+                if (pending === request && !committed) status.textContent = "Загружаем отчёт…";
+            }, 250);
             try {
                 const response = await fetch(url, {
                     credentials: "same-origin", cache: "no-store", signal: request.signal,
@@ -201,6 +294,11 @@
                 await styles.ready;
                 request.signal.throwIfAborted();
 
+                status.textContent = "";
+                if (draftExists() && !window.confirm("Перейти в другой раздел и потерять несохранённые изменения?")) {
+                    if (!push) history.pushState({managementTab: true}, "", renderedUrl);
+                    return;
+                }
                 tabLifetime.abort();
                 tabLifetime = new AbortController();
                 // Non-live reports only need the persistent connection indicator.
@@ -229,6 +327,7 @@
                     status.replaceChildren("Не удалось загрузить вкладку. ", retry);
                 }
             } finally {
+                window.clearTimeout(progress);
                 window.clearTimeout(timeout);
                 if (!committed) styles?.discard();
                 if (pending === request) {
@@ -243,6 +342,7 @@
             const link = event.target.closest(tabSelector);
             if (!link || link.origin !== location.origin || event.defaultPrevented || event.button !== 0 ||
                 event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.target || link.download) return;
+            if (draftExists()) return;
             event.preventDefault();
             if (link.href !== location.href || pending) navigate(new URL(link.href), true);
         });
@@ -266,7 +366,8 @@
         window.addEventListener("popstate", event => {
             const url = new URL(location.href);
             const tab = getTab(url);
-            if (!tab || (tab === header.querySelector(activeSelector) && !event.state?.managementTab)) return;
+            if (!tab || (tab === header.querySelector(activeSelector) &&
+                (tab.dataset.managementTab === "registrations" || !event.state?.managementTab))) return;
             if (url.href !== renderedUrl || pending || !event.state?.managementTab) navigate(url, false);
         });
     }

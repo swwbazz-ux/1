@@ -967,7 +967,7 @@ class AdminRegistrationDashboardTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(
             response,
-            '<a href="/reports/management/registrations/?date=2026-11-20">Подключение</a>',
+            '<a data-management-tab="registrations" href="/reports/management/registrations/?date=2026-11-20">Подключение</a>',
             html=True,
         )
 

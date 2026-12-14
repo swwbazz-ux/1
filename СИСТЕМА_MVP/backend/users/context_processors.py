@@ -121,10 +121,13 @@ def role_app(request):
             request.session.get('pending_activation_target_app_code', '')
         )
     path_app = pending_activation_app or get_role_app_for_path(request.path)
-    # The mechanics report belongs to the management PWA on its dedicated host.
+    # Linked reports and the control board use the host's contract, like /realtime/state/.
     if (
         host_app and host_app.role_code == 'manager'
-        and resolver_match and resolver_match.url_name == 'mechanic_dashboard'
+        and resolver_match and (
+            resolver_match.url_name == 'mechanic_dashboard'
+            or (path_app and path_app.role_code == 'dispatcher' and request.path.startswith('/dispatcher/'))
+        )
     ):
         path_app = host_app
     app = host_app

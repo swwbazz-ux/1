@@ -2283,3 +2283,21 @@ button.adoption-executive-card {
         transition-duration: .01ms !important;
     }
 }
+
+.adoption-search-controls { display: flex; gap: 6px; }
+.adoption-search-controls input { min-width: 0; }
+.management-registration-page .adoption-search input::-webkit-search-cancel-button { display: none; }
+.management-registration-page .adoption-search button {
+    background: var(--admin-panel-soft);
+    color: var(--admin-ink);
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    font: 600 13px "Segoe UI", sans-serif;
+    min-height: 38px;
+    padding-inline: 10px;
+}
+.management-registration-page .adoption-search button:focus-visible { outline: 2px solid var(--admin-cyan); }
+.management-registration-page .adoption-table td { overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+    .management-registration-page .adoption-search input { font-size: 16px; }
+}

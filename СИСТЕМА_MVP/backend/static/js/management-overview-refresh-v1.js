@@ -14,6 +14,8 @@
 
         const url = new URL(window.location.href);
         const date = document.querySelector(".management-dashboard-filters [name=date]");
+        const filterChanging = () => date?.value !== date?.defaultValue || live.closest('[aria-busy="true"]');
+        if (filterChanging()) return {deferred: true, reason: "overview_date_changing"};
         if (date && date.value) url.searchParams.set("date", date.value);
         url.searchParams.set("_operational_fragment", "management-overview");
 
@@ -29,6 +31,7 @@
             }
             const fragment = new DOMParser().parseFromString(payload.html, "text/html").querySelector(selector);
             if (!fragment) throw new Error("overview root");
+            if (filterChanging()) return {deferred: true, reason: "overview_date_changing"};
             if (!live.isConnected || document.hidden) return {deferred: true, reason: "overview_not_visible"};
             if (reportIsOpen()) return {deferred: true, reason: "overview_details_in_use"};
 

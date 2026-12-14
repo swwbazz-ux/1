@@ -75,6 +75,23 @@ class PilotJournalTests(TestCase):
             'conclusion': '=HYPERLINK("https://example.test")',
         })
 
+    def test_snapshot_requires_current_preview_and_replaying_post_does_not_duplicate_link(self):
+        url = reverse('management_pilot_journal_share', query=self.period)
+        page = self.client.get(url)
+        data = {'preview': page.context['preview'], 'request_id': page.context['request_id'],
+                'duration': 7, 'summary': 'Комментарий к снимку'}
+        self.assertEqual(self.save_entry().status_code, 302)
+        conflict = self.client.post(url, data)
+        self.assertContains(conflict, 'Журнал изменился', status_code=409)
+        self.assertContains(conflict, data['summary'], status_code=409)
+        self.assertFalse(PilotJournalShare.objects.exists())
+        data['preview'] = conflict.context['preview']
+        created = self.client.post(url, data)
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(Client().get(created.context['shared_url']).status_code, 200)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual(PilotJournalShare.objects.count(), 1)
+
     def test_journal_uses_the_production_night_and_excel_exports_literal_text(self):
         self.assertEqual(self.save_entry().status_code, 302)
         page = self.client.get(self.journal_url)

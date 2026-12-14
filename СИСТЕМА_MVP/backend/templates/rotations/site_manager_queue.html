@@ -61,7 +61,8 @@
                     <div class="rotation-decision-grid">
                         <form method="post"
                               action="{% url decision_route case.id 'approved' %}{% if request.GET.overview_date %}?overview_date={{ request.GET.overview_date|urlencode }}{% endif %}"
-                              class="rotation-decision-form is-approve">
+                              class="rotation-decision-form is-approve" data-track-draft
+                              data-review="Согласовать продление для {{ response.snapshot_full_name }} с {{ case.extension_start|date:'d.m.Y' }} по {approved_end} и передать табельщику?">
                             {% csrf_token %}
                             <input type="hidden" name="case_updated_at" value="{{ case.updated_at|date:'c' }}">
                             <div class="rotation-field">
@@ -77,7 +78,8 @@
 
                         <form method="post"
                               action="{% url decision_route case.id 'rejected' %}{% if request.GET.overview_date %}?overview_date={{ request.GET.overview_date|urlencode }}{% endif %}"
-                              class="rotation-decision-form is-reject">
+                              class="rotation-decision-form is-reject" data-track-draft
+                              data-review="Отклонить продление для {{ response.snapshot_full_name }} с {{ case.extension_start|date:'d.m.Y' }}? Причина отказа сохранится.">
                             {% csrf_token %}
                             <input type="hidden" name="case_updated_at" value="{{ case.updated_at|date:'c' }}">
                             <label for="reject-comment-{{ case.id }}">Причина отказа <span>обязательно</span></label>

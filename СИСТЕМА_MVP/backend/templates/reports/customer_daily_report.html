@@ -38,7 +38,7 @@
     </section>
 
     <section class="card dispatcher-linked-filter-card">
-        <form method="get" class="filters"{% if access.role.code != 'dispatcher' and not request.mining_master_tablet_control %} data-auto-filter-form{% endif %}>
+        <form method="get"{% if access.role.code == 'manager' %} data-management-query{% endif %} class="filters"{% if access.role.code != 'dispatcher' and not request.mining_master_tablet_control %} data-auto-filter-form{% endif %}>
             <div>
                 <label for="date">Дата отчета</label>
                 <input id="date" type="date" name="date" value="{{ date_input }}">

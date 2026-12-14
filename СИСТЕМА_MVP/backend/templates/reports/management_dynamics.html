@@ -7,6 +7,9 @@
 <main class="dispatcher-shell dispatcher-analytics-shell management-linked-report" data-dispatcher-theme>
     <section class="dispatcher-analytics-board management-dashboard-board management-linked-report-board" aria-label="Динамика экскаваторов">
         {% include "reports/includes/management_report_header.html" with active="dynamics" title="Динамика экскаваторов" subtitle="Выработка экскаваторов по периоду, сменам, часам и месяцам." section_label="Динамика" %}
+        <div role="status" data-dynamics-status hidden>
+            <span></span> <button type="button" class="management-dynamics-selector-toggle">Повторить</button>
+        </div>
         <div class="management-dynamics-page" data-management-dynamics-refresh-root>
         <div class="management-linked-report-content management-dynamics-content">
             <form id="management-dynamics-filter-form" class="dispatcher-report-filters management-dashboard-filters management-dynamics-filters" method="get" data-auto-filter-form>
@@ -267,6 +270,7 @@
 
         function submitFormPreservingScroll() {
             var scrollY = window.scrollY || window.pageYOffset || 0;
+            if (!form.isConnected) return;
             updateUrlFromForm();
             if (typeof window.refreshManagementDynamicsFromServer === "function") {
                 window.refreshManagementDynamicsFromServer(scrollY).then(function (result) {
@@ -316,12 +320,22 @@
             });
         }
 
-        function setSelectorOpen(isOpen) {
-            if (!selectorPopover) {
-                return;
-            }
-            form.classList.toggle("is-excavator-selector-open", Boolean(isOpen));
+        function setSelectorOpen(isOpen, apply) {
+            if (!selectorPopover || selectorPopover.hidden === !isOpen) return;
+            form.classList.toggle("is-excavator-selector-open", isOpen);
+            selectorToggle.setAttribute("aria-expanded", String(isOpen));
             selectorPopover.hidden = !isOpen;
+            if (isOpen) {
+                selectorClose.focus();
+            } else {
+                if (!apply) {
+                    [allExcavatorsControl, ...excavatorControls].forEach(input => {
+                        input.checked = input.defaultChecked;
+                    });
+                    updateSelectionSummary();
+                }
+                selectorToggle.focus({preventScroll: true});
+            }
         }
 
         function updateSelectionSummary() {
@@ -438,26 +452,19 @@
             });
         }
 
-        document.addEventListener("keydown", function (event) {
+        form.addEventListener("keydown", function (event) {
+            if (selectorPopover.hidden) return;
             if (event.key === "Escape") {
+                event.preventDefault();
                 setSelectorOpen(false);
+            } else if (event.key === "Tab") {
+                const last = selectorPopover.querySelector('[type="submit"]');
+                if (event.shiftKey && event.target === selectorClose || !event.shiftKey && event.target === last) {
+                    event.preventDefault();
+                    (event.shiftKey ? last : selectorClose).focus();
+                }
             }
-        }, {signal: lifetime});
-
-        if (selectorClose) {
-            selectorClose.addEventListener("click", function () {
-                setSelectorOpen(false);
-            });
-        }
-
-        document.addEventListener("click", function (event) {
-            if (!selectorPopover || !form.classList.contains("is-excavator-selector-open")) {
-                return;
-            }
-            if (!form.contains(event.target)) {
-                setSelectorOpen(false);
-            }
-        }, {signal: lifetime});
+        });
 
         form.querySelectorAll("input").forEach(function (input) {
             var inputType = (input.getAttribute("type") || "text").toLowerCase();
@@ -479,6 +486,7 @@
 
         form.addEventListener("submit", function (event) {
             event.preventDefault();
+            setSelectorOpen(false, true);
             submitFormPreservingScroll();
         });
 
@@ -786,17 +794,39 @@
         }
     }
 
+    const status = document.querySelector("[data-dynamics-status]");
+    let refresh;
+    const inUse = root => root.querySelector(".is-excavator-selector-open") ||
+        window.__managementDynamicsChartOverlayOpen || root.contains(document.activeElement);
+    status.querySelector("button").onclick = () => refreshManagementDynamicsFromServer(window.scrollY);
+
     function refreshManagementDynamicsFromServer(restoreScrollY) {
         var root = document.querySelector("[data-management-dynamics-refresh-root]");
         if (!root || !window.fetch || !window.DOMParser) {
             return Promise.resolve({deferred: true, reason: "management_dynamics_refresh_unavailable"});
+        }
+        const manual = typeof restoreScrollY === "number";
+        if (!manual && (refresh || inUse(root) || !status.hidden)) {
+            return Promise.resolve({deferred: true, reason: "management_dynamics_in_use"});
+        }
+        refresh?.abort();
+        const request = refresh = new AbortController();
+        const timeout = setTimeout(() => request.abort(), 12000);
+        const form = root.querySelector("form");
+        const query = () => new URLSearchParams(new FormData(form)).toString();
+        const requestedFilters = query();
+        root.setAttribute("aria-busy", "true");
+        if (manual) {
+            status.hidden = false;
+            status.querySelector("span").textContent = "Обновляем график…";
+            status.querySelector("button").hidden = true;
         }
         var requestedPage = window.location.href;
         var url = new URL(requestedPage);
         url.searchParams.set("_management_dynamics_refresh", String(Date.now()));
 
         return window.fetch(url.toString(), {
-            method: "GET",
+            method: "GET", signal: request.signal,
             credentials: "same-origin",
             cache: "no-store",
             headers: {"Accept": "text/html"}
@@ -806,19 +836,31 @@
             }
             return response.text();
         }).then(function (html) {
-            if (!root.isConnected || window.location.href !== requestedPage) {
+            if (request !== refresh || !root.isConnected || window.location.href !== requestedPage) {
                 return {deferred: true, reason: "management_dynamics_filters_changed"};
+            }
+            if (requestedFilters !== query() || root.querySelector(".is-excavator-selector-open") ||
+                (!manual && inUse(root))) {
+                if (manual) throw new Error("filters changed");
+                return {deferred: true, reason: "management_dynamics_in_use"};
             }
             var doc = new DOMParser().parseFromString(html, "text/html");
             var fresh = doc.querySelector("[data-management-dynamics-refresh-root]");
             if (!fresh) {
-                return {deferred: true, reason: "management_dynamics_fragment_missing"};
+                throw new Error("missing report");
             }
             var reopenChartOverlay = Boolean(window.__managementDynamicsReopenChartOverlay);
             if (window.__managementDynamicsChartOverlayOpen) {
                 closeManagementDynamicsChartOverlay(false);
             }
+            const focus = document.activeElement;
+            const key = ["data-management-dynamics-granularity", "data-management-dynamics-shift",
+                "data-management-dynamics-chart-mode", "data-management-dynamics-selector-toggle", "name"]
+                .find(attr => focus.hasAttribute(attr));
+            const selector = root.contains(focus) && key ? "[" + key + '="' + CSS.escape(focus.getAttribute(key)) + '"]' : null;
             root.innerHTML = fresh.innerHTML;
+            status.hidden = true;
+            if (selector) root.querySelector(selector)?.focus({preventScroll: true});
             var dateLabel = document.querySelector("[data-management-overview-date]");
             var freshDate = doc.querySelector("[data-management-overview-date]");
             if (dateLabel && freshDate && dateLabel.textContent !== freshDate.textContent) {
@@ -845,11 +887,23 @@
             }
             return {applied: true};
         }).catch(function () {
+            if (manual && request === refresh && root.isConnected) {
+                status.hidden = false;
+                status.querySelector("span").textContent = "Отчёт не обновился. Показаны прежние данные. Проверьте связь и повторите.";
+                status.querySelector("button").hidden = false;
+            }
             return {deferred: true, reason: "management_dynamics_refresh_failed"};
+        }).finally(() => {
+            clearTimeout(timeout);
+            if (request === refresh) {
+                refresh = null;
+                root.removeAttribute("aria-busy");
+            }
         });
     }
 
     lifetime?.addEventListener("abort", function () {
+        refresh?.abort();
         closeManagementDynamicsChartOverlay(false);
         window.__managementDynamicsReopenChartOverlay = false;
         delete window.refreshManagementDynamicsFromServer;

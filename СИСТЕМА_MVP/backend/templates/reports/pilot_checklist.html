@@ -60,7 +60,9 @@
                         <td>{{ item.purpose }}</td>
                         <td>{{ item.coverage }}</td>
                         <td>
-                            {% if item.system_link %}
+                            {% if access.role.code == 'manager' and item.system_link == '/admin/references/rocktype/' %}
+                                <span class="muted">Справочник пород проверяет администратор.</span>
+                            {% elif item.system_link %}
                                 <a href="{{ item.system_link }}">{{ item.system_link }}</a>
                             {% else %}
                                 <span class="muted">Пока нет отдельного экрана</span>
@@ -84,7 +86,9 @@
                             <div class="check-mark">□</div>
                             <div>
                                 <p>{{ item.text }}</p>
-                                {% if item.url %}
+                                {% if access.role.code == 'manager' and item.url == '/reports/templates/' %}
+                                    <span class="muted">Конструктор доступен диспетчеру и администратору.</span>
+                                {% elif item.url %}
                                     <a href="{{ item.url }}">{{ item.url_text }}</a>
                                     <span class="muted">{{ item.url }}</span>
                                 {% else %}

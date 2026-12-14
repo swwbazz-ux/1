@@ -8,7 +8,7 @@
     <section class="dispatcher-analytics-board management-dashboard-board management-linked-report-board" aria-label="Сменная аналитика"{% if access.role.code == 'dispatcher' or request.mining_master_tablet_control %} data-shift-analytics-refresh-root{% endif %}>
         {% include "reports/includes/management_report_header.html" with active="shift_analytics" title="Сменная аналитика" subtitle="Серверный расчет по рейсам, породам, технике, сотрудникам и простоям." export_url=export_url %}
         <div class="management-linked-report-content"{% if access.role.code != 'dispatcher' and not request.mining_master_tablet_control %} data-shift-analytics-refresh-root{% endif %}>
-            <form class="dispatcher-report-filters management-dashboard-filters" method="get" data-auto-filter-form>
+            <form class="dispatcher-report-filters management-dashboard-filters" method="get"{% if access.role.code == 'manager' %} data-management-query{% endif %} data-auto-filter-form>
                 <label>
                     <span>Дата</span>
                     <input type="date" name="date" value="{{ date_value }}">
@@ -118,6 +118,7 @@
         function submitAutoFilter(delay) {
             window.clearTimeout(submitTimer);
             submitTimer = window.setTimeout(function () {
+                if (!form.isConnected) return;
                 if (form.requestSubmit) {
                     form.requestSubmit();
                 } else {
@@ -196,6 +197,9 @@
                 return {deferred: true, reason: "shift_analytics_fragment_missing"};
             }
             if (!root.isConnected) return {deferred: true, reason: "shift_analytics_tab_changed"};
+            if (root.contains(document.activeElement) || root.closest('[aria-busy="true"]')) {
+                return {deferred: true, reason: "shift_analytics_in_use"};
+            }
             root.innerHTML = fresh.innerHTML;
             rebindShiftAnalyticsControls(root);
             return {applied: true};

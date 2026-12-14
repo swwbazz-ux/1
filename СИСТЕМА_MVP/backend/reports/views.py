@@ -9,7 +9,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import redirect, render
@@ -86,7 +86,7 @@ from .driver_rating_scope_membership import (
     discover_driver_rating_current_scope,
 )
 from .forms import PilotFeedbackForm
-from .management_shift_history import build_shift_history
+from .management_shift_history import build_live_fleet, build_shift_history
 from .management_overview_hours import equipment_hour_breakdown
 from .hourly_grid import build_hourly_grid, hourly_grid_payload
 from .dispatcher_shift_forms import (
@@ -5332,14 +5332,20 @@ def pilot_feedback_view(request):
         action = request.POST.get('action', '').strip()
         feedback_id = request.POST.get('feedback_id', '').strip()
         next_status = request.POST.get('status', '').strip()
-        if action == 'change_status' and feedback_id and next_status in {'in_work', 'decided', 'rejected'}:
+        if action == 'change_status':
+            if not feedback_id.isdecimal() or len(feedback_id) > 18 or next_status not in {'in_work', 'decided', 'rejected'}:
+                messages.error(request, 'Не удалось определить замечание или статус. Повторите выбор.')
+                return redirect('pilot_feedback')
             feedback = (
                 PilotFeedback.objects
                 .select_for_update()
                 .filter(id=feedback_id)
                 .first()
             )
-            if feedback:
+            previous = request.POST.get('previous_revision')
+            if not feedback or (previous and previous != timezone.localtime(feedback.updated_at).isoformat()):
+                messages.error(request, 'Замечание уже изменено или недоступно. Проверьте список перед повтором.')
+            else:
                 feedback.status = next_status
                 feedback.save(update_fields=['status', 'updated_at'])
                 messages.success(request, 'Статус замечания обновлен.')
@@ -5349,9 +5355,16 @@ def pilot_feedback_view(request):
             if form.is_valid():
                 feedback = form.save(commit=False)
                 feedback.created_by = access.employee
-                feedback.save()
-                messages.success(request, 'Замечание пилота зафиксировано.')
-                return redirect('pilot_feedback')
+                try:
+                    with transaction.atomic():
+                        feedback.save()
+                except OperationalError as error:
+                    if 'database is locked' not in str(error).lower():
+                        raise
+                    form.add_error(None, 'База занята. Замечание не сохранено. Повторите отправку через несколько секунд.')
+                else:
+                    messages.success(request, 'Замечание пилота зафиксировано.')
+                    return redirect('pilot_feedback')
     else:
         form = PilotFeedbackForm()
 
@@ -6106,7 +6119,7 @@ def management_overview_sources(daily_trips, loading_trips, excavator_rows, date
     )
 
 
-def management_dashboard_context(request, access, *, include_equipment_hours=False):
+def management_dashboard_context(request, access, *, include_interactive_details=False):
     completed_trips = Trip.objects.filter(status=TripStatus.COMPLETED).select_related(
         'truck',
         'truck__equipment_type',
@@ -6223,8 +6236,9 @@ def management_dashboard_context(request, access, *, include_equipment_hours=Fal
         overview_completed_trips, shift_analytics_source['loading_trips'], shift_analytics['excavator_rows'],
         selected_date, can_open_history=overview_can_open_history,
     )
-    overview_hours = loading_profile = None
-    if include_equipment_hours and overview_can_open_history:
+    overview_hours = loading_profile = live_fleet = None
+    if include_interactive_details and overview_can_open_history:
+        live_fleet = build_live_fleet(as_of, employee_scope)
         overview_hours, loading_profile = equipment_hour_breakdown(
             selected_date, as_of, overview_sources, shift_analytics['loading_trips'], overview_completed_trips,
             employee_scope=employee_scope,
@@ -6385,6 +6399,7 @@ def management_dashboard_context(request, access, *, include_equipment_hours=Fal
         'overview_completed_rows': overview_completed_trips[:8],
         'overview_has_tonnage': any(trip['tonnage'] is not None for trip in daily_trip_rows),
         'overview_sources': overview_sources,
+        'overview_live_fleet': live_fleet,
         'overview_hours': overview_hours,
         'overview_hours_json': (
             json.dumps(overview_hours, cls=DjangoJSONEncoder, ensure_ascii=False, separators=(',', ':'))
@@ -6461,7 +6476,7 @@ def management_dashboard_view(request):
         OperationalStateVersion.objects.filter(key='production').values_list('version', flat=True).first()
         or 0
     )
-    context = management_dashboard_context(request, access, include_equipment_hours=True)
+    context = management_dashboard_context(request, access, include_interactive_details=True)
     if request.GET.get('_operational_fragment') == 'management-overview':
         return operational_fragment_response(
             render(request, 'reports/management_overview_content.html', context),

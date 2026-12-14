@@ -26,16 +26,18 @@
     </header>
 
     <div class="dispatcher-analytics-toolbar">
+        <button class="management-tab-step" type="button" aria-label="Предыдущие разделы" data-tab-step="-1" hidden>‹</button>
         <nav class="dispatcher-subnav" aria-label="Разделы витрины руководства">
             {% for link in links %}
                 <a data-management-tab="{{ link.key }}" href="{{ link.href }}"{% if link.active %} class="is-active" aria-current="page"{% endif %}>{{ link.label }}</a>
             {% endfor %}
         </nav>
+        <button class="management-tab-step" type="button" aria-label="Следующие разделы" data-tab-step="1" hidden>›</button>
         <div class="dispatcher-report-actions">
             {% if export_url %}
                 <a data-management-tab-export href="{{ export_url }}">Excel</a>
             {% else %}
-                <button type="button" data-management-tab-export disabled>Excel</button>
+                <button type="button" data-management-tab-export disabled title="Для этого раздела нет выгрузки Excel">Excel</button>
             {% endif %}
             <button type="button" onclick="window.print()">Печать</button>
         </div>

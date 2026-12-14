@@ -117,6 +117,22 @@ class DispatcherDutyTests(TestCase):
             archive = self.client.get(path, {'format': 'json', 'date': self.start.date()}).json()
             self.assertEqual(archive['date'], self.start.date().isoformat())
 
+    def test_history_stale_reset_cannot_overwrite_another_managers_date(self):
+        self.authorize(self.manager)
+        history = reverse('management_dispatcher_history')
+        DispatcherDutyTracking.objects.filter(pk=1).update(history_from=self.start.date())
+        response = self.client.post(history, {'action': 'restore', 'previous_from': ''}, follow=True)
+        self.assertContains(response, 'Другой руководитель изменил начало истории')
+        self.assertEqual(DispatcherDutyTracking.objects.get(pk=1).history_from, self.start.date())
+
+    def test_management_host_keeps_its_contract_on_control_board(self):
+        self.authorize(self.manager)
+        page = self.client.get(reverse('dispatcher_control'), HTTP_HOST='management.localhost')
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.context['app_role_code'], 'manager')
+        self.assertNotContains(page, 'data-push-invite')
+        self.assertContains(page, 'management-search.js')
+
     def test_history_cutoff_applies_to_feed_archive_and_period_without_removing_records(self):
         old_day = self.start - timedelta(days=2)
         first_day = self.start - timedelta(days=1)

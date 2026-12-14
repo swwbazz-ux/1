@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link data-management-tab-style rel="stylesheet" href="{% static 'css/management-overview.css' %}?v={{ static_asset_release }}-history2-tabs1">
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/management-overview.css' %}?v={{ static_asset_release }}-fleet2-tabs1">
 {% if overview_can_open_history %}
 <link data-management-tab-style rel="stylesheet" href="{% static 'css/management-shift-history.css' %}?v={{ static_asset_release }}-sources1-tabs1">
 {% endif %}
@@ -27,7 +27,7 @@
         {% management_workplace_header "summary" %}
         <div class="overview-period">
             <h2 id="overview-day-title">Сводка за сутки</h2>
-            <form class="dispatcher-report-filters management-dashboard-filters" method="get" data-auto-filter-form>
+            <form class="dispatcher-report-filters management-dashboard-filters" method="get" data-auto-filter-form{% if access.role.code == 'manager' %} data-management-query{% endif %}>
                 <label>
                     <span class="overview-visually-hidden">Производственные сутки</span>
                     <input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}">
@@ -56,5 +56,5 @@
 <script data-management-tab-script src="{% static 'js/management-shift-history.js' %}?v={{ static_asset_release }}-history2-tabs1" defer></script>
 {% endif %}
 <script data-management-tab-script src="{% static 'js/management-overview-hours.js' %}?v={{ static_asset_release }}-history2-tabs1" defer></script>
-<script data-management-tab-script src="{% static 'js/management-overview-refresh-v1.js' %}?v={{ static_asset_release }}-hours1-tabs1" defer></script>
+<script data-management-tab-script src="{% static 'js/management-overview-refresh-v1.js' %}?v={{ static_asset_release }}-hours1-tabs2" defer></script>
 {% endblock %}

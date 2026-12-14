@@ -5,6 +5,7 @@
 
     function createDispatcherEquipmentSearch() {
         var input = null;
+        var management = typeof global.bindManagementSearch === "function";
         var box = null;
         var count = null;
         var query = "";
@@ -13,7 +14,8 @@
         var pending = null;
 
         function normalizeSearchText(value) {
-            return String(value || "").trim().toLowerCase().replace(/k/g, "к").replace(/\s+/g, "");
+            var text = String(value || "").trim().toLowerCase().replace(/k/g, "к").replace(/\s+/g, "");
+            return management ? text.replace(/ё/g, "е").replace(/[-‐‑–—]/g, "") : text;
         }
 
         function matchesSearch(node, needle) {
@@ -39,7 +41,7 @@
             if (box) box.classList.toggle("has-query", needle !== "");
             if (count) {
                 count.hidden = needle === "";
-                count.textContent = String(hits);
+                count.textContent = management && !hits ? "Нет" : String(hits);
                 count.classList.toggle("is-none", hits === 0);
             }
             if (first && typeof first.scrollIntoView === "function") {
@@ -65,7 +67,12 @@
                     query = input.value;
                     applyEquipmentSearch();
                 });
-                input.addEventListener("keydown", function (event) {
+                if (management) {
+                    count.setAttribute("role", "status");
+                    count.title = "Совпадения на пульте";
+                    input.maxLength = 64;
+                    input.placeholder = "Номер";
+                } else input.addEventListener("keydown", function (event) {
                     if (event.key === "Escape") clearEquipmentSearch();
                 });
             }
@@ -92,6 +99,10 @@
         function bindGlobalHandlers() {
             if (globalHandlersBound) return;
             globalHandlersBound = true;
+            if (management) {
+                global.bindManagementSearch(() => input);
+                return;
+            }
             document.addEventListener("keydown", function (event) {
                 if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
                 if (currentInputIsMissing() && !bindEquipmentSearch()) return;

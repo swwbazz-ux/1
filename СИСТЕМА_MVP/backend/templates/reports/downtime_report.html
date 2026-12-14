@@ -57,7 +57,7 @@
 
     <section class="card dispatcher-linked-filter-card">
         <h2>Фильтры</h2>
-        <form method="get" class="filters">
+        <form method="get"{% if access.role.code == 'manager' %} data-management-query{% endif %} class="filters">
             <div>
                 <label for="date_from">Дата с</label>
                 <input id="date_from" type="date" name="date_from" value="{{ filters.date_from }}">

@@ -29,14 +29,14 @@
       </div>
       <p data-pilot-copy-status role="status"></p>
     </div>
-    <form method="post" action="{{ live_revoke_url }}">
+    <form method="post" action="{{ live_revoke_url }}" data-review="Отключить постоянную ссылку? Все гости потеряют доступ к обновляемому журналу.">
       {% csrf_token %}
       <button class="pilot-button" type="submit">Отключить постоянную ссылку</button>
     </form>
   {% else %}
     <form method="post">
       {% csrf_token %}
-      <button class="pilot-button pilot-primary" type="submit" name="action" value="enable_live">Создать постоянную ссылку</button>
+      <button class="pilot-button pilot-primary" type="submit" name="action" value="enable_live" data-review="Открыть доступ по постоянной ссылке? Любой получатель без входа увидит журнал и будущие опубликованные итоги.">Создать постоянную ссылку</button>
     </form>
   {% endif %}
 </section>
@@ -55,7 +55,9 @@
     <p data-pilot-copy-status role="status">Скопируйте ссылку с этой страницы.</p>
   </section>
 {% else %}
-  <form method="post" class="pilot-form">
+  <form method="post" class="pilot-form" data-track-draft{% if form.errors %} data-draft-error{% endif %} data-review="Создать гостевую ссылку на снимок за {{ period.date_from|date:'d.m.Y' }}–{{ period.date_to|date:'d.m.Y' }}? Данные и комментарий будут доступны без входа. Срок в днях — {duration}.">
+    <input type="hidden" name="preview" value="{{ preview }}">
+    <input type="hidden" name="request_id" value="{{ request_id }}">
     {% csrf_token %}
     {{ form.non_field_errors }}
     <div>{{ form.duration.label_tag }} {{ form.duration }} {{ form.duration.errors }}</div>
@@ -77,7 +79,7 @@
     <div class="pilot-active-row">
       <p>{{ item.link.date_from|date:"d.m.Y" }}–{{ item.link.date_to|date:"d.m.Y" }} · до {{ item.link.expires_at|date:"d.m.Y H:i" }}<br>
         <span>{{ item.link.created_by.full_name }}</span></p>
-      <form method="post" action="{{ item.revoke_url }}">
+      <form method="post" action="{{ item.revoke_url }}" data-review="Отключить ссылку на снимок за {{ item.link.date_from|date:'d.m.Y' }}–{{ item.link.date_to|date:'d.m.Y' }} от {{ item.link.created_at|date:'d.m.Y H:i' }}? Гости больше не смогут открыть его.">
         {% csrf_token %}
         <button class="pilot-button" type="submit">Отключить</button>
       </form>
