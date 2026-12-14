@@ -272,6 +272,168 @@
     width: min(1020px, calc(calc(100 * var(--gd-vw)) - 32px));
 }
 
+[data-dispatcher-phone-layout] .dispatcher-board [data-dispatcher-drag] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+[data-dispatcher-phone-layout] .dispatcher-board [data-dispatcher-drag] img {
+    -webkit-user-drag: none;
+    pointer-events: none;
+}
+
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-dragging {
+    outline: 4px solid var(--gd-cyan);
+    outline-offset: -4px;
+    opacity: 1;
+}
+
+.dispatcher-phone-rotate {
+    display: none;
+}
+
+@media (orientation: portrait) {
+    [data-dispatcher-phone-layout] .dispatcher-canvas[data-dispatcher-phone-fit] {
+        display: none;
+    }
+
+    [data-dispatcher-phone-layout] .dispatcher-phone-rotate {
+        position: fixed;
+        z-index: 20000;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: #101a21;
+        color: #e8f2f5;
+        font-size: 18px;
+        font-weight: 650;
+        text-align: center;
+    }
+}
+
+/* app.css сохраняет компактную раскладку для экранов без рабочего холста. */
+[data-dispatcher-phone-layout] .dispatcher-board {
+    grid-template-columns: var(--gd-excavator-garage-width) minmax(0, 1fr) var(--truck-garage-width);
+    grid-template-rows: var(--gd-header-h) minmax(0, 1fr);
+}
+
+[data-dispatcher-phone-layout] .dispatcher-board.is-excavator-garage-empty:not(.is-complex-dragging) {
+    grid-template-columns: 0 minmax(0, 1fr) var(--truck-garage-width);
+}
+
+[data-dispatcher-phone-layout] .dispatcher-board > .dispatcher-topbar.dispatcher-unified-topbar {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    height: var(--gd-header-h);
+    min-height: var(--gd-header-h);
+    max-height: var(--gd-header-h);
+}
+
+[data-dispatcher-phone-layout] .dispatcher-board > .dispatcher-topbar.dispatcher-unified-topbar .dispatcher-header-row {
+    grid-template-columns: var(--gd-header-identity-width) minmax(0, 1fr)
+        var(--gd-header-actions-width) var(--gd-header-clock-width);
+    grid-template-rows: minmax(0, 1fr);
+    height: 100%;
+}
+
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-header-row .dispatcher-clock {
+    grid-column: 4;
+    grid-row: 1;
+}
+
+/* Метки и поля карточки измеряются от экрана, пока сама карточка открыта. */
+[data-dispatcher-phone-layout] .dispatcher-canvas[data-dispatcher-canvas="on"]:has(.gd-equipment-detail:not([hidden])) {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: none;
+}
+
+html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-equipment-detail:not([hidden]) {
+    padding: 0;
+}
+
+[data-dispatcher-phone-layout] body:has(.gd-equipment-detail:not([hidden])) > .app-connection-dot {
+    visibility: hidden;
+}
+
+html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-equipment-detail:not([hidden]) .mm-equipment-detail-panel {
+    --gd-detail-zoom: 1;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+        max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    overscroll-behavior: contain;
+}
+
+html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-equipment-detail .mm-detail-close {
+    position: sticky;
+    z-index: 6;
+    top: 0;
+    inset-inline-end: auto;
+    width: 44px;
+    height: 44px;
+    margin-inline-start: auto;
+    margin-block-end: -44px;
+}
+
+html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-equipment-detail .gd-detail-hero {
+    grid-template-columns: 104px minmax(0, 1fr) auto;
+    gap: 8px 10px;
+    padding-inline-end: 48px;
+}
+
+@media (max-width: 600px) {
+    html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-equipment-detail .gd-detail-hero {
+        grid-template-columns: 104px minmax(0, 1fr);
+    }
+
+    html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-equipment-detail .gd-detail-hero-plan {
+        grid-column: 2;
+        justify-items: start;
+        border: 0;
+        padding: 0;
+    }
+}
+
+html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-detail-columns {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    row-gap: 12px;
+}
+
+html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-detail-col-work {
+    order: -1;
+}
+
+html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-detail-tabs {
+    flex-wrap: wrap;
+}
+
+@media (min-width: 700px) {
+    [data-dispatcher-phone-layout] .gd-truck-menu {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-detail-scroll-hint {
+    bottom: -16px;
+    margin-inline: -12px;
+}
+
+html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-equipment-detail :is(input:not([type="hidden"]), select, textarea) {
+    min-height: 44px;
+    font-size: 16px;
+}
+
 /* --- Экраны аналитики, журнала и отчётов: значения от опорного размера ----
    Те же копии победивших правил, что выше, но для экранов, чьи стили лежат в
    app.css. Все эти селекторы встречаются в app.css по одному разу, поэтому

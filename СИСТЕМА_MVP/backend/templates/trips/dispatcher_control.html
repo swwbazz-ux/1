@@ -9,12 +9,12 @@
         <link rel="stylesheet" href="{% static 'css/dispatcher-control-v1.css' %}?v=dispatcher-desktop-shell-v171">
         <link rel="stylesheet" href="{% static 'css/dispatcher-workspace-v1.css' %}?v=dispatcher-desktop-shell-v171&amp;transfer=1">
         <link rel="stylesheet" href="{% static 'css/dispatcher-detail-v1.css' %}?v=dispatcher-desktop-shell-v171-loading-point">
-        <link rel="stylesheet" href="{% static 'css/dispatcher-adaptive-v1.css' %}?v=dispatcher-desktop-shell-v171-loading-warning-pulse">
-        <link rel="stylesheet" href="{% static 'css/dispatcher-detail-overrides-v1.css' %}?v=dispatcher-desktop-shell-v171-trip-list">
-        <link rel="stylesheet" href="{% static 'css/dispatcher-canvas-v1.css' %}?v=dispatcher-desktop-shell-v171">
+        <link rel="stylesheet" href="{% static 'css/dispatcher-adaptive-v1.css' %}?v=dispatcher-phone-board">
+        <link rel="stylesheet" href="{% static 'css/dispatcher-detail-overrides-v1.css' %}?v=dispatcher-phone-board">
+        <link rel="stylesheet" href="{% static 'css/dispatcher-canvas-v1.css' %}?v=dispatcher-phone-board">
     {% endif %}
 {% endblock %}
-{% block viewport_extra %}{% if mining_master_mobile_enabled %}, viewport-fit=cover{% endif %}{% endblock %}
+{% block viewport_extra %}{% if mining_master_mobile_enabled %}, viewport-fit=cover{% elif not deputy_dispatcher_viewer %}, interactive-widget=resizes-content{% endif %}{% endblock %}
 {% block extra_head %}
     {% if request.mining_master_tablet_control %}
         <link rel="stylesheet" href="{% static 'css/mining-master-tablet-auth-v1.css' %}?v=tablet-entry-cancel-1">
@@ -101,6 +101,9 @@
 
 {% block body %}
 {% spaceless %}
+{% if not mining_master_mobile_enabled and not deputy_dispatcher_viewer %}
+<div class="dispatcher-phone-rotate" role="status">Поверните телефон горизонтально</div>
+{% endif %}
 {# Холст пульта: содержимое масштабируется под окно целиком, как картинка (скрипт ниже). #}
 <div class="dispatcher-canvas" data-dispatcher-canvas="off"{% if deputy_dispatcher_viewer %} data-deputy-dispatcher-canvas{% else %} data-dispatcher-phone-fit{% endif %}>
 <main
@@ -659,7 +662,7 @@
 {% endspaceless %}
 {% if not mining_master_mobile_enabled %}
 {# Холст: общий скрипт диспетчерских экранов (static/js/dispatcher-canvas-v1.js). #}
-<script src="{% static 'js/dispatcher-canvas-v1.js' %}?v={% if deputy_dispatcher_viewer %}20261210-deputy-fit{% else %}dispatcher-desktop-shell-v171{% endif %}"></script>
+<script src="{% static 'js/dispatcher-canvas-v1.js' %}?v=dispatcher-desktop-shell-v171-phone-board"></script>
 {% else %}
 <script>
 (function () {
@@ -6936,7 +6939,7 @@ document.addEventListener("DOMContentLoaded", function () {
 <script src="{% static 'js/dispatcher-board-layout-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-complex-truck-racks-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-haul-assignment-state-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
-<script src="{% static 'js/dispatcher-board-dnd-v1.js' %}?v=dispatcher-desktop-shell-v171-loading-warning&amp;placement=1&amp;transfer=1" defer></script>
+<script src="{% static 'js/dispatcher-board-dnd-v1.js' %}?v=dispatcher-desktop-shell-v171-phone-board" defer></script>
 <script src="{% static 'js/dispatcher-board-mutations-v1.js' %}?v=dispatcher-desktop-shell-v171-shift-output-2" defer></script>
 <script src="{% static 'js/dispatcher-board-actions-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-board-v1.js' %}?v=dispatcher-desktop-shell-v171&amp;placement=1" defer></script>

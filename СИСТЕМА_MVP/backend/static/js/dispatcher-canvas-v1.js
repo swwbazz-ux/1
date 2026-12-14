@@ -104,11 +104,8 @@
        посчитанными ровно для 2400x1500. Существующие правила при этом
        не переписаны ни одного.
 
-       На телефоне в landscape пульт использует отдельный опорный размер
-       1400×800. Этот режим включается только явным атрибутом
-       data-dispatcher-phone-fit на холсте пульта, поэтому отчётные экраны
-       не получают чужую трансформацию. Мобильный экран горного мастера
-       сюда не попадает: desktop-файл для него не подключается. */
+       На телефоне только рабочий пульт сохраняет настольную сетку.
+       В альбомной ориентации минимальная ширина соответствует монитору 16:9. */
     var CANVAS_HEIGHT = 1108;
     var CANVAS_WIDTH_MIN = 1400;
     var PHONE_HEIGHT = 800;
@@ -155,20 +152,25 @@
         var isPhoneLandscape = window.matchMedia(
             "(orientation: landscape) and (max-width: 1180px)"
         ).matches;
+        var phoneBoard = canvas.hasAttribute("data-dispatcher-phone-fit") &&
+            !isMiningMasterMobile && window.matchMedia(
+                "(pointer: coarse) and (max-width: 1180px) and (max-height: 600px), (pointer: coarse) and (max-width: 600px)"
+            ).matches;
+        document.documentElement.toggleAttribute("data-dispatcher-phone-layout", phoneBoard);
         var usePhoneShellFit = isPhoneLandscape
             && canvas.hasAttribute("data-dispatcher-phone-fit");
         var deputyViewer = canvas.hasAttribute("data-deputy-dispatcher-canvas");
         var deputyNarrow = deputyViewer && window.matchMedia(
             "(max-width: 720px), (max-width: 1000px) and (max-height: 600px)"
         ).matches;
-        if (isMiningMasterMobile || deputyNarrow || (!deputyViewer && isPhoneLandscape)) {
+        if (isMiningMasterMobile || deputyNarrow || (!deputyViewer && isPhoneLandscape && !phoneBoard)) {
             disableDispatcherCanvas(canvas);
             fitDispatcherPhoneShell(shell, usePhoneShellFit && !deputyViewer);
             return;
         }
         fitDispatcherPhoneShell(shell, false);
         var canvasWidth = Math.max(
-            CANVAS_WIDTH_MIN,
+            phoneBoard ? Math.round(CANVAS_HEIGHT * 16 / 9) : CANVAS_WIDTH_MIN,
             Math.round(CANVAS_HEIGHT * window.innerWidth / window.innerHeight)
         );
         var scale = Math.min(

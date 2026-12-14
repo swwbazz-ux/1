@@ -37,7 +37,7 @@ function makeStyle() {
     };
 }
 
-function runCanvas({width, height, phone = false, phoneFit = true, deputy = false}) {
+function runCanvas({width, height, phone = false, coarse = false, phoneFit = true, deputy = false}) {
     const listeners = {};
     const viewportListeners = {};
     const shell = {style: makeStyle()};
@@ -59,11 +59,16 @@ function runCanvas({width, height, phone = false, phoneFit = true, deputy = fals
             return selector === ".dispatcher-shell" ? shell : null;
         },
     };
-    const state = {phone};
+    const state = {phone, coarse};
+    const rootAttributes = new Set();
     const window = {
         innerWidth: width,
         innerHeight: height,
         matchMedia(query) {
+            if (query.includes("pointer: coarse")) {
+                return {matches: state.coarse && (this.innerWidth <= 600 ||
+                    (this.innerWidth <= 1180 && this.innerHeight <= 600))};
+            }
             if (query.includes("max-width: 720px")) {
                 return {matches: this.innerWidth <= 720 || (this.innerWidth <= 1000 && this.innerHeight <= 600)};
             }
@@ -79,6 +84,12 @@ function runCanvas({width, height, phone = false, phoneFit = true, deputy = fals
         },
     };
     const document = {
+        documentElement: {
+            toggleAttribute(name, enabled) {
+                if (enabled) rootAttributes.add(name);
+                else rootAttributes.delete(name);
+            },
+        },
         body: {classList: {contains: () => false}},
         querySelector(selector) {
             return selector === "[data-dispatcher-canvas]" ? canvas : null;
@@ -89,7 +100,7 @@ function runCanvas({width, height, phone = false, phoneFit = true, deputy = fals
         window,
         setTimeout: (handler) => handler(),
     });
-    return {attributes, canvas, listeners, shell, state, window};
+    return {attributes, canvas, listeners, rootAttributes, shell, state, window};
 }
 
 test("desktop canvas fills the viewport with one proportional transform", () => {
@@ -120,10 +131,33 @@ test("phone landscape uses the control-only 1400x800 shell fit", () => {
 });
 
 test("report canvas does not inherit the control phone transform", () => {
-    const runtime = runCanvas({width: 784, height: 336, phone: true, phoneFit: false});
+    const runtime = runCanvas({width: 784, height: 336, phone: true, coarse: true, phoneFit: false});
     assert.equal(runtime.attributes.get("data-dispatcher-canvas"), "off");
     assert.equal(runtime.shell.style.width, "");
     assert.equal(runtime.shell.style.transform, "");
+    assert.equal(runtime.rootAttributes.has("data-dispatcher-phone-layout"), false);
+});
+
+test("touch phone uses the proportional workstation canvas in both orientations", () => {
+    const runtime = runCanvas({width: 390, height: 844, coarse: true});
+    assert.equal(runtime.attributes.get("data-dispatcher-canvas"), "on");
+    assert(runtime.rootAttributes.has("data-dispatcher-phone-layout"));
+    assert.equal(runtime.canvas.style.getPropertyValue("--dispatcher-canvas-w"), "1970px");
+    assert.equal(Number(runtime.canvas.style.getPropertyValue("--dispatcher-canvas-scale")), 390 / 1970);
+
+    runtime.state.phone = true;
+    runtime.window.innerWidth = 844;
+    runtime.window.innerHeight = 390;
+    runtime.listeners.resize[0]();
+    assert.equal(runtime.attributes.get("data-dispatcher-canvas"), "on");
+    assert(runtime.rootAttributes.has("data-dispatcher-phone-layout"));
+    assert.equal(runtime.shell.style.transform, "");
+
+    runtime.window.innerWidth = 1440;
+    runtime.window.innerHeight = 900;
+    runtime.state.phone = false;
+    runtime.listeners.resize[0]();
+    assert.equal(runtime.rootAttributes.has("data-dispatcher-phone-layout"), false);
 });
 
 test("deputy viewer uses readable flow on narrow displays and keeps desktop canvas at 1152px", () => {

@@ -1,238 +1,238 @@
 
 @media (max-width: 1180px) {
-    .management-dashboard-header {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-header {
         grid-template-columns: minmax(0, 1fr) minmax(250px, auto);
     }
 
-    .management-dashboard-header-actions {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-header-actions {
         grid-column: 1 / -1;
         justify-self: start;
     }
 
-    .dispatcher-board {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board {
         grid-template-columns: 1fr;
         min-height: 0;
     }
 
-    .dispatcher-board.is-excavator-garage-empty.is-truck-garage-empty {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board.is-excavator-garage-empty.is-truck-garage-empty {
         grid-template-columns: minmax(0, 1fr);
         column-gap: 10px;
     }
 
-    .dispatcher-board.is-excavator-garage-empty.is-truck-garage-empty .dispatcher-complexes {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board.is-excavator-garage-empty.is-truck-garage-empty .dispatcher-complexes {
         margin-left: 0;
     }
 
-    .dispatcher-board.is-excavator-garage-empty.is-truck-garage-empty .dispatcher-topbar.dispatcher-unified-topbar,
-    .dispatcher-board.is-excavator-garage-empty.is-truck-garage-empty .dispatcher-topbar.dispatcher-unified-topbar .dispatcher-header-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board.is-excavator-garage-empty.is-truck-garage-empty .dispatcher-topbar.dispatcher-unified-topbar,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board.is-excavator-garage-empty.is-truck-garage-empty .dispatcher-topbar.dispatcher-unified-topbar .dispatcher-header-row {
         height: auto;
         min-height: 0;
         max-height: none;
     }
 
-    .dispatcher-topbar,
-    .dispatcher-left,
-    .dispatcher-complexes,
-    .dispatcher-right,
-    .dispatcher-forecast,
-    .dispatcher-losses {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-topbar,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-left,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complexes,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-right,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-forecast,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-losses {
         grid-column: 1;
         grid-row: auto;
     }
 
-    .dispatcher-topbar {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-topbar {
         grid-template-columns: 1fr;
         grid-template-rows: auto auto;
         height: auto;
     }
 
-    .dispatcher-title {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-title {
         grid-column: auto;
     }
 
-    .dispatcher-nav-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-nav-row {
         grid-template-columns: minmax(0, 1fr) auto;
     }
 
-    .dispatcher-header-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row {
         grid-template-columns: minmax(0, 1fr) minmax(0, 434px);
     }
 
-    .dispatcher-header-row .dispatcher-nav,
-    .dispatcher-header-controls {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-nav,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-controls {
         grid-column: 1 / -1;
     }
 
-    .dispatcher-header-row .dispatcher-clock {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-clock {
         grid-column: 2;
         grid-row: 1;
     }
 
-    .dispatcher-nav {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-nav {
         grid-column: 1 / -1;
         order: 3;
     }
 
-    .dispatcher-kpi-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-kpi-row {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
-    .dispatcher-left,
-    .dispatcher-right {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-left,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-right {
         grid-template-rows: auto;
     }
 
-    .dispatcher-complexes {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complexes {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         grid-template-rows: none;
     }
 
-    .dispatcher-complex-card {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complex-card {
         min-height: 226px;
     }
 
-    .dispatcher-forecast,
-    .dispatcher-losses {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-forecast,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-losses {
         min-height: 154px;
     }
 
-    .dispatcher-filters,
-    .dispatcher-lists-grid {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-filters,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-lists-grid {
         grid-template-columns: 1fr;
     }
 
-    .dispatcher-tool-head {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-tool-head {
         grid-template-columns: 1fr;
     }
 
-    .dispatcher-tool-actions {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-tool-actions {
         justify-content: flex-start;
     }
 
-    .dispatcher-analytics-grid {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-analytics-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .dispatcher-reports-layout {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-reports-layout {
         grid-template-columns: 1fr;
     }
 
-    .dispatcher-management-layout {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-management-layout {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .management-dashboard-kpis {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-kpis {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
-    .management-dynamics-filters {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-filters {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .management-dynamics-excavators {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-excavators {
         grid-column: 1 / -1;
     }
 
-    .management-dynamics-kpis {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-kpis {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
-    .management-dynamics-grid {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-grid {
         grid-template-columns: 1fr;
     }
 
-    .management-dashboard-layout {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-layout {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .dispatcher-report-tile-grid {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-report-tile-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .dispatcher-report-card-wide {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-report-card-wide {
         grid-column: span 2;
     }
 
-    .dispatcher-management-complexes {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-management-complexes {
         grid-column: 1 / -1;
     }
 
-    .management-dashboard-trend {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-trend {
         grid-column: 1 / -1;
     }
 
-    .dispatcher-complex-report-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complex-report-row {
         grid-template-columns: 90px 1fr 90px;
     }
 
-    .dispatcher-downtime-events,
-    .dispatcher-downtime-equipment-grid {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-downtime-events,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-downtime-equipment-grid {
         grid-template-columns: 1fr;
     }
 
-    .dispatcher-complex-dumps,
-    .dispatcher-complex-report-row em {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complex-dumps,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complex-report-row em {
         grid-column: 1 / -1;
     }
 }
 
 @media (max-width: 620px) {
-    .management-dashboard-header,
-    .management-dashboard-header-meta,
-    .management-dashboard-header-actions {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-header,
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-header-meta,
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-header-actions {
         grid-template-columns: 1fr;
     }
 
-    .management-dashboard-header-title h1,
-    .management-dashboard-header-title p {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-header-title h1,
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-header-title p {
         white-space: normal;
     }
 
-    .management-dashboard-header-actions {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-header-actions {
         width: 100%;
     }
 
-    .management-dynamics-page .management-dashboard-header,
-    .management-dynamics-page .management-dashboard-header-meta,
-    .management-dynamics-page .management-dashboard-header-actions {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-page .management-dashboard-header,
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-page .management-dashboard-header-meta,
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-page .management-dashboard-header-actions {
         grid-template-columns: 1fr;
     }
 
-    .management-dynamics-page .management-dashboard-header-title h1 {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-page .management-dashboard-header-title h1 {
         font-size: clamp(28px, 10vw, 42px);
         white-space: normal;
     }
 
-    .dispatcher-shell {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-shell {
         padding: 6px;
     }
 
-    .dispatcher-board,
-    .dispatcher-tools {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-tools {
         width: 100%;
     }
 
-    .dispatcher-topbar,
-    .dispatcher-excavators,
-    .dispatcher-complexes,
-    .dispatcher-forecast,
-    .dispatcher-losses {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-topbar,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavators,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complexes,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-forecast,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-losses {
         grid-template-columns: 1fr;
     }
 
-    .dispatcher-topbar {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-topbar {
         display: grid;
     }
 
-    .dispatcher-nav-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-nav-row {
         grid-template-columns: 1fr;
     }
 
-    .dispatcher-header-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row {
         grid-template-columns: 1fr;
     }
 
-    .dispatcher-header-row .dispatcher-clock {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-clock {
         grid-column: 1;
         grid-row: auto;
         justify-items: start;
@@ -241,154 +241,154 @@
         text-align: left;
     }
 
-    .dispatcher-nav,
-    .dispatcher-top-actions {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-nav,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-top-actions {
         overflow-x: auto;
         justify-content: flex-start;
     }
 
-    .dispatcher-report-tile-grid,
-    .dispatcher-reports-layout,
-    .dispatcher-management-layout,
-    .management-dashboard-kpis,
-    .management-dynamics-kpis,
-    .management-dashboard-layout {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-report-tile-grid,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-reports-layout,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-management-layout,
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-kpis,
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-kpis,
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-layout {
         grid-template-columns: 1fr;
     }
 
-    .management-dashboard-filters,
-    .management-dynamics-filters,
-    .management-shift-card {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-filters,
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-filters,
+    :where(html:not([data-dispatcher-phone-layout])) .management-shift-card {
         grid-template-columns: 1fr;
     }
 
-    .management-dynamics-chart-head {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-chart-head {
         grid-template-columns: 1fr;
         gap: 8px;
     }
 
-    .management-dynamics-chart-head-actions {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-chart-head-actions {
         grid-template-columns: minmax(0, 1fr) minmax(80px, auto) 30px;
         width: 100%;
     }
 
-    .management-dynamics-legend {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-legend {
         justify-content: flex-start;
     }
 
-    .management-dynamics-chart-mode {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-chart-mode {
         display: flex;
         width: auto;
         max-width: 100%;
         flex-wrap: wrap;
     }
 
-    .management-dynamics-chart-mode-button {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-chart-mode-button {
         min-width: 82px;
         padding: 0 8px;
     }
 
-    .management-dynamics-selector-popover {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-selector-popover {
         left: 0;
         right: 0;
         width: auto;
         max-height: 360px;
     }
 
-    .management-dynamics-chart-card {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-chart-card {
         min-height: 360px;
     }
 
-    .management-dynamics-chart {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-chart {
         min-height: 0;
     }
 
-    .management-dynamics-chart svg {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dynamics-chart svg {
         height: auto;
         min-height: 240px;
     }
 
-    .dispatcher-clock {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-clock {
         justify-items: start;
         border-left: 0;
         padding-left: 0;
         text-align: left;
     }
 
-    .dispatcher-kpi-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-kpi-row {
         grid-template-columns: 1fr 1fr;
     }
 
-    .dispatcher-kpi,
-    .dispatcher-clock {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-kpi,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-clock {
         border-left: 0;
         border-top: 1px solid var(--gd-line-soft);
     }
 
-    .dispatcher-forecast,
-    .dispatcher-losses {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-forecast,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-losses {
         display: block;
     }
 
-    .forecast-chart,
-    .loss-donut {
+    :where(html:not([data-dispatcher-phone-layout])) .forecast-chart,
+    :where(html:not([data-dispatcher-phone-layout])) .loss-donut {
         margin-top: 10px;
     }
 
-    .dispatcher-inline-form {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-inline-form {
         grid-template-columns: 1fr;
     }
 
-    .dispatcher-analytics-shell {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-analytics-shell {
         height: auto;
         min-height: 100vh;
     }
 
-    .dispatcher-report-filters,
-    .dispatcher-analytics-grid,
-    .dispatcher-face-grid,
-    .dispatcher-complex-report-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-report-filters,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-analytics-grid,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-face-grid,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complex-report-row {
         grid-template-columns: 1fr;
     }
 
-    .dispatcher-report-filters {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-report-filters {
         display: grid;
     }
 
-    .dispatcher-report-card-wide {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-report-card-wide {
         grid-column: auto;
     }
 
-    .dispatcher-management-complexes {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-management-complexes {
         grid-column: auto;
     }
 
-    .management-dashboard-trend {
+    :where(html:not([data-dispatcher-phone-layout])) .management-dashboard-trend {
         grid-column: auto;
     }
 
-    .management-trend-grid {
+    :where(html:not([data-dispatcher-phone-layout])) .management-trend-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .dispatcher-management-score {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-management-score {
         grid-template-columns: 96px minmax(0, 1fr);
     }
 
-    .dispatcher-management-ring {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-management-ring {
         width: 94px;
     }
 
-    .dispatcher-management-ring span {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-management-ring span {
         width: 60px;
         font-size: 18px;
     }
 
-    .dispatcher-shift-pulse {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-shift-pulse {
         grid-template-columns: repeat(6, minmax(0, 1fr));
     }
 
-    .dispatcher-downtime-event {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-downtime-event {
         grid-template-columns: 52px minmax(0, 1fr);
     }
 }
@@ -639,13 +639,13 @@
 
 /* Dispatcher control: readable touch layout without changing the board DOM. */
 @media (max-width: 1180px) {
-    body.dispatcher-control-screen:not(.mining-master-mobile-screen) {
+    :where(html:not([data-dispatcher-phone-layout])) body.dispatcher-control-screen:not(.mining-master-mobile-screen) {
         overflow-x: hidden;
         overflow-y: auto;
         overscroll-behavior-y: contain;
     }
 
-    .dispatcher-shell {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-shell {
         height: auto;
         min-height: 100vh;
         min-height: 100dvh;
@@ -653,7 +653,7 @@
         overflow: visible;
     }
 
-    .dispatcher-board {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board {
         --gd-equipment-slot-w: 112px;
         --gd-equipment-slot-h: 88px;
         --gd-truck-slot-w: 104px;
@@ -670,26 +670,26 @@
         overflow: visible;
     }
 
-    .dispatcher-board.is-excavator-garage-empty,
-    .dispatcher-board.is-excavator-garage-empty.is-complex-dragging,
-    .dispatcher-board.is-truck-garage-empty {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board.is-excavator-garage-empty,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board.is-excavator-garage-empty.is-complex-dragging,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board.is-truck-garage-empty {
         grid-template-columns: minmax(0, 1fr);
         column-gap: 10px;
     }
 
-    .dispatcher-board.is-excavator-garage-empty .dispatcher-complexes,
-    .dispatcher-board.is-excavator-garage-empty.is-complex-dragging .dispatcher-complexes {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board.is-excavator-garage-empty .dispatcher-complexes,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board.is-excavator-garage-empty.is-complex-dragging .dispatcher-complexes {
         margin-left: 0;
     }
 
-    .dispatcher-topbar.dispatcher-unified-topbar {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-topbar.dispatcher-unified-topbar {
         height: auto;
         min-height: 0;
         max-height: none;
         overflow: visible;
     }
 
-    .dispatcher-board > .dispatcher-topbar.dispatcher-unified-topbar .dispatcher-header-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board > .dispatcher-topbar.dispatcher-unified-topbar .dispatcher-header-row {
         grid-template-columns: minmax(260px, 1fr) minmax(280px, 420px) 116px;
         grid-template-rows: 86px minmax(76px, auto);
         grid-template-areas:
@@ -701,26 +701,26 @@
         overflow: visible;
     }
 
-    .dispatcher-command-identity {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-identity {
         grid-area: identity;
         padding: 9px 14px;
     }
 
-    .dispatcher-command-identity .dispatcher-active-badge {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-identity .dispatcher-active-badge {
         grid-template-columns: 52px minmax(0, 1fr);
         gap: 12px;
     }
 
-    .dispatcher-command-identity .dispatcher-active-avatar {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-identity .dispatcher-active-avatar {
         width: 52px;
         height: 52px;
     }
 
-    .dispatcher-command-identity .dispatcher-active-text strong {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-identity .dispatcher-active-text strong {
         font-size: 19px;
     }
 
-    .dispatcher-command-main {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-main {
         grid-area: main;
         grid-template-rows: minmax(32px, auto) 38px;
         padding: 7px 14px 6px;
@@ -728,61 +728,61 @@
         border-right: 0;
     }
 
-    .dispatcher-command-context {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-context {
         gap: 0 16px;
         padding-bottom: 6px;
     }
 
-    .dispatcher-command-context strong {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-context strong {
         font-size: 20px;
     }
 
-    .dispatcher-header-row .dispatcher-nav {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-nav {
         gap: 12px;
         padding-top: 5px;
     }
 
-    .dispatcher-header-row .dispatcher-nav a {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-nav a {
         min-height: 32px;
         padding-bottom: 6px;
         font-size: 13px;
     }
 
-    .dispatcher-command-actions {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-actions {
         grid-area: actions;
         grid-template-rows: 34px 34px;
         gap: 4px;
         padding: 7px 12px;
     }
 
-    .dispatcher-command-actions .dispatcher-shift-slot,
-    .dispatcher-command-actions .dispatcher-shift-form,
-    .dispatcher-command-actions .dispatcher-shift-button {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-actions .dispatcher-shift-slot,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-actions .dispatcher-shift-form,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-actions .dispatcher-shift-button {
         width: 100%;
         max-width: none;
     }
 
-    .dispatcher-command-actions .dispatcher-shift-button {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-actions .dispatcher-shift-button {
         min-height: 34px;
         font-size: 12px;
     }
 
-    .dispatcher-command-utility {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-utility {
         grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
         column-gap: 6px !important;
         width: 100% !important;
         max-width: none !important;
     }
 
-    .dispatcher-command-utility .dispatcher-theme-button,
-    .dispatcher-utility-link {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-utility .dispatcher-theme-button,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-utility-link {
         width: 100%;
         min-width: 0;
         height: 34px;
         min-height: 34px;
     }
 
-    .dispatcher-header-row .dispatcher-clock {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-clock {
         grid-area: clock;
         grid-column: auto;
         grid-row: auto;
@@ -792,50 +792,50 @@
         text-align: center;
     }
 
-    .dispatcher-radial-clock-ring {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-radial-clock-ring {
         width: 82px;
     }
 
-    .dispatcher-radial-clock-face {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-radial-clock-face {
         gap: 4px;
         width: 76px;
         height: 76px;
     }
 
-    .dispatcher-radial-clock strong,
-    .dispatcher-header-row .dispatcher-clock strong {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-radial-clock strong,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-clock strong {
         font-size: 23px;
     }
 
-    .dispatcher-left,
-    .dispatcher-right,
-    .dispatcher-complexes {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-left,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-right,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complexes {
         grid-column: 1;
         grid-row: auto;
         min-width: 0;
     }
 
-    .dispatcher-garage-panel {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-garage-panel {
         height: auto;
         padding: 8px;
         overflow: visible;
     }
 
-    .dispatcher-panel-head,
-    .dispatcher-truck-garage .dispatcher-panel-head,
-    .dispatcher-excavator-garage .dispatcher-panel-head,
-    .dispatcher-zone-head {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-panel-head,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-truck-garage .dispatcher-panel-head,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavator-garage .dispatcher-panel-head,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-zone-head {
         display: flex;
         min-height: 30px;
         margin-bottom: 7px;
     }
 
-    .dispatcher-panel-head h2,
-    .dispatcher-zone-head h2 {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-panel-head h2,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-zone-head h2 {
         font-size: 18px;
     }
 
-    .dispatcher-excavators {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavators {
         display: grid;
         grid-template-columns: none;
         grid-template-rows: var(--gd-equipment-slot-h);
@@ -857,46 +857,46 @@
         -webkit-overflow-scrolling: touch;
     }
 
-    .dispatcher-excavator-garage-tile {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavator-garage-tile {
         width: var(--gd-equipment-slot-w);
         height: var(--gd-equipment-slot-h);
         scroll-snap-align: start;
     }
 
-    .dispatcher-excavator-garage-tile.is-placeholder,
-    .dispatcher-excavator-garage-tile.is-assigned {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavator-garage-tile.is-placeholder,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavator-garage-tile.is-assigned {
         display: none;
     }
 
-    .dispatcher-excavator-garage-tile strong {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavator-garage-tile strong {
         left: 7px;
         top: 6px;
         font-size: 16px;
     }
 
-    .dispatcher-excavator-garage-tile img {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavator-garage-tile img {
         width: 55px;
         height: 42px;
     }
 
-    .dispatcher-excavator-garage-tile span,
-    .dispatcher-excavator-garage-tile .dispatcher-tile-plan-label {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavator-garage-tile span,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavator-garage-tile .dispatcher-tile-plan-label {
         font-size: 10px;
     }
 
-    .dispatcher-excavator-garage-tile .dispatcher-tile-plan-percent {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-excavator-garage-tile .dispatcher-tile-plan-percent {
         max-width: 70%;
         min-height: 16px;
         padding: 2px 5px;
         font-size: 9px;
     }
 
-    .dispatcher-complexes {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complexes {
         display: block;
         overflow: visible;
     }
 
-    .dispatcher-zone-grid {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-zone-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         grid-auto-rows: auto;
         gap: 10px;
@@ -904,35 +904,35 @@
         padding-right: 0;
     }
 
-    .dispatcher-complex-card {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complex-card {
         min-height: 250px;
         padding: 14px;
     }
 
-    .dispatcher-complex-card.status-empty {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complex-card.status-empty {
         min-height: 120px;
     }
 
-    .complex-work-head h2 {
+    :where(html:not([data-dispatcher-phone-layout])) .complex-work-head h2 {
         font-size: 36px;
     }
 
-    .complex-state-chip,
-    .complex-info-chip,
-    .complex-info-chip.chip-horizon,
-    .complex-info-chip.chip-block {
+    :where(html:not([data-dispatcher-phone-layout])) .complex-state-chip,
+    :where(html:not([data-dispatcher-phone-layout])) .complex-info-chip,
+    :where(html:not([data-dispatcher-phone-layout])) .complex-info-chip.chip-horizon,
+    :where(html:not([data-dispatcher-phone-layout])) .complex-info-chip.chip-block {
         font-size: 11px;
     }
 
-    .dispatcher-plan-strip strong {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-plan-strip strong {
         font-size: 15px;
     }
 
-    .dispatcher-plan-strip span {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-plan-strip span {
         font-size: 12px;
     }
 
-    .dispatcher-trucks {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-trucks {
         display: grid;
         grid-template-columns: none;
         grid-template-rows: repeat(3, var(--gd-truck-slot-h));
@@ -954,38 +954,38 @@
         -webkit-overflow-scrolling: touch;
     }
 
-    .dispatcher-truck-garage .dispatcher-truck-tile {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-truck-garage .dispatcher-truck-tile {
         width: var(--gd-truck-slot-w);
         height: var(--gd-truck-slot-h);
         scroll-snap-align: start;
     }
 
-    .dispatcher-truck-garage .dispatcher-truck-tile.is-placeholder,
-    .dispatcher-truck-garage .dispatcher-truck-tile.is-assigned {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-truck-garage .dispatcher-truck-tile.is-placeholder,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-truck-garage .dispatcher-truck-tile.is-assigned {
         display: none;
     }
 
-    .dispatcher-truck-garage .dispatcher-truck-tile strong {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-truck-garage .dispatcher-truck-tile strong {
         font-size: 15px;
     }
 
-    .dispatcher-truck-garage .dispatcher-truck-tile img {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-truck-garage .dispatcher-truck-tile img {
         width: 56px;
         height: 42px;
     }
 
-    .dispatcher-truck-garage .dispatcher-truck-tile span {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-truck-garage .dispatcher-truck-tile span {
         bottom: 5px;
         font-size: 10px;
     }
 }
 
 @media (max-width: 760px) {
-    .dispatcher-shell {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-shell {
         padding: 6px;
     }
 
-    .dispatcher-board {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board {
         --gd-equipment-slot-w: 118px;
         --gd-equipment-slot-h: 92px;
         --gd-truck-slot-w: 112px;
@@ -994,7 +994,7 @@
         min-height: calc(100dvh - 12px);
     }
 
-    .dispatcher-board > .dispatcher-topbar.dispatcher-unified-topbar .dispatcher-header-row {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-board > .dispatcher-topbar.dispatcher-unified-topbar .dispatcher-header-row {
         grid-template-columns: minmax(0, 1fr) 92px;
         grid-template-rows: 78px auto auto;
         grid-template-areas:
@@ -1003,54 +1003,54 @@
             "actions actions";
     }
 
-    .dispatcher-command-identity {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-identity {
         padding: 8px 10px;
     }
 
-    .dispatcher-command-identity .dispatcher-active-badge {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-identity .dispatcher-active-badge {
         grid-template-columns: 48px minmax(0, 1fr);
         gap: 10px;
     }
 
-    .dispatcher-command-identity .dispatcher-active-avatar {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-identity .dispatcher-active-avatar {
         width: 48px;
         height: 48px;
     }
 
-    .dispatcher-command-identity .dispatcher-active-text strong {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-identity .dispatcher-active-text strong {
         font-size: 18px;
     }
 
-    .dispatcher-command-identity .dispatcher-active-role,
-    .dispatcher-command-identity .dispatcher-active-text em {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-identity .dispatcher-active-role,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-identity .dispatcher-active-text em {
         font-size: 12px;
     }
 
-    .dispatcher-command-main {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-main {
         grid-template-rows: auto 40px;
         padding: 8px 10px 5px;
     }
 
-    .dispatcher-command-context {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-context {
         display: flex;
         flex-wrap: wrap;
         gap: 6px 12px;
         padding-bottom: 7px;
     }
 
-    .dispatcher-command-context strong {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-context strong {
         flex: 1 0 100%;
         font-size: 18px;
     }
 
-    .dispatcher-command-shift-name,
-    .dispatcher-command-date,
-    .dispatcher-command-time-range {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-shift-name,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-date,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-time-range {
         grid-row: auto;
         font-size: 12px;
     }
 
-    .dispatcher-header-row .dispatcher-nav {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-nav {
         display: flex;
         gap: 8px;
         padding: 4px 0 2px;
@@ -1060,76 +1060,76 @@
         -webkit-overflow-scrolling: touch;
     }
 
-    .dispatcher-header-row .dispatcher-nav::-webkit-scrollbar {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-nav::-webkit-scrollbar {
         display: none;
     }
 
-    .dispatcher-header-row .dispatcher-nav a {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-nav a {
         flex: 0 0 92px;
         width: 92px;
         font-size: 12px;
     }
 
-    .dispatcher-command-actions {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-command-actions {
         grid-template-rows: 38px 38px;
         padding: 7px 10px 9px;
         border-top: 1px solid var(--gd-line-soft);
         border-right: 0;
     }
 
-    .dispatcher-header-row .dispatcher-clock {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-clock {
         min-height: 78px;
     }
 
-    .dispatcher-radial-clock-ring {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-radial-clock-ring {
         width: 72px;
     }
 
-    .dispatcher-radial-clock-face {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-radial-clock-face {
         gap: 3px;
         width: 68px;
         height: 70px;
     }
 
-    .dispatcher-radial-clock strong,
-    .dispatcher-header-row .dispatcher-clock strong {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-radial-clock strong,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-header-row .dispatcher-clock strong {
         font-size: 20px;
     }
 
-    .dispatcher-radial-clock span,
-    .dispatcher-radial-clock em {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-radial-clock span,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-radial-clock em {
         font-size: 10px;
     }
 
-    .dispatcher-zone-grid {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-zone-grid {
         grid-template-columns: minmax(0, 1fr);
         grid-auto-rows: auto;
     }
 
-    .dispatcher-complex-card {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complex-card {
         min-height: 260px;
         padding: 12px;
     }
 
-    .dispatcher-complex-card.status-empty {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-complex-card.status-empty {
         min-height: 104px;
     }
 
-    .complex-work-head {
+    :where(html:not([data-dispatcher-phone-layout])) .complex-work-head {
         gap: 8px;
     }
 
-    .complex-context {
+    :where(html:not([data-dispatcher-phone-layout])) .complex-context {
         max-width: 54%;
     }
 
-    .dispatcher-panel-head span,
-    .dispatcher-zone-head span,
-    .dispatcher-zone-head strong {
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-panel-head span,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-zone-head span,
+    :where(html:not([data-dispatcher-phone-layout])) .dispatcher-zone-head strong {
         font-size: 9px;
     }
 
-    .gd-equipment-detail .mm-equipment-detail-panel {
+    :where(html:not([data-dispatcher-phone-layout])) .gd-equipment-detail .mm-equipment-detail-panel {
         width: calc(100vw - 12px);
         max-height: calc(100dvh - 12px);
         padding: 12px;

@@ -28,6 +28,7 @@
         var requestDispatcherDesktopDangerConfirmation = options.confirmDanger || function () {};
         var draggedTile = null;
         var dragGhost = null;
+        var touchDrag = null;
 
         function dispatcherShiftIsOpen() {
             return Boolean(getShiftOpen());
@@ -38,6 +39,10 @@
             dragGhost = null;
         }
         function resetSession() {
+            if (touchDrag) {
+                global.clearTimeout(touchDrag.timer);
+                touchDrag = null;
+            }
             if (draggedTile) {
                 draggedTile.classList.remove("dispatcher-dragging");
             }
@@ -49,10 +54,87 @@
                 target.classList.remove("dispatcher-drop-target");
             });
         }
+        function bindTouchDrag(tile) {
+            function getTouch(event) {
+                return touchDrag && touchDrag.tile === tile &&
+                    Array.from(event.changedTouches).find(function (touch) {
+                        return touch.identifier === touchDrag.id;
+                    });
+            }
+
+            function targetAt(touch) {
+                var hit = rootDocument.elementFromPoint(touch.clientX, touch.clientY);
+                var target = hit && hit.closest("[data-dispatcher-drop]");
+                if (!target || target.contains(tile)) return null;
+                return canPlaceTile(tile, target) ? target : null;
+            }
+
+            tile.addEventListener("contextmenu", function (event) {
+                if (tile.closest("[data-dispatcher-phone-layout]")) event.preventDefault();
+            });
+            tile.addEventListener("touchstart", function (event) {
+                if (!tile.closest("[data-dispatcher-phone-layout]") ||
+                    event.target.closest("[data-dispatcher-drag]") !== tile) return;
+                if (event.touches.length !== 1) {
+                    if (touchDrag) resetSession();
+                    return;
+                }
+                var control = event.target.closest("button, a, input, select, textarea");
+                if ((control && control !== tile) || !dispatcherShiftIsOpen() ||
+                    tile.classList.contains("is-assigned") || tile.classList.contains("is-placeholder")) return;
+                var touch = event.changedTouches[0];
+                var session = {tile: tile, id: touch.identifier, x: touch.clientX, y: touch.clientY, target: null};
+                if (touchDrag) resetSession();
+                touchDrag = session;
+                session.timer = global.setTimeout(function () {
+                    if (!tile.isConnected || !dispatcherShiftIsOpen()) {
+                        resetSession();
+                        return;
+                    }
+                    draggedTile = tile;
+                    tile.classList.add("dispatcher-dragging");
+                    var board = getBoard();
+                    if (board && tile.dataset.dispatcherDrag === "complex") board.classList.add("is-complex-dragging");
+                }, 260);
+            }, {passive: true});
+            tile.addEventListener("touchmove", function (event) {
+                var touch = getTouch(event);
+                if (!touch) return;
+                if (event.touches.length !== 1 || (!draggedTile &&
+                    Math.hypot(touch.clientX - touchDrag.x, touch.clientY - touchDrag.y) > 8)) {
+                    resetSession();
+                    return;
+                }
+                if (!draggedTile) return;
+                event.preventDefault();
+                var target = targetAt(touch);
+                if (target === touchDrag.target) return;
+                if (touchDrag.target) touchDrag.target.classList.remove("dispatcher-drop-target");
+                if (target) target.classList.add("dispatcher-drop-target");
+                touchDrag.target = target;
+            }, {passive: false});
+            tile.addEventListener("touchend", function (event) {
+                var touch = getTouch(event);
+                if (!touch) return;
+                var target = draggedTile === tile && !event.touches.length ? targetAt(touch) : null;
+                if (draggedTile === tile) event.preventDefault();
+                resetSession();
+                if (target) placeTile(tile, target);
+            }, {passive: false});
+            tile.addEventListener("touchcancel", function (event) {
+                if (getTouch(event)) resetSession();
+            });
+        }
         function bindDragTile(tile) {
             if (!tile || tile.dataset.dragBound === "true") return;
             tile.dataset.dragBound = "true";
+            bindTouchDrag(tile);
             tile.addEventListener("dragstart", function (event) {
+                if (touchDrag) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                }
                 if (!dispatcherShiftIsOpen()) {
                     event.preventDefault();
                     resetSession();
