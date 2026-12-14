@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
 <link rel="stylesheet" href="{% static 'css/oup-responsive-layout-v2.css' %}?v=20260718-2">
 <link rel="stylesheet" href="{% static 'css/admin-employee-filters-v1.css' %}?v=20261215-1">
+<script src="{% static 'js/management-search.js' %}?v=1" defer></script>
 {% endblock %}
 
 {% block body %}
@@ -57,7 +58,7 @@
         <form method="get" class="employee-list-filters employees-filter-bar" data-employee-filter-form>
             <div class="field admin-search-field">
                 <label for="employee-search">Поиск по ФИО</label>
-                <input id="employee-search" name="q" value="{{ query }}" placeholder="Введите ФИО" autocomplete="off" data-auto-filter-search>
+                <input id="employee-search" name="q" value="{{ query }}" placeholder="Начните печатать · Два Esc для очистки" autocomplete="off" data-auto-filter-search>
             </div>
             <div class="field select-field">
                 <label for="employee-watch">Вахта по графику</label>
@@ -359,7 +360,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     var filterForm = document.querySelector("[data-employee-filter-form]");
     var filterSearch = document.querySelector("[data-auto-filter-search]");
-    var watchFilter = document.getElementById("employee-watch");
+    var watchFilter = document.querySelector("#employee-watch");
     var emptyList = document.querySelector("[data-employee-empty]");
     function submitFilterForm() {
         if (!filterForm) {
@@ -460,6 +461,7 @@ document.addEventListener("DOMContentLoaded", function () {
             if (select === watchFilter && !select.querySelector("option[selected]")) {
                 select.addEventListener("change", function () {
                     applyLocalEmployeeSearch();
+                    if (select.matches(":focus:not(:focus-visible)")) select.blur();
                     var url = new URL(window.location.href);
                     if (watchFilter.value) url.searchParams.set("watch", watchFilter.value);
                     else url.searchParams.delete("watch");
@@ -473,6 +475,11 @@ document.addEventListener("DOMContentLoaded", function () {
 
     if (filterSearch) {
         applyLocalEmployeeSearch();
+        if (window.bindManagementSearch) {
+            window.bindManagementSearch(function () {
+                return draggedId || (reasonModal && !reasonModal.hidden) ? null : filterSearch;
+            });
+        }
         filterSearch.addEventListener("input", function () {
             var url = new URL(window.location.href);
             if (url.searchParams.has("live_q")) {
@@ -480,7 +487,14 @@ document.addEventListener("DOMContentLoaded", function () {
                 history.replaceState(history.state, "", url);
             }
         }, {once: true});
-        filterSearch.addEventListener("input", applyLocalEmployeeSearch);
+        filterSearch.addEventListener("input", function () {
+            // Direct links with ?q= contain only the server-side matches.
+            if (!filterSearch.value && new URLSearchParams(window.location.search).get("q")) {
+                submitFilterForm();
+                return;
+            }
+            applyLocalEmployeeSearch();
+        });
         filterSearch.addEventListener("keydown", function (event) {
             if (event.key === "Enter") {
                 event.preventDefault();

@@ -184,12 +184,24 @@ function loadRuntime() {
     zone.setAttribute("aria-disabled", "false");
 
     const body = new ElementStub();
+    body.closest = () => null;
+    const search = Object.assign(new ElementStub(), {
+        value: "", isConnected: true,
+        focus() { document.activeElement = search; },
+        setSelectionRange() {}, scrollIntoView() {},
+        dispatchEvent(event) { this.dispatch(event.type); },
+    });
+    const watch = {value: ""};
+    const empty = {};
+    let keydown;
     const allRows = [...terminalRows, activeRow, activeWithoutAccessRow];
     const rowsById = new Map(allRows.map((row) => [row.dataset.employeeId, row]));
     let domReady = null;
     const document = {
         body,
+        activeElement: body,
         addEventListener(name, handler) {
+            if (name === "keydown") keydown = handler;
             if (name === "DOMContentLoaded") {
                 domReady = handler;
             }
@@ -201,6 +213,9 @@ function loadRuntime() {
             return new ElementStub({textContent});
         },
         querySelector(selector) {
+            if (selector === "[data-auto-filter-search]") return search;
+            if (selector === "#employee-watch") return watch;
+            if (selector === "[data-employee-empty]") return empty;
             const rowMatch = selector.match(/^\[data-employee-id="([^"]+)"\]$/);
             if (rowMatch) {
                 return rowsById.get(rowMatch[1]) || null;
@@ -218,6 +233,7 @@ function loadRuntime() {
         },
     };
     const context = {
+        Event, URL, URLSearchParams,
         Boolean,
         document,
         window: {
@@ -229,14 +245,18 @@ function loadRuntime() {
                 },
                 setItem() {},
             },
-            location: {href: ""},
+            location: {href: "https://admin.test/system-admin/employees/"},
         },
     };
+    assert.match(template, /<script src="[^"]*js\/management-search\.js/);
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../management-search.js"), "utf8"), context);
     vm.runInNewContext(script, context, {filename: templatePath});
     assert.equal(typeof domReady, "function");
     domReady();
 
     return {
+        search, watch,
+        press(key, timeStamp) { keydown({key, timeStamp, preventDefault() {}}); },
         activeRow,
         activeWithoutAccessRow,
         get activeSubmissions() {
@@ -248,6 +268,25 @@ function loadRuntime() {
     };
 }
 
+
+test("typing in the register filters immediately and two Esc presses keep the selected watch", () => {
+    const {press, search, watch, activeRow, activeWithoutAccessRow, terminalRows} = loadRuntime();
+    watch.value = "b";
+    activeRow.dataset.watch = activeWithoutAccessRow.dataset.watch = "b";
+    activeRow.dataset.employeeName = "Иванов Семён";
+    activeWithoutAccessRow.dataset.employeeName = "Петров Пётр";
+    terminalRows[0].dataset.watch = "a";
+    press("С", 0);
+    assert.equal(search.value, "С");
+    assert.equal(activeRow.hidden, false);
+    assert.equal(activeWithoutAccessRow.hidden, true);
+    press("Escape", 120);
+    assert.equal(search.value, "С");
+    press("Escape", 350);
+    assert.equal(search.value, "");
+    assert.equal(activeWithoutAccessRow.hidden, false);
+    assert.equal(terminalRows[0].hidden, true);
+});
 
 test("terminal-status unlock drops are explained and send no request; active blocked drop submits once", () => {
     const runtime = loadRuntime();
