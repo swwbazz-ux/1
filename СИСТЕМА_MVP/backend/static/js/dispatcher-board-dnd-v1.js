@@ -54,6 +54,13 @@
                 target.classList.remove("dispatcher-drop-target");
             });
         }
+
+        if (typeof rootDocument.addEventListener === "function") {
+            rootDocument.addEventListener("touchstart", function (event) {
+                if (touchDrag && event.touches.length > 1) resetSession();
+            }, {capture: true, passive: true});
+        }
+
         function bindTouchDrag(tile) {
             function getTouch(event) {
                 return touchDrag && touchDrag.tile === tile &&

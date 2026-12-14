@@ -110,6 +110,31 @@
     var CANVAS_WIDTH_MIN = 1400;
     var PHONE_HEIGHT = 800;
     var PHONE_WIDTH_MIN = 1400;
+    var phoneBoard = false;
+    var visibleViewport = window.visualViewport;
+    var overlayFramePending = false;
+
+    function fitVisibleOverlays() {
+        overlayFramePending = false;
+        if (!phoneBoard || !visibleViewport || !visibleViewport.width || !visibleViewport.height) return;
+        // Масштаб браузера остаётся на пульте. Диалоги занимают видимую область в своём масштабе.
+        var scale = visibleViewport.scale || 1;
+        var width = Math.round(visibleViewport.width * scale);
+        var height = Math.round(visibleViewport.height * scale);
+        document.querySelectorAll("[data-gd-equipment-detail], .dispatcher-phone-rotate, #app-confirm-modal").forEach(function (overlay) {
+            overlay.style.setProperty("--gd-visible-left", visibleViewport.offsetLeft + "px");
+            overlay.style.setProperty("--gd-visible-top", visibleViewport.offsetTop + "px");
+            overlay.style.setProperty("--gd-visible-width", width + "px");
+            overlay.style.setProperty("--gd-visible-height", height + "px");
+            overlay.style.setProperty("--gd-visible-scale", String(1 / scale));
+        });
+    }
+
+    function scheduleVisibleOverlays() {
+        if (!phoneBoard || !visibleViewport || overlayFramePending) return;
+        overlayFramePending = true;
+        window.requestAnimationFrame(fitVisibleOverlays);
+    }
 
     function fitDispatcherPhoneShell(shell, enabled) {
         /* innerWidth/innerHeight берутся напрямую: vh/dvh внутри уже
@@ -152,11 +177,12 @@
         var isPhoneLandscape = window.matchMedia(
             "(orientation: landscape) and (max-width: 1180px)"
         ).matches;
-        var phoneBoard = canvas.hasAttribute("data-dispatcher-phone-fit") &&
+        phoneBoard = canvas.hasAttribute("data-dispatcher-phone-fit") &&
             !isMiningMasterMobile && window.matchMedia(
                 "(pointer: coarse) and (max-width: 1180px) and (max-height: 600px), (pointer: coarse) and (max-width: 600px)"
             ).matches;
         document.documentElement.toggleAttribute("data-dispatcher-phone-layout", phoneBoard);
+        scheduleVisibleOverlays();
         var usePhoneShellFit = isPhoneLandscape
             && canvas.hasAttribute("data-dispatcher-phone-fit");
         var deputyViewer = canvas.hasAttribute("data-deputy-dispatcher-canvas");
@@ -191,7 +217,11 @@
     window.addEventListener("orientationchange", function () {
         setTimeout(fitDispatcherCanvas, 60);
     });
-    if (window.visualViewport) {
-        window.visualViewport.addEventListener("resize", fitDispatcherCanvas);
+    if (visibleViewport) {
+        visibleViewport.addEventListener("resize", function () {
+            if (phoneBoard) scheduleVisibleOverlays();
+            else fitDispatcherCanvas();
+        });
+        visibleViewport.addEventListener("scroll", scheduleVisibleOverlays);
     }
 })();
