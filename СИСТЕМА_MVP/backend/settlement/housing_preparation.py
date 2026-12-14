@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from assignments.housing_crew import housing_crew_assignment_labels
-from core.production_time import production_day_bounds
+from core.production_time import production_day_bounds, production_work_date
 from users.deputy_seats import SEATS, employee_seat, seat_holder, seat_revision, seat_rows
 from users.excavator_machine_access import personnel_only
 from users.models import DeputySeat, Employee, EmployeeAccess
@@ -130,6 +130,18 @@ def _legacy_layout(transition):
             seat['external_resident'] = resident_id
         beds[code] = seat
     return beds
+
+
+def outgoing_watch_lists(transition, stored, moment, *, saved=None):
+    """The first outgoing watch only has dated stays, no activated preparation of its own."""
+    at = production_day_bounds(transition.arrival_until)[0]
+    return SimpleNamespace(
+        pk=None, incoming_watch_seat=transition.outgoing_watch_seat,
+        arrival_from=production_work_date(moment),
+        beds=saved.beds if saved else (_legacy_layout(transition) if moment >= at else {}),
+        arrival_decisions=stored.review['decisions'] if stored else {},
+        revision=stored.revision if stored else 'initial',
+    )
 
 
 def _watch_choice(board, incoming):

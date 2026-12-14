@@ -1888,6 +1888,54 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self._reuse_layout(self._activate(outgoing))
         self.assertEqual(set(HousingPreparation.objects.get(state='draft').beds), {first})
 
+    def test_first_outgoing_watch_uses_its_own_schedule_and_statuses_before_activation(self):
+        board = self.create_board()
+        staff = self.schedule_employee('schedule_12', 3, number='OUT-101')
+        incoming = self.schedule_employee('schedule_12', 1, number='IN-101')
+        board.arrival_decisions = {str(incoming.pk): {'coming': None, 'housing_reason': 'study'}}
+        board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
+        board.save()
+        initial = (board.beds, board.revision, board.arrival_decisions)
+        original = list(EmployeeBedOccupancy.objects.values())
+        url = reverse('settlement_preparation_watch_status', args=[board.pk])
+        page = self.client.get(reverse('settlement_map'))
+        self.assertContains(page, 'data-live-scope="outgoing"')
+        self.assertContains(page, 'data-live-pick')
+        self.assertContains(page, 'data-live-list="', count=5)
+        self.assertContains(page, 'data-live-extensions')
+        people = {row['id']: row['live_group'] for row in page.context['unsettled_employees']}
+        self.assertEqual(people[staff.pk], 'outside')
+        self.assertNotIn(incoming.pk, people)
+        self.assertNotIn(self.stay.resident.employee_id, people)
+        data = {'scope': 'outgoing', 'employee': staff.pk, 'group': 'outside', 'action': 'sick',
+                'revision': page.context['live_revision']}
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        self.assertEqual(self.client.post(url, {**data, 'employee': incoming.pk}).status_code, 409)
+        result = self.client.post(url, data)
+        self.assertEqual(result.status_code, 200, result.content[:150])
+        self.assertEqual(result.json()['group'], 'sick')
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        page = self.client.get(reverse('settlement_map'))
+        counts = {row['code']: row['count'] for row in page.context['live_lists']}
+        self.assertEqual((counts['sick'], counts['study']), (1, 0))
+        data.update(revision=page.context['live_revision'], group='sick')
+        for action in ('study', 'later', 'defer', 'return'):
+            result = self.client.post(url, {**data, 'action': action})
+            self.assertEqual(result.status_code, 200)
+            data.update(result.json())
+        self.assertEqual(data['group'], 'outside')
+        board.refresh_from_db()
+        self.assertEqual((board.beds, board.revision, board.arrival_decisions), initial)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+        self.assertEqual(self.client.post(url, data).status_code, 200)
+        self._activate(board)
+        self.assertIn(self.client.post(url, data).status_code, (404, 409))
+        page = self.client.get(reverse('settlement_map'))
+        self.assertContains(page, 'data-live-scope="active"')
+        counts = {row['code']: row['count'] for row in page.context['live_lists']}
+        self.assertEqual((counts['sick'], counts['study']), (0, 1))
+
     def test_active_lists_follow_the_activated_board_and_only_change_its_holds(self):
         board = self.create_board()
         staff = [self.schedule_employee('schedule_12', 2, number=f'T-44{i}') for i in range(5)]

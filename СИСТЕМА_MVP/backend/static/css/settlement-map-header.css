@@ -432,20 +432,23 @@
     border-radius: 5px;
 }
 @media (min-width: 721px) {
-    [data-showing-preparation] .settlement-resident-lists:has([data-preparation-watch-open]) {
+    :is([data-showing-preparation] .settlement-resident-lists:has([data-preparation-watch-open]), .settlement-resident-lists:has([data-live-list]:not([hidden]))) {
         align-items: stretch;
         grid-template-columns: repeat(20, minmax(0, 1fr));
     }
-    [data-showing-preparation] .settlement-resident-lists:has([data-preparation-watch-open]) > * {
+    :is([data-showing-preparation] .settlement-resident-lists:has([data-preparation-watch-open]), .settlement-resident-lists:has([data-live-list]:not([hidden]))) > * {
         grid-column: span 5;
     }
+    .settlement-resident-lists:has([data-live-list]:not([hidden])) :is([data-external-residents-toggle], [data-live-list="sick"], [data-live-list="study"], [data-live-list="later"]),
     [data-showing-preparation] .settlement-resident-lists :is([data-external-residents-toggle], [data-preparation-extensions], [data-watch-group-open]:not([data-watch-pending-open])) {
         grid-column: span 4;
         padding-inline: 4px;
     }
+    .settlement-resident-lists:has([data-live-list]:not([hidden])) > [data-live-extension-group] { grid-column: span 4; }
 }
 @media (min-width: 1181px) {
-    [data-showing-preparation] .settlement-resident-lists { inline-size: clamp(34rem, 51vw, 49rem); }
+    [data-showing-preparation] .settlement-resident-lists,
+    .settlement-resident-lists:has([data-live-list]:not([hidden])) { inline-size: clamp(34rem, 51vw, 49rem); }
 }
 
 .settlement-resident-lists {

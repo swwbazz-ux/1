@@ -33,8 +33,11 @@ class CurrentHousingDraft:
 
 
 class CurrentHousingDraftStorage:
-    def __init__(self, access_id, *, next_arrival=False, preparation=False, extensions=False, previous=False):
-        if previous:
+    def __init__(self, access_id, *, next_arrival=False, preparation=False, extensions=False, previous=False,
+                 outgoing_watch=False):
+        if outgoing_watch:
+            folder = 'outgoing_watch_status'
+        elif previous:
             folder = 'preparation_previous'
         elif extensions:
             folder = 'preparation_extensions'

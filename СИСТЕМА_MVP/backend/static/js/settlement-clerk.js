@@ -195,6 +195,7 @@
     var selectedEmployee = null;
     var relocationSourceBed = null;
     var moveSource = null;
+    let livePick = null;
     var movePicker = root.querySelector("[data-move-picker]");
     var moveHint = root.querySelector("[data-move-hint]");
     var moveReason = root.querySelector("[data-relocation-reason-input]");
@@ -339,7 +340,7 @@
     }
 
     function liveListButton(group) {
-        return group === "unsettled" ? unsettledPanelToggles[0]
+        return group === "unsettled" ? unsettledPanelToggles.find(button => button.dataset.listTitle)
             : liveButtons.find(button => button.dataset.liveList === group);
     }
 
@@ -354,21 +355,16 @@
         try {
             const response = await fetch(unsettledPanel.dataset.liveStatusUrl, {
                 method: "POST", headers: {"X-CSRFToken": csrfToken()}, credentials: "same-origin",
-                body: new URLSearchParams({scope: "active", group: card.dataset.liveGroup, action,
+                body: new URLSearchParams({scope: unsettledPanel.dataset.liveScope, group: card.dataset.liveGroup, action,
                     employee: card.dataset.employeeId, revision: unsettledPanel.dataset.liveRevision}),
             });
             const payload = await response.json();
             if (!response.ok || !payload.revision) throw new Error(payload.error || "Обновите карту.");
             unsettledPanel.dataset.liveRevision = payload.revision;
             card.dataset.liveGroup = payload.group;
-            for (const button of [...liveButtons, ...unsettledPanelToggles]) {
-                const group = button.dataset.liveList || "unsettled";
-                const counter = button.querySelector("b");
-                const total = unsettledEmployees.filter(row => row.dataset.liveGroup === group).length;
-                if (counter.dataset.actualCount !== undefined) counter.dataset.actualCount = total;
-                else counter.textContent = total;
-            }
+            updateLiveCounters();
             renderUnsettledEmployees();
+            refreshResidentSearch();
             const list = liveListButton(payload.group);
             liveFeedback.textContent = card.dataset.employeeName + " · " +
                 (list ? "теперь в списке «" + list.dataset.listTitle + "»" : "отметка снята");
@@ -379,6 +375,39 @@
         }
     }
 
+    function updateLiveCounters() {
+        for (const button of [...liveButtons, ...unsettledPanelToggles]) {
+            const group = button.dataset.liveList || "unsettled";
+            const counter = button.querySelector("b");
+            // The navigation tab also opens this drawer, but has no counter.
+            if (!counter) continue;
+            const total = unsettledEmployees.filter(row => row.dataset.liveGroup === group).length;
+            if (counter.dataset.actualCount !== undefined) counter.dataset.actualCount = total;
+            else counter.textContent = total;
+        }
+    }
+
+    function startLivePick(card) {
+        if (saving || liveSaving || !checkin || activeMapMode !== "current") return;
+        if (!controlHeld) {
+            liveFeedback.textContent = "Для заселения нажмите «Начать работу» на карте.";
+            return;
+        }
+        const data = card.dataset;
+        if (!data.employeeId || !["unsettled", "outside"].includes(data.liveGroup)) return;
+        endMovePicker();
+        closeUnsettledPanel(false);
+        livePick = {id: "employee:" + data.employeeId, name: data.employeeName,
+            personnel_number: data.employeeNumber, position_label: data.employeePosition, category_label: data.employeeCategory};
+        root.classList.add("is-picking-move");
+        movePicker.querySelector("[data-move-person]").replaceChildren(
+            livePick.name + " ", window.settlementPersonnelNumber(livePick.personnel_number)
+        );
+        moveHint.textContent = "Нажмите свободную койку, проверьте данные и нажмите «Заселить».";
+        movePicker.hidden = false;
+        movePicker.querySelector("[data-move-cancel]").focus({preventScroll: true});
+    }
+
     function renderUnsettledEmployees() {
         var query = normalizeSearch(unsettledSearch ? unsettledSearch.value : "");
         var visible = 0;
@@ -387,6 +416,8 @@
             var shiftMatch = unsettledShift === "all" || card.dataset.shift === unsettledShift;
             card.hidden = !(searchMatch && shiftMatch && card.dataset.liveGroup === liveGroup);
             if (!card.hidden) {
+                const pick = card.querySelector("[data-live-pick]");
+                if (pick) pick.hidden = !["unsettled", "outside"].includes(liveGroup);
                 const select = card.querySelector("[data-live-transfer]");
                 if (select) {
                     for (const option of select.options) option.hidden = option.value === liveGroup;
@@ -421,12 +452,13 @@
 
     function openUnsettledPanel(trigger) {
         if (!unsettledPanel) return;
+        endMovePicker();
         closePanel();
         unsettledPanelTrigger = trigger || unsettledPanelToggles[0] || null;
         liveGroup = trigger?.dataset.liveList || "unsettled";
         if (liveFeedback) {
             liveFeedback.textContent = "";
-            unsettledPanel.querySelector("h2").textContent = trigger.dataset.listTitle;
+            unsettledPanel.querySelector("h2").textContent = trigger.dataset.listTitle || "Нерасселённые";
             unsettledPanel.querySelector('[data-temporary-scope="unsettled"]').click();
             unsettledPanel.querySelector(".settlement-temporary-scope").hidden = liveGroup !== "unsettled";
             unsettledSearch.value = "";
@@ -436,6 +468,7 @@
         unsettledPanel.hidden = false;
         unsettledPanel.setAttribute("aria-hidden", "false");
         unsettledPanelToggles.forEach(function (toggle) {
+            if (liveFeedback) return;
             toggle.hidden = true;
             toggle.setAttribute("tabindex", "-1");
             toggle.setAttribute("aria-expanded", "true");
@@ -451,6 +484,9 @@
 
     function toggleUnsettledPanel(event) {
         if (!unsettledPanel) return;
+        if (!unsettledPanel.hidden && liveFeedback && unsettledPanelTrigger !== event.currentTarget) {
+            closeUnsettledPanel(false);
+        }
         if (unsettledPanel.hidden) {
             openUnsettledPanel(event.currentTarget);
         } else {
@@ -1042,6 +1078,7 @@
         }
         for (const card of unsettledEmployees) {
             const data = card.dataset;
+            if (!data.liveGroup) continue;
             if (!known.has("employee:" + data.employeeId) && residentSearchName(data.searchText).includes(query)) {
                 const listButton = liveListButton(data.liveGroup);
                 if (listButton) items.push({unsettled: card, listButton});
@@ -2136,7 +2173,7 @@
                 }
             }
         });
-        root.querySelectorAll("[data-live-list], [data-live-extensions]").forEach(button => {
+        root.querySelectorAll("[data-live-list], [data-live-extension-group]").forEach(button => {
             button.hidden = activeMapMode !== "current";
         });
         const preparationQueue = root.querySelector("[data-preparation-queue-open]");
@@ -3260,8 +3297,9 @@
     }
 
     function endMovePicker() {
-        if (!moveSource) return;
+        if (!moveSource && !livePick) return;
         moveSource = null;
+        livePick = null;
         movePicker.hidden = true;
         root.classList.remove("is-picking-move");
     }
@@ -3270,6 +3308,7 @@
         if (!controlHeld || saving || !bed || !isTransferredBed(bed) || !Number(bed.dataset.occupancyId)) return;
         closeUnsettledPanel(false);
         closePanel();
+        livePick = null;
         moveSource = bed;
         clearMapNotice();
         root.classList.add("is-picking-move");
@@ -3599,6 +3638,15 @@
         clearDragState();
         if (source) clearBedOccupancy(source);
         updateBedOccupancy(destination, payload.occupancy);
+        const id = destination.dataset.occupantId;
+        if (id && !showingPreparation) {
+            const row = unsettledEmployees.find(item => item.dataset.employeeId === id);
+            if (row && ["unsettled", "outside"].includes(row.dataset.liveGroup)) {
+                row.dataset.liveGroup = "";
+                updateLiveCounters();
+                renderUnsettledEmployees();
+            }
+        }
         updateShiftConflicts();
 
         updateSelectionSummary();
@@ -3815,7 +3863,7 @@
 
     document.addEventListener("keydown", function (event) {
         if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.isComposing
-            || dragSourceBed || relocationSourceBed || moveSource
+            || dragSourceBed || relocationSourceBed || moveSource || livePick
             || !/^[0-9\p{L}]$/u.test(event.key)) return;
 
         const layout = root.querySelector("[data-map-mode-panel]:not([hidden]) [data-preparation-map]");
@@ -3874,6 +3922,18 @@
     root.addEventListener("click", function (event) {
         var bed = event.target.closest("[data-bed]");
         if (showingPreparation && (bed || event.target.closest("[data-room-open]"))) return;
+        if (livePick && (bed || event.target.closest("[data-room-open]"))) {
+            if (!bed || bed.disabled || !isTransferredBed(bed) || !bed.classList.contains("is-free")
+                || bed.matches(".is-reserve, .is-prepared") || projectCheckin?.bed === bed.dataset.bedId) {
+                moveHint.textContent = "Выберите свободную койку без назначения и резерва.";
+                return;
+            }
+            const person = livePick;
+            endMovePicker();
+            openRoom(bed.closest("[data-room-card]"), bed);
+            checkin.selectPerson(person);
+            return;
+        }
         if (moveSource && (bed || event.target.closest("[data-room-open]"))) {
             if (!bed || bed.disabled || !isTransferredBed(bed) || bed.dataset.occupied === "true") {
                 moveHint.textContent = "Для переселения нажмите свободную койку в переданной комнате.";
@@ -3991,7 +4051,7 @@
     var assignmentsPending = false;
     function canRefreshMap() {
         var focused = document.activeElement;
-        return !showingPreparation && !document.hidden && !saving && !dragSourceBed && !moveSource
+        return !showingPreparation && !document.hidden && !saving && !dragSourceBed && !moveSource && !livePick
             && (!relocationModal || relocationModal.hidden)
             && !document.querySelector("dialog[open], .app-confirm-modal:not([hidden])")
             && !(focused && root.contains(focused) && focused.matches("input:not([type=search]), textarea, select"));
@@ -4104,7 +4164,7 @@
         if (event.target.closest("[data-plan-resident], [data-watch-drag]")) return;
         var handle = event.target.closest("[data-bed-drag-handle]");
         var bed = handle && handle.closest("[data-bed]");
-        if ((!controlHeld && !showingPreparation) || moveSource || swapSource || !bed || !isTransferredBed(bed) || bed.dataset.occupied !== "true" || saving) {
+        if ((!controlHeld && !showingPreparation) || moveSource || livePick || swapSource || !bed || !isTransferredBed(bed) || bed.dataset.occupied !== "true" || saving) {
             event.preventDefault();
             return;
         }
@@ -4315,6 +4375,8 @@
             transfer.value = "";
         });
         unsettledPanel.addEventListener("click", event => {
+            const pick = event.target.closest("[data-live-pick]");
+            if (pick) startLivePick(pick.closest("[data-unsettled-employee]"));
             const button = event.target.closest("[data-live-return]");
             if (button) changeLiveGroup(button.closest("[data-unsettled-employee]"), "return");
         });

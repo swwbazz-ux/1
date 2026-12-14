@@ -119,6 +119,19 @@ window.createSettlementBedCheckin = function (form, applied) {
         period.textContent = [start, departure && "до " + departure.split("-").reverse().join(".")].filter(Boolean).join(" · ");
     }
 
+    function selectPerson(person) {
+        if (!target || project || saving || form.hidden) return;
+        subject = person.id;
+        name.value = person.name;
+        name.setCustomValidity("");
+        clearResults();
+        selection.replaceChildren(window.settlementPersonnelNumber(person.personnel_number));
+        if (subject.startsWith("employee:")) selection.append(window.settlementSearchProfile(person.category_label, person.position_label));
+        selection.hidden = false;
+        if (subject.startsWith("employee:")) checkRoom();
+        else notify("");
+    }
+
     function search() {
         clearResults();
         resetCheck();
@@ -155,17 +168,7 @@ window.createSettlementBedCheckin = function (form, applied) {
                         meta.textContent = detail;
                         button.append(meta);
                     }
-                    button.addEventListener("click", function () {
-                        subject = person.id;
-                        name.value = person.name;
-                        name.setCustomValidity("");
-                        clearResults();
-                        selection.replaceChildren(window.settlementPersonnelNumber(person.personnel_number));
-                        if (employee) selection.append(window.settlementSearchProfile(person.category_label, person.position_label));
-                        selection.hidden = false;
-                        if (subject.startsWith("employee:")) checkRoom();
-                        else notify("");
-                    });
+                    button.addEventListener("click", () => selectPerson(person));
                     results.append(button);
                 }
                 results.hidden = !data.results.length;
@@ -261,6 +264,7 @@ window.createSettlementBedCheckin = function (form, applied) {
         if (categoryException && form.reportValidity()) save(true);
     });
     return {
+        selectPerson,
         select(bed, proposal = null, controlHeld = true) {
             const previousCanSave = projectCanSave;
             projectCanSave = Boolean(proposal && controlHeld && (!proposal.arrival || proposal.arrival <= proposal.today));

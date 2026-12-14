@@ -103,6 +103,25 @@ test("live search uses occupied beds before saved places, keeping distinct names
     assert.equal(query("901").length, 0);
 });
 
+test("live status counts ignore the header tab and remove a checked-in employee immediately", () => {
+    const people = ["outside", "sick", "unsettled"].map(liveGroup => ({dataset: {liveGroup}}));
+    const button = liveList => {
+        const counter = {dataset: {}};
+        return {dataset: {liveList}, querySelector: () => counter, counter};
+    };
+    const [outside, sick, waiting] = ["outside", "sick", undefined].map(button);
+    const nav = {dataset: {}, querySelector: () => null};
+    const update = require("node:vm").runInNewContext(
+        MAP_JS.slice(MAP_JS.indexOf("function updateLiveCounters("), MAP_JS.indexOf("function startLivePick(")) +
+        "updateLiveCounters", {liveButtons: [outside, sick], unsettledPanelToggles: [nav, waiting], unsettledEmployees: people});
+    update();
+    assert.deepEqual([outside, sick, waiting].map(b => b.counter.textContent), [1, 1, 1]);
+    people[0].dataset.liveGroup = "";
+    people[1].dataset.liveGroup = "unsettled";
+    update();
+    assert.deepEqual([outside, sick, waiting].map(b => b.counter.textContent), [0, 0, 2]);
+});
+
 test("watch places never replace existing stays or duplicate employees and guests on another bed", () => {
     const make = (bedId, residentId = "", occupantId = "") => ({
         dataset: {bedId, residentId, occupantId, occupied: residentId ? "true" : "false"},
@@ -330,9 +349,9 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.ok(mapIndex < watchIndex && watchIndex < prepIndex && prepIndex < shiftIndex);
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
     assert.equal(versionedScripts?.length, 8);
-    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v20-watch-places/);
-    assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v8-search-profile/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v77-watch-places/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v21-shared-lists/);
+    assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v9-live-pick/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v78-shared-lists/);
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
     assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v23-layout-search">/);

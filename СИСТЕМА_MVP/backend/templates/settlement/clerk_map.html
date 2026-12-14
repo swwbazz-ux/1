@@ -5,9 +5,9 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v21-plan-vacancies">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v22-shared-lists">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v20-watch-places">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v21-shared-lists">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -154,6 +154,7 @@
         </div>
         <p class="settlement-map-notice" data-map-notice role="status" aria-atomic="true"></p>
         {{ watch_extensions|json_script:"settlement-watch-extension-state" }}
+        {% if live_status_error %}<p role="alert" class="settlement-placement-feedback is-error">{{ live_status_error }}</p>{% endif %}
         {% for message in messages %}
             <p class="settlement-placement-feedback{% if message.level_tag == 'error' %} is-error{% endif %}" role="status">{{ message }}</p>
         {% endfor %}
@@ -271,11 +272,6 @@
                     Продлёнщики <b data-preparation-extension-count>{{ listed_extension_ids|length }}</b>
                 </a>
                 {% endif %}
-                {% if housing_preparation.active %}
-                <a class="settlement-work-badge" data-live-extensions
-                   href="{% url 'next_housing_import' %}?source=extensions&amp;active={{ housing_preparation.active.pk }}"
-                   title="Список продлёнщиков действующей вахты">Продлёнщики <b>{{ active_extension_count }}</b></a>
-                {% endif %}
                 {% for group in watch_lists %}
                 {% if group.code != 'defer' and housing_preparation.draft %}
                 <button type="button" class="settlement-work-badge" hidden
@@ -285,9 +281,16 @@
                 </button>
                 {% endif %}
                 {% endfor %}
+                {% if live_lists %}
+                <div class="settlement-live-extensions" data-live-extension-group>
+                    <a class="settlement-work-badge" data-live-extensions
+                       href="{% url 'next_housing_import' %}?source=extensions{% if housing_preparation.active %}&amp;active={{ housing_preparation.active.pk }}{% endif %}"
+                       title="{% if housing_preparation.active %}Продлёнщики действующей вахты{% else %}Остаются на следующий заезд · {{ housing_preparation.next_label }}{% endif %}">Продлёнщики <b>{{ active_extension_count }}</b></a>
+                {% endif %}
                 <details class="settlement-watch-extensions" data-watch-extensions>
-                    <summary title="Жильцы, которым продлено фактическое проживание"><span>На продлении</span> <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></summary>
+                    <summary title="Жильцы, которым продлено фактическое проживание"{% if live_lists %} aria-label="На продлении · показать фактическое проживание"{% endif %}>{% if not live_lists %}<span>На продлении</span> <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b>{% endif %}</summary>
                     <div class="settlement-watch-extensions__content">
+                        {% if live_lists %}<strong>На продлении · <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></strong>{% endif %}
                         <ul data-watch-extension-list aria-label="Жильцы на продлении">
                             {% for entry in watch_extensions.entries %}
                                 <li><strong>{{ entry.name }}</strong>{% include "settlement/_personnel_number.html" with number=entry.personnel_number only %}<small>{{ entry.location }} · по {{ entry.ends_on }}</small></li>
@@ -296,6 +299,7 @@
                         <p data-watch-extension-empty{% if watch_extensions.entries %} hidden{% endif %}>Сейчас жильцов на продлении нет.</p>
                     </div>
                 </details>
+                {% if live_lists %}</div>{% endif %}
             </div>
         </section>
 
@@ -894,9 +898,10 @@
     <aside class="settlement-unsettled-panel"
            id="settlement-unsettled-panel"
            data-unsettled-panel
-           {% if housing_preparation.active %}
-           data-live-status-url="{% url 'settlement_preparation_watch_status' housing_preparation.active.pk %}"
-           data-live-revision="{{ housing_preparation.active.revision }}"
+           {% if live_lists %}
+           data-live-status-url="{% url 'settlement_preparation_watch_status' live_board_id %}"
+           data-live-scope="{% if housing_preparation.active %}active{% else %}outgoing{% endif %}"
+           data-live-revision="{{ live_revision }}"
            {% endif %}
            aria-labelledby="settlement-unsettled-panel-title"
            aria-hidden="true"
@@ -958,6 +963,7 @@
                     {% for employee in unsettled_employees %}
                         <article class="settlement-unsettled-employee"
                                  data-unsettled-employee data-live-group="{{ employee.live_group }}"
+                                 data-employee-category="{{ employee.category_label }}"
                                  data-employee-id="{{ employee.id }}"
                                  data-employee-name="{{ employee.full_name }}"
                                  data-employee-number="{{ employee.personnel_number|default:'' }}"
@@ -984,8 +990,10 @@
                                         <small class="is-shift">{{ employee.shift_label }}</small>
                                     {% endif %}
                                 </div>
-                                {% if employee.can_hold %}
+                                {% if live_lists and employee.id %}
                                 <div class="settlement-watch-actions">
+                                    <button type="button" class="settlement-auto-preview-trigger" data-live-pick>Подобрать койку</button>
+                                    {% if employee.can_hold %}
                                     <button type="button" class="settlement-auto-preview-trigger" data-live-return>Заезжает</button>
                                     <select data-live-transfer aria-label="Перенести в другой список — {{ employee.full_name }}">
                                         <option value="">Перенести в…</option>
@@ -993,6 +1001,7 @@
                                         <option value="{{ code }}">{{ label }}</option>
                                         {% endfor %}
                                     </select>
+                                    {% endif %}
                                 </div>
                                 {% endif %}
                             </div>
@@ -1388,8 +1397,8 @@
 {% endblock %}
 
 {% block clerk_scripts %}
-<script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v8-search-profile"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v77-watch-places"></script>
+<script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v9-live-pick"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v78-shared-lists"></script>
 <script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v23-layout-search"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

@@ -702,55 +702,47 @@
 
 
 /* The live lists and the draft share the toolbar, but have independent counts. */
-.settlement-resident-lists :is([data-live-list], [data-live-extensions])[hidden],
-.settlement-unsettled-panel :is([data-live-return], .settlement-temporary-scope)[hidden] {
+.settlement-resident-lists :is([data-live-list], [data-live-extension-group])[hidden],
+.settlement-unsettled-panel :is([data-live-pick], [data-live-return], .settlement-temporary-scope)[hidden] {
     display: none;
 }
+.settlement-live-extensions {
+    display: flex;
+    min-inline-size: 0;
+}
 .settlement-resident-lists [data-live-extensions] {
-    display: inline-flex;
+    flex: 1;
+    display: flex;
     align-items: center;
     justify-content: center;
     text-decoration: none;
+    min-inline-size: 0;
+    padding: 2px 3px;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 0 4px;
+    border-radius: 6px 0 0 6px;
 }
-@media (min-width: 721px) {
-    .settlement-resident-lists:has([data-live-list]:not([hidden])) {
-        grid-template-columns: repeat(5, minmax(0, 1fr));
-        align-items: stretch;
-    }
-    .settlement-resident-lists:has([data-live-list]:not([hidden])) > * {
-        padding-inline: 3px;
-    }
-    .settlement-resident-lists:has([data-live-list]:not([hidden])) .settlement-watch-extensions summary {
-        padding-inline: 3px;
-        gap: 3px;
-    }
-    .settlement-resident-lists:has([data-live-list]:not([hidden])) .settlement-watch-extensions summary > span {
-        white-space: normal;
-        text-align: center;
-        line-height: 1.15;
-    }
-    .settlement-resident-lists:has([data-live-list]:not([hidden])) :is([data-unsettled-toggle-count], [data-watch-extension-count]) {
-        min-inline-size: 1.4rem;
-        padding-inline: 3px;
-    }
-    .settlement-resident-lists:has([data-live-list]:not([hidden])) [data-unsettled-panel-toggle] {
-        gap: 3px;
-    }
-    .settlement-resident-lists:has([data-live-list]:not([hidden])) :is([data-live-list="sick"], [data-live-list="study"], [data-live-list="later"]) {
-        order: 2;
-    }
+.settlement-resident-lists .settlement-live-extensions .settlement-watch-extensions summary {
+    height: 100%;
+    padding-inline: 6px;
+    border-left: none;
+    border-radius: 0 6px 6px 0;
 }
-@media (min-width: 1181px) {
-    .settlement-resident-lists:has([data-live-list]:not([hidden])) {
-        inline-size: clamp(36rem, 52vw, 51rem);
-    }
+.settlement-live-extensions .settlement-watch-extensions__content > strong {
+    display: block;
+    padding: 6px;
+    font-size: 13px;
+}
+.settlement-resident-lists :is([data-live-list="sick"], [data-live-list="study"], [data-live-list="later"]) {
+    order: 2;
 }
 .settlement-unsettled-employee .settlement-watch-actions {
     display: flex;
     flex-flow: row wrap;
     gap: 5px;
 }
-.settlement-unsettled-employee :is([data-live-transfer], [data-live-return]) {
+.settlement-unsettled-employee :is([data-live-transfer], [data-live-pick], [data-live-return]) {
     background: var(--admin-panel);
     color: var(--admin-ink);
     font: inherit;
@@ -761,7 +753,7 @@
     min-height: 34px;
     max-width: 100%;
 }
-.settlement-unsettled-employee [data-live-return] {
+.settlement-unsettled-employee :is([data-live-pick], [data-live-return]) {
     background: var(--admin-green);
     color: white;
 }
