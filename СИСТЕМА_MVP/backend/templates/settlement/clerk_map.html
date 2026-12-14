@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v22-shared-lists">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v23-isolated-lists">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v21-shared-lists">
 {% endblock %}
@@ -281,16 +281,21 @@
                 </button>
                 {% endif %}
                 {% endfor %}
-                {% if live_lists %}
+                {% if housing_preparation.active %}
                 <div class="settlement-live-extensions" data-live-extension-group>
                     <a class="settlement-work-badge" data-live-extensions
-                       href="{% url 'next_housing_import' %}?source=extensions{% if housing_preparation.active %}&amp;active={{ housing_preparation.active.pk }}{% endif %}"
-                       title="{% if housing_preparation.active %}Продлёнщики действующей вахты{% else %}Остаются на следующий заезд · {{ housing_preparation.next_label }}{% endif %}">Продлёнщики <b>{{ active_extension_count }}</b></a>
+                       href="{% url 'next_housing_import' %}?source=extensions&amp;active={{ housing_preparation.active.pk }}"
+                       title="Продлёнщики действующей вахты">Продлёнщики <b>{{ active_extension_count }}</b></a>
                 {% endif %}
-                <details class="settlement-watch-extensions" data-watch-extensions>
-                    <summary title="Жильцы, которым продлено фактическое проживание"{% if live_lists %} aria-label="На продлении · показать фактическое проживание"{% endif %}>{% if not live_lists %}<span>На продлении</span> <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b>{% endif %}</summary>
+                <details class="settlement-watch-extensions" data-watch-extensions{% if live_lists and not housing_preparation.active %} data-live-extension-group{% endif %}>
+                    <summary title="Жильцы, которым продлено фактическое проживание"{% if housing_preparation.active %} aria-label="На продлении · показать фактическое проживание"{% endif %}>
+                        {% if not housing_preparation.active %}
+                        <span>{% if live_lists %}Продлёнщики{% else %}На продлении{% endif %}</span>
+                        <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b>
+                        {% endif %}
+                    </summary>
                     <div class="settlement-watch-extensions__content">
-                        {% if live_lists %}<strong>На продлении · <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></strong>{% endif %}
+                        {% if housing_preparation.active %}<strong>На продлении · <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></strong>{% endif %}
                         <ul data-watch-extension-list aria-label="Жильцы на продлении">
                             {% for entry in watch_extensions.entries %}
                                 <li><strong>{{ entry.name }}</strong>{% include "settlement/_personnel_number.html" with number=entry.personnel_number only %}<small>{{ entry.location }} · по {{ entry.ends_on }}</small></li>
@@ -299,7 +304,7 @@
                         <p data-watch-extension-empty{% if watch_extensions.entries %} hidden{% endif %}>Сейчас жильцов на продлении нет.</p>
                     </div>
                 </details>
-                {% if live_lists %}</div>{% endif %}
+                {% if housing_preparation.active %}</div>{% endif %}
             </div>
         </section>
 

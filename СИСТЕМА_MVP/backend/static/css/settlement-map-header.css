@@ -496,6 +496,13 @@
 .settlement-resident-lists .settlement-watch-extensions summary { white-space: normal; }
 .settlement-resident-lists .settlement-watch-extensions summary > span { white-space: nowrap; }
 .settlement-resident-lists .settlement-watch-extensions summary b { margin: 0; }
+.settlement-resident-lists details[data-live-extension-group] summary {
+    height: 100%;
+    padding-inline: 3px;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 0 3px;
+}
 .settlement-resident-lists :is([data-unsettled-toggle-count], [data-watch-extension-count]) {
     min-inline-size: calc(3ch + .8rem);
     font-variant-numeric: tabular-nums;

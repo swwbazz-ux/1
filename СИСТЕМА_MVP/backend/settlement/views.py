@@ -1046,7 +1046,17 @@ def _employee_profiles(employees, *, moment, settlement_date=None):
     return profiles
 
 
-def _live_watch_members(board, moment, queue, roster_ids):
+def _next_watch_ids(board, queue, extension_ids, lists):
+    """Never infer first-watch membership from a conflicting schedule during handover."""
+    ids = verified_arrival_ids(queue or {}) | set(extension_ids or ())
+    ids.update(seat['employee'] for seat in board.beds.values() if seat.get('employee'))
+    ids.update(int(pk) for pk, decision in board.arrival_decisions.items() if decision['coming'] is not False)
+    ids.update(person['id'] for person in lists['preparation_watch_people'])
+    ids.update(person['id'] for group in lists['watch_lists'] for person in group['people'])
+    return ids
+
+
+def _live_watch_members(board, moment, queue, roster):
     """Return one housing list per employee. An active plan is not a check-in."""
     outside = {person['id'] for person in preparation_watch_people(board, queue)}
     verified = verified_arrival_ids(queue)
@@ -1057,9 +1067,20 @@ def _live_watch_members(board, moment, queue, roster_ids):
     placed = set(occupied.values())
     # A plan shown on the map is already allocated. A displaced employee still needs a bed.
     planned = {seat['employee'] for code, seat in board.beds.items() if seat.get('employee') and code not in occupied}
-    if board.incoming_watch_seat and roster_ids:
+    roster_ids = set(roster)
+    if roster_ids:
         profiles = preparation_employee_profiles(board, roster_ids)
-        roster_ids = {pk for pk in roster_ids if profiles.get(pk, {}).get('watch_matches') is not False}
+        composition = board.incoming_deputy.watch_composition_id if board.incoming_deputy else None
+        roster_ids = {
+            pk for pk, profile in profiles.items()
+            if profile['watch_matches'] is True
+            or (profile['watch_matches'] is None and composition and roster[pk] == composition)
+        }
+    if not board.pk:
+        # The first outgoing watch has no arrival file. Only filter suggestions,
+        # never its own explicit decisions or actual stays.
+        outside -= board.next_ids
+        roster_ids -= board.next_ids
     excluded = preparation_excluded_people(queue)
     waiting = (roster_ids | verified) - placed - planned - excluded
     groups = dict.fromkeys(outside - placed, 'outside')
@@ -1080,7 +1101,7 @@ def _unsettled_employee_cards(moment, board=None):
     groups, unresolved = {}, []
     if board:
         queue = (preparation_queue(board) or {}) if board.pk else {}
-        groups = _live_watch_members(board, moment, queue, {e.pk for e in employees})
+        groups = _live_watch_members(board, moment, queue, {e.pk: e.watch_composition_id for e in employees})
         for row in queue.get('rows', ()):
             if not row['employee'] or row['verify_identity']:
                 # Keep the original arrival visible, but do not change a guessed employee's status.
@@ -2143,16 +2164,21 @@ def settlement_map_view(request):
     today = production_work_date(moment)
     active_board = preparation['active']
     extension_rows, listed_extension_ids = _watch_extension_people(board, today)
-    _, active_ids = _watch_extension_people(active_board, today)
-    # Until the first activation the extensions leaving this watch belong to the incoming list.
-    live_extension_ids = active_ids if active_board else listed_extension_ids
+    _, live_extension_ids = _watch_extension_people(active_board, today)
+    watch_extensions = _clerk_map_extension_state(rooms, moment, cases=extension_cases)
     active_extension_count = len(live_extension_ids) if live_extension_ids is not None else '—'
+    if not active_board:
+        active_extension_count = len(watch_extensions['entries'])
+    next_lists = _preparation_watch_context(board, queue)
     live_board = active_board
     status_error = ''
     if not active_board and board:
         try:
             stored = CurrentHousingDraftStorage(board.pk, outgoing_watch=True).load()
-            live_board = outgoing_watch_lists(board, stored, moment, saved=preparation['saved'])
+            live_board = outgoing_watch_lists(
+                board, stored, moment, saved=preparation['saved'],
+                next_ids=_next_watch_ids(board, queue, listed_extension_ids, next_lists),
+            )
         except OSError:
             status_error = 'Не удалось прочитать статусы действующей вахты. Обновите карту.'
     requested_extension = request.GET.get('extension_person')
@@ -2180,7 +2206,7 @@ def settlement_map_view(request):
         if room.is_transferred
     )
     roster_resolution = current_roster_resolution(moment)
-    unsettled_employees = _unsettled_employee_cards(moment, live_board)
+    unsettled_employees = [] if status_error else _unsettled_employee_cards(moment, live_board)
     live_counts = Counter(card['live_group'] for card in unsettled_employees)
     live_lists = [
         {'code': code, 'label': label, 'count': live_counts[code]}
@@ -2204,12 +2230,12 @@ def settlement_map_view(request):
             'live_revision': live_board.revision if live_board else None,
             'live_status_error': status_error,
             'extension_pick': extension_pick,
-            **_preparation_watch_context(board, queue),
+            **next_lists,
             'clerk_admin_login_available': (
                 access.role.code == 'settlement_clerk'
                 and active_access_for_employee_role(access.employee, 'admin') is not None
             ),
-            'watch_extensions': _clerk_map_extension_state(rooms, moment, cases=extension_cases),
+            'watch_extensions': watch_extensions,
             'current_date': timezone.localdate(moment),
             'summary': {
                 'rooms': len(rooms),
@@ -2313,13 +2339,18 @@ def _change_live_watch_status(request, access, board_id, employee, action):
                 raise ValidationError('Действующая вахта изменилась. Обновите карту.')
             moment = timezone.now()
             if outgoing:
-                board = outgoing_watch_lists(board, storage.load(), moment)
+                next_queue = preparation_queue(board)
+                _, extension_ids = _watch_extension_people(board, production_work_date(moment))
+                board = outgoing_watch_lists(
+                    board, storage.load(), moment,
+                    next_ids=_next_watch_ids(board, next_queue, extension_ids, _preparation_watch_context(board, next_queue)),
+                )
             if request.POST.get('revision') != str(board.revision):
                 raise ValidationError('Действующая вахта изменилась. Обновите карту.')
             decision = board.arrival_decisions.get(employee)
             if decision and decision['coming'] is not None:
                 raise ValidationError('Заезд уже отмечен в расстановке.')
-            roster = set(unsettled_current_roster_employees(moment).values_list('pk', flat=True))
+            roster = dict(unsettled_current_roster_employees(moment).values_list('pk', 'watch_composition_id'))
             arrivals = None if outgoing else storage.load()
             queue = preparation_queue(board, arrivals) if arrivals else {}
             members = _live_watch_members(board, moment, queue or {}, roster)

@@ -1902,7 +1902,8 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertContains(page, 'data-live-scope="outgoing"')
         self.assertContains(page, 'data-live-pick')
         self.assertContains(page, 'data-live-list="', count=5)
-        self.assertContains(page, 'data-live-extensions')
+        self.assertNotContains(page, 'data-live-extensions')
+        self.assertContains(page, 'data-watch-extensions data-live-extension-group')
         people = {row['id']: row['live_group'] for row in page.context['unsettled_employees']}
         self.assertEqual(people[staff.pk], 'outside')
         self.assertNotIn(incoming.pk, people)
@@ -1935,6 +1936,54 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertContains(page, 'data-live-scope="active"')
         counts = {row['code']: row['count'] for row in page.context['live_lists']}
         self.assertEqual((counts['sick'], counts['study']), (0, 1))
+
+    def test_outgoing_suggestions_ignore_next_watch_even_if_schedule_or_roster_disagrees(self):
+        board = self.create_board()
+        staff = [self.schedule_employee('schedule_12', 3, number=f'OUT-3{i}') for i in range(5)]
+        workbook = Workbook()
+        workbook.active.append(['ФИО', 'Таб. №'])
+        for person in (staff[1], staff[3]):
+            workbook.active.append([person.full_name, person.personnel_number])
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+        self.client.post(reverse('next_housing_import') + '?source=arrivals', {
+            'action': 'preview', 'arrivals': SimpleUploadedFile('arrivals.xlsx', data.getvalue()),
+        })
+        board.refresh_from_db()
+        self.extension_upload(board, [[staff[0].full_name, board.arrival_until, 'согласован',
+                                       staff[0].personnel_number]])
+        board.refresh_from_db()
+        board.arrival_decisions = {str(staff[1].pk): {'coming': None, 'housing_reason': 'sick'}}
+        board.beds = {self.beds[1].stable_id: {'employee': staff[2].pk, 'shift': 'day'}}
+        board.save()
+        # A roster covering the handover date does not prove that the employee belongs to this watch.
+        with patch('settlement.views.unsettled_current_roster_employees', return_value=Employee.objects.filter(
+                pk__in=[self.person.pk, staff[0].pk])):
+            page = self.client.get(reverse('settlement_map'))
+        live = {row['id']: row['live_group'] for row in page.context['unsettled_employees']}
+        self.assertEqual(live[staff[4].pk], 'outside')
+        self.assertNotIn(self.person.pk, live)
+        self.assertTrue(set(live).isdisjoint(e.pk for e in staff[:4]))
+        self.assertEqual(page.context['preparation_queue']['rows'][0]['employee']['id'], staff[3].pk)
+        sick = next(group for group in page.context['watch_lists'] if group['code'] == 'sick')
+        self.assertEqual([person['id'] for person in sick['people']], [staff[1].pk])
+        self.assertEqual(page.context['listed_extension_ids'], [staff[0].pk])
+        self.assertEqual(page.context['live_extension_ids'], [])
+        self.assertEqual(page.context['active_extension_count'], 0)
+        self.assertContains(page, '<b data-watch-extension-count>0</b>')
+        self.assertContains(page, '<b data-preparation-extension-count>1</b>')
+        self.assertNotContains(page, 'data-live-extensions')
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        url = reverse('settlement_preparation_watch_status', args=[board.pk])
+        for person in staff[:4]:
+            response = self.client.post(url, {
+                'scope': 'outgoing', 'employee': person.pk, 'group': 'outside',
+                'action': 'later', 'revision': page.context['live_revision'],
+            })
+            self.assertEqual(response.status_code, 409)
+        board.refresh_from_db()
+        self.assertEqual(board.arrival_decisions[str(staff[1].pk)]['housing_reason'], 'sick')
 
     def test_active_lists_follow_the_activated_board_and_only_change_its_holds(self):
         board = self.create_board()
@@ -2021,7 +2070,11 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         page = self.client.get(url)
         self.assertContains(page, f'?mode=saved&amp;bed={self.beds[1].stable_id}')
         self.assertEqual(page.context['preparation'].pk, active.pk)
-        self.assertEqual(self.client.get(reverse('settlement_map')).context['active_extension_count'], 1)
+        mapped = self.client.get(reverse('settlement_map'))
+        self.assertEqual(mapped.context['active_extension_count'], 1)
+        self.assertEqual(mapped.context['live_extension_ids'], [self.person.pk])
+        self.assertEqual(mapped.context['listed_extension_ids'], [])
+        self.assertContains(mapped, f'?source=extensions&amp;active={active.pk}"')
         data = {'preparation_id': active.pk, 'board_revision': active.revision,
                 'revision': page.context['extension_review']['revision'],
                 'employee': self.person.pk, 'index': 0, 'action': 'full_watch_extension'}

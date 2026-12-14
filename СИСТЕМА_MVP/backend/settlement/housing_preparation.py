@@ -132,11 +132,12 @@ def _legacy_layout(transition):
     return beds
 
 
-def outgoing_watch_lists(transition, stored, moment, *, saved=None):
+def outgoing_watch_lists(transition, stored, moment, *, next_ids, saved=None):
     """The first outgoing watch only has dated stays, no activated preparation of its own."""
     at = production_day_bounds(transition.arrival_until)[0]
     return SimpleNamespace(
         pk=None, incoming_watch_seat=transition.outgoing_watch_seat,
+        incoming_deputy=transition.outgoing_deputy, next_ids=next_ids,
         arrival_from=production_work_date(moment),
         beds=saved.beds if saved else (_legacy_layout(transition) if moment >= at else {}),
         arrival_decisions=stored.review['decisions'] if stored else {},
