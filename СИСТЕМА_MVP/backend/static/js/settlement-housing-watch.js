@@ -41,69 +41,113 @@
         dialog.showModal();
     });
 
-    root.querySelectorAll("[data-preparation-map]").forEach((map) => {
-        const dorm = map.querySelector("[data-preparation-dorm-select]");
-        const floor = map.querySelector("[data-preparation-floor-select]");
-        const sections = Array.from(map.querySelectorAll("[data-preparation-floor]"));
-        function showFloor() {
-            sections.forEach(section => {
-                section.hidden = section.dataset.preparationDorm !== dorm.value || section.dataset.preparationFloor !== floor.value;
-            });
+    function updateLayoutCounts(sections) {
+        // Считаем только места этого плана. Фактическая карта и другой заезд независимы.
+        let totalFree = 0;
+        for (const section of sections) {
+            const count = selector => section.querySelectorAll(selector).length;
+            const free = count(".is-transferred .settlement-bed.is-free");
+            totalFree += free;
+            section.querySelector("[data-selected-room-count]").textContent = count("[data-layout-room]");
+            section.querySelector("[data-selected-transferred-room-count]").textContent = count("[data-layout-room].is-transferred");
+            section.querySelector("[data-free-bed-count]").textContent = free;
+            section.querySelector("[data-occupied-bed-count]").textContent = count(".is-transferred .settlement-bed.is-occupied");
+            section.querySelector("[data-selected-unavailable-bed-count]").textContent = count(".is-not-transferred .settlement-bed");
         }
-        function selectDorm() {
-            const previous = floor.value;
-            const floors = sections.filter(section => section.dataset.preparationDorm === dorm.value);
-            floor.replaceChildren(...floors.map(section => {
-                const number = section.dataset.preparationFloor;
-                return new Option(number + " этаж", number);
-            }));
-            if (floors.some(section => section.dataset.preparationFloor === previous)) floor.value = previous;
-            showFloor();
-        }
-        dorm.addEventListener("change", selectDorm);
-        floor.addEventListener("change", showFloor);
-        selectDorm();
+        return totalFree;
+    }
 
+    root.querySelectorAll("[data-preparation-map]").forEach((map) => {
+        const sections = Array.from(map.querySelectorAll("[data-preparation-floor]"));
+        if (!sections.length) return;
+        const dorms = map.querySelectorAll("[data-layout-dorm]");
+        const floors = map.querySelectorAll("[data-layout-floor]");
+        const vacancies = map.querySelector("[data-layout-vacancies]");
         const search = map.querySelector("[data-layout-search]");
+        const roomSearch = map.querySelector("[data-layout-room-search]");
         const result = map.querySelector("[data-layout-match]");
-        const normalize = value => value.trim().toLowerCase().replaceAll("ё", "е");
+        const rooms = Array.from(map.querySelectorAll("[data-layout-room]"));
         const people = Array.from(map.querySelectorAll("[data-layout-bed][data-preparation-name]"))
             .filter(bed => bed.dataset.preparationName);
+        let selected = sections.find(section => !section.hidden) || sections[0];
         let matches = [], index = 0;
-        function showMatch() {
-            const bed = matches[index];
-            if (!bed) {
-                result.textContent = search.value.trim() ? "Никого не нашли" : "";
-                return;
-            }
-            const section = bed.closest("[data-preparation-floor]");
-            dorm.value = section.dataset.preparationDorm;
-            selectDorm();
-            floor.value = section.dataset.preparationFloor;
-            showFloor();
-            bed.scrollIntoView({block: "nearest", inline: "nearest"});
-            const more = matches.length > 1 ? " · " + (index + 1) + "/" + matches.length + " · далее Enter" : "";
-            result.textContent = bed.dataset.preparationName + " · " + bed.dataset.preparationPlace + more;
-        }
-        search?.addEventListener("input", () => {
-            const query = normalize(search.value);
-            matches = people.filter(bed => {
-                const found = query && (normalize(bed.dataset.preparationName).includes(query)
-                    || normalize(bed.dataset.preparationNumber).includes(query));
-                bed.classList.toggle("is-layout-match", Boolean(found));
-                return found;
-            });
-            index = 0;
-            showMatch();
-        });
-        search?.addEventListener("keydown", event => {
-            if (event.key === "Enter" && matches.length > 1) {
-                event.preventDefault();
-                index = (index + 1) % matches.length;
-                showMatch();
-            }
+
+        vacancies.querySelector("b").textContent = updateLayoutCounts(sections);
+        vacancies.addEventListener("click", () => {
+            const active = map.classList.toggle("is-showing-layout-vacancies");
+            vacancies.setAttribute("aria-pressed", String(active));
         });
 
+        function setActive(button, active) {
+            button.classList.toggle("is-active", active);
+            button.setAttribute("aria-pressed", String(active));
+        }
+        function showFloor(section) {
+            if (!section) return;
+            selected = section;
+            const {preparationDorm, preparationFloor} = section.dataset;
+            sections.forEach(item => { item.hidden = item !== section; });
+            dorms.forEach(button => setActive(button, button.dataset.layoutDorm === preparationDorm));
+            floors.forEach(button => {
+                button.hidden = !sections.some(item => item.dataset.preparationDorm === preparationDorm
+                    && item.dataset.preparationFloor === button.dataset.layoutFloor);
+                setActive(button, button.dataset.layoutFloor === preparationFloor);
+            });
+        }
+        function clearSearch() {
+            search.value = roomSearch.value = result.textContent = "";
+            matches.forEach(item => item.classList.remove("is-layout-match"));
+            matches = [];
+        }
+        dorms.forEach(button => button.addEventListener("click", () => {
+            const choices = sections.filter(item => item.dataset.preparationDorm === button.dataset.layoutDorm);
+            clearSearch();
+            showFloor(choices.find(item => item.dataset.preparationFloor === selected.dataset.preparationFloor) || choices[0]);
+        }));
+        floors.forEach(button => button.addEventListener("click", () => {
+            clearSearch();
+            showFloor(sections.find(item => item.dataset.preparationDorm === selected.dataset.preparationDorm
+                && item.dataset.preparationFloor === button.dataset.layoutFloor));
+        }));
+        showFloor(selected);
+
+        const normalize = value => value.trim().toLowerCase().replaceAll("ё", "е");
+        function showMatch() {
+            const item = matches[index];
+            if (!item) {
+                result.textContent = roomSearch.value.trim() ? "Комната не найдена" : search.value.trim() ? "Никого не нашли" : "";
+                return;
+            }
+            showFloor(item.closest("[data-preparation-floor]"));
+            item.scrollIntoView({block: "nearest", inline: "nearest"});
+            const more = matches.length > 1 ? " · " + (index + 1) + "/" + matches.length + " · далее Enter" : "";
+            result.textContent = (item.dataset.layoutRoom
+                ? selected.querySelector("h2").textContent + " · комната " + item.dataset.layoutRoom
+                : item.dataset.preparationName + " · " + item.dataset.preparationPlace) + more;
+        }
+        for (const input of [roomSearch, search]) {
+            input.addEventListener("input", () => {
+                const query = normalize(input.value);
+                (input === roomSearch ? search : roomSearch).value = "";
+                matches.forEach(item => item.classList.remove("is-layout-match"));
+                matches = input === roomSearch
+                    ? rooms.filter(room => room.dataset.layoutRoom === query)
+                    : people.filter(bed => query && (normalize(bed.dataset.preparationName).includes(query)
+                        || normalize(bed.dataset.preparationNumber).includes(query)));
+                matches.forEach(item => item.classList.add("is-layout-match"));
+                const sameDorm = matches.findIndex(item =>
+                    item.closest("[data-preparation-floor]").dataset.preparationDorm === selected.dataset.preparationDorm);
+                index = Math.max(0, sameDorm);
+                showMatch();
+            });
+            input.addEventListener("keydown", event => {
+                if (event.key === "Enter" && matches.length > 1) {
+                    event.preventDefault();
+                    index = (index + 1) % matches.length;
+                    showMatch();
+                }
+            });
+        }
     });
 
     const dialog = root.querySelector("[data-preparation-dialog]");

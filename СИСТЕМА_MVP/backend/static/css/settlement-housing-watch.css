@@ -137,9 +137,6 @@
 .settlement-preparation-setup .settlement-auto-preview-trigger,
 .settlement-preparation-editor .settlement-housing-watch__actions > button { width: auto; }
 .settlement-preparation-map { min-width: 0; margin-top: 8px; }
-.settlement-preparation-map .settlement-toolbar { display: flex; flex-wrap: wrap; align-items: center; }
-.settlement-preparation-map .settlement-toolbar label { display: flex; align-items: center; gap: 6px; }
-.settlement-preparation-map .settlement-toolbar select { min-height: 34px; padding-block: 4px; }
 .settlement-preparation-map .settlement-preparation-floors { min-width: 0; padding-block-start: 6px; }
 .settlement-preparation-map .settlement-preparation-bed:disabled { cursor: default; }
 .settlement-preparation-map [data-preparation-floor][hidden] { display: none; }
@@ -321,11 +318,13 @@
 [data-watch-feedback] { font-size: .875rem; overflow-wrap: anywhere; }
 [data-watch-feedback][data-error] { color: var(--admin-red); }
 .settlement-resident-lists [data-watch-group-open],
-.settlement-resident-lists [data-vacancy-toggle] {
+.settlement-resident-lists [data-vacancy-toggle],
+.settlement-resident-lists [data-layout-vacancies] {
     display: flex;
     align-items: center;
     gap: 5px;
 }
+.settlement-resident-lists [data-layout-vacancies] b,
 .settlement-resident-lists :is([data-watch-pending-count], [data-watch-group-count], [data-vacancy-count]) {
     background: var(--admin-gray-soft);
     color: var(--admin-ink);
@@ -638,24 +637,44 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-start;
-    gap: 8px 14px;
+    gap: 8px;
+}
+.settlement-preparation-map .settlement-layout-title {
+    font-size: 13px;
+    margin-inline-end: 6px;
+}
+.settlement-preparation-map .settlement-map-searches {
+    flex: 1 1 17rem;
+    max-width: 32rem;
+}
+.settlement-preparation-map .settlement-resident-lists {
+    display: flex;
+    inline-size: auto;
 }
 .settlement-preparation-map [data-layout-match] {
-    font-size: 13px;
+    min-width: 0;
+    flex: 1 1 12rem;
     overflow-wrap: anywhere;
+    font-size: 13px;
+}
+.settlement-preparation-map [data-layout-match]:empty { display: none; }
+.settlement-preparation-map .settlement-room-number {
+    justify-self: stretch;
+    cursor: default;
+}
+.settlement-preparation-map .settlement-room-number:hover {
+    background: var(--admin-panel-soft);
+    color: var(--admin-ink);
 }
 .settlement-preparation-map .settlement-bed-itr { display: block; }
 .settlement-preparation-map .settlement-room.is-transferred .settlement-preparation-bed:disabled {
     opacity: 1;
 }
-.settlement-page .settlement-preparation-map .settlement-toolbar label {
-    font-size: 13px;
-    margin: 0;
-}
-.settlement-page .settlement-preparation-map .settlement-toolbar select {
-    height: var(--bar-control-size);
-    padding-block: 0;
-    border-radius: 6px;
+.settlement-preparation-map .settlement-bed.is-occupied .settlement-bed-visual { cursor: default; }
+.settlement-preparation-map.is-showing-layout-vacancies .is-transferred .settlement-bed.is-free {
+    background: var(--admin-green-soft);
+    outline: 2px solid var(--settlement-accent);
+    outline-offset: -2px;
 }
 @media (max-width: 720px) {
     .settlement-map-entry:has(.settlement-live-housing) .settlement-template-trigger {
@@ -674,7 +693,7 @@
         min-height: 38px;
     }
 }
-.settlement-preparation-map .settlement-bed.is-layout-match {
+.settlement-preparation-map .is-layout-match {
     outline: 3px solid var(--admin-green);
     outline-offset: -3px;
 }

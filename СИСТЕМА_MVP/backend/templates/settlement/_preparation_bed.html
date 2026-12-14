@@ -16,6 +16,6 @@
         </span>
     </span>
     {% if person.category_label == "ИТР" %}<span class="settlement-bed-itr" aria-hidden="true">ИТР</span>{% endif %}
-    {% if person.shift %}<span class="settlement-bed-shift" aria-hidden="true">{% if person.shift == "day" %}Д{% elif person.shift == "night" %}Н{% endif %}</span>{% endif %}
+    {% if person %}<span class="settlement-bed-shift" aria-hidden="true">{% if person.shift == "day" %}Д{% elif person.shift == "night" %}Н{% else %}?{% endif %}</span>{% endif %}
     <span class="settlement-bed-position">{{ block.label }}{{ bed.position }}</span>
 </button>

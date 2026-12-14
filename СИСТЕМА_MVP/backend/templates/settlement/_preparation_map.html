@@ -1,21 +1,34 @@
 <div class="settlement-preparation-map" data-preparation-map{% if returning %} data-return-layout{% endif %}>
     <div class="settlement-toolbar">
-        <strong>{% if returning %}Прежние места{% else %}План вахты{% endif %} · {{ board.beds|length }}</strong>
-        <label>Общежитие
-            <select data-preparation-dorm-select>
-                {% for dormitory in dormitories %}<option value="{{ dormitory.model.number }}">{{ dormitory.label }}</option>{% endfor %}
-            </select>
-        </label>
-        <label>Этаж
-            <select data-preparation-floor-select>
-                {% for dormitory in dormitories %}{% for floor in dormitory.floors %}
-                    {% if forloop.parentloop.first %}<option value="{{ floor.number }}">{{ floor.number }} этаж</option>{% endif %}
-                {% endfor %}{% endfor %}
-            </select>
-        </label>
-        <label class="settlement-search-field">
-            <input type="search" data-layout-search placeholder="Фамилия / таб. №" aria-label="Поиск по сохранённым местам" autocomplete="off">
-        </label>
+        <strong class="settlement-layout-title">{% if returning %}Прежние места{% else %}План вахты{% endif %} · {{ board.beds|length }}</strong>
+        <fieldset class="settlement-filter-group">
+            <legend>Общежитие</legend>
+            <div class="settlement-filter-buttons">
+                {% for dormitory in dormitories %}
+                    <button type="button" data-layout-dorm="{{ dormitory.model.number }}" aria-pressed="false">{{ dormitory.label }}</button>
+                {% endfor %}
+            </div>
+        </fieldset>
+        <fieldset class="settlement-filter-group">
+            <legend>Этаж</legend>
+            <div class="settlement-filter-buttons compact">
+                {% for floor in dormitories.0.floors %}
+                    <button type="button" data-layout-floor="{{ floor.number }}" aria-pressed="false">{{ floor.number }} этаж</button>
+                {% endfor %}
+            </div>
+        </fieldset>
+        <div class="settlement-map-searches">
+            <label class="settlement-search-field">
+                <input type="search" data-layout-room-search inputmode="numeric" placeholder="№" aria-label="Номер комнаты" autocomplete="off">
+            </label>
+            <label class="settlement-search-field">
+                <input type="search" data-layout-search placeholder="Фамилия / таб. №" aria-label="Поиск по сохранённым местам" autocomplete="off">
+            </label>
+        </div>
+        <div class="settlement-resident-lists">
+            <button type="button" class="settlement-vacancy-trigger" data-layout-vacancies aria-pressed="false"
+                    title="Подсветить свободные койки в плане всех общежитий">Свободные места <b>0</b></button>
+        </div>
         <span data-layout-match role="status" aria-live="polite"></span>
         {% if editable %}
             <span data-preparation-status role="status"></span>
@@ -24,7 +37,7 @@
     <div class="settlement-map-list settlement-preparation-floors">
         {% for dormitory in dormitories %}
             {% for floor in dormitory.floors %}
-                {% include "settlement/_map_floor.html" with dormitory=dormitory floor=floor preparation=True returning=returning editable=editable only %}
+                {% include "settlement/_map_floor.html" with dormitory=dormitory floor=floor legend_prefix=legend_prefix preparation=True returning=returning editable=editable only %}
             {% endfor %}
         {% empty %}<p>Жилфонд пока пуст.</p>{% endfor %}
     </div>

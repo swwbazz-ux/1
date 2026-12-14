@@ -412,7 +412,7 @@
 .settlement-toolbar .settlement-search-field input {font-weight: 500;}
 .settlement-toolbar .settlement-search-field input:not(:focus) { background: var(--admin-panel); }
 .settlement-toolbar .settlement-map-searches { grid-template-columns: 3.4rem minmax(0, 1fr); }
-.settlement-toolbar #settlement-search {
+.settlement-toolbar :is(#settlement-search, [data-layout-room-search]) {
     min-inline-size: 0;
     padding-inline: .35rem;
     text-align: center;
@@ -519,25 +519,25 @@
     transform: translateY(-1px) rotate(45deg);
 }
 
-#settlement-map-list .settlement-room.is-transferred .settlement-bed.is-occupied:not(.is-selected, .is-drop-target) {
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-room.is-transferred .settlement-bed.is-occupied:not(.is-selected, .is-drop-target) {
     border: var(--settlement-line) solid color-mix(in srgb, var(--bed-shift-ink) 44%, var(--admin-line));
     background: color-mix(in srgb, var(--bed-shift-soft) 64%, var(--admin-panel));
 }
 
-#settlement-map-list .settlement-bed.is-occupied.no-photo .settlement-bed-photo-placeholder {
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed.is-occupied.no-photo .settlement-bed-photo-placeholder {
     border: 0;
     background: transparent;
     color: var(--admin-ink);
 }
 
-#settlement-map-list .settlement-bed.is-occupied.no-photo .settlement-bed-avatar-initial {
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed.is-occupied.no-photo .settlement-bed-avatar-initial {
     font-size: clamp(13px, 2.8dvh, calc(21 * var(--settlement-density-unit)));
     font-weight: 700;
     letter-spacing: .025em;
     transform: none;
 }
 
-#settlement-map-list .settlement-bed.is-occupied .settlement-bed-shift:not([hidden]) {
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed.is-occupied .settlement-bed-shift:not([hidden]) {
     border-color: transparent;
     background: var(--bed-shift-soft);
 }

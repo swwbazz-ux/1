@@ -110,6 +110,31 @@ test("vacancy button counts the whole active map independently of the visible fl
     assert.equal(total.textContent, "0");
 });
 
+test("saved watch totals use only transferred places in the selected plan, including hidden floors", () => {
+    const source = read("../settlement-housing-watch.js");
+    const counts = require("node:vm").runInNewContext(
+        source.slice(source.indexOf("function updateLayoutCounts("), source.indexOf('root.querySelectorAll("[data-preparation-map]")')) + "updateLayoutCounts",
+    );
+    function floor(free, occupied, hidden) {
+        const labels = {};
+        const values = {
+            "[data-layout-room]": 2, "[data-layout-room].is-transferred": 1,
+            ".is-transferred .settlement-bed.is-free": free,
+            ".is-transferred .settlement-bed.is-occupied": occupied,
+            ".is-not-transferred .settlement-bed": 6,
+        };
+        return {hidden, labels, querySelectorAll: key => ({length: values[key]}),
+            querySelector: key => (labels[key] = {})};
+    }
+    const first = floor(2, 4, false);
+    const second = floor(5, 1, true);
+    assert.equal(counts([first, second]), 7);
+    assert.equal(first.labels["[data-free-bed-count]"].textContent, 2);
+    assert.equal(second.labels["[data-occupied-bed-count]"].textContent, 1);
+    assert.equal(first.labels["[data-selected-unavailable-bed-count]"].textContent, 6);
+    assert.equal(counts([floor(0, 6, false)]), 0);
+});
+
 test("shift routes come from data attributes of the settlement root", () => {
     [
         "data-clerk-shift-state-url=\"{% url 'settlement_clerk_shift_state' %}\"",
@@ -239,12 +264,12 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.ok(mapIndex < watchIndex && watchIndex < prepIndex && prepIndex < shiftIndex);
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
     assert.equal(versionedScripts?.length, 8);
-    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v17-watch-layout/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v18-compact-layout/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v8-search-profile/);
     assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v75-watch-layout/);
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
-    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v21-watch-layout">/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v22-compact-layout">/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v41-shared-map/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v40/);
 });

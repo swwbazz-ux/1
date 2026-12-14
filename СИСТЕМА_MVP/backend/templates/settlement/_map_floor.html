@@ -7,12 +7,12 @@
             {% if picker %}<span>Выбранный план</span>{% endif %}
             <h2>{{ dormitory.label }} · {{ floor.number }} этаж</h2>
         </div>
-        {% if not picker and not preparation %}
+        {% if not picker %}
             {% include "settlement/_map_floor_summary.html" with inline=True only %}
             <button type="button" class="settlement-floor-legend-toggle" data-floor-legend-toggle
-                    aria-controls="floor-legend-{{ dormitory.model.number }}-{{ floor.number }}" aria-expanded="false">Обозначения</button>
+                    aria-controls="floor-legend-{{ legend_prefix }}{{ dormitory.model.number }}-{{ floor.number }}" aria-expanded="false">Обозначения</button>
         {% endif %}
-        <div class="settlement-shift-legend" aria-label="Обозначения на плане"{% if not picker and not preparation %} id="floor-legend-{{ dormitory.model.number }}-{{ floor.number }}"{% endif %}>
+        <div class="settlement-shift-legend" aria-label="Обозначения на плане"{% if not picker %} id="floor-legend-{{ legend_prefix }}{{ dormitory.model.number }}-{{ floor.number }}"{% endif %}>
             <span><b class="is-day">Д</b> День</span>
             <span><b class="is-night">Н</b> Ночь</span>
             <span><b class="is-unknown">?</b> Смена неизвестна</span>
