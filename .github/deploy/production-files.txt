@@ -1,2 +1,1 @@
-СИСТЕМА_MVP/backend/settlement/fund.py
-СИСТЕМА_MVP/backend/settlement/management/commands/load_physical_fund.py
+СИСТЕМА_MVP/backend/deploy/data_updates/kis5_room19_floor_20261214.py
