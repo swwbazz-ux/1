@@ -1136,7 +1136,7 @@ class AccessLoginTests(TestCase):
 
     def test_admin_employee_card_keeps_selected_role_and_primary_pin_status(self):
         admin_role = Role.objects.create(code='admin', name='Администратор')
-        driver_role = Role.objects.create(code='driver_primary_pin', name='Водитель самосвала')
+        driver_role = self.role
         admin_employee = Employee.objects.create(full_name='Администратор MVP', status=Employee.Status.ACTIVE)
         employee = Employee.objects.create(
             full_name='Водитель с доступом',
@@ -1167,8 +1167,8 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, '2468')
         self.assertContains(response, 'ожидает первого входа')
         self.assertContains(response, 'employee-login-share')
-        expected_start_url = f'http://localhost{reverse("universal_start")}'
-        self.assertEqual(response.context['employee_start_url'], expected_start_url)
+        expected_start_url = 'http://driver.localhost/'
+        self.assertContains(response, f'<span>{expected_start_url}</span>')
         self.assertContains(response, f'data-login-url="{expected_start_url}"', html=False)
         self.assertContains(response, 'Телефон: +79990000000')
         self.assertContains(response, 'Пин код: 246824')

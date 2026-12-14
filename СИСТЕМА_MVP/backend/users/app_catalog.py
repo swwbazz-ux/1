@@ -103,20 +103,34 @@ def _split_host_port(raw_host):
     return host, f':{port}'
 
 
+def _main_site_url(request, path):
+    host, port = _split_host_port(request.get_host())
+    if host.endswith('.localhost'):
+        return f'http://localhost{port}{path}'
+    if host in {'localhost', '127.0.0.1'}:
+        return request.build_absolute_uri(path)
+    return f'https://www.driverform.ru{path}'
+
+
 def role_app_public_url(request, role_code):
     app = get_role_app(role_code)
     if app is None or role_code not in PUBLIC_APP_CATALOG_ROLE_CODES:
         raise KeyError(role_code)
 
-    host, port_suffix = _split_host_port(request.get_host())
-    is_local = host in {'127.0.0.1', 'localhost'} or host.endswith('.localhost')
     if role_code in MAIN_SITE_CATALOG_ROLES:
-        return request.build_absolute_uri(app.start_url) if is_local else role_app_qr_target_url(role_code)
-    if is_local:
+        return _main_site_url(request, app.start_url)
+    host, port_suffix = _split_host_port(request.get_host())
+    if host in {'127.0.0.1', 'localhost'} or host.endswith('.localhost'):
         return f'http://{app.subdomain}.localhost{port_suffix}/'
+    return role_app_qr_target_url(role_code)
 
-    production_domain = 'driverform.ru'
-    return f'https://{app.subdomain}.{production_domain}/'
+
+def employee_login_url(request, role_code):
+    """Для ролей вне публичного каталога используем рабочий экран на основном сайте."""
+    if role_code in PUBLIC_APP_CATALOG_ROLE_CODES:
+        return role_app_public_url(request, role_code)
+    app = get_role_app(role_code)
+    return _main_site_url(request, app.start_url if app else '/')
 
 
 def role_app_qr_target_url(role_code):

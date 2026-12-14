@@ -7,11 +7,12 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.template.loader import render_to_string
-from django.test import TestCase, TransactionTestCase
+from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
+from .app_catalog import employee_login_url
 from .forms import (
     AdminEmployeeEditForm,
     AdminEmployeeForm,
@@ -199,6 +200,60 @@ class UnifiedEmployeeCardTests(TestCase):
         session = self.client.session
         session['employee_access_id'] = access.id
         session.save()
+
+    @override_settings(ALLOWED_HOSTS=['admin.driverform.ru', 'oup.driverform.ru'])
+    def test_login_links_follow_each_pending_access_on_both_cards(self):
+        self.login_as(self.admin_access)
+        clerk, _ = Role.objects.get_or_create(code='settlement_clerk', defaults={'name': 'Делопроизводитель'})
+        for role, pin in [(clerk, '312345'), (self.oup_role, '412345')]:
+            EmployeeAccess.objects.create(employee=self.employee, role=role, access_code=pin,
+                                          primary_code_issued_at=timezone.now())
+        for view, host in [('system_admin_employee_detail', 'admin.driverform.ru'),
+                           ('oup_employee_detail', 'oup.driverform.ru')]:
+            with self.subTest(view=view):
+                response = self.client.get(reverse(view, args=[self.employee.pk]), HTTP_HOST=host, secure=True)
+                self.assertEqual(response.status_code, 200)
+                page = response.content.decode()
+                self.assertNotIn('/start/', ''.join(re.findall('data-login-url="([^"]+)"', page)))
+                self.assertCountEqual(
+                    re.findall(r'data-login-url="([^"]+)"[^>]*data-login-code="([^"]+)"', page),
+                    [('https://www.driverform.ru/clerk/', '312345'), ('https://oup.driverform.ru/', '412345')],
+                )
+                for url in ('https://www.driverform.ru/clerk/', 'https://oup.driverform.ru/'):
+                    self.assertContains(response, f'data-login-share-text><span>{url}</span>')
+
+    @override_settings(ALLOWED_HOSTS=['admin.driverform.ru', 'admin.localhost'])
+    def test_access_links_use_supported_origins(self):
+        request = RequestFactory().get('/', HTTP_HOST='admin.driverform.ru', secure=True)
+        for code, app in ROLE_APPS_BY_CODE.items():
+            with self.subTest(code=code):
+                if code in {'settlement_clerk', 'timekeeper', 'site_manager', 'mechanic'}:
+                    expected = 'https://www.driverform.ru' + app.start_url
+                else:
+                    expected = f'https://{app.subdomain}.driverform.ru/'
+                self.assertEqual(employee_login_url(request, code), expected)
+        self.assertEqual(employee_login_url(request, 'unknown'), 'https://www.driverform.ru/')
+        local = RequestFactory().get('/', HTTP_HOST='admin.localhost:8000')
+        self.assertEqual(employee_login_url(local, 'settlement_clerk'), 'http://localhost:8000/clerk/')
+        self.assertEqual(employee_login_url(local, 'driver'), 'http://driver.localhost:8000/')
+
+    def test_role_change_keeps_edited_access_and_its_own_link(self):
+        self.login_as(self.admin_access)
+        person = Employee.objects.create(full_name='Тест двух ролей', status=Employee.Status.ACTIVE)
+        for code, name, pin in [('settlement_clerk', 'Делопроизводитель', '312345'),
+                                ('dispatcher', 'Диспетчер', '412345')]:
+            role, _ = Role.objects.get_or_create(code=code, defaults={'name': name})
+            edited = EmployeeAccess.objects.create(employee=person, role=role, access_code=pin,
+                                                   primary_code_issued_at=timezone.now())
+        response = self.client.post(reverse('system_admin_change_access_role', args=[edited.pk]),
+                                    {'role': self.oup_role.pk}, follow=True)
+        self.assertEqual(response.context['current_role_access'].pk, edited.pk)
+        self.assertEqual(response.context['employee_accesses'][0].pk, edited.pk)
+        self.assertContains(response, 'data-login-url="https://oup.driverform.ru/"')
+        self.assertContains(response, 'data-login-url="https://www.driverform.ru/clerk/"')
+        self.assertNotContains(response, 'https://dispatcher.driverform.ru/')
+        edited.refresh_from_db()
+        self.assertEqual(edited.access_code, '412345')
 
     def watch_heading(self, employee):
         response = self.client.get(reverse('system_admin_employee_detail', args=(employee.pk,)))

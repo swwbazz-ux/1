@@ -127,6 +127,7 @@ from .app_catalog import (
     PUBLIC_APP_CATALOG_ROLES,
     app_catalog_public_url,
     app_catalog_items,
+    employee_login_url,
     role_app_qr_asset_path,
 )
 from .active_role import (
@@ -3751,15 +3752,20 @@ def system_admin_employee_detail_view(request, employee_id):
     else:
         form = AdminEmployeeEditForm(instance=employee)
 
-    employee_accesses = employee.accesses.select_related('role').order_by('role__name')
-    current_role_access = (
-        employee_accesses
-        .filter(is_active=True)
-        .exclude(status=EmployeeAccess.Status.DEACTIVATED)
-        .order_by('status', 'role__name')
-        .first()
-        or employee_accesses.first()
+    employee_accesses = list(employee.accesses.select_related('role').order_by('role__name'))
+    # После смены роли алфавитный порядок может измениться. Сохраняем выбранный доступ.
+    selected_id = request.GET.get('edit_access')
+    active_accesses = [item for item in employee_accesses
+                       if item.is_active and item.status != EmployeeAccess.Status.DEACTIVATED]
+    current_role_access = min(
+        active_accesses,
+        key=lambda item: (str(item.pk) != selected_id, item.status),
+        default=employee_accesses[0] if employee_accesses else None,
     )
+    if current_role_access and selected_id == str(current_role_access.pk):
+        employee_accesses.sort(key=lambda item: item.pk != current_role_access.pk)
+    for employee_access in employee_accesses:
+        employee_access.login_url = employee_login_url(request, employee_access.role.code)
     role_form_initial = {'role': current_role_access.role_id} if current_role_access else None
     active_equipment_assignment = get_active_equipment_assignment(employee)
     effective_employee_specialization = effective_specialization(employee)
@@ -3797,7 +3803,6 @@ def system_admin_employee_detail_view(request, employee_id):
                 and work_assignment_role.code in WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES
             ),
             'effective_specialization': effective_employee_specialization,
-            'employee_start_url': request.build_absolute_uri(reverse('universal_start')),
             'temporary_work_transfers': (
                 employee.temporary_work_transfers
                 .select_related(
@@ -3820,6 +3825,12 @@ def system_admin_employee_detail_view(request, employee_id):
             )[:10],
         },
     )
+
+
+def _redirect_to_edited_access(request, employee_access):
+    url = reverse('system_admin_employee_detail', args=[employee_access.employee_id],
+                  query={'edit_access': employee_access.pk})
+    return redirect_after_admin_action(request, url)
 
 
 def system_admin_generate_access_view(request, employee_id):
@@ -3871,6 +3882,7 @@ def system_admin_generate_access_view(request, employee_id):
                 )
                 log_admin_action(access.employee, 'Выдан новый первичный пинкод', employee_access, new_value='PIN изменён')
             messages.success(request, f'Новый первичный пинкод: {code}')
+            return _redirect_to_edited_access(request, employee_access)
     return redirect_after_admin_action(request, 'system_admin_employee_detail', employee_id=employee.id)
 
 
@@ -3957,7 +3969,7 @@ def system_admin_change_access_role_view(request, access_id):
         request,
         f'Роль изменена: {old_role.name} → {new_role.name}. PIN и пароль сохранены.{assignment_note}',
     )
-    return redirect_after_admin_action(request, 'system_admin_employee_detail', employee_id=employee_id)
+    return _redirect_to_edited_access(request, employee_access)
 
 
 @require_POST

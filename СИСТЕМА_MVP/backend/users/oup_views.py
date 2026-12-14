@@ -23,6 +23,7 @@ from .employee_access_locks import (
     lock_employee_access_plan,
 )
 from .excavator_machine_access import personnel_accesses_only, personnel_only
+from .app_catalog import employee_login_url
 from .live_monitor import presence_by_employee_id
 from .models import (
     AdminActionLog,
@@ -742,6 +743,7 @@ def oup_employee_detail_view(request, employee_id):
     employee_presence = presence_by_employee_id([employee.id]).get(employee.id)
     for employee_access in employee_accesses:
         employee_access.presence = employee_presence
+        employee_access.login_url = employee_login_url(request, employee_access.role.code)
     work_assignment_role = (
         active_equipment_assignment.role
         if active_equipment_assignment

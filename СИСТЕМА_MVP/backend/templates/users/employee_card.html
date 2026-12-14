@@ -513,8 +513,8 @@
                                     <p>{% if item.status == "not_activated" and item.primary_code_issued_at %}ожидает первого входа{% elif item.status == "activated" %}Пинкод активирован{% elif item.status == "blocked" %}Доступ заблокирован{% else %}Доступ отключен{% endif %}</p>
                                     <small class="employee-presence-summary{% if item.presence %} is-{{ item.presence.status }}{% endif %}">{% if item.presence %}<i class="employee-presence-dot is-{{ item.presence.status }}"></i>{{ item.presence.label }} · {% endif %}Последний вход: {{ item.last_login_at|date:"d.m.Y H:i"|default:"—" }}{% if item.presence.last_seen_at %} · связь: {{ item.presence.last_seen_at|date:"d.m.Y H:i" }}{% endif %}</small>
                                     {% if item.status == "not_activated" and item.primary_code_issued_at %}
-                                        <div class="employee-card-login-share employee-login-share" data-login-share data-login-url="{{ employee_start_url }}" data-login-phone="{{ employee.phone|default:'—' }}" data-login-code="{{ item.access_code }}">
-                                            <div data-login-share-text><span>{{ employee_start_url }}</span><span>Телефон: {{ employee.phone|default:"—" }}</span><span>Пин код: {{ item.access_code }}</span></div>
+                                        <div class="employee-card-login-share employee-login-share" data-login-share data-login-url="{{ item.login_url }}" data-login-phone="{{ employee.phone|default:'—' }}" data-login-code="{{ item.access_code }}">
+                                            <div data-login-share-text><span>{{ item.login_url }}</span><span>Телефон: {{ employee.phone|default:"—" }}</span><span>Пин код: {{ item.access_code }}</span></div>
                                             <div><button type="button" data-login-copy>Скопировать</button><button type="button" data-login-share-button>Отправить</button></div>
                                         </div>
                                     {% endif %}
