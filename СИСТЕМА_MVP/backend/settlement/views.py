@@ -89,7 +89,7 @@ from .resolver import resolve_ready_arrivals
 from .cohort_readiness import build_arrival_roster_cohort_overview, build_arrival_roster_cohort_readiness
 from .current_housing_draft import CurrentHousingDraft, CurrentHousingDraftStorage
 from .preparation_extensions import (
-    preparation_extension_review, preparation_extension_storage, read_preparation_extensions,
+    change_extension_status, preparation_extension_review, preparation_extension_storage, read_preparation_extensions,
     update_extension_dates,
 )
 from .preparation_people import WATCH_GROUPS
@@ -1721,7 +1721,8 @@ def next_housing_import_view(request):
     form = PreviousHousingWorkbookForm(request.POST if uploading else None, request.FILES if uploading else None)
     uploading_extensions = action == 'preview_extensions'
     saving_dates = action == 'save_extension_dates'
-    if uploading_extensions or saving_dates:
+    changing_extension = action in ('cancel_extension', 'restore_extension')
+    if uploading_extensions or saving_dates or changing_extension:
         source = 'extensions'
     extension_form = PreparationExtensionWorkbookForm(
         request.POST if uploading_extensions else None,
@@ -1773,7 +1774,7 @@ def next_housing_import_view(request):
                 draft = legacy.load()
             if source == 'arrivals' and board:
                 saved_previous = previous_storage.load()
-            if saving_dates:
+            if saving_dates or changing_extension:
                 if not board or request.POST.get('preparation_id') != str(board.pk):
                     raise ValidationError('Карта следующего заезда изменилась. Откройте свежий список.')
                 extension_storage = preparation_extension_storage(board)
@@ -1783,7 +1784,18 @@ def next_housing_import_view(request):
                     ).first()
                     if not current:
                         raise ValidationError('Карта следующего заезда изменилась. Откройте свежий список.')
-                    updated, ready, placed = update_extension_dates(current, extension_storage.load(), draft, request.POST)
+                    latest = extension_storage.load()
+                    if changing_extension:
+                        message = change_extension_status(current, latest, draft, request.POST, access)
+                        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                            return JsonResponse({'message': message, 'html': render_to_string(
+                                'settlement/_preparation_extensions.html', {
+                                    'preparation': current, 'extension_review': preparation_extension_review(current, latest, draft),
+                                }, request=request,
+                            )})
+                        messages.success(request, message)
+                        return redirect(reverse('next_housing_import') + '?source=extensions')
+                    updated, ready, placed = update_extension_dates(current, latest, draft, request.POST)
                     extension_storage.save(updated)
                 result = [f'Даты сохранены. Сотрудников — {ready + placed}.']
                 if ready:
@@ -1856,6 +1868,8 @@ def next_housing_import_view(request):
     except OSError:
         error = 'Не удалось открыть или записать черновик. Повторите попытку.'
         status = 503
+    if changing_extension and error and request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return JsonResponse({'error': error}, status=status)
     if draft and not draft.review.get('guided'):
         form.initial['as_of'] = draft.as_of
     if source == 'extensions' and error:
@@ -4057,9 +4071,11 @@ def settlement_bed_checkin_people_view(request):
         person.update(profiles.get(employee_id) or {
             'schedule': '', 'brigade': None, 'watch_label': '', 'watch_matches': None,
         })
-        person['can_pick'] = (employee_id not in excluded and
-                              board.arrival_decisions.get(str(employee_id), {}).get('coming') is not False)
+        decision = board.arrival_decisions.get(str(employee_id), {})
+        person['can_pick'] = employee_id not in excluded and decision.get('coming') is not False
         person['pick_reason'] = '' if person['can_pick'] else PREPARATION_EXCLUDED_MESSAGE
+        if decision.get('housing_reason') == 'extension_cancelled':
+            person['pick_reason'] = 'На межвахте. Вернуть можно в разделе «Продлёнщики».'
     return JsonResponse({'results': people})
 
 

@@ -257,7 +257,10 @@ def assign_preparation_bed(*, board_id, data):
         )).first()
         if employee is None:
             raise ValidationError('Выберите действующего сотрудника из справочника.')
-        if board.arrival_decisions.get(str(employee.pk), {}).get('coming') is False:
+        decision = board.arrival_decisions.get(str(employee.pk), {})
+        if decision.get('housing_reason') == 'extension_cancelled':
+            raise ValidationError('Сотрудник на межвахте. Верните его в разделе «Продлёнщики».')
+        if decision.get('coming') is False:
             raise ValidationError('Замначальника отметил «Не заезжает». Сначала уточните заезд.')
         if any(seat['employee'] == employee.pk for key, seat in board.beds.items() if key != code):
             raise ValidationError('Этот сотрудник уже есть на другой койке в плане.')

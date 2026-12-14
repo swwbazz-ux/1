@@ -1,7 +1,7 @@
 <section id="preparation-extensions" class="arrival-import__panel extension-guide" aria-labelledby="preparation-extensions-title">
   {% if not extension_review or show_extension_upload %}
   <h2 id="preparation-extensions-title">Кто остаётся на следующую вахту?</h2>
-  {% if extension_review %}<p>При замене Excel даты, введённые вручную, придётся указать заново. Назначенные койки сохранятся.</p>{% endif %}
+  {% if extension_review %}<p>При замене Excel даты, введённые вручную, придётся указать заново. Назначенные койки и отметки о межвахте сохранятся.</p>{% endif %}
   <ol class="arrival-import__steps" aria-label="Как загрузить продлёнщиков">
     <li aria-current="step">Выберите файл</li><li>Проверьте результат</li><li>Подберите койки</li>
   </ol>
@@ -51,9 +51,10 @@
     </div>
     <a class="arrival-import__secondary" href="{% url 'settlement_map' %}?mode=next">Показать на карте</a>
   </div>
+  <div class="extension-notice" data-extension-notice role="status" hidden></div>
   <div class="extension-guide__groups" aria-label="Результат сверки продлёнщиков">
     {% for group in extension_review.groups %}
-    <details class="extension-group extension-group--{{ group.status }}"{% if group.status == 'ready' or group.status == 'dates' or extension_review.groups|length == 1 or group.status == 'review' and not extension_review.counts.ready %} open{% endif %}>
+    <details data-extension-group="{{ group.status }}"{% if group.status == 'off_watch' %} id="off-watch"{% endif %} class="extension-group extension-group--{{ group.status }}"{% if group.status == 'ready' or group.status == 'dates' or extension_review.groups|length == 1 or group.status == 'review' and not extension_review.counts.ready %} open{% endif %}>
       <summary><span class="extension-group__count">{{ group.rows|length }}</span> <strong>{{ group.label }}</strong></summary>
       {% if group.status == 'dates' %}
       <form method="post" id="extension-dates" class="extension-dates">
@@ -67,23 +68,53 @@
       {% endif %}
       <ul>
         {% for row in group.rows %}
-        <li{% if row.status == 'dates' %} class="extension-date-row"{% endif %}>
-          <div><strong>{{ row.person.full_name|default:row.name }}</strong>
+        <li class="extension-row" data-extension-employee="{{ row.person.id }}">
+          <div class="extension-row__info">
+            <strong>{{ row.person.full_name|default:row.name }}</strong>
             {% if row.person.personnel_number %}{% include "settlement/_personnel_number.html" with number=row.person.personnel_number only %}{% endif %}
             {% if row.person.brigade_number %}<small>Бригада №{{ row.person.brigade_number }}</small>{% endif %}
+            {% if row.status == 'dates' %}
+              <small>В Excel — {{ row.period|default:"срок не указан" }} · {% if row.has_bed %}Койка уже назначена{% else %}После сохранения выберите койку{% endif %}</small>
+            {% elif row.status == 'off_watch' %}
+              <small>{{ row.reason }}</small>
+            {% else %}
+              {% if row.status != 'ready' %}<div>{{ row.reason }}</div>{% endif %}
+              <small>{{ row.sheet }} · строка {{ row.line }} · {{ row.approval|default:"Согласование не указано" }} · {% if row.ends_on %}{% if row.starts_on %}с {{ row.starts_on|date:"d.m.Y" }} {% endif %}по {{ row.ends_on|date:"d.m.Y" }}{% else %}{{ row.period|default:"Срок не указан" }}{% endif %}</small>
+            {% endif %}
           </div>
           {% if row.status == 'dates' %}
             <label>Остаётся по
               <input form="extension-dates" name="{{ row.date_field }}" type="date" min="{{ extension_review.earliest|date:'Y-m-d' }}" aria-label="Остаётся по — {{ row.person.full_name }}">
             </label>
-            <small>В Excel — {{ row.period|default:"срок не указан" }} · {% if row.has_bed %}Койка уже назначена{% else %}После сохранения выберите койку{% endif %}</small>
           {% elif row.status == 'ready' %}
             <a class="arrival-import__primary" href="{% url 'settlement_map' %}?mode=next&amp;extension_person={{ row.person.id }}">Выбрать койку</a>
-          {% else %}
-            <div>{{ row.reason }}</div>
           {% endif %}
-          {% if row.status != 'dates' %}
-            <small>{{ row.sheet }} · строка {{ row.line }} · {{ row.approval|default:"Согласование не указано" }} · {% if row.ends_on %}{% if row.starts_on %}с {{ row.starts_on|date:"d.m.Y" }} {% endif %}по {{ row.ends_on|date:"d.m.Y" }}{% else %}{{ row.period|default:"Срок не указан" }}{% endif %}</small>
+          {% if row.cancel_hint %}<small>{{ row.cancel_hint }}</small>{% endif %}
+          {% if row.can_cancel or row.status == 'off_watch' %}
+            <form method="post" data-extension-decision>
+              {% csrf_token %}
+              <input type="hidden" name="preparation_id" value="{{ preparation.pk }}">
+              <input type="hidden" name="revision" value="{{ extension_review.revision }}">
+              <input type="hidden" name="board_revision" value="{{ preparation.revision }}">
+              <input type="hidden" name="employee" value="{{ row.person.id }}">
+              {% if row.status == 'off_watch' %}
+                <input type="hidden" name="action" value="restore_extension">
+                <button class="arrival-import__secondary" type="submit" aria-label="Вернуть с межвахты — {{ row.person.full_name }}">Вернуть с межвахты</button>
+              {% else %}
+                <input type="hidden" name="action" value="cancel_extension">
+                <button class="arrival-import__secondary extension-leave" type="button" data-extension-leave aria-label="На межвахту — {{ row.person.full_name }}">На межвахту</button>
+                <dialog class="extension-confirm" aria-label="Отправить на межвахту?">
+                  <h3>Отправить на межвахту?</h3>
+                  <strong>{{ row.person.full_name }}</strong>
+                  <p>Продление на эту вахту отменится.{% if row.has_bed %} Койка в плане освободится.{% endif %}{% if row.also_arriving %} Сотрудник также указан в списке заезда. Проверьте, что он уезжает.{% endif %} Действующее расселение сохранится.</p>
+                  <div class="arrival-import__actions">
+                    <button class="arrival-import__secondary" type="button" data-extension-close autofocus>Отмена</button>
+                    <button class="arrival-import__secondary extension-leave" type="submit">Отправить на межвахту</button>
+                  </div>
+                </dialog>
+              {% endif %}
+              <span role="alert" hidden></span>
+            </form>
           {% endif %}
           {% if row.corrected and row.date_field %}
             <details>

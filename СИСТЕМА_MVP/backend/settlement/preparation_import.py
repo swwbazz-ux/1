@@ -264,7 +264,8 @@ def preparation_queue(board, draft=None):
         if employee and not current['verify_identity'] and (
             board.arrival_decisions.get(str(employee['id']), {}).get('coming') is False
         ):
-            excluded.append({**current, 'deputy_declined': True})
+            cancelled = board.arrival_decisions[str(employee['id'])].get('housing_reason') == 'extension_cancelled'
+            excluded.append({**current, 'deputy_declined': True, 'extension_cancelled': cancelled})
             continue
         current['choices'] = [
             {**person, 'assigned': person['id'] in seats} for person in row['choices']

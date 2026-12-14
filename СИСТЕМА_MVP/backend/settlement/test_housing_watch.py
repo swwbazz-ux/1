@@ -1064,6 +1064,85 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             'extension-workbook': SimpleUploadedFile('extensions.xlsx', data.getvalue()),
         }, follow=True)
 
+    def test_extension_leave_is_board_scoped_and_reversible_after_excel_replacement(self):
+        board = self.create_board()
+        current = list(EmployeeBedOccupancy.objects.values())
+        person = self._employee('Продлёнов Тестовый Сотрудник', personnel_number='77210')
+        rows = [[person.full_name, board.arrival_until, 'согласован', person.personnel_number],
+                [self.unnumbered.full_name, 'на вахту', 'согласовано', self.unnumbered.personnel_number]]
+        first, second = (bed.stable_id for bed in self.beds[:2])
+        board.beds = {first: {'employee': person.pk, 'shift': 'day'},
+                      second: {'employee': self.person.pk, 'shift': 'night'}}
+        board.save(update_fields=['beds'])
+        page = self.extension_upload(board, rows)
+        self.assertContains(page, 'data-extension-leave', count=2)
+        url = reverse('next_housing_import') + '?source=extensions'
+        payload = {'preparation_id': board.pk, 'revision': page.context['extension_review']['revision'],
+                   'board_revision': board.revision, 'employee': person.pk, 'action': 'cancel_extension'}
+        for bad in ({'employee': self.person.pk}, {'revision': 'stale'}, {'board_revision': -1},
+                    {'preparation_id': -1}, {'action': 'restore_extension'}):
+            self.assertEqual(self.client.post(url, {**payload, **bad}).status_code, 400)
+        with patch('assignments.models.CrewPlanSlot.objects.filter') as slots:
+            slots.return_value.filter.return_value.exists.return_value = True
+            response = self.client.post(url, payload, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+            self.assertIn('назначен на технику', response.json()['error'])
+        board.refresh_from_db()
+        self.assertIn(first, board.beds)
+        result = self.client.post(url, payload, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertIn('Койка в плане освобождена', result.json()['message'])
+        self.assertIn('Вернуть с межвахты', result.json()['html'])
+        board.refresh_from_db()
+        self.assertIs(board.arrival_decisions[str(person.pk)]['coming'], False)
+        self.assertEqual(board.beds, {second: {'employee': self.person.pk, 'shift': 'night'}})
+        self.assertEqual(self.client.post(url, payload).status_code, 400)
+        page = self.extension_upload(board, rows)
+        self.assertEqual(page.context['extension_review']['counts'], {'off_watch': 1, 'dates': 1})
+        mapped = self.client.get(reverse('settlement_map'), {'mode': 'next', 'extension_person': person.pk})
+        self.assertIsNone(mapped.context['extension_pick'])
+        self.assertEqual(mapped.context['listed_extension_ids'], [self.unnumbered.pk])
+        search = self.client.get(reverse('settlement_bed_checkin_people'), {
+            'q': person.personnel_number, 'preparation': board.pk,
+        }).json()['results']
+        self.assertFalse(search[0]['can_pick'])
+        self.assertIn('На межвахте', search[0]['pick_reason'])
+        self.assertEqual(self.client.post(reverse('settlement_preparation_bed', args=[board.pk]), {
+            'employee': person.pk, 'revision': board.revision, 'bed': first,
+        }).status_code, 409)
+        restore = {**payload, 'action': 'restore_extension', 'board_revision': board.revision}
+        self.assertEqual(self.client.post(url, restore).status_code, 400)
+        restore['revision'] = page.context['extension_review']['revision']
+        page = self.client.post(url, restore, follow=True)
+        self.assertContains(page, f'extension_person={person.pk}')
+        board.refresh_from_db()
+        self.assertNotIn(first, board.beds)
+        self.assertNotIn(str(person.pk), board.arrival_decisions)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), current)
+
+    def test_off_watch_without_bed_rejects_duplicate_declined_or_unmatched_extension(self):
+        board = self.create_board()
+        person = self._employee('Продлёнов Тестовый Сотрудник', personnel_number='77210')
+        other = self._employee('Проверков Тестовый Сотрудник', personnel_number='77211')
+        duplicate = [other.full_name, board.arrival_until, 'согласован', other.personnel_number]
+        rows = [[person.full_name, 'на вахту', 'согласован', person.personnel_number],
+                [self.person.full_name, board.arrival_until, 'не согласовано', self.person.personnel_number],
+                duplicate, duplicate, ['Нет Такого', '', 'согласован', '']]
+        page = self.extension_upload(board, rows)
+        self.assertContains(page, 'data-extension-leave', count=1)
+        url = reverse('next_housing_import') + '?source=extensions'
+        data = {'preparation_id': board.pk, 'revision': page.context['extension_review']['revision'],
+                'board_revision': board.revision, 'employee': person.pk, 'action': 'cancel_extension'}
+        for pk in (other.pk, self.person.pk, -1):
+            self.assertEqual(self.client.post(url, {**data, 'employee': pk}).status_code, 400)
+        page = self.client.post(url, data, follow=True)
+        self.assertContains(page, 'На межвахте')
+        self.assertNotContains(page, 'form="extension-dates"')
+        board.refresh_from_db()
+        page = self.extension_upload(board, [duplicate])
+        self.assertContains(page, 'В новом файле сотрудника нет')
+        self.assertContains(page, 'Вернуть с межвахты')
+        self.assertEqual(len(page.context['extension_review']['rows']), 1)
+        self.assertEqual(board.beds, {})
+
     def test_extension_excel_is_independent_and_flags_rows_for_review(self):
         board = self.create_board()
         original = list(EmployeeBedOccupancy.objects.values())

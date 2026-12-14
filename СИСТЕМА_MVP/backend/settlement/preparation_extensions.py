@@ -14,6 +14,7 @@ from rotations.arrival_roster_parser import validate_xlsx_archive
 from users.excavator_machine_access import personnel_only
 from users.models import Employee
 
+from .preparation_people import WATCH_GROUPS
 from .current_housing_draft import CurrentHousingDraftStorage
 from .current_housing_import import _date, _name_key, _short_date, _text
 
@@ -157,6 +158,9 @@ def preparation_extension_review(board, draft, arrivals):
         and row['key'] not in arrivals.review.get('excluded_keys', ())
     } if arrivals and arrivals.review.get('guided') else set()
     placed = {seat['employee'] for seat in board.beds.values() if seat.get('employee')}
+    # A replacement workbook must not silently undo an operator's decision.
+    off_watch = {int(pk) for pk, decision in board.arrival_decisions.items()
+                 if decision.get('housing_reason') == 'extension_cancelled' and decision['coming'] is False}
     grouped_rows = defaultdict(list)
     earliest = max(board.arrival_from, production_work_date())
     for index, row in enumerate(rows):
@@ -167,7 +171,19 @@ def preparation_extension_review(board, draft, arrivals):
             row['end'] = manual['date']
             row['corrected'] = True
         status, reason = 'review', ''
-        if approval in _DECLINED:
+        unique = bool(person and occurrences[person['id']] == 1)
+        decision = board.arrival_decisions.get(str(person['id'])) if person else None
+        if unique and decision and approval in _APPROVED:
+            if decision['coming'] is True:
+                row['cancel_hint'] = 'Заезд подтверждён в расстановке. Согласуйте отмену с замначальника.'
+            elif decision['coming'] is None:
+                label = WATCH_GROUPS.get(decision.get('housing_reason'), WATCH_GROUPS['defer'])
+                row['cancel_hint'] = f'Сначала верните сотрудника из раздела «{label}» на карте заезда.'
+        if person and person['id'] in off_watch:
+            status, reason = 'off_watch', 'Продление отменено. Койка в плане не назначена.'
+        elif decision and decision['coming'] is False:
+            status, reason = 'declined', 'В расстановке отмечено «Не заезжает».'
+        elif approval in _DECLINED:
             status, reason = 'declined', 'В файле указан отказ.'
         elif approval not in _APPROVED:
             reason = 'В Excel нет решения. После согласования внесите его в файл и нажмите «Заменить Excel».'
@@ -192,18 +208,28 @@ def preparation_extension_review(board, draft, arrivals):
         row.update(
             status=status, reason=reason,
             has_bed=bool(person and person['id'] in placed),
-            listed=bool(person and approval in _APPROVED and occurrences[person['id']] == 1
+            can_cancel=unique and not decision and approval in _APPROVED,
+            also_arriving=bool(person and person['id'] in arriving),
+            listed=bool(unique and status not in ('off_watch', 'declined') and approval in _APPROVED
                         and (not row['end'] or row['end'] >= board.arrival_from.isoformat())),
             starts_on=date.fromisoformat(row['start']) if row['start'] else None,
             ends_on=date.fromisoformat(row['end']) if row['end'] else None,
         )
         grouped_rows[status].append(row)
+    missing = off_watch.difference(occurrences)
+    if missing:
+        for person in Employee.objects.filter(pk__in=missing).values('id', 'full_name', 'personnel_number', 'brigade_number'):
+            grouped_rows['off_watch'].append({
+                'status': 'off_watch', 'person': person, 'name': person['full_name'],
+                'reason': 'В новом файле сотрудника нет. Возврат снимет отметку о межвахте.',
+            })
     groups = [
         {'status': status, 'label': label, 'rows': grouped_rows[status]}
         for status, label in (
             ('ready', 'Выбрать койку'), ('dates', 'Укажите дату окончания продления'),
             ('review', 'Проверьте данные в списке'),
             ('placed', 'Койки на следующую вахту назначены'), ('declined', 'Продление не согласовано'),
+            ('off_watch', 'На межвахте'),
         )
         if status in grouped_rows
     ]
@@ -212,6 +238,43 @@ def preparation_extension_review(board, draft, arrivals):
         'revision': draft.revision, 'earliest': earliest,
         'counts': {status: len(items) for status, items in grouped_rows.items()},
     }
+
+
+def change_extension_status(board, draft, arrivals, data, access):
+    """Caller holds the arrival file, extension file and draft board locks."""
+    from assignments.models import CrewPlanSlot
+    from django.db.models import Q
+    from django.utils import timezone
+
+    if not draft or data.get('revision') != draft.revision or data.get('board_revision') != str(board.revision):
+        raise ValidationError('Список или план изменился. Обновите страницу и проверьте сотрудника.')
+    review = preparation_extension_review(board, draft, arrivals)
+    key = data.get('employee')
+    restoring = data.get('action') == 'restore_extension'
+    row = next((row for group in review['groups'] for row in group['rows']
+                if row.get('person') and str(row['person']['id']) == key
+                and (row['status'] == 'off_watch' if restoring else row.get('can_cancel'))), None)
+    if not row:
+        raise ValidationError('Проверьте сотрудника и статус продления. Список изменился.')
+    pk = row['person']['id']
+    name = row['person']['full_name']
+    if restoring:
+        del board.arrival_decisions[key]
+        message = f'{name} — отметка о межвахте снята. Койка автоматически не назначается.'
+    else:
+        if CrewPlanSlot.objects.filter(plan__housing_preparation=board).filter(
+            Q(employee_id=pk) | Q(secondary_employee_id=pk) | Q(reported_employee_id=pk)
+        ).exists():
+            raise ValidationError('Сотрудник назначен на технику. Сначала снимите его с техники в плане заезда.')
+        board.arrival_decisions[key] = {
+            'coming': False, 'housing_reason': 'extension_cancelled',
+            'actor': access.pk, 'at': timezone.now().isoformat(),
+        }
+        board.beds = {code: seat for code, seat in board.beds.items() if seat.get('employee') != pk}
+        message = f'{name} — на межвахте.' + (' Койка в плане освобождена.' if row['has_bed'] else '')
+    board.revision += 1
+    board.save(update_fields=['arrival_decisions', 'beds', 'revision'])
+    return message
 
 
 def update_extension_dates(board, draft, arrivals, data):

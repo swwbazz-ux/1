@@ -75,7 +75,9 @@
     {% for row in preparation_queue.excluded %}
         <li>
             <span>{{ row.name }}{% if row.excel_number %} · Таб. № {{ row.excel_number }}{% endif %}</span>
-            {% if row.deputy_declined %}
+            {% if row.extension_cancelled %}
+            <a href="{% url 'next_housing_import' %}?source=extensions#off-watch">На межвахте · Вернуть в «Продлёнщиках»</a>
+            {% elif row.deputy_declined %}
             <span>Отмечен в расстановке. Вернуть можно в разделе «Без техники».</span>
             {% else %}
             <button type="button" class="settlement-auto-preview-trigger"
