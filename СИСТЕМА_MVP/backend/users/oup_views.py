@@ -963,19 +963,38 @@ def oup_employee_access_deactivate_view(request, access_id):
     return redirect('oup_employee_detail', employee_id=employee_id)
 
 
-def oup_employee_dismiss_view(request, employee_id):
+def can_admin_dismiss_employee(request, access, employee):
+    return (
+        _administrator_access_id(access) is not None
+        and not getattr(request, 'observer_mode', False)
+        and role_session_state(request, access)['is_active']
+        and employee.pk != access.employee_id
+        and not employee.is_protected
+        and not _employee_is_read_only(employee)
+    )
+
+
+@never_cache
+@require_http_methods(['GET', 'POST'])
+def oup_employee_dismiss_view(request, employee_id, *, from_admin=False):
     access = require_oup_access(request)
-    if not access:
+    if not access or (from_admin and (
+        _administrator_access_id(access) is None or getattr(request, 'observer_mode', False)
+    )):
         return redirect('role_home')
     employee = get_object_or_404(personnel_only(Employee.objects.all()), id=employee_id)
+    detail_url = reverse('system_admin_employee_detail' if from_admin else 'oup_employee_detail', args=[employee.id])
     if employee.pk == access.employee_id:
         messages.error(request, 'Нельзя оформить собственное увольнение.')
-        return redirect('oup_employee_detail', employee_id=employee.id)
+        return redirect(detail_url)
+    if employee.is_protected:
+        messages.error(request, 'Нельзя оформить увольнение защищённого сотрудника.')
+        return redirect(detail_url)
     if _employee_is_read_only(employee):
         messages.info(request, 'Сотрудник уже исключен из текущих рабочих списков.')
-        return redirect('oup_employee_detail', employee_id=employee.id)
+        return redirect(detail_url)
     if not _require_open_shift(request, access):
-        return redirect('oup_employee_detail', employee_id=employee.id)
+        return redirect(detail_url)
 
     blockers = employee_dismissal_blockers(employee)
     if request.method == 'POST':
@@ -996,12 +1015,15 @@ def oup_employee_dismiss_view(request, employee_id):
                     request,
                     f'{employee.full_name} уволен и исключен из текущих рабочих списков. История сохранена.',
                 )
-                return redirect('oup_dismissed_employees')
+                return redirect(detail_url if from_admin else 'oup_dismissed_employees')
     else:
-        form = OupDismissEmployeeForm(employee=employee)
+        initial = {'dismissed_at': employee.dismissed_at} if from_admin and employee.dismissed_at else {}
+        form = OupDismissEmployeeForm(employee=employee, initial=initial)
 
-    context = _oup_base_context(access, active_nav='employees')
+    context = {'access': access} if from_admin else _oup_base_context(access, active_nav='employees')
     context.update({
+        'from_admin': from_admin,
+        'detail_url': detail_url,
         'employee': employee,
         'employee_presence': application_presence_by_employee_ids([employee.pk]).get(employee.pk),
         'form': form,

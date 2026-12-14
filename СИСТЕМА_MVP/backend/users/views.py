@@ -3660,6 +3660,7 @@ def _correct_employee_card_schedule(employee, cleaned_data, actor):
 
 def system_admin_employee_detail_view(request, employee_id):
     from .deputy_seat_views import deputy_panel
+    from .oup_views import can_admin_dismiss_employee
     from settlement.card_residence import employee_current_residence_label
 
     access = require_admin_access(request)
@@ -3789,6 +3790,7 @@ def system_admin_employee_detail_view(request, employee_id):
                 )
                 .order_by('-requested_at')[:8]
             ),
+            'can_admin_dismiss_employee': can_admin_dismiss_employee(request, access, employee),
             'can_restore_employee': (
                 employee.status in ADMIN_RESTORABLE_EMPLOYEE_STATUSES
                 or not employee.is_active

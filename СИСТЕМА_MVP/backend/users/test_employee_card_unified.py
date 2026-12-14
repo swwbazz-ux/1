@@ -695,6 +695,11 @@ class UnifiedEmployeeCardTests(TestCase):
 
         for template_path in templates:
             template = template_path.read_text(encoding='utf-8')
+            if template_path.name == 'employee_card.html':
+                self.login_as(self.admin_access)
+                response = self.client.get(reverse('system_admin_employee_detail', args=[self.employee.pk]))
+                self.assertEqual(response.status_code, 200)
+                template = response.content.decode()
             if re.match(r'{% extends "users/system_admin_[^"]+\.html" %}', template):
                 template = render_to_string(f'users/{template_path.name}', {'access': self.admin_access})
             matches = re.findall(

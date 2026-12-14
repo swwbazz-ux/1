@@ -1,0 +1,27 @@
+<header class="admin-console-header" aria-label="Административная шапка">
+    <section class="admin-console-identity">
+        {% include "users/includes/system_admin_avatar.html" %}
+        <span>
+            <strong>{{ access.employee.full_name }}</strong>
+            <em>Системный администратор</em>
+        </span>
+    </section>
+    <section class="admin-console-main">
+        <div class="admin-console-title">
+            <span>Админка MVP</span>
+            <h1>{{ title }}</h1>
+            <p>{{ subtitle|default:"Единая карточка сотрудника, доступы и рабочее назначение." }}</p>
+        </div>
+        {% include "users/includes/system_admin_nav.html" %}
+    </section>
+    <section class="admin-console-actions">
+        <button type="button"
+                class="admin-theme-button"
+                data-admin-theme-toggle
+                data-theme-icon="sun"
+                aria-label="Переключить дневной и ночной режим"
+                title="Переключить дневной и ночной режим"></button>
+        <a class="admin-utility-link" href="{{ back_url }}">Назад</a>
+        <a class="admin-utility-link" href="{% url 'system_admin_dashboard' %}">Админка</a>
+    </section>
+</header>

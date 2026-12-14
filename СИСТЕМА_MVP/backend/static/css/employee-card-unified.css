@@ -740,6 +740,13 @@ summary.employee-card-section-heading {
     color: #fff;
 }
 
+.employee-card-button.employee-card-dismiss {
+    align-self: end;
+    border-color: var(--employee-danger);
+    background: var(--employee-danger-soft);
+    color: var(--employee-text);
+}
+
 .employee-card-button.is-disabled {
     border-color: var(--employee-border);
     background: var(--employee-surface-muted);

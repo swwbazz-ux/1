@@ -11,11 +11,15 @@
 
 {% block body %}
 <div class="admin-shell admin-exports-shell admin-day oup-shell" data-admin-theme>
-    {% include "includes/oup_header.html" with screen_title="Оформить увольнение" screen_subtitle="Техническое исключение сотрудника из рабочих процессов без удаления истории." %}
+    {% if from_admin %}
+        {% include "users/includes/admin_employee_header.html" with title="Увольнение" subtitle="Проверьте сотрудника и дату увольнения." back_url=detail_url %}
+    {% else %}
+        {% include "includes/oup_header.html" with screen_title="Оформить увольнение" screen_subtitle="Техническое исключение сотрудника из рабочих процессов без удаления истории." %}
+    {% endif %}
     <main class="admin-console-page oup-page oup-dismiss-page">
         {% for message in messages %}<div class="message {{ message.tags|default:'success' }}" role="status">{{ message }}</div>{% endfor %}
 
-        <a class="oup-back-link" href="{% url 'oup_employee_detail' employee.id %}">← Вернуться в карточку</a>
+        <a class="oup-back-link" href="{{ detail_url }}">← Вернуться в карточку</a>
         <div class="oup-dismiss-layout">
             <section class="oup-dismiss-card">
                 <div class="oup-dismiss-person">
@@ -23,7 +27,7 @@
                         {% if employee.has_photo_file %}<img src="{{ employee.photo.url }}" alt="">{% else %}{{ employee.full_name|first }}{% endif %}
                     </span>
                     <div>
-                        <span class="oup-eyebrow">Выбран сотрудник</span>
+                        <span class="oup-eyebrow">Выбран сотрудник{% if employee.personnel_number %} · Таб. № {{ employee.personnel_number }}{% endif %}</span>
                         <h2>{{ employee.full_name }}</h2>
                         {% include "users/includes/application_presence.html" with presence=employee_presence compact=True show_time=True show_apps=True %}
                         <p>{{ employee.position|default:"Должность не указана" }} · {{ employee.department_label|default:"Подразделение не указано" }}</p>
@@ -72,7 +76,7 @@
                         {{ form.reason.errors }}
                     </div>
                     <div class="oup-form-actions">
-                        <a class="admin-button admin-button-secondary" href="{% url 'oup_employee_detail' employee.id %}">Отмена</a>
+                        <a class="admin-button admin-button-secondary" href="{{ detail_url }}">Отмена</a>
                         {% if blockers %}
                             <button class="admin-button admin-button-disabled" type="button" disabled>Сначала устраните препятствия</button>
                         {% else %}

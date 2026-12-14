@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
 <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
 {% endif %}
-<link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261214-1">
+<link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261214-2">
 {% endblock %}
 
 {% block body %}
@@ -17,33 +17,8 @@
     {% if employee_card_context == "oup" %}
         {% include "includes/oup_header.html" with screen_title=title screen_subtitle="Единая карточка сотрудника для создания, просмотра и редактирования." %}
     {% else %}
-        <header class="admin-console-header" aria-label="Административная шапка">
-            <section class="admin-console-identity">
-                {% include "users/includes/system_admin_avatar.html" %}
-                <span>
-                    <strong>{{ access.employee.full_name }}</strong>
-                    <em>Системный администратор</em>
-                </span>
-            </section>
-            <section class="admin-console-main">
-                <div class="admin-console-title">
-                    <span>Админка MVP</span>
-                    <h1>{{ title }}</h1>
-                    <p>Единая карточка сотрудника, доступы и рабочее назначение.</p>
-                </div>
-                {% include "users/includes/system_admin_nav.html" %}
-            </section>
-            <section class="admin-console-actions">
-                <button type="button"
-                        class="admin-theme-button"
-                        data-admin-theme-toggle
-                        data-theme-icon="sun"
-                        aria-label="Переключить дневной и ночной режим"
-                        title="Переключить дневной и ночной режим"></button>
-                <a class="admin-utility-link" href="{% url 'system_admin_employees' %}">Назад</a>
-                <a class="admin-utility-link" href="{% url 'system_admin_dashboard' %}">Админка</a>
-            </section>
-        </header>
+        {% url 'system_admin_employees' as employees_url %}
+        {% include "users/includes/admin_employee_header.html" with back_url=employees_url %}
     {% endif %}
 
     <main class="admin-console-page employee-card-page">
@@ -261,6 +236,9 @@
                             </div>
                             {{ form.dismissed_at }}{{ form.dismissed_at.errors }}
                         </div>
+                        {% if can_admin_dismiss_employee %}
+                            <a class="employee-card-button employee-card-dismiss" href="{% url 'system_admin_employee_dismiss' employee.id %}">Оформить увольнение</a>
+                        {% endif %}
                     </div>
                 </section>
 

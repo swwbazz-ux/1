@@ -546,6 +546,8 @@ def dismiss_employee(*, employee, actor, dismissed_at, reason='', administrator_
     employee = Employee.objects.select_for_update().get(pk=employee.pk)
     if employee.pk == actor.pk:
         raise ValidationError('Специалист ОУП не может уволить самого себя.')
+    if employee.is_protected:
+        raise ValidationError('Нельзя оформить увольнение защищённого сотрудника.')
     if employee.status in {
         Employee.Status.DISMISSED,
         Employee.Status.ARCHIVED,
