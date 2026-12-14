@@ -1,0 +1,10 @@
+<button type="button" class="settlement-auto-preview-trigger" data-watch-switch
+        aria-expanded="false" aria-label="Перенести в другой список — {{ person.name }}">Перенести в…</button>
+<div class="settlement-watch-options" role="group" aria-label="Списки заезда" hidden>
+    {% for code, label in watch_groups.items %}
+    {% if code != current %}
+    <button type="button" class="settlement-auto-preview-trigger" data-watch-status="{{ code }}"
+            data-employee="{{ person.id }}">{{ label }}</button>
+    {% endif %}
+    {% endfor %}
+</div>

@@ -315,19 +315,18 @@
 }
 .settlement-queue-row .settlement-queue-decision:focus-visible { outline-color: var(--admin-red); }
 .settlement-queue-decision:disabled { opacity: .58; cursor: not-allowed; }
-[data-preparation-watch-list]:not([data-show-pending]) [data-watch-pending],
-[data-preparation-watch-list][data-show-pending] [data-watch-available],
+[data-preparation-watch-list] [data-watch-group][hidden],
 [data-watch-feedback]:empty,
-.settlement-resident-lists [data-watch-pending-open][hidden] { display: none; }
+.settlement-resident-lists [data-watch-group-open][hidden] { display: none; }
 [data-watch-feedback] { font-size: .875rem; overflow-wrap: anywhere; }
 [data-watch-feedback][data-error] { color: var(--admin-red); }
-.settlement-resident-lists [data-watch-pending-open],
+.settlement-resident-lists [data-watch-group-open],
 .settlement-resident-lists [data-vacancy-toggle] {
     display: flex;
     align-items: center;
     gap: 5px;
 }
-.settlement-resident-lists :is([data-watch-pending-count], [data-vacancy-count]) {
+.settlement-resident-lists :is([data-watch-pending-count], [data-watch-group-count], [data-vacancy-count]) {
     background: var(--admin-gray-soft);
     color: var(--admin-ink);
     font-variant-numeric: tabular-nums;
@@ -361,7 +360,25 @@
 }
 .settlement-watch-actions { flex-direction: column; align-items: stretch; }
 .settlement-queue-row .settlement-watch-actions button { min-height: 36px; }
-.settlement-watch-actions [data-watch-status="defer"] { color: var(--admin-muted); }
+.settlement-queue-action:has([data-watch-switch]) {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    justify-self: stretch;
+    flex-direction: row;
+    gap: 5px;
+}
+.settlement-queue-row:has([data-watch-switch]) { grid-template-columns: minmax(0, 1fr); }
+.settlement-queue-row [data-watch-switch][aria-expanded="true"] {
+    background: var(--admin-green-soft);
+    border-color: var(--settlement-accent);
+}
+.settlement-watch-options:not([hidden]) {
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    gap: 4px;
+}
+.settlement-watch-options button { white-space: normal; }
 .settlement-watch-actions [data-watch-status="return"] {
     color: var(--admin-green);
     background: var(--admin-green-soft);
@@ -402,7 +419,10 @@
 @container (max-width: 440px) {
     .settlement-queue-row { grid-template-columns: minmax(0, 1fr); }
     .settlement-queue-action { grid-column: 1; grid-row: auto; justify-self: start; }
-    .settlement-watch-actions { flex-direction: row; }
+    .settlement-watch-actions {
+        flex-direction: row;
+        align-items: flex-start;
+    }
     .settlement-queue-choices .settlement-queue-choice {
         grid-template-columns: minmax(0, 1fr);
         gap: 2px;

@@ -10,6 +10,15 @@ from users.watch_rules import watch_rules_on
 from .personnel_categories import resident_profile_labels
 
 
+# These are reversible housing decisions, independent of the deputy's attendance list.
+WATCH_GROUPS = {
+    'defer': 'Заезд не подтверждён',
+    'sick': 'Больничный',
+    'study': 'Учебный отпуск',
+    'later': 'Заедет позже',
+}
+
+
 def _identified_ids(rows):
     ids = set()
     for row in rows:
@@ -79,6 +88,7 @@ def preparation_watch_people(board, queue=None):
     occupied.update(int(pk) for pk, decision in board.arrival_decisions.items() if decision['coming'] is False)
     if queue:
         occupied.update(_identified_ids(queue.get('rows', ())))
+        occupied.update(_identified_ids(queue.get('held', ())))
         occupied.update(preparation_excluded_people(queue))
 
     baseline = Q(work_schedule__isnull=True) & ~Q(rotation='')

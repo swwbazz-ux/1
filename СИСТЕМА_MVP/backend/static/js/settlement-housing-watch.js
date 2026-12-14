@@ -81,7 +81,17 @@
         const queue = root.querySelector("[data-preparation-queue]");
         const watchList = root.querySelector("[data-preparation-watch-list]");
         const watchOpen = root.querySelector("[data-preparation-watch-open]");
-        const pendingOpen = root.querySelector("[data-watch-pending-open]");
+        const groupButtons = root.querySelectorAll("[data-watch-group-open]");
+        let activeGroup = "";
+        function syncWatchGroups() {
+            watchList.querySelectorAll("[data-watch-group]").forEach(group => {
+                group.hidden = group.dataset.watchGroup !== activeGroup;
+            });
+            groupButtons.forEach(button => {
+                const group = watchList.querySelector('[data-watch-group="' + button.dataset.watchGroupOpen + '"]');
+                button.querySelector("b").textContent = group.querySelectorAll("[data-preparation-watch-row]").length;
+            });
+        }
         const watchFeedback = watchList?.querySelector("[data-watch-feedback]");
         const queueOpen = root.querySelector("[data-preparation-queue-open]");
         let returnList = queue || watchList;
@@ -205,7 +215,7 @@
             if (watchList && typeof payload.watch_people_rows === "string") {
                 watchList.querySelector("[data-preparation-watch-rows]").innerHTML = payload.watch_people_rows;
                 watchOpen.querySelector("[data-preparation-watch-count]").textContent = watchList.querySelectorAll("[data-watch-person]").length;
-                pendingOpen.querySelector("[data-watch-pending-count]").textContent = watchList.querySelectorAll('[data-watch-status="return"]').length;
+                syncWatchGroups();
             }
             root.dispatchEvent(new Event("settlement:preparation-people-updated"));
         }
@@ -297,34 +307,50 @@
                 });
             };
             connectList(queue, queueOpen);
-            function showWatchGroup(pending) {
-                watchList.toggleAttribute("data-show-pending", pending);
-                watchList.querySelector("#preparation-watch-title").textContent = pending
-                    ? "Заезд не подтверждён" : "Вне списка заезда";
+            function showWatchGroup(trigger) {
+                activeGroup = trigger.dataset.watchGroupOpen || "";
+                syncWatchGroups();
+                watchList.querySelector("#preparation-watch-title").textContent =
+                    trigger.dataset.listTitle || "Вне списка заезда";
                 watchFeedback.textContent = "";
                 watchList.querySelector("[data-preparation-watch-rows]").scrollTop = 0;
             }
-            watchOpen?.addEventListener("click", () => showWatchGroup(false));
-            pendingOpen?.addEventListener("click", () => {
+            watchOpen?.addEventListener("click", () => showWatchGroup(watchOpen));
+            groupButtons.forEach(trigger => trigger.addEventListener("click", () => {
                 clearMove();
                 clearQueuePick();
-                showWatchGroup(true);
+                showWatchGroup(trigger);
                 openList(watchList);
-            });
+            }));
             connectList(watchList, watchOpen);
-            watchList?.addEventListener("click", async event => {
+            async function changeWatchStatus(event) {
+                const toggle = event.target.closest("[data-watch-switch]");
+                if (toggle) {
+                    const options = toggle.nextElementSibling;
+                    options.hidden = !options.hidden;
+                    toggle.setAttribute("aria-expanded", String(!options.hidden));
+                    return;
+                }
                 const button = event.target.closest("[data-watch-status]");
                 if (!button || saving) return;
                 const {watchStatus: action, employee} = button.dataset;
-                const name = button.closest("[data-preparation-watch-row]").querySelector("h3").textContent;
+                const row = button.closest("[data-preparation-watch-row], [data-preparation-queue-row]");
+                const name = row.querySelector("h3").textContent;
+                const arrival = row.querySelector("[data-queue-key]");
+                const feedback = arrival ? queueFeedback : watchFeedback;
+                const targetName = button.textContent.trim();
                 const body = new URLSearchParams({
                     csrfmiddlewaretoken: form.elements.csrfmiddlewaretoken.value,
                     revision: dialog.dataset.preparationRevision, action, employee,
                 });
+                if (arrival) {
+                    body.set("arrival_key", arrival.dataset.queueKey);
+                    body.set("arrival_revision", arrival.dataset.queueRevision);
+                }
                 saving = true;
                 button.disabled = true;
-                watchFeedback.removeAttribute("data-error");
-                watchFeedback.textContent = "Сохраняем…";
+                feedback.removeAttribute("data-error");
+                feedback.textContent = "Сохраняем…";
                 try {
                     const response = await fetch(watchList.dataset.statusUrl, {
                         method: "POST", body, headers: {"X-Requested-With": "XMLHttpRequest"},
@@ -335,27 +361,34 @@
                     }
                     dialog.dataset.preparationRevision = data.revision;
                     root.querySelector("[data-preparation-confirm-revision]").value = data.revision;
+                    if (queueRows && data.queue_rows !== undefined) updateQueue(data);
                     updateWatchPeople(data);
-                    if (!watchList.open) return;
-                    if (action === "return") {
-                        showWatchGroup(false);
-                        const choice = watchList.querySelector('[data-watch-person][data-queue-person="' + employee + '"]');
-                        if (choice) {
-                            saving = false;
-                            pickChoice(choice, watchList);
-                        }
-                    } else {
-                        watchFeedback.textContent = name + " в списке «Заезд не подтверждён».";
+                    if (action !== "return") {
+                        feedback.textContent = name + " в списке «" + targetName + "».";
+                        return;
                     }
+                    if (!watchList.open) return;
+                    const imported = queueRows?.querySelector('[data-queue-key][data-queue-person="' + employee + '"]:not([data-queue-verify])');
+                    const choice = imported || watchList.querySelector('[data-watch-person][data-queue-person="' + employee + '"]');
+                    if (!choice) {
+                        feedback.textContent = "Сотрудник возвращён. Проверьте список заезда.";
+                        return;
+                    }
+                    if (imported) watchList.close();
+                    else showWatchGroup(watchOpen);
+                    saving = false;
+                    pickChoice(choice, imported ? queue : watchList);
                 } catch (failure) {
-                    watchFeedback.toggleAttribute("data-error", true);
-                    watchFeedback.textContent = failure instanceof TypeError
+                    feedback.toggleAttribute("data-error", true);
+                    feedback.textContent = failure instanceof TypeError
                         ? "Нет связи. Проверьте статус после восстановления связи." : failure.message;
                 } finally {
                     saving = false;
                     button.disabled = false;
                 }
-            });
+            }
+            watchList?.addEventListener("click", changeWatchStatus);
+            queue?.addEventListener("click", changeWatchStatus);
             root.addEventListener("settlement:pick-preparation-person", event => {
                 const person = event.detail;
                 pickResident({

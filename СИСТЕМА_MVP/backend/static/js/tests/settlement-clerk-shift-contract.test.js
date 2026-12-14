@@ -57,6 +57,17 @@ test("unverified Excel matches keep the schedule button and one search result in
     }
 });
 
+test("search points to the specific postponed list without returning the employee", () => {
+    const {lookup, choose, choices, opened} = searchFixture();
+    for (const reason of ["sick", "study", "later"]) {
+        choices[0].dataset.watchReason = reason;
+        const [match] = lookup("77");
+        choose(match);
+        assert.equal(opened.shift(), '[data-watch-group-open="' + reason + '"]');
+        assert.equal(opened.shift(), "17");
+    }
+});
+
 test("Excel rows without a directory identity remain separate from namesakes", () => {
     const {lookup, choices, row} = searchFixture();
     choices.push(row({queueKey: "excel-1"}), row({queueKey: "excel-2"}));
@@ -228,12 +239,12 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.ok(mapIndex < watchIndex && watchIndex < prepIndex && prepIndex < shiftIndex);
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
     assert.equal(versionedScripts?.length, 8);
-    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v15-search-outline/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v16-arrival-groups/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v8-search-profile/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v71-watch-vacancies/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v72-arrival-groups/);
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
-    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v18-list-search">/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v19-arrival-groups">/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v41-shared-map/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v40/);
 });

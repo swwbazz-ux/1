@@ -1,3 +1,14 @@
+СИСТЕМА_MVP/backend/assignments/housing_crew.py
+СИСТЕМА_MVP/backend/settlement/preparation_import.py
+СИСТЕМА_MVP/backend/settlement/preparation_people.py
+СИСТЕМА_MVP/backend/settlement/views.py
 СИСТЕМА_MVP/backend/static/css/settlement-housing-watch.css
+СИСТЕМА_MVP/backend/static/css/settlement-map-header.css
 СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
+СИСТЕМА_MVP/backend/static/js/settlement-housing-watch.js
+СИСТЕМА_MVP/backend/templates/settlement/_preparation_queue_rows.html
+СИСТЕМА_MVP/backend/templates/settlement/_preparation_watch_lists.html
+СИСТЕМА_MVP/backend/templates/settlement/_preparation_watch_people.html
+СИСТЕМА_MVP/backend/templates/settlement/_preparation_watch_switch.html
 СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
+СИСТЕМА_MVP/backend/templates/settlement/next_housing_import.html

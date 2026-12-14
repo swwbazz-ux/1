@@ -60,6 +60,9 @@
                 data-queue-decision="exclude" data-decision-key="{{ row.key }}"
                 data-decision-revision="{{ preparation_queue.revision }}"
                 aria-label="Не заезжает — {{ row.name }}">Не заезжает</button>
+        {% if row.watch_groups %}
+        {% include "settlement/_preparation_watch_switch.html" with person=row.employee watch_groups=row.watch_groups only %}
+        {% endif %}
     </div>
 </section>
 {% empty %}

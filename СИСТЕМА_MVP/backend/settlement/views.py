@@ -92,6 +92,7 @@ from .preparation_extensions import (
     preparation_extension_review, preparation_extension_storage, read_preparation_extensions,
     update_extension_dates,
 )
+from .preparation_people import WATCH_GROUPS
 from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
 from .current_housing_export import build_current_housing_export, build_housing_list_text, build_housing_word_export
 from .watch_templates import active_template_periods, save_preparation_template, save_watch_template, store_watch_snapshot
@@ -1867,7 +1868,7 @@ def next_housing_import_view(request):
         'template_name': name or (draft.filename.rsplit('.', 1)[0][:128] if draft else ''),
         'recent': recent, 'error': error, 'preparation': board,
         'preparation_queue': queue,
-        'already_prepared': queue['total'] - queue['remaining'] - len(queue['excluded']) if queue else 0,
+        'already_prepared': queue['total'] - queue['remaining'] - len(queue['excluded']) - len(queue['held']) if queue else 0,
         'show_previous': source == 'previous' or request.GET.get('previous') == '1' or action in ('apply_to_preparation', 'save'),
         'show_upload': request.GET.get('upload') == '1' or uploading,
         'extension_form': extension_form, 'extension_error': extension_error,
@@ -2131,15 +2132,28 @@ def settlement_preparation_create_view(request):
 
 
 def _preparation_watch_context(board, queue):
-    available, pending = [], []
-    for person in preparation_watch_people(board, queue):
+    available = []
+    groups = {code: [] for code in WATCH_GROUPS}
+    people = preparation_watch_people(board, queue)
+    held = {row['employee']['id']: row['employee'] for row in (queue or {}).get('held', ())}
+    if held:
+        profiles = preparation_employee_profiles(board, held)
+        people.extend({**person, **profiles.get(pk, {})} for pk, person in held.items())
+    for person in people:
         decision = board.arrival_decisions.get(str(person['id']))
-        # None is an open question for housing, never a refusal in the crew plan.
         if decision and decision['coming'] is None:
-            pending.append(person)
+            reason = decision.get('housing_reason')
+            groups[reason if reason in groups else 'defer'].append(person)
         else:
             available.append(person)
-    return {'preparation_watch_people': available, 'pending_watch_people': pending}
+    return {
+        'preparation_watch_people': available, 'pending_watch_people': groups['defer'],
+        'watch_groups': WATCH_GROUPS,
+        'watch_lists': [
+            {'code': code, 'label': label, 'people': sorted(groups[code], key=lambda p: (p['name'], p['id']))}
+            for code, label in WATCH_GROUPS.items()
+        ],
+    }
 
 
 def _preparation_watch_fragment(board, queue):
@@ -2153,7 +2167,7 @@ def settlement_preparation_watch_status_view(request, board_id):
         return JsonResponse({'error': 'Нет доступа к расселению.'}, status=403)
     employee = request.POST.get('employee', '')
     action = request.POST.get('action')
-    if action not in ('defer', 'return') or not (employee.isascii() and employee.isdecimal()):
+    if action not in (*WATCH_GROUPS, 'return') or not (employee.isascii() and employee.isdecimal()):
         return JsonResponse({'error': 'Проверьте сотрудника и действие.'}, status=400)
     board = get_object_or_404(HousingPreparation, pk=board_id, state=HousingPreparation.State.DRAFT)
     storage = preparation_import_storage(board)
@@ -2165,29 +2179,44 @@ def settlement_preparation_watch_status_view(request, board_id):
                 raise ValidationError('План изменился. Откройте свежий список на карте.')
             draft = storage.load()
             queue = preparation_queue(board, draft) if draft else {}
-            context = _preparation_watch_context(board, queue or {})
-            source = 'preparation_watch_people' if action == 'defer' else 'pending_watch_people'
-            person = next((p for p in context[source] if str(p['id']) == employee), None)
-            if not person or person['confirmed']:
-                raise ValidationError('Статус сотрудника изменился. Проверьте список заезда.')
-            if action == 'defer':
-                board.arrival_decisions[employee] = {
-                    'coming': None, 'actor': access.pk, 'at': timezone.now().isoformat(),
-                }
+            decision = board.arrival_decisions.get(employee)
+            if decision and decision['coming'] is not None:
+                raise ValidationError('Заезд уже отмечен в расстановке.')
+            if action == 'return' and not decision:
+                raise ValidationError('Сотрудник уже возвращён. Проверьте список заезда.')
+            if request.POST.get('arrival_key'):
+                valid = queue and request.POST.get('arrival_revision') == queue['revision'] and any(
+                    row['key'] == request.POST['arrival_key'] and row.get('watch_groups')
+                    and str(row['employee']['id']) == employee for row in queue['rows']
+                )
             else:
+                context = _preparation_watch_context(board, queue or {})
+                candidates = context['preparation_watch_people'] if not decision else (
+                    p for group in context['watch_lists'] for p in group['people']
+                )
+                valid = any(str(p['id']) == employee for p in candidates)
+            if not valid:
+                raise ValidationError('Статус сотрудника изменился. Проверьте список заезда.')
+            if action == 'return':
                 del board.arrival_decisions[employee]
+            else:
+                board.arrival_decisions[employee] = {
+                    'coming': None, 'housing_reason': action, 'actor': access.pk, 'at': timezone.now().isoformat(),
+                }
             board.revision += 1
             board.save(update_fields=['arrival_decisions', 'revision'])
-            context[source].remove(person)
-            target = 'pending_watch_people' if action == 'defer' else 'preparation_watch_people'
-            context[target].append(person)
-            context[target].sort(key=lambda row: (row['name'], row['id']))
-            fragment = render_to_string('settlement/_preparation_watch_lists.html', context)
+            queue = preparation_queue(board, draft) if draft else None
+            fragment = _preparation_watch_fragment(board, queue or {})
+            payload = {'watch_people_rows': fragment, 'revision': board.revision}
+            if queue:
+                payload.update(remaining=queue['remaining'], queue_rows=render_to_string(
+                    'settlement/_preparation_queue_rows.html', {'preparation_queue': queue},
+                ))
     except ValidationError as error:
         return JsonResponse({'error': ' '.join(error.messages)}, status=409)
     except OSError:
         return JsonResponse({'error': 'Не удалось прочитать список заезда. Повторите попытку.'}, status=503)
-    return JsonResponse({'watch_people_rows': fragment, 'revision': board.revision})
+    return JsonResponse(payload)
 
 
 PREPARATION_EXCLUDED_MESSAGE = 'В списке заезда отмечено «Не заезжает». Чтобы включить сотрудника, восстановите строку.'

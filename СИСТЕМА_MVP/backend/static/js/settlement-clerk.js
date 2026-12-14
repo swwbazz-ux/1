@@ -935,8 +935,11 @@
             const profile = profiles.get("employee:" + employeeId);
             const watch = row?.watchLabel || profile?.watch_label;
             const brigade = row?.brigade || profile?.brigade;
-            const listButton = pending ? pendingButton : imported ? queueButton : outsideButton;
-            const listName = pending ? "Заезд не подтверждён" : imported ? "Нерасселённые" : "Вне списка заезда";
+            const groupButton = pending && data.watchReason
+                ? root.querySelector('[data-watch-group-open="' + data.watchReason + '"]') : pendingButton;
+            const listButton = pending ? groupButton : imported ? queueButton : outsideButton;
+            const listName = pending ? groupButton?.dataset?.listTitle || "Заезд не подтверждён"
+                : imported ? "Нерасселённые" : "Вне списка заезда";
             const details = [listName, brigade && "Бригада №" + brigade];
             if (watch) details.unshift(searchWatchLabel(watch));
             else if (profile) details.push("Вахта не определена");
@@ -1877,7 +1880,9 @@
         const watchPeople = root.querySelector("[data-preparation-watch-open]");
         if (watchPeople) {
             watchPeople.hidden = !showingPreparation;
-            root.querySelector("[data-watch-pending-open]").hidden = !showingPreparation;
+            root.querySelectorAll("[data-watch-group-open]").forEach(button => {
+                button.hidden = !showingPreparation;
+            });
             root.querySelector("label[for='settlement-resident-finder'] span").textContent = showingPreparation
                 ? "Фамилия сотрудника или табельный номер" : "Фамилия жильца или табельный номер во всех общежитиях";
             root.querySelector("[data-resident-search-empty]").textContent = showingPreparation

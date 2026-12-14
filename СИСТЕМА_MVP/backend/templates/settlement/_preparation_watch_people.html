@@ -14,7 +14,7 @@
     </div>
     <div class="settlement-queue-action settlement-watch-actions">
         {% if pending %}
-        <button type="button" class="settlement-auto-preview-trigger" data-watch-status="return"
+        <button type="button" class="settlement-auto-preview-trigger" data-watch-status="return" data-watch-reason="{{ group.code }}"
                 data-queue-name="{{ person.name }}" data-queue-number="{{ person.number|default:'' }}"
                 data-queue-category="{{ person.category_label }}" data-queue-position="{{ person.position_label }}"
                 data-employee="{{ person.id }}" aria-label="Заезжает, подобрать койку — {{ person.name }}">Заезжает</button>
@@ -23,13 +23,12 @@
             data-watch-person data-queue-person="{{ person.id }}" data-queue-name="{{ person.name }}"
             data-queue-category="{{ person.category_label }}" data-queue-position="{{ person.position_label }}"
             data-queue-number="{{ person.number|default:'' }}">Подобрать койку</button>
-        {% if not person.confirmed %}
-        <button type="button" class="settlement-auto-preview-trigger" data-watch-status="defer"
-                data-employee="{{ person.id }}" title="Перенести в «Заезд не подтверждён»" aria-label="Уточнить позже — {{ person.name }}, заезд не подтверждён">Уточнить позже</button>
         {% endif %}
+        {% if not person.confirmed %}
+        {% include "settlement/_preparation_watch_switch.html" with person=person watch_groups=watch_groups current=group.code only %}
         {% endif %}
     </div>
 </section>
 {% empty %}
-<p class="settlement-queue-empty">{% if pending %}Нет сотрудников, ожидающих подтверждения заезда.{% else %}В этом списке больше некому подбирать койку.{% endif %}</p>
+<p class="settlement-queue-empty">{% if pending %}В списке «{{ group.label }}» пока никого нет. Перенести сотрудника можно из его карточки через «Перенести в…».{% else %}В этом списке больше некому подбирать койку.{% endif %}</p>
 {% endfor %}

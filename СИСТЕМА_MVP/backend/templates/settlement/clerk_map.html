@@ -5,9 +5,9 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v17-max-icon">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v18-compact-room">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v15-search-outline">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v16-arrival-groups">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -191,7 +191,7 @@
                 <label class="settlement-search-field" for="settlement-search">
                     <span>Номер комнаты или ID койки во всех общежитиях</span>
                     <input id="settlement-search" type="search" autocomplete="off"
-                           placeholder="Комната" role="combobox" aria-autocomplete="list"
+                           placeholder="№" title="Номер комнаты или ID койки" role="combobox" aria-autocomplete="list"
                            aria-expanded="false" aria-controls="settlement-room-matches" data-settlement-search>
                 </label>
                 <div class="settlement-search-popup" data-room-popup hidden>
@@ -231,7 +231,7 @@
                         aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
                     Вне списка заезда <b data-preparation-watch-count>{{ preparation_watch_people|length }}</b>
                 </button>
-                <button type="button" class="settlement-work-badge" data-watch-pending-open hidden
+                <button type="button" class="settlement-work-badge" data-watch-pending-open data-watch-group-open="defer" data-list-title="Заезд не подтверждён" hidden
                         aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
                     Заезд не подтверждён <b data-watch-pending-count>{{ pending_watch_people|length }}</b>
                 </button>
@@ -261,6 +261,15 @@
                     Продлёнщики <b data-preparation-extension-count>{{ listed_extension_ids|length }}</b>
                 </a>
                 {% endif %}
+                {% for group in watch_lists %}
+                {% if group.code != 'defer' and housing_preparation.draft %}
+                <button type="button" class="settlement-work-badge" hidden
+                        data-watch-group-open="{{ group.code }}" data-list-title="{{ group.label }}"
+                        aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
+                    {{ group.label }} <b data-watch-group-count>{{ group.people|length }}</b>
+                </button>
+                {% endif %}
+                {% endfor %}
                 <details class="settlement-watch-extensions" data-watch-extensions>
                     <summary><span>На продлении</span> <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></summary>
                     <div class="settlement-watch-extensions__content">
@@ -1329,8 +1338,8 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v8-search-profile"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v71-watch-vacancies"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v18-list-search"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v72-arrival-groups"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v19-arrival-groups"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

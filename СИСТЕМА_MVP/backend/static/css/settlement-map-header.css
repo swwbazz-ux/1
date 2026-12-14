@@ -411,7 +411,22 @@
 .settlement-toolbar .settlement-filter-buttons button { padding-inline: 10px; font-weight: 600; }
 .settlement-toolbar .settlement-search-field input {font-weight: 500;}
 .settlement-toolbar .settlement-search-field input:not(:focus) { background: var(--admin-panel); }
-.settlement-toolbar .settlement-map-searches { grid-template-columns: minmax(6rem, 2fr) minmax(8rem, 3fr); }
+.settlement-toolbar .settlement-map-searches { grid-template-columns: 3.4rem minmax(0, 1fr); }
+.settlement-toolbar #settlement-search {
+    min-inline-size: 0;
+    padding-inline: .35rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.settlement-toolbar #settlement-resident-finder { min-inline-size: 0; }
+[data-showing-preparation] .settlement-resident-lists [data-external-residents-toggle] { display: none; }
+@media (min-width: 1181px) {
+    [data-showing-preparation] .settlement-resident-lists {
+        inline-size: clamp(32rem, 48vw, 46rem);
+        align-items: stretch;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
 
 .settlement-resident-lists {
     position: relative;

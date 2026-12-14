@@ -1,6 +1,8 @@
-<div data-watch-available>
-    {% include "settlement/_preparation_watch_people.html" with people=preparation_watch_people only %}
+<div data-watch-available data-watch-group="">
+    {% include "settlement/_preparation_watch_people.html" with people=preparation_watch_people watch_groups=watch_groups only %}
 </div>
-<div data-watch-pending>
-    {% include "settlement/_preparation_watch_people.html" with people=pending_watch_people pending=True only %}
+{% for group in watch_lists %}
+<div data-watch-pending data-watch-group="{{ group.code }}" hidden>
+    {% include "settlement/_preparation_watch_people.html" with people=group.people pending=True group=group watch_groups=watch_groups only %}
 </div>
+{% endfor %}

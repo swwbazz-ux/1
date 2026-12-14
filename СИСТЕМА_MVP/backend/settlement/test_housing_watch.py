@@ -665,6 +665,72 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board.save(update_fields=['state'])
         self.assertEqual(self.client.post(url, data).status_code, 404)
 
+    def test_housing_hold_groups_are_exclusive_and_reversible(self):
+        board = self.create_board()
+        person = self.schedule_employee('schedule_12', 2, number='Q-705')
+        url = reverse('settlement_preparation_watch_status', args=[board.pk])
+        data = {'revision': board.revision, 'employee': person.pk}
+        self.assertEqual(self.client.post(url, {**data, 'action': 'unknown'}).status_code, 400)
+        for action in ('defer', 'sick', 'study', 'later', 'return'):
+            result = self.client.post(url, {**data, 'action': action})
+            self.assertEqual(result.status_code, 200, result.content[:150])
+            self.assertEqual(self.client.post(url, {**data, 'action': 'sick'}).status_code, 409)
+            data['revision'] = result.json()['revision']
+            board.refresh_from_db()
+            self.assertFalse(board.beds)
+            page = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+            matches = [group['code'] for group in page.context['watch_lists']
+                       for p in group['people'] if p['id'] == person.pk]
+            if action == 'return':
+                self.assertEqual(matches, [])
+                self.assertFalse(board.arrival_decisions)
+            else:
+                self.assertEqual(matches, [action])
+                self.assertIsNone(board.arrival_decisions[str(person.pk)]['coming'])
+                self.assertNotIn(person.pk, {p['id'] for p in page.context['preparation_watch_people']})
+
+    def test_verified_arrival_can_be_held_and_restored_to_the_same_excel_row(self):
+        from assignments.housing_crew import housing_roster
+
+        board = self.create_board()
+        person = self.schedule_employee('schedule_12', 2, number='Q-706')
+        workbook = Workbook()
+        workbook.active.append(['ФИО', 'Таб. №'])
+        workbook.active.append([person.full_name, person.personnel_number])
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+        self.client.post(reverse('next_housing_import') + '?source=arrivals', {
+            'action': 'preview', 'arrivals': SimpleUploadedFile('arrivals.xlsx', data.getvalue()),
+        })
+        page = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+        queue = page.context['preparation_queue']
+        key = queue['rows'][0]['key']
+        url = reverse('settlement_preparation_watch_status', args=[board.pk])
+        board.refresh_from_db()
+        roster = housing_roster(board)
+        self.assertIn(person.pk, roster[1])
+        fields = {'revision': board.revision, 'employee': person.pk, 'action': 'later',
+                  'arrival_key': key, 'arrival_revision': queue['revision']}
+        self.assertEqual(self.client.post(url, {**fields, 'arrival_revision': 'old'}).status_code, 409)
+        result = self.client.post(url, fields)
+        self.assertEqual(result.status_code, 200, result.content[:150])
+        self.assertEqual(result.json()['remaining'], 0)
+        page = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+        self.assertEqual(page.context['preparation_queue']['remaining'], 0)
+        self.assertEqual(page.context['preparation_queue']['ready'], [])
+        self.assertContains(page, 'data-watch-reason="later"', count=1)
+        board.refresh_from_db()
+        self.assertEqual(housing_roster(board), roster)
+        review = self.client.get(reverse('next_housing_import') + '?source=arrivals')
+        self.assertEqual(review.context['already_prepared'], 0)
+        self.assertContains(review, 'Подбор отложен')
+        result = self.client.post(url, {'employee': person.pk, 'action': 'return', 'revision': result.json()['revision']})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()['remaining'], 1)
+        self.assertIn(f'data-queue-key="{key}"', result.json()['queue_rows'])
+        self.assertNotIn('data-watch-reason="later"', result.json()['watch_people_rows'])
+
     def test_arrival_queue_and_schedule_picker_handle_same_names_and_exclusion_by_id(self):
         board = self.create_board()
         linked = self.schedule_employee('schedule_12', 2, number='1228')

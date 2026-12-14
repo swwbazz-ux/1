@@ -19,6 +19,7 @@ from .current_housing_import import (
 )
 from .housing_preparation import SHIFT_LABELS, planned_work
 from .models import PhysicalBed
+from .preparation_people import WATCH_GROUPS
 from .personnel_categories import employee_settlement_category
 
 
@@ -279,8 +280,23 @@ def preparation_queue(board, draft=None):
             current['reason'] = 'Прежняя койка готова к переносу.'
         rows.append(current)
     _add_queue_profiles(board, rows)
+    # Only verified identities can leave the import queue. Never auto-place a held row.
+    held = []
+    for row in rows:
+        person = row['employee']
+        if not person or row['verify_identity']:
+            continue
+        decision = board.arrival_decisions.get(str(person['id']), {})
+        if decision.get('coming', True) is None:
+            held.append(row)
+        elif not decision:
+            row['watch_groups'] = WATCH_GROUPS
+    if held:
+        held_keys = {row['key'] for row in held}
+        rows = [row for row in rows if row['key'] not in held_keys]
+        ready = [entry for entry in ready if entry['arrival_key'] not in held_keys]
     return {
-        'rows': rows, 'ready': ready, 'excluded': excluded, 'revision': draft.revision,
+        'held': held, 'rows': rows, 'ready': ready, 'excluded': excluded, 'revision': draft.revision,
         'total': len(draft.review['rows']), 'remaining': len(rows), 'review_count': len(rows) - len(ready),
     }
 
