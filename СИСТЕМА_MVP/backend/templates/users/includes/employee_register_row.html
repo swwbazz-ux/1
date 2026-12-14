@@ -17,12 +17,17 @@
 <a class="oup-employee-row status-{{ employee.status }}"
    href="{{ employee_detail_url }}"
    data-oup-employee-row
+   data-category="{{ employee.work_category }}" data-department="{{ employee.personnel_department_id|default:'' }}"
+   data-rotation="{{ employee.work_schedule_id|default:'' }}"
+   data-recent="{% if employee.hired_at and employee.hired_at >= month_start and employee.hired_at <= today %}1{% endif %}"
+   data-missing="{% if not employee.oup_has_photo or not employee.phone %}1{% endif %}"
+   data-phone="{{ employee.phone }}" data-number="{{ employee.personnel_number }}"
    data-employee-id="{{ employee.id }}"
-   data-employee-search="{{ employee.full_name }} {{ employee.personnel_number }} {{ employee.phone }} {{ employee.position }} {{ employee.department_label }}">
+   data-employee-search="{{ employee.full_name }} {{ employee.personnel_number }} {{ employee.phone }} {{ employee.position }} {{ employee.department_label }} {{ employee.work_schedule_label }}">
 {% endif %}
     <span class="oup-person-cell">
         <span class="oup-person-avatar" aria-hidden="true">
-            {% if employee.has_photo_file %}
+            {% if admin_employee_row and employee.has_photo_file or not admin_employee_row and employee.oup_has_photo %}
                 <img src="{{ employee.photo.url }}" alt="" loading="lazy" decoding="async">
             {% else %}
                 {{ employee.full_name|first }}
@@ -33,16 +38,17 @@
         </span>
         <span>
             <strong>{{ employee.full_name }}</strong>
-            <small>{% if employee.employment_type == "contractor" %}Подрядчик: {{ employee.contractor_organization|default:"не указан" }}{% else %}{% if admin_employee_row and employee.personnel_number %}Таб. №{{ employee.personnel_number }} · {% endif %}{{ employee.get_work_category_display }}{% endif %}{% if employee.presence %} · {{ employee.presence.label }}{% endif %}</small>
+            {% if not admin_employee_row and employee.personnel_number %}<small class="oup-number">Таб. № {{ employee.personnel_number }}</small>{% endif %}
+            <small>{% if employee.employment_type == "contractor" %}Подрядчик: {{ employee.contractor_organization|default:"не указан" }}{% elif admin_employee_row %}{% if employee.personnel_number %}Таб. №{{ employee.personnel_number }} · {% endif %}{{ employee.get_work_category_display }}{% endif %}{% if employee.presence %} · {{ employee.presence.label }}{% endif %}</small>
         </span>
     </span>
-    <span class="oup-work-cell">
+    <span class="oup-work-cell"{% if not admin_employee_row %} title="{{ employee.position }} · {{ employee.department_label }} · {{ employee.work_schedule_label }}"{% endif %}>
         <strong>{{ employee.position|default:"Должность не указана" }}</strong>
         <small>{{ employee.department_label|default:"Подразделение не указано" }} · {{ employee.work_schedule_label|default:"График не указан" }}{% if employee.brigade_number %} · {{ employee.get_brigade_number_display }}{% endif %} · {{ employee.watch_composition|default:"Состав вахты не указан" }}</small>
     </span>
     <span class="oup-contact-cell">
         <strong>{{ employee.phone|default:"Телефон не указан" }}</strong>
-        <small>Принят {{ employee.hired_at|date:"d.m.Y"|default:"—" }}</small>
+        <small>{% if not admin_employee_row and employee.dismissed_at and scope == "dismissed" %}Уволен {{ employee.dismissed_at|date:"d.m.Y" }}{% else %}Принят {{ employee.hired_at|date:"d.m.Y"|default:"—" }}{% endif %}</small>
     </span>
     <span class="oup-state-cell">
         <span class="oup-status-chip status-{{ employee.status }}">{{ employee.get_status_display }}</span>

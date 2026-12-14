@@ -7,6 +7,8 @@
 <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
 <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
     <link rel="stylesheet" href="{% static 'css/oup-responsive-layout-v2.css' %}?v=20260718-2">
+<link rel="stylesheet" href="{% static 'css/oup-ui.css' %}?v=20261214-1">
+<script src="{% static 'js/oup-search.js' %}?v=20261214-1" defer></script>
 {% endblock %}
 
 {% block body %}
@@ -15,21 +17,14 @@
     <main class="admin-console-page oup-page">
         {% for message in messages %}<div class="message {{ message.tags|default:'success' }}" role="status">{{ message }}</div>{% endfor %}
 
-        <section class="oup-log-notice">
-            <span aria-hidden="true">✓</span>
-            <div><strong>Журнал ведётся автоматически</strong><p>Вы видите только собственные действия. Администратор видит полный журнал всех специалистов.</p></div>
-        </section>
-
         <section class="oup-register-card oup-logs-card">
-            <div class="admin-section-title employee-list-toolbar">
-                <div><h2>История действий</h2><p>Дата, сотрудник, результат и краткое изменение «было → стало».</p></div>
-                <span class="admin-chip admin-chip-info">{{ page_obj.paginator.count }} записей</span>
+            <div class="oup-directory-tools">
+                <h2>Мои действия</h2>
+                <span class="oup-note">Записи сохраняются автоматически и доступны только для чтения.</span>
             </div>
-            <form method="get" class="employee-list-filters oup-log-filter">
-                <div class="field admin-search-field">
-                    <label for="oup-log-search">Поиск</label>
-                    <input id="oup-log-search" name="q" value="{{ query }}" placeholder="Сотрудник или действие" autocomplete="off">
-                </div>
+            <form id="oup-log-search" method="post" action="{% url 'oup_logs' %}" class="oup-filters" data-oup-log-form>
+                {% csrf_token %}
+                {% include "includes/oup_search.html" with placeholder="Сотрудник или действие" %}
                 <div class="field select-field">
                     <label for="oup-log-action">Действие</label>
                     <select id="oup-log-action" name="action">
@@ -39,12 +34,15 @@
                         {% endfor %}
                     </select>
                 </div>
-                <div class="field field-submit oup-filter-actions">
-                    <button class="admin-button admin-button-primary" type="submit">Найти</button>
+                <div class="oup-reset">
+                    <button class="admin-button admin-button-primary" type="submit" data-oup-filter-submit>Найти</button>
                     <a class="admin-button admin-button-secondary filter-reset-link" href="{% url 'oup_logs' %}">Сбросить</a>
                 </div>
             </form>
 
+            <p class="oup-search-error" role="alert" hidden></p>
+            <div data-log-results>
+            <div class="oup-total" role="status">Найдено <strong>{{ page_obj.paginator.count }}</strong></div>
             <div class="oup-log-list">
                 {% for log in logs %}
                     <article class="oup-log-row">
@@ -61,23 +59,24 @@
                         <span class="oup-log-lock" title="Запись только для чтения" aria-label="Запись только для чтения">●</span>
                     </article>
                 {% empty %}
-                    <div class="oup-empty-state"><strong>Записей пока нет</strong><p>Журнал заполнится автоматически после начала работы с сотрудниками.</p></div>
+                    <div class="oup-empty-state">{% if query or selected_action %}<strong>Совпадений нет</strong><p>Измените запрос или сбросьте фильтры.</p>{% else %}<strong>Записей пока нет</strong><p>Здесь появятся ваши действия с сотрудниками.</p>{% endif %}</div>
                 {% endfor %}
             </div>
             {% if page_obj.paginator.num_pages > 1 %}
                 <nav class="oup-pagination" aria-label="Страницы журнала">
                     {% if page_obj.has_previous %}
-                        <a class="admin-button admin-button-secondary" href="?page={{ page_obj.previous_page_number }}&amp;q={{ query|urlencode }}&amp;action={{ selected_action|urlencode }}">← Назад</a>
+                        <button class="admin-button admin-button-secondary" form="oup-log-search" name="page" value="{{ page_obj.previous_page_number }}">← Назад</button>
                     {% else %}<span></span>{% endif %}
                     <span>Страница <strong>{{ page_obj.number }}</strong> из {{ page_obj.paginator.num_pages }}</span>
                     {% if page_obj.has_next %}
-                        <a class="admin-button admin-button-secondary" href="?page={{ page_obj.next_page_number }}&amp;q={{ query|urlencode }}&amp;action={{ selected_action|urlencode }}">Дальше →</a>
+                        <button class="admin-button admin-button-secondary" form="oup-log-search" name="page" value="{{ page_obj.next_page_number }}">Дальше →</button>
                     {% else %}<span></span>{% endif %}
                 </nav>
             {% endif %}
+            </div>
         </section>
     </main>
 </div>
-<script src="{% static 'js/oup-workplace.js' %}?v=20260713-1"></script>
+<script src="{% static 'js/oup-workplace.js' %}?v=20261214-3"></script>
 <script src="{% static 'js/oup-work-period-v1.js' %}"></script>
 {% endblock %}

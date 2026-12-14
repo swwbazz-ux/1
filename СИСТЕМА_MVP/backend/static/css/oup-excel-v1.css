@@ -1,11 +1,14 @@
-.oup-excel {
-    width: min(100%, 1120px);
+.oup-page.oup-excel {
+    max-width: 1360px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    align-content: start;
     margin-inline: auto;
     overflow-wrap: anywhere;
 }
 
-.oup-excel--upload {
-    width: min(100%, 760px);
+.oup-page.oup-excel--upload {
+    max-width: 840px;
 }
 
 .oup-excel-back {
@@ -13,11 +16,12 @@
     align-self: start;
 }
 
-.oup-excel-panel {
+.oup-register-card.oup-excel-panel {
     display: grid;
-    gap: 12px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
     min-width: 0;
-    padding: clamp(12px, 2.4vw, 24px);
+    padding: clamp(12px, 1.2vw, 18px);
 }
 
 .oup-excel-panel :is(h1, h2, h3, p, dl, dd) {
@@ -25,7 +29,49 @@
 }
 
 .oup-excel-panel h1 {
-    font-size: clamp(1.3rem, 3vw, 1.8rem);
+    font-size: clamp(1.25rem, 2vw, 1.55rem);
+}
+
+.oup-excel-panel h2 {
+    font-size: 1.15rem;
+}
+
+.oup-excel-panel .admin-button {
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    min-height: 40px;
+    padding-block: 7px;
+    white-space: normal;
+    text-align: center;
+}
+
+.oup-excel-panel [hidden] {
+    display: none;
+}
+
+.oup-excel-panel :is(form, details, .oup-excel-heading-actions > *) {
+    min-width: 0;
+}
+
+.oup-excel-panel label[for="workbook"] {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.oup-excel-upload.is-enhanced {
+    padding: 12px;
+    border: 1px dashed var(--admin-line);
+    border-radius: 6px;
+    background: var(--admin-panel-soft);
+}
+
+.oup-excel-file .oup-excel-filename {
+    flex: 1 1 150px;
+    min-width: 0;
 }
 
 .oup-excel-upload {
@@ -89,13 +135,13 @@
     display: grid;
     gap: 10px;
     padding-block: 10px;
-    border-block: 1px solid var(--admin-border);
+    border-block-start: 1px solid var(--admin-line);
     scroll-margin-top: 12px;
 }
 
-.oup-excel-next .admin-button {
-    max-width: 100%;
-    white-space: normal;
+.oup-excel-next p strong {
+    display: block;
+    font-size: 1.075rem;
 }
 
 .oup-excel-confirm {
@@ -107,6 +153,28 @@
     width: fit-content;
     cursor: pointer;
     font-weight: 700;
+}
+
+.oup-excel-bulk {
+    background: var(--admin-red-soft);
+    border-inline-start: 3px solid var(--admin-red);
+    padding: 0 12px;
+}
+
+.oup-excel-bulk[open] {
+    padding-bottom: 12px;
+}
+
+.oup-excel-number summary,
+.oup-excel-bulk summary {
+    cursor: pointer;
+    padding-block: 8px;
+}
+
+.oup-excel-panel .admin-button.oup-excel-dismiss-one {
+    border-color: var(--admin-red);
+    background: var(--admin-red-soft);
+    color: var(--admin-ink);
 }
 
 .oup-excel-bulk .oup-excel-confirm {
@@ -158,12 +226,40 @@
 }
 
 .oup-excel .oup-excel-metrics {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
 }
 
-.oup-excel-metrics a {
+.oup-excel .oup-excel-metrics.has-skipped {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.oup-excel-metrics .oup-metric {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    min-height: 54px;
+    padding: 8px 12px 8px 16px;
+    gap: 6px;
+    box-shadow: none;
     text-decoration: none;
     color: inherit;
+}
+
+.oup-excel-metrics .oup-metric span {
+    font-size: .95rem;
+    letter-spacing: normal;
+    text-transform: none;
+    font-weight: 650;
+    color: var(--admin-ink);
+}
+
+.oup-excel-metrics .oup-metric strong {
+    font-size: 1.4rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.oup-excel-metrics .oup-metric[aria-current="page"] {
+    background: var(--admin-green-soft);
 }
 
 .oup-excel-metrics a:is(:hover, :focus-visible, [aria-current="page"]) {
@@ -174,9 +270,10 @@
 
 .oup-excel-row {
     display: grid;
-    gap: 9px;
-    padding-block: 12px;
-    border-top: 1px solid var(--admin-border);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding-top: 10px;
+    border-top: 1px solid var(--admin-line);
 }
 
 .oup-excel-row h3 {
@@ -190,7 +287,19 @@
 
 .oup-excel-warning {
     border-inline-start: 3px solid var(--admin-yellow);
-    padding-inline-start: 10px;
+    padding: 6px 10px;
+    background: var(--admin-yellow-soft);
+}
+
+.oup-excel-row-heading strong {
+    font-size: .925rem;
+    border: 1px solid var(--admin-line);
+    border-radius: 4px;
+    padding: 2px 6px;
+}
+
+.oup-excel-row-heading h3 {
+    min-width: 0;
 }
 
 .oup-excel-candidates {
@@ -209,18 +318,78 @@
     gap: 4px 12px;
 }
 
-.oup-excel-number summary {
-    cursor: pointer;
-}
-
 .oup-excel-number .oup-excel-actions {
     margin-block-start: 8px;
 }
 
+@media (min-width: 960px) {
+    .oup-excel-absence,
+    .oup-excel-new {
+        grid-template-columns: minmax(0, 1fr) auto;
+        column-gap: 16px;
+        align-items: center;
+    }
+
+    .oup-excel-new details[open] {
+        grid-column: 1 / -1;
+    }
+
+    .oup-excel-absence > :not(form) {
+        grid-column: 1;
+    }
+
+    .oup-excel-absence > form {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+    }
+}
+
+@media (max-width: 980px) {
+    .oup-excel-metrics .oup-metric {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 4px;
+        padding-inline: 12px 8px;
+    }
+}
+
 @media (max-width: 600px) {
+    .oup-excel .oup-excel-metrics,
+    .oup-excel .oup-excel-metrics.has-skipped {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .oup-excel-metrics.has-skipped > :last-child {
+        grid-column: 1 / -1;
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .oup-excel-panel .admin-button,
+    .oup-excel .oup-excel-actions .admin-button,
+    .oup-excel-heading-actions > form {
+        width: 100%;
+        min-height: 44px;
+    }
+
+    .oup-excel .oup-excel-file {
+        width: 100%;
+    }
+
+    .oup-excel-heading-actions {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .oup-excel-actions .field {
+        width: 100%;
+    }
+
+    .oup-excel-panel summary {
+        min-height: 40px;
+    }
+
     .oup-excel-upload {
         grid-template-columns: minmax(0, 1fr);
-        justify-items: start;
+        gap: 8px;
     }
 
     .oup-excel-changes > div {

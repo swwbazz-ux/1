@@ -1,0 +1,289 @@
+/* HR workspace. Use the existing role palette and leave other consoles alone. */
+.oup-shell .oup-icon { flex: none; vertical-align: middle; }
+.oup-shell.admin-night .admin-button.admin-button-primary { color: #0a1a0d; }
+.oup-shell.admin-day .admin-button.admin-button-primary { background-color: #107943; color: white; }
+.oup-shell.admin-day .admin-button.admin-button-primary:hover { background-color: #0c6135; }
+.oup-shell :is(.oup-employee-row, .oup-empty-state, .oup-clear, .oup-more, [data-oup-filter-submit], .oup-search-error)[hidden] { display: none !important; }
+.oup-shell :is(button, a, input, select, textarea):focus-visible {
+    outline: 2px solid var(--admin-green);
+    outline-offset: 2px;
+}
+.oup-shell .oup-console-header {
+    --admin-console-header-height: 76px;
+    min-height: 76px;
+    height: auto;
+    grid-template-columns: minmax(190px, 22%) minmax(0, 1fr) auto;
+    align-items: center;
+}
+.oup-console-header .admin-console-main {
+    grid-template-columns: minmax(100px, 1fr) auto;
+    gap: 12px;
+    padding: 8px 14px;
+}
+.oup-console-header .admin-console-title p,
+.oup-console-header .admin-console-title > span,
+.oup-shell .oup-editing-access-copy > span { display: none; }
+.oup-console-header .admin-console-title h1 {
+    font-size: clamp(20px, 1.65vw, 26px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-transform: none;
+    line-height: 1.15;
+}
+.oup-console-header .admin-console-nav {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 5px;
+}
+.oup-console-header .admin-console-nav a,
+.oup-shell .oup-directory-tools .admin-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    font-size: 15px;
+    letter-spacing: 0;
+    font-weight: 700;
+    text-transform: none;
+    min-height: 40px;
+    padding: 6px 12px;
+}
+.oup-console-header .admin-console-identity { padding: 9px 14px; }
+.oup-console-header .oup-console-actions { padding: 8px 32px 8px 12px; }
+.oup-shell .oup-page {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding-block: 10px 24px;
+    align-content: start;
+}
+.oup-shell .oup-editing-access {
+    min-height: 48px;
+    padding-block: 6px;
+    box-shadow: none;
+}
+.oup-shell .oup-editing-access-copy {
+    display: flex;
+    align-items: baseline;
+    gap: 4px 12px;
+    flex-wrap: wrap;
+}
+.oup-shell .oup-editing-access-copy strong { font-size: 15px; }
+.oup-shell .oup-editing-access-copy small {
+    font-size: 13px;
+    white-space: normal;
+}
+.oup-shell .oup-editing-button { font-size: 14px; text-transform: none; letter-spacing: normal; }
+.oup-overview {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    color: var(--admin-ink);
+    font-variant-numeric: tabular-nums;
+}
+.oup-overview :is(button, a) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 9px;
+    padding: 8px 14px;
+    min-width: 0;
+    min-height: 48px;
+    border-radius: 6px;
+    border: 1px solid var(--admin-line);
+    text-decoration: none;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 650;
+    background: var(--admin-panel);
+    color: inherit;
+    cursor: pointer;
+    text-align: left;
+    flex: 1 1 0;
+}
+.oup-overview [data-summary="missing"] { flex-grow: 1.3; }
+.oup-overview strong { margin-left: auto; font-size: 22px; }
+.oup-overview .oup-icon { color: var(--admin-green); }
+.oup-overview [data-summary="missing"] .oup-icon { color: var(--admin-yellow); }
+.oup-overview :is(button, a):hover { border-color: var(--admin-green); }
+.oup-overview [aria-current],
+.oup-overview:has([aria-pressed=true]) [aria-pressed=true] {
+    background: var(--admin-green-soft);
+    border-color: var(--admin-green);
+}
+.oup-overview:has([aria-pressed=true]) [aria-current] {
+    background: var(--admin-panel);
+    border-color: var(--admin-line);
+}
+.oup-shell :is(.oup-directory,.oup-logs-card) {
+    padding: 12px 16px;
+    box-shadow: none;
+    overflow: visible;
+}
+.oup-directory-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+.oup-directory-tools h2 { font-size: 20px; margin: 0; }
+.oup-note { color: var(--admin-muted); font-size: 14px; }
+.oup-total {
+    display: flex;
+    align-items: center;
+    margin-right: auto;
+    gap: 8px;
+    font-size: 16px;
+    font-weight: 650;
+}
+.oup-total strong {
+    background: var(--admin-green-soft);
+    border-radius: 6px;
+    font-size: 17px;
+    padding: 3px 9px;
+    font-variant-numeric: tabular-nums;
+}
+.oup-filters, .oup-filters #oup-extra { display: grid; align-items: end; gap: 10px; min-width: 0; }
+.oup-filters {
+    grid-template-columns: minmax(340px, 1fr) minmax(0, 1.7fr) auto;
+    margin: 0 0 12px;
+}
+.oup-filters #oup-extra { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.oup-logs-card .oup-filters { grid-template-columns: minmax(340px, 1fr) minmax(0, 1fr) auto; }
+.oup-filters .field, .oup-search-field { min-width: 0; margin: 0; display: grid; gap: 5px; }
+.oup-filters .field::after { display: none; }
+.oup-filters label, .oup-filters .field label {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px;
+    color: var(--admin-ink);
+    letter-spacing: normal;
+    text-transform: none;
+    font-size: 14px;
+    font-weight: 650;
+    margin: 0;
+}
+#oup-search-tip { font-size: 12px; color: var(--admin-muted); font-weight: 500; }
+.oup-filters :is(input, select), .oup-filters .field select {
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    font-size: 15px;
+    border: 1px solid var(--admin-line);
+    color: var(--admin-ink);
+    background-color: var(--admin-input, var(--admin-panel));
+    border-radius: 6px;
+    padding: 0 10px;
+    text-overflow: ellipsis;
+    appearance: auto;
+    background-image: none;
+}
+.oup-filters .field select { padding-right: 20px; }
+.oup-filters .oup-search-field > div { position: relative; }
+.oup-search-field .oup-icon { position: absolute; top: 13px; left: 12px; color: var(--admin-muted); pointer-events: none; }
+.oup-filters #oup-search { padding-inline: 38px 44px; }
+.oup-clear {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 40px;
+    height: 40px;
+    background: transparent;
+    border: none;
+    color: var(--admin-ink);
+    cursor: pointer;
+    font: 24px/1 sans-serif;
+}
+.oup-reset { display: flex; gap: 6px; }
+.oup-filters .admin-button { min-width: 0; min-height: 44px; text-transform: none; font-size: 14px; padding-inline: 12px; }
+.oup-search-error { color: var(--admin-ink); padding: 12px; background: var(--admin-red-soft); }
+.oup-shell [aria-busy=true] { opacity: .65; }
+.oup-shell :is(.oup-register-list, .oup-register-head) { min-width: 0; }
+.oup-directory :is(.oup-register-head, .oup-employee-row) {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.55fr) minmax(0, .74fr) minmax(0,.82fr) 12px;
+    gap: 10px;
+    padding: 8px 12px;
+    min-width: 0;
+}
+.oup-directory .oup-register-head { font-size: 12px; }
+.oup-directory .oup-employee-row { min-height: 64px; }
+.oup-directory .oup-person-cell > span:last-child { display: flex; }
+.oup-directory .oup-person-cell strong, .oup-directory .oup-work-cell strong,
+.oup-directory .oup-work-cell small, .oup-directory .oup-state-cell small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.oup-directory .oup-person-cell strong { font-size: 16px; }
+.oup-directory .oup-employee-row small { font-size: 13px; }
+.oup-directory .oup-employee-row small:empty { display: none; }
+.oup-directory .oup-number { font-variant-numeric: tabular-nums; }
+.oup-logs-card .oup-log-list { margin-top: 10px; }
+.oup-logs-card .oup-log-main { overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 1120px) {
+    .oup-console-header .admin-console-nav a { padding-inline: 8px; }
+    .oup-console-header .admin-console-nav .oup-icon { display: none; }
+    .oup-filters { grid-template-columns: minmax(0, 1fr) auto; }
+    .oup-filters #oup-extra { grid-row: 2; grid-column: 1/-1; }
+}
+@media (max-width: 1023px) {
+    .oup-shell .oup-console-header {
+        grid-template-columns: minmax(0, 1fr) auto;
+        padding: 0;
+        gap: 0;
+        height: auto;
+    }
+    .oup-console-header .admin-console-identity { grid-area: 1/1; padding: 6px 12px; }
+    .oup-console-header .oup-console-actions { grid-area: 1/2; display: flex; }
+    .oup-console-header .admin-console-main { grid-area: 2/1/3/-1; display: flex; padding: 5px 10px; }
+    .oup-console-header .admin-console-title { display: none; }
+    .oup-console-header .admin-console-nav { display: flex; width: 100%; gap: 4px; flex-wrap: nowrap; }
+    .oup-console-header .admin-console-nav a { flex: 1 1 auto; min-width: 0; padding: 4px; }
+    .oup-overview :is(button, a) { gap: 6px; padding: 6px 10px; }
+    .oup-shell .oup-directory .oup-employee-row {
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 14px;
+        gap: 6px;
+    }
+    .oup-directory .oup-person-cell, .oup-directory .oup-work-cell { grid-column: 1; padding: 0; }
+    .oup-directory .oup-contact-cell, .oup-directory .oup-state-cell { grid-column: 2; padding: 0; }
+    .oup-directory .oup-contact-cell { grid-row: 1; }
+    .oup-directory .oup-state-cell { grid-row: 2; }
+    .oup-directory .oup-row-arrow { grid-column: 3; grid-row: 1/3; }
+}
+@media (max-width: 720px) {
+    .oup-shell .oup-page { width: calc(100% - 16px); gap: 7px; padding-top: 6px; }
+    .oup-console-header .admin-console-identity { grid-template-columns: 34px minmax(0,1fr); gap: 6px; }
+    .oup-console-header .admin-console-identity .admin-console-avatar { width: 34px; height: 34px; font-size: 17px; }
+    .oup-console-header .admin-console-identity strong { font-size: 14px; }
+    .oup-console-header .admin-console-identity em { font-size: 11px; }
+    .oup-console-header .oup-console-actions { padding: 5px 25px 5px 3px; }
+    .oup-console-header .oup-console-actions .admin-utility-link { min-width: 0; width: auto; padding: 0 9px; }
+    .oup-console-header .admin-console-nav a { font-size: 13px; white-space: normal; line-height: 1.2; text-align: center; }
+    .oup-shell .oup-editing-access-copy small { font-size: 12px; }
+    .oup-shell .oup-editing-access { gap: 6px 10px; }
+    .oup-overview { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .oup-overview :is(button, a) { min-height: 44px; font-size: 13px; }
+    .oup-overview .oup-icon { display: none; }
+    .oup-overview strong { font-size: 18px; }
+    .oup-shell :is(.oup-directory, .oup-logs-card) { padding: 9px; }
+    .oup-directory-tools { gap: 5px; }
+    .oup-directory-tools .oup-total { width: 100%; font-size: 14px; }
+    .oup-shell .oup-directory-tools .admin-button { flex: 1 1 0; font-size: 13px; padding-inline: 4px; min-width: 0; white-space: normal; }
+    .oup-directory-tools .oup-icon { display: none; }
+    .oup-filters, .oup-logs-card .oup-filters { gap: 8px; grid-template-columns: minmax(0, 1fr) auto; }
+    .oup-search-field { grid-column: 1/-1; }
+    #oup-search-tip { font-size: 11px; }
+    .oup-filters #oup-extra { grid-template-columns: minmax(0,1fr); grid-row: 3; gap: 6px; }
+    .oup-more:not([hidden])[aria-expanded=false] + #oup-extra { display: none; }
+    .oup-filters .oup-more[hidden] { display: none !important; }
+    .oup-reset .admin-button { flex: 1; }
+    .oup-shell .oup-directory .oup-employee-row { grid-template-columns: minmax(0, 1fr) 12px; padding-inline: 8px; gap: 7px; }
+    .oup-directory .oup-employee-row > :not(.oup-row-arrow) { grid-column: 1; grid-row: auto; }
+    .oup-directory .oup-row-arrow { grid-column: 2; grid-row: 1/5; }
+    .oup-directory .oup-contact-cell, .oup-directory .oup-state-cell { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 5px 10px; }
+    .oup-directory .oup-employee-row .oup-person-cell strong { font-size: 15px; }
+}
+@media (min-width: 721px) {
+    .oup-shell .oup-more { display: none; }
+}

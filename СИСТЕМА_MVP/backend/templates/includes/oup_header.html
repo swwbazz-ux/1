@@ -8,27 +8,27 @@
             {% endif %}
         </span>
         <span>
-            <strong>{{ access.employee.full_name|default:"Специалист ОУП" }}</strong>
+            <strong title="{{ access.employee.full_name }}">{{ access.employee.full_name|default:"Специалист ОУП" }}</strong>
             <em>{% if oup_parallel_administrator %}Администратор{% else %}Отдел управления персоналом{% endif %}</em>
         </span>
     </section>
 
     <section class="admin-console-main">
         <div class="admin-console-title">
-            <span>Кадровый контур</span>
+            <span>ОУП</span>
             <h1>{{ screen_title|default:"Сотрудники" }}</h1>
             <p>{{ screen_subtitle|default:"Единая рабочая база действующих и уволенных сотрудников." }}</p>
         </div>
         <nav class="admin-console-nav" aria-label="Разделы ОУП">
             <a class="{% if active_nav == 'employees' %}is-active{% endif %}"
                href="{% url 'oup_employees' %}"
-               {% if active_nav == 'employees' %}aria-current="page"{% endif %}>Сотрудники</a>
+               {% if active_nav == 'employees' %}aria-current="page"{% endif %}>{% include "includes/oup_icon.html" with icon="people" %}<span>Сотрудники</span></a>
             <a class="{% if active_nav == 'dismissed' %}is-active{% endif %}"
                href="{% url 'oup_dismissed_employees' %}"
-               {% if active_nav == 'dismissed' %}aria-current="page"{% endif %}>Уволенные</a>
+               {% if active_nav == 'dismissed' %}aria-current="page"{% endif %}>{% include "includes/oup_icon.html" with icon="archive" %}<span>Уволенные</span></a>
             <a class="{% if active_nav == 'logs' %}is-active{% endif %}"
                href="{% url 'oup_logs' %}"
-               {% if active_nav == 'logs' %}aria-current="page"{% endif %}>Журнал действий</a>
+               {% if active_nav == 'logs' %}aria-current="page"{% endif %}>{% include "includes/oup_icon.html" with icon="log" %}<span>Журнал действий</span></a>
         </nav>
     </section>
 

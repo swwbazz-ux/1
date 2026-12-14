@@ -232,6 +232,7 @@ def oup_employees_view(request, scope='active'):
     if query:
         employees = employees.filter(
             Q(full_name__icontains=query)
+            | Q(personnel_number__icontains=query)
             | Q(phone__icontains=query)
             | Q(position__icontains=query)
             | Q(personnel_department__name__icontains=query)
@@ -254,6 +255,17 @@ def oup_employees_view(request, scope='active'):
     employees = attach_application_presence(employees)
 
     active_queryset = _employees_queryset('active')
+    for employee in employees:
+        employee.oup_has_photo = employee.has_photo_file
+    missing_total = 0
+    if scope != 'dismissed':
+        missing_total = sum(not emp.phone or not emp.oup_has_photo for emp in employees)
+        if query or category or department or rotation:
+            others = active_queryset.exclude(pk__in=[emp.pk for emp in employees])
+            missing_total += sum(
+                not emp.phone or not emp.has_photo_file
+                for emp in others.select_related(None).prefetch_related(None).only('phone', 'photo')
+            )
     today = timezone.localdate()
     month_start = today.replace(day=1)
     context = _oup_base_context(
@@ -283,8 +295,9 @@ def oup_employees_view(request, scope='active'):
             .distinct().order_by('name')
         ),
         'active_total': active_queryset.count(),
-        'new_this_month_total': active_queryset.filter(hired_at__gte=month_start).count(),
-        'missing_data_total': active_queryset.filter(Q(photo='') | Q(phone='')).count(),
+        'today': today, 'month_start': month_start,
+        'new_this_month_total': active_queryset.filter(hired_at__range=(month_start, today)).count(),
+        'missing_data_total': missing_total,
         'dismissed_total': _employees_queryset('dismissed').count(),
     })
     return render(request, 'users/oup_employees.html', context)
@@ -1036,8 +1049,9 @@ def oup_logs_view(request):
     access = require_oup_access(request)
     if not access:
         return redirect('role_home')
-    query = request.GET.get('q', '').strip()
-    requested_action = request.GET.get('action', '').strip()
+    params = request.POST if request.method == 'POST' else request.GET
+    query = params.get('q', '').strip()
+    requested_action = params.get('action', '').strip()
     action = _oup_action_meta(requested_action)[0] if requested_action else ''
     logs = AdminActionLog.objects.filter(actor=access.employee, action__startswith='ОУП:').order_by('-created_at')
     if query:
@@ -1055,7 +1069,7 @@ def oup_logs_view(request):
     if action:
         logs = logs.filter(action__in=_oup_action_values(action))
     paginator = Paginator(logs, 50)
-    page_obj = paginator.get_page(request.GET.get('page'))
+    page_obj = paginator.get_page(params.get('page'))
     action_totals = (
         AdminActionLog.objects
         .filter(actor=access.employee, action__startswith='ОУП:')

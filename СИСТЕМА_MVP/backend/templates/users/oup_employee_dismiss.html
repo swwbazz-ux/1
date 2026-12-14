@@ -7,6 +7,10 @@
 <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
 <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
     <link rel="stylesheet" href="{% static 'css/oup-responsive-layout-v2.css' %}?v=20260718-2">
+{% if not from_admin %}
+<link rel="stylesheet" href="{% static 'css/oup-ui.css' %}?v=20261214-1">
+<link rel="stylesheet" href="{% static 'css/oup-card.css' %}?v=20261214-1">
+{% endif %}
 {% endblock %}
 
 {% block body %}
@@ -14,7 +18,7 @@
     {% if from_admin %}
         {% include "users/includes/admin_employee_header.html" with title="Увольнение" subtitle="Проверьте сотрудника и дату увольнения." back_url=detail_url %}
     {% else %}
-        {% include "includes/oup_header.html" with screen_title="Оформить увольнение" screen_subtitle="Техническое исключение сотрудника из рабочих процессов без удаления истории." %}
+        {% include "includes/oup_header.html" with screen_title="Увольнение" screen_subtitle="Проверьте сотрудника и дату увольнения." %}
     {% endif %}
     <main class="admin-console-page oup-page oup-dismiss-page">
         {% for message in messages %}<div class="message {{ message.tags|default:'success' }}" role="status">{{ message }}</div>{% endfor %}
@@ -34,10 +38,13 @@
                     </div>
                 </div>
 
+                {% if not from_admin %}
+                    <p class="oup-order-hint">Приказ об увольнении оформляется в 1С. Здесь меняется статус сотрудника в системе.</p>
+                {% endif %}
                 {% if blockers %}
                     <div class="oup-blockers" role="alert">
                         <strong>Увольнение сейчас заблокировано</strong>
-                        <p>Система не может освободить сотрудника и технику, пока остаются открытые рабочие операции.</p>
+                        {% if from_admin %}<p>Система не может освободить сотрудника и технику, пока остаются открытые рабочие операции.</p>{% endif %}
                         {% for blocker in blockers %}
                             <article><span>!</span><div><h3>{{ blocker.title }}</h3><p>{{ blocker.detail }}</p></div></article>
                         {% endfor %}
@@ -54,6 +61,12 @@
                     </div>
                 {% endif %}
 
+                {% if blockers and not from_admin %}
+                    <div class="oup-form-actions">
+                        <a class="admin-button admin-button-secondary" href="{{ detail_url }}">Отмена</a>
+                        <a class="admin-button admin-button-primary" href="{% url 'oup_employee_dismiss' employee.id %}">Проверить ещё раз</a>
+                    </div>
+                {% else %}
                 <form method="post" class="oup-dismiss-form" {% if not blockers %}data-confirm="Уволить {{ employee.full_name }} и исключить из текущих рабочих списков?" data-confirm-delay="2"{% endif %}>
                     {% csrf_token %}
                     {% if form.errors %}
@@ -84,16 +97,19 @@
                         {% endif %}
                     </div>
                 </form>
+                {% endif %}
             </section>
 
+            {% if from_admin %}
             <aside class="oup-side-card">
                 <span class="oup-eyebrow">Важно</span>
                 <h3>Это не приказ</h3>
                 <p>Кадровый приказ остается в 1С. Здесь фиксируется только факт исключения сотрудника из оперативной системы.</p>
             </aside>
+            {% endif %}
         </div>
     </main>
 </div>
-<script src="{% static 'js/oup-workplace.js' %}?v=20260713-1"></script>
+<script src="{% static 'js/oup-workplace.js' %}?v=20261214-3"></script>
 <script src="{% static 'js/oup-work-period-v1.js' %}"></script>
 {% endblock %}

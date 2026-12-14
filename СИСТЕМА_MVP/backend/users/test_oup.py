@@ -1747,6 +1747,27 @@ class OupWorkplaceTests(TestCase):
         second_page = self.client.get(reverse('oup_logs'), {'page': 2})
         self.assertEqual(len(second_page.context['logs']), 5)
 
+    def test_log_search_can_page_without_query_in_urls(self):
+        AdminActionLog.objects.bulk_create([
+            AdminActionLog(actor=self.oup_employee, action='ОУП: тест', object_repr=f'Запись {i}')
+            for i in range(52)
+        ])
+        response = self.client.post(reverse('oup_logs'), {'q': 'Запись', 'page': 2})
+        self.assertEqual(len(response.context['logs']), 2)
+        self.assertNotContains(response, '&amp;q=')
+        self.assertContains(response, 'name="page" value="1"')
+
+    def test_directory_number_search_and_missing_photo_file(self):
+        self.oup_employee.photo = 'employees/invalid-photo-path-test-oup.jpg'
+        self.oup_employee.save(update_fields=['photo'])
+        response = self.client.get(reverse('oup_employees'), {'q': 'ОУП-001'})
+        self.assertEqual(response.context['employees'], [self.oup_employee])
+        self.assertContains(response, 'data-missing="1"')
+        self.assertEqual(response.context['missing_data_total'], 1)
+        no_match = self.client.get(reverse('oup_employees'), {'q': 'zzz'})
+        self.assertEqual(no_match.context['employees'], [])
+        self.assertEqual(no_match.context['missing_data_total'], 1)
+
     def test_dismissed_registry_does_not_offer_employee_creation(self):
         self.start_shift()
         response = self.client.get(reverse('oup_dismissed_employees'))

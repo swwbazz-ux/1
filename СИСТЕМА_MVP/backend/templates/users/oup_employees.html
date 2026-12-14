@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
 <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
     <link rel="stylesheet" href="{% static 'css/oup-responsive-layout-v2.css' %}?v=20260718-2">
+<link rel="stylesheet" href="{% static 'css/oup-ui.css' %}?v=20261214-1">
+<script src="{% static 'js/oup-search.js' %}?v=20261214-1" defer></script>
 {% endblock %}
 
 {% block body %}
@@ -23,53 +25,40 @@
             {% include "includes/oup_editing_access.html" %}
         {% endif %}
 
-        <section class="oup-metrics" aria-label="Сводка по сотрудникам">
-            <article class="oup-metric is-primary">
-                <span>Работают</span>
-                <strong>{{ active_total }}</strong>
-                <small>доступны подразделениям</small>
-            </article>
-            <article class="oup-metric is-success">
-                <span>Приняты в этом месяце</span>
-                <strong>{{ new_this_month_total }}</strong>
-                <small>с {{ current_month|default:"начала месяца" }}</small>
-            </article>
-            <article class="oup-metric is-warning">
-                <span>Требуют внимания</span>
-                <strong>{{ missing_data_total }}</strong>
-                <small>нет фото или телефона</small>
-            </article>
-            <article class="oup-metric is-neutral">
-                <span>Уволены</span>
-                <strong>{{ dismissed_total }}</strong>
-                <small>доступны только в истории</small>
-            </article>
+        <section class="oup-overview" aria-label="Сводка по сотрудникам">
+            <a href="{% url 'oup_employees' %}" {% if scope != 'dismissed' %}aria-current="page"{% endif %}>
+                {% include "includes/oup_icon.html" with icon="people" %}<span>В штате</span><strong>{{ active_total }}</strong>
+            </a>
+            {% if scope != 'dismissed' %}
+                <button type="button" data-summary="recent" aria-pressed="false" disabled>
+                    {% include "includes/oup_icon.html" with icon="plus" %}<span>Приняты за месяц</span><strong>{{ new_this_month_total }}</strong>
+                </button>
+                <button type="button" data-summary="missing" aria-pressed="false" disabled>
+                    {% include "includes/oup_icon.html" with icon="alert" %}<span>Нет фото или телефона</span><strong>{{ missing_data_total }}</strong>
+                </button>
+            {% endif %}
+            <a href="{% url 'oup_dismissed_employees' %}" {% if scope == 'dismissed' %}aria-current="page"{% endif %}>
+                {% include "includes/oup_icon.html" with icon="archive" %}<span>В архиве</span><strong>{{ dismissed_total }}</strong>
+            </a>
         </section>
 
-        <section class="oup-register-card">
-            <div class="admin-section-title employee-list-toolbar oup-register-toolbar">
-                <div>
-                    <h2>{% if scope == 'dismissed' %}Архив сотрудников{% else %}Справочник сотрудников{% endif %}</h2>
-                    <p>{% if scope == 'dismissed' %}Уволенные не участвуют в текущих сменах и назначениях.{% else %}Одна строка — один сотрудник. Нажмите строку, чтобы открыть карточку.{% endif %}</p>
-                </div>
-                <div class="employee-list-actions">
-                    <span class="admin-chip" data-oup-visible-count>{{ employees|length }} найдено</span>
-                    {% if scope != 'dismissed' %}
-                        <a class="admin-button admin-button-secondary" href="{% url 'oup_employee_excel' %}">Обновить из 1С</a>
-                        {% if can_change_employees %}
-                            <a class="admin-button admin-button-primary" href="{% url 'oup_employee_create' %}">Создать сотрудника</a>
-                        {% else %}
-                            <span class="admin-button admin-button-disabled" title="{% if oup_period_is_occupied %}Редактирование выполняет другой специалист{% else %}Сначала включите редактирование{% endif %}">Создать сотрудника</span>
-                        {% endif %}
+        <section class="oup-register-card oup-directory">
+            <div class="oup-directory-tools">
+                <div class="oup-total" role="status" data-oup-visible-count>Найдено <strong>{{ employees|length }}</strong></div>
+                {% if scope != 'dismissed' %}
+                    <a class="admin-button admin-button-secondary" href="{% url 'oup_employee_excel' %}">{% include "includes/oup_icon.html" with icon="upload" %}<span>Обновить из 1С</span></a>
+                    {% if can_change_employees %}
+                        <a class="admin-button admin-button-primary" href="{% url 'oup_employee_create' %}">{% include "includes/oup_icon.html" with icon="plus" %}<span>Создать сотрудника</span></a>
                     {% endif %}
-                </div>
+                {% else %}
+                    <span class="oup-note">Уволенные и архивные карточки · только просмотр</span>
+                {% endif %}
             </div>
 
-            <form method="get" class="employee-list-filters oup-filter-bar" data-oup-employee-filter-form>
-                <div class="field admin-search-field">
-                    <label for="oup-search">Поиск</label>
-                    <input id="oup-search" name="q" value="{{ query }}" placeholder="ФИО, табельный номер, телефон" autocomplete="off" data-oup-employee-search>
-                </div>
+            <form method="get" class="oup-filters" data-oup-employee-filter-form data-server-filtered="{% if query or selected_category or selected_department or selected_rotation %}yes{% endif %}">
+                {% include "includes/oup_search.html" with placeholder="ФИО, табельный номер, телефон" %}
+                <button class="admin-button admin-button-secondary oup-more" type="button" aria-expanded="false" aria-controls="oup-extra" hidden>Фильтры</button>
+                <div id="oup-extra">
                 <div class="field select-field">
                     <label for="oup-category">Рабочая категория</label>
                     <select id="oup-category" name="category">
@@ -97,12 +86,14 @@
                         {% endfor %}
                     </select>
                 </div>
-                <div class="field field-submit oup-filter-actions">
+                </div>
+                <div class="oup-reset">
                     <button class="admin-button admin-button-primary" type="submit" data-oup-filter-submit>Применить</button>
-                    <a class="admin-button admin-button-secondary filter-reset-link" href="{% if scope == 'dismissed' %}{% url 'oup_dismissed_employees' %}{% else %}{% url 'oup_employees' %}{% endif %}">Сбросить</a>
+                    <a class="admin-button admin-button-secondary" data-oup-reset href="{% if scope == 'dismissed' %}{% url 'oup_dismissed_employees' %}{% else %}{% url 'oup_employees' %}{% endif %}">Сбросить</a>
                 </div>
             </form>
 
+            <p class="oup-search-error" role="alert" hidden></p>
             <div class="oup-register-head" aria-hidden="true">
                 <span>Сотрудник</span>
                 <span>Работа</span>
@@ -112,27 +103,15 @@
             <div class="oup-register-list">
                 {% for employee in employees %}
                     {% include "users/includes/employee_register_row.html" with detail_url_name="oup_employee_detail" %}
-                {% empty %}
-                    <div class="oup-empty-state">
-                        {% if scope == 'dismissed' %}
-                            <strong>В архиве нет сотрудников</strong>
-                            <p>Измените фильтры или вернитесь к справочнику действующих сотрудников.</p>
-                        {% else %}
-                            <strong>Сотрудники не найдены</strong>
-                            <p>Измените фильтры или добавьте нового сотрудника после начала работы.</p>
-                        {% endif %}
-                    </div>
                 {% endfor %}
-                {% if employees %}
-                    <div class="oup-empty-state" data-oup-live-empty hidden>
-                        <strong>Сотрудники не найдены</strong>
-                        <p>Измените поисковый запрос или сбросьте фильтры.</p>
-                    </div>
-                {% endif %}
+                <div class="oup-empty-state" data-oup-live-empty {% if employees %}hidden{% endif %}>
+                    <strong>Сотрудники не найдены</strong>
+                    <p>Проверьте запрос или сбросьте фильтры.</p>
+                </div>
             </div>
         </section>
     </main>
 </div>
-<script src="{% static 'js/oup-workplace.js' %}?v=20260714-5"></script>
+<script src="{% static 'js/oup-workplace.js' %}?v=20261214-3"></script>
 <script src="{% static 'js/oup-work-period-v1.js' %}"></script>
 {% endblock %}

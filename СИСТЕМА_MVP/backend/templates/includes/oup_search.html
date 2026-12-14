@@ -1,0 +1,8 @@
+<div class="oup-search-field">
+    <label for="oup-search">Поиск <span id="oup-search-tip">Начните печатать · Esc дважды для очистки</span></label>
+    <div>
+        {% include "includes/oup_icon.html" with icon="search" %}
+        <input id="oup-search" name="q" value="{{ query }}" placeholder="{{ placeholder }}" autocomplete="off" aria-describedby="oup-search-tip" enterkeyhint="search" data-oup-employee-search>
+        <button type="button" class="oup-clear" aria-label="Очистить поиск" title="Очистить поиск" hidden>×</button>
+    </div>
+</div>

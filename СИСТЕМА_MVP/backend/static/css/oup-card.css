@@ -1,0 +1,262 @@
+/* Only loaded in the HR workplace, never on the shared admin card. */
+.oup-card-nav,
+.oup-transfer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+}
+
+.oup-card-nav {
+    padding-block: 4px;
+    flex: none;
+}
+
+.oup-card-nav a {
+    padding: 8px;
+    border-radius: 5px;
+    font-weight: 650;
+    font-size: 14px;
+    text-decoration: none;
+}
+
+.oup-card-nav .oup-card-back,
+.oup-card-nav a:is(:hover, :focus-visible) {
+    color: var(--employee-primary-hover);
+    background: var(--employee-primary-soft);
+}
+
+.oup-card-nav .oup-card-back {
+    margin-right: auto;
+}
+
+.oup-readonly {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+.oup-transfer-actions button {
+    flex: 1 1 auto;
+}
+
+.employee-card-context-oup .employee-card-main {
+    justify-content: flex-start;
+}
+
+.employee-card-context-oup .employee-card-main > *,
+.employee-card-context-oup .employee-card-side > * {
+    flex-shrink: 0;
+    overflow-wrap: anywhere;
+}
+
+.employee-card-context-oup .employee-card-side :target {
+    outline: 2px solid var(--employee-primary);
+    outline-offset: -2px;
+}
+
+.employee-card-context-oup .employee-card-section-heading h3:target {
+    color: var(--employee-primary-hover);
+}
+
+.employee-card-context-oup .employee-card-photo-frame.is-readonly + .employee-card-photo-actions {
+    display: none;
+}
+
+#oup-card-access .employee-card-checkline {
+    margin-bottom: 10px;
+}
+
+.employee-card-context-oup :is(.employee-card-side-panel, input, select, textarea, h3) {
+    scroll-margin-block: 12px 72px;
+}
+
+.employee-card-context-oup .employee-card-side > .side-submit {
+    order: -1;
+    box-shadow: 0 0 0 4px var(--employee-surface);
+    min-height: 44px;
+}
+
+@media screen and (min-width: 1181px) {
+    .employee-card-context-oup .employee-card-shell {
+        display: flex;
+        flex-direction: column;
+        height: calc(100dvh / var(--admin-interface-scale, 1));
+        min-height: 480px;
+    }
+
+    .employee-card-context-oup .employee-card-page {
+        flex: 1;
+        height: auto;
+    }
+
+    .employee-card-context-oup .employee-card-workspace {
+        flex: 1;
+        height: auto;
+        grid-template-rows: minmax(0, 1fr);
+    }
+
+    .employee-card-context-oup .employee-card-side > .side-submit {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+    }
+
+    .employee-card-context-oup .employee-card-side {
+        scroll-padding-top: 50px;
+    }
+
+    .employee-card-context-oup .employee-card-error-summary {
+        max-height: 22vh;
+        flex: none;
+        overflow: auto;
+    }
+}
+
+@media screen and (min-width: 761px) {
+    .employee-card-context-oup [data-card-mode="create"] .employee-card-assignment-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media screen and (min-width: 761px) and (max-width: 1049px) {
+    .employee-card-context-oup .employee-card-identity-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .employee-card-context-oup .employee-card-identity-grid > :has([name="phone"]) {
+        grid-column: span 1;
+    }
+}
+
+@media screen and (min-width: 1050px) {
+    .employee-card-context-oup .employee-card-identity-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .employee-card-context-oup .employee-card-identity-grid > :has([name="personnel_department"]) {
+        grid-column: span 2;
+    }
+
+    .employee-card-context-oup .employee-card-identity-grid > :has([name="phone"]) {
+        grid-column: span 1;
+    }
+
+    .employee-card-context-oup .employee-card-identity-grid > :has([name="personnel_position"]) {
+        grid-column: span 3;
+    }
+}
+
+@media screen and (max-width: 1180px) {
+    .employee-card-context-oup .employee-card-workspace {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .employee-card-context-oup .employee-card-side,
+    .employee-card-context-oup .employee-card-main {
+        height: auto;
+    }
+
+    .employee-card-context-oup .oup-card-editable {
+        padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .employee-card-context-oup .employee-card-side > .side-submit {
+        position: fixed;
+        inset: auto 12px calc(10px + env(safe-area-inset-bottom, 0px));
+        z-index: 6;
+        width: auto;
+        min-height: 48px;
+    }
+
+    #oup-card-access {
+        grid-column: 1 / -1;
+    }
+}
+
+@media screen and (max-width: 760px) {
+    .oup-card-nav {
+        gap: 2px;
+    }
+
+    .oup-card-nav a {
+        padding: 10px 6px;
+    }
+
+    .employee-card-context-oup .employee-card-photo-column {
+        grid-template-columns: 80px 1fr;
+    }
+
+    .employee-card-context-oup .employee-card-photo-frame {
+        width: 80px;
+        height: 84px;
+    }
+
+    .employee-card-context-oup .employee-card-side,
+    .employee-card-context-oup .employee-card-profile {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .employee-card-context-oup .employee-card-field-grid > .employee-card-work-profile-field {
+        grid-column: auto;
+    }
+}
+
+.oup-dismiss-screen .oup-dismiss-page {
+    max-width: 960px;
+    gap: 10px;
+    padding-block: 12px;
+}
+
+.oup-dismiss-screen .oup-dismiss-layout {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.oup-dismiss-screen .oup-dismiss-person {
+    overflow-wrap: anywhere;
+    padding-bottom: 12px;
+}
+
+.oup-dismiss-screen .oup-dismiss-person > div,
+.oup-dismiss-screen .oup-dismiss-card {
+    min-width: 0;
+}
+
+.oup-order-hint {
+    margin: 12px 0 0;
+    font-size: 14px;
+    color: var(--admin-ink);
+}
+
+.oup-dismiss-screen .oup-dismiss-warning {
+    margin-top: 12px;
+}
+
+.oup-dismiss-screen .oup-dismiss-form .oup-form-actions {
+    margin: 0;
+    padding-inline: 0;
+}
+
+.oup-dismiss-screen .oup-dismiss-card > .oup-form-actions {
+    margin: 12px -20px -20px;
+}
+
+@media screen and (min-width: 721px) {
+    .oup-dismiss-screen .oup-dismiss-form .employee-detail-field.field-wide {
+        grid-column: auto;
+    }
+
+    .oup-dismiss-screen .oup-dismiss-warning ul {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 30px;
+    }
+}
+
+@media print {
+    .oup-card-nav,
+    .employee-card-context-oup .employee-card-side,
+    .employee-card-context-oup .oup-editing-access {
+        display: none;
+    }
+}

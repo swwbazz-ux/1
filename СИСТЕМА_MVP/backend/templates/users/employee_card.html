@@ -10,6 +10,11 @@
 <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
 {% endif %}
 <link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261214-2">
+{% if employee_card_context == "oup" %}
+<link rel="stylesheet" href="{% static 'css/oup-ui.css' %}?v=20261214-1">
+<script src="{% static 'js/oup-search.js' %}?v=20261214-1" defer></script>
+<link rel="stylesheet" href="{% static 'css/oup-card.css' %}?v=20261214-1">
+{% endif %}
 {% endblock %}
 
 {% block body %}
@@ -21,15 +26,29 @@
         {% include "users/includes/admin_employee_header.html" with back_url=employees_url %}
     {% endif %}
 
-    <main class="admin-console-page employee-card-page">
+    <main class="admin-console-page employee-card-page{% if can_submit_employee_card and employee_card_context == 'oup' %} oup-card-editable{% endif %}">
         <div class="employee-card-notice-stack" aria-live="polite" data-card-notices>
             {% for message in messages %}
-                {% if "employee-card-silent" not in message.tags %}<div class="employee-card-notice {{ message.tags|default:'info' }}" data-card-notice>{{ message }}</div>{% endif %}
+                {% if "employee-card-silent" not in message.tags %}<div class="employee-card-notice {{ message.tags|default:'info' }}" data-card-notice>{{ message }}</div>{% elif employee_card_context == "oup" %}<div class="employee-card-notice success" data-card-notice>Карточка сохранена</div>{% endif %}
             {% endfor %}
         </div>
 
         {% if employee_card_context == "oup" and not is_dismissed %}
             {% include "includes/oup_editing_access.html" %}
+        {% endif %}
+
+        {% if employee_card_context == "oup" %}
+            <nav class="oup-card-nav" aria-label="Разделы карточки">
+                {% if is_dismissed %}
+                    <a class="oup-card-back" href="{% url 'oup_dismissed_employees' %}">← К уволенным</a>
+                {% else %}
+                    <a class="oup-card-back" href="{% url 'oup_employees' %}">← К сотрудникам</a>
+                {% endif %}
+                <a href="#employee-work-title">Работа</a>
+                <a href="#employee-watch-title">График и вахта</a>
+                <a href="#oup-card-access">Доступ</a>
+                {% if page_mode == "detail" %}<a href="#oup-card-transfers">Переводы</a>{% endif %}
+            </nav>
         {% endif %}
 
         {% if form.errors %}
@@ -68,7 +87,7 @@
 
                 <div class="employee-card-heading">
                     <div>
-                        <span class="employee-card-eyebrow">{% if page_mode == 'create' %}Новая карточка{% else %}Карточка сотрудника{% endif %}</span>
+                        <span class="employee-card-eyebrow">{% if page_mode == 'create' %}Новая карточка{% elif employee_card_context == "oup" and employee.personnel_number %}Таб. № {{ employee.personnel_number }}{% else %}Карточка сотрудника{% endif %}</span>
                         <h2>{% if page_mode == 'create' %}Основные сведения{% else %}{{ employee.full_name }}{% endif %}</h2>
                         {% if deputy_panel %}
                             <div class="employee-card-watch" data-card-watch="{{ deputy_panel.watch }}" aria-live="polite">
@@ -191,15 +210,15 @@
                         </div>
                         <div class="employee-card-field span-2" data-contractor-details data-card-field data-copy-label="Организация подрядчика">
                             <div class="employee-card-label-row"><label for="{{ form.contractor_organization.id_for_label }}">{{ form.contractor_organization.label }}</label></div>
-                            {{ form.contractor_organization }}{{ form.contractor_organization.errors }}
+                            {% if employee_card_context == "oup" and not can_submit_employee_card %}<fieldset class="oup-readonly" disabled>{{ form.contractor_organization }}</fieldset>{% else %}{{ form.contractor_organization }}{% endif %}{{ form.contractor_organization.errors }}
                         </div>
                         <div class="employee-card-field" data-contractor-details data-card-field data-copy-label="Допуск действует с">
                             <div class="employee-card-label-row"><label for="{{ form.contractor_access_from.id_for_label }}">{{ form.contractor_access_from.label }}</label></div>
-                            {{ form.contractor_access_from }}{{ form.contractor_access_from.errors }}
+                            {% if employee_card_context == "oup" and not can_submit_employee_card %}<fieldset class="oup-readonly" disabled>{{ form.contractor_access_from }}</fieldset>{% else %}{{ form.contractor_access_from }}{% endif %}{{ form.contractor_access_from.errors }}
                         </div>
                         <div class="employee-card-field" data-contractor-details data-card-field data-copy-label="Допуск действует по">
                             <div class="employee-card-label-row"><label for="{{ form.contractor_access_until.id_for_label }}">{{ form.contractor_access_until.label }}</label></div>
-                            {{ form.contractor_access_until }}{{ form.contractor_access_until.errors }}
+                            {% if employee_card_context == "oup" and not can_submit_employee_card %}<fieldset class="oup-readonly" disabled>{{ form.contractor_access_until }}</fieldset>{% else %}{{ form.contractor_access_until }}{% endif %}{{ form.contractor_access_until.errors }}
                             <small class="employee-card-field-help">После этой даты сотрудник автоматически исчезнет из расстановки и не сможет войти в приложение.</small>
                         </div>
                     </div>
@@ -209,7 +228,7 @@
                                 <label for="{{ form.base_specialization.id_for_label }}">{{ form.base_specialization.label }}</label>
                                 <button type="button" class="employee-copy-icon" data-copy-target="#{{ form.base_specialization.id_for_label }}" aria-label="Скопировать производственную специализацию" title="Скопировать производственную специализацию"></button>
                             </div>
-                            {{ form.base_specialization }}{{ form.base_specialization.errors }}
+                            {% if employee_card_context == "oup" and not can_submit_employee_card %}<fieldset class="oup-readonly" disabled>{{ form.base_specialization }}</fieldset>{% else %}{{ form.base_specialization }}{% endif %}{{ form.base_specialization.errors }}
                             <small class="employee-card-field-help" data-specialization-suggestion hidden></small>
                             {% if form.base_specialization.help_text %}<small class="employee-card-field-help">{{ form.base_specialization.help_text }}</small>{% endif %}
                         </div>
@@ -246,7 +265,6 @@
                     <div class="employee-card-section-heading"><h3 id="employee-watch-title">График и вахта</h3></div>
                     {% if page_mode == "detail" and employee_card_context == "oup" %}
                         <div class="employee-card-readonly-note">
-                            <strong>Профиль вахты доступен только для просмотра.</strong>
                             <span>Изменение графика, бригады и состава вахты действующего сотрудника выполняет Табельщик.</span>
                         </div>
                     {% endif %}
@@ -275,7 +293,7 @@
                             {{ form.watch_composition }}{{ form.watch_composition.errors }}
                             {% if page_mode == "detail" and employee_card_context == "admin" %}
                                 <small class="employee-card-field-help">Утверждённый состав назначает Табельщик. При смене графика состав сохраняется.</small>
-                            {% else %}
+                            {% elif page_mode == "create" %}
                                 <small class="employee-card-field-help">ОУП выбирает только уже утверждённый состав. График и бригада не определяют эту связь автоматически.</small>
                             {% endif %}
                         </div>
@@ -300,12 +318,7 @@
                     <section class="employee-card-section" aria-labelledby="employee-assignment-title" data-canonical-assignment-summary>
                         <div class="employee-card-section-heading"><h3 id="employee-assignment-title">Смена и техника</h3></div>
                         <div class="employee-card-assignment-grid">
-                            {% if page_mode == "create" %}
-                                <div class="employee-card-field" data-card-field data-copy-label="Доступ в приложение" data-employee-assignment-role>
-                                    <div class="employee-card-label-row"><label for="{{ form.access_role.id_for_label }}">{{ form.access_role.label }}</label><button type="button" class="employee-copy-icon" data-copy-target="#{{ form.access_role.id_for_label }}" aria-label="Скопировать доступ в приложение" title="Скопировать доступ в приложение"></button></div>
-                                    {{ form.access_role }}{{ form.access_role.errors }}
-                                </div>
-                            {% else %}
+                            {% if page_mode == "detail" %}
                                 <div class="employee-card-field" data-card-field data-copy-label="Доступ в приложение">
                                     <div class="employee-card-label-row"><label for="employee-assignment-role-readonly">Доступ в приложение</label><button type="button" class="employee-copy-icon" data-copy-target="#employee-assignment-role-readonly" aria-label="Скопировать доступ в приложение" title="Скопировать доступ в приложение"></button></div>
                                     <input id="employee-assignment-role-readonly" value="{% if employee_card_access %}{{ employee_card_access.role.name }}{% else %}Доступ не выдан{% endif %}" readonly>
@@ -392,7 +405,7 @@
                             </div>
                         </section>
                     {% endif %}
-                    <section class="employee-card-side-panel">
+                    <section class="employee-card-side-panel"{% if employee_card_context == "oup" %} id="oup-card-access"{% endif %}>
                         <div class="employee-card-side-heading"><span>Доступ</span><h2>Первичный вход</h2></div>
                         {% if employee_card_context == "admin" %}
                             <label class="employee-card-checkline" for="{{ form.generate_access.id_for_label }}">
@@ -402,10 +415,16 @@
                         {% else %}
                             <label class="employee-card-checkline" for="{{ form.issue_access.id_for_label }}">
                                 {{ form.issue_access }}
-                                <span><strong>{{ form.issue_access.label }}</strong><small>Подходящее приложение определяется по специализации.</small></span>
+                                <span><strong>{{ form.issue_access.label }}</strong><small>Можно выдать позже в карточке сотрудника.</small></span>
                             </label>
+                            <div class="employee-card-field" data-card-field data-copy-label="Доступ в приложение" data-employee-assignment-role>
+                                <div class="employee-card-label-row"><label for="{{ form.access_role.id_for_label }}">{{ form.access_role.label }}</label><button type="button" class="employee-copy-icon" data-copy-target="#{{ form.access_role.id_for_label }}" aria-label="Скопировать доступ в приложение" title="Скопировать доступ в приложение"></button></div>
+                                {{ form.access_role }}{{ form.access_role.errors }}
+                                <small class="employee-card-field-help">Если для специализации задано приложение, оно выберется автоматически.</small>
+                            </div>
                         {% endif %}
                     </section>
+                    {% if employee_card_context == "admin" %}
                     <section class="employee-card-side-panel">
                         <div class="employee-card-side-heading"><span>Результат</span><h2>После сохранения</h2></div>
                         <div class="employee-card-result-list">
@@ -414,6 +433,7 @@
                             <div><strong>Действие</strong><span>запишется в журнал</span></div>
                         </div>
                     </section>
+                    {% endif %}
                     <button class="employee-card-button is-primary side-submit" type="submit" form="employee-card-form">Создать сотрудника</button>
                 {% else %}
                     {% if employee_card_context == "admin" %}
@@ -452,7 +472,7 @@
 
                     {% if deputy_panel %}{% include "users/includes/deputy_seats.html" %}{% endif %}
 
-                    <section class="employee-card-side-panel employee-card-access-panel">
+                    <section class="employee-card-side-panel employee-card-access-panel"{% if employee_card_context == "oup" %} id="oup-card-access"{% endif %}>
                         <div class="employee-card-side-heading"><span>Доступ</span><h2>Приложение и вход</h2></div>
 
                         {% if employee_card_context == "admin" %}
@@ -476,12 +496,13 @@
                                     <button class="employee-card-button is-primary" type="submit">Выдать первичный PIN</button>
                                 </form>
                             {% endif %}
-                        {% elif can_change_employees and not is_dismissed %}
-                            <form class="employee-card-inline-form" method="post" action="{% url 'oup_employee_access_issue' employee.id %}">
+                        {% elif can_submit_employee_card and employee.is_active and not employee.is_protected %}
+                            <form class="employee-card-inline-form" method="post" action="{% url 'oup_employee_access_issue' employee.id %}"
+                                  data-confirm="Выдать PIN для входа сотруднику {{ employee.full_name }}? Если у него уже есть доступ к выбранному приложению, прежний PIN перестанет действовать.">
                                 {% csrf_token %}
-                                <label for="{{ access_form.role.id_for_label }}">Выдать или перевыпустить PIN</label>
+                                <label for="{{ access_form.role.id_for_label }}">Приложение для входа</label>
                                 {{ access_form.role }}
-                                <button class="employee-card-button is-primary" type="submit">Выдать доступ</button>
+                                <button class="employee-card-button is-secondary" type="submit">Выдать или перевыпустить PIN</button>
                             </form>
                         {% endif %}
 
@@ -497,7 +518,7 @@
                                             <div><button type="button" data-login-copy>Скопировать</button><button type="button" data-login-share-button>Отправить</button></div>
                                         </div>
                                     {% endif %}
-                                    {% if employee_card_context == "oup" and can_change_employees and item.is_active %}
+                                    {% if employee_card_context == "oup" and can_submit_employee_card and item.is_active and employee.is_active and not employee.is_protected %}
                                         <form method="post" action="{% url 'oup_employee_access_deactivate' item.id %}" data-confirm="Отключить доступ {{ item.role.name }}?">{% csrf_token %}<button class="employee-card-link-danger" type="submit">Отключить доступ</button></form>
                                     {% endif %}
                                     {% if employee_card_context == "admin" %}
@@ -521,7 +542,7 @@
                         <button class="employee-card-button is-primary side-submit" type="submit" form="employee-card-form">Сохранить карточку</button>
                     {% endif %}
 
-                    <section class="employee-card-side-panel employee-card-transfer-panel">
+                    <section class="employee-card-side-panel employee-card-transfer-panel"{% if employee_card_context == "oup" %} id="oup-card-transfers"{% endif %}>
                         <div class="employee-card-side-heading"><span>Расстановка</span><h2>Временные переводы</h2></div>
                         <div class="employee-card-transfer-list">
                             {% for transfer in temporary_work_transfers %}
@@ -533,13 +554,11 @@
                                     {% if employee_card_context == "oup" and can_review_temporary_transfers and transfer.status == "requested" %}
                                         <form method="post" action="{% url 'oup_temporary_work_transfer_review' transfer.id 'approve' %}">
                                             {% csrf_token %}
-                                            <label>Комментарий ОУП<textarea name="review_comment" rows="2"></textarea></label>
-                                            <button class="employee-card-button is-primary full" type="submit">Подтвердить перевод</button>
-                                        </form>
-                                        <form method="post" action="{% url 'oup_temporary_work_transfer_review' transfer.id 'reject' %}">
-                                            {% csrf_token %}
-                                            <input type="hidden" name="review_comment" value="">
-                                            <button class="employee-card-button is-secondary full" type="submit">Отклонить</button>
+                                            <label>Комментарий к решению<textarea name="review_comment" rows="2" maxlength="1000"></textarea></label>
+                                            <div class="oup-transfer-actions">
+                                                <button class="employee-card-button is-primary" type="submit">Подтвердить перевод</button>
+                                                <button class="employee-card-button is-secondary" type="submit" formaction="{% url 'oup_temporary_work_transfer_review' transfer.id 'reject' %}">Отклонить</button>
+                                            </div>
                                         </form>
                                     {% endif %}
                                     {% if employee_card_context == "admin" and transfer.status == "approved" %}
@@ -568,8 +587,11 @@
                                 <form class="span-2" method="post" action="{% url 'system_admin_employee_status_action' employee.id 'delete' %}" data-confirm="Полностью удалить сотрудника? Это действие нельзя будет отменить.">{% csrf_token %}<button class="employee-card-button is-danger" type="submit">Удалить полностью</button></form>
                             </div>
                         {% elif not is_dismissed %}
-                            <p class="employee-card-side-note">Увольнение сохранит карточку и историю действий.</p>
-                            {% if can_change_employees %}<a class="employee-card-button is-danger full" href="{% url 'oup_employee_dismiss' employee.id %}">Оформить увольнение</a>{% endif %}
+                            {% if can_submit_employee_card and employee.pk != access.employee_id and not employee.is_protected %}
+                                <a class="employee-card-button employee-card-dismiss full" href="{% url 'oup_employee_dismiss' employee.id %}">Оформить увольнение</a>
+                            {% else %}
+                                <p class="employee-card-side-note">{{ employee.get_status_display }}</p>
+                            {% endif %}
                         {% else %}
                             <p class="employee-card-side-note">Карточка доступна только для просмотра. Восстановление выполняет администратор.</p>
                         {% endif %}
