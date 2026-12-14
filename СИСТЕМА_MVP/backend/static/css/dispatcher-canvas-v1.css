@@ -283,10 +283,45 @@
     pointer-events: none;
 }
 
-[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-dragging {
-    outline: 4px solid var(--gd-cyan);
-    outline-offset: -4px;
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-slot {
+    border: 2px dashed var(--gd-muted);
+    border-radius: 6px;
+    opacity: .55;
+    pointer-events: none;
+}
+
+/* Фильтр или трансформация комплекса ограничили бы движение самосвала
+   границами комплекса. Координаты поднятой карточки задаёт весь холст. */
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-source,
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-lift {
+    z-index: 90 !important;
+    animation: none !important;
+    transform: none !important;
+    filter: none !important;
+    transition: none;
+}
+
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-lift {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: var(--drag-width);
+    height: var(--drag-height);
+    background-color: var(--gd-panel);
+    outline: 5px solid var(--gd-cyan);
+    outline-offset: -5px;
     opacity: 1;
+}
+
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-lift,
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-lift * {
+    pointer-events: none !important;
+}
+
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-lift.is-over-target,
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-drop-target {
+    outline: 6px solid var(--gd-green);
+    outline-offset: -6px;
 }
 
 /* Не резервируем слои под наведение мышью для каждой плитки на телефоне. */

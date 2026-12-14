@@ -29,6 +29,11 @@ class ClassListStub {
     contains(className) {
         return this.values.has(className);
     }
+
+    toggle(className, enabled) {
+        if (enabled) this.add(className);
+        else this.remove(className);
+    }
 }
 
 
@@ -113,6 +118,13 @@ class DocumentStub {
         nodes.forEach((node) => {
             if (!this.nodes.includes(node)) this.nodes.push(node);
         });
+    }
+
+    createElement() {
+        const node = new ElementStub();
+        node.style = {};
+        node.setAttribute = (name, value) => { node[name] = value; };
+        return node;
     }
 
     querySelectorAll(selector) {
@@ -234,6 +246,7 @@ function createHarness({shiftOpen = true, postResult = {}, autoConfirm = true} =
     });
     return {
         dnd,
+        window: context.window,
         documentStub,
         board,
         posts,
@@ -253,6 +266,82 @@ function bind(harness, {drags = [], complexDrops = [], excavatorGarageDrops = []
     harness.documentStub.setAll("[data-dispatcher-drop='truck-garage']", truckGarageDrops);
     harness.dnd.bind();
 }
+
+test("палец двигает саму карточку за точку захвата при зуме, назначение происходит по месту отпускания", async () => {
+    const harness = createHarness();
+    const truck = new ElementStub({dataset: {dispatcherDrag: "truck", equipmentId: "31", equipmentName: "31"}});
+    const canvas = {style: {getPropertyValue: name => name === "--dispatcher-canvas-scale" ? "0.4" : ""}};
+    truck.closest = selector => {
+        if (selector === "[data-dispatcher-canvas]") return canvas;
+        return selector === "[data-dispatcher-phone-layout]" || selector === "[data-dispatcher-drag]" ? truck : null;
+    };
+    truck.style = {
+        setProperty(name, value) { this[name] = value; },
+        removeProperty(name) { delete this[name]; },
+    };
+    truck.getBoundingClientRect = () => truck.classList.contains("dispatcher-touch-lift")
+        ? {left: 4, top: 2} : {left: 110, top: 90, width: 40, height: 28};
+    let slot;
+    truck.before = node => { slot = node; };
+    truck.isConnected = true;
+    const targets = ["5", "7"].map(equipmentId => {
+        const tile = new ElementStub({dataset: {dispatcherDrop: "complex", equipmentId}});
+        tile.closest = () => tile;
+        tile.contains = () => false;
+        return tile;
+    });
+    harness.documentStub.elementFromPoint = x => targets[x < 300 ? 0 : 1];
+    let hold, frame;
+    Object.assign(harness.window, {
+        visualViewport: {scale: 2, offsetLeft: 80, offsetTop: 24, width: 422, height: 195},
+        getComputedStyle() { return {gridArea: "auto", order: "0"}; },
+        setTimeout(callback) { hold = callback; return 1; },
+        clearTimeout() { hold = null; },
+        requestAnimationFrame(callback) { frame = callback; return 1; },
+        cancelAnimationFrame() { frame = null; },
+    });
+    bind(harness, {drags: [truck], complexDrops: targets});
+    function touch(type, x, y = 110) {
+        const point = {identifier: 1, clientX: x, clientY: y};
+        const touches = type === "touchend" || type === "touchcancel" ? [] : [point];
+        truck.dispatch(type, {target: truck, touches, changedTouches: [point]});
+    }
+    touch("touchstart", 120);
+    touch("touchend", 120);
+    assert.equal(slot, undefined);
+    touch("touchstart", 120);
+    hold();
+    assert.equal(slot.className, "dispatcher-touch-slot");
+    assert.equal(truck.style["--drag-width"], "100px");
+    assert.equal(truck.style["--drag-height"], "70px");
+    assert.equal(truck.style.translate, "265px 220px");
+    touch("touchmove", 180);
+    frame();
+    assert.equal(targets[0].classList.contains("dispatcher-drop-target"), true);
+    assert.equal(truck.style.translate, "415px 220px");
+    touch("touchmove", 230, 94);
+    frame();
+    assert.equal(truck.style.translate, "540px 180px");
+    assert.equal(harness.documentStub.body.appended.length, 0);
+    touch("touchmove", 250);
+    touch("touchend", 320);
+    await flush();
+    assert.equal(frame, null);
+    assert.equal(slot.removed, true);
+    assert.equal(truck.style.translate, undefined);
+    assert.equal(targets[0].classList.contains("dispatcher-drop-target"), false);
+    assert.equal(harness.posts.length, 1);
+    assert.equal(harness.posts[0].payload.excavator_id, "7");
+    touch("touchstart", 120);
+    hold();
+    touch("touchmove", 240);
+    touch("touchcancel", 120);
+    assert.equal(frame, null);
+    assert.equal(slot.removed, true);
+    assert.equal(truck.style.translate, undefined);
+    assert.equal(truck.classList.contains("dispatcher-touch-lift"), false);
+    assert.equal(harness.posts.length, 1);
+});
 
 
 test("rebind не дублирует обработчик и самосвал назначается одним точным POST", async () => {

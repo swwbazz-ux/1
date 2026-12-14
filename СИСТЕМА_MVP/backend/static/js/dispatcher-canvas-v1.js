@@ -221,14 +221,16 @@
             return;
         }
         fitDispatcherPhoneShell(shell, false);
+        // При повторном входе в мобильный пульт innerWidth до первой
+        // отрисовки может включать переполнение ещё не подогнанной доски.
+        // Размер корневого окна не зависит от этого переполнения и от зума.
+        var width = (phoneBoard && document.documentElement.clientWidth) || window.innerWidth;
+        var height = (phoneBoard && document.documentElement.clientHeight) || window.innerHeight;
         var canvasWidth = Math.max(
             phoneBoard ? Math.round(CANVAS_HEIGHT * 16 / 9) : CANVAS_WIDTH_MIN,
-            Math.round(CANVAS_HEIGHT * window.innerWidth / window.innerHeight)
+            Math.round(CANVAS_HEIGHT * width / height)
         );
-        var scale = Math.min(
-            window.innerWidth / canvasWidth,
-            window.innerHeight / CANVAS_HEIGHT
-        );
+        var scale = Math.min(width / canvasWidth, height / CANVAS_HEIGHT);
         canvas.style.setProperty("--dispatcher-canvas-w", canvasWidth + "px");
         canvas.style.setProperty("--dispatcher-canvas-h", CANVAS_HEIGHT + "px");
         canvas.style.setProperty("--dispatcher-canvas-scale", String(scale));

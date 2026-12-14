@@ -38,9 +38,55 @@
             dragGhost.remove();
             dragGhost = null;
         }
+        function liftTouchTile(session) {
+            var tile = session.tile;
+            var canvas = tile.closest("[data-dispatcher-canvas]");
+            session.scale = (canvas && parseFloat(canvas.style.getPropertyValue("--dispatcher-canvas-scale"))) || 1;
+            var rect = tile.getBoundingClientRect();
+            var style = global.getComputedStyle(tile);
+            // Оставляем место в сетке. Саму карточку поднимаем над её
+            // прокручиваемым контейнером, не прерывая касание и не клонируя DOM.
+            var slot = rootDocument.createElement("div");
+            slot.className = "dispatcher-touch-slot";
+            slot.setAttribute("aria-hidden", "true");
+            slot.style.gridArea = style.gridArea;
+            slot.style.order = style.order;
+            session.slot = slot;
+            tile.before(slot);
+            if (tile.dataset.complexTruck === "true") {
+                session.source = tile.closest("[data-dispatcher-drop='complex']");
+                if (session.source) session.source.classList.add("dispatcher-touch-source");
+            }
+            tile.style.setProperty("--drag-width", rect.width / session.scale + "px");
+            tile.style.setProperty("--drag-height", rect.height / session.scale + "px");
+            tile.classList.add("dispatcher-dragging", "dispatcher-touch-lift");
+            var board = getBoard();
+            if (board && tile.dataset.dispatcherDrag === "complex") board.classList.add("is-complex-dragging");
+            var origin = tile.getBoundingClientRect();
+            session.anchorX = session.x - rect.left + origin.left;
+            session.anchorY = session.y - rect.top + origin.top;
+            moveTouchTile(session);
+        }
+        function moveTouchTile(session) {
+            // clientX/Y и rect уже в одной системе координат при щипке.
+            // Компенсируем только уменьшение холста самого пульта.
+            var x = (session.x - session.anchorX) / session.scale;
+            var y = (session.y - session.anchorY) / session.scale;
+            session.tile.style.translate = x + "px " + y + "px";
+        }
         function resetSession() {
             if (touchDrag) {
                 global.clearTimeout(touchDrag.timer);
+                if (touchDrag.frame) global.cancelAnimationFrame(touchDrag.frame);
+                if (touchDrag.slot) {
+                    var tile = touchDrag.tile;
+                    touchDrag.slot.remove();
+                    if (touchDrag.source) touchDrag.source.classList.remove("dispatcher-touch-source");
+                    tile.classList.remove("dispatcher-touch-lift", "is-over-target");
+                    tile.style.removeProperty("--drag-width");
+                    tile.style.removeProperty("--drag-height");
+                    tile.style.removeProperty("translate");
+                }
                 touchDrag = null;
             }
             if (draggedTile) {
@@ -59,6 +105,14 @@
             rootDocument.addEventListener("touchstart", function (event) {
                 if (touchDrag && event.touches.length > 1) resetSession();
             }, {capture: true, passive: true});
+            rootDocument.addEventListener("visibilitychange", function () {
+                if (touchDrag && rootDocument.hidden) resetSession();
+            });
+        }
+        if (rootDocument.defaultView) {
+            var cancelTouch = function () { if (touchDrag) resetSession(); };
+            rootDocument.defaultView.addEventListener("orientationchange", cancelTouch);
+            rootDocument.defaultView.addEventListener("blur", cancelTouch);
         }
 
         function bindTouchDrag(tile) {
@@ -69,8 +123,8 @@
                     });
             }
 
-            function targetAt(touch) {
-                var hit = rootDocument.elementFromPoint(touch.clientX, touch.clientY);
+            function targetAt(x, y) {
+                var hit = rootDocument.elementFromPoint(x, y);
                 var target = hit && hit.closest("[data-dispatcher-drop]");
                 if (!target || target.contains(tile)) return null;
                 return canPlaceTile(tile, target) ? target : null;
@@ -99,9 +153,7 @@
                         return;
                     }
                     draggedTile = tile;
-                    tile.classList.add("dispatcher-dragging");
-                    var board = getBoard();
-                    if (board && tile.dataset.dispatcherDrag === "complex") board.classList.add("is-complex-dragging");
+                    liftTouchTile(session);
                 }, 260);
             }, {passive: true});
             tile.addEventListener("touchmove", function (event) {
@@ -114,16 +166,26 @@
                 }
                 if (!draggedTile) return;
                 event.preventDefault();
-                var target = targetAt(touch);
-                if (target === touchDrag.target) return;
-                if (touchDrag.target) touchDrag.target.classList.remove("dispatcher-drop-target");
-                if (target) target.classList.add("dispatcher-drop-target");
-                touchDrag.target = target;
+                var session = touchDrag;
+                session.x = touch.clientX;
+                session.y = touch.clientY;
+                if (session.frame) return;
+                session.frame = global.requestAnimationFrame(function () {
+                    if (touchDrag !== session) return;
+                    session.frame = null;
+                    var target = targetAt(session.x, session.y);
+                    moveTouchTile(session);
+                    if (target === session.target) return;
+                    if (session.target) session.target.classList.remove("dispatcher-drop-target");
+                    if (target) target.classList.add("dispatcher-drop-target");
+                    tile.classList.toggle("is-over-target", Boolean(target));
+                    session.target = target;
+                });
             }, {passive: false});
             tile.addEventListener("touchend", function (event) {
                 var touch = getTouch(event);
                 if (!touch) return;
-                var target = draggedTile === tile && !event.touches.length ? targetAt(touch) : null;
+                var target = draggedTile === tile && !event.touches.length ? targetAt(touch.clientX, touch.clientY) : null;
                 if (draggedTile === tile) event.preventDefault();
                 resetSession();
                 if (target) placeTile(tile, target);

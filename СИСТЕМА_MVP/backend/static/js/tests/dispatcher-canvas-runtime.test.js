@@ -37,7 +37,7 @@ function makeStyle() {
     };
 }
 
-function runCanvas({width, height, phone = false, coarse = false, phoneFit = true, deputy = false}) {
+function runCanvas({width, height, clientWidth, clientHeight, phone = false, coarse = false, phoneFit = true, deputy = false}) {
     const listeners = {};
     const viewportListeners = {};
     const shell = {style: makeStyle()};
@@ -95,6 +95,8 @@ function runCanvas({width, height, phone = false, coarse = false, phoneFit = tru
     };
     const document = {
         documentElement: {
+            clientWidth,
+            clientHeight,
             toggleAttribute(name, enabled) {
                 if (enabled) rootAttributes.add(name);
                 else rootAttributes.delete(name);
@@ -178,6 +180,15 @@ test("touch phone uses the proportional workstation canvas in both orientations"
     runtime.state.phone = false;
     runtime.listeners.resize[0]();
     assert.equal(runtime.rootAttributes.has("data-dispatcher-phone-layout"), false);
+});
+
+test("phone reload keeps both garages in view before the first resize", () => {
+    const runtime = runCanvas({width: 701, height: 395, clientWidth: 568, clientHeight: 320, phone: true, coarse: true});
+    const style = runtime.canvas.style;
+    const width = parseFloat(style.getPropertyValue("--dispatcher-canvas-w"));
+    const scale = Number(style.getPropertyValue("--dispatcher-canvas-scale"));
+    assert.ok(Math.abs(width * scale - 568) < 1);
+    assert.ok(Math.abs(1108 * scale - 320) < 1);
 });
 
 test("phone pinch leaves the canvas unchanged and fits overlays to the visible area once per frame", () => {
