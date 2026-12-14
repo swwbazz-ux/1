@@ -2868,6 +2868,28 @@ class DeputyPlanningViewTests(TestCase):
             self.assertEqual(self.driver.rotation, 'График №12/1 Бригада 1')
             self.assertFalse(CrewPlanSlot.objects.filter(plan__housing_preparation=current, employee=self.driver).exists())
 
+    def test_extension_badge_follows_employee_in_assigned_and_reported_seats(self):
+        with TemporaryDirectory() as root, override_settings(PORTAL_PRIVATE_MEDIA_ROOT=root):
+            _, board, *_ = self.housing_workspaces()
+            self.clerk_extension(board, end=(board.arrival_from + timedelta(days=30)).isoformat())
+            query = {'housing': board.pk, 'role': 'driver'}
+            url = reverse('deputy_mining_manager_placement_data')
+            data = self.client.get(url, query).json()['payload']
+            worker = next(e for e in data['employees'] if e['id'] == self.driver.pk)
+            self.assertTrue(worker['extension_until'])
+            plan = CrewPlan.objects.get(pk=data['plan']['id'])
+            self.assertEqual(self.set_housing_seat(plan, self.driver).status_code, 200)
+            seat = plan.slots.get(employee=self.driver)
+            for key in ('employee', 'specialization_review'):
+                if key == 'specialization_review':
+                    seat.employee = None
+                    seat.reported_employee = self.driver
+                    seat.save(update_fields=['employee', 'reported_employee'])
+                rows = self.client.get(url, query).json()['payload']['rows']
+                person = next(s[key] for row in rows for s in row['slots'] if s[key])
+                self.assertEqual(person['extension_until'], worker['extension_until'])
+                self.assertEqual(person['extension_expires_at'], worker['extension_expires_at'])
+
     def test_clerk_extension_rechecked_for_dates_identity_and_withdrawal(self):
         from .housing_crew import housing_crew_member_ids
 

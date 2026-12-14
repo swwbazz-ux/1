@@ -316,9 +316,12 @@
             || Boolean(activeRosterExtensionUntil(employee)) || employee.in_deputy_watch === true;
     }
 
-    function appendExtensionBadge(container, extensionUntil) {
+    function appendExtensionBadge(container, employee) {
+        var extensionUntil = activeRosterExtensionUntil(employee);
         if (extensionUntil) {
-            container.appendChild(createElement("span", "deputy-extension-badge", "На продлении до " + extensionUntil));
+            var badge = createElement("span", "deputy-extension-badge", "На продлении до " + extensionUntil);
+            badge.setAttribute("data-expires-at", employee.extension_expires_at || "");
+            container.appendChild(badge);
         }
     }
 
@@ -1538,6 +1541,7 @@
             });
             main.appendChild(routes);
             if (employee.chooseCategory) {
+                appendExtensionBadge(main, employee);
                 card.appendChild(main);
                 return card;
             }
@@ -1546,7 +1550,7 @@
         var position = createElement("small", "", positionLabel);
         position.title = positionLabel;
         main.appendChild(position);
-        appendExtensionBadge(main, activeRosterExtensionUntil(employee));
+        appendExtensionBadge(main, employee);
         markArrival(card, main, employee);
         if (canAssign && card.classList.contains("arrival-missing")) {
             card.addEventListener("click", event => {
@@ -1633,9 +1637,18 @@
         window.clearTimeout(rosterExpiryTimer);
         nextRosterExpiry = Infinity;
         var now = Date.now();
-        state.employees.concat(state.factual_candidates).forEach(function (employee) {
+        function considerExpiry(employee) {
+            if (!employee || !employee.extension_expires_at) return;
             var expiry = Date.parse(employee.extension_expires_at);
             if (expiry > now && expiry < nextRosterExpiry) nextRosterExpiry = expiry;
+        }
+        state.employees.concat(state.factual_candidates).forEach(considerExpiry);
+        state.rows.forEach(function (row) {
+            (row.slots || []).forEach(function (slot) {
+                considerExpiry(slot.employee);
+                considerExpiry(slot.secondary_employee);
+                considerExpiry(slot.specialization_review);
+            });
         });
         if (Number.isFinite(nextRosterExpiry)) {
             rosterExpiryTimer = window.setTimeout(refreshExpiredRoster, Math.min(nextRosterExpiry - now, 2147483647));
@@ -1650,6 +1663,9 @@
                 return;
             }
             if (pickedSeat && !choiceStillAvailable(pickedSeat)) clearPickedSeat(false);
+            if (boardBody) boardBody.querySelectorAll(".deputy-extension-badge").forEach(function (badge) {
+                if (Date.parse(badge.getAttribute("data-expires-at")) <= Date.now()) badge.remove();
+            });
             renderEmployees(true);
             if (candidateDialog && candidateDialog.open) renderCandidatePicker();
         }
@@ -1774,7 +1790,7 @@
             var main = createElement("span", "deputy-employee-main");
             main.appendChild(createElement("strong", "", employeeName(employee)));
             main.appendChild(createElement("small", "", employee.busy_reason || employee.assigned_label || employeeMeta(employee) || "Сотрудник"));
-            appendExtensionBadge(main, activeRosterExtensionUntil(employee));
+            appendExtensionBadge(main, employee);
             var choices = choicesForCrewPosition(employee, currentSlot.position);
             if (choices.length) {
                 main.appendChild(createElement("small", "", "Можно сохранить специализацию при назначении"));
@@ -1902,6 +1918,7 @@
         var review = slot.specialization_review || {};
         if (!slot.reported_name || !review.employee_id) return null;
         return {id: review.employee_id, full_name: slot.reported_name, position: review.position,
+            extension_until: review.extension_until, extension_expires_at: review.extension_expires_at,
             reported: true, eligible_positions: ["primary"]};
     }
 
@@ -1956,7 +1973,7 @@
             main.appendChild(createElement("strong", "", employeeName(occupant)));
             main.appendChild(createElement("small", "", isSecondary ? positionLabel : employeeMeta(occupant) || positionLabel));
             markArrival(button, main, occupant);
-            appendExtensionBadge(main, occupant.extension_until);
+            appendExtensionBadge(main, occupant);
             person.appendChild(main);
             var flags = createElement("span", "deputy-slot-flags");
             if (reportedName) {

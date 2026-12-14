@@ -664,6 +664,32 @@ test("expired extensions leave the other deputy's open sidebar", () => {
     assert.equal(runtime.fetchCalls.length, 0);
 });
 
+test("a seated employee keeps their seat when the extension highlight expires", () => {
+    const deadline = "2026-11-26T07:00:00+10:00";
+    let now = Date.parse(deadline) - 1000;
+    let timer;
+    const payload = planningPayload({assigned: true});
+    Object.assign(payload.rows[0].slots[0].employee, {
+        extension_until: "25.11.2026",
+        extension_expires_at: deadline,
+    });
+    const runtime = createDeputyRuntime({payload, locked: false, Date: {
+        now() { return now; },
+        parse: Date.parse,
+    }, setTimeout(callback, delay) {
+        timer = {callback, delay};
+        return 1;
+    }});
+    const seat = runtime.board.querySelector(".deputy-slot-person");
+    assert.equal(seat.querySelector(".deputy-extension-badge").textContent, "На продлении до 25.11.2026");
+    assert.equal(timer.delay, 1000);
+    now += 1000;
+    timer.callback();
+    assert.equal(runtime.board.querySelector(".deputy-slot-person"), seat);
+    assert.equal(seat.querySelector(".deputy-extension-badge"), null);
+    assert.equal(runtime.fetchCalls.length, 0);
+});
+
 test("unlocked deputy drag-and-drop persists exactly once", async () => {
     const runtime = createDeputyRuntime({locked: false});
     const card = runtime.employeeList.querySelector(".deputy-employee-card");

@@ -24,6 +24,8 @@
     --shift-night-ink: #355789;
     --shift-night-header: #343e4a;
     --shift-night-tint: #1b2532 14%;
+    --extension-bg: #fff3bf;
+    --extension-accent: #d99708;
 }
 
 .deputy-shell.admin-night {
@@ -42,6 +44,8 @@
     --shift-night-ink: #a0bdf0;
     --shift-night-header: #111820;
     --shift-night-tint: #080e17 52%;
+    --extension-bg: #493b16;
+    --extension-accent: #f5c64c;
 }
 
 .deputy-shell :is(.admin-button, .deputy-category-nav a,
@@ -491,6 +495,13 @@
 
 .deputy-crew-position.is-secondary { min-height: 36px; border-block-start-color: var(--admin-line-soft); }
 .deputy-crew-position.is-disabled { opacity: 1; }
+
+/* Выделяем только место продлёнщика. Конфликты и действия с карточкой важнее. */
+:is(.deputy-employee-card, .deputy-candidate, .deputy-crew-position):has(.deputy-extension-badge):where(:not(.has-conflict, .arrival-missing, .is-dragging, .is-drag-over)) {
+    background-color: var(--extension-bg);
+    box-shadow: inset 3px 0 var(--extension-accent);
+}
+
 .deputy-crew-position.has-conflict { border-color: var(--admin-red); background: var(--admin-red-soft); }
 .deputy-crew-position.is-drag-over {
     border: 1px dashed var(--admin-green);

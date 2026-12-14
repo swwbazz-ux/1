@@ -437,6 +437,13 @@ def _application_presence_payload(presence):
     }
 
 
+def _extension_badge_payload(extension):
+    return {
+        'extension_until': extension.extension_end.strftime('%d.%m.%Y') if extension else '',
+        'extension_expires_at': production_day_bounds(extension.extension_end)[1].isoformat() if extension else '',
+    }
+
+
 def _employee_payload(employee, *, brigades, profiles, presence=None, eligible_positions=None, extension=None):
     if not employee:
         return None
@@ -483,8 +490,7 @@ def _employee_payload(employee, *, brigades, profiles, presence=None, eligible_p
         'rotation_label': (
             (profiles[employee.pk].schedule_name or employee.rotation) if employee.pk in profiles else ''
         ),
-        'extension_until': extension.extension_end.strftime('%d.%m.%Y') if extension else '',
-        'extension_expires_at': production_day_bounds(extension.extension_end)[1].isoformat() if extension else '',
+        **_extension_badge_payload(extension),
         'brigade_code': brigade_code,
         'brigade_label': f'Бригада {brigade_code}' if brigade_code else 'Не указана',
         'search': f'{employee.full_name} {employee.personnel_number} {contractor_label}'.strip().lower(),
@@ -889,6 +895,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False):
                 )
                 specialization_review = {
                     'employee_id': reported_employee.pk,
+                    **_extension_badge_payload(extensions.get(reported_employee.pk)),
                     'position': (
                         personnel_position.name if personnel_position else reported_employee.position
                     ),
@@ -1077,11 +1084,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False):
                     else 'Специализация не указана'
                 ),
                 'specialization_choices': choices_by_employee.get(employee.pk, []),
-                'extension_until': extensions[employee.pk].extension_end.strftime('%d.%m.%Y') if employee.pk in extensions else '',
-                'extension_expires_at': (
-                    production_day_bounds(extensions[employee.pk].extension_end)[1].isoformat()
-                    if employee.pk in extensions else ''
-                ),
+                **_extension_badge_payload(extensions.get(employee.pk)),
             }
             for employee in factual_candidates
         ],
