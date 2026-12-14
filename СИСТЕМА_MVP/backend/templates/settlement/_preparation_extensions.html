@@ -1,7 +1,18 @@
 <section id="preparation-extensions" class="arrival-import__panel extension-guide" aria-labelledby="preparation-extensions-title">
+  <form method="post" id="extension-dates" hidden>
+    {% csrf_token %}
+    <input type="hidden" name="action" value="save_extension_dates">
+    <input type="hidden" name="preparation_id" value="{{ preparation.pk }}">
+    <input type="hidden" name="revision" value="{{ extension_review.revision }}">
+    <input type="hidden" name="board_revision" value="{{ preparation.revision }}">
+    <span>Есть несохранённые даты</span>
+    <button type="submit" class="arrival-import__primary">Сохранить даты</button>
+    <span role="alert" hidden></span>
+  </form>
   {% if not extension_review or show_extension_upload %}
   <h2 id="preparation-extensions-title">Кто остаётся на следующую вахту?</h2>
-  {% if extension_review %}<p>Новый Excel заменит исправления фамилий, решений и дат. Удалённые строки из нового файла снова попадут в список. Назначенные койки и отметки о межвахте сохранятся.</p>{% endif %}
+  {% if extension_review %}<p>Новый Excel заменит весь список, включая добавленных вручную сотрудников, решения и даты. Удалённые строки из нового файла снова попадут в список. Назначенные койки и отметки о межвахте сохранятся.</p>{% endif %}
+  {% if not extension_review %}<div class="ext-manual"><button type="button" class="arrival-import__primary ext-add" data-ext-add aria-haspopup="dialog"><span aria-hidden="true">＋</span>Добавить</button><span>Можно начать список без Excel</span></div>{% endif %}
   <ol class="arrival-import__steps" aria-label="Как загрузить продлёнщиков">
     <li aria-current="step">Выберите файл</li><li>Проверьте результат</li><li>Подберите койки</li>
   </ol>
@@ -39,8 +50,9 @@
     <symbol id="ext-i-file" viewBox="0 0 24 24"><path d="M14 2H4v20h16V8zM14 2v6h6M9 12l6 6m0-6-6 6"/></symbol>
   </svg>
   <div class="ext-tools">
+    <button type="button" class="arrival-import__primary ext-add" data-ext-add aria-haspopup="dialog"><span aria-hidden="true">＋</span>Добавить</button>
     <label class="ext-search"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-search"></use></svg><input type="search" data-ext-query placeholder="Фамилия или таб. №" aria-label="Поиск по фамилии или табельному номеру"></label>
-    <a class="ext-file" title="{{ extension_review.filename }}" href="{% url 'next_housing_import' %}?source=extensions&amp;upload=1"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-file"></use></svg>Заменить Excel</a>
+    <a class="ext-file" title="{{ extension_review.filename }}" href="{% url 'next_housing_import' %}?source=extensions&amp;upload=1"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-file"></use></svg>{% if extension_review.filename %}Заменить Excel{% else %}Загрузить Excel{% endif %}</a>
   </div>
   {% for message in messages %}<strong role="status">{{ message }}</strong>{% endfor %}
   {% if extension_error %}<p class="arrival-import__alert" role="alert">{{ extension_error }}</p>{% endif %}
@@ -50,16 +62,6 @@
     {% endfor %}
   </div>
   <div class="extension-notice" data-extension-notice role="status" hidden></div>
-  <form method="post" id="extension-dates" hidden>
-    {% csrf_token %}
-    <input type="hidden" name="action" value="save_extension_dates">
-    <input type="hidden" name="preparation_id" value="{{ preparation.pk }}">
-    <input type="hidden" name="revision" value="{{ extension_review.revision }}">
-    <input type="hidden" name="board_revision" value="{{ preparation.revision }}">
-    <span>Есть несохранённые даты</span>
-    <button type="submit" class="arrival-import__primary">Сохранить даты</button>
-    <span role="alert" hidden></span>
-  </form>
   <div class="ext-list" data-watch-end="{{ extension_review.watch_end|date:'d.m.Y' }}">
     <div class="ext-grid ext-head" aria-hidden="true"><span>Сотрудник</span><span>Продление</span><span>Остаётся по</span><span>Койка в плане</span><span>Действия</span></div>
     {% for row in extension_review.items %}
@@ -150,4 +152,28 @@
     </form>
   </dialog>
   {% endif %}
+  {% with window=extension_window %}
+  <dialog class="extension-confirm" aria-labelledby="ext-add-title" data-ext-add-dialog>
+    <form method="post" id="ext-add-form" data-search="{% url 'settlement_bed_checkin_people' %}">
+      <div class="ext-dialog-head"><h3 id="ext-add-title">Добавить продлёнщика</h3><button type="button" aria-label="Закрыть" data-ext-close>×</button></div>
+      <label>Сотрудник
+        <input type="search" placeholder="Фамилия или таб. №" autocomplete="off" data-ext-directory autofocus>
+      </label>
+      <div data-ext-matches aria-live="polite"></div>
+      <div class="ext-add-dates">
+        <label for="ext-add-end">Остаётся по</label>
+        <input id="ext-add-end" type="date" name="end" min="{{ window.earliest|date:'Y-m-d' }}" required>
+        {% if window.watch_end >= window.earliest %}
+        <button type="button" class="arrival-import__secondary" data-ext-watch="{{ window.watch_end|date:'Y-m-d' }}">На всю вахту · {{ window.watch_end|date:'d.m' }}</button>
+        {% endif %}
+      </div>
+      <label data-ext-confirm><input type="checkbox" name="confirmed" value="yes" required> Продление согласовано руководителем</label>
+      <p role="alert" hidden></p>
+      <div class="ext-dialog-actions">
+        <button type="button" class="arrival-import__secondary" data-ext-close>Отмена</button>
+        <button type="submit" class="arrival-import__primary" disabled>Добавить</button>
+      </div>
+    </form>
+  </dialog>
+  {% endwith %}
 </section>

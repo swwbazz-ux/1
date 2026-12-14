@@ -16,7 +16,7 @@ from users.models import Employee
 
 from .models import PhysicalBed
 from .preparation_people import WATCH_GROUPS
-from .current_housing_draft import CurrentHousingDraftStorage
+from .current_housing_draft import CurrentHousingDraft, CurrentHousingDraftStorage
 from .current_housing_import import _date, _name_key, _short_date, _text
 
 
@@ -205,7 +205,9 @@ def preparation_extension_review(board, draft, arrivals):
             reason = 'Сверьте ФИО и табельный номер с карточкой ОУП. Выберите сотрудника через «Изменить».'
         elif occurrences[person['id']] > 1:
             reason = 'Сотрудник указан несколько раз. Откройте лишнюю строку и нажмите «Убрать повтор».'
-        elif person['id'] in arriving:
+        # A manually added employee is already identified by their directory ID.
+        # The arrival queue also checks that ID before offering another bed.
+        elif person['id'] in arriving and not row.get('added_by'):
             reason = 'Сотрудник уже есть в списке заезда. Проверьте его на карте следующей вахты. Вторую койку выбирать не нужно.'
         elif not row['end']:
             status = 'dates'
@@ -328,6 +330,61 @@ def update_extension_dates(board, draft, arrivals, data):
     return draft.with_review({**draft.review, 'extensions': sources}), ready, placed
 
 
+def extension_window(board):
+    start = board.arrival_from
+    return {
+        'watch_end': date(start.year + (start.month == 12), start.month % 12 + 1, 14),
+        'earliest': max(start, production_work_date()),
+    }
+
+
+def add_extension_row(board, draft, arrivals, data, access):
+    """Append a verified employee to this board's private roster under the existing locks."""
+    if data.get('revision') != (draft.revision if draft else '') or data.get('board_revision') != str(board.revision):
+        raise ValidationError('Список или план изменился. Обновите страницу.')
+    raw = data.get('employee', '')
+    if not re.fullmatch(r'[1-9][0-9]{0,18}', raw) or int(raw) >= 2**63:
+        raise ValidationError('Выберите сотрудника из справочника.')
+    pk = int(raw)
+    employee = personnel_only(Employee.objects.filter(pk=pk, is_active=True, status=Employee.Status.ACTIVE)).first()
+    if not employee:
+        raise ValidationError('В справочнике нет такого действующего сотрудника.')
+    if not draft:
+        draft = CurrentHousingDraft.from_workbook('', b'', board.arrival_from).with_review({'extensions': []})
+    review = preparation_extension_review(board, draft, arrivals)
+    number = (employee.personnel_number or '').strip()
+    matches = {
+        row['status'] for row in review['rows']
+        if (row['person'] and row['person']['id'] == pk)
+        or (not row['person'] and ((number and row['number'] == number)
+                                  or (not row['number'] and _name_key(row['name']) == _name_key(employee.full_name))))
+    }
+    if matches - {'removed', 'ignored', 'off_watch'}:
+        raise ValidationError('Сотрудник уже в списке. Найдите его по фамилии или табельному номеру.')
+    if 'removed' in matches:
+        raise ValidationError('Сотрудник в разделе «Удалённые». Нажмите там «Вернуть в список».')
+    decision = board.arrival_decisions.get(str(pk))
+    if decision and decision.get('coming') is not True:
+        reason = decision.get('housing_reason')
+        if reason == 'extension_cancelled':
+            raise ValidationError('Сотрудник на межвахте. Нажмите «Вернуть с межвахты» в его строке.')
+        label = WATCH_GROUPS.get(reason, 'Не заезжает')
+        raise ValidationError(f'На карте заезда стоит отметка «{label}». Сначала уточните решение о заезде.')
+    if data.get('confirmed') != 'yes':
+        raise ValidationError('Подтвердите, что продление согласовано.')
+    try:
+        end = date.fromisoformat(data.get('end', ''))
+    except ValueError:
+        raise ValidationError('Выберите дату или нажмите «На всю вахту».')
+    if end < review['earliest']:
+        raise ValidationError(f"Выберите дату не раньше {review['earliest']:%d.%m.%Y}.")
+    entry = {
+        'name': employee.full_name, 'number': number, 'linked_employee': pk, 'added_by': access.pk,
+        'approval': 'согласован', 'start': '', 'end': end.isoformat(), 'period': '', 'sheet': '', 'line': '',
+    }
+    return draft.with_review({**draft.review, 'extensions': [*draft.review['extensions'], entry]})
+
+
 def extension_list(board, draft, arrivals):
     """One roster for the clerk. Keep display-only bed lookups off the map request."""
     review = preparation_extension_review(board, draft, arrivals)
@@ -337,8 +394,7 @@ def extension_list(board, draft, arrivals):
     beds = {bed.stable_id: bed for bed in PhysicalBed.objects.filter(
         stable_id__in=seats.values()).select_related('room__dormitory')}
     items = [row for group in review['groups'] for row in group['rows']]
-    start = board.arrival_from
-    watch_end = date(start.year + (start.month == 12), start.month % 12 + 1, 14)
+    watch_end = extension_window(board)['watch_end']
     review['watch_end'] = watch_end
     for row in items:
         person = row.get('person') or {}

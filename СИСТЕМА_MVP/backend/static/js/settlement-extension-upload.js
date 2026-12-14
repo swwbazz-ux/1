@@ -23,7 +23,7 @@
 
 (function () {
     const page = document.querySelector(".extension-page");
-    if (!page?.querySelector("[data-ext-query]")) return;
+    if (!page?.querySelector("[data-ext-add]")) return;
     const find = selector => page.querySelector(selector);
     const all = selector => [...page.querySelectorAll(selector)];
     const normalize = s => s.trim().toLowerCase().replaceAll("ё", "е");
@@ -31,6 +31,7 @@
     let row, action, saving = false, lookup, lookupTimer;
 
     function applyFilter() {
+        if (!find("[data-ext-query]")) return;
         const words = normalize(find("[data-ext-query]").value).split(/\s+/);
         let count = 0;
         for (const button of all("[data-ext-filter]")) button.setAttribute("aria-pressed", String(button.dataset.extFilter === filter));
@@ -46,7 +47,7 @@
     function closeEditor() {
         clearTimeout(lookupTimer);
         lookup?.abort();
-        find("[data-ext-dialog]").close();
+        find("dialog[open]")?.close();
     }
 
     function syncChoice() {
@@ -123,11 +124,14 @@
     function searchDirectory(input) {
         clearTimeout(lookupTimer);
         lookup?.abort();
-        const list = find("[data-ext-matches]");
-        find("[data-ext-apply-link]").disabled = true;
+        const form = input.form;
+        const adding = form.id === "ext-add-form";
+        const list = form.querySelector("[data-ext-matches]");
+        form.querySelector(adding ? "button[type=submit]" : "[data-ext-apply-link]").disabled = true;
+        form.querySelector('[role=alert]').hidden = true;
         list.textContent = "";
         if (input.value.trim().length < 2) return;
-        const url = new URL(find("#ext-editor").dataset.search, location.origin);
+        const url = new URL(form.dataset.search, location.origin);
         url.searchParams.set("preparation", find("#extension-dates").elements.preparation_id.value);
         url.searchParams.set("q", input.value.trim());
         const controller = lookup = new AbortController();
@@ -143,9 +147,27 @@
                     const label = document.createElement("label");
                     const radio = document.createElement("input");
                     radio.type = "radio";
-                    radio.name = "linked_employee";
+                    radio.name = adding ? "employee" : "linked_employee";
                     radio.value = person.id.split(":")[1];
-                    label.append(radio, [person.name, person.personnel_number && "№ " + person.personnel_number, person.position_label].filter(Boolean).join(" · "));
+                    const existing = adding && all(".ext-row").find(item => item.dataset.employee === radio.value &&
+                        !["removed", "ignored"].includes(item.dataset.status));
+                    const removed = adding && find('.ext-row[data-status="removed"][data-employee="' + radio.value + '"]');
+                    const hint = existing ? (existing.dataset.status === "off_watch" ? "На межвахте · верните с межвахты" : "Уже в списке") :
+                        removed ? "В «Удалённых» · верните в список" : adding && !person.can_pick ? person.pick_reason : "";
+                    radio.disabled = Boolean(hint);
+                    const description = document.createElement("span");
+                    description.textContent = [person.name, person.personnel_number && "№ " + person.personnel_number].filter(Boolean).join(" · ");
+                    if (person.position_label) {
+                        const job = document.createElement("small");
+                        job.textContent = person.position_label;
+                        description.append(job);
+                    }
+                    if (hint) {
+                        const note = document.createElement("strong");
+                        note.textContent = hint;
+                        description.append(note);
+                    }
+                    label.append(radio, description);
                     list.append(label);
                 }
             } catch {
@@ -159,18 +181,21 @@
         const dates = find("#extension-dates");
         const bulk = mode === "save_extension_dates";
         const quick = mode === "full_watch_extension";
-        const form = bulk ? dates : find("#ext-editor");
+        const adding = mode === "add_extension";
+        const form = bulk ? dates : find(adding ? "#ext-add-form" : "#ext-editor");
         const data = new FormData(dates);
         const pending = new Map();
         for (const input of all(".ext-row input[type=date]")) {
             if (input.value) pending.set(input.name, input.value);
             if (!bulk || !input.value) data.delete(input.name);
         }
-        const target = bulk ? "" : row.dataset.index;
+        let target = bulk || adding ? "" : row.dataset.index;
         if (!bulk) {
             if (!quick) for (const [k,v] of new FormData(form)) data.set(k, v);
-            data.set("index", target);
-            data.set("employee", row.dataset.employee);
+            if (!adding) {
+                data.set("index", target);
+                data.set("employee", row.dataset.employee);
+            }
             data.set("action", mode);
         }
         const error = quick ? find("[data-ext-error]") : form.querySelector('[role="alert"]');
@@ -187,7 +212,12 @@
             if (!response.ok) throw new Error(result.error || "Проверьте решение.");
             const next = new DOMParser().parseFromString(result.html, "text/html").querySelector("#preparation-extensions");
             if (!next) throw new Error("Обновите список, чтобы проверить результат.");
-            next.querySelector("[data-ext-query]").value = find("[data-ext-query]").value;
+            if (adding) {
+                filter = "all";
+                target = next.querySelector('.ext-row[data-employee="' + data.get("employee") + '"]:not([data-status="ignored"])')?.dataset.index;
+            } else {
+                next.querySelector("[data-ext-query]").value = find("[data-ext-query]").value;
+            }
             if (!bulk) for (const input of next.querySelectorAll(".ext-row input[type=date]")) {
                 if (input.closest(".ext-row").dataset.index !== target) input.value = pending.get(input.name) || "";
             }
@@ -228,12 +258,14 @@
     });
     page.addEventListener("change", event => {
         if (event.target.name === "choice") syncChoice();
+        if (event.target.name === "employee") find("#ext-add-form button[type=submit]").disabled = false;
         if (event.target.name === "linked_employee") find("[data-ext-apply-link]").disabled = false;
     });
     page.addEventListener("submit", event => {
-        if (!event.target.matches("#extension-dates, #ext-editor")) return;
+        if (!event.target.matches("#extension-dates, #ext-editor, #ext-add-form")) return;
         event.preventDefault();
-        if (event.target.id === "extension-dates") save("save_extension_dates");
+        if (event.target.id === "ext-add-form") save("add_extension");
+        else if (event.target.id === "extension-dates") save("save_extension_dates");
         else if (!find("[data-ext-submit]").hidden && !event.target.querySelector("[data-ext-directory]:focus")) save(action);
     });
     page.addEventListener("click", event => {
@@ -244,6 +276,20 @@
             if (button.hasAttribute("data-ext-reset")) find("[data-ext-query]").value = "";
             applyFilter();
         }
+        if (button.matches("[data-ext-add]")) {
+            const notice = find("[data-extension-notice]");
+            if (notice) notice.hidden = true;
+            const form = find("#ext-add-form");
+            form.reset();
+            form.querySelector("[data-ext-matches]").replaceChildren();
+            form.querySelector("button[type=submit]").disabled = true;
+            form.querySelector("[role=alert]").hidden = true;
+            find("[data-ext-add-dialog]").showModal();
+            const input = form.querySelector("[data-ext-directory]");
+            input.value = find("[data-ext-query]")?.value || "";
+            searchDirectory(input);
+        }
+        if (button.matches("[data-ext-watch]")) button.form.elements.end.value = button.dataset.extWatch;
         if (button.matches("[data-ext-close]")) closeEditor();
         if (button.matches("[data-ext-send-home]")) {
             closeEditor();

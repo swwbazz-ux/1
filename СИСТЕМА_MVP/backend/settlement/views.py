@@ -89,7 +89,8 @@ from .resolver import resolve_ready_arrivals
 from .cohort_readiness import build_arrival_roster_cohort_overview, build_arrival_roster_cohort_readiness
 from .current_housing_draft import CurrentHousingDraft, CurrentHousingDraftStorage
 from .preparation_extensions import (
-    change_extension_status, edit_extension_row, extension_list, preparation_extension_review,
+    add_extension_row, change_extension_status, edit_extension_row, extension_list, extension_window,
+    preparation_extension_review,
     preparation_extension_storage, read_preparation_extensions,
     update_extension_dates,
 )
@@ -1726,7 +1727,7 @@ def next_housing_import_view(request):
         'edit_extension', 'link_extension', 'ignore_extension', 'unignore_extension',
         'remove_extension', 'recover_extension', 'full_watch_extension',
     )
-    changing_extension = editing_extension or action in ('cancel_extension', 'restore_extension')
+    changing_extension = editing_extension or action in ('cancel_extension', 'restore_extension', 'add_extension')
     if uploading_extensions or saving_dates or changing_extension:
         source = 'extensions'
     extension_form = PreparationExtensionWorkbookForm(
@@ -1790,7 +1791,14 @@ def next_housing_import_view(request):
                     if not current:
                         raise ValidationError('Карта следующего заезда изменилась. Откройте свежий список.')
                     latest = extension_storage.load()
-                    if editing_extension:
+                    if action == 'add_extension':
+                        latest = add_extension_row(current, latest, draft, request.POST, access)
+                        entry = latest.review['extensions'][-1]
+                        if draft and entry['linked_employee'] in preparation_excluded_people(preparation_queue(current, draft)):
+                            raise ValidationError(PREPARATION_EXCLUDED_MESSAGE)
+                        extension_storage.save(latest)
+                        message = f"В списке продлёнщиков · {entry['name']}"
+                    elif editing_extension:
                         latest = edit_extension_row(current, latest, draft, request.POST, access)
                         extension_storage.save(latest)
                         message = {
@@ -1808,6 +1816,7 @@ def next_housing_import_view(request):
                         return JsonResponse({'message': message, 'html': render_to_string(
                             'settlement/_preparation_extensions.html', {
                                 'preparation': current, 'extension_review': extension_list(current, latest, draft),
+                                'extension_window': extension_window(current),
                             }, request=request,
                         )})
                 messages.success(request, message)
@@ -1896,6 +1905,7 @@ def next_housing_import_view(request):
         'extension_form': extension_form, 'extension_error': extension_error,
         'show_extension_upload': request.GET.get('upload') == '1' or uploading_extensions,
         'extension_review': extension_list(board, extension_draft, draft) if board and source == 'extensions' else None,
+        'extension_window': extension_window(board) if board and source == 'extensions' else None,
     }, status=400 if form.errors or extension_form.errors else max(status, extension_status))
 
 

@@ -1644,7 +1644,30 @@
 .extension-page .ext-tools, .ext-filters, .ext-actions, .ext-dialog-head, .ext-dialog-actions,
 .extension-guide #extension-dates { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
 .ext-icon { flex: none; width: 1rem; height: 1rem; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.extension-page .ext-tools { grid-column: 2; grid-row: 1; gap: .8rem; }
+.extension-page .ext-tools { grid-column: 2; grid-row: 1; gap: .55rem; }
+.extension-page button.ext-add {
+    display: inline-flex; align-items: center; gap: .28rem; width: auto; inline-size: auto;
+    font-size: .88rem; padding: .3rem .6rem; min-height: 2.1rem; white-space: nowrap;
+}
+.ext-add span { font-size: 1.1rem; line-height: 1; }
+.ext-manual { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+#ext-add-form { gap: .65rem; }
+#ext-add-form [data-ext-matches]:empty { display: none; }
+#ext-add-form [data-ext-matches] { margin: 0; }
+#ext-add-form [data-ext-matches] span { font-size: .88rem; font-weight: 500; overflow-wrap: anywhere; }
+#ext-add-form [data-ext-matches] small { display: block; }
+.extension-page .extension-confirm :is(input[type=checkbox],input[type=radio]) {
+    width: 1rem; inline-size: 1rem; height: 1rem; min-height: 0; min-width: 0; flex: none;
+    accent-color: var(--admin-green); margin: 0;
+}
+#ext-add-form [data-ext-confirm] { font-size: .88rem; }
+#ext-add-form [data-ext-matches] strong { display: block; color: var(--admin-muted); }
+#ext-add-form [data-ext-matches] label:has(:checked) { background: var(--admin-green-soft); }
+#ext-add-form [data-ext-matches] label:has(:disabled) { cursor: default; }
+#ext-add-form .ext-add-dates { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+#ext-add-form .ext-add-dates label { flex-basis: 100%; }
+#ext-add-form .ext-add-dates input { flex: 1 1 8rem; width: auto; min-width: 0; }
+#ext-add-form .ext-add-dates button { min-height: 2.45rem; padding: .4rem .55rem; font-size: .88rem; }
 .ext-tools .ext-file, .ext-place a, .ext-whole { display: inline-flex; align-items: center; gap: .3rem; font-size: .86rem; }
 .ext-tools .ext-file, .ext-place a:not(.arrival-import__primary) { text-decoration: none; }
 .ext-tools .ext-file:hover, .ext-place a:hover { text-decoration: underline; }
@@ -1658,7 +1681,7 @@
     border-radius: .45rem; border: 1px solid var(--admin-line);
     background: var(--admin-panel-soft); color: var(--admin-ink); font: inherit;
 }
-.extension-page .ext-tools input[type=search] { min-width: 0; width: 14rem; padding: .25rem .4rem .25rem 1.95rem; min-height: 2.1rem; font-size: .88rem; }
+.extension-page .ext-tools input[type=search] { min-width: 0; width: 12.5rem; padding: .25rem .4rem .25rem 1.95rem; min-height: 2.1rem; font-size: .88rem; }
 .extension-page .ext-filters button, .extension-page .ext-dialog-head button {
     width: auto; inline-size: auto;
     display: inline-flex; gap: .5rem; align-items: center; justify-content: center;
@@ -1728,15 +1751,15 @@
 #ext-editor [data-ext-controls] { gap: .7rem; }
 #ext-editor [data-ext-bed-hint] { background: var(--admin-yellow-soft); padding: .6rem; border-radius: .45rem; }
 #ext-editor [data-ext-link] small { display: block; margin-bottom: .4rem; }
-#ext-editor :is(input[type=search],input[type=date],select) { width: 100%; }
-#ext-editor [data-ext-confirm], #ext-editor [data-ext-matches] label { display: flex; align-items: center; gap: .45rem; cursor: pointer; }
-#ext-editor [data-ext-matches] { max-height: 11rem; overflow: auto; margin-block: .45rem; }
-#ext-editor [data-ext-matches] label { padding: .45rem; border-bottom: 1px solid var(--admin-line); }
+:is(#ext-editor, #ext-add-form) :is(input[type=search],input[type=date],select) { width: 100%; }
+:is(#ext-editor, #ext-add-form) [data-ext-confirm], :is(#ext-editor, #ext-add-form) [data-ext-matches] label { display: flex; align-items: center; gap: .45rem; cursor: pointer; }
+:is(#ext-editor, #ext-add-form) [data-ext-matches] { max-height: 11rem; overflow: auto; margin-block: .45rem; }
+:is(#ext-editor, #ext-add-form) [data-ext-matches] label { padding: .45rem; border-bottom: 1px solid var(--admin-line); }
 #ext-editor summary { cursor: pointer; color: var(--admin-green); font-weight: 700; padding-block: .55rem; }
 #ext-editor [data-ext-reason]:empty, #ext-editor [data-ext-source]:empty { display: none; }
 .ext-list [data-ext-empty] { padding: 1.15rem; text-align: center; }
-.ext-row button:disabled, #ext-editor button:disabled { opacity: .5; cursor: default; }
-@media (max-width: 78rem) {
+.ext-row button:disabled, :is(#ext-editor, #ext-add-form) button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 81rem) {
     .extension-page .extension-guide:has(.ext-list) { grid-template-columns: minmax(0,1fr); }
     .extension-page .ext-tools { grid-column: 1; justify-content: space-between; }
     .ext-filters { grid-row: 2; }
