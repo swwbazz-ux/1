@@ -544,7 +544,7 @@
 
 .is-focusing-vacancies #settlement-map-list .settlement-floor:not(:has(.is-resident-match)) :is(
     .settlement-room:has(> [data-room-anchor="reserve"]) .settlement-bed,
-    .settlement-bed:is([data-bed-state="occupied"], [data-bed-state="unavailable"], .is-reserve, .is-prepared)
+    .settlement-bed:is([data-bed-state="occupied"], [data-bed-state="planned"], [data-bed-state="unavailable"], .is-reserve, .is-prepared)
 ) {
     filter: grayscale(0.9) brightness(0.48);
 }

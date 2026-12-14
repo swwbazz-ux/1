@@ -765,3 +765,36 @@
     background: var(--admin-green);
     color: white;
 }
+
+/* Saved watch places share the card grid without becoming actual stays. */
+#settlement-map-list .settlement-bed[data-watch-place] .settlement-bed-visual {
+    cursor: pointer;
+}
+#settlement-map-list .settlement-bed[data-watch-place]:is(.is-reserve, .is-prepared)::before {
+    right: auto;
+    left: 4px;
+}
+#settlement-map-list .settlement-bed[data-watch-place]::before {
+    content: "План";
+    position: absolute;
+    top: 3px;
+    right: 4px;
+    z-index: 1;
+    color: var(--admin-muted);
+    font: 600 clamp(9px, calc(10 * var(--settlement-density-unit)), 11px)/1 sans-serif;
+    pointer-events: none;
+}
+.settlement-bed.is-occupied[data-watch-shift="day"] {
+    --bed-shift-ink: var(--admin-cyan);
+    --bed-shift-soft: var(--admin-cyan-soft);
+}
+.settlement-bed.is-occupied[data-watch-shift="night"] {
+    --bed-shift-ink: var(--settlement-night-ink);
+    --bed-shift-soft: var(--settlement-night-soft);
+}
+#settlement-map-list .settlement-bed[data-watch-itr] > .settlement-bed-itr {
+    display: block;
+}
+.settlement-floor-totals article[hidden] {
+    display: none;
+}

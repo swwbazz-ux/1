@@ -13,6 +13,12 @@
         search: ""
     };
     var mapList = root.querySelector("#settlement-map-list");
+    // A watch place is a display hint only. Occupancy ids and actions must always refer to real stays.
+    const watchPlaces = new Map();
+    for (const seat of root.querySelectorAll('[data-map-mode-panel="saved"] [data-layout-bed]')) {
+        if (seat.dataset.preparationName) watchPlaces.set(seat.dataset.layoutBed, seat.dataset);
+    }
+    const visiblePlaces = new Map();
     var preparationFloors = root.querySelector("template[data-preparation-floors]");
     var currentFloors = preparationFloors ? document.createDocumentFragment() : null;
     var rooms, dormitorySections, floorSections;
@@ -478,9 +484,37 @@
         return "?";
     }
 
-    function renderBedHoverCard(bed, occupied) {
+    function syncWatchPlaces() {
+        if (showingPreparation || !watchPlaces.size) return;
+        const taken = new Set();
+        for (const {dataset: data} of mapList.querySelectorAll('[data-bed][data-occupied="true"]')) {
+            taken.add(data.occupantId ? "employee:" + data.occupantId : "external:" + data.residentId);
+        }
+        visiblePlaces.clear();
+        for (const bed of mapList.querySelectorAll("[data-bed]")) {
+            const plan = watchPlaces.get(bed.dataset.bedId);
+            if (!plan) continue;
+            const key = plan.preparationPerson ? "employee:" + plan.preparationPerson : "external:" + plan.layoutExternal;
+            const show = !bed.disabled && isTransferredBed(bed) && bed.dataset.occupied !== "true" && !taken.has(key);
+            if (show) {
+                visiblePlaces.set(bed.dataset.bedId, bed);
+                taken.add(key);
+            }
+            if (bed.hasAttribute("data-watch-place") !== show) {
+                bed.toggleAttribute("data-watch-place", show);
+                renderMapBed(bed);
+            }
+        }
+    }
+
+    function watchPlace(bed) {
+        return bed?.hasAttribute("data-watch-place") && bed.dataset.occupied !== "true"
+            ? watchPlaces.get(bed.dataset.bedId) : null;
+    }
+
+    function renderBedHoverCard(bed, occupied, plan) {
         var hoverCard = bed.querySelector("[data-bed-hover-card]");
-        if (!occupied) {
+        if (!occupied && !plan) {
             if (hoverCard) hoverCard.remove();
             return;
         }
@@ -491,6 +525,17 @@
             hoverCard.setAttribute("data-bed-hover-card", "");
             hoverCard.setAttribute("aria-hidden", "true");
             bed.appendChild(hoverCard);
+        }
+
+        if (plan) {
+            hoverCard.replaceChildren(element("strong", "", plan.preparationName));
+            if (plan.preparationNumber) hoverCard.append(window.settlementPersonnelNumber(plan.preparationNumber));
+            const profile = [plan.layoutCategory, plan.layoutPosition].filter(Boolean).join(" · ");
+            if (profile) hoverCard.append(element("span", "", profile));
+            if (plan.layoutWork) hoverCard.append(element("span", "", plan.layoutWork));
+            hoverCard.append(element("strong", "", ["Место по плану", plan.shiftLabel].filter(Boolean).join(" · ")));
+            hoverCard.append(element("span", "", "Нет действующего проживания"));
+            return;
         }
 
         var name = document.createElement("strong");
@@ -543,8 +588,14 @@
         var occupied = bed.dataset.occupied === "true";
         bed.toggleAttribute("data-extension-listed", occupied && (showingPreparation ? listedExtensions : liveExtensions).has(bed.dataset.occupantId));
         var unavailable = !isTransferredBed(bed) || Boolean(bed.disabled);
-        var occupantName = shortPersonName(bed.dataset.occupantName);
-        var shiftLabel = compactShiftLabel(bed.dataset.shiftLabel);
+        const plan = watchPlace(bed);
+        const displayed = occupied || Boolean(plan);
+        const displayName = plan ? plan.preparationName : bed.dataset.occupantName;
+        if (plan) bed.dataset.watchShift = plan.preparationShift;
+        else delete bed.dataset.watchShift;
+        bed.toggleAttribute("data-watch-itr", plan?.layoutCategory === "ИТР");
+        var occupantName = shortPersonName(displayName);
+        var shiftLabel = compactShiftLabel(plan ? plan.shiftLabel : bed.dataset.shiftLabel);
         var avatar = bed.querySelector("[data-bed-avatar-initial]");
         var emptyIcon = bed.querySelector("[data-bed-empty-icon]");
         var person = bed.querySelector("[data-bed-person-label]");
@@ -566,32 +617,34 @@
             if (bed.dataset.categoryException) label.push(bed.dataset.categoryException);
             if (bed.dataset.onExtension === "true") label.push("на продлении");
             else if (bed.hasAttribute("data-extension-listed")) label.push("в списке продлёнщиков из Excel");
+        } else if (plan) {
+            label.push("место по плану", displayName, "нет действующего проживания");
         } else {
             label.push(unavailable ? "недоступно" : "свободно");
         }
         bed.setAttribute("aria-label", label.join(", "));
-        bed.dataset.bedState = unavailable ? "unavailable" : (occupied ? "occupied" : "free");
-        bed.classList.toggle("is-occupied", occupied);
-        bed.classList.toggle("is-free", !occupied);
+        bed.dataset.bedState = unavailable ? "unavailable" : (occupied ? "occupied" : plan ? "planned" : "free");
+        bed.classList.toggle("is-occupied", displayed);
+        bed.classList.toggle("is-free", !displayed);
         syncBedDragHandle(bed);
         if (avatar) {
-            avatar.textContent = personInitials(bed.dataset.occupantName);
-            avatar.hidden = !occupied;
+            avatar.textContent = personInitials(displayName);
+            avatar.hidden = !displayed;
         }
-        if (emptyIcon) emptyIcon.hidden = occupied;
+        if (emptyIcon) emptyIcon.hidden = displayed;
         if (person) {
             person.textContent = occupantName;
-            person.hidden = !occupied;
+            person.hidden = !displayed;
         }
         if (status) {
             status.textContent = unavailable ? "Недоступна" : "Свободна";
-            status.hidden = occupied;
+            status.hidden = displayed;
         }
         if (shift) {
             shift.textContent = shiftLabel;
-            shift.hidden = !occupied || !shiftLabel;
+            shift.hidden = !displayed || !shiftLabel;
         }
-        renderBedHoverCard(bed, occupied);
+        renderBedHoverCard(bed, occupied, plan);
 
         renderBedPhoto(bed, occupied);
     }
@@ -607,7 +660,7 @@
             }
             if (photoFallback) photoFallback.hidden = false;
             bed.classList.remove("has-photo");
-            bed.classList.toggle("no-photo", occupied);
+            bed.classList.toggle("no-photo", occupied || bed.hasAttribute("data-watch-place"));
         }
 
         showPhotoFallback();
@@ -677,11 +730,12 @@
     }
 
     function updateSelectionSummary() {
+        syncWatchPlaces();
         // The active watch contains all dormitories and floors, including hidden ones.
         const vacancies = vacancyToggle?.querySelector("[data-vacancy-count]");
         if (vacancies) {
             const total = mapList.querySelectorAll(
-                '[data-room-card][data-transfer-status="transferred"] [data-bed][data-occupied="false"]'
+                '[data-room-card][data-transfer-status="transferred"] [data-bed][data-occupied="false"]:not([data-watch-place])'
             ).length;
             if (vacancies.textContent !== String(total)) vacancies.textContent = String(total);
         }
@@ -701,6 +755,7 @@
         });
         var occupiedBeds = 0;
         var freeBeds = 0;
+        var plannedBeds = 0;
         var unavailableBeds = 0;
 
         selectedRooms.forEach(function (room) {
@@ -709,13 +764,16 @@
                 unavailableBeds += beds.length;
                 return;
             }
-            occupiedBeds += beds.filter(function (bed) {
-                return bed.dataset.occupied === "true";
-            }).length;
-            freeBeds += beds.filter(function (bed) {
-                return bed.dataset.occupied !== "true";
-            }).length;
+            const {occupied, planned, free} = roomCounts(room);
+            occupiedBeds += occupied;
+            plannedBeds += planned;
+            freeBeds += free;
         });
+        const planCount = floor.querySelector("[data-planned-bed-count]");
+        if (planCount) {
+            planCount.closest("article").hidden = !plannedBeds;
+            planCount.textContent = String(plannedBeds);
+        }
 
         var counts = {
             "selected-room-count": selectedRooms.length,
@@ -1124,7 +1182,7 @@
     function refreshResidentSearch() {
         if (!residentFinder) return;
         var query = residentSearchName(residentFinder.value);
-        residentMatches.forEach(function (match) { match.bed.classList.remove("is-resident-match"); });
+        mapList.querySelectorAll(".is-resident-match").forEach(bed => bed.classList.remove("is-resident-match"));
         residentMatches = rankedResidentMatches(query);
         residentMatches.forEach(function (match) {
             var highlighted = chosenResidentId
@@ -1135,7 +1193,12 @@
         updateDirectoryQuery(showingPreparation && document.activeElement === residentFinder ? query : "");
         var items = residentMatches;
         if (showingPreparation && query) items = items.concat(preparationCandidates(query));
-        else if (activeMapMode === "current" && query) items = items.concat(currentCandidates(query));
+        else if (activeMapMode === "current" && query) {
+            items = items.concat(currentCandidates(query));
+            if (items.length === 1 && items[0].layoutBed) {
+                visiblePlaces.get(items[0].layoutBed.dataset.layoutBed)?.classList.add("is-resident-match");
+            }
+        }
         var directoryFeedback = root.querySelector("[data-preparation-search-status]");
         if (directoryFeedback) {
             directoryFeedback.hidden = !directoryStatus;
@@ -1193,6 +1256,17 @@
 
     function showResidentBed(match) {
         if (match.disabled) return;
+        const place = match.layoutBed && visiblePlaces.get(match.layoutBed.dataset.layoutBed);
+        if (place) {
+            residentFinder.value = match.layoutBed.dataset.preparationName;
+            residentFinder.blur();
+            showMapFloor(place.closest("[data-room-card]"));
+            refreshResidentSearch();
+            place.classList.add("is-resident-match");
+            place.focus({preventScroll: true});
+            place.scrollIntoView({block: "nearest", inline: "nearest"});
+            return;
+        }
         if (match.layoutBed || match.unsettled) {
             residentFinder.blur();
             match.listButton.click();
@@ -1324,6 +1398,8 @@
             if (item.dataset.jobLabel) jobs.set(item.dataset.jobLabel, (jobs.get(item.dataset.jobLabel) || 0) + 1);
         });
         var counts = Array.from(categories, ([label, count]) => label + " × " + count);
+        const planned = room.querySelectorAll("[data-watch-place]").length;
+        if (planned) counts.push("по плану × " + planned);
         var label = (room.dataset.roomType === "itr" ? "Комната ИТР. " : "") +
             (counts.length ? "В комнате: " + counts.join(", ") : "В комнате пока никого.");
         if (!jobs.size) {
@@ -1347,17 +1423,18 @@
         beds.forEach(function (bed) {
             var occupied = bed.dataset.occupied === "true";
             var available = isTransferredBed(bed);
+            const plan = watchPlace(bed);
             if (selectedBed && !occupied) return;
             var card = element(
                 selectedBed ? "article" : "button",
-                "settlement-room-bed-card " + (occupied ? "is-occupied" : available ? "is-free" : "")
+                "settlement-room-bed-card " + (occupied || plan ? "is-occupied" : available ? "is-free" : "")
             );
             card.dataset.panelBedId = bed.dataset.bedId;
             if (!selectedBed) {
                 card.type = "button";
                 var main = element("span", "settlement-room-bed-card-main");
                 main.appendChild(element("strong", "", bedLabel(bed)));
-                main.appendChild(element("span", "", occupied ? "Занято" : available ? "Свободно" : "Недоступно"));
+                main.appendChild(element("span", "", occupied ? "Занято" : plan ? "По плану" : available ? "Свободно" : "Недоступно"));
                 card.appendChild(main);
                 card.addEventListener("click", function () { openRoom(activeRoom, bed); });
             }
@@ -1378,6 +1455,7 @@
                 }
                 card.appendChild(details);
             }
+            if (plan) card.append(element("strong", "", plan.preparationName));
             panelBeds.appendChild(card);
         });
     }
@@ -1737,7 +1815,8 @@
         var occupied = beds.filter(function (bed) {
             return bed.dataset.occupied === "true";
         }).length;
-        return {occupied: occupied, free: beds.length - occupied};
+        const planned = beds.filter(bed => bed.hasAttribute("data-watch-place")).length;
+        return {occupied, planned, free: beds.length - occupied - planned};
     }
 
     function renderRoom(room) {
@@ -1753,6 +1832,14 @@
         panelRoomLink.textContent = roomLabel;
         panelEmployeeLink.hidden = !selectedBed || !Number(selectedBed.dataset.residentId);
         panelLocation.textContent = "КИС-" + room.dataset.dormitory + " · " + room.dataset.floor + " этаж";
+        const plan = watchPlace(selectedBed);
+        const note = panel.querySelector("[data-watch-place-note]");
+        note.hidden = !plan;
+        note.textContent = plan ? "Место по плану — " + plan.preparationName +
+            (plan.preparationNumber ? " · Таб. № " + plan.preparationNumber : "") : "";
+        const planned = panel.querySelector("[data-room-planned]");
+        planned.hidden = !counts.planned;
+        planned.textContent = " · " + counts.planned + " по плану";
         panelStatus.textContent = transferred ? "Передана" : "Не передана";
         if (roomTransferToggle) roomTransferToggle.setAttribute("aria-checked", String(transferred));
         panelOccupiedCount.textContent = String(counts.occupied);
@@ -3514,8 +3601,8 @@
         updateBedOccupancy(destination, payload.occupancy);
         updateShiftConflicts();
 
-        refreshResidentSearch();
         updateSelectionSummary();
+        refreshResidentSearch();
         if (activeRoom && !panel.hidden && (activeRoom.contains(destination) || activeRoom.contains(source || null))) renderRoom(activeRoom);
         if (!source) root.dispatchEvent(new Event("settlement:checked-in"));
         refreshWatchExtensions();

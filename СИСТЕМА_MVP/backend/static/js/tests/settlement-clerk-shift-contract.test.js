@@ -103,23 +103,70 @@ test("live search uses occupied beds before saved places, keeping distinct names
     assert.equal(query("901").length, 0);
 });
 
+test("watch places never replace existing stays or duplicate employees and guests on another bed", () => {
+    const make = (bedId, residentId = "", occupantId = "") => ({
+        dataset: {bedId, residentId, occupantId, occupied: residentId ? "true" : "false"},
+        hasAttribute: key => key === "data-watch-place" && Boolean(bedsByPlace.has(bedId)),
+        toggleAttribute: (key, on) => on ? bedsByPlace.add(bedId) : bedsByPlace.delete(bedId),
+    });
+    const bedsByPlace = new Set(), visiblePlaces = new Map();
+    const beds = [make("A1"), make("A2"), make("A3", "7", "8"), make("B1", "9"), make("B2"), make("B3")];
+    const watchPlaces = new Map([
+        ["A1", {preparationPerson: "8"}], ["A2", {layoutExternal: "9"}],
+        ["A3", {preparationPerson: "7"}], ["B2", {preparationPerson: "9"}],
+        ["B3", {preparationPerson: "11"}],
+    ]);
+    const scope = {
+        watchPlaces, visiblePlaces, showingPreparation: false,
+        mapList: {querySelectorAll: selector => selector === "[data-bed]" ? beds : beds.filter(b => b.dataset.occupied === "true")},
+        isTransferredBed: bed => bed.dataset.bedId !== "B3", renderMapBed() {},
+    };
+    const sync = require("node:vm").runInNewContext(
+        MAP_JS.slice(MAP_JS.indexOf("function syncWatchPlaces("), MAP_JS.indexOf("function watchPlace(")) + "syncWatchPlaces", scope);
+    const before = beds.map(bed => ({...bed.dataset}));
+    sync();
+    assert.deepEqual([...visiblePlaces.keys()], ["B2"]);
+    assert.deepEqual([...bedsByPlace], ["B2"]);
+    assert.deepEqual(beds.map(bed => bed.dataset), before);
+    beds[2].dataset.occupied = "false";
+    beds[3].dataset.occupied = "false";
+    beds[4].dataset.occupied = "true";
+    beds[4].dataset.occupantId = "10";
+    sync();
+    assert.deepEqual([...bedsByPlace], ["A1", "A2", "A3"]);
+    scope.showingPreparation = true;
+    beds[0].disabled = true;
+    sync();
+    assert.equal(bedsByPlace.has("A1"), true);
+    scope.showingPreparation = false;
+    sync();
+    assert.equal(bedsByPlace.has("A1"), false);
+});
+
 test("vacancy button counts the whole active map independently of the visible floor", () => {
     const total = {}, local = {};
     const floor = {hidden: false, querySelector: key => key === "[data-free-bed-count]" ? local : null};
-    const bed = {dataset: {occupied: "false"}};
+    const bed = {dataset: {occupied: "false"}, hasAttribute: () => false};
     const room = {dataset: {transferStatus: "transferred"}, querySelectorAll: () => [bed]};
     let otherFloors = 8;
     const update = require("node:vm").runInNewContext(
         MAP_JS.slice(MAP_JS.indexOf("function updateSelectionSummary("), MAP_JS.indexOf('root.querySelectorAll("[data-floor-legend-toggle]"')) + "updateSelectionSummary", {
+            syncWatchPlaces() {},
+            roomCounts: require("node:vm").runInNewContext(
+                MAP_JS.slice(MAP_JS.indexOf("function roomCounts("), MAP_JS.indexOf("function renderRoom(")) + "roomCounts"),
             root: {querySelector: () => null}, floorSections: [floor], selectedFloorRooms: () => [room],
             vacancyToggle: {querySelector: () => total},
             mapList: {querySelectorAll(selector) {
-                assert.equal(selector, '[data-room-card][data-transfer-status="transferred"] [data-bed][data-occupied="false"]');
-                return {length: otherFloors + Number(bed.dataset.occupied === "false")};
+                assert.equal(selector, '[data-room-card][data-transfer-status="transferred"] [data-bed][data-occupied="false"]:not([data-watch-place])');
+                return {length: otherFloors + Number(bed.dataset.occupied === "false" && !bed.hasAttribute("data-watch-place"))};
             }},
         });
     update();
     assert.deepEqual([total.textContent, local.textContent], ["9", "1"]);
+    bed.hasAttribute = key => key === "data-watch-place";
+    update();
+    assert.deepEqual([total.textContent, local.textContent], ["8", "0"]);
+    bed.hasAttribute = () => false;
     bed.dataset.occupied = "true";
     update();
     assert.deepEqual([total.textContent, local.textContent], ["8", "0"]);
@@ -283,9 +330,9 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.ok(mapIndex < watchIndex && watchIndex < prepIndex && prepIndex < shiftIndex);
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
     assert.equal(versionedScripts?.length, 8);
-    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v19-layout-search/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v20-watch-places/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v8-search-profile/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v76-live-watch/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v77-watch-places/);
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
     assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v23-layout-search">/);

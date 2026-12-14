@@ -5,9 +5,9 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v20-compact-layout">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v21-plan-vacancies">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v19-layout-search">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v20-watch-places">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -1043,6 +1043,7 @@
                 <span data-panel-kind>Комната</span>
                 <h2 id="settlement-room-panel-title" data-room-panel-title tabindex="-1">Не выбрана</h2>
                 <div data-room-resident-summary></div>
+                <p data-watch-place-note hidden></p>
                 <div class="settlement-panel-location">
                     <p data-room-panel-location></p>
                     <button type="button" class="settlement-room-link" data-panel-room-link hidden></button>
@@ -1056,7 +1057,7 @@
                     aria-label="Комната передана для заселения" data-room-transfer-toggle>
                 <span data-room-panel-status>Не передана</span>
             </button>
-            <strong><b data-room-occupied-count>0</b> занято · <b data-room-free-count>0</b> <span data-room-free-label>свободно</span></strong>
+            <strong><b data-room-occupied-count>0</b> занято · <b data-room-free-count>0</b> <span data-room-free-label>свободно</span><span data-room-planned hidden></span></strong>
             <p class="settlement-room-transfer-message" data-room-transfer-message role="status" hidden></p>
         </div>
 
@@ -1388,7 +1389,7 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v8-search-profile"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v76-live-watch"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v77-watch-places"></script>
 <script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v23-layout-search"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>

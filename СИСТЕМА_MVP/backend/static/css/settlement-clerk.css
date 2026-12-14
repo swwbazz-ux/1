@@ -1468,7 +1468,7 @@
     padding: 2px 4px;
 }
 
-.settlement-room.is-transferred:has(.settlement-bed.is-occupied[data-shift-label="День"]):has(.settlement-bed.is-occupied[data-shift-label="Ночь"])
+.settlement-room.is-transferred:has(.settlement-bed.is-occupied:is([data-shift-label="День"], [data-watch-shift="day"])):has(.settlement-bed.is-occupied:is([data-shift-label="Ночь"], [data-watch-shift="night"]))
 .settlement-room-number::after {
     position: absolute;
     inset-inline-start: 4px;
