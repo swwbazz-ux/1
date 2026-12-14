@@ -51,7 +51,8 @@
             var visible = tiles.length <= capacity ? tiles.length : Math.max(1, capacity - 1);
 
             tiles.forEach(function (tile, index) {
-                tile.hidden = index >= visible;
+                var hidden = index >= visible;
+                if (tile.hidden !== hidden) tile.hidden = hidden;
             });
 
             var more = rack.querySelector(".complex-truck-more");
@@ -63,9 +64,11 @@
                     rack.appendChild(more);
                 }
                 more.hidden = false;
-                more.textContent = "+" + hiddenCount;
-                more.title = "Ещё самосвалов: " + hiddenCount;
-            } else if (more) {
+                if (more.textContent !== "+" + hiddenCount) {
+                    more.textContent = "+" + hiddenCount;
+                    more.title = "Ещё самосвалов: " + hiddenCount;
+                }
+            } else if (more && !more.hidden) {
                 more.hidden = true;
             }
 
@@ -82,8 +85,10 @@
                 ghosts.push(ghost);
             }
             ghosts.forEach(function (ghost, index) {
-                ghost.hidden = index >= slots;
-                rack.insertBefore(ghost, empty && empty.parentNode === rack ? empty : null);
+                var hidden = index >= slots;
+                if (ghost.hidden !== hidden) ghost.hidden = hidden;
+                var current = rack.children[tiles.length + index];
+                if (current !== ghost) rack.insertBefore(ghost, current || null);
             });
 
             rack.classList.remove("truck-fill-1", "truck-fill-2", "truck-fill-3", "truck-fill-4");
@@ -94,7 +99,7 @@
             rack.style.setProperty("--complex-truck-h", size.h + "px");
             rack.style.setProperty("--complex-truck-font", Math.max(10, Math.round(size.h * 0.5)) + "px");
             rack.style.setProperty("--complex-truck-justify", "start");
-            if (empty) empty.hidden = tiles.length > 0;
+            if (empty && empty.hidden !== Boolean(tiles.length)) empty.hidden = Boolean(tiles.length);
         }
 
         function complexTruckFieldWidth(rack) {
@@ -106,8 +111,7 @@
             return Math.max(0, inner - COMPLEX_INFO_MIN_W - gap);
         }
 
-        function measureComplexTruckRack(rack) {
-            if (!rack) return null;
+        function prepareComplexTruckRack(rack) {
             sortEquipmentList(rack, ".complex-truck-tile");
             var tiles = Array.from(rack.querySelectorAll(".complex-truck-tile"));
             var empty = rack.querySelector(".complex-truck-empty");
@@ -117,10 +121,7 @@
                 empty.textContent = "самосвалы не назначены";
                 rack.appendChild(empty);
             }
-            var width = complexTruckFieldWidth(rack);
-            var height = rack.clientHeight || rack.getBoundingClientRect().height || 0;
-            if (width < COMPLEX_TILE_MIN.w || height < COMPLEX_TILE_MIN.h) return null;
-            return { rack: rack, tiles: tiles, empty: empty, width: width, height: height };
+            return { rack: rack, tiles: tiles, empty: empty };
         }
 
         function refreshRack() {
@@ -128,10 +129,17 @@
         }
 
         function refreshAll() {
+            // Сначала все перестановки, затем все замеры. Чередование записи
+            // и чтения clientWidth заставляло браузер пересчитывать каждый комплекс.
+            var racks = Array.from(document.querySelectorAll(".complex-assigned-trucks"), prepareComplexTruckRack);
             var measured = [];
-            document.querySelectorAll(".complex-assigned-trucks").forEach(function (rack) {
-                var m = measureComplexTruckRack(rack);
-                if (m) measured.push(m);
+            racks.forEach(function (m) {
+                var width = complexTruckFieldWidth(m.rack);
+                var height = m.rack.clientHeight || m.rack.getBoundingClientRect().height || 0;
+                if (width < COMPLEX_TILE_MIN.w || height < COMPLEX_TILE_MIN.h) return;
+                m.width = width;
+                m.height = height;
+                measured.push(m);
             });
             if (!measured.length) return;
 

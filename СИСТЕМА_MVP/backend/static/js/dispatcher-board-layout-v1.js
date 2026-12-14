@@ -39,16 +39,11 @@
             if (!container) return;
             Array.from(container.querySelectorAll(selector))
                 .sort(compareDesktopEquipmentTiles)
-                .forEach(function (tile) {
-                    var firstPlaceholder = container.querySelector(".is-placeholder");
-                    var empty = container.querySelector(".complex-truck-empty");
-                    if (firstPlaceholder) {
-                        container.insertBefore(tile, firstPlaceholder);
-                    } else if (empty) {
-                        container.insertBefore(tile, empty);
-                    } else {
-                        container.appendChild(tile);
-                    }
+                .forEach(function (tile, index) {
+                    // Техника идёт перед пустыми местами. Уже стоящие на месте
+                    // плитки не отсоединяем при каждом обновлении состояния.
+                    var current = container.children[index];
+                    if (current !== tile) container.insertBefore(tile, current || null);
                 });
         }
 
@@ -67,9 +62,6 @@
         function refreshTruckGarage() {
             var board = hostDocument.querySelector(".dispatcher-board");
             if (!board) return;
-            hostDocument.querySelectorAll(".dispatcher-truck-tile.is-placeholder").forEach(function (slot) {
-                slot.remove();
-            });
             var garage = hostDocument.querySelector(".dispatcher-trucks");
             sortEquipmentList(garage, "[data-garage-item='truck']:not(.is-placeholder)");
             var freeTrucks = hostDocument.querySelectorAll("[data-garage-item='truck']:not(.is-assigned)");
@@ -78,9 +70,12 @@
             board.style.setProperty("--truck-garage-columns", String(columns));
             board.style.setProperty("--truck-garage-scrollbar-w", scrollNeeded ? "14px" : "0px");
             board.classList.toggle("is-truck-garage-empty", freeTrucks.length === 0);
-            if (!garage || freeTrucks.length === 0) return;
+            if (!garage) return;
             var visibleCapacity = columns * 12;
-            var placeholderCount = Math.max(0, visibleCapacity - freeTrucks.length);
+            var placeholderCount = freeTrucks.length ? Math.max(0, visibleCapacity - freeTrucks.length) : 0;
+            var placeholders = garage.querySelectorAll(".dispatcher-truck-tile.is-placeholder");
+            if (placeholders.length === placeholderCount) return;
+            placeholders.forEach(function (slot) { slot.remove(); });
             for (var index = 0; index < placeholderCount; index += 1) {
                 var slot = hostDocument.createElement("article");
                 slot.className = "dispatcher-truck-tile is-placeholder";

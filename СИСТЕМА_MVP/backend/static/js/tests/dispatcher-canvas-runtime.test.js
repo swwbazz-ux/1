@@ -102,6 +102,7 @@ function runCanvas({width, height, phone = false, coarse = false, phoneFit = tru
         },
         body: {classList: {contains: () => false}},
         querySelector(selector) {
+            if (selector === "[data-dispatcher-phone-fit]" && phoneFit) return canvas;
             return selector === "[data-dispatcher-canvas]" ? canvas : null;
         },
         querySelectorAll() {
@@ -111,6 +112,12 @@ function runCanvas({width, height, phone = false, coarse = false, phoneFit = tru
     vm.runInNewContext(SCRIPT, {
         document,
         window,
+        MutationObserver: class {
+            constructor(callback) { this.callback = callback; }
+            observe(node, options) {
+                if (options.attributeFilter.includes("hidden")) node.notifyHidden = this.callback;
+            }
+        },
         setTimeout: (handler) => handler(),
     });
     return {attributes, canvas, frames, listeners, overlay, rootAttributes, shell, state, viewportListeners, window};
@@ -192,6 +199,23 @@ test("phone pinch leaves the canvas unchanged and fits overlays to the visible a
     assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-top"), "24px");
     assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-width"), "844px");
     assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-height"), "390px");
+    assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-scale"), "0.5");
+});
+
+test("zoom skips closed cards and opening uses the latest visible viewport", () => {
+    const runtime = runCanvas({width: 844, height: 390, phone: true, coarse: true});
+    runtime.overlay.hidden = true;
+    runtime.frames.shift()();
+    Object.assign(runtime.window.visualViewport, {
+        scale: 2, width: 422, height: 195, offsetLeft: 122, offsetTop: 16,
+    });
+    runtime.viewportListeners.scroll[0]();
+    runtime.frames.shift()();
+    assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-left"), "");
+    runtime.overlay.hidden = false;
+    runtime.overlay.notifyHidden();
+    runtime.frames.shift()();
+    assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-left"), "122px");
     assert.equal(runtime.overlay.style.getPropertyValue("--gd-visible-scale"), "0.5");
 });
 
