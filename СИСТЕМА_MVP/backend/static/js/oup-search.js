@@ -45,7 +45,10 @@
     function filterRows() {
         if (!rows) {
             rows = Array.from(list.querySelectorAll("[data-oup-employee-row]"), row => ({
-                row, text: normalize(row.dataset.employeeSearch), phone: digits(row.dataset.phone),
+                row, name: normalize(row.dataset.employeeName || ""),
+                work: [row.dataset.employeeSearch, row.dataset.departmentLabel, row.dataset.scheduleLabel]
+                    .map(value => normalize(value || "")),
+                phone: digits(row.dataset.phone),
                 number: normalize(row.dataset.number)
             }));
         }
@@ -53,8 +56,12 @@
         const numeric = /^[\d\s()+-]+$/.test(query) && digits(query);
         const filters = selects.filter(select => select.value);
         let visible = 0;
-        for (const {row, text, phone, number} of rows) {
-            const match = !query || (numeric ? number.includes(numeric) || phone.includes(numeric) : text.includes(query));
+        for (const {row, name, work, phone, number} of rows) {
+            // Partial FIO starts at the surname. A separate name or patronymic must be complete.
+            const match = !query || (numeric
+                ? number.includes(numeric) || phone.includes(numeric)
+                : name.startsWith(query) || (" " + name + " ").includes(" " + query + " ") ||
+                  number.includes(query) || work.some(field => field.includes(query)));
             row.hidden = !match || (summary && !row.dataset[summary]) ||
                 filters.some(select => row.dataset[select.name] !== select.value);
             if (!row.hidden) visible++;

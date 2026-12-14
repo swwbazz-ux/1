@@ -23,7 +23,9 @@
    data-missing="{% if not employee.oup_has_photo or not employee.phone %}1{% endif %}"
    data-phone="{{ employee.phone }}" data-number="{{ employee.personnel_number }}"
    data-employee-id="{{ employee.id }}"
-   data-employee-search="{{ employee.full_name }} {{ employee.personnel_number }} {{ employee.phone }} {{ employee.position }} {{ employee.department_label }} {{ employee.work_schedule_label }}">
+   data-employee-name="{{ employee.full_name }}"
+   data-employee-search="{{ employee.position }}"
+   data-department-label="{{ employee.department_label }}" data-schedule-label="{{ employee.work_schedule_label }}">
 {% endif %}
     <span class="oup-person-cell">
         <span class="oup-person-avatar" aria-hidden="true">

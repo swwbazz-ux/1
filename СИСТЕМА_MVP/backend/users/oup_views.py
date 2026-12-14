@@ -219,6 +219,30 @@ def oup_home_view(request):
     return redirect('oup_employees')
 
 
+def _search_directory(employees, query):
+    """Keep direct links and the live filter in oup-search.js consistent."""
+    def normalize(value):
+        return ' '.join((value or '').lower().replace('ё', 'е').split())
+
+    def digits(value):
+        return ''.join(char for char in (value or '') if char.isdigit())
+
+    text = normalize(query)
+    numeric = digits(text) if all(char.isdigit() or char in ' ()+-' for char in text) else ''
+    for employee in employees:
+        number = normalize(employee.personnel_number)
+        if numeric:
+            if numeric in number or numeric in digits(employee.phone):
+                yield employee
+            continue
+        name = normalize(employee.full_name)
+        if (name.startswith(text) or f' {text} ' in f' {name} ' or text in number
+                or any(text in normalize(field) for field in (
+                    employee.position, employee.department_label, employee.work_schedule_label,
+                ))):
+            yield employee
+
+
 def oup_employees_view(request, scope='active'):
     access = require_oup_access(request)
     if not access:
@@ -229,15 +253,6 @@ def oup_employees_view(request, scope='active'):
     department = request.GET.get('department', '').strip()
     rotation = request.GET.get('rotation', '').strip()
     employees = _employees_queryset(scope)
-    if query:
-        employees = employees.filter(
-            Q(full_name__icontains=query)
-            | Q(personnel_number__icontains=query)
-            | Q(phone__icontains=query)
-            | Q(position__icontains=query)
-            | Q(personnel_department__name__icontains=query)
-            | Q(work_schedule__name__icontains=query)
-        )
     if category:
         employees = employees.filter(work_category=category)
     if department:
@@ -252,6 +267,8 @@ def oup_employees_view(request, scope='active'):
             if rotation.isdigit()
             else employees.filter(rotation=rotation)
         )
+    if query:
+        employees = _search_directory(employees, query)
     employees = attach_application_presence(employees)
 
     active_queryset = _employees_queryset('active')
