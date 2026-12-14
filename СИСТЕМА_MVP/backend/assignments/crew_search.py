@@ -8,7 +8,7 @@ from users.models import Employee, Role, TemporaryWorkTransfer
 from users.work_profiles import active_specializations_for_positions, effective_specializations_by_employee_id
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS
-from .housing_crew import housing_crew_member_ids
+from .housing_crew import housing_roster_with_extensions
 from .models import AssignmentStatus, CrewPlan, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment, WorkShiftType
 from .off_equipment import BLOCKING_STATUSES, booked_on_equipment_ids, off_equipment_on, off_equipment_workers
 from .services import (WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, crew_specialization_choices,
@@ -148,7 +148,7 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
     locations, reserved_roles = _placement_locations(
         work_date, roles, current=current, include_drafts=current or bool(future_roles), housing=housing,
     )
-    member_ids = housing_crew_member_ids(housing) if housing else None
+    member_ids, _, extensions = housing_roster_with_extensions(housing) if housing else (None, set(), {})
     eligible = defaultdict(set)
     options = {}
     free = []
@@ -178,7 +178,8 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
     employees = {employee.pk: employee for employee in free}
     employees.update(Employee.objects.filter(pk__in=locations).only('full_name', 'personnel_number').in_bulk())
     employees.update(off_equipment)
-    extensions = extension_lookup(work_date, employees.keys()) if employees else {}
+    if not housing and employees:
+        extensions = extension_lookup(work_date, employees.keys())
     profiles = watch_profiles_on_date(work_date, employees.keys())
     result = []
     for employee in employees.values():

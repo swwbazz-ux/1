@@ -63,6 +63,12 @@ def get_housing_workspace(access, value, *, lock=False):
 
 def housing_roster(board, *, include_declined=False):
     """Return (manual candidates, confirmed arrivals) for this watch only."""
+    candidates, confirmed, _ = housing_roster_with_extensions(board, include_declined=include_declined)
+    return candidates, confirmed
+
+
+def housing_roster_with_extensions(board, *, include_declined=False):
+    """Use one snapshot of the clerk's decisions for membership and extension badges."""
     from rotations.employee_watch_profile_changes import watch_profiles_on_date
     from settlement.preparation_import import preparation_queue
     from settlement.preparation_people import _identified_ids, _personnel, preparation_excluded_people
@@ -78,13 +84,14 @@ def housing_roster(board, *, include_declined=False):
     profiles = watch_profiles_on_date(board.arrival_from, people)
     own = {pk for pk, profile in profiles.items()
            if profile.watch_seat and profile.watch_seat == board.incoming_watch_seat}
-    extensions = set(_deputy_extensions(
-        seat_holder(board.incoming_watch_seat), board.arrival_from, employee_ids=people,
-    )) & people
+    extensions = _deputy_extensions(
+        seat_holder(board.incoming_watch_seat), board.arrival_from, employee_ids=people, housing=board,
+    )
     declined = {int(pk) for pk, decision in board.arrival_decisions.items() if decision['coming'] is False}
     arrived.update(int(pk) for pk, decision in board.arrival_decisions.items() if decision['coming'])
-    candidates = own | extensions
-    return (candidates if include_declined else candidates - declined), ((own & arrived) | extensions) - declined
+    candidates = own | extensions.keys()
+    confirmed = ((own & arrived) | extensions.keys()) - declined
+    return (candidates if include_declined else candidates - declined), confirmed, extensions
 
 
 def housing_crew_member_ids(board):

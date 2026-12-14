@@ -26,8 +26,7 @@ from references.models import Equipment
 from shifts.watch_shift_changes import watch_shift_changes_for_display
 from shifts.models import WatchPeriod
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
-from users.schedule_watches import belongs_to_deputy_watch
-from users.deputy_seats import seat_holder, seat_scope
+from users.deputy_seats import seat_scope
 from users.watch_rules import lock_watch_rules_for_placement
 from users.models import AdminActionLog, Employee, EmployeeAccess, ProductionSpecialization, Role, TemporaryWorkTransfer
 from users.active_role import role_session_state
@@ -51,7 +50,8 @@ from .crew_search import placement_people_index, placement_shift_conflicts
 from .crew_shift_swap import swap_crew_shifts
 from .housing_crew import (
     can_open_housing_crew, can_transfer_housing_crew, check_housing_member, get_housing_workspace,
-    housing_roster, housing_crew_url, housing_watch_preview, housing_workspaces, open_housing_crew,
+    housing_roster, housing_roster_with_extensions, housing_crew_url, housing_watch_preview,
+    housing_workspaces, open_housing_crew,
     transfer_housing_watch,
 )
 from .deputy_scope import ALL_BRIGADES, _deputy_brigades, _deputy_extensions, _in_deputy_roster
@@ -612,7 +612,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False):
     from settlement.watch_arrival_transfer import watch_publication_context
 
     housing = plan.housing_preparation if plan and plan.housing_preparation_id else None
-    member_ids, confirmed = housing_roster(housing) if housing else (None, set())
+    member_ids, confirmed, extensions = housing_roster_with_extensions(housing) if housing else (None, set(), {})
     brigades = seat_scope(housing.incoming_watch_seat) if housing else _deputy_brigades(deputy)
     if not plan:
         return {
@@ -750,10 +750,8 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False):
         payload_employee_ids.update(all_eligible_employee_ids)
     payload_employee_ids.update(employee.id for employee in transfer_candidates)
     payload_employee_ids.update(employee.id for employee in factual_candidates)
-    watch_deputy = seat_holder(housing.incoming_watch_seat) if housing else deputy
-    extensions = _deputy_extensions(
-        watch_deputy, plan.work_date, employee_ids=payload_employee_ids,
-    ) if watch_deputy and not for_export else {}
+    if not housing and deputy and not for_export:
+        extensions = _deputy_extensions(deputy, plan.work_date, employee_ids=payload_employee_ids, include_clerk=True)
     profiles = watch_profiles_on_date(plan.work_date, payload_employee_ids)
     if brigades != ALL_BRIGADES:
         eligible_employees = [employee for employee in eligible_employees
@@ -1137,13 +1135,12 @@ def deputy_placement_people(request):
         return JsonResponse({'error': 'Требуется вход в расстановку.'}, status=403)
     housing_key = request.GET.get('housing', '')
     housing = get_housing_workspace(access, housing_key) if housing_key else None
-    deputy = seat_holder(housing.incoming_watch_seat) if housing else access.employee
-    brigades = seat_scope(housing.incoming_watch_seat) if housing else _deputy_brigades(deputy)
+    brigades = seat_scope(housing.incoming_watch_seat) if housing else _deputy_brigades(access.employee)
     people = placement_people_index(
         _work_date_from_request(request, allow_future=True),
         visible_candidate=lambda employee, extensions, profiles: _in_deputy_roster(employee, brigades, extensions, profiles),
         extension_lookup=lambda work_date, employee_ids: _deputy_extensions(
-            deputy, work_date, employee_ids=employee_ids,
+            access.employee, work_date, employee_ids=employee_ids, include_clerk=True,
         ),
         housing=housing,
     )
@@ -1437,13 +1434,9 @@ def deputy_mining_manager_housing_import_view(request, board_id):
                 board = get_housing_workspace(access, str(board_id), lock=bool(confirmation))
                 if board.state != board.State.DRAFT:
                     raise ValidationError('Вахта уже вышла из режима подготовки. Откройте свежий план.')
-                deputy = seat_holder(board.incoming_watch_seat)
-                _, members = housing_roster(board)
-                scope = seat_scope(board.incoming_watch_seat)
-                if scope != ALL_BRIGADES:
-                    profiles = watch_profiles_on_date(board.arrival_from, members)
-                    extensions = _deputy_extensions(deputy, board.arrival_from, employee_ids=members)
-                    members = {pk for pk in members if pk in extensions or belongs_to_deputy_watch(profiles.get(pk), scope)}
+                # Returning employees keep their equipment. Extensions are assigned manually.
+                _, confirmed, extensions = housing_roster_with_extensions(board)
+                members = confirmed - extensions.keys()
                 preview = build_housing_crew_import(board, grouped, members)
                 file_digest = f'{sha256(contents).hexdigest()}:{sheet_name}'
                 digest = housing_crew_import_snapshot(board, access, file_digest, preview)
@@ -1615,21 +1608,21 @@ def deputy_mining_manager_slot_view(request):
         if watch and not deputy_can_access_draft(watch, brigades):
             raise ValidationError('Нет доступа к проекту этой бригады.')
 
-        def validate_new_employee(candidate, work_date, deputy=access.employee):
-            scope = _deputy_brigades(deputy)
+        def validate_new_employee(candidate, work_date):
+            scope = _deputy_brigades(access.employee)
             if scope == ALL_BRIGADES:
                 return
             profiles = watch_profiles_on_date(work_date, [candidate.pk])
             if _in_deputy_roster(candidate, scope, (), profiles):
                 return
-            extensions = _deputy_extensions(deputy, work_date, employee_ids=[candidate.pk])
+            extensions = _deputy_extensions(access.employee, work_date, employee_ids=[candidate.pk], include_clerk=True)
             if not _in_deputy_roster(candidate, scope, extensions, profiles):
                 raise ValidationError('У сотрудника другой бригады нет согласованного продления на эту дату.')
 
         def update_slot(board=None):
             def validate_housing_employee(candidate, _work_date):
+                # Re-read the locked plan's roster, including approvals withdrawn since the page loaded.
                 check_housing_member(candidate, board)
-                validate_new_employee(candidate, _work_date, seat_holder(board.incoming_watch_seat))
 
             validate = validate_housing_employee if board else validate_new_employee if brigades != ALL_BRIGADES else None
             return update_crew_draft_slot(

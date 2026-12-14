@@ -20,14 +20,14 @@ from users.models import Employee
 
 from .crew_off_equipment_transfer import transfer_off_equipment
 from .crew_search import _placement_roles, free_candidate_roles
-from users.deputy_seats import seat_holder, seat_scope
+from users.deputy_seats import seat_scope
 
 from .deputy_views import (
     deputy_seat_transaction,
     _crew_category_navigation, _deputy_brigades, _deputy_extensions, _in_deputy_roster, _json_payload, _validation_response,
     build_crew_plan_payload, deputy_access_from_request,
 )
-from .housing_crew import get_housing_workspace, housing_roster, housing_crew_shifts, housing_crew_url
+from .housing_crew import get_housing_workspace, housing_roster_with_extensions, housing_crew_shifts, housing_crew_url
 from .models import OffEquipmentStatus, WorkShiftType
 from .off_equipment import booked_on_equipment_ids, off_equipment_on, off_equipment_workers, publish_off_equipment
 from .services import production_work_date
@@ -129,7 +129,7 @@ def deputy_off_equipment_transfer_view(request):
         date = data['work_date']
         employee_id = data['employee_id']
         brigades = _deputy_brigades(access.employee)
-        extensions = _deputy_extensions(access.employee, date, employee_ids=[employee_id])
+        extensions = _deputy_extensions(access.employee, date, employee_ids=[employee_id], include_clerk=True)
         entries = off_equipment_on(date, employee_ids=[employee_id]).values('employee_id')
         def validate_worker(employee, belongs_to_crew):
             # Older cards can still be present in the actual crew through a
@@ -159,16 +159,15 @@ def deputy_off_equipment_view(request):
     if housing:
         work_date = housing.arrival_from
         status_date = max(production_work_date(moment), work_date)
-        member_ids, confirmed = housing_roster(housing, include_declined=True)
+        member_ids, confirmed, extensions = housing_roster_with_extensions(housing, include_declined=True)
         entries = {entry.employee_id: entry for entry in off_equipment_on(status_date, employee_ids=member_ids)}
         workers = Employee.objects.filter(
             Employee.work_eligibility_q(work_date), pk__in=member_ids, is_active=True, status=Employee.Status.ACTIVE,
         )
         brigades = seat_scope(housing.incoming_watch_seat)
-        extensions = _deputy_extensions(seat_holder(housing.incoming_watch_seat), work_date, employee_ids=member_ids)
     else:
         brigades = _deputy_brigades(access.employee)
-        extensions = _deputy_extensions(access.employee, work_date)
+        extensions = _deputy_extensions(access.employee, work_date, include_clerk=True)
         entries = {entry.employee_id: entry for entry in off_equipment_on(work_date)}
         workers = off_equipment_workers(work_date, entries.keys())
     options = [(key, label) for key, label in OffEquipmentStatus.choices if key != OffEquipmentStatus.CLEARED]

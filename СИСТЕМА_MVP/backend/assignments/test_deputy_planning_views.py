@@ -2828,6 +2828,106 @@ class DeputyPlanningViewTests(TestCase):
         plan.slots.filter(employee=person).update(employee=None)
         self.assertEqual(issues(), [])
 
+    def clerk_extension(self, board, **changes):
+        from settlement.current_housing_draft import CurrentHousingDraft
+        from settlement.preparation_extensions import preparation_extension_storage
+
+        row = dict(name=self.driver.full_name, number=self.driver.personnel_number,
+                   approval='согласован', start='', end=board.arrival_from.isoformat())
+        row.update(changes)
+        draft = CurrentHousingDraft.from_workbook('Продления.xlsx', b'', board.arrival_from)
+        storage = preparation_extension_storage(board)
+        with storage.locked():
+            storage.save(draft.with_review({'extensions': [row]}))
+        return storage
+
+    def test_clerk_extension_joins_only_receiving_plan_and_requires_manual_assignment(self):
+        with TemporaryDirectory() as root, override_settings(PORTAL_PRIVATE_MEDIA_ROOT=root):
+            current, board, _, _, _, _ = self.housing_workspaces()
+            board.beds['qa-bed-1']['employee'] = self.driver.pk
+            board.save(update_fields=['beds'])
+            end = board.arrival_from + timedelta(days=30)
+            self.clerk_extension(board, end='', manual_end={'employee': self.driver.pk, 'date': end.isoformat()})
+            query = {'housing': board.pk, 'role': 'driver'}
+            data = self.client.get(reverse('deputy_mining_manager_placement_data'), query).json()['payload']
+            worker = next(row for row in data['employees'] if row['id'] == self.driver.pk)
+            self.assertFalse(worker['in_deputy_watch'])
+            self.assertEqual(worker['extension_until'], end.strftime('%d.%m.%Y'))
+            search = reverse('deputy_placement_people')
+            self.assertIn(self.driver.pk, {r['id'] for r in self.client.get(search, query).json()['people']})
+            self.assertNotIn(self.driver.pk, {r['id'] for r in self.client.get(search).json()['people']})
+            self.assertContains(self.client.get(reverse('deputy_off_equipment'), query), self.driver.full_name)
+            workbook = self.crew_excel_bytes([['Самосвал', self.truck_1.garage_number, self.driver.full_name, '']])
+            preview = self._upload_previous_watch(board, workbook).context['preview']
+            self.assertFalse(preview['assignments'])
+            plan = CrewPlan.objects.get(pk=data['plan']['id'])
+            response = self.set_housing_seat(plan, self.driver)
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertTrue(plan.slots.filter(employee=self.driver).exists())
+            self.driver.refresh_from_db()
+            self.assertEqual(self.driver.rotation, 'График №12/1 Бригада 1')
+            self.assertFalse(CrewPlanSlot.objects.filter(plan__housing_preparation=current, employee=self.driver).exists())
+
+    def test_clerk_extension_rechecked_for_dates_identity_and_withdrawal(self):
+        from .housing_crew import housing_crew_member_ids
+
+        with TemporaryDirectory() as root, override_settings(PORTAL_PRIVATE_MEDIA_ROOT=root):
+            _, board, *_ = self.housing_workspaces()
+            day = board.arrival_from
+            storage = self.clerk_extension(board)
+            self.assertIn(self.driver.pk, housing_crew_member_ids(board))  # No bed required, last day inclusive.
+            plan = self.housing_plan(board)
+            draft = storage.load()
+            for extra in ({'removed_rows': {'0': {}}}, {'extensions': draft.review['extensions'] * 2}):
+                storage.save(draft.with_review({**draft.review, **extra}))
+                self.assertNotIn(self.driver.pk, housing_crew_member_ids(board))
+            for changes in [
+                {'approval': ''}, {'approval': 'не согласован'}, {'end': ''}, {'number': 'wrong'},
+                {'end': (day - timedelta(days=1)).isoformat()},
+                {'start': (day + timedelta(days=1)).isoformat(), 'end': (day + timedelta(days=5)).isoformat()},
+                {'override': {'employee': self.driver.pk, 'approval': 'не согласован'}},
+            ]:
+                with self.subTest(changes=changes):
+                    self.clerk_extension(board, **changes)
+                    self.assertNotIn(self.driver.pk, housing_crew_member_ids(board))
+            self.assertEqual(self.set_housing_seat(plan, self.driver).status_code, 400)
+            self.assertFalse(plan.slots.filter(employee=self.driver).exists())
+            storage.save(draft)
+            board.arrival_decisions = {str(self.driver.pk): {'coming': False, 'housing_reason': 'extension_cancelled'}}
+            self.assertNotIn(self.driver.pk, housing_crew_member_ids(board))
+
+    def test_clerk_extension_dates_follow_production_day_even_on_an_older_plan(self):
+        from .housing_crew import housing_crew_member_ids
+
+        with TemporaryDirectory() as root, override_settings(PORTAL_PRIVATE_MEDIA_ROOT=root):
+            _, board, *_ = self.housing_workspaces()
+            today = board.arrival_from
+            board.arrival_from = today - timedelta(days=1)
+            self.clerk_extension(board, start=today.isoformat(), end=today.isoformat())
+            self.assertIn(self.driver.pk, housing_crew_member_ids(board))
+            self.clerk_extension(board, end=board.arrival_from.isoformat())
+            self.assertNotIn(self.driver.pk, housing_crew_member_ids(board))
+
+    def test_clerk_extension_is_live_only_after_activation_and_until_its_end(self):
+        from .deputy_scope import _deputy_extensions
+
+        with TemporaryDirectory() as root, override_settings(PORTAL_PRIVATE_MEDIA_ROOT=root):
+            current, board, *_ = self.housing_workspaces()
+            day = board.arrival_from
+            self.clerk_extension(board)
+            self.assertNotIn(self.driver.pk, _deputy_extensions(self.deputy, day, include_clerk=True))
+            current.state = HousingPreparation.State.ARCHIVED
+            current.save(update_fields=['state'])
+            board.state = HousingPreparation.State.ACTIVE
+            board.save(update_fields=['state'])
+            self.assertNotIn(self.driver.pk, _deputy_extensions(self.deputy, day))  # Official routing unchanged.
+            self.assertIn(self.driver.pk, _deputy_extensions(self.deputy, day, include_clerk=True))
+            self.assertNotIn(self.driver.pk, _deputy_extensions(self.deputy, day, employee_ids=[], include_clerk=True))
+            self.assertNotIn(self.driver.pk, _deputy_extensions(current.incoming_deputy, day, include_clerk=True))
+            self.assertNotIn(self.driver.pk, _deputy_extensions(self.deputy, day + timedelta(days=1), include_clerk=True))
+            search = self.client.get(reverse('deputy_placement_people')).json()['people']
+            self.assertIn(self.driver.pk, {r['id'] for r in search})
+
     def test_prepared_watch_does_not_offer_foreign_employee_from_housing_map(self):
         _, board, first, second, _, _ = self.housing_workspaces()
         schedule = WorkSchedule.objects.get(code='schedule_12')
