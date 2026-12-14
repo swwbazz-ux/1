@@ -1,5 +1,5 @@
 from collections import Counter
-from datetime import timedelta
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 from django import forms
@@ -182,6 +182,13 @@ def _return_beds(active):
             for code, seat in beds.items() if code in available and seat.get('employee') in staff}
 
 
+def return_dates(active):
+    # Suggestions only. Dates are confirmed by the clerk before creating a board.
+    last = active.arrival_until
+    end = date(last.year + (last.month == 12), last.month % 12 + 1, 14)
+    return end - timedelta(days=1), end
+
+
 def preparation_context(rooms, *, employee_photo_url, export_mode=None):
     boards = {
         board.state: board for board in HousingPreparation.objects.exclude(
@@ -203,7 +210,13 @@ def preparation_context(rooms, *, employee_photo_url, export_mode=None):
     if active and not draft:
         initial = {'outgoing_deputy': _watch_choice(active, True), 'incoming_deputy': _watch_choice(active, False)}
         try:
-            returning = SimpleNamespace(pk=None, beds=_return_beds(active))
+            start, end = return_dates(active)
+            returning = HousingPreparation(
+                incoming_watch_seat=active.outgoing_watch_seat, incoming_deputy=active.outgoing_deputy,
+                arrival_from=start, arrival_until=end, beds=_return_beds(active),
+            )
+            if start >= production_work_date():
+                initial.update(arrival_from=start.isoformat(), arrival_until=end.isoformat())
         except OSError:
             return_error = True
 
@@ -230,8 +243,8 @@ def preparation_context(rooms, *, employee_photo_url, export_mode=None):
         for room in rooms:
             room.prepared_occupied = 0
             for bed in room.beds.all():
-                if export or draft:
-                    person = display(export or draft, bed)
+                if export or draft or returning:
+                    person = display(export or draft or returning, bed)
                     bed.prepared_map_bed = _map_bed(bed, person, employees, employee_photo_url)
                     room.prepared_occupied += bool(person)
                 if saved and not export_mode:

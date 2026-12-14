@@ -67,8 +67,14 @@
         const roomSearch = map.querySelector("[data-layout-room-search]");
         const result = map.querySelector("[data-layout-match]");
         const rooms = Array.from(map.querySelectorAll("[data-layout-room]"));
-        const people = Array.from(map.querySelectorAll("[data-layout-bed][data-preparation-name]"))
+        const readPeople = () => Array.from(map.querySelectorAll("[data-layout-bed][data-preparation-name]"))
             .filter(bed => bed.dataset.preparationName);
+        let people = readPeople();
+        map.addEventListener("settlement:layout-updated", () => {
+            clearSearch();
+            people = readPeople();
+            vacancies.querySelector("b").textContent = updateLayoutCounts(sections);
+        });
         let selected = sections.find(section => !section.hidden) || sections[0];
         let matches = [], index = 0;
 

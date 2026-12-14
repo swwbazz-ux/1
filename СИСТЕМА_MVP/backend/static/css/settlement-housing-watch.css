@@ -133,6 +133,19 @@
 @media (max-width: 350px) {
     .settlement-preparation-setup { grid-template-columns: minmax(0, 1fr); }
 }
+dialog[data-return-layout] .settlement-preparation-setup {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+[data-active-seat-tools]:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    padding: 8px;
+    border-bottom: 1px solid var(--admin-line);
+}
+[data-active-seat-tools] :is(button, select) { width: auto; min-height: 36px; }
+[data-active-seat-tools] [data-seat-action="release"] { color: var(--admin-red); }
 .settlement-preparation-setup > .settlement-housing-watch__actions { grid-column: 1 / -1; }
 .settlement-preparation-setup .settlement-auto-preview-trigger,
 .settlement-preparation-editor .settlement-housing-watch__actions > button { width: auto; }
@@ -759,6 +772,10 @@
 }
 
 /* Saved watch places share the card grid without becoming actual stays. */
+#settlement-map-list .settlement-bed[data-watch-place][data-extension-listed] {
+    --bed-shift-ink: var(--admin-yellow);
+    --bed-shift-soft: var(--admin-yellow-soft);
+}
 #settlement-map-list .settlement-bed[data-watch-place] .settlement-bed-visual {
     cursor: pointer;
 }

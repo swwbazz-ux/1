@@ -1985,6 +1985,47 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board.refresh_from_db()
         self.assertEqual(board.arrival_decisions[str(staff[1].pk)]['housing_reason'], 'sick')
 
+    def test_active_place_is_separate_from_checkins_and_future_plan(self):
+        board = self.create_board()
+        busy, source, target = [bed.stable_id for bed in self.beds]
+        seat = {'employee': self.person.pk, 'shift': 'day', 'arrival_key': 'keep'}
+        board.beds = {source: seat}
+        board.save()
+        active = self._activate(board)
+        snapshot = list(EmployeeBedOccupancy.objects.values())
+        url = reverse('settlement_preparation_bed', args=[active.pk])
+        page = self.client.get(reverse('settlement_map'))
+        self.assertContains(page, 'data-active-seat-tools')
+        self.assertContains(page, 'data-return-layout')
+        self.assertContains(page, 'data-preparation-watch-open')
+        self.assertIsNone(page.context['next_map'].pk)
+        self.assertFalse(HousingPreparation.objects.filter(state='draft').exists())
+        self._reuse_layout(active)
+        draft = HousingPreparation.objects.get(state='draft')
+        before = draft.beds
+        data = dict(scope='active', action='move', source_bed=source, bed=target, revision=active.revision)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        for changes in [{'bed': busy}, {'bed': 'bad'}, {'source_bed': ''}, {'employee': self.person.pk}]:
+            self.assertEqual(self.client.post(url, {**data, **changes}).status_code, 409)
+        self.assertEqual(self.client.post(reverse('settlement_preparation_bed', args=[draft.pk]), data).status_code, 409)
+        result = self.client.post(url, data)
+        self.assertEqual(result.status_code, 200, result.content[:150])
+        active.refresh_from_db()
+        self.assertEqual(active.beds, {target: seat})
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        data = dict(scope='active', action='shift', bed=target, shift='night', revision=active.revision)
+        self.assertEqual(self.client.post(url, data).status_code, 200)
+        active.refresh_from_db()
+        self.assertEqual(active.beds[target], {**seat, 'shift': 'night'})
+        response = self.client.post(url, dict(scope='active', action='release', bed=target, revision=active.revision))
+        self.assertEqual(response.status_code, 200)
+        active.refresh_from_db()
+        draft.refresh_from_db()
+        self.assertEqual(active.beds, {})
+        self.assertEqual(draft.beds, before)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), snapshot)
+
     def test_active_lists_follow_the_activated_board_and_only_change_its_holds(self):
         board = self.create_board()
         staff = [self.schedule_employee('schedule_12', 2, number=f'T-44{i}') for i in range(5)]

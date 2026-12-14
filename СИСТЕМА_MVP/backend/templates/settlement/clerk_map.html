@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
 <link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v23-isolated-lists">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v21-shared-lists">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v22-watch-places">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -171,7 +171,10 @@
             <time class="settlement-current-date" datetime="{{ current_date|date:'Y-m-d' }}">
                 <span>Дата проверки</span>
                 <strong data-watch-current-date>{{ current_date|date:"d.m.Y" }}</strong>
-                {% if housing_preparation.draft %}
+                {% if housing_preparation.returning and not housing_watches.excel_preview %}
+                    <button type="button" class="settlement-auto-preview-trigger" data-watch-arrival-date data-return-start hidden
+                            title="Подтвердить даты заезда и редактировать прежние места">Указать даты</button>
+                {% elif housing_preparation.draft %}
                     <strong data-watch-arrival-date hidden aria-label="Даты заезда">{{ housing_preparation.draft.arrival_from|date:"d.m" }}–{{ housing_preparation.draft.arrival_until|date:"d.m" }}</strong>
                 {% endif %}
             </time>
@@ -237,7 +240,7 @@
                     <b data-unsettled-toggle-count>{{ unsettled_employee_count }}</b>
                 </button>
 
-                {% if housing_preparation.draft %}
+                {% if next_map %}
                 <button type="button" class="settlement-work-badge" data-preparation-watch-open hidden
                         aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
                     Вне списка заезда <b data-preparation-watch-count>{{ preparation_watch_people|length }}</b>
@@ -251,9 +254,12 @@
                         aria-haspopup="dialog" aria-controls="settlement-preparation-queue">
                     Нерасселённые <b data-preparation-queue-count>{{ preparation_queue.remaining }}</b>
                 </button>
+                {% elif housing_preparation.returning %}
+                <button type="button" class="settlement-work-badge" data-preparation-queue-open hidden
+                        title="Загрузить список заезда">Нерасселённые <b>0</b></button>
                 {% else %}
                 <a class="settlement-work-badge" data-preparation-queue-open hidden
-                   href="{% url 'next_housing_import' %}">Загрузить список заезда</a>
+                   href="{% url 'next_housing_import' %}?source=arrivals" title="Список заезда ещё не загружен. Загрузить Excel">Нерасселённые <b>0</b></a>
                 {% endif %}
                 {% endif %}
 
@@ -265,7 +271,11 @@
                         aria-expanded="false">
                     Внешние жильцы <b data-preparation-external-count hidden>0</b>
                 </button>
-                {% if housing_preparation.draft %}
+                {% if housing_preparation.returning %}
+                <button type="button" class="settlement-work-badge" data-preparation-extensions hidden>
+                    Продлёнщики <b data-preparation-extension-count>0</b>
+                </button>
+                {% elif next_map %}
                 <a class="settlement-work-badge" data-preparation-extensions hidden
                    href="{% url 'next_housing_import' %}?source=extensions"
                    title="Согласованные продлёнщики из списка, включая тех, кому уже назначили койку">
@@ -273,7 +283,7 @@
                 </a>
                 {% endif %}
                 {% for group in watch_lists %}
-                {% if group.code != 'defer' and housing_preparation.draft %}
+                {% if group.code != 'defer' and next_map %}
                 <button type="button" class="settlement-work-badge" hidden
                         data-watch-group-open="{{ group.code }}" data-list-title="{{ group.label }}"
                         aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
@@ -331,7 +341,7 @@
         <section class="settlement-map-list" id="settlement-map-list" aria-label="Карта общежитий">
             {% include "settlement/_clerk_map_floors.html" with dormitories=dormitories only %}
         </section>
-        {% if housing_preparation.draft and not housing_watches.excel_preview %}
+        {% if next_map and not housing_watches.excel_preview %}
             <template data-preparation-floors>
                 {% include "settlement/_clerk_map_floors.html" with dormitories=dormitories planned=True only %}
             </template>
@@ -343,21 +353,24 @@
             {% include "settlement/_preparation_map.html" with board=housing_preparation.saved dormitories=dormitories legend_prefix="watch-" only %}
         </section>
         {% endif %}
+        {% if housing_preparation.returning and not housing_watches.excel_preview %}
+        <dialog class="settlement-housing-watch-dialog" data-return-layout
+                data-preparation-search="{% url 'settlement_bed_checkin_people' %}"
+                data-preparation-board="{{ housing_preparation.active.pk }}" aria-labelledby="preparation-create-title">
+        {% else %}
         <section class="settlement-map-mode-panel settlement-next-arrival" data-map-mode-panel="next" hidden>
+        {% endif %}
             {% if not housing_preparation.draft or housing_watches.excel_preview %}
             {% if not housing_preparation.draft %}
-            {% if housing_preparation.returning %}
-            <details class="settlement-watch-dates" id="settlement-watch-dates">
-                <summary>Указать даты заезда и подготовить карту</summary>
-            {% elif housing_preparation.return_error %}
+            {% if housing_preparation.return_error %}
             <p role="alert">Не удалось проверить прошлые продления. Обновите страницу для переноса мест.</p>
             {% endif %}
             <section class="settlement-housing-watch" aria-labelledby="preparation-create-title">
                 <header class="settlement-housing-watch__header">
-                    <h2 id="preparation-create-title">Подготовить карту следующей вахты</h2>
+                    <h2 id="preparation-create-title">{% if housing_preparation.returning %}{{ housing_preparation.next_label }} · даты заезда{% else %}Подготовить карту следующей вахты{% endif %}</h2>
                 </header>
                 {% if housing_preparation.returning %}
-                <p class="settlement-preparation-intro">Сотрудники получат прежние места в плане. Смены, гости и разовые продления не переносятся.</p>
+                <p class="settlement-preparation-intro">Прежние места · {{ housing_preparation.returning.beds|length }}. Подтвердите даты один раз, чтобы редактировать карту. Действующая вахта не изменится.</p>
                 {% else %}
                 <p class="settlement-preparation-intro">Укажите вахты и даты заезда, чтобы загрузить список сотрудников и предложить им прежние койки.</p>
                 {% endif %}
@@ -366,11 +379,16 @@
                     {% csrf_token %}
                     {{ housing_preparation.setup_form.watch_revision }}
                     {% for field in housing_preparation.setup_form.visible_fields %}
-                        <label>{{ field.label }} {{ field }}</label>
+                        {% if housing_preparation.returning and field.name == 'outgoing_deputy' or housing_preparation.returning and field.name == 'incoming_deputy' %}
+                        {{ field.as_hidden }}
+                        {% else %}<label>{{ field.label }} {{ field }}</label>{% endif %}
                     {% endfor %}
                     <div class="settlement-housing-watch__actions">
                         {% if housing_preparation.returning %}
-                        <button class="settlement-place-button" name="previous_id" value="{{ housing_preparation.active.pk }}" type="submit">Создать по прежним местам</button>
+                        <input type="hidden" name="previous_id" value="{{ housing_preparation.active.pk }}">
+                        <input type="hidden" name="next_step"><input type="hidden" name="resume">
+                        <button class="settlement-place-button" type="submit">Подтвердить даты</button>
+                        {% if not housing_watches.excel_preview %}<button type="button" class="settlement-auto-preview-trigger" data-watch-dialog-close>Отмена</button>{% endif %}
                         {% else %}
                         <button class="settlement-place-button" name="next_step" value="excel" type="submit">Создать карту и загрузить Excel</button>
                         <button class="settlement-auto-preview-trigger" type="submit">Создать пустую карту</button>
@@ -378,10 +396,6 @@
                     </div>
                 </form>
             </section>
-            {% if housing_preparation.returning %}
-            </details>
-            {% include "settlement/_preparation_map.html" with board=housing_preparation.returning dormitories=dormitories returning=True legend_prefix="return-" only %}
-            {% endif %}
             {% endif %}
             <details class="settlement-preparation-other"{% if housing_watches.excel_preview %} open{% endif %}>
                 <summary>Прошлые шаблоны и расчёт по утверждённому списку</summary>
@@ -518,7 +532,11 @@
             </section>
             </details>
             {% endif %}
+        {% if housing_preparation.returning and not housing_watches.excel_preview %}
+        </dialog>
+        {% else %}
         </section>
+        {% endif %}
 
         {% if housing_watches.active and not housing_preparation.saved %}
         <section id="housing-watch-work" aria-label="Заселение по плану вахты">
@@ -532,11 +550,11 @@
 
     </main>
 
-    {% if housing_preparation.draft %}
-        {% include "settlement/_preparation_editor.html" with board=housing_preparation.draft %}
+    {% if next_map %}
+        {% if housing_preparation.draft %}{% include "settlement/_preparation_editor.html" with board=housing_preparation.draft %}{% endif %}
         <dialog class="settlement-room-panel settlement-preparation-editor" id="settlement-preparation-watch"
                 data-preparation-watch-list aria-labelledby="preparation-watch-title"
-                data-status-url="{% url 'settlement_preparation_watch_status' housing_preparation.draft.pk %}">
+                {% if housing_preparation.draft %}data-status-url="{% url 'settlement_preparation_watch_status' housing_preparation.draft.pk %}"{% endif %}>
             <header class="settlement-room-panel-header">
                 <div>
                     <h2 id="preparation-watch-title">Вне списка заезда</h2>
@@ -549,6 +567,8 @@
                 {% include "settlement/_preparation_watch_lists.html" %}
             </div>
         </dialog>
+    {% endif %}
+    {% if housing_preparation.draft %}
         {% if preparation_queue %}
         <dialog class="settlement-room-panel settlement-preparation-editor" id="settlement-preparation-queue"
                 data-preparation-queue data-decision-url="{% url 'settlement_preparation_arrival_decision' housing_preparation.draft.pk %}"
@@ -1076,6 +1096,17 @@
         </div>
 
         <div class="settlement-room-panel-body">
+            {% if housing_preparation.active %}
+            <div data-active-seat-tools hidden data-save-url="{% url 'settlement_preparation_bed' housing_preparation.active.pk %}"
+                 data-map-url="{% url 'settlement_map' %}">
+                <button type="button" class="settlement-auto-preview-trigger" data-seat-action="move">Перенести</button>
+                <select aria-label="Смена по плану" data-seat-shift>
+                    <option value="">Смена не указана</option><option value="day">День</option><option value="night">Ночь</option>
+                </select>
+                <button type="button" class="settlement-auto-preview-trigger" data-seat-action="shift">Сохранить смену</button>
+                <button type="button" class="settlement-auto-preview-trigger" data-seat-action="release">Убрать из плана</button>
+            </div>
+            {% endif %}
             {% include "settlement/_bed_checkin.html" %}
             <section class="settlement-room-bed-section" aria-labelledby="settlement-room-beds-title">
                 <div class="settlement-room-panel-section-title">
@@ -1403,10 +1434,10 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v9-live-pick"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v78-shared-lists"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v23-layout-search"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v79-watch-places"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v24-layout-refresh"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
-<script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
+<script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v41-operator-shift"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v41-plan-guests"></script>
 <script src="{% static 'js/settlement-one-button-v1.js' %}?v={{ static_asset_release }}-settlement-one-button-v1-personnel"></script>
 <script src="{% static 'js/settlement-special-fund-v1.js' %}?v={{ static_asset_release }}-settlement-special-fund-v1"></script>

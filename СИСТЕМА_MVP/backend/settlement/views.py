@@ -54,7 +54,7 @@ from .housing_watch import CHECKIN_PREFIX, change_housing_watch, housing_checkin
 from .housing_preparation import (
     PreparationBedForm, PreparationSetupForm, activate_preparation, assign_preparation_bed,
     fill_preparation_from_excel, make_preparation, preparation_context, preparation_employee_profiles,
-    outgoing_watch_lists, preparation_excluded_people, preparation_watch_people, watch_label,
+    outgoing_watch_lists, preparation_excluded_people, preparation_watch_people, return_dates, watch_label,
 )
 
 from .control import (
@@ -2169,7 +2169,8 @@ def settlement_map_view(request):
     active_extension_count = len(live_extension_ids) if live_extension_ids is not None else '—'
     if not active_board:
         active_extension_count = len(watch_extensions['entries'])
-    next_lists = _preparation_watch_context(board, queue)
+    next_map = board or preparation['returning']
+    next_lists = _preparation_watch_context(next_map, queue if board else {})
     live_board = active_board
     status_error = ''
     if not active_board and board:
@@ -2223,6 +2224,7 @@ def settlement_map_view(request):
             'project_checkin_error': project_error,
             'housing_watches': watch_map_context(moment, excel_template_id=request.GET.get('excel_template')),
             'housing_preparation': preparation,
+            'next_map': next_map,
             'preparation_queue': queue,
             'listed_extension_ids': listed_extension_ids or [],
             'live_extension_ids': live_extension_ids or [],
@@ -2280,12 +2282,22 @@ def settlement_preparation_create_view(request):
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
         else:
+            if request.POST.get('next_step') == 'extensions':
+                return redirect(reverse('next_housing_import') + '?source=extensions')
             if request.POST.get('next_step') == 'excel':
                 return redirect(reverse('next_housing_import') + '?upload=1')
             if board.beds:
                 messages.success(request, f'{watch_label(board)} · перенесено прежних мест — {len(board.beds)}.')
             else:
                 messages.success(request, f'{watch_label(board)} · пустая карта готова.')
+            if request.POST.get('previous_id'):
+                params = {'mode': 'next'}
+                target = request.POST.get('resume', '')
+                if target in ('guests', 'outside', 'defer', 'sick', 'study', 'later', 'template'):
+                    params['resume'] = target
+                elif target.startswith('bed:') and len(target) <= 68:
+                    params['resume'] = target
+                return redirect(reverse('settlement_map') + '?' + urlencode(params))
     else:
         messages.error(request, ' '.join(message for field in form.errors.values() for message in field))
     return redirect(reverse('settlement_map') + '?mode=next')
@@ -2486,15 +2498,62 @@ def settlement_preparation_arrival_decision_view(request, board_id):
     })
 
 
+def _change_active_seat(request, access, board_id, data):
+    # A plan can be corrected without creating, moving or ending a stay.
+    action = request.POST.get('action')
+    code, source = data['bed'], data['source_bed']
+    if (action not in ('move', 'release', 'shift') or bool(source) != (action == 'move')
+            or source == code or data['employee'] or data['external_resident'] or data['arrival_key']):
+        raise ValidationError('Проверьте действие и выбранные места.')
+    with transaction.atomic():
+        lock_settlement_write_lease(control_context=_auto_settlement_control_context(request, access), using='default')
+        board = HousingPreparation.objects.select_for_update().filter(
+            pk=board_id, state=HousingPreparation.State.ACTIVE,
+        ).first()
+        if not board or board.revision != data['revision'] or (source or code) not in board.beds:
+            raise ValidationError('План изменился. Обновите карту.')
+        codes = {source, code} if source else {code}
+        ids = list(_transferred_map_beds().select_for_update(of=('self',)).filter(
+            stable_id__in=codes, room__dormitory__is_active=True,
+        ).order_by('pk').values_list('pk', flat=True))
+        moment = timezone.now()
+        if len(ids) != len(codes) or planned_blocked_bed_ids(bed_ids=ids, moment=moment, for_update=True):
+            raise ValidationError('Место недоступно или зарезервировано.')
+        seats = [board.beds[key] for key in codes if key in board.beds]
+        employees = {seat['employee'] for seat in seats if seat.get('employee')}
+        guests = {seat['external_resident'] for seat in seats if seat.get('external_resident')}
+        if EmployeeBedOccupancy.objects.filter(effective_occupancy_at_q(moment)).filter(
+            Q(physical_bed_id__in=ids) | Q(resident__employee_id__in=employees) | Q(resident_id__in=guests),
+        ).exists():
+            raise ValidationError('Жилец уже заселён или койка занята. Проверьте карту.')
+        if Employee.objects.filter(pk__in=employees, is_active=True, status=Employee.Status.ACTIVE).count() != len(employees):
+            raise ValidationError('Состав вахты изменился. Обновите карту.')
+        if action == 'move':
+            other = board.beds.get(code)
+            board.beds[code] = board.beds.pop(source)
+            if other:
+                board.beds[source] = other
+        elif action == 'shift':
+            board.beds[code]['shift'] = data['shift']
+        else:
+            del board.beds[code]
+        board.revision += 1
+        board.save(update_fields=['beds', 'revision'])
+    return JsonResponse({'revision': board.revision})
+
+
 @require_POST
 def settlement_preparation_bed_view(request, board_id):
-    if not settlement_clerk_access_from_request(request):
+    access = settlement_clerk_access_from_request(request)
+    if not access:
         return JsonResponse({'error': 'Нет доступа к расселению.'}, status=403)
     form = PreparationBedForm(request.POST)
     if not form.is_valid():
         return JsonResponse({'error': 'Проверьте выбранного сотрудника, койку и смену.'}, status=400)
     data = form.cleaned_data
     try:
+        if request.POST.get('scope') == 'active':
+            return _change_active_seat(request, access, board_id, data)
         if data['arrival_key'] or data['employee']:
             board = get_object_or_404(HousingPreparation, pk=board_id, state=HousingPreparation.State.DRAFT)
             storage = preparation_import_storage(board)
@@ -4270,13 +4329,16 @@ def settlement_bed_checkin_people_view(request):
     board_id = request.GET['preparation']
     if not board_id.isascii() or not board_id.isdigit() or len(board_id) > 19 or int(board_id) >= 2**63:
         return JsonResponse({'error': 'Некорректный номер карты заезда.'}, status=400)
+    preview = request.GET.get('previous') == '1'
     board = HousingPreparation.objects.select_related('incoming_deputy').filter(
-        pk=int(board_id), state=HousingPreparation.State.DRAFT,
+        pk=int(board_id), state=HousingPreparation.State.ACTIVE if preview else HousingPreparation.State.DRAFT,
     ).first()
-    if not board:
+    if not board or (preview and HousingPreparation.objects.filter(state=HousingPreparation.State.DRAFT).exists()):
         return JsonResponse({'error': 'Карта заезда уже закрыта. Обновите страницу.'}, status=404)
+    if preview:
+        board = HousingPreparation(incoming_watch_seat=board.outgoing_watch_seat, arrival_from=return_dates(board)[0])
     people = search_housing_subjects(query, employees_only=True)
-    excluded = preparation_excluded_people(preparation_queue(board)) if people else set()
+    excluded = preparation_excluded_people(preparation_queue(board)) if people and not preview else set()
     by_id = {int(person['id'].split(':')[1]): person for person in people}
     profiles = preparation_employee_profiles(board, by_id)
     for employee_id, person in by_id.items():

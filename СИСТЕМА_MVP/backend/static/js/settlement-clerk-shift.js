@@ -179,7 +179,8 @@
         var label = text;
         if (blockedByWatch(state.payload)) {
             text = watchError.message || "Смена недоступна.";
-            label = watchError.code === "settlement.shift.watch_not_active" ? "Нет активной вахты" : "Проверить смену";
+            label = watchError.code === "settlement.shift.watch_not_active" && !root.querySelector('[data-live-scope="active"]')
+                ? "Нет активной вахты" : "Проверить смену";
         } else if (openShift && openShift.is_mine) {
             label = "Ваша смена";
             text = "Смена открыта: " + (openShift.clerk_name || "")
