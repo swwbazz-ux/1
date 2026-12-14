@@ -225,6 +225,65 @@ test("сортировка сохраняет плитки и ставит те�
     assert.equal(rack.children[2], truckTen);
 });
 
+test("повторное обновление не вынимает неизменённые плитки и пустые места из гаража", () => {
+    const harness = createHarness();
+    const fixture = makeBoardFixture();
+    harness.activate(fixture);
+    const garage = fixture.truckGarage;
+    garage.appendChild(makeTruck(30));
+    garage.appendChild(makeTruck(12));
+    harness.layout.refreshTruckGarage();
+    const slots = garage.children.slice();
+    let removes = 0;
+    const removeChild = garage.removeChild.bind(garage);
+    garage.removeChild = node => { removes++; removeChild(node); };
+    harness.layout.refreshTruckGarage();
+    assert.equal(removes, 0);
+    assert.deepEqual(garage.children, slots);
+    assert.equal(slots.length, 12);
+    assert.equal(slots[0].dataset.equipmentSort, "12");
+    const incoming = makeTruck(20);
+    garage.appendChild(incoming);
+    harness.layout.refreshTruckGarage();
+    assert.deepEqual(garage.children.slice(0, 3), [slots[0], incoming, slots[1]]);
+    assert.equal(garage.children.length, 12);
+});
+
+test("все комплексы сортируются до замеров, повторный расчёт сохраняет плитки и места", () => {
+    const {layout, document, activate} = createHarness();
+    const fixture = makeBoardFixture();
+    activate(fixture);
+    document.body = new ElementStub();
+    const operations = [];
+    for (let index = 0; index < 3; index++) {
+        const rack = new ElementStub({classNames: ["complex-assigned-trucks"]});
+        fixture.grid.appendChild(rack);
+        rack.closest = () => null;
+        rack.getAttribute = name => name === "data-truck-need" ? "4" : null;
+        rack.clientHeight = 258;
+        Object.defineProperty(rack, "clientWidth", {get() { operations.push("read"); return 372; }});
+        for (const number of [2, 1, 3]) {
+            const truck = makeTruck(number);
+            truck.classList.add("complex-truck-tile");
+            rack.appendChild(truck);
+        }
+        const insert = rack.insertBefore.bind(rack);
+        rack.insertBefore = (tile, anchor) => { operations.push("insert"); insert(tile, anchor); };
+    }
+    const context = {window: {}, document, ResizeObserver: class {observe() {} disconnect() {}}};
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "..", "dispatcher-complex-truck-racks-v1.js"), "utf8"), context);
+    const racks = context.window.createDispatcherComplexTruckRacks({sortEquipmentList: layout.sortEquipmentList});
+    racks.refreshAll();
+    assert.deepEqual(operations.slice(0, 6), ["insert", "insert", "insert", "read", "read", "read"]);
+    for (const rack of fixture.grid.children) {
+        assert.equal(rack.children[0].dataset.equipmentSort, "1");
+        assert.equal(rack.children[3].className, "complex-truck-slot");
+    }
+    operations.length = 0;
+    racks.refreshAll();
+    assert.deepEqual(operations, ["read", "read", "read"]);
+});
+
 test("гараж самосвалов считает только свободную технику и создаёт нужные пустые места", () => {
     const harness = createHarness();
     const fixture = makeBoardFixture();

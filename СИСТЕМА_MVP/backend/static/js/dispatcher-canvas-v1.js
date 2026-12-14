@@ -113,6 +113,29 @@
     var phoneBoard = false;
     var visibleViewport = window.visualViewport;
     var overlayFramePending = false;
+    var overlaySelector = "[data-gd-equipment-detail], .dispatcher-phone-rotate, #app-confirm-modal";
+    var watchedOverlays = null;
+
+    // Подтверждение находится в конце базового шаблона, после этого скрипта.
+    // Оба окна постоянны и открываются снятием hidden. При зуме самой доски
+    // их содержимое и стили трогать не нужно.
+    function watchOverlayVisibility() {
+        if (!visibleViewport || !document.querySelector("[data-dispatcher-phone-fit]")) return;
+        watchedOverlays = document.querySelectorAll(overlaySelector);
+        var observer = new MutationObserver(scheduleVisibleOverlays);
+        watchedOverlays.forEach(function (overlay) {
+            observer.observe(overlay, { attributes: true, attributeFilter: ["hidden"] });
+        });
+        scheduleVisibleOverlays();
+    }
+
+    if (typeof MutationObserver !== "undefined") {
+        if (document.readyState === "loading") {
+            document.addEventListener("DOMContentLoaded", watchOverlayVisibility, { once: true });
+        } else {
+            watchOverlayVisibility();
+        }
+    }
 
     function fitVisibleOverlays() {
         overlayFramePending = false;
@@ -121,7 +144,10 @@
         var scale = visibleViewport.scale || 1;
         var width = Math.round(visibleViewport.width * scale);
         var height = Math.round(visibleViewport.height * scale);
-        document.querySelectorAll("[data-gd-equipment-detail], .dispatcher-phone-rotate, #app-confirm-modal").forEach(function (overlay) {
+        (watchedOverlays || document.querySelectorAll(overlaySelector)).forEach(function (overlay) {
+            if (watchedOverlays && overlay.hidden) return;
+            if (overlay.classList && overlay.classList.contains("dispatcher-phone-rotate")
+                && window.innerWidth > window.innerHeight) return;
             overlay.style.setProperty("--gd-visible-left", visibleViewport.offsetLeft + "px");
             overlay.style.setProperty("--gd-visible-top", visibleViewport.offsetTop + "px");
             overlay.style.setProperty("--gd-visible-width", width + "px");

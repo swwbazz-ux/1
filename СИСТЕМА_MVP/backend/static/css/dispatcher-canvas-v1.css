@@ -289,6 +289,32 @@
     opacity: 1;
 }
 
+/* Не резервируем слои под наведение мышью для каждой плитки на телефоне. */
+[data-dispatcher-phone-layout] .dispatcher-board :is(.dispatcher-complex-card, .dispatcher-excavator-garage-tile, .dispatcher-truck-tile) {
+    will-change: auto;
+    transition: none;
+}
+
+/* На сенсорном экране :hover может оставаться после касания. Сигналы
+   простоя, поиска и незаполненного забоя должны продолжать работать. */
+[data-dispatcher-phone-layout] .dispatcher-board :is(.dispatcher-excavator-garage-tile, .dispatcher-truck-tile):not(.is-search-hit):hover,
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-complex-card:not(.status-risk, .state-warning, .status-danger, .state-danger, .is-search-hit):hover {
+    animation: none;
+    filter: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    [data-dispatcher-phone-layout] .dispatcher-complex-card[data-loading-settings-blocked="true"]::after {
+        border-color: #ff5353;
+        box-shadow: inset 0 0 0 3px rgba(255, 74, 86, .65);
+        animation: dispatcher-phone-warning 1.5s ease-in-out infinite;
+    }
+}
+
+@keyframes dispatcher-phone-warning {
+    50% { opacity: .4; }
+}
+
 .dispatcher-phone-rotate {
     display: none;
 }
@@ -343,12 +369,20 @@
     grid-row: 1;
 }
 
-/* Метки и поля карточки измеряются от экрана, пока сама карточка открыта. */
+/* Карточка привязана к экрану, а закрытая ею доска сохраняет размеры.
+   При открытии и закрытии не перестраиваем сетку под ширину телефона. */
 [data-dispatcher-phone-layout] .dispatcher-canvas[data-dispatcher-canvas="on"]:has(.gd-equipment-detail:not([hidden])) {
-    inset: 0;
-    width: 100%;
-    height: 100%;
+    inset: 0 auto auto 0;
     transform: none;
+}
+
+[data-dispatcher-phone-layout] .dispatcher-shell:has(.gd-equipment-detail:not([hidden])) .dispatcher-board {
+    opacity: 0;
+    pointer-events: none;
+}
+
+[data-dispatcher-phone-layout] .gd-equipment-detail .mm-equipment-detail-backdrop {
+    backdrop-filter: none;
 }
 
 html[data-dispatcher-phone-layout] body.dispatcher-control-screen :is(.dispatcher-phone-rotate, .gd-equipment-detail:not([hidden]), #app-confirm-modal:not([hidden]), .gd-truck-dialog[open]) {
