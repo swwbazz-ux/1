@@ -885,6 +885,30 @@ class DeputyPlanningViewTests(TestCase):
         self.assertContains(self.upload_crew_excel(rows), 'Назначения уже совпадают')
         self.assertEqual(CrewPlan.objects.filter(role=self.driver_role, published_at__isnull=False).count(), 1)
 
+    def test_equipment_icons_match_tabs_rows_and_off_equipment_navigation(self):
+        from django.contrib.staticfiles import finders
+        from django.templatetags.static import static
+
+        call_command('prepare_deputy_fleet')
+        Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'), garage_number='6')
+        icons = {
+            'driver': 'truck-green.png', 'excavator_operator': 'excavator-green.png',
+            'crew_bus': 'bus.svg', 'crew_kdm': 'kdm.svg', 'crew_prm': 'prm.svg',
+            'crew_planner': 'planner.svg', 'crew_dozer': 'dozer.svg',
+            'crew_wheel_dozer': 'wheel-dozer.svg', 'crew_grader': 'grader.svg', 'crew_roller': 'roller.svg',
+        }
+        duty = self.client.get(reverse('deputy_off_equipment'))
+        for role, filename in icons.items():
+            with self.subTest(role=role):
+                path = f'img/equipment/{filename}'
+                self.assertTrue(finders.find(path))
+                url = static(path)
+                self.assertContains(duty, f'src="{url}"')
+                data = self.client.get(reverse('deputy_mining_manager_placement_data'), {'role': role}).json()['payload']
+                tabs = {item['code']: item['icon_url'] for item in data['categories']}
+                self.assertEqual(tabs[role], url)
+                self.assertEqual({row['equipment']['icon_url'] for row in data['rows']}, {url})
+
     def test_auxiliary_fleet_tabs_and_publication(self):
         from .crew_categories import AUXILIARY_CATEGORIES
 

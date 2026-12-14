@@ -92,6 +92,18 @@ from .services import (
 
 DEPUTY_ROLE_CODE = 'deputy_mining_manager'
 TARGET_ROLE_LABELS = CATEGORY_LABELS
+CREW_EQUIPMENT_ICONS = {
+    'driver': 'truck-green.png',
+    'excavator_operator': 'excavator-green.png',
+    'crew_bus': 'bus.svg',
+    'crew_kdm': 'kdm.svg',
+    'crew_prm': 'prm.svg',
+    'crew_planner': 'planner.svg',
+    'crew_dozer': 'dozer.svg',
+    'crew_wheel_dozer': 'wheel-dozer.svg',
+    'crew_grader': 'grader.svg',
+    'crew_roller': 'roller.svg',
+}
 
 DEPUTY_MANIFEST = {
     'id': '/deputy-mining-manager/',
@@ -579,6 +591,15 @@ def _natural_equipment_sort_key(equipment):
     )
 
 
+def _crew_equipment_icon(role_code, *, active=True):
+    filename = CREW_EQUIPMENT_ICONS.get(role_code)
+    if not filename:
+        return ''
+    if not active:
+        filename = filename.replace('-green.png', '-gray.png')
+    return static(f'img/equipment/{filename}')
+
+
 def _crew_category_navigation(work_date, *, housing=None):
     categories = []
     plans_by_category = {}
@@ -600,6 +621,7 @@ def _crew_category_navigation(work_date, *, housing=None):
         categories.append({
             'code': role_code,
             'label': label,
+            'icon_url': _crew_equipment_icon(role_code),
             'url': housing_crew_url(role_code, board=housing) if housing else f'{reverse("deputy_mining_manager_placement")}?{query}',
             'status': CrewPlanStatus.PUBLISHED if published_plan else CrewPlanStatus.DRAFT,
             'status_label': 'Опубликовано' if published_plan else 'Черновик',
@@ -818,7 +840,8 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False):
     conflict_count = 0
     changed_count = 0
     secondary_assigned_count = 0
-    icon_prefix = {'driver': 'truck', 'excavator_operator': 'excavator'}.get(plan.role.code)
+    active_icon = _crew_equipment_icon(plan.role.code)
+    inactive_icon = _crew_equipment_icon(plan.role.code, active=False)
     for equipment in equipment_items:
         row_slots = []
         row_attention = False
@@ -969,7 +992,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False):
                 'is_robot': is_robot,
                 'type_label': equipment.equipment_type.name,
                 'model_label': equipment.model.name if equipment.model_id else '',
-                'icon_url': static(f'img/equipment/{icon_prefix}-{"green" if equipment.is_active else "gray"}.png') if icon_prefix else '',
+                'icon_url': active_icon if equipment.is_active else inactive_icon,
                 'is_active': equipment.is_active,
                 'status_label': status_label,
                 'serial_number': equipment.vin or '',

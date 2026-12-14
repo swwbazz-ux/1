@@ -4,7 +4,7 @@
 {% block body_class %}deputy-mining-manager-screen deputy-reports-screen deputy-duty-screen{% endblock %}
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
-<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261213-free">
+<link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261214-icons">
 <link rel="stylesheet" href="{% static 'css/deputy-duty-overview.css' %}?v=4">
 {% endblock %}
 
@@ -18,7 +18,12 @@
                 {% if housing %}<span>{{ housing.incoming_watch_short_name }} · Состояния только для просмотра</span>{% endif %}
             </div>
             <nav class="deputy-category-nav" aria-label="Категории расстановки">
-            {% for category in categories %}<a href="{{ category.url }}"><strong>{{ category.label }}</strong></a>{% endfor %}
+            {% for category in categories %}
+            <a href="{{ category.url }}">
+                {% if category.icon_url %}<img src="{{ category.icon_url }}" alt="" draggable="false">{% endif %}
+                <strong>{{ category.label }}</strong>
+            </a>
+            {% endfor %}
             <a href="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}" class="is-active" aria-current="page"><strong>Без техники</strong></a>
             </nav>
         </div>

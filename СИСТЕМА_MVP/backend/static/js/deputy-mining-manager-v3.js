@@ -1200,14 +1200,25 @@
         openDialog(recordDialog);
     }
 
+    function equipmentIcon(item) {
+        var image = document.createElement("img");
+        image.src = item.icon_url;
+        image.alt = "";
+        image.draggable = false;
+        if (item.is_active === false) image.classList.add("is-unavailable");
+        return image;
+    }
+
+    function equipmentCaption(equipment) {
+        var caption = equipment.model_label || equipment.type_label;
+        return caption === equipment.label ? "" : caption;
+    }
+
     function openEquipmentRecord(row) {
         var equipment = row && row.equipment || {};
-        if (!prepareRecordDialog("Карточка техники", equipment.label || "Техника", equipment.model_label || equipment.type_label)) return;
+        if (!prepareRecordDialog("Карточка техники", equipment.label || "Техника", equipmentCaption(equipment))) return;
         if (equipment.icon_url) {
-            var image = document.createElement("img");
-            image.src = equipment.icon_url;
-            image.alt = "";
-            recordVisual.appendChild(image);
+            recordVisual.appendChild(equipmentIcon(equipment));
         } else {
             recordVisual.textContent = "Т";
         }
@@ -1327,6 +1338,7 @@
         state.categories.forEach(function (category) {
             var link = createElement("a", "", "");
             link.href = category.url || "#";
+            if (category.icon_url) link.appendChild(equipmentIcon(category));
             link.appendChild(createElement("strong", "", category.label || category.code));
             var statusLabel = state.plan.housing_preparation ? "План"
                 : (category.status === "published" ? "Публикация" : category.status_label || "Черновик");
@@ -1721,17 +1733,15 @@
         wrapper.setAttribute("role", "button");
         wrapper.setAttribute("aria-label", "Открыть карточку техники " + textValue(equipment.label));
         wrapper.title = "Двойной клик — открыть карточку техники";
-        var iconWrap = createElement("span", "deputy-equipment-icon");
         if (equipment.icon_url) {
-            var icon = document.createElement("img");
-            icon.src = equipment.icon_url;
-            icon.alt = "";
-            iconWrap.appendChild(icon);
+            var iconWrap = createElement("span", "deputy-equipment-icon");
+            iconWrap.appendChild(equipmentIcon(equipment));
+            wrapper.appendChild(iconWrap);
         }
-        if (equipment.icon_url) wrapper.appendChild(iconWrap);
         var main = createElement("span", "deputy-equipment-main");
         main.appendChild(createElement("strong", "", equipment.label || "Техника"));
-        if (equipment.model_label) main.appendChild(createElement("small", "", equipment.model_label));
+        var caption = equipmentCaption(equipment);
+        if (caption) main.appendChild(createElement("small", "", caption));
         var stateBadge = createElement("span", "deputy-equipment-state", "Выбрано");
         stateBadge.setAttribute("aria-hidden", "true");
         main.appendChild(stateBadge);
