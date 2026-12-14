@@ -70,7 +70,7 @@ def housing_roster(board, *, include_declined=False):
 
     queue = preparation_queue(board) or {}
     excluded = preparation_excluded_people(queue)
-    arrived = {seat['employee'] for seat in board.beds.values()}
+    arrived = {seat['employee'] for seat in board.beds.values() if seat.get('employee')}
     arrived.update(_identified_ids(queue.get('rows', ())))
     # Deferring a bed does not revoke a verified arrival in the imported roster.
     arrived.update(_identified_ids(queue.get('held', ())))

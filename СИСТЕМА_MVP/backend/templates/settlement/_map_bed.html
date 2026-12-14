@@ -1,7 +1,7 @@
 <button type="button"
         class="settlement-bed{% if bed.active_occupancy %} is-occupied{% if picker %} no-photo{% endif %}{% else %} is-free{% endif %}"
         data-bed
-        {% if planned %}data-preparation-bed="{{ bed.stable_id }}" data-preparation-shift="{{ bed.preparation_shift }}"{% endif %}
+        {% if planned %}data-preparation-bed="{{ bed.stable_id }}" data-preparation-shift="{{ bed.preparation_shift }}" data-preparation-external="{{ bed.external_id|default:'' }}"{% endif %}
         data-bed-card
         data-bed-id="{{ bed.stable_id }}"
         {% if picker %}data-picker-bed-id="{{ bed.pk }}" aria-pressed="false"{% endif %}

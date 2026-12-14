@@ -419,13 +419,33 @@
     font-variant-numeric: tabular-nums;
 }
 .settlement-toolbar #settlement-resident-finder { min-inline-size: 0; }
-[data-showing-preparation] .settlement-resident-lists [data-external-residents-toggle] { display: none; }
-@media (min-width: 1181px) {
-    [data-showing-preparation] .settlement-resident-lists {
-        inline-size: clamp(32rem, 48vw, 46rem);
+[data-showing-preparation] .settlement-resident-lists [data-external-residents-toggle] {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+}
+.settlement-resident-lists [data-preparation-external-count] {
+    background: var(--admin-gray-soft);
+    color: var(--admin-ink);
+    font-variant-numeric: tabular-nums;
+    padding-inline: 5px;
+    border-radius: 5px;
+}
+@media (min-width: 721px) {
+    [data-showing-preparation] .settlement-resident-lists:has([data-preparation-watch-open]) {
         align-items: stretch;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(20, minmax(0, 1fr));
     }
+    [data-showing-preparation] .settlement-resident-lists:has([data-preparation-watch-open]) > * {
+        grid-column: span 5;
+    }
+    [data-showing-preparation] .settlement-resident-lists :is([data-external-residents-toggle], [data-preparation-extensions], [data-watch-group-open]:not([data-watch-pending-open])) {
+        grid-column: span 4;
+        padding-inline: 4px;
+    }
+}
+@media (min-width: 1181px) {
+    [data-showing-preparation] .settlement-resident-lists { inline-size: clamp(34rem, 51vw, 49rem); }
 }
 
 .settlement-resident-lists {

@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v18-compact-room">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v19-plan-guests">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v16-arrival-groups">
 {% endblock %}
@@ -252,7 +252,7 @@
                         aria-controls="settlement-external-residents-modal"
                         aria-haspopup="dialog"
                         aria-expanded="false">
-                    Внешние жильцы
+                    Внешние жильцы <b data-preparation-external-count hidden>0</b>
                 </button>
                 {% if housing_preparation.draft %}
                 <a class="settlement-work-badge" data-preparation-extensions hidden
@@ -660,7 +660,8 @@
         <div class="settlement-external-residents-body">
             <p class="settlement-external-residents-registry-hint"
                id="settlement-external-residents-registry-hint">
-                Чтобы оформить проживание, нажмите свободную койку на карте. Для будущего приезда выберите «Подготовить место».
+                <span data-external-current-hint>Чтобы оформить проживание, нажмите свободную койку на карте. Для будущего приезда выберите «Подготовить место».</span>
+                <span data-external-plan-hint hidden>Следующий заезд · Найдите жильца и нажмите «Подобрать койку». Если его нет, создайте карточку. Место сохранится только в плане.</span>
             </p>
 
             <label class="settlement-external-residents-search" for="settlement-external-residents-search">
@@ -1338,11 +1339,11 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v8-search-profile"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v72-arrival-groups"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v19-arrival-groups"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v73-plan-guests"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v20-plan-guests"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
-<script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v40-operator"></script>
+<script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v41-plan-guests"></script>
 <script src="{% static 'js/settlement-one-button-v1.js' %}?v={{ static_asset_release }}-settlement-one-button-v1-personnel"></script>
 <script src="{% static 'js/settlement-special-fund-v1.js' %}?v={{ static_asset_release }}-settlement-special-fund-v1"></script>
 {% endblock %}

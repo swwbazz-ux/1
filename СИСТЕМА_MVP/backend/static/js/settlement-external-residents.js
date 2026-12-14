@@ -208,6 +208,33 @@
         return labels[resident.resident_type] || "";
     }
 
+    function planning() {
+        return root.hasAttribute("data-showing-preparation");
+    }
+
+    function plannedGuests() {
+        return Array.from(root.querySelectorAll('#settlement-map-list [data-preparation-external]:not([data-preparation-external=""])'));
+    }
+
+    function showBedButton(bed) {
+        var address = [bed.dataset.dormitoryLabel, bed.dataset.roomLabel, bed.dataset.bedNumber].join(" · ");
+        var button = element("button", "settlement-bed-prep-secondary", "На карте · " + address);
+        button.type = "button";
+        button.addEventListener("click", function () {
+            if (!planning()) return;
+            closeModal();
+            root.dispatchEvent(new CustomEvent("settlement:show-prepared-guest", {detail: bed}));
+        });
+        return button;
+    }
+
+    function pickGuest(resident) {
+        if (!planning() || modal.hidden) return;
+        root.dispatchEvent(new CustomEvent("settlement:pick-preparation-guest", {
+            detail: {resident: resident, close: closeModal}
+        }));
+    }
+
     function buildResultRow(resident) {
         var row = element("article", "settlement-external-residents-result");
         var head = element("div", "settlement-external-residents-result-head");
@@ -227,6 +254,17 @@
                 detail: {residentId: resident.id}
             }));
         });
+        if (planning()) {
+            var bed = plannedGuests().find(item => item.dataset.preparationExternal === String(resident.id));
+            if (bed) row.appendChild(showBedButton(bed));
+            else {
+                var pick = element("button", "settlement-place-button", "Подобрать койку");
+                pick.type = "button";
+                pick.dataset.pickGuest = "";
+                pick.addEventListener("click", function () { pickGuest(resident); });
+                row.appendChild(pick);
+            }
+        }
         row.appendChild(details);
         return row;
     }
@@ -262,6 +300,18 @@
             }
             if (emptyNote) emptyNote.hidden = true;
             setCount(query.length ? "Введите минимум 2 символа" : "Начните вводить ФИО, организацию или телефон");
+            if (!query && planning() && resultsBox) {
+                var guests = plannedGuests();
+                if (guests.length) {
+                    setCount("В плане · " + guests.length);
+                    guests.forEach(function (bed) {
+                        var row = element("article", "settlement-external-residents-result");
+                        row.append(element("strong", "", bed.dataset.occupantName), showBedButton(bed));
+                        resultsBox.appendChild(row);
+                    });
+                    resultsBox.hidden = false;
+                }
+            }
             if (focusResultsPending) {
                 if (countNote) countNote.focus();
                 focusResultsPending = false;
@@ -448,6 +498,14 @@
         clearFeedback();
         clearCreateForm();
         hideDuplicates();
+        if (planning() && resident && !modal.hidden) {
+            searchInput.value = name;
+            resultsBox.replaceChildren();
+            resultsBox.hidden = true;
+            setFeedback("Карточка создана. Выберите койку в плане.", false);
+            pickGuest(resident);
+            return;
+        }
         setFeedback("Карточка создана. Передайте её табельщику для включения в реестр заезда.", false);
         if (name) searchInput.value = name;
         focusResultsPending = true;
@@ -583,13 +641,19 @@
         document.body.classList.add("settlement-external-residents-modal-open");
         if (trigger) trigger.setAttribute("aria-expanded", "true");
         syncCreateAvailability();
-        if (searchInput.value.trim().length >= 2) runSearch();
+        submitButton.textContent = planning() ? "Создать и выбрать койку" : "Создать карточку";
+        modal.querySelector("[data-external-current-hint]").hidden = planning();
+        modal.querySelector("[data-external-plan-hint]").hidden = !planning();
+        if (planning() && !searchInput.value.trim()) clearFeedback();
+        runSearch();
         searchInput.focus();
     }
 
     function closeModal() {
         if (modal.hidden) return;
         modal.hidden = true;
+        window.clearTimeout(searchTimer);
+        searchSequence++;
         modal.setAttribute("aria-hidden", "true");
         if (backdrop) backdrop.hidden = true;
         document.body.classList.remove("settlement-external-residents-modal-open");
@@ -599,6 +663,14 @@
             trigger.focus();
         }
     }
+
+    root.addEventListener("settlement:map-mode-changed", function () {
+        closeModal();
+        searchInput.value = "";
+        clearFeedback();
+        resultsBox.replaceChildren();
+        resultsBox.hidden = true;
+    });
 
     if (trigger) {
         trigger.addEventListener("click", function () {

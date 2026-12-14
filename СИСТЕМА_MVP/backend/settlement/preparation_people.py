@@ -84,7 +84,7 @@ def preparation_watch_people(board, queue=None):
     if queue is None:
         from .preparation_import import preparation_queue
         queue = preparation_queue(board)
-    occupied = {seat['employee'] for seat in board.beds.values()}
+    occupied = {seat['employee'] for seat in board.beds.values() if seat.get('employee')}
     occupied.update(int(pk) for pk, decision in board.arrival_decisions.items() if decision['coming'] is False)
     if queue:
         occupied.update(_identified_ids(queue.get('rows', ())))

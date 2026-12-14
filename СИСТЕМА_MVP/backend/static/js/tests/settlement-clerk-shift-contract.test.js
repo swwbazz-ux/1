@@ -92,7 +92,7 @@ test("vacancy button counts the whole active map independently of the visible fl
     let otherFloors = 8;
     const update = require("node:vm").runInNewContext(
         MAP_JS.slice(MAP_JS.indexOf("function updateSelectionSummary("), MAP_JS.indexOf('root.querySelectorAll("[data-floor-legend-toggle]"')) + "updateSelectionSummary", {
-            floorSections: [floor], selectedFloorRooms: () => [room],
+            root: {querySelector: () => null}, floorSections: [floor], selectedFloorRooms: () => [room],
             vacancyToggle: {querySelector: () => total},
             mapList: {querySelectorAll(selector) {
                 assert.equal(selector, '[data-room-card][data-transfer-status="transferred"] [data-bed][data-occupied="false"]');
@@ -241,10 +241,10 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.equal(versionedScripts?.length, 8);
     assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v16-arrival-groups/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v8-search-profile/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v72-arrival-groups/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v73-plan-guests/);
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
-    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v19-arrival-groups">/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v20-plan-guests">/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v41-shared-map/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v40/);
 });

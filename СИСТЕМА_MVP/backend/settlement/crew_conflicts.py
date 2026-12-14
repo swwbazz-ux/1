@@ -14,7 +14,7 @@ def preparation_work(board):
     assignments = housing_crew_assignment_labels([board.pk])
     people = {pk: planned_work(slots) for (_, pk), slots in assignments.items()}
     for seat in board.beds.values():
-        if seat['employee'] not in people:
+        if seat.get('employee') and seat['employee'] not in people:
             people[seat['employee']] = planned_work((), seat['shift'])
     return people
 
@@ -40,7 +40,7 @@ def housing_conflicts(board, date, deputy, scope):
             pk = board.beds[bed.stable_id]['employee']
             occupants[bed.pk] = pk
             bed.active_occupancy = True
-            bed.shift_label = work[pk]['shift_label']
+            bed.shift_label = (work[pk] if pk else planned_work((), board.beds[bed.stable_id]['shift']))['shift_label']
             rooms[bed.room].append(bed)
     else:
         from .views import _clerk_map_rooms, _clerk_map_occupancies, _housing_work_by_resident

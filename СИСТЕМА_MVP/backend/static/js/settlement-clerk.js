@@ -624,6 +624,13 @@
             if (vacancies.textContent !== String(total)) vacancies.textContent = String(total);
         }
 
+        const guestCount = root.querySelector("[data-preparation-external-count]");
+        if (guestCount) {
+            guestCount.hidden = !showingPreparation;
+            if (showingPreparation) {
+                guestCount.textContent = mapList.querySelectorAll('[data-preparation-external]:not([data-preparation-external=""])').length;
+            }
+        }
         var floor = floorSections.find(function (section) { return !section.hidden; });
         if (!floor) return;
         var selectedRooms = selectedFloorRooms();
@@ -1044,6 +1051,13 @@
         persistMapSelection();
         applyFilters();
     }
+
+    root.addEventListener("settlement:show-prepared-guest", event => {
+        const bed = event.detail;
+        if (showingPreparation && mapList.contains(bed) && bed.dataset.preparationExternal) {
+            showResidentBed({bed});
+        }
+    });
 
     function showResidentBed(match) {
         if (match.disabled) return;
@@ -1863,8 +1877,8 @@
         liveDate.hidden = showingPreparation;
         if (arrivalDate) arrivalDate.hidden = !showingPreparation;
         root.querySelectorAll("[data-unsettled-panel-toggle], [data-external-residents-toggle]").forEach(function (control) {
-            control.disabled = showingPreparation;
-            control.title = showingPreparation ? "Доступно для действующей вахты" : "";
+            control.disabled = showingPreparation && !control.hasAttribute("data-external-residents-toggle");
+            control.title = control.disabled ? "Доступно для действующей вахты" : "";
             const count = control.querySelector("[data-unsettled-toggle-count]");
             if (count) {
                 if (showingPreparation && count.dataset.actualCount === undefined) {

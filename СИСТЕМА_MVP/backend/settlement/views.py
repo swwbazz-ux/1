@@ -2294,7 +2294,7 @@ def settlement_preparation_bed_view(request, board_id):
     except OSError:
         return JsonResponse({'error': 'Не удалось открыть список заезда. Повторите попытку.'}, status=503)
     for seat in (person, source_person):
-        if seat:
+        if seat and seat['id']:
             seat['photo_url'] = _employee_photo_url(Employee.objects.get(pk=seat['id']))
     queue = preparation_queue(board)
     return JsonResponse({

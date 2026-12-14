@@ -32,7 +32,7 @@ def _deputy_extensions(deputy, work_date, *, employee_ids=None):
     if (not active or work_date < active.arrival_from or not active.incoming_watch_seat
             or active.incoming_watch_seat != employee_seat(deputy)):
         return {}
-    members = {seat['employee'] for seat in active.beds.values()}
+    members = {seat['employee'] for seat in active.beds.values() if seat.get('employee')}
     if employee_ids is not None:
         members.intersection_update(employee_ids)
     return approved_watch_extensions_on(work_date, employee_ids=members)

@@ -21,7 +21,7 @@ from rotations.employee_watch_profile_changes import (
 )
 from rotations.models import ArrivalRosterRoutingRow, ArrivalRosterVersion, EmployeeWatchProfileChange
 from shifts.models import WatchPeriod
-from users.models import DeputySeat, EmployeeAccess, PersonnelPosition, Role, WatchComposition, WorkSchedule
+from users.models import DeputySeat, Employee, EmployeeAccess, PersonnelPosition, Role, WatchComposition, WorkSchedule
 from users.schedule_watches import SCHEDULE_DESIGNATIONS
 
 from .housing_preparation import preparation_watch_people
@@ -664,6 +664,61 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board.state = HousingPreparation.State.ACTIVE
         board.save(update_fields=['state'])
         self.assertEqual(self.client.post(url, data).status_code, 404)
+
+    def test_external_guest_in_plan_is_unique_movable_and_separate_from_current_map(self):
+        board = self.create_board()
+        current = list(EmployeeBedOccupancy.objects.values())
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        created = self.client.post(reverse('settlement_external_resident_create'), data={
+            'resident_type': 'CONTRACTOR', 'full_name': 'Гостев Пётр Тестовый',
+            'position_title': 'Монтажник', 'organization': 'ООО Тестовая',
+            'phone': '+7 900 111-22-33', 'sex': Employee.Sex.MALE,
+        }, content_type='application/json')
+        self.assertEqual(created.status_code, 201, created.content)
+        guest = created.json()['resident']['id']
+        url = reverse('settlement_preparation_bed', args=[board.pk])
+        first, second = (bed.stable_id for bed in self.beds[:2])
+        data = {'revision': board.revision, 'bed': first, 'external_resident': guest, 'shift': 'night'}
+        result = self.client.post(url, data)
+        self.assertEqual(result.status_code, 200, result.content)
+        seat = result.json()['seat']
+        self.assertEqual((seat['id'], seat['external_id']), (None, guest))
+        self.assertNotIn('phone', seat)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        board.refresh_from_db()
+        data.update(revision=board.revision, bed=second)
+        for extra in ({}, {'employee': self.person.pk}, {'external_resident': self.stay.resident_id},
+                      {'arrival_key': 'wrong'}, {'source_bed': first}):
+            self.assertEqual(self.client.post(url, {**data, **extra}).status_code, 409)
+        view = self.client.get(reverse('settlement_map'), {'mode': 'next'})
+        self.assertContains(view, f'data-preparation-external="{guest}"')
+        self.assertContains(view, 'Гостев Пётр Тестовый')
+        self.assertContains(view, f'data-resident-id="plan:external:{guest}"')
+        text = self.client.get(reverse('settlement_housing_list_text'), {'mode': 'next'}).json()['text']
+        self.assertEqual(text.count('Гостев Пётр Тестовый'), 1)
+        self.assertNotIn('111-22-33', text)
+        export = self.client.get(reverse('settlement_current_housing_export'), {'mode': 'next'})
+        book = load_workbook(BytesIO(b''.join(export.streaming_content)), read_only=True)
+        try:
+            self.assertIn(('Гостев Пётр Тестовый', 'Ночь'), {row[4:6] for row in book['КИС-5'].values})
+        finally:
+            book.close()
+        self.assertEqual(self.client.post(url, {
+            'revision': board.revision, 'bed': first, 'employee': self.person.pk,
+        }).status_code, 409)
+        person = self.client.post(url, {'revision': board.revision, 'bed': second, 'employee': self.person.pk})
+        self.assertEqual(person.status_code, 200)
+        swapped = self.client.post(url, {
+            'revision': person.json()['revision'], 'bed': second, 'source_bed': first,
+        })
+        self.assertEqual(swapped.json()['seat']['external_id'], guest)
+        self.assertEqual(swapped.json()['source_seat']['id'], self.person.pk)
+        removed = self.client.post(url, {'revision': swapped.json()['revision'], 'bed': second})
+        self.assertEqual(removed.status_code, 200)
+        board.refresh_from_db()
+        self.assertNotIn(second, board.beds)
+        self.assertEqual(board.beds[first]['employee'], self.person.pk)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), current)
 
     def test_housing_hold_groups_are_exclusive_and_reversible(self):
         board = self.create_board()

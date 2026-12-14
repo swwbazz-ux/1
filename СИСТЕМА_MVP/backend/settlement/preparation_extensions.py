@@ -156,7 +156,7 @@ def preparation_extension_review(board, draft, arrivals):
         row['employee']['id'] for row in arrivals.review.get('rows', []) if row['employee']
         and row['key'] not in arrivals.review.get('excluded_keys', ())
     } if arrivals and arrivals.review.get('guided') else set()
-    placed = {seat['employee'] for seat in board.beds.values()}
+    placed = {seat['employee'] for seat in board.beds.values() if seat.get('employee')}
     grouped_rows = defaultdict(list)
     earliest = max(board.arrival_from, production_work_date())
     for index, row in enumerate(rows):

@@ -244,7 +244,7 @@ def preparation_queue(board, draft=None):
             return None
     if not draft or not draft.review.get('guided'):
         return None
-    seats = {seat['employee']: code for code, seat in board.beds.items()}
+    seats = {seat['employee']: code for code, seat in board.beds.items() if seat.get('employee')}
     linked_rows = {seat.get('arrival_key') for seat in board.beds.values()}
     excluded_keys = set(draft.review.get('excluded_keys', ()))
     rows, ready, excluded = [], [], []

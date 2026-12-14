@@ -14,7 +14,7 @@ from users.models import DeputySeat, Employee, EmployeeAccess
 from users.schedule_watches import WATCH_LABELS
 
 from .preparation_people import preparation_employee_profiles, preparation_excluded_people, preparation_watch_people
-from .models import HousingPreparation, PhysicalBed, PhysicalRoom
+from .models import HousingPreparation, PhysicalBed, PhysicalRoom, SettlementResident
 from .personnel_categories import resident_profile_labels
 
 
@@ -76,6 +76,7 @@ class PreparationBedForm(forms.Form):
     bed = forms.CharField(max_length=64)
     source_bed = forms.CharField(max_length=64, required=False)
     employee = forms.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
+    external_resident = forms.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
     shift = forms.ChoiceField(choices=list(SHIFT_LABELS.items()), required=False)
     arrival_key = forms.CharField(max_length=32, required=False)
     arrival_revision = forms.CharField(max_length=32, required=False)
@@ -97,19 +98,20 @@ def preparation_context(rooms, *, employee_photo_url):
         watch_label(draft, incoming=False) if draft else watch_label(active) if active else ''
     )
     employees = Employee.objects.select_related('personnel_position').in_bulk({
-        seat['employee'] for board in boards.values() for seat in board.beds.values()
+        seat['employee'] for board in boards.values() for seat in board.beds.values() if seat.get('employee')
     })
+    guests = _external_cards(seat for board in boards.values() for seat in board.beds.values())
     assignments = housing_crew_assignment_labels([board.pk for board in boards.values()])
     if draft or active:
         for room in rooms:
             room.prepared_occupied = 0
             for bed in room.beds.all():
                 if draft:
-                    person = _seat_display(draft.beds.get(bed.stable_id), employees, assignments=assignments, board_id=draft.pk)
+                    person = _seat_display(draft.beds.get(bed.stable_id), employees, guests, assignments=assignments, board_id=draft.pk)
                     bed.prepared_map_bed = _map_bed(bed, person, employees, employee_photo_url)
                     room.prepared_occupied += bool(person)
                 if active:
-                    bed.prepared_active = _seat_display(active.beds.get(bed.stable_id), employees, assignments=assignments, board_id=active.pk)
+                    bed.prepared_active = _seat_display(active.beds.get(bed.stable_id), employees, guests, assignments=assignments, board_id=active.pk)
             room.prepared_free = len(room.beds.all()) - room.prepared_occupied
     return {
         'draft': draft, 'active': active, 'current_label': current_label,
@@ -122,11 +124,13 @@ def _map_bed(bed, person, employees, photo_url):
     result = SimpleNamespace(stable_id=bed.stable_id, position=bed.position)
     if person:
         result.active_occupancy = SimpleNamespace(
-            resident_id=f"plan:{person['id']}", resident=SimpleNamespace(employee_id=person['id']),
+            resident_id=(f"plan:external:{person['external_id']}" if person.get('external_id') else f"plan:{person['id']}"),
+            resident=SimpleNamespace(employee_id=person['id']),
         )
         result.occupant_name = person['name']
         result.personnel_number = person['personnel_number']
-        result.occupant_photo_url = photo_url(employees[person['id']])
+        result.external_id = person.get('external_id')
+        result.occupant_photo_url = photo_url(employees[person['id']]) if person['id'] else ''
         result.shift_label = person['shift_label']
         result.tooltip_shift_label = person['shift_label']
         result.category_label = person['category_label']
@@ -149,7 +153,23 @@ def planned_work(slots, fallback=''):
     }
 
 
-def _seat_display(seat, employees, *, assignments=None, board_id=None):
+def _external_cards(seats):
+    ids = {seat['external_resident'] for seat in seats if seat and seat.get('external_resident')}
+    return SettlementResident.objects.filter(employee__isnull=True).in_bulk(ids) if ids else {}
+
+
+def _seat_display(seat, employees, guests=None, *, assignments=None, board_id=None):
+    if seat and seat.get('external_resident'):
+        pk = seat['external_resident']
+        guest = (guests or {}).get(pk)
+        name = guest.full_name if guest else 'Внешний жилец · уточните карточку'
+        return {
+            'id': None, 'external_id': pk, 'name': name, 'personnel_number': '',
+            'initials': ''.join(part[0] for part in name.split()[:2]).upper(),
+            'category_label': 'Гость', 'position_label': guest.position_title if guest else '',
+            **planned_work((), seat['shift']),
+            'assignment_label': ' · '.join(filter(None, (guest.get_resident_type_display(), guest.organization))) if guest else '',
+        }
     employee = employees.get(seat['employee']) if seat else None
     if employee is None:
         return None
@@ -206,6 +226,9 @@ def assign_preparation_bed(*, board_id, data):
     ).count()
     if available != len(bed_codes):
         raise ValidationError('Койка недоступна на плане подготовки.')
+    external_id = data.get('external_resident')
+    if external_id and (source or data.get('employee') or data.get('arrival_key') or data.get('arrival_revision')):
+        raise ValidationError('Выберите одного жильца для свободной койки.')
     if source:
         origin = board.beds.get(source)
         if not origin or source == code:
@@ -214,14 +237,17 @@ def assign_preparation_bed(*, board_id, data):
         board.beds[code] = board.beds.pop(source)
         if destination:
             board.beds[source] = destination
-        employees = Employee.objects.select_related('personnel_position').in_bulk({seat['employee'] for seat in (origin, destination) if seat})
+        employees = Employee.objects.select_related('personnel_position').in_bulk({
+            seat['employee'] for seat in (origin, destination) if seat and seat.get('employee')
+        })
+        guests = _external_cards((origin, destination))
 
         board.revision += 1
         board.save(update_fields=['beds', 'revision'])
         assignments = housing_crew_assignment_labels([board.pk])
         return (
-            board, _seat_display(origin, employees, assignments=assignments, board_id=board.pk),
-            _seat_display(destination, employees, assignments=assignments, board_id=board.pk),
+            board, _seat_display(origin, employees, guests, assignments=assignments, board_id=board.pk),
+            _seat_display(destination, employees, guests, assignments=assignments, board_id=board.pk),
         )
 
     employee = None
@@ -236,6 +262,21 @@ def assign_preparation_bed(*, board_id, data):
         if any(seat['employee'] == employee.pk for key, seat in board.beds.items() if key != code):
             raise ValidationError('Этот сотрудник уже есть на другой койке в плане.')
     current_seat = board.beds.get(code) or {}
+    guest = None
+    if external_id:
+        guest = SettlementResident.objects.filter(
+            pk=external_id, employee__isnull=True, status=SettlementResident.Status.ACTIVE,
+            resident_type__in=(SettlementResident.ResidentType.CONTRACTOR, SettlementResident.ResidentType.BUSINESS_TRIP,
+                               SettlementResident.ResidentType.EXTERNAL_OTHER),
+        ).first()
+        if not guest:
+            raise ValidationError('Выберите действующую карточку внешнего жильца.')
+        if current_seat and current_seat.get('external_resident') != external_id:
+            raise ValidationError('Эта койка занята в плане. Выберите свободное место.')
+        if any(s.get('external_resident') == external_id for k, s in board.beds.items() if k != code):
+            raise ValidationError('Этому гостю уже назначена койка в плане.')
+    elif employee and current_seat.get('external_resident'):
+        raise ValidationError('Эта койка уже назначена внешнему жильцу.')
     arrival_key = data.get('arrival_key')
     if arrival_key:
         if not employee or (current_seat and current_seat['employee'] != employee.pk):
@@ -247,6 +288,8 @@ def assign_preparation_bed(*, board_id, data):
     if employee and current_seat.get('employee') == employee.pk:
         arrival_key = arrival_key or current_seat.get('arrival_key')
     new_seat = {'employee': employee.pk, 'shift': data['shift']} if employee else None
+    if guest:
+        new_seat = {'employee': None, 'external_resident': guest.pk, 'shift': data['shift']}
     if new_seat and arrival_key:
         new_seat['arrival_key'] = arrival_key
     if board.beds.get(code) != new_seat:
@@ -263,6 +306,8 @@ def assign_preparation_bed(*, board_id, data):
         board.save(update_fields=fields)
     person = _seat_display(new_seat, {employee.pk: employee}, assignments=housing_crew_assignment_labels([board.pk]),
                            board_id=board.pk) if employee else None
+    if guest:
+        person = _seat_display(new_seat, {}, {guest.pk: guest})
     return board, person, None
 
 
@@ -282,7 +327,7 @@ def fill_preparation_from_excel(*, board_token, entries):
     ).values_list('stable_id', flat=True))
     employee_counts = Counter(entry['employee_id'] for entry in entries if entry['employee_id'])
     bed_counts = Counter(entry['bed_id'] for entry in entries if entry['bed_id'])
-    assigned = {seat['employee'] for seat in board.beds.values()}
+    assigned = {seat['employee'] for seat in board.beds.values() if seat.get('employee')}
     shift_codes = {label: code for code, label in SHIFT_LABELS.items()}
     added = skipped = 0
     for entry in entries:

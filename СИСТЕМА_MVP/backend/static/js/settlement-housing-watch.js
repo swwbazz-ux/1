@@ -254,6 +254,7 @@
 
         if (queuePicker) {
             const extensionsLink = root.querySelector("[data-preparation-extensions]");
+            const guestTrigger = root.querySelector("[data-external-residents-toggle]");
             const openList = (list) => {
                 returnList = list;
                 if (!list.open) list.showModal();
@@ -268,7 +269,7 @@
                     queueTitle.append(" ", window.settlementPersonnelNumber(queueSelection.queueNumber));
                 }
                 showQueueProfile(profile);
-                if (!profile && data.queuePerson) {
+                if (!profile && (data.queuePerson || data.externalId)) {
                     queueProfile.append(window.settlementSearchProfile(data.queueCategory, data.queuePosition));
                     queueProfile.hidden = false;
                 }
@@ -389,6 +390,16 @@
             }
             watchList?.addEventListener("click", changeWatchStatus);
             queue?.addEventListener("click", changeWatchStatus);
+            root.addEventListener("settlement:pick-preparation-guest", event => {
+                if (saving || !root.hasAttribute("data-showing-preparation")) return;
+                const guest = event.detail.resident;
+                event.detail.close();
+                pickResident({
+                    externalId: String(guest.id), queueName: guest.full_name,
+                    queueCategory: "Гость", queuePosition: [guest.position_title, guest.organization].filter(Boolean).join(" · "),
+                    caption: "Внешний жилец · Выберите свободную койку",
+                }, null, guestTrigger);
+            });
             root.addEventListener("settlement:pick-preparation-person", event => {
                 const person = event.detail;
                 pickResident({
@@ -399,12 +410,13 @@
             });
             queuePicker.querySelector("[data-preparation-queue-cancel]").addEventListener("click", () => {
                 clearQueuePick();
-                if (returnList) openList(returnList);
+                if (guestTrigger && returnList === guestTrigger) guestTrigger.click();
+                else if (returnList) openList(returnList);
                 else window.location.assign(extensionsLink.href);
             });
             queuePicker.querySelector("[data-preparation-queue-done]").addEventListener("click", () => {
                 clearQueuePick();
-                (returnList === watchList ? watchOpen : returnList ? queueOpen : extensionsLink).focus();
+                (returnList === guestTrigger ? guestTrigger : returnList === watchList ? watchOpen : returnList ? queueOpen : extensionsLink).focus();
             });
             queueNext.addEventListener("click", () => {
                 const next = queue?.querySelector("[data-preparation-queue-row]")?.querySelector("[data-queue-next]");
@@ -460,25 +472,28 @@
             roomPanel.hidden = true;
             form.elements.bed.value = bed.dataset.preparationBed;
             form.elements.employee.value = bed.dataset.occupantId;
+            form.elements.external_resident.value = queueSelection?.externalId || bed.dataset.preparationExternal || "";
             form.elements.shift.value = queueSelection && !queueSelection.queueAssigned ? queueShift.value : bed.dataset.preparationShift;
             form.elements.arrival_key.value = queueSelection?.queueKey || "";
             form.elements.arrival_revision.value = queueSelection?.queueRevision || "";
             selectedCategory = queueSelection?.queueCategory || bed.dataset.categoryLabel || "";
             window.settlementRoomResidentSummary(bed.closest("[data-room-card]"), dialog.querySelector("[data-room-resident-summary]"));
             selection.textContent = [bed.dataset.occupantName, bed.dataset.categoryLabel, bed.dataset.jobLabel, bed.dataset.tooltipWorkLabel].filter(Boolean).join(" · ");
-            if (queueSelection?.queuePerson) {
+            if (queueSelection?.externalId) {
+                selection.textContent = [queueSelection.queueName, "Гость", queueSelection.queuePosition].filter(Boolean).join(" · ");
+            } else if (queueSelection?.queuePerson) {
                 form.elements.employee.value = queueSelection.queuePerson;
                 selection.textContent = queueSelection.queueName;
                 selection.append(" ", window.settlementPersonnelNumber(queueSelection.queueNumber));
                 selection.append(window.settlementSearchProfile(queueSelection.queueCategory, queueSelection.queuePosition));
             }
             if (bed.dataset.occupantId && !queueSelection?.queuePerson) selection.append(" ", window.settlementPersonnelNumber(bed.dataset.personnelNumber));
-            query.closest("[data-preparation-query-label]").hidden = Boolean(queueSelection?.queuePerson);
+            query.closest("[data-preparation-query-label]").hidden = Boolean(queueSelection?.queuePerson || form.elements.external_resident.value);
             query.value = "";
             results.replaceChildren();
             error.textContent = "";
-            remove.hidden = relocate.hidden = Boolean(queueSelection) || !form.elements.employee.value;
-            title.textContent = (bed.dataset.occupantId ? "Изменить назначение на койку " : "Назначить койку ") + bed.dataset.bedNumber;
+            remove.hidden = relocate.hidden = Boolean(queueSelection) || bed.dataset.occupied !== "true";
+            title.textContent = (bed.dataset.occupied === "true" ? "Изменить назначение на койку " : "Назначить койку ") + bed.dataset.bedNumber;
             address.textContent = [bed.dataset.dormitoryLabel, bed.dataset.floorLabel, bed.dataset.roomLabel].join(" · ");
             updateBedFitWarning();
             if (!dialog.open) dialog.showModal();
@@ -593,7 +608,7 @@
         let loadingWork = false;
         function mayRefreshWork() {
             return root.hasAttribute("data-showing-preparation") && !document.hidden &&
-                !saving && !moveSource && !queueSelection &&
+                !saving && !moveSource && !queueSelection && !root.querySelector("[data-external-residents-modal]:not([hidden])") &&
                 !document.querySelector("dialog[open], .app-confirm-modal:not([hidden]), .is-dragging") &&
                 !root.querySelector("input:focus, select:focus, textarea:focus");
         }
@@ -648,7 +663,8 @@
 
         function syncBed(target, person) {
             Object.assign(target.dataset, {
-                occupantId: person?.id ?? "", residentId: person ? "plan:" + person.id : "",
+                occupantId: person?.id ?? "", preparationExternal: person?.external_id ?? "",
+                residentId: person?.external_id ? "plan:external:" + person.external_id : person ? "plan:" + person.id : "",
                 occupantName: person?.name ?? "", personnelNumber: person?.personnel_number ?? "",
                 preparationShift: person?.shift ?? "", shiftLabel: person?.shift_label ?? "",
                 tooltipShiftLabel: person?.shift_label ?? "", occupantPhotoUrl: person?.photo_url ?? "",
@@ -695,7 +711,7 @@
 
         async function saveSeat(clear, source = null, target = bed) {
             if (saving) return;
-            if (!source && !clear && !form.elements.employee.value) {
+            if (!source && !clear && !form.elements.employee.value && !form.elements.external_resident.value) {
                 error.textContent = "Выберите сотрудника из результатов поиска.";
                 return;
             }
@@ -703,6 +719,7 @@
             input.set("revision", dialog.dataset.preparationRevision);
             if (clear || source) {
                 input.set("employee", "");
+                input.delete("external_resident");
                 input.delete("arrival_key");
                 input.delete("arrival_revision");
             }

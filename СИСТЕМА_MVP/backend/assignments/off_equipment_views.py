@@ -204,7 +204,7 @@ def deputy_off_equipment_view(request):
         {person for _, person in housing_assignments} if housing
         else booked_on_equipment_ids(work_date, include_drafts=True)
     )
-    housing_shifts = {seat['employee']: seat['shift'] for seat in housing.beds.values()} if housing else {}
+    housing_shifts = {seat['employee']: seat['shift'] for seat in housing.beds.values() if seat.get('employee')} if housing else {}
     status_counts = {key: 0 for key, _ in filters if key != 'all'}
     professions = set()
     outside_count = 0
