@@ -101,7 +101,24 @@ def _driver_created_load():
     ))
 
 
-def _shift_trips(equipment_ids, shifts, start, end, employee_scope):
+def _period_trip_candidates(loading_shifts, driver_shifts, start, end):
+    # The fleet needs several different aggregates over the same period. Narrow
+    # their input once, before the per-trip receipt and device clock checks.
+    # A linked trip can arrive days late, regardless of its own timestamps.
+    period = (
+        Q(loading_shift__in=loading_shifts) | Q(driver_control_shift__in=driver_shifts)
+        | Q(unloading_shift__in=driver_shifts)
+        | Q(loaded_at__gte=start, loaded_at__lt=end)
+        | Q(completed_at__gte=start, completed_at__lt=end)
+        | Q(completed_at__isnull=True, created_at__gte=start, created_at__lt=end)
+    )
+    # Bound SQL parameter lists on unusually large shifts. Never truncate results.
+    limit = 4000
+    ids = list(Trip.objects.filter(period).order_by().values_list('pk', flat=True)[:limit + 1])
+    return Trip.objects.filter(pk__in=ids) if len(ids) <= limit else Trip.objects.all()
+
+
+def _shift_trips(trips, equipment_ids, shifts, start, end, employee_scope):
     # A linked loading shift owns the trip. Legacy rows use the same fallback
     # as shift analytics, unless a dispatch time from the device is available.
     device_time = Q(
@@ -121,7 +138,7 @@ def _shift_trips(equipment_ids, shifts, start, end, employee_scope):
             | (Q(excavator_operator__isnull=True, driver_id__in=employee_scope) & _driver_created_load())
         )
     return (
-        _with_load_clock(Trip.objects.filter(excavator_id__in=equipment_ids))
+        _with_load_clock(trips.filter(excavator_id__in=equipment_ids))
         .filter(
             Q(status__in=(TripStatus.LOADED_WAITING_UNLOAD, TripStatus.COMPLETED, TripStatus.UNCONTROLLED))
             | (Q(status=TripStatus.CANCELLED) & device_time)
@@ -167,8 +184,8 @@ def _trip_event(trip):
     )
 
 
-def _truck_trip_queries(trucks, driver_shifts, loading_shifts, start, end, employee_scope):
-    base = Trip.objects.filter(truck_id__in=trucks.order_by().values('pk'))
+def _truck_trip_queries(trips, trucks, driver_shifts, loading_shifts, start, end, employee_scope):
+    base = trips.filter(truck_id__in=trucks.order_by().values('pk'))
     dispatches = _with_load_clock(base)
     device_load = Q(load_time_source__in=DEVICE_LOAD_SOURCES, loaded_at__isnull=False, load_device_action_at__isnull=True)
     legacy_period = (
@@ -459,9 +476,19 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
     if employee_scope is not None:
         excavator_shifts = excavator_shifts.filter(employee_id__in=employee_scope)
         driver_shifts = driver_shifts.filter(employee_id__in=employee_scope)
-    excavator_trips = _shift_trips(excavator_fleet.order_by().values('pk'), excavator_shifts, start, end, employee_scope)
+    # The card needs one machine. Keep the shifts above fleet-wide so a truck
+    # can still be attributed to the loading excavator's shift.
+    if equipment_id is not None and not include_fleet_status:
+        excavator_fleet = excavator_fleet.filter(pk=equipment_id)
+        truck_fleet = truck_fleet.filter(pk=equipment_id)
+        trips = Trip.objects.all()
+    else:
+        trips = _period_trip_candidates(loading_shifts, driver_shifts, start, end)
+    excavator_trips = _shift_trips(
+        trips, excavator_fleet.order_by().values('pk'), excavator_shifts, start, end, employee_scope,
+    )
     truck_dispatches, truck_unloads = _truck_trip_queries(
-        truck_fleet, driver_shifts, loading_shifts, start, end, employee_scope,
+        trips, truck_fleet, driver_shifts, loading_shifts, start, end, employee_scope,
     )
     downtimes = DowntimeEvent.objects.filter(
         started_at__lt=min(end, now),
@@ -500,7 +527,7 @@ def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, 
         _fleet_shift_status(
             trucks, driver_shifts, truck_activity, truck_counts, fact_kind='unloading', period_finished=now >= end,
         )
-        unstaffed_excavators = [item for item in excavators if not item.history_has_shift]
+        unstaffed_excavators = [item for item in excavators if not item.history_has_shift and item.history_trip_count]
         if unstaffed_excavators:
             driver_loads = excavator_trips.filter(
                 _driver_created_load(), loading_shift__isnull=True,

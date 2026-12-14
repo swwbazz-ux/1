@@ -118,7 +118,8 @@ function enableMachineSelection(slot) {
             filters.elements.shift_type.value = period.searchParams.get("shift_type");
         }
         openReport(link);
-        showStatus("Открывается карточка: " + name + "…");
+        const loading = showStatus("Загружаем историю смены · " + name);
+        loading.classList.add("is-loading");
         const timeout = window.setTimeout(() => request.abort(), 15000);
         let card, heading;
         try {

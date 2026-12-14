@@ -136,6 +136,46 @@ class ManagementShiftHistoryTests(TestCase):
             self.assertNotIn(reverse('management_shift_history_detail', args=[outside.pk]), html)
         self.assertNotIn('data-overview-source-button="live-', fragment_for(self.outside_access))
 
+    def test_history_over_candidate_limit_includes_every_trip(self):
+        self.login(self.manager_access)
+        Trip.objects.bulk_create([
+            Trip(excavator=self.excavator, truck=self.truck, rock_type=self.rock, dump_point=self.actual,
+                 completed_at=_at(27, 1), status=TripStatus.COMPLETED)
+            for _ in range(4001)
+        ])
+        result = self.get_history()
+        self.assertEqual(result.context['trucks'][0].history_trip_count, 4001)
+        self.assertEqual(next(item for item in result.context['excavators']
+                              if item.pk == self.excavator.pk).history_trip_count, 4001)
+
+    def test_history_includes_late_linked_trips_for_each_shift_and_skips_unrelated_periods(self):
+        self.login(self.manager_access)
+        excavator_shift = EmployeeShift.objects.create(
+            employee=self.operator, equipment=self.excavator, shift_type=ShiftType.NIGHT,
+            workplace_code='excavator_operator', opened_at=_at(26, 19),
+        )
+        truck_shift = EmployeeShift.objects.create(
+            employee=Employee.objects.create(full_name='Тестовый водитель', status=Employee.Status.ACTIVE),
+            equipment=self.truck, shift_type=ShiftType.NIGHT, workplace_code='driver', opened_at=_at(26, 19),
+        )
+        late = {'loaded_at': _at(28, 12), 'completed_at': _at(28, 13)}
+        self.create_trip(loading_shift=excavator_shift, **late)
+        self.create_trip(driver_control_shift=truck_shift, **late)
+        self.create_trip(unloading_shift=truck_shift, **late)
+        self.create_trip(**late)
+        self.create_trip(loaded_at=_at(27, 1), load_time_source='driver_device', completed_at=_at(28, 13))
+        self.create_trip(completed_at=_at(27, 6))
+        self.create_trip(completed_at=_at(27, 7))
+        page = self.get_history()
+        self.assertEqual(next(item for item in page.context['excavators']
+                              if item.pk == self.excavator.pk).history_trip_count, 3)
+        self.assertEqual(page.context['trucks'][0].history_trip_count, 2)
+        card = self.get_history(self.truck, _fragment='card')
+        self.assertEqual(card.context['sent_count'], 4)
+        self.assertEqual(card.context['completed_count'], 2)
+        self.assertEqual(card.context['excavators'], [])
+        self.assertEqual([item.pk for item in card.context['trucks']], [self.truck.pk])
+
     def test_night_crosses_midnight_and_late_trip_and_receipt_replay_count_once(self):
         self.login(self.manager_access)
         night = EmployeeShift.objects.create(

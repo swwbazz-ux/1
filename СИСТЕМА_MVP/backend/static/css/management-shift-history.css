@@ -616,3 +616,27 @@
     .shift-history-dialog[open] { position: static; width: 100%; max-height: none; overflow: visible; }
     .shift-history-dialog::backdrop { display: none; }
 }
+
+.history-selection-status.is-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 122px;
+    gap: 14px;
+    font-size: 17px;
+    font-weight: 600;
+}
+.history-selection-status.is-loading::before {
+    content: "";
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border: 3px solid var(--gd-line-soft);
+    border-top-color: var(--gd-cyan);
+    border-radius: 50%;
+    animation: history-loading .85s linear infinite;
+}
+@keyframes history-loading { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .history-selection-status.is-loading::before { animation: none; }
+}

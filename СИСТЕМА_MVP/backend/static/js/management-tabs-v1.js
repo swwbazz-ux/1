@@ -154,6 +154,7 @@
                 event.preventDefault();
                 event.stopPropagation();
                 if (!navigator.onLine) {
+                    clearNotice();
                     status.textContent = "Нет связи. Данные не отправлены. Проверьте подключение и повторите.";
                     status.scrollIntoView({block: "nearest"});
                 }
@@ -183,8 +184,11 @@
                 return;
             }
             submitting = true;
-            status.textContent = "Сохраняем…";
             pending?.abort();
+            pending = null;
+            clearNotice();
+            main.removeAttribute("aria-busy");
+            status.textContent = "Сохраняем…";
         }, true);
 
         function getTab(url) {
@@ -251,18 +255,89 @@
             }
         }
 
-        async function navigate(url, push) {
+        let dismissNotice;
+        function clearNotice() {
+            if (status.hasAttribute("popover") && status.matches(":popover-open")) status.hidePopover();
+            status.removeAttribute("popover");
+            status.removeAttribute("data-phase");
+            status.replaceChildren();
+            dismissNotice = null;
+        }
+
+        function showNotice(title, message, phase, dismiss, retry) {
+            const heading = document.createElement("strong");
+            heading.textContent = title;
+            const detail = document.createElement("span");
+            detail.textContent = message;
+            const cancel = document.createElement("button");
+            cancel.type = "button";
+            cancel.textContent = phase === "loading" ? "Отменить" : "Закрыть";
+            dismissNotice = dismiss;
+            cancel.onclick = dismiss;
+            const actions = document.createElement("span");
+            if (retry) actions.append(retry);
+            actions.append(cancel);
+            status.dataset.phase = phase;
+            status.replaceChildren(heading, detail, actions);
+            if (status.showPopover) {
+                status.setAttribute("popover", "manual");
+                status.showPopover();
+            }
+            return detail;
+        }
+
+        document.addEventListener("keydown", event => {
+            if (!dismissNotice || event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
+                event.repeat || [...document.querySelectorAll("dialog[open], [role=dialog], [aria-modal=true]")]
+                    .some(dialog => dialog.getClientRects().length) ||
+                event.target.closest("input,textarea,select,[contenteditable=true]")) return;
+            event.preventDefault();
+            dismissNotice();
+        });
+
+        async function navigate(url, push, sourceForm) {
+            if (pending?.destination === url.href) return;
             pending?.abort();
+            clearNotice();
             const request = new AbortController();
+            request.destination = url.href;
             pending = request;
+            const tab = getTab(url);
+            const title = tab?.textContent.trim() || "Отчёт";
+            const historyForm = sourceForm?.matches(".shift-history-filters") ? sourceForm : null;
+            const queryChanged = () => historyForm &&
+                new URLSearchParams(new FormData(historyForm)).toString() !== url.search.slice(1);
+            const started = performance.now();
+            const origin = document.activeElement;
+            let timer;
             let styles;
             let committed = false;
             const timeout = window.setTimeout(() => request.abort(), 12000);
             main.setAttribute("aria-busy", "true");
-            status.textContent = "";
+            function dismiss() {
+                if (pending && request !== pending) return;
+                if (!committed && !push && location.href !== renderedUrl) {
+                    history.pushState({managementTab: true}, "", renderedUrl);
+                }
+                if (!committed && pending === request) {
+                    pending = null;
+                    request.abort();
+                    main.removeAttribute("aria-busy");
+                }
+                clearNotice();
+                if (!committed && historyForm && !queryChanged()) historyForm.reset();
+                if (origin?.isConnected) origin.focus({preventScroll: true});
+            }
             const progress = window.setTimeout(() => {
-                if (pending === request && !committed) status.textContent = "Загружаем отчёт…";
-            }, 250);
+                if (pending !== request || committed) return;
+                const detail = showNotice(title, "Загружаем данные…", "loading", dismiss);
+                const seconds = document.createElement("span");
+                seconds.setAttribute("aria-hidden", "true");
+                detail.append(seconds);
+                timer = window.setInterval(() => {
+                    seconds.textContent = " · " + Math.floor((performance.now() - started) / 1000) + " с";
+                }, 1000);
+            }, 200);
             try {
                 const response = await fetch(url, {
                     credentials: "same-origin", cache: "no-store", signal: request.signal,
@@ -294,7 +369,8 @@
                 await styles.ready;
                 request.signal.throwIfAborted();
 
-                status.textContent = "";
+                clearNotice();
+                if (queryChanged()) return;
                 if (draftExists() && !window.confirm("Перейти в другой раздел и потерять несохранённые изменения?")) {
                     if (!push) history.pushState({managementTab: true}, "", renderedUrl);
                     return;
@@ -321,13 +397,17 @@
                     if (!committed) {
                         retry.addEventListener("click", event => {
                             event.preventDefault();
-                            navigate(url, push);
+                            if (queryChanged()) sourceForm.requestSubmit();
+                            else navigate(url, push, sourceForm);
                         });
                     }
-                    status.replaceChildren("Не удалось загрузить вкладку. ", retry);
+                    const reason = request.signal.aborted ? "Сервер долго отвечает." :
+                        !navigator.onLine ? "Нет связи с сервером." : "Не удалось загрузить данные.";
+                    showNotice(title, reason, "error", dismiss, retry);
                 }
             } finally {
                 window.clearTimeout(progress);
+                window.clearInterval(timer);
                 window.clearTimeout(timeout);
                 if (!committed) styles?.discard();
                 if (pending === request) {
@@ -356,12 +436,12 @@
         });
         board.addEventListener("submit", event => {
             const form = event.target;
-            if (event.defaultPrevented || !form.matches(queryFormSelector) || form.method !== "get" || form.target) return;
+            if (event.defaultPrevented || form.closest("dialog") || !form.matches(queryFormSelector) || form.method !== "get" || form.target) return;
             const url = new URL(form.action);
             if (url.origin !== location.origin || url.pathname !== location.pathname) return;
             url.search = new URLSearchParams(new FormData(form)).toString();
             event.preventDefault();
-            navigate(url, true);
+            navigate(url, true, form);
         });
         window.addEventListener("popstate", event => {
             const url = new URL(location.href);
