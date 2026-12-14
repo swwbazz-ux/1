@@ -5,6 +5,7 @@
 гасит админку.
 """
 
+from datetime import timedelta
 from io import StringIO
 from urllib.parse import urlsplit
 
@@ -23,7 +24,7 @@ from .active_role import (
 )
 from .live_monitor import OBSERVER_MODE_CONTROL, create_observer_token
 from .middleware import ObserverModeMiddleware
-from .models import Employee, EmployeeAccess, PersonnelPosition, Role
+from .models import DeputySeat, Employee, EmployeeAccess, PersonnelPosition, Role, WatchRuleVersion, WorkSchedule
 
 
 def make_employee(full_name, phone):
@@ -252,6 +253,52 @@ class EmployeePositionFilterTests(TestCase):
 
     def names(self, response):
         return {employee.full_name for employee in response.context['employees']}
+
+    def test_watch_uses_schedule_and_brigade_with_other_filters(self):
+        url = reverse('system_admin_employees')
+        expected = {'a': set(), 'b': set()}
+        for code, seats in (
+            ('schedule_12', 'bbaa'), ('schedule_12_1_2026', 'aabb'),
+            ('schedule_11', 'ba'), ('schedule_11_1_2026', 'ab'),
+        ):
+            schedule, _ = WorkSchedule.objects.get_or_create(
+                code=code, defaults={'name': code, 'brigade_count': len(seats)},
+            )
+            for brigade, seat in enumerate(seats, 1):
+                name = f'Сотрудник {code} Б{brigade}'
+                Employee.objects.create(full_name=name, work_schedule=schedule, brigade_number=brigade,
+                                        personnel_position=self.position, status=Employee.Status.ACTIVE)
+                expected[seat].add(name)
+        for seat, names in expected.items():
+            response = self.client.get(url, {'watch': seat, 'status': 'active', 'q': 'Сотрудник',
+                                             'personnel_position': self.position.pk})
+            self.assertEqual(self.names(response), names)
+            self.assertContains(response, f'<option value="{seat}" selected>')
+        self.assertIn(self.without_position.full_name, self.names(self.client.get(url, {'watch': 'none'})))
+        self.assertFalse(self.names(self.client.get(url, {'watch': 'none', 'q': 'Сотрудник'})))
+        # A live query must be clearable without another round trip.
+        live = self.client.get(url, {'watch': 'b', 'live_q': 'Сотрудник schedule_11'})
+        self.assertEqual(self.names(live), expected['b'])
+        self.assertEqual(live.context['query'], 'Сотрудник schedule_11')
+
+    def test_watch_respects_date_and_changes_of_deputy(self):
+        url = reverse('system_admin_employees')
+        schedule = WorkSchedule.objects.create(code='qa_watch_all', name='Проверочный график', brigade_count=0)
+        worker = Employee.objects.create(full_name='Сотрудник нового графика', work_schedule=schedule,
+                                         status=Employee.Status.ACTIVE)
+        today = timezone.localdate()
+        for day, seat in ((today, 'a'), (today + timedelta(days=1), 'b')):
+            WatchRuleVersion.objects.create(effective_from=day, rules={schedule.code: {'0': seat}},
+                                            updated_by=self.admin_employee)
+        DeputySeat.objects.update_or_create(code='a', defaults={'employee': self.with_position})
+        response = self.client.get(url, {'watch': 'a'})
+        self.assertContains(response, 'Вахта Сдолжностева · №1')
+        self.assertEqual(self.names(response), {worker.full_name})
+        DeputySeat.objects.filter(pk='a').update(employee=self.without_position)
+        response = self.client.get(url, {'watch': 'a'})
+        self.assertContains(response, 'Вахта Бездолжностева · №1')
+        self.assertEqual(self.names(response), {worker.full_name})
+        self.assertFalse(self.names(self.client.get(url, {'watch': 'b'})))
 
     def test_positions_reach_the_page(self):
         response = self.client.get(reverse('system_admin_employees'))

@@ -3440,9 +3440,18 @@ def system_admin_employees_view(request):
     if not access:
         return redirect('role_home')
 
+    from rotations.employee_watch_profile_changes import watch_profiles_on_date
+    from .watch_rule_views import watch_choices
+
+    watches = {code: seat['choice_label'] for code, seat in watch_choices().items()}
+    watches['none'] = 'Вахта не определена'
+    watch = request.GET.get('watch', '').strip()
+    if watch not in watches:
+        watch = ''
     employees = (
         personnel_only(Employee.objects.all())
-        .select_related('personnel_position', 'contractor_organization')
+        .select_related('personnel_position', 'contractor_organization', 'work_schedule',
+                        'personnel_department', 'watch_composition')
         .prefetch_related('accesses__role')
         .order_by('full_name')
     )
@@ -3482,6 +3491,14 @@ def system_admin_employees_view(request):
         employees = employees.filter(personnel_position_id=int(personnel_position))
     if query:
         employees = employees.filter(full_name__icontains=query)
+    # Resolve the same dated profile as the employee card, once for the whole list.
+    employees = list(employees)
+    profiles = watch_profiles_on_date(timezone.localdate(), [employee.pk for employee in employees])
+    for employee in employees:
+        profile = profiles.get(employee.pk)
+        employee.admin_watch = profile.watch_seat if profile and profile.watch_seat in WATCH_LABELS else 'none'
+    if watch:
+        employees = [employee for employee in employees if employee.admin_watch == watch]
     employees = attach_application_presence(employees)
 
     return render(
@@ -3490,6 +3507,8 @@ def system_admin_employees_view(request):
         {
             'access': access,
             'employees': employees,
+            'watch_choices': watches.items(),
+            'selected_watch': watch,
             'statuses': Employee.Status.choices,
             'access_statuses': EmployeeAccess.Status.choices,
             'roles': Role.objects.filter(is_active=True).order_by('name'),
@@ -3513,7 +3532,7 @@ def system_admin_employees_view(request):
             'selected_personnel_position': personnel_position,
             'selected_employment_type': employment_type,
             'selected_contractor_organization': contractor_organization,
-            'query': query,
+            'query': query or request.GET.get('live_q', '').strip(),
         },
     )
 

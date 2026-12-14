@@ -33,7 +33,7 @@ def _watch_choice_label(watch, person):
     return f'{watch} · {surname}'
 
 
-def _watch_choices():
+def watch_choices():
     choices = {}
     for code, watch in WATCH_LABELS.items():
         person = seat_holder(code)
@@ -125,7 +125,7 @@ def system_admin_watch_rules_view(request):
                       f'{title} — действующее назначение уже совпадает с выбранным.')
             messages.success(request, notice)
             return redirect(reverse('system_admin_watch_rules') + '?' + urlencode({'date': day.isoformat()}) + '#rule-' + code)
-    choices = _watch_choices()
+    choices = watch_choices()
     labels = {code: seat['choice_label'] for code, seat in choices.items()}
     return render(request, 'users/system_admin_watch_rules.html', {
         'access': access, 'day': day, 'editor': editor, 'schedule_rows': _schedule_rows(editor, labels), 'seats': choices.values(),

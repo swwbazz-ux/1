@@ -9,6 +9,7 @@
          data-employee-id="{{ employee.id }}"
          data-detail-url="{{ employee_detail_url }}"
          data-employee-name="{{ employee.full_name }}"
+         data-watch="{{ employee.admin_watch }}"
          data-employee-status="{{ employee.get_status_display }}"
          data-employee-status-code="{{ employee.status }}"
          data-access-status="{% with primary_access=employee.accesses.all.0 %}{% if primary_access %}{{ primary_access.get_status_display }}{% else %}Нет доступа{% endif %}{% endwith %}"

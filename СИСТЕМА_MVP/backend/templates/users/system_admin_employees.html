@@ -7,7 +7,7 @@
 {% include "users/includes/system_admin_workspace_styles.html" %}
 <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
 <link rel="stylesheet" href="{% static 'css/oup-responsive-layout-v2.css' %}?v=20260718-2">
-<link rel="stylesheet" href="{% static 'css/admin-employee-filters-v1.css' %}?v=20260901-1">
+<link rel="stylesheet" href="{% static 'css/admin-employee-filters-v1.css' %}?v=20261215-1">
 {% endblock %}
 
 {% block body %}
@@ -58,6 +58,15 @@
             <div class="field admin-search-field">
                 <label for="employee-search">Поиск по ФИО</label>
                 <input id="employee-search" name="q" value="{{ query }}" placeholder="Введите ФИО" autocomplete="off" data-auto-filter-search>
+            </div>
+            <div class="field select-field">
+                <label for="employee-watch">Вахта по графику</label>
+                <select id="employee-watch" name="watch">
+                    <option value="">Все вахты</option>
+                    {% for code, label in watch_choices %}
+                        <option value="{{ code }}" {% if selected_watch == code %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
             </div>
             <div class="field select-field">
                 <label for="employee-personnel-position">Кадровая должность</label>
@@ -136,12 +145,11 @@
         <div class="oup-register-list" data-employee-list>
             {% for employee in employees %}
                 {% include "users/includes/employee_register_row.html" with detail_url_name="system_admin_employee_detail" admin_employee_row=True %}
-            {% empty %}
-                <div class="oup-empty-state">
-                    <strong>Сотрудники не найдены</strong>
-                    <p>Измените фильтры или сбросьте их.</p>
-                </div>
             {% endfor %}
+            <div class="oup-empty-state" data-employee-empty {% if employees %}hidden{% endif %}>
+                <strong>Сотрудники не найдены</strong>
+                <p>Измените фильтры или сбросьте их.</p>
+            </div>
         </div>
     </section>
 
@@ -351,10 +359,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
     var filterForm = document.querySelector("[data-employee-filter-form]");
     var filterSearch = document.querySelector("[data-auto-filter-search]");
+    var watchFilter = document.getElementById("employee-watch");
+    var emptyList = document.querySelector("[data-employee-empty]");
     function submitFilterForm() {
         if (!filterForm) {
             return;
         }
+        // Keep the text filter local so clearing it can reveal the rest of this watch.
+        if (filterSearch) filterSearch.name = "live_q";
         if (filterForm.requestSubmit) {
             filterForm.requestSubmit();
         } else {
@@ -421,12 +433,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function applyLocalEmployeeSearch() {
         var query = filterSearch ? filterSearch.value.trim() : "";
+        var watch = watchFilter.value;
         var normalizedQuery = query.toLocaleLowerCase("ru-RU");
         var visibleCount = 0;
 
         rows.forEach(function (row) {
             var employeeSearch = row.dataset.employeeSearch || row.dataset.employeeName || "";
-            var matches = !normalizedQuery || employeeSearch.toLocaleLowerCase("ru-RU").indexOf(normalizedQuery) >= 0;
+            var matches = (!watch || row.dataset.watch === watch) &&
+                (!normalizedQuery || employeeSearch.toLocaleLowerCase("ru-RU").indexOf(normalizedQuery) >= 0);
             row.hidden = !matches;
             if (matches) {
                 visibleCount += 1;
@@ -437,19 +451,36 @@ document.addEventListener("DOMContentLoaded", function () {
         });
 
         updateEmployeeCount(visibleCount);
+        emptyList.hidden = visibleCount !== 0;
     }
 
     if (filterForm) {
         filterForm.querySelectorAll("select").forEach(function (select) {
-            select.addEventListener("change", submitFilterForm);
+            // A direct link with a watch already has a reduced list from the server.
+            if (select === watchFilter && !select.querySelector("option[selected]")) {
+                select.addEventListener("change", function () {
+                    applyLocalEmployeeSearch();
+                    var url = new URL(window.location.href);
+                    if (watchFilter.value) url.searchParams.set("watch", watchFilter.value);
+                    else url.searchParams.delete("watch");
+                    history.replaceState(history.state, "", url);
+                });
+            } else {
+                select.addEventListener("change", submitFilterForm);
+            }
         });
     }
 
     if (filterSearch) {
         applyLocalEmployeeSearch();
         filterSearch.addEventListener("input", function () {
-            applyLocalEmployeeSearch();
-        });
+            var url = new URL(window.location.href);
+            if (url.searchParams.has("live_q")) {
+                url.searchParams.delete("live_q");
+                history.replaceState(history.state, "", url);
+            }
+        }, {once: true});
+        filterSearch.addEventListener("input", applyLocalEmployeeSearch);
         filterSearch.addEventListener("keydown", function (event) {
             if (event.key === "Enter") {
                 event.preventDefault();
