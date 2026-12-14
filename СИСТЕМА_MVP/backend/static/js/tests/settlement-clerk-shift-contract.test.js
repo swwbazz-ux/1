@@ -17,7 +17,7 @@ const CSS = read("../../css/settlement-clerk.css");
 const JS = read("../settlement-clerk-shift.js");
 const MAP_JS = read("../settlement-clerk.js");
 
-test("search reveals the pending employee without confirming an arrival or confusing a namesake", () => {
+function searchFixture() {
     const opened = [];
     const row = (dataset) => ({
         dataset: {queueName: "Примеров Иван", ...dataset}, isConnected: true,
@@ -38,14 +38,65 @@ test("search reveals the pending employee without confirming an arrival or confu
             residentSearchName: value => value.toLowerCase(), mapList: {querySelectorAll: () => []},
             mapModeButtons: ["Вахта №2 · Косарев", "Вахта №1 · Арбузов"].map(title => ({querySelector: () => ({title})})),
             directoryResults: [{id: "employee:17"}, {id: "employee:18"}],
-            root: {querySelectorAll: () => choices, querySelector: selector => ({click: () => opened.push(selector)})},
+            root: {querySelectorAll: () => choices, querySelector: selector => ({selector, click: () => opened.push(selector)})},
         });
+    return {choices, row, lookup, choose, opened};
+}
+
+test("unverified Excel matches keep the schedule button and one search result in either order", () => {
+    const {lookup, choices, row} = searchFixture();
+    const outside = choices[1];
+    choices.push(row({queueKey: "excel-1", queueVerify: "true", queuePerson: "18", queueNumber: "78"}));
+    for (const query of ["78", "примеров"]) {
+        const matches = lookup(query);
+        assert.equal(matches.length, query === "78" ? 1 : 2);
+        const match = matches.find(item => item.choice === outside);
+        assert.equal(match.listButton.selector, "[data-preparation-watch-open]");
+        assert.match(match.context, /Вахта Косарева · Вне списка заезда .*сверьте с ОУП/);
+        choices.reverse();
+    }
+});
+
+test("Excel rows without a directory identity remain separate from namesakes", () => {
+    const {lookup, choices, row} = searchFixture();
+    choices.push(row({queueKey: "excel-1"}), row({queueKey: "excel-2"}));
+    assert.equal(lookup("примеров").length, 4);
+});
+
+test("search reveals the pending employee without confirming an arrival or confusing a namesake", () => {
+    const {lookup, choose, opened} = searchFixture();
     const matches = lookup("примеров");
     assert.equal(matches.length, 2);
     assert.equal(matches[0].context, "Вахта Косарева · Заезд не подтверждён · Бригада №3");
     assert.match(matches[1].context, /Вне списка заезда/);
     choose(matches[0]);
     assert.deepEqual(opened, ["[data-watch-pending-open]", "17"]);
+});
+
+test("vacancy button counts the whole active map independently of the visible floor", () => {
+    const total = {}, local = {};
+    const floor = {hidden: false, querySelector: key => key === "[data-free-bed-count]" ? local : null};
+    const bed = {dataset: {occupied: "false"}};
+    const room = {dataset: {transferStatus: "transferred"}, querySelectorAll: () => [bed]};
+    let otherFloors = 8;
+    const update = require("node:vm").runInNewContext(
+        MAP_JS.slice(MAP_JS.indexOf("function updateSelectionSummary("), MAP_JS.indexOf('root.querySelectorAll("[data-floor-legend-toggle]"')) + "updateSelectionSummary", {
+            floorSections: [floor], selectedFloorRooms: () => [room],
+            vacancyToggle: {querySelector: () => total},
+            mapList: {querySelectorAll(selector) {
+                assert.equal(selector, '[data-room-card][data-transfer-status="transferred"] [data-bed][data-occupied="false"]');
+                return {length: otherFloors + Number(bed.dataset.occupied === "false")};
+            }},
+        });
+    update();
+    assert.deepEqual([total.textContent, local.textContent], ["9", "1"]);
+    bed.dataset.occupied = "true";
+    update();
+    assert.deepEqual([total.textContent, local.textContent], ["8", "0"]);
+    floor.hidden = true;
+    otherFloors = 0;
+    update();
+    assert.equal(total.textContent, "0");
 });
 
 test("shift routes come from data attributes of the settlement root", () => {
@@ -177,9 +228,9 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.ok(mapIndex < watchIndex && watchIndex < prepIndex && prepIndex < shiftIndex);
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
     assert.equal(versionedScripts?.length, 8);
-    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v14-list-search/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v15-search-outline/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v8-search-profile/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v69-list-search/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v71-watch-vacancies/);
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
     assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v18-list-search">/);

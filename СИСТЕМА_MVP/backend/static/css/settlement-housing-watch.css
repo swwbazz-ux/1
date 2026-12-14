@@ -338,15 +338,22 @@
     border-color: var(--admin-red);
     background-color: var(--admin-red-soft);
     color: var(--admin-ink);
-    box-shadow: inset 0 0 0 1px var(--admin-red);
+    box-shadow: inset 0 0 0 1px var(--admin-red), 0 0 0 1px var(--admin-red);
 }
 @media (prefers-reduced-motion: no-preference) {
     .settlement-resident-lists .settlement-work-badge.is-search-list-match {
-        animation: settlement-list-pulse 1.6s ease-in-out infinite;
+        animation: settlement-list-pulse 1.4s ease-in-out infinite;
     }
 }
 @keyframes settlement-list-pulse {
-    50% { background-color: color-mix(in srgb, var(--admin-red) 32%, var(--admin-panel)); }
+    0%, 100% {
+        border-color: color-mix(in srgb, var(--admin-red) 45%, var(--admin-line));
+        box-shadow: inset 0 0 0 0 transparent, 0 0 0 0 transparent;
+    }
+    50% {
+        border-color: var(--admin-red);
+        box-shadow: inset 0 0 0 2px var(--admin-red), 0 0 0 2px var(--admin-red);
+    }
 }
 [data-watch-pending] .settlement-queue-row:focus-within {
     background: var(--admin-green-soft);

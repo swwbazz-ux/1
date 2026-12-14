@@ -615,6 +615,15 @@
     }
 
     function updateSelectionSummary() {
+        // The active watch contains all dormitories and floors, including hidden ones.
+        const vacancies = vacancyToggle?.querySelector("[data-vacancy-count]");
+        if (vacancies) {
+            const total = mapList.querySelectorAll(
+                '[data-room-card][data-transfer-status="transferred"] [data-bed][data-occupied="false"]'
+            ).length;
+            if (vacancies.textContent !== String(total)) vacancies.textContent = String(total);
+        }
+
         var floor = floorSections.find(function (section) { return !section.hidden; });
         if (!floor) return;
         var selectedRooms = selectedFloorRooms();
@@ -638,9 +647,6 @@
                 return bed.dataset.occupied !== "true";
             }).length;
         });
-
-        const vacancies = vacancyToggle?.querySelector("[data-vacancy-count]");
-        if (vacancies && vacancies.textContent !== String(freeBeds)) vacancies.textContent = String(freeBeds);
 
         var counts = {
             "selected-room-count": selectedRooms.length,
@@ -899,15 +905,32 @@
         const queueButton = root.querySelector("[data-preparation-queue-open]");
         var known = new Set();
         mapList.querySelectorAll('[data-occupied="true"]').forEach(bed => known.add(bed.dataset.occupantId));
+        // One employee can also be an unverified suggestion for an Excel row.
+        // Keep that warning, but never let a suggestion override their actual list.
+        const byEmployee = new Map();
+        const tokens = query.split(" ");
         root.querySelectorAll('[data-queue-key], [data-watch-person], [data-watch-status="return"]').forEach(choice => {
-            var data = choice.dataset;
+            const data = choice.dataset;
             const pending = data.watchStatus === "return";
             const employeeId = pending ? data.employee : data.queuePerson;
             if (employeeId) known.add(employeeId);
-            var name = residentSearchName(data.queueName);
-            var number = residentSearchName(data.queueNumber || "");
-            if (!query.split(" ").every(part => name.includes(part)) && !number.startsWith(query)) return;
-            var imported = Boolean(data.queueKey);
+            const name = residentSearchName(data.queueName);
+            const number = residentSearchName(data.queueNumber || "");
+            if (!tokens.every(part => name.includes(part)) && !number.startsWith(query)) return;
+            const imported = Boolean(data.queueKey);
+            const unverified = data.queueVerify === "true";
+            const priority = pending ? 3 : !imported ? 1 : unverified ? 0 : 2;
+            // Rows without a directory ID are separate, even when their names match.
+            const key = employeeId || choice;
+            const previous = byEmployee.get(key);
+            if (previous && previous.priority >= priority) {
+                previous.verify ||= unverified;
+                return;
+            }
+            byEmployee.set(key, {choice, employeeId, pending, imported, priority, verify: unverified || previous?.verify});
+        });
+        byEmployee.forEach(({choice, employeeId, pending, imported, verify}) => {
+            const data = choice.dataset;
             const row = choice.closest("[data-preparation-watch-row]")?.dataset;
             const profile = profiles.get("employee:" + employeeId);
             const watch = row?.watchLabel || profile?.watch_label;
@@ -917,7 +940,7 @@
             const details = [listName, brigade && "Бригада №" + brigade];
             if (watch) details.unshift(searchWatchLabel(watch));
             else if (profile) details.push("Вахта не определена");
-            if (data.queueVerify) details.push("сверьте с ОУП");
+            if (verify) details.push(imported ? "сверьте с ОУП" : "Совпадение в Excel · сверьте с ОУП");
             if (data.queueAssigned) details.push("подтвердить койку в плане");
             else if (!employeeId) details.push("требуется сверка");
             candidates.push({choice, listButton, pending, context: details.filter(Boolean).join(" · ")});
@@ -961,7 +984,7 @@
                 directoryStatus = "";
             } catch {
                 if (request !== directoryRequest) return;
-                directoryStatus = "Не удалось выполнить поиск по справочнику. Повторите поиск.";
+                directoryStatus = "Справочник недоступен. Поиск только по карте и спискам.";
             }
             refreshResidentSearch();
         }, 170);
