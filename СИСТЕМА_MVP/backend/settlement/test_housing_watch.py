@@ -1888,6 +1888,123 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self._reuse_layout(self._activate(outgoing))
         self.assertEqual(set(HousingPreparation.objects.get(state='draft').beds), {first})
 
+    def test_active_lists_follow_the_activated_board_and_only_change_its_holds(self):
+        board = self.create_board()
+        staff = [self.schedule_employee('schedule_12', 2, number=f'T-44{i}') for i in range(5)]
+        url = reverse('settlement_preparation_watch_status', args=[board.pk])
+        for person, action in zip(staff, ['sick', 'study', 'later', 'defer']):
+            result = self.client.post(url, {'employee': person.pk, 'revision': board.revision, 'action': action})
+            self.assertEqual(result.status_code, 200, result.content[:120])
+            board.refresh_from_db()
+        board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
+        board.save()
+        active = self._activate(board)
+        self._reuse_layout(active)
+        new = HousingPreparation.objects.get(state='draft')
+        snapshot = list(EmployeeBedOccupancy.objects.values())
+        page = self.client.get(reverse('settlement_map'))
+        counts = {group['code']: group['count'] for group in page.context['live_lists']}
+        for reason in ('sick', 'study', 'later', 'defer'):
+            self.assertEqual(counts[reason], 1)
+        self.assertGreaterEqual(counts['outside'], 1)
+        data = {'scope': 'active', 'employee': staff[0].pk, 'action': 'later',
+                'group': 'sick', 'revision': active.revision}
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        draft_url = reverse('settlement_preparation_watch_status', args=[new.pk])
+        self.assertEqual(self.client.post(draft_url, data).status_code, 404)
+        self.assertEqual(self.client.post(url, {**data, 'employee': self.person.pk}).status_code, 409)
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 200, response.content[:120])
+        self.assertEqual(response.json()['group'], 'later')
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        active.refresh_from_db()
+        self.assertEqual(active.arrival_decisions[str(staff[0].pk)]['housing_reason'], 'later')
+        page = self.client.get(reverse('settlement_map'))
+        counts = {group['code']: group['count'] for group in page.context['live_lists']}
+        self.assertEqual((counts['later'], counts['sick']), (2, 0))
+        data.update(revision=active.revision, action='return', group='later')
+        self.assertEqual(self.client.post(url, data).json()['group'], 'outside')
+        active.refresh_from_db()
+        new.refresh_from_db()
+        self.assertNotIn(str(staff[0].pk), active.arrival_decisions)
+        self.assertFalse(new.arrival_decisions)
+        self.assertEqual(active.beds, board.beds)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), snapshot)
+
+    def test_activated_arrivals_return_to_unsettled_and_unidentified_rows_stay_visible(self):
+        board = self.create_board()
+        person = self.schedule_employee('schedule_12', 2, number='T-431')
+        workbook = Workbook()
+        workbook.active.append(['ФИО', 'Таб. №'])
+        workbook.active.append([person.full_name, person.personnel_number])
+        workbook.active.append(['Неопознанный Тестовый Сотрудник', ''])
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+        self.client.post(reverse('next_housing_import') + '?source=arrivals', {
+            'action': 'preview', 'arrivals': SimpleUploadedFile('arrivals.xlsx', data.getvalue()),
+        })
+        board.refresh_from_db()
+        board.arrival_decisions = {str(person.pk): {'coming': None, 'housing_reason': 'study'}}
+        board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
+        board.save()
+        active = self._activate(board)
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        result = self.client.post(reverse('settlement_preparation_watch_status', args=[active.pk]), {
+            'scope': 'active', 'group': 'study', 'action': 'return', 'employee': person.pk, 'revision': active.revision,
+        })
+        self.assertEqual(result.json()['group'], 'unsettled')
+        page = self.client.get(reverse('settlement_map'))
+        self.assertContains(page, 'Неопознанный Тестовый Сотрудник')
+        self.assertEqual(page.context['unsettled_employee_count'], 2)
+
+    def test_active_extensions_are_separate_from_the_next_arrival(self):
+        board = self.create_board()
+        self.extension_upload(board, [[self.person.full_name, board.arrival_until, 'согласован',
+                                       self.person.personnel_number]])
+        board.refresh_from_db()
+        board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
+        board.save()
+        active = self._activate(board)
+        self._reuse_layout(active)
+        draft = HousingPreparation.objects.get(state='draft')
+        url = reverse('next_housing_import') + f'?source=extensions&active={active.pk}'
+        page = self.client.get(url)
+        self.assertContains(page, f'?mode=saved&amp;bed={self.beds[1].stable_id}')
+        self.assertEqual(page.context['preparation'].pk, active.pk)
+        self.assertEqual(self.client.get(reverse('settlement_map')).context['active_extension_count'], 1)
+        data = {'preparation_id': active.pk, 'board_revision': active.revision,
+                'revision': page.context['extension_review']['revision'],
+                'employee': self.person.pk, 'index': 0, 'action': 'full_watch_extension'}
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        self.assertEqual(self.client.post(url, {**data, 'preparation_id': draft.pk}).status_code, 400)
+        result = self.client.post(url, data, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(result.status_code, 200, result.content[:180])
+        self.assertIn('Вся вахта', result.json()['html'])
+        self.assertIsNone(self.client.get(reverse('next_housing_import') + '?source=extensions').context['extension_review'])
+        draft.beds = {self.beds[2].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
+        draft.save()
+        self._activate(draft)
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+
+    def test_active_tab_keeps_live_controls_alongside_saved_layout(self):
+        board = self.create_board()
+        board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'night'}}
+        board.save()
+        self._activate(board)
+        page = self.client.get(reverse('settlement_map'))
+        self.assertContains(page, 'data-map-mode="current" aria-pressed="true" data-watch-drop-slot')
+        self.assertContains(page, 'data-map-mode="saved" aria-pressed="false"')
+        self.assertContains(page, 'План вахты · 1</button>')
+        html = page.content.decode()
+        current, saved = html.split('data-map-mode-panel="current">')[1].split('data-map-mode-panel="saved" hidden')
+        for action in ('data-vacancy-toggle', 'data-unsettled-panel-toggle', 'data-external-residents-toggle',
+                       'data-watch-extensions', 'data-settlement-search', 'data-bed-id='):
+            self.assertIn(action, current)
+        self.assertIn(self.stay.resident.employee.full_name, current)
+        self.assertIn(self.person.full_name, saved.split('data-map-mode-panel="next"')[0])
+
     def test_activation_requires_confirmation_and_preserves_cohabitants(self):
         board = self.create_board()
         self.client.post(reverse('settlement_preparation_bed', args=[board.pk]), {

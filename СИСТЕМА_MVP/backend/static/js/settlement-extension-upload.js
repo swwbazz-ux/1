@@ -92,7 +92,8 @@
             data.bed && "Койка " + data.bed + " останется за сотрудником.",
             data.bed && item.querySelector("[data-extension-leave]") && "Если сотрудник уезжает, выберите «На межвахту».",
         ].filter(Boolean).join(" ") : recover ? "Строка вернётся в список. Решение о заезде и койка сохранятся." : cancel ? [
-            "Продление в плане отменится.", data.bed && "Освободится койка " + data.bed + ".",
+            "Продление в плане отменится.", data.bed && "В плане освободится койка " + data.bed + ".",
+            new URLSearchParams(location.search).has("active") && "Фактический выезд оформляется отдельно на карте.",
             item.hasAttribute("data-arriving") && "Человек также есть в списке заезда. Проверьте, что он уезжает.",
             "Действующее расселение сохранится.",
         ].filter(Boolean).join(" ") : restore ? "Отметка о межвахте снимется. Койка автоматически не назначается." :
@@ -204,7 +205,10 @@
         const panel = find("#preparation-extensions");
         panel.inert = true;
         try {
-            const response = await fetch(location.pathname + "?source=extensions", {
+            const url = new URL(location.pathname + "?source=extensions", location.origin);
+            const active = new URLSearchParams(location.search).get("active");
+            if (active) url.searchParams.set("active", active);
+            const response = await fetch(url, {
                 method: "POST", body: data, headers: {"X-Requested-With": "XMLHttpRequest"},
             });
             if (response.redirected) throw new Error("Сессия истекла. Войдите заново.");

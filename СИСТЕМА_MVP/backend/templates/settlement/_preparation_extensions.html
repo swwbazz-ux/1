@@ -10,7 +10,7 @@
     <span role="alert" hidden></span>
   </form>
   {% if not extension_review or show_extension_upload %}
-  <h2 id="preparation-extensions-title">Кто остаётся на следующую вахту?</h2>
+  <h2 id="preparation-extensions-title">{% if preparation.state == 'active' %}Продлёнщики действующей вахты{% else %}Кто остаётся на следующую вахту?{% endif %}</h2>
   {% if extension_review %}<p>Новый Excel заменит весь список, включая добавленных вручную сотрудников, решения и даты. Удалённые строки из нового файла снова попадут в список. Назначенные койки и отметки о межвахте сохранятся.</p>{% endif %}
   {% if not extension_review %}<div class="ext-manual"><button type="button" class="arrival-import__primary ext-add" data-ext-add aria-haspopup="dialog"><span aria-hidden="true">＋</span>Добавить</button><span>Можно начать список без Excel</span></div>{% endif %}
   <ol class="arrival-import__steps" aria-label="Как загрузить продлёнщиков">
@@ -34,7 +34,7 @@
     <summary>Какие столбцы нужны в Excel?</summary>
     <p>ФИО, дата окончания продления и согласование. Если указаны только инициалы или есть тёзки, добавьте табельный номер из ОУП.</p>
   </details>
-  {% if extension_review %}<a class="arrival-import__secondary" href="{% url 'next_housing_import' %}?source=extensions">Вернуться к проверенному списку</a>{% endif %}
+  {% if extension_review %}<a class="arrival-import__secondary" href="{% url 'next_housing_import' %}?source=extensions{% if preparation.state == 'active' %}&amp;active={{ preparation.pk }}{% endif %}">Вернуться к проверенному списку</a>{% endif %}
   {% else %}
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="ext-i-all" viewBox="0 0 24 24"><path d="M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M16 4a3.5 3.5 0 0 1 0 7 M18 14q4 1 4 6"/></symbol>
@@ -52,7 +52,7 @@
   <div class="ext-tools">
     <button type="button" class="arrival-import__primary ext-add" data-ext-add aria-haspopup="dialog"><span aria-hidden="true">＋</span>Добавить</button>
     <label class="ext-search"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-search"></use></svg><input type="search" data-ext-query placeholder="Фамилия или таб. №" aria-label="Поиск по фамилии или табельному номеру"></label>
-    <a class="ext-file" title="{{ extension_review.filename }}" href="{% url 'next_housing_import' %}?source=extensions&amp;upload=1"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-file"></use></svg>{% if extension_review.filename %}Заменить Excel{% else %}Загрузить Excel{% endif %}</a>
+    <a class="ext-file" title="{{ extension_review.filename }}" href="{% url 'next_housing_import' %}?source=extensions{% if preparation.state == 'active' %}&amp;active={{ preparation.pk }}{% endif %}&amp;upload=1"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-file"></use></svg>{% if extension_review.filename %}Заменить Excel{% else %}Загрузить Excel{% endif %}</a>
   </div>
   {% for message in messages %}<strong role="status">{{ message }}</strong>{% endfor %}
   {% if extension_error %}<p class="arrival-import__alert" role="alert">{{ extension_error }}</p>{% endif %}
@@ -90,8 +90,8 @@
         {% endif %}
       </div>
       <div class="ext-place{% if not row.bed_code and row.status != 'ready' and row.status != 'dates' and not row.also_arriving %} ext-no-place{% endif %}">
-        {% if row.bed_code %}<a title="Койка уже назначена · Показать на карте" href="{% url 'settlement_map' %}?mode=next&amp;bed={{ row.bed_code|urlencode }}&amp;resident={{ row.person.id }}"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-bed"></use></svg>{{ row.bed_label }}</a>
-        {% elif row.status == 'ready' %}<a class="arrival-import__primary" href="{% url 'settlement_map' %}?mode=next&amp;extension_person={{ row.person.id }}">Выбрать койку</a>
+        {% if row.bed_code %}<a title="Койка уже назначена · Показать на карте" href="{% url 'settlement_map' %}?mode={% if preparation.state == 'active' %}saved{% else %}next{% endif %}&amp;bed={{ row.bed_code|urlencode }}&amp;resident={{ row.person.id }}"><svg class="ext-icon" aria-hidden="true"><use href="#ext-i-bed"></use></svg>{{ row.bed_label }}</a>
+        {% elif row.status == 'ready' %}<a class="arrival-import__primary" href="{% url 'settlement_map' %}{% if preparation.state == 'active' %}?vacancies=1{% else %}?mode=next&amp;extension_person={{ row.person.id }}{% endif %}">{% if preparation.state == 'active' %}Свободные места{% else %}Выбрать койку{% endif %}</a>
         {% elif row.status == 'dates' %}<small>Сначала дата</small>
         {% elif row.also_arriving and row.status == 'review' %}<small>В списке заезда</small>
         {% else %}—{% endif %}

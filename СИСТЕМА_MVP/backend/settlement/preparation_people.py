@@ -32,6 +32,11 @@ def _identified_ids(rows):
     return ids
 
 
+def verified_arrival_ids(queue):
+    """Only identified employees can be moved between the live housing lists."""
+    return _identified_ids(queue.get('rows', ())) | _identified_ids(queue.get('held', ()))
+
+
 def preparation_excluded_people(queue):
     """IDs positively identified in arrival rows marked «Не заезжает»."""
     return _identified_ids(row for row in queue.get('excluded', ()) if not row.get('deputy_declined')) if queue else set()

@@ -15,7 +15,7 @@
     </div>
     <nav class="arrival-import__actions" aria-label="Действия с подготовительной картой">
       <a class="arrival-import__secondary" href="{% url 'next_housing_import' %}?source=choose">Другие данные</a>
-      <a class="arrival-import__secondary" href="{% url 'settlement_map' %}?mode=next">{% if import_source == 'extensions' and extension_review %}Показать на карте{% else %}Назад к карте{% endif %}</a>
+      <a class="arrival-import__secondary" href="{% url 'settlement_map' %}{% if preparation.state != "active" %}?mode=next{% endif %}">{% if import_source == 'extensions' and extension_review %}Показать на карте{% else %}Назад к карте{% endif %}</a>
     </nav>
   </header>
 
@@ -175,5 +175,5 @@
 {% endblock %}
 
 {% block clerk_scripts %}
-{% if import_source == 'extensions' %}<script defer src="{% static 'js/settlement-extension-upload.js' %}?v={{ static_asset_release }}-v5"></script>{% endif %}
+{% if import_source == 'extensions' %}<script defer src="{% static 'js/settlement-extension-upload.js' %}?v={{ static_asset_release }}-v6"></script>{% endif %}
 {% endblock %}

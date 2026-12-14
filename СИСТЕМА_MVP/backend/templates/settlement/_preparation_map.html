@@ -22,8 +22,13 @@
                 <input type="search" data-layout-room-search inputmode="numeric" placeholder="№" aria-label="Номер комнаты" autocomplete="off">
             </label>
             <label class="settlement-search-field">
-                <input type="search" data-layout-search placeholder="Фамилия / таб. №" aria-label="Поиск по сохранённым местам" autocomplete="off">
+                <input type="search" data-layout-search placeholder="Фамилия / таб. №" aria-label="Поиск по сохранённым местам" autocomplete="off"
+                       role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="{{ legend_prefix }}resident-matches">
             </label>
+            <div class="settlement-search-popup" data-resident-popup hidden>
+                <div id="{{ legend_prefix }}resident-matches" role="listbox" aria-label="Сохранённые места"></div>
+                <p role="status" hidden>В плане совпадений нет.</p>
+            </div>
         </div>
         <div class="settlement-resident-lists">
             <button type="button" class="settlement-vacancy-trigger" data-layout-vacancies aria-pressed="false"

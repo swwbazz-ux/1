@@ -2,6 +2,8 @@
         {% if editable %}data-preparation-bed="{{ bed.stable_id }}"{% else %}data-layout-bed="{{ bed.stable_id }}"{% endif %}
         data-preparation-place="КИС-{{ room.dormitory.number }} · {{ room.floor }} этаж · комната {{ room.number }} · {{ block.label }}{{ bed.position }}"
         data-preparation-person="{{ person.id|default:'' }}"
+        {% if person %}data-layout-category="{{ person.category_label }}" data-layout-position="{{ person.position_label }}"
+        data-layout-work="{{ person.assignment_label }}"{% if person.external_id %} data-layout-external="{{ person.external_id }}"{% endif %}{% endif %}
         data-preparation-name="{{ person.name|default:'' }}"
         data-preparation-number="{{ person.personnel_number|default:'' }}"
         data-preparation-shift="{{ person.shift|default:'' }}"

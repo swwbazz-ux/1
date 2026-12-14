@@ -125,6 +125,21 @@
                 ? selected.querySelector("h2").textContent + " · комната " + item.dataset.layoutRoom
                 : item.dataset.preparationName + " · " + item.dataset.preparationPlace) + more;
         }
+        map.addEventListener("settlement:show-layout-bed", ({detail: bed}) => {
+            if (!people.includes(bed)) return;
+            clearSearch();
+            search.value = bed.dataset.preparationName;
+            matches = [bed];
+            index = 0;
+            bed.classList.add("is-layout-match");
+            showMatch();
+        });
+        const params = new URLSearchParams(location.search);
+        if (params.get("mode") === "saved" && !map.closest("[data-map-mode-panel]").hidden && params.has("bed")) {
+            const bed = people.find(item => item.dataset.layoutBed === params.get("bed")
+                && item.dataset.preparationPerson === params.get("resident"));
+            if (bed) map.dispatchEvent(new CustomEvent("settlement:show-layout-bed", {detail: bed}));
+        }
         for (const input of [roomSearch, search]) {
             input.addEventListener("input", () => {
                 const query = normalize(input.value);
@@ -141,7 +156,7 @@
                 showMatch();
             });
             input.addEventListener("keydown", event => {
-                if (event.key === "Enter" && matches.length > 1) {
+                if (!event.defaultPrevented && event.key === "Enter" && matches.length > 1) {
                     event.preventDefault();
                     index = (index + 1) % matches.length;
                     showMatch();

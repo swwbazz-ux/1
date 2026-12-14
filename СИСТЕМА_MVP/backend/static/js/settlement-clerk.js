@@ -5,6 +5,7 @@
     if (!root) return;
 
     var listedExtensions = new Set(JSON.parse(root.querySelector('#settlement-listed-extension-ids')?.textContent || '[]').map(String));
+    const liveExtensions = new Set(JSON.parse(root.querySelector('#settlement-live-extension-ids')?.textContent || '[]').map(String));
 
     var state = {
         dormitory: "5",
@@ -131,6 +132,10 @@
     var planExcluded = root.querySelector("[data-plan-excluded]");
     var planHistory = root.querySelector("[data-plan-history]");
     var unsettledPanelToggles = Array.from(root.querySelectorAll("[data-unsettled-panel-toggle]"));
+    const liveButtons = Array.from(root.querySelectorAll("[data-live-list]"));
+    const liveFeedback = root.querySelector("[data-live-feedback]");
+    let liveGroup = "unsettled";
+    let liveSaving = false;
     var unsettledPanel = root.querySelector("[data-unsettled-panel]");
     var unsettledPanelClose = root.querySelector("[data-unsettled-panel-close]");
     var unsettledSearch = root.querySelector("[data-unsettled-search]");
@@ -327,14 +332,60 @@
         }
     }
 
+    function liveListButton(group) {
+        return group === "unsettled" ? unsettledPanelToggles[0]
+            : liveButtons.find(button => button.dataset.liveList === group);
+    }
+
+    async function changeLiveGroup(card, action) {
+        if (liveSaving || !action) return;
+        if (!controlHeld) {
+            liveFeedback.textContent = "Для изменения статуса нажмите «Начать работу» на карте.";
+            return;
+        }
+        liveSaving = true;
+        liveFeedback.textContent = "Сохраняем…";
+        try {
+            const response = await fetch(unsettledPanel.dataset.liveStatusUrl, {
+                method: "POST", headers: {"X-CSRFToken": csrfToken()}, credentials: "same-origin",
+                body: new URLSearchParams({scope: "active", group: card.dataset.liveGroup, action,
+                    employee: card.dataset.employeeId, revision: unsettledPanel.dataset.liveRevision}),
+            });
+            const payload = await response.json();
+            if (!response.ok || !payload.revision) throw new Error(payload.error || "Обновите карту.");
+            unsettledPanel.dataset.liveRevision = payload.revision;
+            card.dataset.liveGroup = payload.group;
+            for (const button of [...liveButtons, ...unsettledPanelToggles]) {
+                const group = button.dataset.liveList || "unsettled";
+                const counter = button.querySelector("b");
+                const total = unsettledEmployees.filter(row => row.dataset.liveGroup === group).length;
+                if (counter.dataset.actualCount !== undefined) counter.dataset.actualCount = total;
+                else counter.textContent = total;
+            }
+            renderUnsettledEmployees();
+            const list = liveListButton(payload.group);
+            liveFeedback.textContent = card.dataset.employeeName + " · " +
+                (list ? "теперь в списке «" + list.dataset.listTitle + "»" : "отметка снята");
+        } catch (error) {
+            liveFeedback.textContent = error.message || "Не удалось изменить список. Обновите карту.";
+        } finally {
+            liveSaving = false;
+        }
+    }
+
     function renderUnsettledEmployees() {
         var query = normalizeSearch(unsettledSearch ? unsettledSearch.value : "");
         var visible = 0;
         unsettledEmployees.forEach(function (card) {
             var searchMatch = !query || normalizeSearch(card.dataset.searchText).includes(query);
             var shiftMatch = unsettledShift === "all" || card.dataset.shift === unsettledShift;
-            card.hidden = !(searchMatch && shiftMatch);
+            card.hidden = !(searchMatch && shiftMatch && card.dataset.liveGroup === liveGroup);
             if (!card.hidden) {
+                const select = card.querySelector("[data-live-transfer]");
+                if (select) {
+                    for (const option of select.options) option.hidden = option.value === liveGroup;
+                    card.querySelector("[data-live-return]").hidden = ["unsettled", "outside"].includes(liveGroup);
+                }
                 visible += 1;
                 loadUnsettledEmployeePhoto(card);
             }
@@ -358,6 +409,7 @@
         });
         document.body.classList.remove("settlement-unsettled-panel-open");
         if (restoreFocus !== false && unsettledPanelTrigger) unsettledPanelTrigger.focus();
+        unsettledPanelTrigger?.setAttribute("aria-expanded", "false");
         unsettledPanelTrigger = null;
     }
 
@@ -365,6 +417,16 @@
         if (!unsettledPanel) return;
         closePanel();
         unsettledPanelTrigger = trigger || unsettledPanelToggles[0] || null;
+        liveGroup = trigger?.dataset.liveList || "unsettled";
+        if (liveFeedback) {
+            liveFeedback.textContent = "";
+            unsettledPanel.querySelector("h2").textContent = trigger.dataset.listTitle;
+            unsettledPanel.querySelector('[data-temporary-scope="unsettled"]').click();
+            unsettledPanel.querySelector(".settlement-temporary-scope").hidden = liveGroup !== "unsettled";
+            unsettledSearch.value = "";
+            unsettledShiftButtons.find(button => button.dataset.unsettledShiftFilter === "all").click();
+            trigger.setAttribute("aria-expanded", "true");
+        }
         unsettledPanel.hidden = false;
         unsettledPanel.setAttribute("aria-hidden", "false");
         unsettledPanelToggles.forEach(function (toggle) {
@@ -479,7 +541,7 @@
 
     function renderMapBed(bed) {
         var occupied = bed.dataset.occupied === "true";
-        bed.toggleAttribute("data-extension-listed", occupied && listedExtensions.has(bed.dataset.occupantId));
+        bed.toggleAttribute("data-extension-listed", occupied && (showingPreparation ? listedExtensions : liveExtensions).has(bed.dataset.occupantId));
         var unavailable = !isTransferredBed(bed) || Boolean(bed.disabled);
         var occupantName = shortPersonName(bed.dataset.occupantName);
         var shiftLabel = compactShiftLabel(bed.dataset.shiftLabel);
@@ -626,10 +688,10 @@
 
         const guestCount = root.querySelector("[data-preparation-external-count]");
         if (guestCount) {
-            guestCount.hidden = !showingPreparation;
-            if (showingPreparation) {
-                guestCount.textContent = mapList.querySelectorAll('[data-preparation-external]:not([data-preparation-external=""])').length;
-            }
+            guestCount.hidden = false;
+            guestCount.textContent = mapList.querySelectorAll(showingPreparation
+                ? '[data-preparation-external]:not([data-preparation-external=""])'
+                : '[data-bed][data-occupied="true"][data-occupant-id=""]').length;
         }
         var floor = floorSections.find(function (section) { return !section.hidden; });
         if (!floor) return;
@@ -871,6 +933,65 @@
         });
     }
 
+    function layoutMatches(map, query) {
+        if (!map || !query) return [];
+        const tokens = query.split(" ");
+        return Array.from(map.querySelectorAll("[data-layout-bed][data-preparation-name]")).filter(bed => {
+            const name = residentSearchName(bed.dataset.preparationName);
+            return name && (tokens.every(token => name.includes(token))
+                || residentSearchName(bed.dataset.preparationNumber).startsWith(query));
+        });
+    }
+
+    function describeLayoutBed(bed) {
+        const data = bed.dataset;
+        const shift = ["День", "Ночь"].includes(data.shiftLabel) ? data.shiftLabel : "";
+        return {name: data.preparationName, number: data.preparationNumber,
+            profile: searchProfile(data.layoutCategory, data.layoutPosition, data.layoutWork || shift),
+            context: "В плане · " + data.preparationPlace};
+    }
+
+    function revealLayoutBed(bed) {
+        bed.closest("[data-preparation-map]").dispatchEvent(new CustomEvent("settlement:show-layout-bed", {detail: bed}));
+    }
+
+    root.querySelectorAll("[data-preparation-map]").forEach(map => {
+        const input = map.querySelector("[data-layout-search]");
+        const render = bindSearchList(input, map.querySelector("[data-resident-popup]"), refresh, bed => {
+            input.blur();
+            revealLayoutBed(bed);
+        });
+        function refresh() {
+            render(layoutMatches(map, residentSearchName(input.value)), describeLayoutBed);
+        }
+        input.addEventListener("input", refresh);
+    });
+
+    // A current stay takes precedence over a saved bed for the same person, including external residents.
+    function currentCandidates(query) {
+        const known = new Set();
+        mapList.querySelectorAll('[data-occupied="true"]').forEach(({dataset: data}) => {
+            known.add(data.occupantId ? "employee:" + data.occupantId : "external:" + data.residentId);
+        });
+        const items = [];
+        const button = root.querySelector('[data-map-mode="saved"]');
+        for (const bed of layoutMatches(root.querySelector('[data-map-mode-panel="saved"]'), query)) {
+            const data = bed.dataset;
+            const key = data.preparationPerson ? "employee:" + data.preparationPerson : "external:" + data.layoutExternal;
+            if (known.has(key)) continue;
+            known.add(key);
+            items.push({layoutBed: bed, listButton: button});
+        }
+        for (const card of unsettledEmployees) {
+            const data = card.dataset;
+            if (!known.has("employee:" + data.employeeId) && residentSearchName(data.searchText).includes(query)) {
+                const listButton = liveListButton(data.liveGroup);
+                if (listButton) items.push({unsettled: card, listButton});
+            }
+        }
+        return items;
+    }
+
     function searchProfile(category, position, detail) {
         var profile = element("span", "settlement-search-profile");
         var badge = element("span", "settlement-queue-category", category || "Категория не указана");
@@ -1014,12 +1135,23 @@
         updateDirectoryQuery(showingPreparation && document.activeElement === residentFinder ? query : "");
         var items = residentMatches;
         if (showingPreparation && query) items = items.concat(preparationCandidates(query));
+        else if (activeMapMode === "current" && query) items = items.concat(currentCandidates(query));
         var directoryFeedback = root.querySelector("[data-preparation-search-status]");
         if (directoryFeedback) {
             directoryFeedback.hidden = !directoryStatus;
             directoryFeedback.textContent = directoryStatus;
         }
         renderResidentOptions(items, function (match) {
+            if (match.layoutBed) {
+                const labels = describeLayoutBed(match.layoutBed);
+                labels.context = "Только в плане · " + match.layoutBed.dataset.preparationPlace;
+                return labels;
+            }
+            if (match.unsettled) {
+                const data = match.unsettled.dataset;
+                return {name: data.employeeName, number: data.employeeNumber,
+                    context: match.listButton.dataset.listTitle + " · " + data.employeePosition};
+            }
             if (match.choice) {
                 var data = match.choice.dataset;
                 var plan = match.choice.querySelector("[data-plan-label]") ||
@@ -1061,6 +1193,18 @@
 
     function showResidentBed(match) {
         if (match.disabled) return;
+        if (match.layoutBed || match.unsettled) {
+            residentFinder.blur();
+            match.listButton.click();
+            if (match.layoutBed) {
+                revealLayoutBed(match.layoutBed);
+            } else {
+                unsettledSearch.value = match.unsettled.dataset.employeeName;
+                unsettledShiftButtons.find(button => button.dataset.unsettledShiftFilter === "all").click();
+                match.unsettled.scrollIntoView({block: "nearest"});
+            }
+            return;
+        }
         if (match.choice || match.person) {
             if (!showingPreparation || (match.choice && !match.choice.isConnected)) return refreshResidentSearch();
             residentFinder.blur();
@@ -1827,17 +1971,24 @@
         return parts.length === 3 ? parts[2] + "." + parts[1] + "." + parts[0] : value;
     }
 
-    const hasWatchLayout = Boolean(root.querySelector('[data-map-mode-panel="watch"]'));
+    const hasSavedLayout = Boolean(root.querySelector('[data-map-mode-panel="saved"]'));
     const hasReturnLayout = Boolean(root.querySelector("[data-return-layout]"));
 
     function exportMode() {
-        if (activeMapMode === "watch") return "watch";
+        if (activeMapMode === "saved") return "watch";
         if (activeMapMode === "next") return showingPreparation ? "next" : hasReturnLayout ? "return" : "";
         return "";
     }
 
     function setMapMode(mode) {
-        activeMapMode = mode === "watch" && hasWatchLayout ? "watch" : mode === "next" ? "next" : "current";
+        // Old links with mode=watch point to the active tab. Only an explicit saved link opens the snapshot.
+        const nextMode = mode === "saved" && hasSavedLayout ? "saved" : mode === "next" ? "next" : "current";
+        if (nextMode !== activeMapMode) {
+            if (!panel.hidden) closePanel();
+            if (openedResident) closeEmployeePanel(false);
+            if (unsettledPanel && !unsettledPanel.hidden) closeUnsettledPanel(false);
+        }
+        activeMapMode = nextMode;
         const showPreparation = Boolean(preparationFloors && activeMapMode === "next");
         if (showPreparation !== showingPreparation) {
             const previousFloor = floorSections.find(section => !section.hidden);
@@ -1848,8 +1999,6 @@
                 top: previousScroller.scrollTop,
                 behavior: "instant",
             };
-            if (!panel.hidden) closePanel();
-            if (openedResident) closeEmployeePanel();
             const source = showPreparation ? preparationFloors.content : currentFloors;
             const target = showPreparation ? currentFloors : preparationFloors.content;
             target.append(...mapList.childNodes);
@@ -1899,6 +2048,9 @@
                     delete count.dataset.actualCount;
                 }
             }
+        });
+        root.querySelectorAll("[data-live-list], [data-live-extensions]").forEach(button => {
+            button.hidden = activeMapMode !== "current";
         });
         const preparationQueue = root.querySelector("[data-preparation-queue-open]");
         const watchPeople = root.querySelector("[data-preparation-watch-open]");
@@ -3552,7 +3704,7 @@
         button.addEventListener("click", function () {
             setMapMode(button.dataset.mapMode);
             var url = new URL(window.location.href);
-            if (activeMapMode === "next" || hasWatchLayout) url.searchParams.set("mode", activeMapMode);
+            if (activeMapMode !== "current") url.searchParams.set("mode", activeMapMode);
             else url.searchParams.delete("mode");
             url.searchParams.delete("bed");
             window.history.replaceState({}, "", url.pathname + url.search + url.hash);
@@ -3576,13 +3728,17 @@
 
     document.addEventListener("keydown", function (event) {
         if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.isComposing
-            || (!showingPreparation && activeMapMode !== "current") || dragSourceBed || relocationSourceBed || moveSource
+            || dragSourceBed || relocationSourceBed || moveSource
             || !/^[0-9\p{L}]$/u.test(event.key)) return;
 
-        var input = /^\d$/.test(event.key) ? searchInput : residentFinder;
+        const layout = root.querySelector("[data-map-mode-panel]:not([hidden]) [data-preparation-map]");
+        if (!layout && !showingPreparation && activeMapMode !== "current") return;
+        const roomField = layout ? layout.querySelector("[data-layout-room-search]") : searchInput;
+        const personField = layout ? layout.querySelector("[data-layout-search]") : residentFinder;
+        var input = /^\d$/.test(event.key) ? roomField : personField;
         var target = event.target;
         if (!input || target === input) return;
-        var switchingSearch = quickSearchOrigin && (target === searchInput || target === residentFinder);
+        var switchingSearch = quickSearchOrigin && (target === roomField || target === personField);
         if (!(target instanceof HTMLElement) || target.isContentEditable
             || (!switchingSearch && target.closest('input, textarea, select, [role="textbox"], [role="combobox"], [role="listbox"], [role="menu"]'))
             || (!root.contains(target) && target !== document.body && target !== document.documentElement)) return;
@@ -4061,9 +4217,21 @@
     root.addEventListener("settlement:refresh-control", refreshControlState);
     if (controlAcquireButton) controlAcquireButton.addEventListener("click", acquireControl);
     if (controlReleaseButton) controlReleaseButton.addEventListener("click", releaseControl);
-    unsettledPanelToggles.forEach(function (toggle) {
+    [...unsettledPanelToggles, ...liveButtons].forEach(function (toggle) {
         toggle.addEventListener("click", toggleUnsettledPanel);
     });
+    if (liveFeedback) {
+        unsettledPanel.addEventListener("change", event => {
+            const transfer = event.target.closest("[data-live-transfer]");
+            if (!transfer) return;
+            changeLiveGroup(transfer.closest("[data-unsettled-employee]"), transfer.value);
+            transfer.value = "";
+        });
+        unsettledPanel.addEventListener("click", event => {
+            const button = event.target.closest("[data-live-return]");
+            if (button) changeLiveGroup(button.closest("[data-unsettled-employee]"), "return");
+        });
+    }
     if (unsettledPanelClose) {
         unsettledPanelClose.addEventListener("click", function () {
             closeUnsettledPanel(true);
@@ -4132,8 +4300,8 @@
     restoreMapSelection();
     applyFilters();
     var entryParams = new URLSearchParams(window.location.search);
-    setMapMode(entryParams.get("mode") || (entryParams.has("bed") ? "current" : "watch"));
-    if (showingPreparation && entryParams.get("vacancies") === "1") setVacancyFocus(true);
+    setMapMode(entryParams.get("mode"));
+    if ((showingPreparation || activeMapMode === "current") && entryParams.get("vacancies") === "1") setVacancyFocus(true);
     var requestedBed = entryParams.get("bed");
     if (requestedBed && showingPreparation) {
         const plannedBed = mapList.querySelector('[data-preparation-bed="' + CSS.escape(requestedBed) + '"]');

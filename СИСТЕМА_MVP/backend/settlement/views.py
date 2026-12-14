@@ -94,7 +94,7 @@ from .preparation_extensions import (
     preparation_extension_storage, read_preparation_extensions,
     update_extension_dates,
 )
-from .preparation_people import WATCH_GROUPS
+from .preparation_people import WATCH_GROUPS, verified_arrival_ids
 from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
 from .current_housing_export import build_current_housing_export, build_housing_list_text, build_housing_word_export
 from .watch_templates import active_template_periods, save_preparation_template, save_watch_template, store_watch_snapshot
@@ -1046,8 +1046,46 @@ def _employee_profiles(employees, *, moment, settlement_date=None):
     return profiles
 
 
-def _unsettled_employee_cards(moment):
+def _live_watch_members(board, moment, queue, roster_ids):
+    """Return one housing list per employee. An active plan is not a check-in."""
+    outside = {person['id'] for person in preparation_watch_people(board, queue)}
+    verified = verified_arrival_ids(queue)
+    occupied = set(EmployeeBedOccupancy.objects.filter(
+        effective_occupancy_at_q(moment),
+    ).values_list('resident__employee_id', flat=True))
+    excluded = preparation_excluded_people(queue)
+    waiting = (roster_ids | verified) - occupied - excluded
+    groups = dict.fromkeys(outside - occupied, 'outside')
+    groups.update(dict.fromkeys(waiting, 'unsettled'))
+    for key, decision in board.arrival_decisions.items():
+        pk = int(key)
+        if decision['coming'] is False:
+            groups.pop(pk, None)
+        elif decision['coming'] is None:
+            # Keep explicit holds even if the schedule has changed since activation.
+            reason = decision.get('housing_reason')
+            groups[pk] = reason if reason in WATCH_GROUPS else 'defer'
+    return groups
+
+
+def _unsettled_employee_cards(moment, board=None):
     employees = list(unsettled_current_roster_employees(moment))
+    groups, unresolved = {}, []
+    if board:
+        queue = preparation_queue(board) or {}
+        groups = _live_watch_members(board, moment, queue, {e.pk for e in employees})
+        for row in queue.get('rows', ()):
+            if not row['employee'] or row['verify_identity']:
+                # Keep the original arrival visible, but do not change a guessed employee's status.
+                name, number = row['name'], row.get('excel_number') or ''
+                unresolved.append({
+                    'id': '', 'full_name': name, 'initials': _person_initials(name), 'personnel_number': number,
+                    'position_label': 'Сверьте ФИО и табельный номер в списке заезда',
+                    'live_group': 'unsettled', 'search_text': f'{name} {number}'.casefold(), 'can_hold': False,
+                })
+        employees = list(Employee.objects.filter(
+            pk__in=groups, is_active=True, status=Employee.Status.ACTIVE,
+        ).select_related('personnel_position', 'watch_composition').order_by('full_name', 'pk'))
     profiles = _employee_profiles(employees, moment=moment)
     return [
         {
@@ -1063,7 +1101,9 @@ def _unsettled_employee_cards(moment):
                 '',
             ),
             'photo_url': profiles[employee.pk]['photo_url'],
-            'watch_composition_label': employee.watch_composition.name,
+            'watch_composition_label': employee.watch_composition.name if employee.watch_composition_id else '',
+            'live_group': groups.get(employee.pk, 'unsettled'),
+            'can_hold': bool(board and not board.arrival_decisions.get(str(employee.pk), {}).get('coming')),
             'search_text': ' '.join(
                 filter(
                     None,
@@ -1072,7 +1112,7 @@ def _unsettled_employee_cards(moment):
             ).casefold(),
         }
         for employee in employees
-    ]
+    ] + unresolved
 
 
 def _resident_work_display(resident, occupancy, profile, *, from_excel):
@@ -1731,6 +1771,19 @@ def next_housing_import_view(request):
     changing_extension = editing_extension or action in ('cancel_extension', 'restore_extension', 'add_extension')
     if uploading_extensions or saving_dates or changing_extension:
         source = 'extensions'
+    extension_url = reverse('next_housing_import') + '?source=extensions'
+    active_extensions = 'active' in request.GET
+    if active_extensions:
+        if source != 'extensions' or (request.method == 'POST' and not (
+            uploading_extensions or saving_dates or changing_extension
+        )):
+            return HttpResponse('Откройте список продлёнщиков с карты.', status=400)
+        board = HousingPreparation.objects.select_related('incoming_deputy').filter(
+            state=HousingPreparation.State.ACTIVE,
+        ).first()
+        if not board or request.GET['active'] != str(board.pk):
+            return HttpResponse('Вахта изменилась. Откройте список с карты.', status=409)
+        extension_url += f'&active={board.pk}'
     extension_form = PreparationExtensionWorkbookForm(
         request.POST if uploading_extensions else None,
         request.FILES if uploading_extensions else None,
@@ -1747,12 +1800,16 @@ def next_housing_import_view(request):
             payload = file.read(MAX_FILE_SIZE + 1)
             rows = read_preparation_extensions(payload, board.arrival_from)
             extension_storage = preparation_extension_storage(board)
-            with extension_storage.locked():
+            with extension_storage.locked(), transaction.atomic():
+                if active_extensions:
+                    lock_settlement_write_lease(control_context=_auto_settlement_control_context(request, access), using='default')
+                if not HousingPreparation.objects.select_for_update().filter(pk=board.pk, state=board.state).exists():
+                    raise ValidationError('Вахта изменилась. Откройте список с карты.')
                 extension_storage.save(
                     CurrentHousingDraft.from_workbook(file.name, payload, board.arrival_from)
                     .with_review({'extensions': rows})
                 )
-            return redirect(reverse('next_housing_import') + '?source=extensions')
+            return redirect(extension_url)
     except ValidationError as exc:
         extension_error = ' '.join(exc.messages)
         extension_status = 400
@@ -1777,7 +1834,7 @@ def next_housing_import_view(request):
     try:
         with storage.locked():
             draft = storage.load()
-            if draft is None and board and source != 'previous':
+            if draft is None and board and source != 'previous' and not active_extensions:
                 draft = legacy.load()
             if source == 'arrivals' and board:
                 saved_previous = previous_storage.load()
@@ -1786,8 +1843,10 @@ def next_housing_import_view(request):
                     raise ValidationError('Карта следующего заезда изменилась. Откройте свежий список.')
                 extension_storage = preparation_extension_storage(board)
                 with extension_storage.locked(), transaction.atomic():
+                    if active_extensions:
+                        lock_settlement_write_lease(control_context=_auto_settlement_control_context(request, access), using='default')
                     current = HousingPreparation.objects.select_for_update().filter(
-                        pk=board.pk, state=HousingPreparation.State.DRAFT,
+                        pk=board.pk, state=board.state,
                     ).first()
                     if not current:
                         raise ValidationError('Карта следующего заезда изменилась. Откройте свежий список.')
@@ -1821,7 +1880,7 @@ def next_housing_import_view(request):
                             }, request=request,
                         )})
                 messages.success(request, message)
-                return redirect(reverse('next_housing_import') + '?source=extensions')
+                return redirect(extension_url)
             if uploading and form.is_valid():
                 file = form.cleaned_data['workbook']
                 arrivals = form.cleaned_data['arrivals']
@@ -2009,6 +2068,22 @@ def settlement_watch_template_detail_view(request, template_id):
     })
 
 
+def _watch_extension_people(board, today):
+    if not board:
+        return (), []
+    try:
+        draft = preparation_extension_storage(board).load()
+        arrivals = preparation_import_storage(board).load() if draft else None
+        review = preparation_extension_review(board, draft, arrivals)
+    except OSError:
+        return (), None
+    rows = review['rows'] if review else ()
+    return rows, [
+        row['person']['id'] for row in rows
+        if row['listed'] and (not row['ends_on'] or row['ends_on'] >= today)
+    ]
+
+
 @require_GET
 def settlement_map_view(request):
     access = settlement_clerk_access_from_request(request)
@@ -2057,19 +2132,11 @@ def settlement_map_view(request):
     preparation = preparation_context(rooms, employee_photo_url=_employee_photo_url)
     board = preparation['draft']
     queue = preparation_queue(board)
-    extension_board = board or preparation['active']
-    try:
-        extension_draft = preparation_extension_storage(extension_board).load() if extension_board else None
-        arrivals = preparation_import_storage(board).load() if board and extension_draft else None
-    except OSError:
-        extension_draft = arrivals = None
-    extension_review = preparation_extension_review(extension_board, extension_draft, arrivals)
-    extension_rows = extension_review['rows'] if extension_review else ()
     today = production_work_date(moment)
-    listed_extension_ids = [
-        row['person']['id'] for row in extension_rows
-        if row['listed'] and (not row['ends_on'] or row['ends_on'] >= today)
-    ]
+    active_board = preparation['active']
+    extension_rows, listed_extension_ids = _watch_extension_people(board, today)
+    _, active_ids = _watch_extension_people(active_board, today)
+    active_extension_count = len(active_ids) if active_ids is not None else '—'
     requested_extension = request.GET.get('extension_person')
     extension_pick = next((
         row['person'] for row in extension_rows
@@ -2095,7 +2162,12 @@ def settlement_map_view(request):
         if room.is_transferred
     )
     roster_resolution = current_roster_resolution(moment)
-    unsettled_employees = _unsettled_employee_cards(moment)
+    unsettled_employees = _unsettled_employee_cards(moment, active_board)
+    live_counts = Counter(card['live_group'] for card in unsettled_employees)
+    live_lists = [
+        {'code': code, 'label': label, 'count': live_counts[code]}
+        for code, label in {'outside': 'Вне списка заезда', **WATCH_GROUPS}.items()
+    ] if active_board else []
 
     return render(
         request,
@@ -2108,7 +2180,8 @@ def settlement_map_view(request):
             'housing_watches': watch_map_context(moment, excel_template_id=request.GET.get('excel_template')),
             'housing_preparation': preparation,
             'preparation_queue': queue,
-            'listed_extension_ids': listed_extension_ids,
+            'listed_extension_ids': listed_extension_ids or [],
+            'live_extension_ids': (active_ids if active_board else listed_extension_ids) or [],
             'extension_pick': extension_pick,
             **_preparation_watch_context(board, queue),
             'clerk_admin_login_available': (
@@ -2133,7 +2206,9 @@ def settlement_map_view(request):
                 if value in NEW_SETTLEMENT_ASSIGNMENT_TYPES
             ),
             'unsettled_employees': unsettled_employees,
-            'unsettled_employee_count': len(unsettled_employees),
+            'unsettled_employee_count': live_counts['unsettled'],
+            'live_lists': live_lists,
+            'active_extension_count': active_extension_count,
             'unsettled_roster_available': roster_resolution['has_unambiguous'],
             'unsettled_roster_ambiguous': roster_resolution['has_ambiguous'],
             'auto_settlement_preview_form': preview_form,
@@ -2198,6 +2273,50 @@ def _preparation_watch_fragment(board, queue):
     return render_to_string('settlement/_preparation_watch_lists.html', _preparation_watch_context(board, queue))
 
 
+def _change_live_watch_status(request, access, board_id, employee, action):
+    if len(employee) > 19 or str(int(employee)) != employee or int(employee) >= 2**63:
+        return JsonResponse({'error': 'Проверьте сотрудника.'}, status=400)
+    pk = int(employee)
+    board = get_object_or_404(HousingPreparation, pk=board_id, state=HousingPreparation.State.ACTIVE)
+    storage = preparation_import_storage(board)
+    try:
+        with storage.locked(), transaction.atomic():
+            control = _auto_settlement_control_context(request, access)
+            lock_settlement_write_lease(control_context=control, using='default')
+            board = HousingPreparation.objects.select_for_update().get(pk=board.pk)
+            if board.state != HousingPreparation.State.ACTIVE or request.POST.get('revision') != str(board.revision):
+                raise ValidationError('Действующая вахта изменилась. Обновите карту.')
+            decision = board.arrival_decisions.get(employee)
+            if decision and decision['coming'] is not None:
+                raise ValidationError('Заезд уже отмечен в расстановке.')
+            moment = timezone.now()
+            roster = set(unsettled_current_roster_employees(moment).values_list('pk', flat=True))
+            arrivals = storage.load()
+            queue = preparation_queue(board, arrivals) if arrivals else {}
+            members = _live_watch_members(board, moment, queue or {}, roster)
+            if (pk not in members or members[pk] != request.POST.get('group') or
+                    not Employee.objects.filter(pk=pk, is_active=True, status=Employee.Status.ACTIVE).exists()):
+                raise ValidationError('Список изменился. Обновите карту.')
+            if action == 'return':
+                if not decision:
+                    raise ValidationError('Сотрудник уже возвращён.')
+                del board.arrival_decisions[employee]
+                queue = preparation_queue(board, arrivals) if arrivals else {}
+                group = _live_watch_members(board, moment, queue or {}, roster).get(pk, '')
+            else:
+                board.arrival_decisions[employee] = {
+                    'coming': None, 'housing_reason': action, 'actor': access.pk, 'at': moment.isoformat(),
+                }
+                group = action
+            board.revision += 1
+            board.save(update_fields=['arrival_decisions', 'revision'])
+    except ValidationError as error:
+        return JsonResponse({'error': ' '.join(error.messages)}, status=409)
+    except OSError:
+        return JsonResponse({'error': 'Список заезда недоступен. Повторите попытку.'}, status=503)
+    return JsonResponse({'revision': board.revision, 'group': group})
+
+
 @require_POST
 def settlement_preparation_watch_status_view(request, board_id):
     access = settlement_clerk_access_from_request(request)
@@ -2207,6 +2326,8 @@ def settlement_preparation_watch_status_view(request, board_id):
     action = request.POST.get('action')
     if action not in (*WATCH_GROUPS, 'return') or not (employee.isascii() and employee.isdecimal()):
         return JsonResponse({'error': 'Проверьте сотрудника и действие.'}, status=400)
+    if request.POST.get('scope') == 'active':
+        return _change_live_watch_status(request, access, board_id, employee, action)
     board = get_object_or_404(HousingPreparation, pk=board_id, state=HousingPreparation.State.DRAFT)
     storage = preparation_import_storage(board)
     try:

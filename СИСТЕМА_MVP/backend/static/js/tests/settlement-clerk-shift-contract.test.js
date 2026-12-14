@@ -84,6 +84,25 @@ test("search reveals the pending employee without confirming an arrival or confu
     assert.deepEqual(opened, ["[data-watch-pending-open]", "17"]);
 });
 
+test("live search uses occupied beds before saved places, keeping distinct namesakes and their lists", () => {
+    const saved = [1, 2].map(id => ({dataset: {preparationPerson: String(id), preparationName: "Семёнов И.", preparationNumber: "90" + id}}));
+    const query = require("node:vm").runInNewContext(
+        MAP_JS.slice(MAP_JS.indexOf("function layoutMatches("), MAP_JS.indexOf("function describeLayoutBed(")) +
+        MAP_JS.slice(MAP_JS.indexOf("function currentCandidates("), MAP_JS.indexOf("function searchProfile(")) + "currentCandidates", {
+            root: {querySelector: () => ({querySelectorAll: () => saved})},
+            mapList: {querySelectorAll: () => [{dataset: {occupantId: "1"}}]},
+            residentSearchName: s => s.toLowerCase().replace(/ё/g, "е"),
+            unsettledEmployees: [{dataset: {employeeId: "3", searchText: "Семенов А. 903", liveGroup: "sick"}}],
+            liveListButton: code => code,
+        });
+    const results = query("семенов");
+    assert.equal(results.length, 2);
+    assert.equal(results[0].layoutBed, saved[1]);
+    assert.equal(results[1].listButton, "sick");
+    assert.equal(query("902")[0].layoutBed, saved[1]);
+    assert.equal(query("901").length, 0);
+});
+
 test("vacancy button counts the whole active map independently of the visible floor", () => {
     const total = {}, local = {};
     const floor = {hidden: false, querySelector: key => key === "[data-free-bed-count]" ? local : null};
@@ -264,12 +283,12 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.ok(mapIndex < watchIndex && watchIndex < prepIndex && prepIndex < shiftIndex);
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
     assert.equal(versionedScripts?.length, 8);
-    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v18-compact-layout/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v19-layout-search/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v8-search-profile/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v75-watch-layout/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v76-live-watch/);
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
-    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v22-compact-layout">/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v23-layout-search">/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v41-shared-map/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v40/);
 });
