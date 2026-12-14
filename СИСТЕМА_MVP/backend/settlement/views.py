@@ -2107,10 +2107,8 @@ def _watch_extension_people(board, today):
     except OSError:
         return (), None
     rows = review['rows'] if review else ()
-    return rows, [
-        row['person']['id'] for row in rows
-        if row['listed'] and (not row['ends_on'] or row['ends_on'] >= today)
-    ]
+    listed = [row for row in rows if row['listed'] and (not row['ends_on'] or row['ends_on'] >= today)]
+    return listed, [row['person']['id'] for row in listed]
 
 
 @require_GET
@@ -2158,18 +2156,27 @@ def settlement_map_view(request):
         room.anchor_types = anchor_types_by_room.get(room.pk, frozenset())
     if auto_settlement_preview is not None:
         _attach_auto_settlement_preview(rooms, auto_settlement_preview)
-    preparation = preparation_context(rooms, employee_photo_url=_employee_photo_url)
+    preview_key = request.GET.get('preview_next_plan')
+    preparation = preparation_context(rooms, employee_photo_url=_employee_photo_url, preview_next=preview_key is not None)
     board = preparation['draft']
+    next_map = board or preparation['returning']
+    if preview_key is not None:
+        # Never substitute a different watch after a concurrent activation.
+        owner = board or preparation['active']
+        if not next_map or not owner or preview_key != f'{owner.state}-{owner.pk}':
+            return HttpResponse('Вахты изменились. Обновите карту.', status=409)
+        return render(request, 'settlement/_preparation_map.html', {
+            'board': next_map, 'dormitories': _dormitory_views(rooms), 'legend_prefix': 'incoming-',
+        })
     queue = preparation_queue(board)
     today = production_work_date(moment)
     active_board = preparation['active']
     extension_rows, listed_extension_ids = _watch_extension_people(board, today)
-    _, live_extension_ids = _watch_extension_people(active_board, today)
+    live_rows, live_extension_ids = _watch_extension_people(active_board, today)
     watch_extensions = _clerk_map_extension_state(rooms, moment, cases=extension_cases)
     active_extension_count = len(live_extension_ids) if live_extension_ids is not None else '—'
     if not active_board:
         active_extension_count = len(watch_extensions['entries'])
-    next_map = board or preparation['returning']
     next_lists = _preparation_watch_context(next_map, queue if board else {})
     live_board = active_board
     status_error = ''
@@ -2227,6 +2234,10 @@ def settlement_map_view(request):
             'next_map': next_map,
             'preparation_queue': queue,
             'listed_extension_ids': listed_extension_ids or [],
+            'next_extensions': extension_rows,
+            'active_extensions': live_rows,
+            'active_extensions_available': live_extension_ids is not None,
+            'next_extensions_available': listed_extension_ids is not None,
             'live_extension_ids': live_extension_ids or [],
             'live_board_id': (active_board or board).pk if live_board else None,
             'live_revision': live_board.revision if live_board else None,

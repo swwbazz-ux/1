@@ -57,7 +57,7 @@
         return totalFree;
     }
 
-    root.querySelectorAll("[data-preparation-map]").forEach((map) => {
+    function bindLayout(map) {
         const sections = Array.from(map.querySelectorAll("[data-preparation-floor]"));
         if (!sections.length) return;
         const dorms = map.querySelectorAll("[data-layout-dorm]");
@@ -169,7 +169,9 @@
                 }
             });
         }
-    });
+    }
+    root.querySelectorAll("[data-preparation-map]").forEach(bindLayout);
+    root.addEventListener("settlement:bind-layout", event => bindLayout(event.detail));
 
     const dialog = root.querySelector("[data-preparation-dialog]");
     if (dialog) {
@@ -843,6 +845,8 @@
                 dialog.dataset.bedsFingerprint = payload.beds_fingerprint;
                 root.querySelector("[data-preparation-confirm-revision]").value = payload.revision;
                 root.querySelector("[data-preparation-confirm-count]").textContent = payload.assigned;
+                const planCount = root.querySelector("[data-next-plan] span");
+                if (planCount) planCount.textContent = payload.assigned;
                 dialog.close();
                 if (!queueSelection) notifyMap(person ? "Койка сохранена в плане." : "Койка освобождена в плане.");
                 if (queue && payload.remaining !== null && payload.queue_rows) {

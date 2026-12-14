@@ -631,6 +631,16 @@ dialog[data-return-layout] .settlement-preparation-setup {
     padding: 4px 8px;
     white-space: nowrap;
 }
+[data-next-plan] span { margin-inline-start: .25em; }
+.settlement-toolbar .settlement-current-date [data-return-start] {
+    min-inline-size: 13ch;
+    padding-inline: 4px;
+    font-size: calc(13 * var(--settlement-density-unit));
+    white-space: nowrap;
+}
+@media (max-width: 720px) {
+    .settlement-toolbar .settlement-current-date [data-return-start] { font-size: 12px; }
+}
 .settlement-map-entry .settlement-map-links .settlement-live-housing.is-active {
     background: var(--admin-green);
     color: white;
@@ -715,7 +725,7 @@ dialog[data-return-layout] .settlement-preparation-setup {
 
 
 /* The live lists and the draft share the toolbar, but have independent counts. */
-.settlement-resident-lists :is([data-live-list], [data-live-extension-group])[hidden],
+.settlement-resident-lists :is([data-live-list], [data-live-extension-group], [data-next-extension-group])[hidden],
 .settlement-unsettled-panel :is([data-live-pick], [data-live-return], .settlement-temporary-scope)[hidden] {
     display: none;
 }
@@ -723,7 +733,7 @@ dialog[data-return-layout] .settlement-preparation-setup {
     display: flex;
     min-inline-size: 0;
 }
-.settlement-resident-lists [data-live-extensions] {
+.settlement-resident-lists .settlement-live-extensions :is([data-live-extensions], [data-preparation-extensions]) {
     flex: 1;
     display: flex;
     align-items: center;
@@ -747,8 +757,28 @@ dialog[data-return-layout] .settlement-preparation-setup {
     padding: 6px;
     font-size: 13px;
 }
-.settlement-resident-lists :is([data-live-list="sick"], [data-live-list="study"], [data-live-list="later"]) {
-    order: 2;
+/* Allow two lines without changing row height as counts and lists switch. */
+.settlement-resident-lists > :is(.settlement-work-badge, .settlement-external-residents-trigger) {
+    gap: 5px;
+    align-items: center;
+}
+.settlement-resident-lists > [data-external-residents-toggle]:not([hidden]) { display: flex; }
+.settlement-resident-lists > :is([data-unsettled-panel-toggle], [data-preparation-queue-open]) b {
+    min-inline-size: 3ch;
+    font-variant-numeric: tabular-nums;
+}
+@media (min-width: 721px) {
+    .settlement-resident-lists:has([data-preparation-watch-open]) {
+        grid-auto-rows: minmax(max(var(--bar-control-size), 38px), auto);
+    }
+    [data-showing-preparation] .settlement-resident-lists > [data-next-extension-group] { grid-column: span 4; }
+}
+@media (max-width: 720px) {
+    .settlement-resident-lists .settlement-live-extensions .settlement-watch-extensions__content {
+        position: absolute;
+        inset: calc(100% + 4px) 0 auto auto;
+        width: min(20rem, 100%);
+    }
 }
 .settlement-unsettled-employee .settlement-watch-actions {
     display: flex;

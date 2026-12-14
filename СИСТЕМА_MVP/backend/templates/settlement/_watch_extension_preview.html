@@ -1,0 +1,12 @@
+<strong>Продлёнщики · {{ watch }}</strong>
+{% if available %}
+<ul aria-label="Продлёнщики · {{ watch }}">
+    {% for row in rows %}
+    <li>
+        <strong>{{ row.person.full_name|default:row.name }}</strong>
+        {% include "settlement/_personnel_number.html" with number=row.person.personnel_number only %}
+        <small>{% if row.ends_on %}по {{ row.ends_on|date:"d.m.Y" }}{% else %}Без даты окончания{% endif %}</small>
+    </li>
+    {% empty %}<li>В этом заезде продлёнщиков пока нет.</li>{% endfor %}
+</ul>
+{% else %}<p>Список недоступен. Обновите карту.</p>{% endif %}

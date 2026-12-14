@@ -189,7 +189,7 @@ def return_dates(active):
     return end - timedelta(days=1), end
 
 
-def preparation_context(rooms, *, employee_photo_url, export_mode=None):
+def preparation_context(rooms, *, employee_photo_url, export_mode=None, preview_next=False):
     boards = {
         board.state: board for board in HousingPreparation.objects.exclude(
             state=HousingPreparation.State.ARCHIVED,
@@ -247,7 +247,10 @@ def preparation_context(rooms, *, employee_photo_url, export_mode=None):
                     person = display(export or draft or returning, bed)
                     bed.prepared_map_bed = _map_bed(bed, person, employees, employee_photo_url)
                     room.prepared_occupied += bool(person)
-                if saved and not export_mode:
+                if preview_next and (draft or returning):
+                    # Only the standalone preview uses the read-only layout for the incoming watch.
+                    bed.prepared_active = person
+                elif saved and not export_mode:
                     bed.prepared_active = display(saved, bed)
                 if returning and not export_mode:
                     bed.prepared_return = display(returning, bed)

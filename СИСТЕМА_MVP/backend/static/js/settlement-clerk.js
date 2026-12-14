@@ -1068,7 +1068,7 @@
         bed.closest("[data-preparation-map]").dispatchEvent(new CustomEvent("settlement:show-layout-bed", {detail: bed}));
     }
 
-    root.querySelectorAll("[data-preparation-map]").forEach(map => {
+    function bindLayoutSearch(map) {
         const input = map.querySelector("[data-layout-search]");
         const render = bindSearchList(input, map.querySelector("[data-resident-popup]"), refresh, bed => {
             input.blur();
@@ -1078,7 +1078,8 @@
             render(layoutMatches(map, residentSearchName(input.value)), describeLayoutBed);
         }
         input.addEventListener("input", refresh);
-    });
+    }
+    root.querySelectorAll("[data-preparation-map]").forEach(bindLayoutSearch);
 
     // A current stay takes precedence over a saved bed for the same person, including external residents.
     function currentCandidates(query) {
@@ -2136,7 +2137,54 @@
         return "";
     }
 
+    const nextPlan = root.querySelector("[data-next-plan]");
+    const nextSnapshot = root.querySelector("[data-next-snapshot]");
+    let loadingPlan;
+    function closeNextSnapshot() {
+        loadingPlan?.abort();
+        if (!nextPlan) return;
+        nextPlan.classList.remove("is-active");
+        nextPlan.setAttribute("aria-pressed", "false");
+        nextSnapshot.hidden = true;
+        nextSnapshot.replaceChildren();
+    }
+    // Read the incoming watch on demand, including edits made since the page opened.
+    nextPlan?.addEventListener("click", async () => {
+        if (!showingPreparation || loadingPlan) return;
+        if (!nextSnapshot.hidden) {
+            setMapMode("next");
+            return;
+        }
+        const controller = new AbortController();
+        loadingPlan = controller;
+        nextPlan.setAttribute("aria-busy", "true");
+        try {
+            const response = await fetch(nextPlan.dataset.previewUrl, {
+                credentials: "same-origin", cache: "no-store", signal: controller.signal,
+            });
+            if (!response.ok || response.redirected) throw new Error();
+            const fragment = document.createElement("template");
+            fragment.innerHTML = await response.text();
+            if (controller.signal.aborted || !showingPreparation) return;
+            const map = fragment.content.querySelector("[data-preparation-map]");
+            if (!map) throw new Error();
+            nextSnapshot.replaceChildren(map);
+            bindLayoutSearch(map);
+            root.dispatchEvent(new CustomEvent("settlement:bind-layout", {detail: map}));
+            root.querySelector('[data-map-mode-panel="current"]').hidden = true;
+            nextSnapshot.hidden = false;
+            nextPlan.classList.add("is-active");
+            nextPlan.setAttribute("aria-pressed", "true");
+        } catch {
+            if (!controller.signal.aborted) showMapNotice("Не удалось открыть план следующей вахты. Обновите карту.", true);
+        } finally {
+            loadingPlan = null;
+            nextPlan.removeAttribute("aria-busy");
+        }
+    });
+
     function setMapMode(mode) {
+        closeNextSnapshot();
         // Old links with mode=watch point to the active tab. Only an explicit saved link opens the snapshot.
         const nextMode = mode === "saved" && hasSavedLayout ? "saved" : mode === "next" ? "next" : "current";
         if (nextMode !== activeMapMode) {
@@ -2227,8 +2275,12 @@
         if (currentExcel) currentExcel.hidden = activeMapMode === "next" && !exportMode();
         const housingWork = root.querySelector("#housing-watch-work");
         if (housingWork) housingWork.hidden = activeMapMode === "next";
-        const preparationExtensions = root.querySelector("[data-preparation-extensions]");
-        if (preparationExtensions) preparationExtensions.hidden = !showingPreparation;
+        const preparationExtensions = root.querySelector("[data-next-extension-group]");
+        if (preparationExtensions) {
+            preparationExtensions.hidden = !showingPreparation;
+            if (!showingPreparation) preparationExtensions.querySelector("details").open = false;
+        }
+        if (nextPlan) nextPlan.hidden = !showingPreparation;
         if (watchExtensionDetails) {
             watchExtensionDetails.hidden = activeMapMode === "next";
             if (watchExtensionDetails.hidden) watchExtensionDetails.open = false;

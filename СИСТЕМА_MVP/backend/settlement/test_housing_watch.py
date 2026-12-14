@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
+from django.test.html import parse_html
 from django.urls import reverse
 from django.utils import timezone
 from docx import Document
@@ -2125,10 +2126,77 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(result.status_code, 200, result.content[:180])
         self.assertIn('Вся вахта', result.json()['html'])
         self.assertIsNone(self.client.get(reverse('next_housing_import') + '?source=extensions').context['extension_review'])
+        other = self.stay.resident.employee
+        self.extension_upload(draft, [[other.full_name, draft.arrival_until, 'согласован', other.personnel_number]])
+        draft.refresh_from_db()
+        html = self.client.get(reverse('settlement_map')).content.decode()
+        current = html.split('data-watch-extensions>', 1)[1].split('</details>', 1)[0]
+        incoming = html.split('data-next-extensions>', 1)[1].split('</details>', 1)[0]
+        self.assertIn(self.person.full_name, current)
+        self.assertNotIn(other.full_name, current)
+        self.assertIn(other.full_name, incoming)
+        self.assertNotIn(self.person.full_name, incoming)
         draft.beds = {self.beds[2].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
         draft.save()
         self._activate(draft)
         self.assertEqual(self.client.post(url, data).status_code, 409)
+
+    def test_toolbar_order_and_incoming_snapshot_survive_watch_switch(self):
+        board = self.create_board()
+        board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'night'}}
+        board.save()
+        active = self._activate(board)
+        url = reverse('settlement_map')
+        expected = ['Свободные места', 'Вне списка заезда', 'Заезд не подтверждён', 'Нерасселённые',
+                    'Внешние жильцы', 'Продлёнщики', 'Больничный', 'Учебный отпуск', 'Заедет позже']
+
+        def check_toolbar(owner):
+            response = self.client.get(url)
+            self.assertContains(response, 'data-map-mode="saved"', count=1)
+            self.assertContains(response, 'data-next-plan ', count=1)
+            self.assertContains(response, f'preview_next_plan={owner.state}-{owner.pk}')
+            fragment = response.content.decode().split('aria-label="Места и жильцы">', 1)[1].split('</section>', 1)[0]
+            panel = parse_html('<div>' + fragment)
+            current, incoming = [], []
+            for control in panel.children:
+                if isinstance(control, str):
+                    continue
+                attrs = dict(control.attributes)
+                button = control.children[0] if control.name == 'div' else control
+                label = next((child.strip() for child in button.children if isinstance(child, str) and child.strip()), '')
+                if not label:
+                    label = next(child.children[0] for child in button.children if getattr(child, 'name', '') == 'span')
+                self.assertIn('<b', str(button))
+                if 'data-live-extension-group' in attrs or 'data-next-extension-group' in attrs:
+                    self.assertIn('<summary', str(control))
+                if 'data-vacancy-toggle' in attrs or 'data-external-residents-toggle' in attrs:
+                    current.append(label)
+                    incoming.append(label)
+                elif 'data-live-list' in attrs or 'data-live-extension-group' in attrs or 'data-unsettled-panel-toggle' in attrs:
+                    current.append(label)
+                else:
+                    incoming.append(label)
+            self.assertEqual(current, expected)
+            self.assertEqual(incoming, current)
+
+        check_toolbar(active)
+        former = {'preview_next_plan': f'active-{active.pk}'}
+        preview = self.client.get(url, former)
+        self.assertContains(preview, 'data-preparation-map')
+        self.assertNotContains(preview, self.person.full_name)
+        self.assertFalse(HousingPreparation.objects.filter(state='draft').exists())
+        self._reuse_layout(active)
+        draft = HousingPreparation.objects.get(state='draft')
+        draft.beds = {self.beds[2].stable_id: {'employee': self.stay.resident.employee_id, 'shift': 'day'}}
+        draft.save()
+        check_toolbar(draft)
+        self.assertEqual(self.client.get(url, former).status_code, 409)
+        key = {'preview_next_plan': f'draft-{draft.pk}'}
+        preview = self.client.get(url, key)
+        self.assertContains(preview, self.stay.resident.employee.full_name)
+        self.assertNotContains(preview, self.person.full_name)
+        check_toolbar(self._activate(draft))
+        self.assertEqual(self.client.get(url, key).status_code, 409)
 
     def test_active_tab_keeps_live_controls_alongside_saved_layout(self):
         board = self.create_board()

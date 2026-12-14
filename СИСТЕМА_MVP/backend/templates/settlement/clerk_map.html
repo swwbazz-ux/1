@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
 <link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v23-isolated-lists">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
-<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v22-watch-places">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v23-watch-controls">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -115,6 +115,11 @@
                 {% if housing_preparation.saved %}
                 <button type="button" class="settlement-live-housing" data-map-mode="saved" aria-pressed="false"
                         title="Сохранённые места действующей вахты. Для заселения и выезда откройте «Действующая вахта»">План вахты · {{ housing_preparation.saved.beds|length }}</button>
+                {% if next_map %}
+                <button type="button" class="settlement-live-housing" data-next-plan hidden aria-pressed="false"
+                        data-preview-url="{% url 'settlement_map' %}?preview_next_plan={% if housing_preparation.draft %}draft-{{ next_map.pk }}{% else %}active-{{ housing_preparation.active.pk }}{% endif %}"
+                        title="План следующего заезда">План вахты · <span>{{ next_map.beds|length }}</span></button>
+                {% endif %}
                 {% elif housing_watches.active %}
                 <a href="{% url 'settlement_map' %}?housing_plan=1#housing-watch-work">Заселение по плану</a>
                 {% endif %}
@@ -224,10 +229,12 @@
                         aria-pressed="false" aria-controls="settlement-map-list"
                         title="Свободные койки на всех этажах КИС-5 и КИС-6 в выбранной вахте">Свободные места <b data-vacancy-count>0</b></button>
                 {% for group in live_lists %}
+                {% if group.code == 'outside' or group.code == 'defer' %}
                 <button type="button" class="settlement-work-badge" data-live-list="{{ group.code }}"
                         data-list-title="{{ group.label }}" aria-expanded="false" aria-controls="settlement-unsettled-panel">
                     {{ group.label }} <b>{{ group.count }}</b>
                 </button>
+                {% endif %}
                 {% endfor %}
                 <button type="button"
                         class="settlement-work-badge"
@@ -271,26 +278,6 @@
                         aria-expanded="false">
                     Внешние жильцы <b data-preparation-external-count hidden>0</b>
                 </button>
-                {% if housing_preparation.returning %}
-                <button type="button" class="settlement-work-badge" data-preparation-extensions hidden>
-                    Продлёнщики <b data-preparation-extension-count>0</b>
-                </button>
-                {% elif next_map %}
-                <a class="settlement-work-badge" data-preparation-extensions hidden
-                   href="{% url 'next_housing_import' %}?source=extensions"
-                   title="Согласованные продлёнщики из списка, включая тех, кому уже назначили койку">
-                    Продлёнщики <b data-preparation-extension-count>{{ listed_extension_ids|length }}</b>
-                </a>
-                {% endif %}
-                {% for group in watch_lists %}
-                {% if group.code != 'defer' and next_map %}
-                <button type="button" class="settlement-work-badge" hidden
-                        data-watch-group-open="{{ group.code }}" data-list-title="{{ group.label }}"
-                        aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
-                    {{ group.label }} <b data-watch-group-count>{{ group.people|length }}</b>
-                </button>
-                {% endif %}
-                {% endfor %}
                 {% if housing_preparation.active %}
                 <div class="settlement-live-extensions" data-live-extension-group>
                     <a class="settlement-work-badge" data-live-extensions
@@ -298,14 +285,17 @@
                        title="Продлёнщики действующей вахты">Продлёнщики <b>{{ active_extension_count }}</b></a>
                 {% endif %}
                 <details class="settlement-watch-extensions" data-watch-extensions{% if live_lists and not housing_preparation.active %} data-live-extension-group{% endif %}>
-                    <summary title="Жильцы, которым продлено фактическое проживание"{% if housing_preparation.active %} aria-label="На продлении · показать фактическое проживание"{% endif %}>
+                    <summary title="Продлёнщики действующей вахты"{% if housing_preparation.active %} aria-label="Показать продлёнщиков действующей вахты"{% endif %}>
                         {% if not housing_preparation.active %}
                         <span>{% if live_lists %}Продлёнщики{% else %}На продлении{% endif %}</span>
                         <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b>
                         {% endif %}
                     </summary>
                     <div class="settlement-watch-extensions__content">
-                        {% if housing_preparation.active %}<strong>На продлении · <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></strong>{% endif %}
+                        {% if housing_preparation.active %}
+                        {% include "settlement/_watch_extension_preview.html" with watch=current_watch_label rows=active_extensions available=active_extensions_available only %}
+                        <strong>Фактически на продлении · <b data-watch-extension-count>{{ watch_extensions.entries|length }}</b></strong>
+                        {% endif %}
                         <ul data-watch-extension-list aria-label="Жильцы на продлении">
                             {% for entry in watch_extensions.entries %}
                                 <li><strong>{{ entry.name }}</strong>{% include "settlement/_personnel_number.html" with number=entry.personnel_number only %}<small>{{ entry.location }} · по {{ entry.ends_on }}</small></li>
@@ -315,6 +305,44 @@
                     </div>
                 </details>
                 {% if housing_preparation.active %}</div>{% endif %}
+                {% if next_map %}
+                <div class="settlement-live-extensions" data-next-extension-group hidden>
+                    {% if housing_preparation.returning %}
+                    <button type="button" class="settlement-work-badge" data-preparation-extensions>
+                        Продлёнщики <b data-preparation-extension-count>0</b>
+                    </button>
+                    {% else %}
+                    <a class="settlement-work-badge" data-preparation-extensions
+                       href="{% url 'next_housing_import' %}?source=extensions"
+                       title="Продлёнщики следующего заезда">
+                        Продлёнщики <b data-preparation-extension-count>{% if next_extensions_available %}{{ listed_extension_ids|length }}{% else %}—{% endif %}</b>
+                    </a>
+                    {% endif %}
+                    <details class="settlement-watch-extensions" data-next-extensions>
+                        <summary title="Продлёнщики следующего заезда" aria-label="Показать продлёнщиков следующего заезда"></summary>
+                        <div class="settlement-watch-extensions__content">
+                            {% include "settlement/_watch_extension_preview.html" with watch=next_watch_label rows=next_extensions available=next_extensions_available only %}
+                        </div>
+                    </details>
+                </div>
+                {% endif %}
+                {% for group in live_lists %}
+                {% if group.code != 'outside' and group.code != 'defer' %}
+                <button type="button" class="settlement-work-badge" data-live-list="{{ group.code }}"
+                        data-list-title="{{ group.label }}" aria-expanded="false" aria-controls="settlement-unsettled-panel">
+                    {{ group.label }} <b>{{ group.count }}</b>
+                </button>
+                {% endif %}
+                {% endfor %}
+                {% for group in watch_lists %}
+                {% if group.code != 'defer' and next_map %}
+                <button type="button" class="settlement-work-badge" hidden
+                        data-watch-group-open="{{ group.code }}" data-list-title="{{ group.label }}"
+                        aria-haspopup="dialog" aria-controls="settlement-preparation-watch">
+                    {{ group.label }} <b data-watch-group-count>{{ group.people|length }}</b>
+                </button>
+                {% endif %}
+                {% endfor %}
             </div>
         </section>
 
@@ -349,6 +377,7 @@
         </section>
 
         {% if housing_preparation.saved %}
+        {% if next_map %}<section class="settlement-map-mode-panel" data-next-snapshot data-map-mode-panel="next-plan" hidden aria-label="План следующего заезда"></section>{% endif %}
         <section class="settlement-map-mode-panel" data-map-mode-panel="saved" hidden aria-label="План действующей вахты">
             {% include "settlement/_preparation_map.html" with board=housing_preparation.saved dormitories=dormitories legend_prefix="watch-" only %}
         </section>
@@ -1434,8 +1463,8 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v9-live-pick"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v79-watch-places"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v24-layout-refresh"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v80-watch-controls"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v25-watch-controls"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v41-operator-shift"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v41-plan-guests"></script>
