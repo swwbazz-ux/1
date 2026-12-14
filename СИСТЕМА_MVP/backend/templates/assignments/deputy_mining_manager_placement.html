@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261214-icons">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=10">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=11">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=1">
 {% endblock %}
 
@@ -14,67 +14,81 @@
 <div class="admin-shell admin-exports-shell deputy-shell admin-day" data-admin-theme>
     {% include "includes/deputy_mining_manager_header.html" with active_section="placement" screen_title="Расстановка" compact_placement=True %}
 
-    <main class="admin-console-page deputy-planning-page" data-deputy-planning-root{% if placement_snapshot %} data-deputy-snapshot{% endif %}>
+    <main class="admin-console-page deputy-planning-page" data-deputy-planning-root{% if placement_snapshot or returning %} data-deputy-snapshot{% endif %}{% if returning %} data-deputy-return{% endif %}>
         {% if placement_snapshot %}
         <div class="deputy-view-context">
             <a href="{% url 'deputy_mining_manager_reports' %}">← К опубликованным расстановкам</a>
             <strong>{{ planning_payload.role.category_label }} · Версия {{ planning_payload.plan.revision }} · {{ selected_date|date:"d.m.Y" }}</strong>
             <span>Только просмотр</span>
         </div>
-        {% else %}
-        <section class="deputy-workspaces" data-deputy-watch-workspaces aria-label="Расстановки по вахтам"{% if not source_board %} hidden{% endif %}>
-            {% if source_board %}
-                <nav class="deputy-watch-cards" aria-label="Выбрать расстановку">
-                    <a class="deputy-watch-card" href="{{ current_placement_url }}" data-deputy-watch-current data-deputy-watch-link
-                       {% if not housing %}aria-current="page"{% endif %}>
-                        <small>Действующая вахта</small>
-                        <strong>{{ current_deputy_name }}</strong>
+        {% elif source_board or return_name %}
+        <section class="deputy-workspaces" data-deputy-watch-workspaces aria-label="Расстановки по вахтам">
+            <nav class="deputy-watch-cards" aria-label="Выбрать расстановку">
+                <a class="deputy-watch-card" href="{{ current_placement_url }}" data-deputy-watch-current data-deputy-watch-link
+                   {% if not housing and not returning %}aria-current="page"{% endif %}>
+                    <small>Действующая вахта</small>
+                    <strong>{{ current_deputy_name }}</strong>
+                </a>
+                {% if returning or not source_board %}
+                    <a class="deputy-watch-card{% if not return_url %} is-unavailable{% endif %}"
+                       {% if return_url %}href="{{ return_url }}" data-deputy-watch-link{% endif %}
+                       {% if returning %}aria-current="page"{% endif %}>
+                        <small>Следующий заезд</small>
+                        <strong>{{ return_name }}</strong>
                     </a>
-                    {% if source_placement_url %}
-                        <a class="deputy-watch-card" href="{{ source_placement_url }}" data-deputy-watch-source data-deputy-watch-link
-                           data-watch-transfer-url="{% url 'deputy_mining_manager_watch_transfer' source_board.pk %}"
-                           draggable="true" aria-describedby="deputy-watch-instructions"
-                           {% if housing.pk == source_board.pk %}aria-current="page"{% endif %}>
-                            <small>{% if source_board.state == 'draft' %}Следующий заезд{% else %}Подготовленный план{% endif %}</small>
-                            <strong>{{ source_board.incoming_watch_short_name }}</strong>
-                            <span class="deputy-watch-grip" aria-hidden="true">⠿</span>
-                        </a>
-                    {% else %}
-                        {% if source_board.state == 'draft' %}
-                            <div class="deputy-watch-card is-unavailable">
-                                <small>Следующий заезд</small>
-                                <strong>{{ source_board.incoming_watch_short_name }}</strong>
-                            </div>
-                        {% endif %}
-                    {% endif %}
-                </nav>
-                {% if source_placement_url %}
-                    <div class="deputy-watch-instructions">
-                        <p id="deputy-watch-instructions">
-                            Чтобы перенести всю расстановку, перетащите карточку вахты на «Действующую вахту».
-                        </p>
-                        {% if source_board.state == 'draft' %}
-                            <small>Вся техника, обе смены. Перенос доступен после активации карты и начала заезда.</small>
-                        {% elif source_board.arrival_from > current_production_date %}
-                            <small>Перенос станет доступен {{ source_board.arrival_from|date:"d.m.Y" }}.</small>
-                        {% else %}
-                            <small>Вся техника, обе смены.</small>
-                        {% endif %}
+                {% elif source_placement_url %}
+                    <a class="deputy-watch-card" href="{{ source_placement_url }}" data-deputy-watch-source data-deputy-watch-link
+                       data-watch-transfer-url="{% url 'deputy_mining_manager_watch_transfer' source_board.pk %}?operation=swap"
+                       draggable="true" aria-describedby="deputy-watch-instructions"
+                       {% if housing.pk == source_board.pk %}aria-current="page"{% endif %}>
+                        <small>Следующий заезд</small>
+                        <strong>{{ source_board.incoming_watch_short_name }}</strong>
+                        <span class="deputy-watch-grip" aria-hidden="true">⠿</span>
+                    </a>
+                {% else %}
+                    <div class="deputy-watch-card is-unavailable">
+                        <small>Следующий заезд</small>
+                        <strong>{{ source_board.incoming_watch_short_name }}</strong>
                     </div>
-                {% elif source_board.state == 'draft' and source_board.incoming_watch_holder %}
-                    <p class="deputy-watch-instructions">План следующего заезда готовит замначальника {{ source_board.incoming_watch_holder.full_name.split.0 }}.</p>
                 {% endif %}
-                {% if other_placement_url %}
-                    <a class="deputy-watch-other" href="{{ other_placement_url }}" data-deputy-watch-link>
-                        {% if other_board.state == 'draft' %}Следующий заезд{% else %}План действующей вахты{% endif %} · {{ other_board.incoming_watch_short_name }}
-                    </a>
-                {% endif %}
+            </nav>
+            {% if returning or not source_board %}
+                <div class="deputy-watch-instructions">
+                    <p>Прежняя расстановка сохранена для следующего заезда.</p>
+                    {% if source_placement_url %}
+                        <a class="deputy-watch-other" href="{{ source_placement_url }}" data-deputy-watch-link>Открыть новый план</a>
+                    {% else %}
+                        <small>Новый план можно будет редактировать, когда делопроизводитель создаст карту заезда.</small>
+                    {% endif %}
+                </div>
+            {% elif source_placement_url %}
+                <div class="deputy-watch-instructions">
+                    <p id="deputy-watch-instructions">Чтобы поменять вахты местами, перетащите «Следующий заезд» на «Действующую вахту».</p>
+                    {% if source_board.state == 'draft' %}
+                        <small>Сначала делопроизводитель должен активировать карту расселения.</small>
+                    {% elif source_board.arrival_from > current_production_date %}
+                        <small>Обмен станет доступен {{ source_board.arrival_from|date:"d.m.Y" }}.</small>
+                    {% else %}
+                        <small>Вся техника, обе смены. Сначала вы увидите, что изменится.</small>
+                    {% endif %}
+                </div>
+            {% elif source_board.incoming_watch_holder %}
+                <p class="deputy-watch-instructions">План следующего заезда готовит замначальника {{ source_board.incoming_watch_holder.full_name.split.0 }}.</p>
+            {% endif %}
+            {% if other_placement_url %}
+                <a class="deputy-watch-other" href="{{ other_placement_url }}" data-deputy-watch-link>
+                    {% if other_board.state == 'draft' %}Следующий заезд{% else %}Готов к обмену{% endif %} · {{ other_board.incoming_watch_short_name }}
+                </a>
+            {% elif return_url and source_board and not returning %}
+                <a class="deputy-watch-other" href="{{ return_url }}" data-deputy-watch-link>Прежняя расстановка</a>
             {% endif %}
         </section>
+        {% else %}
+        <section class="deputy-workspaces" data-deputy-watch-workspaces hidden></section>
         {% endif %}
         <section class="deputy-planning-toolbar" aria-label="Управление расстановкой">
             <nav class="deputy-category-nav" data-category-nav data-placement-url="{% url 'deputy_mining_manager_placement_data' %}"
-                 data-off-equipment-url="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}"
+                 {% if not returning %}data-off-equipment-url="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}"{% endif %}
                  data-access-id="{{ access.pk }}" data-current-date="{{ current_production_date|date:'Y-m-d' }}" aria-label="Категории техники" hidden></nav>
             <div class="deputy-planning-scope">
                 <div class="deputy-plan-stamp">
@@ -83,7 +97,7 @@
                         <strong data-work-date>{{ selected_date|date:"d.m.Y" }}</strong>
                     </div>
                     {% if not placement_snapshot %}
-                    <strong class="deputy-working-copy">{% if housing %}План вахты{% else %}Рабочий черновик{% endif %}</strong>
+                    <strong class="deputy-working-copy">{% if returning %}Прежние места · Только просмотр{% elif housing %}План вахты{% else %}Рабочий черновик{% endif %}</strong>
                     {% endif %}
                 </div>
                 <div class="deputy-brigade-switch" role="group" aria-label="Фильтр сотрудников по бригаде">
@@ -110,10 +124,10 @@
                        aria-controls="deputy-search-results" data-planning-search>
                 <output class="deputy-search-announcement" aria-live="polite" data-search-announcement></output>
             </div>
-            {% if not placement_snapshot %}
+            {% if not placement_snapshot and not returning %}
             <a class="deputy-mobile-duty" href="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}">Без техники</a>
             {% endif %}
-            <div class="deputy-toolbar-actions">
+            <div class="deputy-toolbar-actions"{% if returning %} hidden{% endif %}>
                 <span class="deputy-autosave-state" data-autosave-state role="status" aria-live="polite">
                     <span class="deputy-autosave-dot" aria-hidden="true"></span>
                     <span data-autosave-text>Все изменения сохранены</span>
@@ -141,7 +155,7 @@
                 </details>
                 <button class="admin-button admin-button-primary deputy-publish-button"
                         type="button"
-                        data-publish-button{% if housing or placement_snapshot %} hidden{% endif %}>Опубликовать</button>
+                        data-publish-button{% if housing or placement_snapshot or returning %} hidden{% endif %}>Опубликовать</button>
             </div>
             <section class="deputy-search-results" id="deputy-search-results" aria-label="Результаты поиска" hidden>
                 <div role="status" data-search-status></div>
@@ -167,7 +181,7 @@
                     <span>Изменено</span><strong data-summary-count="changed_count">0</strong>
                 </button>
             </section>
-            {% include 'shifts/_watch_shift_changes.html' %}
+            {% if not returning %}{% include 'shifts/_watch_shift_changes.html' %}{% endif %}
         </div>
 
         {% if messages %}
@@ -179,7 +193,7 @@
         {% endif %}
 
         <section class="deputy-planning-workspace" aria-label="Рабочая область расстановки">
-            {% if not placement_snapshot %}
+            {% if not placement_snapshot and not returning %}
             <div class="deputy-seat-guide" data-seat-guide hidden>
                 <div class="deputy-seat-message" role="status" aria-atomic="true">
                     <strong data-seat-person hidden></strong>
@@ -219,7 +233,7 @@
                 <div class="deputy-mobile-shifts" aria-label="Смены" role="group">
                     <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="day" aria-pressed="true">Дневная смена</button>
                     <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="night" aria-pressed="false">Ночная смена</button>
-                    {% if not placement_snapshot %}{% include "includes/deputy_swap_shifts_button.html" %}{% endif %}
+                    {% if not placement_snapshot and not returning %}{% include "includes/deputy_swap_shifts_button.html" %}{% endif %}
                 </div>
                 <div class="deputy-board-scroll" id="deputy-seat-board" data-assignment-board data-visible-shift="day">
                     <table class="deputy-assignment-table" aria-label="Расстановка по технике и сменам">
@@ -231,7 +245,7 @@
                                 </th>
                                 <th scope="col" class="deputy-shift-night" aria-labelledby="deputy-night-title">
                                     <div class="deputy-shift-heading">
-                                        {% if not placement_snapshot %}{% include "includes/deputy_swap_shifts_button.html" %}{% endif %}
+                                        {% if not placement_snapshot and not returning %}{% include "includes/deputy_swap_shifts_button.html" %}{% endif %}
                                         <span class="deputy-shift-title" id="deputy-night-title">Ночная смена</span>
                                     </div>
                                 </th>
@@ -289,7 +303,7 @@
     </div>
 </dialog>
 
-{% if not placement_snapshot %}
+{% if not placement_snapshot and not returning %}
 <dialog id="deputy-swap-dialog" class="deputy-dialog deputy-seat-confirm" data-swap-shifts-dialog
         aria-labelledby="deputy-swap-shifts-title" aria-describedby="deputy-swap-shifts-description">
     <header class="deputy-dialog-head">
@@ -386,15 +400,15 @@
 <dialog class="deputy-dialog deputy-publish-dialog deputy-watch-dialog" id="deputy-watch-transfer-dialog" data-deputy-watch-dialog aria-labelledby="deputy-watch-transfer-title">
     <div class="deputy-dialog-head">
         <div>
-            <span>Смена вахты</span>
-            <h2 id="deputy-watch-transfer-title">Перенести всю расстановку в действующую вахту?</h2>
+            <span>Вся техника · День и ночь</span>
+            <h2 id="deputy-watch-transfer-title">Поменять вахты местами?</h2>
             <p data-deputy-watch-transfer-status role="status"></p>
         </div>
         <button type="button" class="deputy-dialog-close" data-deputy-watch-close aria-label="Закрыть" autofocus>×</button>
     </div>
     <div class="deputy-dialog-actions">
         <button type="button" class="admin-button admin-button-secondary" data-deputy-watch-close>Отмена</button>
-        <button type="button" class="admin-button admin-button-primary" data-deputy-watch-confirm hidden>Перенести всю расстановку</button>
+        <button type="button" class="admin-button admin-button-primary" data-deputy-watch-confirm hidden>Поменять вахты</button>
     </div>
 </dialog>
 {% endif %}
@@ -475,6 +489,6 @@
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=7" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261214-icons" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261214-swap" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

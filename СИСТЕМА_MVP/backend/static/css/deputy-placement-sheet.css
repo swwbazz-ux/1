@@ -856,3 +856,21 @@
     .deputy-aux-actions[open] .deputy-aux-options,
     .deputy-autosave-state.is-saving .deputy-autosave-dot { animation: none; }
 }
+
+.deputy-watch-dialog .deputy-watch-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 12px;
+    padding: 8px 0;
+    border-top: 1px solid var(--admin-line);
+}
+.deputy-watch-result strong { grid-row: 2; font-size: 16px; color: var(--admin-ink); }
+.deputy-watch-result > span:last-child { grid-column: 2; grid-row: 1 / 3; }
+.deputy-watch-result:last-of-type { margin-bottom: 8px; border-bottom: 1px solid var(--admin-line); }
+.deputy-watch-empty { display: block; margin-bottom: 8px; color: var(--admin-danger, #a33324); }
+[data-deputy-return] .deputy-toolbar-actions { display: none; }
+@media (max-width: 520px) {
+    .deputy-watch-dialog .deputy-watch-result { grid-template-columns: minmax(0, 1fr); }
+    .deputy-watch-result > span:last-child { grid-column: 1; grid-row: 3; }
+}
