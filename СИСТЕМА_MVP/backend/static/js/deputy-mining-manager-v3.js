@@ -1332,7 +1332,7 @@
     }
 
     function renderCategories() {
-        if (!categoryNav || root.hasAttribute("data-deputy-snapshot")) return;
+        if (!categoryNav || (root.hasAttribute("data-deputy-snapshot") && !state.plan.return_for)) return;
         categoryNav.replaceChildren();
         categoryNav.hidden = false;
         state.categories.forEach(function (category) {
@@ -1345,7 +1345,7 @@
             var categoryStatus = createElement(
                 "small",
                 "deputy-category-status",
-                statusLabel + " · r" + textValue(category.revision || 1)
+                state.plan.return_for ? statusLabel : statusLabel + " · r" + textValue(category.revision || 1)
             );
             var categoryDetail = categoryStatus.textContent;
             if (category.published_at_label) categoryDetail += " · " + category.published_at_label;
@@ -2391,7 +2391,7 @@
             var attempt = ++opening;
             transfer = null;
             confirm.hidden = true;
-            status.textContent = "Проверяем план вахты " + sourceName + "…";
+            status.textContent = "Сверяем обе расстановки…";
             openDialog(dialog);
 
             var sourceUrl = new URL(source.href);
@@ -2404,9 +2404,12 @@
                     status.textContent = "Карта заезда изменилась или закрыта. Откройте свежую расстановку.";
                     return;
                 }
-                if (!response.ok || response.redirected) throw Error();
                 var result = await response.json();
                 if (!dialog.open || attempt !== opening) return;
+                if (!response.ok || response.redirected) {
+                    status.textContent = result.error || "Не удалось проверить вахты. Обновите расстановку.";
+                    return;
+                }
                 var candidate = result.payload;
                 if (textValue(result.access_id) !== categoryNav.dataset.accessId
                     || textValue(candidate.board_id) !== sourceUrl.searchParams.get("housing")) {
@@ -2418,9 +2421,26 @@
                 } else if (!mutationAllowed()) {
                     status.textContent = "Приложение временно заблокировало изменения. Откройте его заново.";
                 } else {
-                    status.textContent = "Вахта «" + sourceName + "». В текущие черновики попадут назначения "
-                        + "на всей технике, в дневной и ночной сменах. Назначений: " + candidate.assignment_count
-                        + ". Видов техники: " + candidate.category_count + ". Публикация выполняется отдельно.";
+                    if (candidate.incoming !== sourceName || typeof candidate.snapshot !== "string"
+                        || candidate.outgoing !== current.querySelector("strong").textContent) {
+                        status.textContent = "Вахты изменились. Обновите расстановку.";
+                        return;
+                    }
+                    status.replaceChildren();
+                    function watchRow(label, name, count) {
+                        var row = createElement("span", "deputy-watch-result");
+                        row.append(createElement("span", "", label), createElement("strong", "", name),
+                            createElement("span", "", "Назначений: " + count));
+                        status.appendChild(row);
+                    }
+                    watchRow("Действующая вахта", candidate.incoming, candidate.assignment_count);
+                    watchRow("Следующий заезд", candidate.outgoing, candidate.outgoing_count);
+                    if (candidate.emptied.length) {
+                        status.appendChild(createElement("strong", "deputy-watch-empty",
+                            "Останутся без экипажей: " + candidate.emptied.join(", ") + "."));
+                    }
+                    status.append("В рабочем черновике останутся только назначения из нового плана. "
+                        + "Публикация выполняется отдельно.");
                     transfer = candidate.snapshot;
                     confirm.hidden = false;
                 }
@@ -2430,6 +2450,13 @@
             }
         }
 
+        source.setAttribute("aria-keyshortcuts", "Shift+Enter");
+        source.addEventListener("keydown", function (event) {
+            if (event.key === "Enter" && event.shiftKey) {
+                event.preventDefault();
+                previewTransfer();
+            }
+        });
         source.addEventListener("dragstart", function (event) {
             if (saving || categoryRequest || !event.dataTransfer) {
                 event.preventDefault();
@@ -2456,12 +2483,12 @@
             saving = true;
             confirm.hidden = true;
             closeButtons.forEach(function (button) { button.disabled = true; });
-            status.textContent = "Переносим назначения…";
+            status.textContent = "Меняем вахты местами…";
             try {
                 await postJson(source.dataset.watchTransferUrl, {snapshot: transfer});
                 location.assign(current.href);
             } catch (error) {
-                status.textContent = error.message || "Не удалось перенести назначения.";
+                status.textContent = error.message || "Не удалось поменять вахты. Обновите расстановку.";
             } finally {
                 saving = false;
                 closeButtons.forEach(function (button) { button.disabled = false; });
@@ -2792,7 +2819,7 @@
 
     async function loadSearchPeople() {
         // A report opened by revision must show only employees of that snapshot.
-        if (new URL(location.href).searchParams.has("plan")) {
+        if (root.hasAttribute("data-deputy-snapshot")) {
             var people = new Map();
             state.rows.forEach(function (row) {
                 row.slots.forEach(function (slot) {
