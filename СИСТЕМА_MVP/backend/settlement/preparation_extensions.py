@@ -14,6 +14,7 @@ from rotations.arrival_roster_parser import validate_xlsx_archive
 from users.excavator_machine_access import personnel_only
 from users.models import Employee
 
+from .models import PhysicalBed
 from .preparation_people import WATCH_GROUPS
 from .current_housing_draft import CurrentHousingDraftStorage
 from .current_housing_import import _date, _name_key, _short_date, _text
@@ -133,10 +134,12 @@ def preparation_extension_review(board, draft, arrivals):
         return None
     directory = defaultdict(list)
     by_number = defaultdict(list)
+    by_id = {}
     people = personnel_only(Employee.objects.filter(is_active=True, status=Employee.Status.ACTIVE)).values(
-        'id', 'full_name', 'personnel_number', 'brigade_number',
+        'id', 'full_name', 'personnel_number', 'brigade_number', 'position', 'personnel_position__name',
     )
     for person in people.iterator():
+        by_id[person['id']] = person
         directory[_name_key(person['full_name'])].append(person)
         if person['personnel_number']:
             by_number[person['personnel_number'].strip()].append(person)
@@ -144,7 +147,9 @@ def preparation_extension_review(board, draft, arrivals):
     rows = []
     for source in draft.review['extensions']:
         number, name = source['number'], source['name']
-        if number:
+        if source.get('linked_employee'):
+            person = by_id.get(source['linked_employee'])
+        elif number:
             candidates = by_number[number]
             person = candidates[0] if len(candidates) == 1 and _fits_name(candidates[0]['full_name'], name, True) else None
         else:
@@ -152,7 +157,7 @@ def preparation_extension_review(board, draft, arrivals):
             person = candidates[0] if len(candidates) == 1 else None
         rows.append({**source, 'person': person})
 
-    occurrences = Counter(row['person']['id'] for row in rows if row['person'])
+    occurrences = Counter(row['person']['id'] for row in rows if row['person'] and not row.get('ignored'))
     arriving = {
         row['employee']['id'] for row in arrivals.review.get('rows', []) if row['employee']
         and row['key'] not in arrivals.review.get('excluded_keys', ())
@@ -166,6 +171,9 @@ def preparation_extension_review(board, draft, arrivals):
     for index, row in enumerate(rows):
         approval = _name_key(row['approval']).rstrip('.')
         person = row['person']
+        override = row.get('override')
+        if override and person and override['employee'] == person['id']:
+            approval = override['approval']
         manual = row.get('manual_end')
         if manual and person and manual['employee'] == person['id']:
             row['end'] = manual['date']
@@ -179,18 +187,20 @@ def preparation_extension_review(board, draft, arrivals):
             elif decision['coming'] is None:
                 label = WATCH_GROUPS.get(decision.get('housing_reason'), WATCH_GROUPS['defer'])
                 row['cancel_hint'] = f'Сначала верните сотрудника из раздела «{label}» на карте заезда.'
-        if person and person['id'] in off_watch:
+        if row.get('ignored'):
+            status, reason = 'ignored', 'Повтор не учитывается.'
+        elif person and person['id'] in off_watch:
             status, reason = 'off_watch', 'Продление отменено. Койка в плане не назначена.'
         elif decision and decision['coming'] is False:
             status, reason = 'declined', 'В расстановке отмечено «Не заезжает».'
         elif approval in _DECLINED:
-            status, reason = 'declined', 'В файле указан отказ.'
+            status, reason = 'declined', 'Продление не согласовано.'
         elif approval not in _APPROVED:
-            reason = 'В Excel нет решения. После согласования внесите его в файл и нажмите «Заменить Excel».'
+            reason = 'Когда получите решение, укажите его через «Изменить».'
         elif not person:
-            reason = 'Сверьте ФИО и табельный номер с карточкой ОУП. Исправьте строку в Excel и замените файл.'
+            reason = 'Сверьте ФИО и табельный номер с карточкой ОУП. Выберите сотрудника через «Изменить».'
         elif occurrences[person['id']] > 1:
-            reason = 'Сотрудник указан несколько раз. Оставьте одну верную строку в Excel и замените файл.'
+            reason = 'Сотрудник указан несколько раз. Откройте лишнюю строку и нажмите «Убрать повтор».'
         elif person['id'] in arriving:
             reason = 'Сотрудник уже есть в списке заезда. Проверьте его на карте следующей вахты. Вторую койку выбирать не нужно.'
         elif not row['end']:
@@ -198,7 +208,7 @@ def preparation_extension_review(board, draft, arrivals):
         elif row['end'] < board.arrival_from.isoformat():
             reason = 'Продление заканчивается до начала заезда. Если срок верный, койка на эту вахту не нужна.'
         elif row['end'] < earliest.isoformat():
-            reason = 'Срок продления истёк. Проверьте дату окончания в Excel.'
+            reason = 'Срок продления истёк. Укажите новую дату или отправьте сотрудника на межвахту.'
         elif person['id'] in placed:
             status, reason = 'placed', 'Место уже выбрано на подготовительной карте.'
         else:
@@ -208,9 +218,12 @@ def preparation_extension_review(board, draft, arrivals):
         row.update(
             status=status, reason=reason,
             has_bed=bool(person and person['id'] in placed),
-            can_cancel=unique and not decision and approval in _APPROVED,
+            index=index, duplicate=bool(person and occurrences[person['id']] > 1),
+            decision_code='stay' if approval in _APPROVED else 'refused' if approval in _DECLINED else 'pending',
+            locked=bool(decision and decision['coming'] is False),
+            can_cancel=unique and not decision and approval in _APPROVED and not row.get('ignored'),
             also_arriving=bool(person and person['id'] in arriving),
-            listed=bool(unique and status not in ('off_watch', 'declined') and approval in _APPROVED
+            listed=bool(unique and status not in ('off_watch', 'declined', 'ignored') and approval in _APPROVED
                         and (not row['end'] or row['end'] >= board.arrival_from.isoformat())),
             starts_on=date.fromisoformat(row['start']) if row['start'] else None,
             ends_on=date.fromisoformat(row['end']) if row['end'] else None,
@@ -220,7 +233,7 @@ def preparation_extension_review(board, draft, arrivals):
     if missing:
         for person in Employee.objects.filter(pk__in=missing).values('id', 'full_name', 'personnel_number', 'brigade_number'):
             grouped_rows['off_watch'].append({
-                'status': 'off_watch', 'person': person, 'name': person['full_name'],
+                'status': 'off_watch', 'person': person, 'name': person['full_name'], 'number': '',
                 'reason': 'В новом файле сотрудника нет. Возврат снимет отметку о межвахте.',
             })
     groups = [
@@ -229,7 +242,7 @@ def preparation_extension_review(board, draft, arrivals):
             ('ready', 'Выбрать койку'), ('dates', 'Укажите дату окончания продления'),
             ('review', 'Проверьте данные в списке'),
             ('placed', 'Койки на следующую вахту назначены'), ('declined', 'Продление не согласовано'),
-            ('off_watch', 'На межвахте'),
+            ('off_watch', 'На межвахте'), ('ignored', 'Убраны повторы'),
         )
         if status in grouped_rows
     ]
@@ -296,8 +309,9 @@ def update_extension_dates(board, draft, arrivals, data):
             end = date.fromisoformat(value)
         except ValueError:
             raise ValidationError(f"{row['name']} — выберите дату окончания в календаре.")
-        if end < review['earliest']:
-            raise ValidationError(f"{row['name']} — выберите дату не раньше {review['earliest']:%d.%m.%Y}.")
+        earliest = max(review['earliest'], row['starts_on'] or review['earliest'])
+        if end < earliest:
+            raise ValidationError(f"{row['name']} — выберите дату не раньше {earliest:%d.%m.%Y}.")
         sources[index] = {**sources[index], 'manual_end': {'employee': row['person']['id'], 'date': end.isoformat()}}
         if row['has_bed']:
             placed += 1
@@ -306,3 +320,116 @@ def update_extension_dates(board, draft, arrivals, data):
     if not (ready or placed):
         raise ValidationError('Укажите дату окончания хотя бы у одного сотрудника.')
     return draft.with_review({**draft.review, 'extensions': sources}), ready, placed
+
+
+def extension_list(board, draft, arrivals):
+    """One roster for the clerk. Keep display-only bed lookups off the map request."""
+    review = preparation_extension_review(board, draft, arrivals)
+    if not review:
+        return None
+    seats = {seat['employee']: code for code, seat in board.beds.items() if seat.get('employee')}
+    beds = {bed.stable_id: bed for bed in PhysicalBed.objects.filter(
+        stable_id__in=seats.values()).select_related('room__dormitory')}
+    items = list(review['rows'])
+    for group in review['groups']:
+        items.extend(row for row in group['rows'] if 'index' not in row)
+    for row in items:
+        person = row.get('person') or {}
+        bed = beds.get(seats.get(person.get('id')))
+        status = row['status']
+        if bed and status != 'ignored':
+            row['bed_code'] = bed.stable_id
+            row['bed_label'] = f'КИС-{bed.room.dormitory.number} · {bed.room.number}{bed.get_block_display()}-{bed.position}'
+        if status == 'off_watch':
+            label = 'На межвахте'
+        elif status == 'ignored':
+            label = 'Повтор убран'
+        elif not person:
+            label = 'Найти сотрудника'
+        elif row['duplicate']:
+            label = 'Повтор в списке'
+        elif row['locked']:
+            label = 'Не заезжает'
+        elif status == 'declined':
+            label = 'Не согласовано'
+        elif row['decision_code'] == 'pending':
+            label = 'Ждём решения'
+        elif row['ends_on'] and row['ends_on'] < review['earliest']:
+            label = 'Срок истёк'
+        else:
+            label = 'Остаётся'
+        row['label'] = label
+        period = row.get('period', '')
+        row['period_display'] = re.sub(r'^(\d{4})-(\d{2})-(\d{2}) 00:00:00$', r'\3.\2.\1', period)
+        row['job'] = person.get('personnel_position__name') or person.get('position', '')
+        row['can_edit'] = bool(person and not row.get('duplicate') and not row.get('locked') and status not in ('ignored', 'off_watch'))
+        row['can_link'] = status not in ('off_watch', 'ignored') and not row.get('locked') and (
+            not person or row.get('duplicate') or not (row.get('has_bed') or row.get('also_arriving')))
+        flag = {'ready': 'bed', 'dates': 'date', 'review': 'review', 'off_watch': 'away'}.get(status)
+        if status not in ('ignored', 'off_watch') and (not person or row.get('duplicate')):
+            flag = 'review'
+        row['flags'] = [flag] if flag else []
+    review['items'] = sorted(items, key=lambda row: _name_key((row.get('person') or {}).get('full_name') or row['name']))
+    counts = Counter(flag for row in items for flag in row['flags'])
+    review['filters'] = [('all', 'Все', len(items))] + [
+        (code, title, counts[code]) for code, title in (
+            ('bed', 'Выбрать койку'), ('date', 'Без даты'), ('review', 'Проверить'), ('away', 'На межвахте'),
+        )
+    ]
+    return review
+
+
+def edit_extension_row(board, draft, arrivals, data, access):
+    """Only change this plan's private review, never the personnel directory or the source workbook."""
+    if not draft or data.get('revision') != draft.revision or data.get('board_revision') != str(board.revision):
+        raise ValidationError('Список или план изменился. Обновите страницу.')
+    review = extension_list(board, draft, arrivals)
+    row = next((r for r in review['rows'] if str(r['index']) == data.get('index')), None)
+    if not row or str((row['person'] or {}).get('id', '')) != data.get('employee', ''):
+        raise ValidationError('Строка изменилась. Обновите список.')
+    sources = list(draft.review['extensions'])
+    item = sources[row['index']].copy()
+    action = data.get('action')
+    if action == 'link_extension' and row['can_link']:
+        raw = data.get('linked_employee', '')
+        if not re.fullmatch(r'[1-9][0-9]{0,17}', raw):
+            raise ValidationError('Выберите человека из справочника.')
+        pk = int(raw)
+        if not personnel_only(Employee.objects.filter(pk=pk, is_active=True, status=Employee.Status.ACTIVE)).exists():
+            raise ValidationError('В справочнике нет такого действующего сотрудника.')
+        if any(other['person'] and other['person']['id'] == pk and not other.get('ignored') for other in review['rows']):
+            raise ValidationError('Этот сотрудник уже есть в списке. Проверьте фамилию и табельный номер.')
+        item['linked_employee'] = pk
+        item.pop('override', None)
+        item.pop('manual_end', None)
+    elif action == 'ignore_extension' and row['duplicate'] and row['status'] != 'off_watch' and not row.get('ignored'):
+        item['ignored'] = True
+    elif action == 'unignore_extension' and row.get('ignored'):
+        item.pop('ignored')
+    elif action == 'edit_extension' and row['can_edit']:
+        choice = data.get('choice')
+        if choice not in ('stay', 'refused', 'pending'):
+            raise ValidationError('Выберите решение о продлении.')
+        if choice != 'stay' and row['has_bed'] and choice != row['decision_code']:
+            raise ValidationError('Койка уже назначена. Если человек уезжает, нажмите «На межвахту».')
+        if choice == 'stay' and row['decision_code'] != 'stay' and data.get('confirmed') != 'yes':
+            raise ValidationError('Подтвердите, что продление согласовано.')
+        pk = row['person']['id']
+        item['override'] = {'employee': pk, 'approval': {'stay': 'согласован', 'pending': '', 'refused': 'отказ'}[choice]}
+        if choice == 'stay':
+            value = data.get('end', '')
+            if value:
+                try:
+                    end = date.fromisoformat(value)
+                except ValueError:
+                    raise ValidationError('Проверьте дату окончания.')
+                earliest = max(review['earliest'], row['starts_on'] or review['earliest'])
+                if end < earliest:
+                    raise ValidationError(f'Выберите дату не раньше {earliest:%d.%m.%Y}.')
+                value = end.isoformat()
+            item['manual_end'] = {'employee': pk, 'date': value}
+    else:
+        raise ValidationError('Статус изменился. Проверьте сотрудника.')
+    item['edited_by'] = access.pk
+    sources[row['index']] = item
+    return draft.with_review({**draft.review, 'extensions': sources})

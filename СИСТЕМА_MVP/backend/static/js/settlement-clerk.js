@@ -4125,6 +4125,12 @@
     setMapMode(entryParams.get("mode"));
     if (showingPreparation && entryParams.get("vacancies") === "1") setVacancyFocus(true);
     var requestedBed = entryParams.get("bed");
+    if (requestedBed && showingPreparation) {
+        const plannedBed = mapList.querySelector('[data-preparation-bed="' + CSS.escape(requestedBed) + '"]');
+        if (plannedBed && plannedBed.dataset.occupantId === entryParams.get("resident")) {
+            showResidentBed({bed: plannedBed});
+        }
+    }
     if (requestedBed && activeMapMode === "current") {
         var proposedBed = root.querySelector('#settlement-map-list [data-bed-id="' + CSS.escape(requestedBed) + '"]');
         if (proposedBed) {

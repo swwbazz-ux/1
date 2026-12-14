@@ -1,9 +1,8 @@
-СИСТЕМА_MVP/backend/settlement/housing_preparation.py
 СИСТЕМА_MVP/backend/settlement/preparation_extensions.py
-СИСТЕМА_MVP/backend/settlement/preparation_import.py
 СИСТЕМА_MVP/backend/settlement/views.py
 СИСТЕМА_MVP/backend/static/css/settlement-housing-import.css
+СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
 СИСТЕМА_MVP/backend/static/js/settlement-extension-upload.js
 СИСТЕМА_MVP/backend/templates/settlement/_preparation_extensions.html
-СИСТЕМА_MVP/backend/templates/settlement/_preparation_queue_rows.html
+СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
 СИСТЕМА_MVP/backend/templates/settlement/next_housing_import.html

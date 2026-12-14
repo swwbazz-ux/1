@@ -89,7 +89,8 @@ from .resolver import resolve_ready_arrivals
 from .cohort_readiness import build_arrival_roster_cohort_overview, build_arrival_roster_cohort_readiness
 from .current_housing_draft import CurrentHousingDraft, CurrentHousingDraftStorage
 from .preparation_extensions import (
-    change_extension_status, preparation_extension_review, preparation_extension_storage, read_preparation_extensions,
+    change_extension_status, edit_extension_row, extension_list, preparation_extension_review,
+    preparation_extension_storage, read_preparation_extensions,
     update_extension_dates,
 )
 from .preparation_people import WATCH_GROUPS
@@ -1721,7 +1722,8 @@ def next_housing_import_view(request):
     form = PreviousHousingWorkbookForm(request.POST if uploading else None, request.FILES if uploading else None)
     uploading_extensions = action == 'preview_extensions'
     saving_dates = action == 'save_extension_dates'
-    changing_extension = action in ('cancel_extension', 'restore_extension')
+    editing_extension = action in ('edit_extension', 'link_extension', 'ignore_extension', 'unignore_extension')
+    changing_extension = editing_extension or action in ('cancel_extension', 'restore_extension')
     if uploading_extensions or saving_dates or changing_extension:
         source = 'extensions'
     extension_form = PreparationExtensionWorkbookForm(
@@ -1785,24 +1787,23 @@ def next_housing_import_view(request):
                     if not current:
                         raise ValidationError('Карта следующего заезда изменилась. Откройте свежий список.')
                     latest = extension_storage.load()
-                    if changing_extension:
+                    if editing_extension:
+                        latest = edit_extension_row(current, latest, draft, request.POST, access)
+                        extension_storage.save(latest)
+                        message = 'Изменения сохранены в списке продлёнщиков.'
+                    elif saving_dates:
+                        latest, ready, placed = update_extension_dates(current, latest, draft, request.POST)
+                        extension_storage.save(latest)
+                        message = f'Даты сохранены. Сотрудников — {ready + placed}.'
+                    else:
                         message = change_extension_status(current, latest, draft, request.POST, access)
-                        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                            return JsonResponse({'message': message, 'html': render_to_string(
-                                'settlement/_preparation_extensions.html', {
-                                    'preparation': current, 'extension_review': preparation_extension_review(current, latest, draft),
-                                }, request=request,
-                            )})
-                        messages.success(request, message)
-                        return redirect(reverse('next_housing_import') + '?source=extensions')
-                    updated, ready, placed = update_extension_dates(current, latest, draft, request.POST)
-                    extension_storage.save(updated)
-                result = [f'Даты сохранены. Сотрудников — {ready + placed}.']
-                if ready:
-                    result.append(f'Нужно выбрать койку — {ready}.')
-                if placed:
-                    result.append(f'Койка уже назначена — {placed}.')
-                messages.success(request, ' '.join(result))
+                    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                        return JsonResponse({'message': message, 'html': render_to_string(
+                            'settlement/_preparation_extensions.html', {
+                                'preparation': current, 'extension_review': extension_list(current, latest, draft),
+                            }, request=request,
+                        )})
+                messages.success(request, message)
                 return redirect(reverse('next_housing_import') + '?source=extensions')
             if uploading and form.is_valid():
                 file = form.cleaned_data['workbook']
@@ -1868,7 +1869,7 @@ def next_housing_import_view(request):
     except OSError:
         error = 'Не удалось открыть или записать черновик. Повторите попытку.'
         status = 503
-    if changing_extension and error and request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+    if (changing_extension or saving_dates) and error and request.headers.get('X-Requested-With') == 'XMLHttpRequest':
         return JsonResponse({'error': error}, status=status)
     if draft and not draft.review.get('guided'):
         form.initial['as_of'] = draft.as_of
@@ -1887,7 +1888,7 @@ def next_housing_import_view(request):
         'show_upload': request.GET.get('upload') == '1' or uploading,
         'extension_form': extension_form, 'extension_error': extension_error,
         'show_extension_upload': request.GET.get('upload') == '1' or uploading_extensions,
-        'extension_review': preparation_extension_review(board, extension_draft, draft) if board else None,
+        'extension_review': extension_list(board, extension_draft, draft) if board and source == 'extensions' else None,
     }, status=400 if form.errors or extension_form.errors else max(status, extension_status))
 
 

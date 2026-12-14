@@ -1143,6 +1143,71 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(len(page.context['extension_review']['rows']), 1)
         self.assertEqual(board.beds, {})
 
+    def test_extension_editor_changes_local_decision_date_and_flags_without_touching_beds(self):
+        board = self.create_board()
+        employee = self.person
+        assigned = self.unnumbered
+        board.beds = {self.beds[1].stable_id: {'employee': assigned.pk, 'shift': 'night'}}
+        board.save(update_fields=['beds'])
+        current = list(EmployeeBedOccupancy.objects.values())
+        page = self.extension_upload(board, [
+            [employee.full_name, board.arrival_until, 'не согласовано', employee.personnel_number],
+            [assigned.full_name, board.arrival_until, 'согласован', assigned.personnel_number],
+        ])
+        self.assertContains(page, 'data-ext-edit', count=2)
+        self.assertContains(page, 'data-ext-filter="all"')
+        self.assertContains(page, f'bed={self.beds[1].stable_id}')
+        url = reverse('next_housing_import') + '?source=extensions'
+        data = {'preparation_id': board.pk, 'board_revision': board.revision,
+                'revision': page.context['extension_review']['revision'],
+                'employee': employee.pk, 'index': 0, 'choice': 'stay',
+                'action': 'edit_extension', 'end': board.arrival_until.isoformat(), 'confirmed': 'yes'}
+        for bad in ({'index': 1}, {'board_revision': -1}, {'confirmed': ''}, {'end': self.today.isoformat()},
+                    {'index': 1, 'employee': assigned.pk, 'choice': 'refused'}, {'choice': 'other'}):
+            result = self.client.post(url, {**data, **bad}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+            self.assertEqual(result.status_code, 400, result.content)
+        result = self.client.post(url, data, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertIn(f'extension_person={employee.pk}', result.json()['html'])
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        review = self.client.get(url).context['extension_review']
+        self.assertEqual(review['counts'], {'ready': 1, 'placed': 1})
+        self.assertEqual(review['rows'][0]['approval'], 'не согласовано')
+        data.update(index=1, employee=assigned.pk, revision=review['revision'],
+                    end=(board.arrival_until + timedelta(days=8)).isoformat())
+        changed = self.client.post(url, data, follow=True).context['extension_review']
+        self.assertEqual(changed['rows'][1]['end'], data['end'])
+        page = self.client.post(url, {**data, 'index': 0, 'employee': employee.pk,
+                                      'choice': 'pending', 'revision': changed['revision']}, follow=True)
+        self.assertFalse(page.context['extension_review']['rows'][0]['listed'])
+        self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), current)
+
+    def test_extension_resolution_and_duplicate_controls_are_scoped_to_a_single_row(self):
+        board = self.create_board()
+        employee = self.person
+        duplicate = [employee.full_name, board.arrival_until, 'согласован', employee.personnel_number]
+        page = self.extension_upload(board, [duplicate, duplicate, ['Иванов И.', '', 'согласован', '']])
+        url = reverse('next_housing_import') + '?source=extensions'
+        data = {'preparation_id': board.pk, 'board_revision': board.revision,
+                'revision': page.context['extension_review']['revision'],
+                'employee': employee.pk, 'index': 1, 'action': 'ignore_extension'}
+        page = self.client.post(url, data, follow=True)
+        self.assertEqual(page.context['extension_review']['counts'], {'ready': 1, 'ignored': 1, 'review': 1})
+        data.update(revision=page.context['extension_review']['revision'], index=2, employee='', action='link_extension')
+        for bad in (employee.pk, 'unknown', 0):
+            self.assertEqual(self.client.post(url, {**data, 'linked_employee': bad}).status_code, 400)
+        page = self.client.post(url, {**data, 'linked_employee': self.unnumbered.pk}, follow=True)
+        review = page.context['extension_review']
+        self.assertEqual(review['rows'][2]['person']['id'], self.unnumbered.pk)
+        self.assertEqual(review['rows'][2]['name'], 'Иванов И.')
+        self.assertEqual(review['rows'][2]['status'], 'dates')
+        data.update(revision=review['revision'], index=1, employee=employee.pk, action='unignore_extension')
+        page = self.client.post(url, data, follow=True)
+        self.assertEqual(page.context['extension_review']['counts'], {'review': 2, 'dates': 1})
+        board.refresh_from_db()
+        self.assertFalse(board.beds)
+        self.assertFalse(board.arrival_decisions)
+
     def test_extension_excel_is_independent_and_flags_rows_for_review(self):
         board = self.create_board()
         original = list(EmployeeBedOccupancy.objects.values())

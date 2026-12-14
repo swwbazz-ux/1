@@ -22,77 +22,222 @@
 }());
 
 (function () {
-    const page = document.querySelector(".arrival-import");
-    if (!page || !page.querySelector("[data-extension-decision]")) return;
-    let saving = false;
+    const page = document.querySelector(".extension-page");
+    if (!page?.querySelector("[data-ext-query]")) return;
+    const find = selector => page.querySelector(selector);
+    const all = selector => [...page.querySelectorAll(selector)];
+    const normalize = s => s.trim().toLowerCase().replaceAll("ё", "е");
+    let filter = location.hash === "#off-watch" ? "away" : "all";
+    let row, action, saving = false, lookup, lookupTimer;
 
-    function showOffWatch() {
-        const group = page.querySelector("#off-watch");
-        if (group && location.hash === "#off-watch") {
-            group.open = true;
-            group.scrollIntoView({block: "nearest"});
+    function applyFilter() {
+        const words = normalize(find("[data-ext-query]").value).split(/\s+/);
+        let count = 0;
+        for (const button of all("[data-ext-filter]")) button.setAttribute("aria-pressed", String(button.dataset.extFilter === filter));
+        for (const item of all(".ext-row")) {
+            const data = item.dataset;
+            const key = normalize(data.name + " " + data.number);
+            item.hidden = (filter !== "all" && !data.flags.split(" ").includes(filter)) || !words.every(word => key.includes(word));
+            if (!item.hidden) count++;
         }
+        find("[data-ext-empty]").hidden = count > 0;
     }
-    showOffWatch();
 
-    page.addEventListener("click", event => {
-        const button = event.target.closest("[data-extension-leave], [data-extension-close]");
-        if (!button || saving) return;
-        const dialog = button.form.querySelector("dialog");
-        if (button.hasAttribute("data-extension-leave")) dialog.showModal();
-        else dialog.close();
-    });
+    function closeEditor() {
+        clearTimeout(lookupTimer);
+        lookup?.abort();
+        find("[data-ext-dialog]").close();
+    }
 
-    page.addEventListener("submit", async event => {
-        const form = event.target;
-        if (!form.matches("[data-extension-decision]")) return;
-        event.preventDefault();
+    function syncChoice() {
+        const editor = find("#ext-editor");
+        const stays = editor.elements.choice.value === "stay";
+        const confirm = stays && row.dataset.choice !== "stay";
+        const needsBedRelease = !stays && !editor.elements.choice.disabled && row.dataset.bed &&
+            row.dataset.choice !== editor.elements.choice.value;
+        const leave = needsBedRelease && row.querySelector("[data-extension-leave]");
+        const hint = find("[data-ext-bed-hint]");
+        hint.hidden = !needsBedRelease;
+        hint.textContent = leave ? "Койка уже назначена. Если человек уезжает, нажмите «На межвахту». Если решение пока неизвестно, сначала освободите койку на карте." :
+            "Сначала проверьте назначение койки и решение о заезде на карте.";
+        find("[data-ext-send-home]").hidden = !leave;
+        find("[data-ext-submit]").hidden = Boolean(needsBedRelease) || (action === "edit_extension" && editor.elements.choice.disabled);
+        find("[data-ext-end]").hidden = !stays;
+        editor.elements.end.disabled = !stays;
+        find("[data-ext-confirm]").hidden = !confirm;
+        editor.elements.confirmed.required = confirm && !find("[data-ext-controls]").hidden;
+    }
+
+    function openEditor(item, mode) {
+        row = item;
+        action = mode;
+        const data = item.dataset;
+        const editor = find("#ext-editor");
+        editor.reset();
+        const edit = mode === "edit_extension";
+        const cancel = mode === "cancel_extension";
+        const restore = mode === "restore_extension";
+        find("#ext-title").textContent = edit ? "Изменить продление" : cancel ? "Отправить на межвахту?" :
+            restore ? "Вернуть с межвахты?" : "Вернуть строку?";
+        find("[data-ext-person]").textContent = data.name + (data.number ? " · Таб. № " + data.number : "");
+        find("[data-ext-source]").textContent = data.source ? "Excel · " + data.source : "";
+        const note = find("[data-ext-reason]");
+        note.textContent = cancel ? [
+            "Продление в плане отменится.", data.bed && "Освободится койка " + data.bed + ".",
+            item.hasAttribute("data-arriving") && "Человек также есть в списке заезда. Проверьте, что он уезжает.",
+            "Действующее расселение сохранится.",
+        ].filter(Boolean).join(" ") : restore ? "Отметка о межвахте снимется. Койка автоматически не назначается." :
+            !edit ? "Строка снова будет участвовать в проверке повторов." :
+            [data.hint, data.status === "review" || !item.hasAttribute("data-editable") ? data.reason : "", data.bed].filter(Boolean).join(" ");
+        note.hidden = !note.textContent;
+        editor.querySelector('[role="alert"]').hidden = true;
+        const controls = find("[data-ext-controls]");
+        controls.hidden = !edit || !item.hasAttribute("data-editable");
+        editor.elements.choice.value = data.choice;
+        editor.elements.end.value = item.querySelector("input[type=date]")?.value || data.end;
+        editor.elements.choice.disabled = controls.hidden;
+        syncChoice();
+        editor.elements.end.disabled ||= controls.hidden;
+        const link = find("[data-ext-link]");
+        link.hidden = !edit || !item.hasAttribute("data-linkable");
+        link.open = !link.hidden && !data.employee;
+        find("[data-ext-matches]").replaceChildren();
+        find("[data-ext-apply-link]").disabled = true;
+        find("[data-ext-ignore]").hidden = !edit || !item.hasAttribute("data-duplicate");
+        const submit = find("[data-ext-submit]");
+        submit.classList.toggle("extension-leave", cancel);
+        submit.textContent = cancel ? "Отправить на межвахту" : restore ? "Вернуть с межвахты" : edit ? "Сохранить" : "Вернуть строку";
+        find("[data-ext-dialog]").showModal();
+        (link.open ? find("[data-ext-directory]") : cancel ? find(".ext-dialog-actions [data-ext-close]") : edit && !controls.hidden ? editor.elements.choice : submit).focus();
+    }
+
+    function searchDirectory(input) {
+        clearTimeout(lookupTimer);
+        lookup?.abort();
+        const list = find("[data-ext-matches]");
+        find("[data-ext-apply-link]").disabled = true;
+        list.textContent = "";
+        if (input.value.trim().length < 2) return;
+        const url = new URL(find("#ext-editor").dataset.search, location.origin);
+        url.searchParams.set("preparation", find("#extension-dates").elements.preparation_id.value);
+        url.searchParams.set("q", input.value.trim());
+        const controller = lookup = new AbortController();
+        list.textContent = "Ищем…";
+        lookupTimer = setTimeout(async () => {
+            try {
+                const response = await fetch(url, {signal: controller.signal});
+                const result = await response.json();
+                if (controller.signal.aborted) return;
+                if (!response.ok) throw new Error();
+                list.textContent = result.results.length ? "" : "Совпадений нет. Проверьте фамилию или номер.";
+                for (const person of result.results) {
+                    const label = document.createElement("label");
+                    const radio = document.createElement("input");
+                    radio.type = "radio";
+                    radio.name = "linked_employee";
+                    radio.value = person.id.split(":")[1];
+                    label.append(radio, [person.name, person.personnel_number && "№ " + person.personnel_number, person.position_label].filter(Boolean).join(" · "));
+                    list.append(label);
+                }
+            } catch {
+                if (!controller.signal.aborted) list.textContent = "Не удалось открыть справочник. Повторите поиск.";
+            }
+        }, 220);
+    }
+
+    async function save(mode) {
         if (saving) return;
-        const dialog = form.querySelector("dialog");
-        if (dialog && !dialog.open) return;
-        const panel = form.closest("#preparation-extensions");
+        const dates = find("#extension-dates");
+        const bulk = mode === "save_extension_dates";
+        const form = bulk ? dates : find("#ext-editor");
+        const data = new FormData(dates);
+        const pending = new Map();
+        for (const input of all(".ext-row input[type=date]")) {
+            if (input.value) pending.set(input.name, input.value);
+            if (!bulk || !input.value) data.delete(input.name);
+        }
+        const target = bulk ? "" : row.dataset.index;
+        if (!bulk) {
+            for (const [k,v] of new FormData(form)) data.set(k, v);
+            data.set("index", target);
+            data.set("employee", row.dataset.employee);
+            data.set("action", mode);
+        }
         const error = form.querySelector('[role="alert"]');
         error.hidden = true;
-        const data = new FormData(form);
         saving = true;
-        panel.querySelectorAll("button").forEach(button => { button.disabled = true; });
+        const panel = find("#preparation-extensions");
+        panel.inert = true;
         try {
-            const response = await fetch(window.location.href, {
+            const response = await fetch(location.pathname + "?source=extensions", {
                 method: "POST", body: data, headers: {"X-Requested-With": "XMLHttpRequest"},
             });
             if (response.redirected) throw new Error("Сессия истекла. Войдите заново.");
             const result = await response.json();
-            if (!response.ok) throw new Error(result.error || "Проверьте статус сотрудника.");
+            if (!response.ok) throw new Error(result.error || "Проверьте решение.");
             const next = new DOMParser().parseFromString(result.html, "text/html").querySelector("#preparation-extensions");
-            if (!next) throw new Error("Обновите страницу, чтобы проверить статус.");
-            // Preserve unsaved dates and expanded groups for the other residents.
-            panel.querySelectorAll('input[type="date"]').forEach(input => {
-                const replacement = next.querySelector('input[type="date"][name="' + input.name + '"]');
-                if (replacement) replacement.value = input.value;
-            });
-            panel.querySelectorAll("[data-extension-group]").forEach(group => {
-                const replacement = next.querySelector('[data-extension-group="' + group.dataset.extensionGroup + '"]');
-                if (replacement) replacement.open = group.open;
-            });
-            const target = next.querySelector('[data-extension-employee="' + data.get("employee") + '"]');
-            if (target) target.closest("[data-extension-group]").open = true;
-            dialog?.close();
+            if (!next) throw new Error("Обновите список, чтобы проверить результат.");
+            next.querySelector("[data-ext-query]").value = find("[data-ext-query]").value;
+            if (!bulk) for (const input of next.querySelectorAll(".ext-row input[type=date]")) {
+                if (input.closest(".ext-row").dataset.index !== target) input.value = pending.get(input.name) || "";
+            }
+            closeEditor();
             panel.replaceWith(next);
-            const notice = next.querySelector("[data-extension-notice]");
+            applyFilter();
+            find("#extension-dates").hidden = !all(".ext-row input[type=date]").some(input => input.value);
+            const notice = find("[data-extension-notice]");
             notice.textContent = result.message;
             notice.hidden = false;
-            setTimeout(() => { notice.hidden = true; }, 4000);
-            const focus = target?.querySelector("a, button, input[type=date]") || next.querySelector("summary");
-            focus?.focus({preventScroll: true});
-            focus?.scrollIntoView({block: "nearest"});
+            setTimeout(() => { notice.hidden = true; }, 3500);
+            const updated = target && find('.ext-row[data-index="' + target + '"]');
+            if (updated && !updated.hidden) {
+                updated.classList.add("ext-updated");
+                updated.querySelector("button")?.focus({preventScroll:true});
+                updated.scrollIntoView({block:"nearest"});
+            }
         } catch (failure) {
-            dialog?.close();
-            error.textContent = failure instanceof TypeError || failure instanceof SyntaxError
-                ? "Не удалось проверить результат. Обновите список перед повтором." : failure.message;
+            error.textContent = failure instanceof TypeError || failure instanceof SyntaxError ?
+                "Не удалось проверить результат. Обновите список." : failure.message;
             error.hidden = false;
         } finally {
+            panel.inert = false;
             saving = false;
-            panel.querySelectorAll("button").forEach(button => { button.disabled = false; });
         }
+    }
+
+    page.addEventListener("input", event => {
+        if (event.target.matches("[data-ext-query]")) applyFilter();
+        if (event.target.matches("[data-ext-directory]")) searchDirectory(event.target);
+        if (event.target.matches(".ext-row input[type=date]")) find("#extension-dates").hidden = !all(".ext-row input[type=date]").some(input => input.value);
     });
+    page.addEventListener("change", event => {
+        if (event.target.name === "choice") syncChoice();
+        if (event.target.name === "linked_employee") find("[data-ext-apply-link]").disabled = false;
+    });
+    page.addEventListener("submit", event => {
+        if (!event.target.matches("#extension-dates, #ext-editor")) return;
+        event.preventDefault();
+        if (event.target.id === "extension-dates") save("save_extension_dates");
+        else if (!find("[data-ext-submit]").hidden && !event.target.querySelector("[data-ext-directory]:focus")) save(action);
+    });
+    page.addEventListener("click", event => {
+        const button = event.target.closest("button");
+        if (!button || saving) return;
+        if (button.matches("[data-ext-filter], [data-ext-reset]")) {
+            filter = button.dataset.extFilter || "all";
+            if (button.hasAttribute("data-ext-reset")) find("[data-ext-query]").value = "";
+            applyFilter();
+        }
+        if (button.matches("[data-ext-close]")) closeEditor();
+        if (button.matches("[data-ext-send-home]")) {
+            closeEditor();
+            openEditor(row, "cancel_extension");
+        }
+        if (button.matches("[data-ext-apply-link]")) save("link_extension");
+        if (button.matches("[data-ext-ignore]")) save("ignore_extension");
+        const item = button.closest(".ext-row");
+        if (item) openEditor(item, button.matches("[data-extension-leave]") ? "cancel_extension" :
+            button.matches("[data-ext-restore]") ? "restore_extension" : button.matches("[data-ext-unignore]") ? "unignore_extension" : "edit_extension");
+    });
+    applyFilter();
 }());
