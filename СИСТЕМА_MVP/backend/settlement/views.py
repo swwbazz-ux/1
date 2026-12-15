@@ -98,6 +98,7 @@ from .preparation_people import WATCH_GROUPS, verified_arrival_ids
 from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
 from .current_housing_export import (
     attach_current_plan, build_current_housing_export, build_housing_list_text, build_housing_word_export,
+    housing_export_filename,
 )
 from .watch_templates import active_template_periods, save_preparation_template, save_watch_template, store_watch_snapshot
 from .next_housing import next_housing_snapshot
@@ -1727,10 +1728,7 @@ def settlement_current_housing_export_view(request, *, export_format='xlsx'):
             attach_current_plan(rooms)
     if export_format == 'text':
         return JsonResponse({'text': build_housing_list_text(rooms, draft=draft)})
-    filename = getattr(draft, 'layout_title', '') or (
-        f'Расселение {watch_label(draft)} {draft.arrival_from:%Y-%m-%d}'
-        if draft else f'Текущее расселение {business_localtime(moment):%Y-%m-%d}'
-    )
+    filename = housing_export_filename(context, mode, moment)
     if export_format == 'docx':
         return FileResponse(
             build_housing_word_export(rooms, draft=draft),

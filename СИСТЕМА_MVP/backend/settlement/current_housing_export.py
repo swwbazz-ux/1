@@ -22,6 +22,39 @@ COLUMNS = (
 )
 
 
+def _watch_file_label(label):
+    """Use the same short watch label as the map, e.g. «Вахта №2 · Косарев»."""
+    watch, _, surname = label.partition(' · ')
+    if not surname or surname == 'вакансия':
+        return watch
+    if surname.isalpha():
+        lower = surname.casefold()
+        if lower.endswith(('ов', 'ев', 'ёв', 'ин', 'ын')):
+            return f'Вахта {surname}а'
+        if lower.endswith(('ова', 'ева', 'ёва', 'ина', 'ына')):
+            return f'Вахта {surname[:-1]}ой'
+        if lower.endswith(('ский', 'цкий')):
+            return f'Вахта {surname[:-2]}ого'
+        if lower.endswith(('ская', 'цкая')):
+            return f'Вахта {surname[:-2]}ой'
+    # Keep unfamiliar surnames as entered, without Windows path or control characters.
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', '-', label)
+
+
+def housing_export_filename(context, mode, moment):
+    key = 'next_label' if mode in ('next', 'return') else 'current_label'
+    watch = _watch_file_label(context[key])
+    if mode == 'next':
+        title = f"расселение на заезд {context['export'].arrival_from:%Y-%m-%d}"
+    elif mode == 'return':
+        title = 'прежние места'
+    elif mode == 'watch':
+        title = 'план расселения'
+    else:
+        title = f'текущее расселение {business_localtime(moment):%Y-%m-%d}'
+    return f'{watch} — {title}' if watch else title.capitalize()
+
+
 def _ordered_rooms(rooms):
     return sorted(rooms, key=lambda room: (room.dormitory.number, room.floor, room.number))
 

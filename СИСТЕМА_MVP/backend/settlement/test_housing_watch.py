@@ -2,7 +2,7 @@ from datetime import timedelta
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
@@ -874,6 +874,32 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         placed = self.client.post(seat_url, payload)
         self.assertEqual(placed.status_code, 200)
         self.assertEqual(placed.json()['seat']['id'], admin.pk)
+
+    def test_housing_download_filenames_follow_selected_watch_before_and_after_activation(self):
+        def check_files(mode, title):
+            params = {'mode': mode} if mode else {}
+            for route, ext in (('settlement_current_housing_export', 'xlsx'),
+                               ('settlement_housing_word_export', 'docx')):
+                with self.subTest(mode=mode, extension=ext, title=title):
+                    response = self.client.get(reverse(route), params)
+                    self.assertEqual(response.status_code, 200)
+                    filename = unquote(response['Content-Disposition'].split("''")[-1])
+                    self.assertEqual(filename, f'{title}.{ext}')
+                    self.assertTrue(b''.join(response.streaming_content))
+
+        current = f'текущее расселение {self.today:%Y-%m-%d}'
+        check_files('', current.capitalize())
+        board = self.create_board()
+        check_files('', f'Вахта Арбузова — {current}')
+        check_files('next', f'Вахта Косарева — расселение на заезд {board.arrival_from:%Y-%m-%d}')
+        board.arrival_from = self.today - timedelta(days=1)
+        board.arrival_until = self.today
+        board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
+        board.save()
+        self._activate(board)
+        check_files('', f'Вахта Косарева — {current}')
+        check_files('watch', 'Вахта Косарева — план расселения')
+        check_files('return', 'Вахта Арбузова — прежние места')
 
     def test_housing_word_download_follows_selected_watch_without_editing(self):
         url = reverse('settlement_housing_word_export')
