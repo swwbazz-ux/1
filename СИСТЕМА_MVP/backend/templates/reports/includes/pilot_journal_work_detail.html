@@ -1,0 +1,20 @@
+<section class="pilot-work-detail" popover="auto" role="dialog" tabindex="-1"
+         id="pilot-work-{{ date|date:'Y-m-d' }}-{{ slot.kind }}"
+         aria-labelledby="pilot-work-title-{{ date|date:'Y-m-d' }}-{{ slot.kind }}">
+  <header>
+    <h3 id="pilot-work-title-{{ date|date:'Y-m-d' }}-{{ slot.kind }}">
+      Действия ответственного · {{ date|date:"d.m.Y" }} · {{ slot.label|lower }}
+    </h3>
+    <button type="button" class="pilot-button pilot-no-print" popovertargetaction="hide"
+            popovertarget="pilot-work-{{ date|date:'Y-m-d' }}-{{ slot.kind }}">Закрыть</button>
+  </header>
+  {% if slot.entry.measures %}
+    <p class="pilot-note"><strong>Принятые меры</strong> · {{ slot.entry.measures }}</p>
+  {% endif %}
+  {% if slot.interventions %}
+    <p><strong>Операций в ЕКИС — {{ slot.interventions|length }}</strong></p>
+    <ol>
+      {% for event in slot.interventions %}<li data-pilot-intervention>{{ event }}</li>{% endfor %}
+    </ol>
+  {% endif %}
+</section>

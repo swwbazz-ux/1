@@ -34,6 +34,22 @@ class PilotJournalEvidenceTests(TestCase):
     def slots(self, now):
         return journal_days(self.morning.date(), self.morning.date(), now=now)[0]['slots']
 
+    def test_intervention_summary_counts_each_actor_and_does_not_guess_missing_workplace(self):
+        other = Employee.objects.create(full_name=PILOT_RESPONSIBLE_NAME)
+        for actor, detail in ((other, 'Пульт горного мастера · Гараж'), (self.employee, 'Пульт не записан')):
+            row = DispatcherActionLog.objects.create(
+                actor=actor, actor_role_code='admin', action_type=DispatcherActionType.CANCEL_ASSIGNMENT,
+                target_summary='Самосвал № 45', duty_detail=detail, reason='Пульт горного диспетчера',
+            )
+            DispatcherActionLog.objects.filter(pk=row.pk).update(created_at=self.morning)
+        day, night = self.slots(self.morning + timedelta(hours=1))
+        brief = day['intervention_brief']
+        self.assertEqual(brief['actor'], 'Исполнителей — 2')
+        self.assertEqual(brief['times'], '07:00')
+        self.assertEqual(brief['sources'], 'Пульт мастера — 1 · Пульт не указан — 1')
+        self.assertEqual(len(day['interventions']), 2)
+        self.assertIsNone(night['intervention_brief'])
+
     def test_tablet_deduplicates_interactions_and_keeps_early_takeover_with_its_night_shift(self):
         evening = self.morning + timedelta(hours=12)
         early = evening - timedelta(minutes=10)
@@ -191,6 +207,13 @@ class PilotInterventionCommandTests(TestCase):
         self.assertEqual(len(slot['interventions']), 1)
         for value in ('07:45', self.admin.employee.full_name, source, self.truck.garage_number):
             self.assertIn(value, slot['interventions'][0])
+        self.assertEqual(slot['intervention_brief']['times'], '07:45')
+        self.assertEqual(slot['intervention_brief']['sources'], source.replace('горного ', ''))
+        if source == 'Пульт горного диспетчера':
+            self.assertIn('Ожидает подтверждения', row.duty_detail)
+            self.assertEqual(slot['intervention_brief']['title'], f'{row.target_summary}. Ожидает подтверждения')
+        else:
+            self.assertEqual(slot['intervention_brief']['title'], row.target_summary)
         self.assertEqual(slot['dispatcher_evidence']['code'], 'opening')
         self.assertEqual(slot['master_evidence']['code'], 'opening')
 
@@ -228,6 +251,8 @@ class PilotInterventionCommandTests(TestCase):
         self.assertEqual(len(slot['interventions']), 1)
         self.assertIn(PILOT_RESPONSIBLE_NAME, slot['interventions'][0])
         self.assertIn('Пульт горного диспетчера', slot['interventions'][0])
+        self.assertEqual(slot['intervention_brief']['actor'], 'Сергеев В. В.')
+        self.assertEqual(slot['intervention_brief']['sources'], 'Пульт диспетчера')
 
         day = self.morning.date()
         finished = self.morning + timedelta(hours=12)

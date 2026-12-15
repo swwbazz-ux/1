@@ -7,8 +7,7 @@
       <th scope="col" role="columnheader">Горные диспетчеры</th>
       <th scope="col" role="columnheader" class="pilot-complaint-col">Жалобы водителей и экскаваторщиков</th>
       {% if not public or live %}
-        <th scope="col" role="columnheader">Меры ответственного</th>
-        <th scope="col" role="columnheader">Вмешательства ответственного</th>
+        <th scope="col" role="columnheader" class="pilot-work-col">Что ответственный сделал за мастера или диспетчера</th>
         <th scope="col" role="columnheader" class="pilot-conclusion">Итог смены</th>
       {% endif %}
     </tr>
@@ -57,12 +56,8 @@
             {% endif %}
           </td>
           {% if not public or live %}
-            <td role="cell" data-label="Меры ответственного">
-              {% if slot.entry.measures %}<p class="pilot-note">{{ slot.entry.measures }}</p>{% else %}<p class="pilot-empty">—</p>{% endif %}
-            </td>
-            <td role="cell" data-label="Вмешательства ответственного">
-              {% if slot.phase == 'future' and not slot.interventions %}<p class="pilot-empty">—</p>
-              {% else %}{% include 'reports/includes/pilot_journal_interventions.html' with events=slot.interventions only %}{% endif %}
+            <td role="cell" class="pilot-work-cell" data-label="Что ответственный сделал за мастера или диспетчера">
+              {% include 'reports/includes/pilot_journal_work.html' with date=day.date slot=slot brief=slot.intervention_brief only %}
             </td>
             <td role="cell" class="pilot-conclusion" data-label="Итог смены">
               {% if slot.entry.conclusion %}<p class="pilot-note">{{ slot.entry.conclusion }}</p>
@@ -76,3 +71,12 @@
     </tbody>
   {% endfor %}
 </table>
+{% if not public or live %}
+  {% for day in days %}
+    {% for slot in day.slots %}
+      {% if slot.work_details %}
+        {% include 'reports/includes/pilot_journal_work_detail.html' with date=day.date slot=slot only %}
+      {% endif %}
+    {% endfor %}
+  {% endfor %}
+{% endif %}
