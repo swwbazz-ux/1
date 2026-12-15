@@ -1,4 +1,4 @@
-"""Shared, read-only newcomer labels for staff who have actually started a watch."""
+"""Shared, read-only labels for recent hires and their first watch."""
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
@@ -10,8 +10,9 @@ from .models import Employee
 NEW = 'Новенький'
 NEW_FEMALE = 'Новенькая'
 FIRST = 'Первая вахта'
-# Day one counts toward the 30 calendar days. Waiting for arrival is unlimited.
-WINDOW = timedelta(days=29)
+# Both windows include their first calendar day.
+HIRE_WINDOW = timedelta(days=45 - 1)
+DEFAULT_WATCH_WINDOW = timedelta(days=30 - 1)
 
 
 @dataclass(frozen=True)
@@ -24,9 +25,13 @@ class Newcomer:
     def label(self, on):
         if on < self.hired:
             return ''
+        last_start = self.hired + HIRE_WINDOW
         if not self.started or on < self.started:
-            return self.waiting_label
-        return FIRST if on <= (self.ends or self.started + WINDOW) else ''
+            return self.waiting_label if on <= last_start else ''
+        # A long-serving employee's earliest recorded shift may be a later watch.
+        if self.started > last_start:
+            return ''
+        return FIRST if on <= (self.ends or self.started + DEFAULT_WATCH_WINDOW) else ''
 
 
 def first_watches(*, employee_ids=None, now=None):

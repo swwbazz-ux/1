@@ -7,7 +7,7 @@ from django.utils import timezone
 from settlement.models import HousingPreparation
 from shifts.models import EmployeeShift, WatchPeriod
 from users.models import ContractorOrganization, Employee, EmployeeAccess, Role
-from users.newcomers import FIRST, NEW, first_watches, newcomer_labels
+from users.newcomers import FIRST, NEW, Newcomer, first_watches, newcomer_labels
 
 
 class NewcomerTests(TestCase):
@@ -15,7 +15,7 @@ class NewcomerTests(TestCase):
         self.now = timezone.now()
         self.today = timezone.localdate(self.now)
         self.worker = Employee.objects.create(
-            full_name='Тестовый Сотрудник', hired_at=self.today - timedelta(days=95),
+            full_name='Тестовый Сотрудник', hired_at=self.today - timedelta(days=41),
             status=Employee.Status.ACTIVE,
         )
 
@@ -26,7 +26,7 @@ class NewcomerTests(TestCase):
             shift_type='day', watch_period=period,
         )
 
-    def test_wait_is_unlimited_and_only_active_hired_staff_qualify(self):
+    def test_only_active_hired_staff_qualify_and_previous_employment_is_ignored(self):
         for fields in (
             {'hired_at': None}, {'hired_at': self.today + timedelta(days=1)},
             {'status': 'dismissed'}, {'is_active': False}, {
@@ -40,6 +40,42 @@ class NewcomerTests(TestCase):
         self.shift(100)  # Previous employment.
         self.shift(-1)
         self.assertEqual(newcomer_labels(), {self.worker.pk: NEW})
+
+    def test_hire_window_includes_day_45_and_late_start_never_restarts_badge(self):
+        hired = self.today - timedelta(days=45)
+        day_45 = self.today - timedelta(days=1)
+        for started in (None, self.today):
+            with self.subTest(started=started):
+                person = Newcomer(hired, started)
+                self.assertEqual(person.label(hired - timedelta(days=1)), '')
+                self.assertEqual(person.label(hired), NEW)
+                self.assertEqual(person.label(day_45), NEW)
+                self.assertEqual(person.label(self.today), '')
+                self.assertEqual(person.label(self.today + timedelta(days=1)), '')
+
+    def test_start_on_day_45_preserves_whole_first_watch(self):
+        hired = self.today - timedelta(days=44)
+        for end in (None, self.today + timedelta(days=37)):
+            with self.subTest(end=end):
+                person = Newcomer(hired, self.today, end)
+                last = end or self.today + timedelta(days=29)
+                self.assertEqual(person.label(self.today - timedelta(days=1)), NEW)
+                self.assertEqual(person.label(self.today), FIRST)
+                self.assertEqual(person.label(last), FIRST)
+                self.assertEqual(person.label(last + timedelta(days=1)), '')
+
+    def test_missing_history_and_late_record_do_not_mark_long_serving_staff(self):
+        for age in (454, 286, 69):
+            employee = Employee.objects.create(
+                full_name='Сотрудник без истории', hired_at=self.today - timedelta(days=age),
+                sex=Employee.Sex.FEMALE if age == 69 else Employee.Sex.MALE,
+            )
+            with self.subTest(days_since_hire=age):
+                self.assertEqual(newcomer_labels(employee_ids=[employee.pk])[employee.pk], '')
+                EmployeeShift.objects.create(employee=employee, opened_at=self.now, shift_type='day')
+                self.assertEqual(newcomer_labels(employee_ids=[employee.pk])[employee.pk], '')
+                template = Template('{% load newcomers %}{% newcomer pk %}{% newcomer pk compact=True %}')
+                self.assertEqual(template.render(Context({'pk': employee.pk})), '')
 
     def test_hiring_labels_in_employee_list_and_on_bed(self):
         template = Template('{% load newcomers %}{% newcomer pk %}{% newcomer pk compact=True %}')

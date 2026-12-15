@@ -129,6 +129,16 @@ class RotationExportTests(TestCase):
                 parts.extend(cell.text for cell in row.cells)
         return "\n".join(parts)
 
+    def test_arrival_after_hire_window_has_no_newcomer_label(self):
+        today = timezone.localdate()
+        self.route_employee.hired_at = today - timedelta(days=44)
+        self.route_employee.save(update_fields=['hired_at'])
+        self.route_response.arrival_on = today + timedelta(days=1)
+        self.route_response.save(update_fields=['arrival_on'])
+        sheet = build_cycle_workbook(self.cycle)["Маршруты"]
+        column = self._column_by_header(sheet, "Статус первой вахты")
+        self.assertIn(sheet.cell(5, column).value, (None, ""))
+
     def test_newcomer_on_arrival_and_first_watch_on_departure(self):
         from shifts.models import EmployeeShift
 

@@ -173,6 +173,17 @@ class HousingWatchTests(TestCase, HousingWatchScenario):
         self.assertEqual(info.label(self.outgoing.ends_on), FIRST)
         self.assertEqual(info.label(self.outgoing.ends_on + timedelta(days=1)), '')
 
+    def test_recent_bed_record_does_not_restart_badges_for_long_serving_employee(self):
+        from users.newcomers import first_watches
+
+        employee = self.stay.resident.employee
+        day = timezone.localdate(self.stay.starts_at)
+        employee.hired_at = day - timedelta(days=180)
+        employee.save(update_fields=['hired_at'])
+        person = first_watches(employee_ids=[employee.pk])[employee.pk]
+        self.assertEqual(person.label(day - timedelta(days=1)), '')
+        self.assertEqual(person.label(day), '')
+
     def test_housing_title_uses_schedule_and_brigade_when_deputy_is_not_assigned(self):
         composition = WatchComposition.objects.create(code='mixed-12', name='Смешанные графики')
         period = WatchPeriod.objects.create(name='Заезд QA', watch_composition=composition,
