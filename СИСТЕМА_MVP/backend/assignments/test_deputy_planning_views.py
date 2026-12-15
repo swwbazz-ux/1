@@ -926,7 +926,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(self.original_assignment.equipment_id, self.truck_1.pk)
 
     def test_newcomer_overview_uses_visible_seats_and_off_equipment_shift_without_creating_plans(self):
-        day = timezone.localdate()
+        day = production_work_date()
         self.driver.hired_at = day
         self.driver.save(update_fields=['hired_at'])
         reserve, _ = self.create_employee_with_access(
@@ -948,13 +948,45 @@ class DeputyPlanningViewTests(TestCase):
         people = {row['id']: row for row in self.client.get(reverse('deputy_placement_people')).json()['people']}
         self.assertNotIn(other.pk, people)
         self.assertEqual(people[self.driver.pk]['newcomer'], 'Новенький')
+        self.assertEqual(people[self.driver.pk]['newcomer_group'], 'assigned')
         self.assertEqual(people[self.driver.pk]['places'][0]['number'], 'Т-01')
         self.assertEqual(people[self.driver.pk]['places'][0]['shift'], 'day')
         self.assertEqual(people[reserve.pk]['newcomer'], 'Первая вахта')
         self.assertEqual(people[reserve.pk]['off_equipment'], 'Резерв')
         self.assertEqual(people[reserve.pk]['off_equipment_shift'], 'night')
         self.assertEqual(people[reserve.pk]['places'], [])
+        self.assertEqual(people[reserve.pk]['newcomer_group'], 'waiting')
         self.assertFalse(CrewPlan.objects.exists())
+
+    def test_newcomer_groups_in_plan_keep_people_without_a_machine_separate_from_other_professions(self):
+        call_command('prepare_deputy_fleet')
+        _, board, incoming, free, _, _ = self.housing_workspaces()
+        Employee.objects.filter(pk__in=[incoming.pk, free.pk, self.driver.pk]).update(hired_at=board.arrival_from)
+        driver = Employee.objects.create(
+            full_name='Выбор специализации', personnel_position=PersonnelPosition.objects.get(
+                name='Водитель автомобиля грузового'),
+            status=Employee.Status.ACTIVE, hired_at=board.arrival_from, rotation='График №12 Бригада 1',
+        )
+        mechanic = Employee.objects.create(
+            full_name='Механик без техники', position='Механик', status=Employee.Status.ACTIVE,
+            hired_at=board.arrival_from, rotation='График №12 Бригада 1',
+        )
+        plan = self.housing_plan(board)
+        plan.slots.filter(equipment=self.truck_1, shift_type='night').update(secondary_employee=incoming)
+        before = list(plan.slots.order_by('pk').values())
+        query = {'housing': board.pk, 'date': board.arrival_from}
+        people = {row['id']: row for row in self.client.get(reverse('deputy_placement_people'), query).json()['people']}
+        self.assertEqual({pk: row['newcomer_group'] for pk, row in people.items()}, {
+            incoming.pk: 'assigned', free.pk: 'waiting', driver.pk: 'waiting', mechanic.pk: 'other',
+        })
+        self.assertEqual(people[incoming.pk]['places'][0]['position'], 'secondary')
+        self.assertEqual(people[incoming.pk]['places'][0]['shift'], 'night')
+        self.assertEqual(people[mechanic.pk]['position_label'], 'Механик')
+        self.assertTrue(people[driver.pk]['needs_specialization'])
+        self.assertEqual(people[driver.pk]['choice_roles'], [])
+        self.assertEqual(people[driver.pk]['off_equipment'], 'Требует уточнения')
+        self.assertEqual(list(plan.slots.order_by('pk').values()), before)
+        self.assertEqual(CrewPlan.objects.count(), 1)
 
     def create_draft(self):
         plan, _created = get_or_create_crew_draft(
@@ -1487,6 +1519,7 @@ class DeputyPlanningViewTests(TestCase):
             full_name='Мирсанов Тестовый Водитель', personnel_number='QA-1240',
             personnel_position=PersonnelPosition.objects.get(name='Водитель автомобиля грузового'),
             work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3, status=Employee.Status.ACTIVE,
+            hired_at=production_work_date(),
         )
         def result():
             return next(p for p in self.client.get(reverse('deputy_placement_people')).json()['people']
@@ -1494,6 +1527,8 @@ class DeputyPlanningViewTests(TestCase):
         def duty():
             return self.client.get(reverse('deputy_off_equipment'), {'q': person.full_name})
         hit = result()
+        self.assertEqual(hit['newcomer_group'], 'waiting')
+        self.assertTrue(hit['needs_specialization'])
         self.assertEqual(hit['off_equipment'], '')
         self.assertEqual(hit['roles'], [])
         self.assertTrue({'crew_prm', 'crew_kdm'}.issubset(hit['choice_roles']))
@@ -1505,8 +1540,11 @@ class DeputyPlanningViewTests(TestCase):
         CrewOffEquipment.objects.create(
             work_date=production_work_date(), employee=person, status=OffEquipmentStatus.SUSPENDED,
         )
-        self.assertFalse(result()['choice_roles'])
-        self.assertIn('Отстранён', result()['off_equipment'])
+        suspended = result()
+        self.assertFalse(suspended['choice_roles'])
+        self.assertIn('Отстранён', suspended['off_equipment'])
+        self.assertEqual(suspended['newcomer_group'], 'other')
+        self.assertTrue(suspended['assignment_blocked'])
         self.assertNotContains(duty(), f'#pick-{person.pk}"')
 
     def test_deputy_can_save_a_matching_specialization_with_the_assignment(self):
@@ -3058,6 +3096,7 @@ class DeputyPlanningViewTests(TestCase):
     def test_clerk_extension_joins_only_receiving_plan_and_requires_manual_assignment(self):
         with TemporaryDirectory() as root, override_settings(PORTAL_PRIVATE_MEDIA_ROOT=root):
             current, board, _, _, _, _ = self.housing_workspaces()
+            Employee.objects.filter(pk=self.driver.pk).update(hired_at=board.arrival_from)
             board.beds['qa-bed-1']['employee'] = self.driver.pk
             board.save(update_fields=['beds'])
             end = board.arrival_from + timedelta(days=30)
@@ -3068,7 +3107,9 @@ class DeputyPlanningViewTests(TestCase):
             self.assertFalse(worker['in_deputy_watch'])
             self.assertEqual(worker['extension_until'], end.strftime('%d.%m.%Y'))
             search = reverse('deputy_placement_people')
-            self.assertIn(self.driver.pk, {r['id'] for r in self.client.get(search, query).json()['people']})
+            candidate = next(r for r in self.client.get(search, query).json()['people'] if r['id'] == self.driver.pk)
+            self.assertEqual(candidate['newcomer_group'], 'waiting')
+            self.assertEqual(candidate['extension_until'], end.strftime('%d.%m.%Y'))
             self.assertNotIn(self.driver.pk, {r['id'] for r in self.client.get(search).json()['people']})
             self.assertContains(self.client.get(reverse('deputy_off_equipment'), query), self.driver.full_name)
             workbook = self.crew_excel_bytes([['Самосвал', self.truck_1.garage_number, self.driver.full_name, '']])

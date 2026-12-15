@@ -1,4 +1,5 @@
 СИСТЕМА_MVP/backend/assignments/crew_search.py
+СИСТЕМА_MVP/backend/assignments/deputy_views.py
 СИСТЕМА_MVP/backend/static/css/deputy-placement-sheet.css
 СИСТЕМА_MVP/backend/static/js/deputy-people-search.js
 СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html

@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
 from users.models import Employee, Role, TemporaryWorkTransfer
+from users.newcomers import newcomer_labels
 from users.work_profiles import active_specializations_for_positions, effective_specializations_by_employee_id
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS
@@ -134,6 +135,36 @@ def free_candidate_roles(free, roles, *, allow_choices):
     return eligible, options
 
 
+def _add_newcomer_details(people, options, entries, extensions):
+    """Classify only the visible roster. A review flag never grants permission to assign."""
+    labels = newcomer_labels(employee_ids=[person['id'] for person in people])
+    newcomers = [person for person in people if labels.get(person['id'])]
+    positions = {
+        pk: name or legacy for pk, name, legacy in Employee.objects.filter(
+            pk__in=[person['id'] for person in newcomers if not person['places']],
+        ).values_list('pk', 'personnel_position__name', 'position')
+    }
+    for person in newcomers:
+        pk = person['id']
+        person['newcomer'] = labels[pk]
+        if pk in extensions:
+            person['extension_until'] = extensions[pk].extension_end.strftime('%d.%m.%Y')
+        if person['places']:
+            person['newcomer_group'] = 'assigned'
+            continue
+
+        person['position_label'] = positions.get(pk) or ''
+        if pk in entries and entries[pk].status in BLOCKING_STATUSES:
+            person['newcomer_group'] = 'other'
+            person['assignment_blocked'] = True
+        elif person['roles'] or options.get(pk):
+            person['newcomer_group'] = 'waiting'
+            if not person['roles']:
+                person['needs_specialization'] = True
+        else:
+            person['newcomer_group'] = 'other'
+
+
 def placement_people_index(work_date, *, visible_candidate, extension_lookup, housing=None):
     today = production_work_date()
     current = not housing and work_date == today
@@ -167,7 +198,9 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
         if housing:
             workers = workers.filter(pk__in=member_ids)
         free = list(workers.exclude(pk__in=unavailable_ids).select_related('base_specialization'))
-        eligible, options = free_candidate_roles(free, roles, allow_choices=current)
+        # A plan can identify a driver who needs a specialization, but only the
+        # current board offers the choice while assigning a machine.
+        eligible, options = free_candidate_roles(free, roles, allow_choices=current or bool(housing))
         booked = set(locations) if housing else booked_on_equipment_ids(work_date, include_drafts=True)
         duty_workers = workers if housing else off_equipment_workers(work_date, entries)
         if current or housing:
@@ -188,7 +221,7 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
         places = locations.get(employee.pk, [])
         available = sorted(role for role in eligible[employee.pk]
                            if not (reserved_roles[employee.pk] - {role}))
-        choices = sorted(options.get(employee.pk, ())) if not reserved_roles[employee.pk] else []
+        choices = sorted(options.get(employee.pk, ())) if current and not reserved_roles[employee.pk] else []
         duty = duty_shift = ''
         if not places and employee.pk in off_equipment and (employee.pk in entries or not (available or choices)):
             entry = entries.get(employee.pk)
@@ -199,4 +232,5 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
         result.append(dict(id=employee.pk, full_name=employee.full_name, personnel_number=employee.personnel_number,
                            places=places, roles=available, choice_roles=choices, off_equipment=duty,
                            off_equipment_shift=duty_shift))
+    _add_newcomer_details(result, options, entries, extensions)
     return result

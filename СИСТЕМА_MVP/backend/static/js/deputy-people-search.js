@@ -285,18 +285,20 @@ window.deputyPeopleSearch = function (ui) {
     const dialog = document.getElementById("deputy-newcomers");
     if (opener && dialog) {
         const filters = dialog.querySelector(".deputy-newcomer-filters");
-        const buttons = filters.querySelectorAll("[data-stage]");
+        const stages = filters.querySelectorAll("[data-stage]");
+        const groups = filters.querySelectorAll("[data-group]");
         const notice = dialog.querySelector("[role=status]");
         const retry = dialog.querySelector("[data-newcomer-retry]");
         const list = dialog.querySelector(".deputy-newcomer-list");
         const rows = dialog.querySelector("[data-newcomer-rows]");
-        let groups;
+        let byStage;
         let loadId = 0;
 
         function rowFor(person, place) {
             const row = document.createElement("button");
             row.type = "button";
             row.className = "deputy-newcomer-line";
+            row.dataset.assignment = person.newcomer_group;
             row.setAttribute("data-role-readonly-safe", "");
             const name = document.createElement("strong");
             name.textContent = person.full_name;
@@ -305,12 +307,30 @@ window.deputyPeopleSearch = function (ui) {
                 number.textContent = "Таб. " + person.personnel_number;
                 name.append(number);
             }
+            if (person.extension_until) {
+                const extension = document.createElement("small");
+                extension.className = "deputy-extension-badge";
+                extension.textContent = "На продлении до " + person.extension_until;
+                name.append(extension);
+            }
             const badge = document.createElement("span");
             window.renderNewcomer(badge, person.newcomer);
             const machine = document.createElement("span");
-            machine.textContent = place ? ui.categoryLabel(place.role) + (place.number ? " · № " + place.number : "") : "Без техники";
-            let detail = person.off_equipment;
-            if (place?.position === "secondary") detail = place.role === "driver" ? "Стажёр" : "Помощник или стажёр";
+            machine.className = "deputy-newcomer-duty";
+            let detail;
+            if (place) {
+                machine.textContent = ui.categoryLabel(place.role) + (place.number ? " · № " + place.number : "");
+                if (place.position === "secondary") detail = place.role === "driver" ? "Стажёр" : "Помощник или стажёр";
+            } else if (person.needs_specialization) {
+                machine.textContent = "Уточнить специализацию";
+                detail = person.position_label;
+            } else if (person.newcomer_group === "waiting") {
+                machine.textContent = person.off_equipment || "Ожидает назначения";
+                detail = person.roles.map(ui.categoryLabel).join(" · ");
+            } else {
+                machine.textContent = person.assignment_blocked ? person.off_equipment : "Вне категорий техники";
+                detail = person.position_label || "Должность не указана";
+            }
             if (detail) {
                 const note = document.createElement("small");
                 note.textContent = detail;
@@ -329,20 +349,40 @@ window.deputyPeopleSearch = function (ui) {
             return row;
         }
 
-        function renderGroup(stage) {
-            buttons.forEach(button => {
+        function renderGroup(stage, selected = "") {
+            stages.forEach(button => {
                 button.setAttribute("aria-pressed", String(stage === button.dataset.stage));
-                button.querySelector("strong").textContent = groups[button.dataset.stage].length;
+                button.querySelector("strong").textContent = byStage[button.dataset.stage].length;
             });
             rows.replaceChildren();
-            for (const person of groups[stage]) {
-                // Count a person once, but keep every seat independently accessible.
-                for (const place of person.places.length ? person.places : [null]) rows.append(rowFor(person, place));
+            for (const button of groups) {
+                const group = button.dataset.group;
+                const people = byStage[stage].filter(person => person.newcomer_group === group);
+                button.setAttribute("aria-pressed", String(selected === group));
+                button.querySelector("strong").textContent = people.length;
+                if (group === "other") {
+                    // A suspended driver is unavailable, not a different profession.
+                    const blocked = people.filter(person => person.assignment_blocked).length;
+                    const label = button.querySelector("span");
+                    label.textContent = blocked ? "Вне подбора" : "Другие профессии";
+                    if (blocked) {
+                        const split = document.createElement("small");
+                        const status = document.createElement("span");
+                        status.textContent = "По статусу " + blocked;
+                        split.append("По профессии " + (people.length - blocked), status);
+                        label.append(split);
+                    }
+                }
+                if (selected && selected !== group) continue;
+                for (const person of people) {
+                    // Count each employee once, even when both shifts are shown.
+                    for (const place of person.places.length ? person.places : [null]) rows.append(rowFor(person, place));
+                }
             }
             list.scrollTop = 0;
-            list.hidden = !groups[stage].length;
+            list.hidden = !rows.childElementCount;
             notice.hidden = !list.hidden;
-            notice.textContent = list.hidden ? (groups.all.length ? "В этой группе нет сотрудников." :
+            notice.textContent = list.hidden ? (byStage.all.length ? "В этой группе нет сотрудников." :
                 "В этой вахте нет новеньких и сотрудников на первой вахте.") : "";
         }
 
@@ -358,12 +398,14 @@ window.deputyPeopleSearch = function (ui) {
                 if (!dialog.open || id !== loadId) return;
                 const all = people.filter(person => person.newcomer)
                     .sort((a, b) => a.full_name.localeCompare(b.full_name, "ru") || a.id - b.id);
-                groups = {all, new: [], first: []};
+                byStage = {all, new: [], first: []};
                 for (const person of all) {
-                    groups[person.newcomer === "Первая вахта" ? "first" : "new"].push(person);
+                    byStage[person.newcomer === "Первая вахта" ? "first" : "new"].push(person);
                 }
                 renderGroup("all");
                 filters.hidden = false;
+                // Keep the filters under the pointer when the result shrinks to one row.
+                dialog.style.height = dialog.offsetHeight + "px";
             } catch {
                 if (!dialog.open || id !== loadId) return;
                 notice.textContent = "Не удалось загрузить расстановку. Проверьте связь и повторите.";
@@ -371,10 +413,15 @@ window.deputyPeopleSearch = function (ui) {
             }
         }
 
-        buttons.forEach(button => button.addEventListener("click", () => renderGroup(button.dataset.stage)));
+        stages.forEach(button => button.addEventListener("click", () => renderGroup(button.dataset.stage)));
+        groups.forEach(button => button.addEventListener("click", () => {
+            const stage = filters.querySelector('[data-stage][aria-pressed="true"]').dataset.stage;
+            renderGroup(stage, button.getAttribute("aria-pressed") === "true" ? "" : button.dataset.group);
+        }));
         dialog.querySelector("[data-newcomer-close]").addEventListener("click", () => dialog.close());
         retry.addEventListener("click", loadNewcomers);
         opener.addEventListener("click", () => {
+            dialog.style.height = "";
             dialog.showModal();
             if (choosing || ui.quickSearchBlocked()) {
                 notice.hidden = false;

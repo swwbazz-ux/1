@@ -1182,10 +1182,6 @@ def deputy_placement_people(request):
         ),
         housing=housing,
     )
-    labels = newcomer_labels(employee_ids=[person['id'] for person in people])
-    for person in people:
-        if labels.get(person['id']):
-            person['newcomer'] = labels[person['id']]
     return JsonResponse({'access_id': access.pk, 'people': people})
 
 

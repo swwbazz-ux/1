@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261214-icons">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=12">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=13">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=1">
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
 {% endblock %}
@@ -276,22 +276,38 @@
     <header class="deputy-dialog-head">
         <div>
             <h2 id="deputy-newcomers-title">Новенькие и первая вахта</h2>
-            <p>{% if housing %}{{ housing.incoming_watch_short_name }}{% else %}{{ current_deputy_name|default:"Действующая вахта" }}{% endif %} · {{ selected_date|date:"d.m.Y" }} · Вся техника</p>
+            <p>{% if housing %}План заезда · {{ housing.incoming_watch_short_name }}{% else %}{{ current_deputy_name|default:"Действующая вахта" }}{% endif %} · {{ selected_date|date:"d.m.Y" }}</p>
         </div>
         <button type="button" class="deputy-dialog-close" data-newcomer-close aria-label="Закрыть" data-role-readonly-safe autofocus>
             <svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14"/></svg>
         </button>
     </header>
-    <div class="deputy-newcomer-filters" role="group" aria-label="Период работы" hidden>
-        <button type="button" data-stage="all" aria-pressed="true" data-role-readonly-safe>Все <strong></strong></button>
-        <button type="button" data-stage="new" aria-pressed="false" data-role-readonly-safe>Новенькие <strong></strong></button>
-        <button type="button" data-stage="first" aria-pressed="false" data-role-readonly-safe>Первая вахта <strong></strong></button>
+    <div class="deputy-newcomer-filters" hidden>
+        <div class="deputy-newcomer-stages" role="group" aria-label="Период работы">
+            <button type="button" data-stage="all" aria-pressed="true" data-role-readonly-safe>Все <strong></strong></button>
+            <button type="button" data-stage="new" aria-pressed="false" data-role-readonly-safe>Новенькие <strong></strong></button>
+            <button type="button" data-stage="first" aria-pressed="false" data-role-readonly-safe>Первая вахта <strong></strong></button>
+        </div>
+        <div class="deputy-newcomer-groups" role="group" aria-label="Назначение на технику">
+            <button type="button" data-group="assigned" aria-pressed="false" data-role-readonly-safe>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h12v12H9m-5 0H2V5m12 4h4l4 5v3h-2m-5 0h-1"/><circle cx="6.5" cy="17" r="2.5"/><circle cx="17.5" cy="17" r="2.5"/></svg>
+                <span>На технике</span><strong></strong>
+            </button>
+            <button type="button" data-group="waiting" aria-pressed="false" data-role-readonly-safe>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                <span>Ожидают назначения</span><strong></strong>
+            </button>
+            <button type="button" data-group="other" aria-pressed="false" data-role-readonly-safe>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12c6 2 12 2 18 0m-9 0v3"/></svg>
+                <span>Другие профессии</span><strong></strong>
+            </button>
+        </div>
     </div>
     <p class="deputy-newcomer-status" role="status"></p>
     <button type="button" class="admin-button admin-button-secondary" data-newcomer-retry data-role-readonly-safe hidden>Повторить</button>
     <div class="deputy-newcomer-list" hidden>
         <div class="deputy-newcomer-line deputy-newcomer-columns" aria-hidden="true">
-            <span>Сотрудник</span><span>Статус</span><span>Техника</span><span>Смена</span>
+            <span>Сотрудник</span><span>Статус</span><span>Назначение</span><span>Смена</span>
         </div>
         <div data-newcomer-rows></div>
     </div>
@@ -524,7 +540,7 @@
 {% else %}
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
-<script src="{% static 'js/deputy-people-search.js' %}?v=9" defer></script>
+<script src="{% static 'js/deputy-people-search.js' %}?v=10" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
 <script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261215-newcomer" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
