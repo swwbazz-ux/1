@@ -17,8 +17,8 @@
 
 <section class="pilot-link-panel">
   <h3>Постоянная ссылка на журнал</h3>
-  <p>По этой ссылке всегда видны актуальные сведения и новые смены. Ссылка действует, пока вы её не отключите.</p>
-  <p class="pilot-muted">Гости увидят обезличенные отметки ЕКИС, количество жалоб и те итоги и меры, которые вы открыли для просмотра.</p>
+  <p>Журнал за весь период испытаний обновляется при открытии. Ссылка действует, пока вы её не отключите.</p>
+  <p class="pilot-muted">Любой получатель увидит ФИО, время и действия сотрудников, вмешательства ответственного и количество жалоб. Тексты жалоб, пояснения, меры и итоги видны только для опубликованных записей.</p>
   {% if live_url %}
     <div data-pilot-copy-panel>
       <label for="pilot-live-url">Гостевая ссылка</label>
@@ -36,13 +36,13 @@
   {% else %}
     <form method="post">
       {% csrf_token %}
-      <button class="pilot-button pilot-primary" type="submit" name="action" value="enable_live" data-review="Открыть доступ по постоянной ссылке? Любой получатель без входа увидит журнал и будущие опубликованные итоги.">Создать постоянную ссылку</button>
+      <button class="pilot-button pilot-primary" type="submit" name="action" value="enable_live" data-review="Открыть доступ по постоянной ссылке? Любой получатель без входа увидит ФИО, действия, вмешательства, количество жалоб и опубликованные записи.">Создать постоянную ссылку</button>
     </form>
   {% endif %}
 </section>
 
 <details class="pilot-preview"{% if shared_url or form.errors %} open{% endif %}>
-<summary>Снимок за выбранный период</summary>
+<summary>Обезличенный снимок за выбранный период</summary>
 <p>{{ period.date_from|date:"d.m.Y" }}–{{ period.date_to|date:"d.m.Y" }}</p>
 {% if shared_url %}
   <section class="pilot-link-panel" data-pilot-copy-panel>

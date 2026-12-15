@@ -7,12 +7,12 @@
   <meta name="robots" content="noindex,nofollow,noarchive">
   <meta name="referrer" content="no-referrer">
   <title>Журнал опытной эксплуатации · Горный участок № 2</title>
-  <link rel="stylesheet" href="{% static 'css/pilot-journal-v1.css' %}?v=8">
+  <link rel="stylesheet" href="{% static 'css/pilot-journal-v1.css' %}?v=12">
 </head>
 <body class="pilot-public">
   <main class="pilot-journal" aria-labelledby="pilot-journal-title">
     <article class="pilot-document">
-      {% include 'reports/includes/pilot_journal_masthead.html' with date_from=date_from date_to=date_to generated_at=generated_at public=True only %}
+      {% include 'reports/includes/pilot_journal_masthead.html' with date_from=date_from date_to=date_to generated_at=generated_at public=True live=live only %}
       {% if link.summary %}
         <section class="pilot-public-summary">
           <h2>Комментарий к отчёту</h2>
@@ -21,13 +21,14 @@
       {% endif %}
       {% if live %}
         <div class="pilot-toolbar pilot-no-print">
-          <p>Актуальный журнал испытаний</p>
-          <a class="pilot-button" href="{{ request.path }}">Обновить данные</a>
+          <p>Только просмотр</p>
+          <a class="pilot-button" href="{{ request.path }}" aria-label="Обновить данные">Обновить</a>
         </div>
       {% else %}
         <p class="pilot-document-note">Внешняя копия журнала по состоянию на дату формирования.</p>
       {% endif %}
       {% if days %}
+        {% if live %}{% include 'reports/includes/pilot_journal_overview.html' %}{% endif %}
         {% include 'reports/includes/pilot_journal_table.html' with public=True %}
       {% else %}
         <p>Испытания ещё не начались.</p>

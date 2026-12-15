@@ -29,7 +29,7 @@
       {% if slot.edit_url %}
         <div class="pilot-shift-actions pilot-no-print">
           {% if slot.entry.publish_summary %}
-            {% if slot.entry.conclusion or slot.entry.measures %}<span>Включено в гостевой журнал</span>{% endif %}
+            <span>Включено в гостевой журнал</span>
           {% endif %}
           <a class="pilot-button pilot-edit-shift{% if not slot.entry.conclusion %} pilot-fill-shift{% endif %}" href="{{ slot.edit_url }}" aria-label="{% if slot.entry.conclusion %}Изменить{% else %}Заполнить{% endif %} итог {% if slot.kind == 'day' %}дневной{% else %}ночной{% endif %} смены">{% include 'reports/includes/pilot_icon.html' with name='edit' only %}{% if slot.entry.conclusion %}Изменить итог{% else %}Заполнить итог{% endif %}</a>
         </div>

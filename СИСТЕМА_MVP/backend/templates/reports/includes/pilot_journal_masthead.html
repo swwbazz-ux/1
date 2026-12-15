@@ -10,7 +10,7 @@
     <p>Период с <strong>{{ date_from|date:"d.m.Y" }}</strong> по <strong>{{ date_to|date:"d.m.Y" }}</strong></p>
     {% if generated_at %}<p>Сформировано {{ generated_at|date:"d.m.Y H:i" }} (Владивосток)</p>{% endif %}
   </div>
-  {% if not public %}
+  {% if not public or live %}
     <p class="pilot-responsible">Ответственный за опытную эксплуатацию — Сергеев В. В.</p>
   {% endif %}
 </header>

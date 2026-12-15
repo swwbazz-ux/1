@@ -1,0 +1,47 @@
+<section class="pilot-overview" aria-label="Работа в ЕКИС за период">
+  {% if summary.finished %}
+    <table class="pilot-totals">
+      <caption>Завершено смен — {{ summary.finished }}</caption>
+      <thead>
+        <tr>
+          <th scope="col">Сведения ЕКИС</th>
+          <th scope="col">Мастера</th>
+          <th scope="col">Диспетчеры</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="pilot-verdict-missing">
+          <th scope="row">Нет записи об открытии смены</th>
+          <td>{{ summary.master_unrecorded }}</td>
+          <td>{{ summary.dispatcher_unrecorded }}</td>
+        </tr>
+        <tr class="pilot-verdict-opening">
+          <th scope="row">Смену открыли, действий не зафиксировано</th>
+          <td>{{ summary.master_opening }}</td>
+          <td>{{ summary.dispatcher_opening }}</td>
+        </tr>
+        <tr class="pilot-verdict-activity">
+          <th scope="row">Есть действия в приложении</th>
+          <td>{{ summary.master }}</td>
+          <td>{{ summary.dispatcher }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="pilot-tally">Смен с вмешательствами ответственного — <b>{{ summary.interventions }}</b> · С мерами — {{ summary.measures }} · С итогом — {{ summary.conclusions }}</p>
+  {% else %}
+    <p>За этот период ещё нет завершённых смен.</p>
+  {% endif %}
+  <p class="pilot-document-note">Действия ответственного учитываются отдельно. При перебоях связи в ЕКИС возможны пропуски.</p>
+</section>
+{% if latest_brief %}
+  <section class="pilot-latest pilot-no-print" aria-labelledby="pilot-brief-title">
+    <header>
+      <h3 id="pilot-brief-title">Последняя запись</h3>
+      <a href="#day-{{ latest_brief.entry.work_date|date:'Y-m-d' }}">{{ latest_brief.entry.work_date|date:"d.m.Y" }} · {% if latest_brief.kind == 'night' %}ночная смена{% else %}дневная смена{% endif %}</a>
+    </header>
+    <dl>
+      <div><dt>Итог смены</dt><dd>{{ latest_brief.entry.conclusion|default:"Итог ещё не внесён." }}</dd></div>
+      <div><dt>Что сделал ответственный</dt><dd>{{ latest_brief.entry.measures|default:"Меры за эту смену не указаны." }}</dd></div>
+    </dl>
+  </section>
+{% endif %}

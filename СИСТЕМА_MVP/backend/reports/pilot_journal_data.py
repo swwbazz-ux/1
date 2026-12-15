@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -36,26 +37,22 @@ def clock(value):
     return business_localtime(value).strftime('%H:%M')
 
 
-def shift_facts(shifts, details, now, start, end, tracking=None):
-    if not shifts:
-        if start > now:
-            status = 'Смена ещё не началась.'
-        elif tracking and tracking <= start:
-            status = 'Открытие смены не зарегистрировано.'
-        else:
-            status = 'Нет записи о смене.'
-        return [{'name': '', 'text': status}]
-
+def shift_facts(shifts, details, now, end, active_ids):
     facts = []
     for shift in shifts:
-        parts = [f'Открытие {clock(shift.opened_at)}']
+        timing = f'Открытие {clock(shift.opened_at)}'
         if shift.closed_at and shift.closed_at <= now:
             action = 'Служебное закрытие' if shift.is_service_closed else 'Закрытие'
-            parts.append(f'{action} {clock(shift.closed_at)}')
+            timing += f' · {action} {clock(shift.closed_at)}'
         else:
-            parts.append('Закрытие не зарегистрировано' if now >= end else 'Смена открыта')
-        parts.extend(details.get(shift.pk, ()))
-        facts.append({'name': shift.employee.full_name, 'text': '. '.join(parts) + '.'})
+            timing += ' · Закрытие не зарегистрировано' if now >= end else ' · Смена открыта'
+        lines = details.get(shift.pk, ())
+        facts.append({
+            'name': shift.employee.full_name,
+            'timing': timing,
+            'active': shift.pk in active_ids,
+            'text': '. '.join(lines) + '.' if lines else '',
+        })
     return facts
 
 
@@ -144,13 +141,13 @@ def dispatcher_observations(shifts, now, tracking):
         latest[pk] = (at, event['title'] if event['title'] in known_titles else 'Операция в пульте')
     for shift in shifts:
         lines = []
-        if counts[shift.pk] or (tracking and tracking <= shift.opened_at):
-            lines.append(f'Операций в журнале {counts[shift.pk]}')
+        if counts[shift.pk]:
+            lines.append(f'Операций в пульте — {counts[shift.pk]}')
         if shift.pk in latest:
             at, title = latest[shift.pk]
-            lines.append(f'{clock(at)} — {title}')
+            lines.append(f'Последняя в {clock(at)} — {title}')
         if not tracking or shift.opened_at < tracking:
-            lines.append('Полнота учёта операций за смену не подтверждена')
+            lines.append('Учёт операций за смену может быть неполным')
         details[shift.pk] = lines
     return details, counts, latest
 
@@ -160,12 +157,15 @@ def role_evidence(shifts, activity, phase, *, covered=False):
         label, brief = activity
         return {'code': 'activity', 'label': label, 'brief': brief}
     if shifts:
-        return {'code': 'opening', 'label': 'Есть запись о смене'}
+        return {'code': 'opening', 'label': 'Смену открыли, действий не зафиксировано'}
     if phase == 'future':
         return {'code': 'future', 'label': 'Смена предстоит'}
-    if covered:
-        return {'code': 'missing', 'label': 'Нет записи об открытии'}
-    return {'code': 'unknown', 'label': 'Недостаточно данных'}
+    # Отсутствие записи ЕКИС само по себе не доказывает отсутствие сотрудника на работе.
+    return {'code': 'missing' if covered else 'unknown', 'label': no_opening_label(phase)}
+
+
+def no_opening_label(phase):
+    return 'Открытие смены пока не зафиксировано' if phase == 'live' else 'Открытие смены не зафиксировано'
 
 
 def pilot_responsible_employee_id():
@@ -231,7 +231,17 @@ def recorded_interventions(date_from, date_to, now, responsible_id):
     return {key: [line for _, line in sorted(items)] for key, items in events.items()}
 
 
-def journal_days(date_from, date_to, *, now=None, include_interventions=True):
+def published_entry(entry):
+    """В постоянной ссылке нет черновиков, автора правки и служебных полей формы."""
+    if not entry or not entry.publish_summary:
+        return None
+    return SimpleNamespace(
+        work_date=entry.work_date, master_note=entry.master_note, dispatcher_note=entry.dispatcher_note,
+        complaints=entry.complaints, measures=entry.measures, conclusion=entry.conclusion,
+    )
+
+
+def journal_days(date_from, date_to, *, now=None, include_interventions=True, published_only=False):
     now = now or timezone.now()
     start, _ = assigned_shift_open_bounds(date_from, ShiftType.DAY)
     _, end = assigned_shift_open_bounds(date_to, ShiftType.NIGHT)
@@ -255,7 +265,9 @@ def journal_days(date_from, date_to, *, now=None, include_interventions=True):
         if tablet_minutes[pk]:
             master_details[pk].append(f'Минут с действиями на планшете: {len(tablet_minutes[pk])}')
         elif pk in screen_seen:
-            master_details[pk].append('Получен сигнал экрана планшета. Действия на планшете не зарегистрированы')
+            master_details[pk].append('Получен сигнал экрана планшета')
+
+    active_masters = {s.pk for s in masters if master_counts[s.pk] or tablet_minutes[s.pk]}
 
     def by_day(shifts):
         result = defaultdict(list)
@@ -277,7 +289,10 @@ def journal_days(date_from, date_to, *, now=None, include_interventions=True):
         for kind, label in SHIFT_LABELS.items():
             key = day, kind
             begins, ends = production_shift_bounds(day, kind)
-            entry = entries.get(key)
+            saved = entries.get(key)
+            entry = published_entry(saved) if published_only else saved
+            driver_count = saved.driver_count if saved else None
+            excavator_count = saved.excavator_count if saved else None
             phase = 'future' if now < begins else ('live' if now < ends else 'finished')
             assignments = sum(master_counts[s.pk] for s in master_shifts[key])
             minutes = len(set().union(*(tablet_minutes[s.pk] for s in master_shifts[key])))
@@ -287,7 +302,7 @@ def journal_days(date_from, date_to, *, now=None, include_interventions=True):
             elif minutes:
                 master_action = ('Действия на планшете', f'{minutes} мин с действиями')
             dispatch_count = sum(dispatcher_counts[s.pk] for s in dispatcher_shifts[key])
-            dispatcher_action = ('Есть операции в пульте', f'Операций — {dispatch_count}') if dispatch_count else None
+            dispatcher_action = ('Операции в пульте', f'Операций — {dispatch_count}') if dispatch_count else None
             last_operation = max((last_operations[s.pk] for s in dispatcher_shifts[key] if s.pk in last_operations),
                                  default=None)
             slots.append({
@@ -303,14 +318,13 @@ def journal_days(date_from, date_to, *, now=None, include_interventions=True):
                     dispatcher_shifts[key], dispatcher_action, phase,
                     covered=tracking is not None and tracking <= begins,
                 ),
-                'master': shift_facts(master_shifts[key], master_details, now, begins, ends),
-                'dispatcher': shift_facts(dispatcher_shifts[key], dispatcher_details, now, begins, ends, tracking),
+                'master': shift_facts(master_shifts[key], master_details, now, ends, active_masters),
+                'dispatcher': shift_facts(dispatcher_shifts[key], dispatcher_details, now, ends, dispatcher_counts),
                 'entry': entry,
-                'driver_count': entry.driver_count if entry else None,
-                'excavator_count': entry.excavator_count if entry else None,
-                'has_complaints': entry is not None and (
-                    entry.driver_count is not None or entry.excavator_count is not None or bool(entry.complaints)
-                ),
+                'driver_count': driver_count,
+                'excavator_count': excavator_count,
+                'has_complaints': (driver_count is not None or excavator_count is not None
+                                   or bool(entry and entry.complaints)),
             })
         notes = [slot['entry'] for slot in slots if slot['entry']]
         columns = (
@@ -329,14 +343,11 @@ def journal_days(date_from, date_to, *, now=None, include_interventions=True):
     return days
 
 
-def published_shift_summary(entry, include_report):
-    if include_report and entry and entry.publish_summary and (entry.conclusion or entry.measures):
-        return {'conclusion': entry.conclusion, 'measures': entry.measures}
-    return None
+def public_days(days):
+    """Ограниченный по сроку снимок остаётся обезличенным, в том числе в предпросмотре."""
+    def anonymous_facts(facts):
+        return [{'timing': fact['timing'], 'text': fact['text'], 'active': fact['active']} for fact in facts]
 
-
-def public_days(days, *, include_report=False):
-    # Строгий список полей. Свободный внутренний текст может содержать Ф. И. О.
     return [
         {
             'date': day['date'].isoformat(),
@@ -345,11 +356,10 @@ def public_days(days, *, include_report=False):
                 {
                     'label': slot['label'],
                     'phase': slot['phase'],
-                    'published': published_shift_summary(slot['entry'], include_report),
                     'master_evidence': slot['master_evidence'],
                     'dispatcher_evidence': slot['dispatcher_evidence'],
-                    'master': [{'text': fact['text']} for fact in slot['master']],
-                    'dispatcher': [{'text': fact['text']} for fact in slot['dispatcher']],
+                    'master': anonymous_facts(slot['master']),
+                    'dispatcher': anonymous_facts(slot['dispatcher']),
                     'driver_count': slot['driver_count'],
                     'excavator_count': slot['excavator_count'],
                 }
@@ -363,6 +373,11 @@ def public_days(days, *, include_report=False):
 def mark_public_complaint_counts(days):
     for day in days:
         for slot in day['slots']:
+            # Снимки предыдущих версий содержат старые подписи. Факты снимка не меняем.
+            for role in ('master_evidence', 'dispatcher_evidence'):
+                evidence = slot.get(role)
+                if evidence and evidence['code'] in ('unknown', 'missing'):
+                    evidence['label'] = no_opening_label(slot.get('phase'))
             slot['has_complaints'] = slot['driver_count'] is not None or slot['excavator_count'] is not None
         day['has_complaints'] = any(slot['has_complaints'] for slot in day['slots'])
     return days

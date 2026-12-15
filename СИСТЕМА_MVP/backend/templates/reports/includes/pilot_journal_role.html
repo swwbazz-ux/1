@@ -1,16 +1,27 @@
 <div class="pilot-slot">
   {% if label %}<strong class="pilot-shift">{{ label }}</strong>{% endif %}
-  {% if evidence and evidence.code != 'future' %}
-    <details class="pilot-evidence">
-      <summary><span class="pilot-verdict pilot-verdict-{{ evidence.code }}">{{ evidence.label }}</span>{% if evidence.brief %}<small>{{ evidence.brief }}</small>{% endif %}</summary>
-      <div class="pilot-trace">
-        {% for fact in facts %}<p>{% if fact.name %}<b>{{ fact.name }}</b><br>{% endif %}{{ fact.text }}</p>{% endfor %}
-      </div>
-    </details>
-  {% elif evidence.code == 'future' %}
+  {% if evidence.code == 'future' %}
     <p class="pilot-empty">{{ evidence.label }}</p>
+  {% elif evidence.code == 'unknown' or evidence.code == 'missing' %}
+    <p class="pilot-verdict pilot-verdict-missing">{{ evidence.label }}</p>
   {% else %}
-    {% for fact in facts %}<p>{% if fact.name %}<b>{{ fact.name }}</b><br>{% endif %}{{ fact.text }}</p>{% endfor %}
+    {% if facts|length > 1 and evidence.brief %}<p class="pilot-verdict pilot-verdict-activity">{{ evidence.brief }}</p>{% endif %}
+    {% for fact in facts %}
+      <div class="pilot-employee">
+        {% if fact.name %}<b>{{ fact.name }}</b>{% endif %}
+        {% if fact.timing %}
+          {% if fact.active %}
+            <p class="pilot-verdict pilot-verdict-activity">{{ fact.text }}</p>
+          {% else %}
+            <p class="pilot-verdict pilot-verdict-opening">Смену открыли, действий не зафиксировано</p>
+            {% if fact.text %}<p>{{ fact.text }}</p>{% endif %}
+          {% endif %}
+          <p class="pilot-timing">{{ fact.timing }}</p>
+        {% else %}
+          <p>{{ fact.text }}</p>
+        {% endif %}
+      </div>
+    {% endfor %}
   {% endif %}
   {% if note %}<p class="pilot-note pilot-manual"><b>Пояснение</b><br>{{ note }}</p>{% endif %}
 </div>

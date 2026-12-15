@@ -54,6 +54,8 @@ class PilotJournalEvidenceTests(TestCase):
         self.observed(shift, TABLET_INTERACTION, self.morning + timedelta(hours=2))
         day, night = self.slots(self.morning + timedelta(hours=1))
         self.assertEqual(day['master_evidence']['code'], 'opening')
+        self.assertFalse(day['master'][0]['active'])
+        self.assertEqual(day['master_evidence']['label'], 'Смену открыли, действий не зафиксировано')
         self.assertIn('Получен сигнал экрана', day['master'][0]['text'])
         self.assertEqual(day['phase'], 'live')
         self.assertEqual(night['phase'], 'future')
@@ -67,6 +69,18 @@ class PilotJournalEvidenceTests(TestCase):
                                           status=EmployeeAccess.Status.ACTIVATED)
             day, _ = self.slots(self.morning + timedelta(hours=2))
             self.assertEqual(day['master_evidence']['code'], expected)
+
+    def test_finished_shift_opened_without_actions_is_neither_missing_nor_active(self):
+        self.shift('mining_master', self.morning, self.morning + timedelta(hours=12))
+        self.shift('dispatcher', self.morning, self.morning + timedelta(hours=12))
+        days = journal_days(self.morning.date(), self.morning.date(), now=self.morning + timedelta(hours=13))
+        summary = period_summary(days)
+        self.assertEqual(summary['finished'], 1)
+        for role in ('master', 'dispatcher'):
+            self.assertEqual(summary[role], 0)
+            self.assertEqual(summary[f'{role}_unrecorded'], 0)
+            self.assertEqual(summary[f'{role}_opening'], 1)
+            self.assertFalse(days[0]['slots'][0][role][0]['active'])
 
     def test_dispatcher_without_shift_differentiates_incomplete_coverage_from_missing_opening(self):
         DispatcherDutyTracking.objects.update_or_create(pk=1, defaults={'started_at': self.morning +
@@ -222,6 +236,10 @@ class PilotInterventionCommandTests(TestCase):
         self.assertEqual(period_summary(internal)['dispatcher'], 0)
         self.assertEqual(guest_data[0]['slots'][0]['dispatcher_evidence']['code'], 'unknown')
         self.assertNotIn(PILOT_RESPONSIBLE_NAME, str(public_days(internal)))
+        live = journal_days(day, day, now=finished, published_only=True)
+        self.assertEqual(period_summary(live)['dispatcher_unrecorded'], 1)
+        self.assertEqual(live[0]['slots'][0]['interventions'], slot['interventions'])
+        self.assertFalse(live[0]['slots'][0]['dispatcher'])
 
         replacement = Employee.objects.create(full_name='Другой диспетчер')
         shift = EmployeeShift.objects.create(employee=replacement, workplace_code='dispatcher', shift_type='day',

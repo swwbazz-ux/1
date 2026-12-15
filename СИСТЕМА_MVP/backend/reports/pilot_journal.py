@@ -65,6 +65,7 @@ class EntryForm(forms.ModelForm):
             'dispatcher_note': 'Пояснение по работе диспетчера',
             'conclusion': 'Итог смены',
             'measures': 'Что сделали',
+            'publish_summary': 'Опубликовать текст записи по постоянной ссылке',
             'driver_count': 'Водители',
             'excavator_count': 'Экскаваторщики',
         }
@@ -91,7 +92,7 @@ class ShareForm(forms.Form):
 
 def selected_period(request, now):
     today = min(PILOT_END, max(PILOT_START, production_work_date(now)))
-    defaults = {'date_from': max(PILOT_START, today - timedelta(days=6)), 'date_to': today}
+    defaults = {'date_from': PILOT_START, 'date_to': today}
     supplied = any(key in request.GET for key in defaults)
     form = PeriodForm(request.GET if supplied else None, initial=defaults, label_suffix='')
     if supplied:
@@ -108,13 +109,25 @@ def report_url(name, period, fragment=None, *, from_daily=False, **kwargs):
 
 def period_summary(days):
     finished = [slot for day in days for slot in day['slots'] if slot['phase'] == 'finished']
-    return {
+    summary = {
         'finished': len(finished),
-        'master': sum(slot['master_evidence']['code'] == 'activity' for slot in finished),
-        'dispatcher': sum(slot['dispatcher_evidence']['code'] == 'activity' for slot in finished),
+        'interventions': sum(bool(slot['interventions']) for slot in finished),
         'measures': sum(bool(slot['entry'] and slot['entry'].measures) for slot in finished),
         'conclusions': sum(bool(slot['entry'] and slot['entry'].conclusion) for slot in finished),
     }
+    for role in ('master', 'dispatcher'):
+        codes = [slot[f'{role}_evidence']['code'] for slot in finished]
+        summary[role] = codes.count('activity')
+        summary[f'{role}_opening'] = codes.count('opening')
+        summary[f'{role}_unrecorded'] = codes.count('missing') + codes.count('unknown')
+    return summary
+
+
+def latest_report(days):
+    return next((
+        slot for day in days for slot in reversed(day['slots'])
+        if slot['entry'] and (slot['entry'].conclusion or slot['entry'].measures)
+    ), None)
 
 
 @management_duty_view
@@ -139,13 +152,9 @@ def journal(request, access):
                 day['edit_label'] = editable['label'].lower()
                 day['edit_url'] = report_url('management_pilot_journal_edit', period,
                                              day=day['date'].isoformat(), shift=editable['kind'])
-    latest_brief = next((
-        slot for day in days for slot in reversed(day['slots'])
-        if slot['entry'] and (slot['entry'].conclusion or slot['entry'].measures)
-    ), None)
     today = production_work_date(now)
     context = {
-        'latest_brief': latest_brief,
+        'latest_brief': latest_report(days),
         'access': access, 'period_form': period_form, 'days': days, 'period': period,
         'generated_at': business_localtime(now),
         'summary': period_summary(days),
@@ -191,7 +200,7 @@ def daily(request, access):
         next_day=day + timedelta(days=1) if day < PILOT_END else None,
         today_link=PILOT_START <= work_date <= PILOT_END and day != work_date,
         journal_url=report_url('management_pilot_journal', {
-            'date_from': max(PILOT_START, day - timedelta(days=6)), 'date_to': day,
+            'date_from': PILOT_START, 'date_to': day,
         }), export_url=report_url('management_pilot_journal_export', period),
         share_url=report_url('management_pilot_journal_share', period, from_daily=True),
     )
@@ -376,10 +385,9 @@ def live(request, share_id, token):
         raise Http404
     now = timezone.now()
     day = min(PILOT_END, production_work_date(now))
-    days = (public_days(journal_days(PILOT_START, day, now=now, include_interventions=False), include_report=True)
-            if day >= PILOT_START else [])
-    return render_guest(request, {'live': True, 'days': mark_public_complaint_counts(days),
-                                  'has_public_report': any(slot['published'] for day in days for slot in day['slots']),
+    days = journal_days(PILOT_START, day, now=now, published_only=True) if day >= PILOT_START else []
+    return render_guest(request, {'live': True, 'days': days, 'summary': period_summary(days),
+                                  'latest_brief': latest_report(days),
                                   'date_from': PILOT_START, 'date_to': max(PILOT_START, day),
                                   'generated_at': business_localtime(now)})
 

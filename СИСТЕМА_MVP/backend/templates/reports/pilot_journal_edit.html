@@ -28,7 +28,7 @@
     {% endif %}
   </header>
 
-  <form method="post" class="pilot-form pilot-shift-editor" aria-labelledby="pilot-journal-title" data-pilot-entry data-track-draft data-publish-review="Открыть итог и меры за {{ work_date|date:'d.m.Y' }} ({{ shift_label }}) по постоянной гостевой ссылке? Проверьте, что в них нет личных данных."{% if form.errors %} data-pilot-unsaved data-draft-error{% endif %}>
+  <form method="post" class="pilot-form pilot-shift-editor" aria-labelledby="pilot-journal-title" data-pilot-entry data-track-draft data-publish-review="Опубликовать записанные вручную сведения за {{ work_date|date:'d.m.Y' }} ({{ shift_label }}) для всех, у кого есть ссылка? Проверьте пояснения, жалобы, меры и итог."{% if form.errors %} data-pilot-unsaved data-draft-error{% endif %}>
     {% csrf_token %}
     {{ form.revision }}
     {% if form.revision.errors or form.non_field_errors %}
@@ -52,7 +52,7 @@
         </div>
         <div class="pilot-publish">
           <div>{{ form.publish_summary }} {{ form.publish_summary.label_tag }}</div>
-          <p class="pilot-hint" id="pilot-publish-hint">По постоянной ссылке будут видны итог и меры за эту смену. Проверьте текст перед публикацией.</p>
+          <p class="pilot-hint" id="pilot-publish-hint">По ссылке будут видны пояснения, текст жалоб, меры и итог. ФИО, действия и количество жалоб видны всегда.</p>
           {{ form.publish_summary.errors }}
         </div>
       </section>
@@ -77,7 +77,7 @@
         </details>
 
         <details class="pilot-editor-details"{% if form.master_note.errors or form.dispatcher_note.errors %} open{% endif %}>
-          <summary>Служебные пояснения{% if form.master_note.value or form.dispatcher_note.value %} <span>· заполнены</span>{% endif %}</summary>
+          <summary>Пояснения по работе смены{% if form.master_note.value or form.dispatcher_note.value %} <span>· заполнены</span>{% endif %}</summary>
           <div class="pilot-editor-notes">
             <p class="pilot-hint">При задержке укажите время и источник сведений. Если причина выясняется, отметьте это.</p>
             <div>{{ form.master_note.label_tag }} {{ form.master_note }} {{ form.master_note.errors }}</div>

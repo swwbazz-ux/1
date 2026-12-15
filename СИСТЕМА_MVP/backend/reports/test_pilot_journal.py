@@ -98,7 +98,11 @@ class PilotJournalTests(TestCase):
         self.assertContains(page, 'Горные мастера')
         self.assertContains(page, '19:03')
         self.assertContains(page, 'Служебное закрытие 07:03')
-        self.assertContains(page, 'Операций в журнале 1')
+        self.assertContains(page, 'Операций в пульте — 1')
+        self.assertNotContains(page, 'Недостаточно данных')
+        self.assertNotContains(page, '<details class="pilot-evidence">')
+        self.assertContains(page, 'Открытие смены не зафиксировано')
+        self.assertContains(page, 'Открытие смены пока не зафиксировано')
         self.assertContains(page, 'Минут с действиями на планшете: 1.')
         self.assertContains(page, 'Диспетчера')
         self.assertContains(page, 'Мастера')
@@ -116,6 +120,8 @@ class PilotJournalTests(TestCase):
         self.assertEqual(workbook.active['A9'].value.date(), self.work_date)
         self.assertIn('Жалобы', workbook.active['D7'].value)
         self.assertIn('Минут с действиями на планшете: 1.', workbook.active['B9'].value)
+        self.assertIn('Открытие смены не зафиксировано', workbook.active['B9'].value)
+        self.assertIn('Служебное закрытие 07:03', workbook.active['B9'].value)
         self.assertIn('Экскаваторщики — 0', workbook.active['D9'].value)
         self.assertIn('=HYPERLINK', workbook.active['G9'].value)
         self.assertEqual(workbook.active['G9'].data_type, 's')
@@ -125,6 +131,8 @@ class PilotJournalTests(TestCase):
         page = self.client.get(self.journal_url)
         self.assertEqual(page.context['summary'], {
             'finished': 2, 'master': 1, 'dispatcher': 1, 'measures': 0, 'conclusions': 1,
+            'interventions': 0, 'master_unrecorded': 1, 'dispatcher_unrecorded': 1,
+            'master_opening': 0, 'dispatcher_opening': 0,
         })
         self.assertEqual(page.context['latest_brief']['entry'].shift_type, 'night')
         archived = next(day for day in page.context['days'] if day['date'] == self.work_date)
@@ -143,6 +151,20 @@ class PilotJournalTests(TestCase):
             self.assertEqual(brief['entry'].measures, 'Запросил расстановку у мастера')
             self.assertEqual(brief['entry'].conclusion, '')
             self.assertContains(page, 'Итог ещё не внесён.')
+
+    def test_journal_defaults_to_the_same_dates_as_the_live_link(self):
+        setup = reverse('management_pilot_journal_share')
+        self.client.post(setup, {'action': 'enable_live'})
+        url = self.client.get(setup).context['live_url']
+        with patch('reports.pilot_journal.timezone.now', return_value=self.at + timedelta(days=10)):
+            guest = Client().get(url)
+            manager = self.client.get(reverse('management_pilot_journal'))
+            daily = self.client.get(reverse('management_pilot_journal_daily'))
+            from_report = self.client.get(daily.context['journal_url'])
+        for page in (manager, from_report):
+            self.assertEqual(page.context['period'], {'date_from': date(2026, 12, 4), 'date_to': date(2026, 12, 16)})
+            self.assertEqual(page.context['summary'], guest.context['summary'])
+            self.assertContains(page, 'Весь период')
 
     def test_edit_opens_current_night_or_first_unfinished_archived_entry(self):
         self.client.post(reverse('management_pilot_journal_edit',
@@ -237,7 +259,7 @@ class PilotJournalTests(TestCase):
         self.assertEqual(self.client.get(reverse('management_pilot_journal_edit',
                                                 kwargs={'day': '2026-12-03', 'shift': 'day'})).status_code, 404)
 
-    def test_saved_shift_summary_is_shared_only_when_manager_selects_it(self):
+    def test_live_link_shows_full_journal_but_manual_text_requires_publication(self):
         day = '2026-12-05'
         daily_url = reverse('management_pilot_journal_daily', query={'day': day})
         daily_page = self.client.get(daily_url)
@@ -253,11 +275,16 @@ class PilotJournalTests(TestCase):
         entry_url = daily_page.context['slots'][1]['edit_url']
         fields = {
             'conclusion': 'К докладу руководителю', 'measures': 'Получено пояснение о задержке',
-            'master_note': 'Внутреннее пояснение', 'complaints': 'Внутренний текст жалобы',
+            'master_note': 'Пояснение мастера', 'dispatcher_note': 'Пояснение диспетчера',
+            'complaints': 'Текст обращения за смену',
         }
         self.assertRedirects(self.client.post(entry_url, {'revision': 0, **fields}), daily_url)
-        self.assertNotContains(guest.get(url), fields['conclusion'])
-        self.assertNotContains(guest.get(url), fields['measures'])
+        draft = guest.get(url)
+        for value in fields.values():
+            self.assertNotContains(draft, value)
+        self.assertIsNone(draft.context['latest_brief'])
+        self.assertEqual(draft.context['summary']['conclusions'], 0)
+        self.assertEqual(draft.context['summary']['measures'], 0)
         self.assertRedirects(guest.post(entry_url, {'revision': 1}), reverse('login', query={'form': '1', 'next': entry_url}),
                              fetch_redirect_response=False)
         self.assertRedirects(self.client.post(entry_url, {'revision': 1, 'publish_summary': 'on', **fields}), daily_url)
@@ -271,16 +298,33 @@ class PilotJournalTests(TestCase):
         self.assertContains(self.client.get(daily_url), 'Контрольное вмешательство')
         self.assertContains(self.client.get(self.journal_url), 'Контрольное вмешательство')
         public = guest.get(url)
-        self.assertContains(public, fields['conclusion'])
-        self.assertContains(public, fields['measures'])
-        self.assertNotContains(public, fields['master_note'])
-        self.assertNotContains(public, fields['complaints'])
-        self.assertNotContains(public, 'Контрольное вмешательство')
-        self.assertNotContains(public, 'Вмешательства ответственного')
-        self.assertNotContains(public, 'Редактировать')
+        for value in fields.values():
+            self.assertContains(public, value)
+        self.assertContains(public, 'Контрольное вмешательство', count=1)
+        self.assertContains(public, 'Вмешательства ответственного')
+        self.assertContains(public, 'Иванов Диспетчер')
+        self.assertContains(public, 'Петров Горный Мастер')
+        self.assertContains(public, 'Операций в пульте — 1')
+        self.assertContains(public, 'Открытие 19:03')
+        self.assertContains(public, 'Служебное закрытие 07:03')
+        self.assertContains(public, 'Открытие смены не зафиксировано')
+        self.assertNotContains(public, 'Недостаточно данных')
+        self.assertNotContains(public, '<details class="pilot-evidence">')
+        self.assertContains(public, 'role="columnheader"', count=8)
+        for private in ('Редактировать', 'Дополнить', '/reports/management/', '<form', 'csrfmiddlewaretoken'):
+            self.assertNotContains(public, private)
+        whole = self.client.get(reverse('management_pilot_journal', query={
+            'date_from': '2026-12-04', 'date_to': '2026-12-06',
+        }))
+        self.assertEqual(public.context['summary'], whole.context['summary'])
+        self.assertEqual(public.context['summary']['dispatcher'], 1)
+        self.assertEqual(public.context['summary']['interventions'], 1)
         self.assertEqual(guest.post(url).status_code, 405)
         self.client.post(entry_url, {'revision': 2, **fields})
-        self.assertNotContains(guest.get(url), fields['conclusion'])
+        hidden = guest.get(url)
+        for value in fields.values():
+            self.assertNotContains(hidden, value)
+        self.assertContains(hidden, 'Контрольное вмешательство')
 
     def test_public_live_journal_has_one_link_and_reads_current_data_without_login(self):
         self.assertEqual(self.save_entry().status_code, 302)
@@ -293,13 +337,13 @@ class PilotJournalTests(TestCase):
 
         guest = Client()
         page = guest.get(url)
-        self.assertContains(page, 'Актуальный журнал испытаний')
+        self.assertContains(page, 'Только просмотр')
         self.assertContains(page, '04.12.2026')
         self.assertContains(page, '06.12.2026')
         self.assertNotContains(page, '07.12.2026')
         self.assertContains(page, 'Водители — 2')
         self.assertNotContains(page, 'Внутренний текст')
-        self.assertNotContains(page, 'Иванов')
+        self.assertContains(page, 'Иванов Диспетчер')
         self.assertIn('no-store', page.headers['Cache-Control'])
         self.assertEqual(page.headers['Referrer-Policy'], 'no-referrer')
         self.assertEqual(guest.post(url).status_code, 405)
@@ -339,6 +383,9 @@ class PilotJournalTests(TestCase):
         self.assertNotContains(posted, 'Иванов')
         self.assertNotContains(posted, 'Петров')
         self.assertNotContains(posted, 'Дополнить')
+        self.assertNotContains(posted, 'Вмешательства ответственного')
+        self.assertNotContains(posted, 'Сергеев В. В.')
+        self.assertContains(posted, 'role="columnheader"', count=5)
         self.assertEqual(posted.headers['Referrer-Policy'], 'no-referrer')
         self.assertIn('no-store', posted.headers['Cache-Control'])
         self.assertEqual(external.post(url).status_code, 405)
@@ -352,3 +399,20 @@ class PilotJournalTests(TestCase):
         self.assertEqual(self.client.get(revoke).status_code, 405)
         self.assertEqual(self.client.post(revoke).status_code, 302)
         self.assertEqual(external.get(url).status_code, 404)
+
+    def test_existing_anonymous_snapshot_shows_missing_record_without_replacing_saved_facts(self):
+        setup = reverse('management_pilot_journal_share', query=self.period)
+        created = self.client.post(setup, {'duration': 7})
+        link = PilotJournalShare.objects.get()
+        slot = link.days[0]['slots'][0]
+        slot['master_evidence'] = {'code': 'unknown', 'label': 'Недостаточно данных'}
+        slot['master'] = [{'text': 'Нет записи о смене.'}]
+        slot['dispatcher_evidence'] = {'code': 'activity', 'label': 'Есть операции в пульте'}
+        slot['dispatcher'] = [{'text': 'Открытие 07:33. Операций в журнале 8.'}]
+        link.save(update_fields=['days'])
+        response = Client().get(created.context['shared_url'])
+        self.assertNotContains(response, 'Недостаточно данных')
+        self.assertContains(response, 'Открытие смены пока не зафиксировано')
+        self.assertContains(response, 'Открытие 07:33. Операций в журнале 8.')
+        self.assertNotContains(response, 'Иванов')
+        self.assertEqual(PilotJournalShare.objects.get().days, link.days)

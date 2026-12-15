@@ -14,7 +14,7 @@ from openpyxl.worksheet.page import PageMargins
 
 
 HEADERS = ('Дата', 'Горные мастера', 'Горные диспетчеры', 'Жалобы водителей и экскаваторщиков',
-           'Меры ответственного', 'Вмешательства ответственного', 'Итог дня')
+           'Меры ответственного', 'Вмешательства ответственного', 'Итог смены')
 WIDTHS = (15, 29, 29, 27, 24, 34, 29)
 HEADER_ROW = 7
 MAX_TABLE_LINES = 24
@@ -74,10 +74,16 @@ def slot_text(slot):
     def work(role):
         evidence = slot[f'{role}_evidence']
         assessment = evidence['label']
+        if len(slot[role]) > 1 and evidence.get('brief'):
+            assessment = evidence['brief']
         lines = [assessment]
         for fact in slot[role]:
             if fact['name']:
-                lines.append(f"{fact['name']} — {fact['text']}")
+                lines.append(f"{fact['name']} — {fact['timing']}")
+                if evidence['code'] == 'activity' and not fact['active']:
+                    lines.append('Действия не зафиксированы.')
+                if fact['text']:
+                    lines.append(fact['text'])
             elif evidence['code'] not in ('future', 'missing') and fact['text'].rstrip('.') != assessment.rstrip('.'):
                 lines.append(fact['text'])
         note = getattr(entry, f'{role}_note', '')
