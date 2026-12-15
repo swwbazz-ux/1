@@ -198,6 +198,41 @@ test("watch places never replace existing stays or duplicate employees and guest
     assert.equal(bedsByPlace.has("A1"), false);
 });
 
+test("compact panels and legends work on floors inserted after the initial render", () => {
+    const listeners = {};
+    function toggle() {
+        return {
+            expanded: "false", offsetWidth: 48,
+            getAttribute(key) { assert.equal(key, "aria-expanded"); return this.expanded; },
+            setAttribute(key, value) { assert.equal(key, "aria-expanded"); this.expanded = value; },
+            focus() { this.focused = true; },
+        };
+    }
+    const tools = toggle(), lists = toggle();
+    const root = {
+        querySelectorAll: () => [tools, lists],
+        addEventListener(name, handler) { listeners[name] = handler; },
+    };
+    require("node:vm").runInNewContext(
+        MAP_JS.slice(MAP_JS.indexOf("const compactToggles ="), MAP_JS.indexOf("function applyFilters(")), {root});
+    const click = (key, button) => listeners.click({target: {closest: s => s.includes(key) ? button : null}});
+    click("[data-map-tools-toggle]", tools);
+    assert.equal(tools.expanded, "true");
+    click("[data-map-lists-toggle]", lists);
+    assert.deepEqual([tools.expanded, lists.expanded], ["false", "true"]);
+    listeners.keydown({key: "Escape", target: {closest: () => null}});
+    assert.equal(lists.focused, true);
+    assert.equal(lists.expanded, "false");
+    const legend = toggle();
+    click("[data-floor-legend-toggle]", legend);
+    assert.equal(legend.expanded, "true");
+    click("[data-floor-legend-toggle]", legend);
+    assert.equal(legend.expanded, "false");
+    click("[data-map-tools-toggle]", tools);
+    click("[data-map-mode]", {});
+    assert.equal(tools.expanded, "false");
+});
+
 test("vacancy button counts the whole active map independently of the visible floor", () => {
     const total = {}, local = {};
     const floor = {hidden: false, querySelector: key => key === "[data-free-bed-count]" ? local : null};
@@ -205,7 +240,7 @@ test("vacancy button counts the whole active map independently of the visible fl
     const room = {dataset: {transferStatus: "transferred"}, querySelectorAll: () => [bed]};
     let otherFloors = 8;
     const update = require("node:vm").runInNewContext(
-        MAP_JS.slice(MAP_JS.indexOf("function updateSelectionSummary("), MAP_JS.indexOf('root.querySelectorAll("[data-floor-legend-toggle]"')) + "updateSelectionSummary", {
+        MAP_JS.slice(MAP_JS.indexOf("function updateSelectionSummary("), MAP_JS.indexOf("const compactToggles =")) + "updateSelectionSummary", {
             syncWatchPlaces() {},
             roomCounts: require("node:vm").runInNewContext(
                 MAP_JS.slice(MAP_JS.indexOf("function roomCounts("), MAP_JS.indexOf("function renderRoom(")) + "roomCounts"),
@@ -390,7 +425,9 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.match(TEMPLATE, /settlement-turnover\.css[^\n]*-v1">/);
     assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v23-watch-controls/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v9-live-pick-newcomer/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v84-issue-help/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v85-floor-fit/);
+    assert.match(TEMPLATE, /settlement-floor-fit\.css[^\n]*-floor-fit-v1">/);
+    assert.ok(TEMPLATE.indexOf("settlement-floor-fit.css") > TEMPLATE.indexOf("newcomer_assets.html"));
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
     assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v26-watch-issue-help">/);

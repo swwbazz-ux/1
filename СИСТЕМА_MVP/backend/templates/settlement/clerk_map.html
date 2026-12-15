@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v23-watch-controls">
 <link rel="stylesheet" href="{% static 'css/settlement-turnover.css' %}?v={{ static_asset_release }}-v1">
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
+<link rel="stylesheet" href="{% static 'css/settlement-floor-fit.css' %}?v={{ static_asset_release }}-floor-fit-v1">
 {% endblock %}
 
 {% block clerk_shell_attributes %}data-settlement-root
@@ -85,6 +86,8 @@
                             aria-controls="settlement-watch-activation" title="Активировать следующую вахту">Активировать</button>
                 {% endif %}
             </nav>
+            <button type="button" class="settlement-compact-toggle" data-map-tools-toggle aria-expanded="false"
+                    aria-label="Меню, отчёты и управление расселением">Меню</button>
             <div class="settlement-map-entry__excel" data-current-excel role="group" aria-label="Список расселения и шаблон выбранной вахты">
                 <a class="settlement-export-icon settlement-excel-icon" href="{% url 'settlement_current_housing_export' %}"
                    data-preparation-href="{% url 'settlement_current_housing_export' %}?mode=next"
@@ -235,7 +238,9 @@
                 </div>
             </div>
 
-            <div class="settlement-resident-lists" role="group" aria-label="Места и жильцы">
+            <button type="button" class="settlement-compact-toggle" data-map-lists-toggle aria-expanded="false"
+                    aria-controls="settlement-resident-lists">Списки</button>
+            <div id="settlement-resident-lists" class="settlement-resident-lists" role="group" aria-label="Места и жильцы">
                 <button type="button" class="settlement-vacancy-trigger" data-vacancy-toggle
                         aria-pressed="false" aria-controls="settlement-map-list"
                         title="Свободные койки на всех этажах КИС-5 и КИС-6 в выбранной вахте">Свободные места <b data-vacancy-count>0</b></button>
@@ -1509,7 +1514,7 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v9-live-pick-newcomer"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v84-issue-help"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v85-floor-fit"></script>
 <script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v26-watch-issue-help"></script>
 <script src="{% static 'js/settlement-turnover.js' %}?v={{ static_asset_release }}-v1"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>

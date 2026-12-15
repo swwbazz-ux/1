@@ -1,0 +1,343 @@
+/* The two watches swap their floors inside the same panel. The saved
+   plan uses the same floor component. Dialogs, long lists and pickers keep their own flow. */
+.settlement-page > [data-map-mode-panel="current"] {
+    grid-template-rows: auto minmax(0, 1fr);
+}
+.settlement-page > :is([data-map-mode-panel="current"], [data-map-mode-panel="saved"], [data-next-snapshot]) {
+    flex: 1 1 0;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+}
+.settlement-page > [data-map-mode-panel="current"]:has(> [data-preparation-queue-pick]:not([hidden])) {
+    grid-template-rows: auto auto minmax(0, 1fr);
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-floor-scroll {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    container: floor / size;
+    overflow: visible;
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-floor-plan {
+    /* A badge must not set a minimum size for every other room. */
+    --settlement-room-min-height: 0px;
+    --settlement-bed-card-min-height: 0px;
+    --settlement-corridor-height: clamp(14px, 5cqh, 40px);
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    grid-template-columns: minmax(0, 1fr);
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-room {
+    grid-template-rows: clamp(14px, 4.5cqh, 26px) minmax(0, 1fr);
+    min-width: 0;
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-room-number {
+    min-height: 0;
+    min-width: 0;
+    top: 0;
+    font-size: clamp(12px, 3.6cqh, 17px);
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed-block {
+    grid-template-rows: clamp(10px, 2.6cqh, 14px) minmax(0, 1fr);
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed-block b { line-height: 1; align-self: center; }
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed {
+    container: bed / size;
+    padding: 0;
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed.is-occupied.no-photo .settlement-bed-avatar-initial {
+    font-size: clamp(9px, min(34cqh, 35cqw), 21px);
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed.is-occupied:has(> .newcomer-badge) .settlement-bed-visual {
+    inset: min(14px, 27cqh) 1px min(15px, 28cqh);
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed.is-occupied.no-photo:has(> .newcomer-badge) .settlement-bed-avatar-initial {
+    font-size: clamp(9px, min(30cqh, 35cqw), 21px);
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed .newcomer-badge[data-newcomer] {
+    line-height: min(15px, 28cqh);
+    font-size: min(13px, 19cqw, 25cqh);
+}
+
+/* Invisible tooltips must not increase the page's scrollable area. Open
+   towards the centre of the plan at the top and bottom edges. */
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed:not(:hover, :focus-visible) .settlement-bed-hover-card {
+    display: none;
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed-hover-card { top: 0; transform: none; }
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-room-right .settlement-bed-hover-card { top: auto; bottom: 0; }
+
+@container floor (height < 440px) or (width < 950px) {
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-floor-plan {
+        --settlement-bed-gap: 2px;
+        --settlement-side-gap: 3px;
+        --settlement-room-padding: 2px;
+        --settlement-room-gap: 1px;
+        --settlement-map-gap: 2px;
+    }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-room-content { gap: 2px; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed-block b { font-size: 10px; }
+}
+@container bed (height < 48px) or (width < 52px) {
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed .settlement-bed-visual { inset: 1px; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed .settlement-bed-empty-icon {
+        width: min(75cqw, 30px);
+        height: min(65cqh, 19px);
+    }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed .settlement-bed-photo-placeholder {
+        max-width: 100%;
+        height: 100%;
+    }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed.is-occupied .settlement-bed-shift:not([hidden]),
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed .settlement-bed-warning {
+        min-height: 0;
+        min-width: 0;
+        width: min(12px, 31cqh, 32cqw);
+        height: min(12px, 31cqh, 32cqw);
+        font: bold min(10px, 28cqh, 28cqw)/1 Arial, sans-serif;
+        padding: 0;
+        inset: 0 0 auto auto;
+    }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed .settlement-bed-warning { inset: 0 auto auto 0; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed .settlement-bed-itr {
+        font-size: min(9px, 22cqh, 17cqw);
+        padding: 1px 2px;
+        line-height: 1;
+    }
+}
+@container bed (width < 52px) {
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed .newcomer-badge[data-newcomer] {
+        font-size: 0;
+    }
+    :is(#settlement-map-list, .settlement-preparation-floors) .newcomer-badge[data-newcomer]::before {
+        content: "Нов.";
+        font-size: min(10px, 25cqh);
+    }
+    :is(#settlement-map-list, .settlement-preparation-floors) .newcomer-badge[data-newcomer="first"]::before { content: "1-я"; }
+}
+
+/* Preserve the corridor and room order on a portrait screen. Each side
+   wraps independently, so an odd number of rooms leaves its last slot free. */
+@container floor ((width < 680px) and (height >= 320px)) or (width < 420px) {
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-side {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-columns: repeat(round(up, var(--settlement-side-slots) / 2, 1), minmax(0, 1fr));
+        grid-auto-rows: minmax(0, 1fr);
+    }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-room { grid-template-rows: 15px minmax(0, 1fr); }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-room-number { font-size: 12px; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-room-alert { inset-inline-end: 1px; width: 11px; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed-block { grid-template-rows: 10px minmax(0, 1fr); }
+}
+
+.settlement-compact-toggle { display: none; }
+@media (max-height: 800px), (max-width: 1180px) {
+    [data-settlement-root] .clerk-workplace-header { min-height: 0; padding-block: 2px; }
+    .settlement-page { gap: 3px; padding-block: 2px; }
+    .settlement-page :is(.settlement-map-entry, .settlement-toolbar) {
+        --bar-control-size: 32px;
+        padding: 3px 4px;
+        gap: 3px 5px;
+    }
+    .settlement-page .settlement-resident-lists { gap: 3px; }
+    .settlement-page .settlement-resident-lists :is(.settlement-work-badge, .settlement-external-residents-trigger, .settlement-vacancy-trigger) {
+        font-size: 12px;
+        padding: 1px 3px;
+        line-height: 1.1;
+    }
+    .settlement-floor > .settlement-floor-heading { min-height: 32px; padding: 2px 6px; gap: 3px 8px; }
+    .settlement-floor-heading .settlement-floor-legend-toggle { min-height: 30px; }
+}
+/* Keep the watch selectors, dormitory, floor and searches on the map.
+   In compact mode the same controls open in place without duplicating them. */
+@media (max-width: 900px), (max-height: 530px), (max-width: 1020px) and (max-height: 630px) {
+    .settlement-shell:has([data-map-tools-toggle][aria-expanded="false"]) > .clerk-workplace-header,
+    .settlement-map-entry:has([data-map-tools-toggle][aria-expanded="false"]) > :is(.settlement-map-entry__excel, .settlement-map-links, .settlement-control-panel) {
+        display: none;
+    }
+    .settlement-page { grid-row: 2; }
+    /* Expand over the plan instead of pushing the beds below the viewport. */
+    .settlement-shell:has([data-map-tools-toggle][aria-expanded="true"]) > .clerk-workplace-header,
+    .settlement-map-entry:has([data-map-tools-toggle][aria-expanded="true"]) {
+        position: relative;
+        z-index: 3;
+    }
+    .settlement-page:has([data-map-tools-toggle][aria-expanded="true"]) > .settlement-map-mode-panel {
+        position: fixed;
+        inset: 48px 6px 2px;
+        z-index: 0;
+    }
+    .settlement-page .settlement-map-entry { display: flex; flex-wrap: wrap; }
+    .settlement-map-entry .settlement-map-modes { flex: 1 1 0; min-width: 0; }
+    .settlement-map-entry .settlement-map-entry__excel:not([hidden]) { display: flex; flex-wrap: wrap; }
+    .settlement-page .settlement-map-entry .settlement-map-links { width: 100%; justify-content: flex-start; }
+    .settlement-page .settlement-map-entry__excel { flex-basis: 100%; }
+    .settlement-page .settlement-map-entry:has([data-map-tools-toggle][aria-expanded="true"]) { box-shadow: var(--admin-shadow); }
+    .settlement-page [data-map-tools-toggle] { display: inline-flex; }
+    .settlement-page .settlement-compact-toggle {
+        width: auto;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        min-height: 36px;
+        padding: 4px 8px;
+        border: 1px solid var(--settlement-tools-divider);
+        border-radius: 6px;
+        font: 600 13px "Segoe UI", sans-serif;
+        color: var(--admin-ink);
+        background: var(--admin-panel);
+        cursor: pointer;
+    }
+    .settlement-compact-toggle::after {
+        content: "";
+        border: 4px solid transparent;
+        border-bottom: 0;
+        border-top-color: currentColor;
+    }
+    .settlement-compact-toggle[aria-expanded="true"]::after { rotate: 180deg; }
+}
+@media (max-width: 720px) {
+    .settlement-page { width: calc(100% - 6px); }
+    .settlement-map-entry .settlement-map-modes [data-map-mode] {
+        padding: 1px 3px;
+        min-width: 0;
+        flex: 1 1 0;
+    }
+    .settlement-page .settlement-preparation-map .settlement-toolbar { gap: 4px; }
+    .settlement-map-entry .settlement-map-modes [data-map-mode] small { font-size: 10px; }
+    .settlement-map-entry .settlement-map-modes [data-map-mode] strong { font-size: 12px; }
+    .settlement-map-entry .settlement-map-modes [data-watch-activate] { font-size: 11px; padding: 2px 3px; }
+    .settlement-page .settlement-toolbar { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .settlement-toolbar .settlement-current-date { grid-column: auto; min-width: 0; }
+    .settlement-toolbar .settlement-current-date strong { min-inline-size: 0; }
+    .settlement-toolbar .settlement-filter-buttons button { padding-inline: 5px; font-size: 12px; }
+    .settlement-page .settlement-resident-lists { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .settlement-floor-heading .settlement-floor-totals article { gap: 0; }
+    .settlement-page .settlement-map-entry .settlement-map-links { flex-wrap: wrap; }
+}
+@media (max-height: 530px), (max-width: 720px) and (max-height: 710px) {
+    .settlement-page [data-map-lists-toggle] { display: inline-flex; }
+    .settlement-toolbar [data-map-lists-toggle][aria-expanded="false"] + .settlement-resident-lists { display: none; }
+    .settlement-toolbar [data-map-lists-toggle][aria-expanded="true"] + .settlement-resident-lists {
+        position: absolute;
+        inset: calc(100% + 3px) 0 auto;
+        width: 100%;
+        padding: 6px;
+        border: 1px solid var(--settlement-tools-divider);
+        border-radius: 6px;
+        background: var(--settlement-tools-surface);
+        z-index: 20;
+    }
+    .settlement-toolbar { position: relative; }
+}
+@media (max-width: 720px) and (max-height: 710px) {
+    .settlement-toolbar .settlement-map-searches { grid-column: 1 / 3; }
+}
+
+@media (max-height: 530px) {
+    .settlement-page .settlement-toolbar { grid-template-columns: auto auto auto minmax(0, 1fr) auto; }
+    .settlement-toolbar .settlement-map-searches { grid-column: auto; }
+    .settlement-toolbar .settlement-current-date strong { min-inline-size: 0; }
+    .settlement-floor > header .settlement-floor-totals span { font-size: 10px; }
+    .settlement-floor > header h2 { font-size: 13px; }
+    .settlement-floor-heading .settlement-floor-legend-toggle { font-size: 12px; padding-inline: 5px; }
+    .settlement-page .settlement-preparation-map .settlement-toolbar { gap: 3px; }
+    .settlement-preparation-map .settlement-preparation-floors { padding-block-start: 2px; }
+    .settlement-preparation-map .settlement-map-searches { flex: 1 1 12rem; }
+    .settlement-preparation-map .settlement-resident-lists { width: auto; }
+    .settlement-preparation-map .settlement-place-button { min-height: 32px; padding: 3px 6px; font-size: 12px; }
+    [data-settlement-root] .admin-console-nav { display: flex; justify-content: space-between; }
+    [data-settlement-root] .admin-console-nav :is(a, button) { min-height: 32px; padding: 3px; }
+}
+@media (max-height: 530px) and (min-width: 540px) {
+    .settlement-floor > .settlement-floor-heading { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .settlement-floor-heading .settlement-floor-totals { grid-column: 2; grid-row: 1; }
+    .settlement-floor-heading .settlement-floor-legend-toggle { grid-column: 3; }
+}
+@media (max-height: 530px) and (max-width: 539px) {
+    .settlement-floor-heading .settlement-floor-legend-toggle { min-height: 24px; padding-block: 0; }
+    .settlement-floor > .settlement-floor-heading { padding-block: 1px; gap: 1px; }
+    .settlement-toolbar .settlement-map-searches { grid-template-columns: 2.5rem minmax(0, 1fr); }
+    .settlement-toolbar .settlement-filter-buttons button { padding-inline: 3px; }
+}
+@media (max-height: 530px) and (max-width: 459px) {
+    .settlement-page .settlement-toolbar { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .settlement-toolbar .settlement-map-searches { grid-column: 1 / 3; }
+}
+@container floor (height < 285px) {
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-floor-plan {
+        --settlement-corridor-height: 11px;
+        --settlement-bed-gap: 1px;
+        --settlement-room-padding: 1px;
+        --settlement-side-gap: 1px;
+        --settlement-map-gap: 1px;
+    }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-room-content { gap: 1px; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-corridor span { font-size: 8px; }
+}
+
+@media (max-width: 980px) {
+    .settlement-floor > .settlement-floor-heading { position: relative; }
+    .settlement-floor-heading .settlement-shift-legend {
+        position: absolute;
+        inset: 100% 0 auto;
+        padding: 8px;
+        z-index: 35;
+        background: var(--admin-panel);
+        box-shadow: var(--admin-shadow);
+    }
+}
+@media (max-width: 720px), (max-height: 530px) {
+    /* A filtered ancestor would make the tooltip fixed to a bed instead of the window. */
+    #settlement-map-list .settlement-bed.is-occupied:is(:hover, :focus-visible) {
+        filter: none;
+        outline: 1px solid var(--settlement-accent);
+    }
+    #settlement-map-list .settlement-room-right .settlement-bed .settlement-bed-hover-card { inset: 8px 8px auto auto; }
+    #settlement-map-list .settlement-bed .settlement-bed-hover-card {
+        position: fixed;
+        inset: auto 8px 8px auto;
+        max-width: min(36ch, 90vw);
+    }
+    .settlement-floor-heading .settlement-floor-totals strong { font-size: 13px; }
+}
+@media (max-width: 380px) {
+    .settlement-map-entry .settlement-housing-watch-cards [draggable="true"] { padding-inline-end: 10px; }
+    .settlement-page [data-map-tools-toggle] { padding-inline: 4px; }
+    .settlement-map-entry .settlement-housing-watch-cards .settlement-watch-activation-shortcut { font-size: 11px; padding-inline: 2px; }
+    .settlement-preparation-map .settlement-layout-title { margin: 0; font-size: 11px; }
+}
+@container floor (width < 740px) {
+    #settlement-map-list .settlement-room.is-transferred .settlement-room-number::after {
+        inset-inline-start: 0;
+        padding: 1px;
+        font-size: 7px;
+    }
+}
+@container bed (height < 30px) {
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed { border-radius: 4px; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed .settlement-bed-empty-icon {
+        height: 11px;
+        width: 17px;
+        border-width: 1px;
+        translate: 0 -1px;
+    }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed-empty-icon::before { border-width: 1px; left: 1px; right: 1px; height: 4px; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed-empty-icon::after { bottom: -3px; height: 1px; }
+}
+@container bed (height < 25px) {
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed .newcomer-badge[data-newcomer] {
+        height: 3px;
+        font-size: 0;
+    }
+    :is(#settlement-map-list, .settlement-preparation-floors) .newcomer-badge[data-newcomer]::before { content: none; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed.is-occupied:has(> .newcomer-badge) .settlement-bed-visual { inset: 0 1px 3px; }
+}
+@container floor (height < 200px) {
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-room { grid-template-rows: 12px minmax(0, 1fr); }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed-block { grid-template-rows: 8px minmax(0, 1fr); }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed-block b { font-size: 8px; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-room-number { font-size: 11px; }
+    :is(#settlement-map-list, .settlement-preparation-floors) .settlement-room .settlement-bed-empty-icon { scale: .65; }
+}

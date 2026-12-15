@@ -851,10 +851,31 @@
         });
     }
 
-    root.querySelectorAll("[data-floor-legend-toggle]").forEach(function (button) {
-        button.addEventListener("click", function () {
-            button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+    const compactToggles = root.querySelectorAll("[data-map-tools-toggle], [data-map-lists-toggle]");
+    function closeCompactMenus() {
+        compactToggles.forEach(button => {
+            if (button.getAttribute("aria-expanded") === "true") button.setAttribute("aria-expanded", "false");
         });
+    }
+    // Both the next watch and saved previews can enter the DOM after page load.
+    root.addEventListener("click", event => {
+        const button = event.target.closest("[data-floor-legend-toggle], [data-map-tools-toggle], [data-map-lists-toggle]");
+        if (button) {
+            const open = button.getAttribute("aria-expanded") !== "true";
+            closeCompactMenus();
+            button.setAttribute("aria-expanded", String(open));
+        } else if (event.target.closest("[data-map-mode], [data-next-plan], [data-map-mode-panel]") &&
+                   !event.target.closest(".settlement-watch-extensions")) {
+            closeCompactMenus();
+        }
+    });
+    root.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.target.closest("dialog, [role=dialog], details[open]")) return;
+        const open = Array.from(compactToggles).find(button => button.offsetWidth && button.getAttribute("aria-expanded") === "true");
+        if (open) {
+            closeCompactMenus();
+            open.focus();
+        }
     });
 
     function applyFilters() {
