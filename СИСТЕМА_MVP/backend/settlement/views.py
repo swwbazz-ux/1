@@ -10,7 +10,7 @@ from django.contrib import messages
 from django.core import signing
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Exists, OuterRef, Prefetch, Q
 from django.http import FileResponse, HttpResponse, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -929,6 +929,25 @@ def settlement_arrival_roster_create_preview_view(request, cohort_id):
     return redirect('settlement_map')
 
 
+def _active_watch_crew(employee_ids, work_date):
+    """Keep the incoming crew visible after check-in, until handover is published per role."""
+    published_after_transfer = CrewPlan.objects.filter(
+        role_id=OuterRef('role_id'), status=CrewPlanStatus.PUBLISHED,
+        work_date__lte=work_date, published_at__gte=OuterRef('preparation_transferred_at'),
+    )
+    plans = CrewPlan.objects.filter(
+        status=CrewPlanStatus.PREPARATION, housing_preparation__state=HousingPreparation.State.ACTIVE,
+    ).filter(~Exists(published_after_transfer))
+    slots = CrewPlanSlot.objects.filter(plan__in=plans).filter(
+        Q(employee_id__in=employee_ids) | Q(secondary_employee_id__in=employee_ids)
+    ).select_related('equipment__model', 'equipment__equipment_type')
+    by_employee = defaultdict(list)
+    for slot in slots:
+        for pk in {slot.employee_id, slot.secondary_employee_id} - {None}:
+            by_employee[pk].append(slot)
+    return by_employee
+
+
 def _employee_profiles(employees, *, moment, settlement_date=None):
     employees = list(employees)
     employee_ids = [employee.pk for employee in employees]
@@ -986,11 +1005,13 @@ def _employee_profiles(employees, *, moment, settlement_date=None):
     specializations = effective_specializations_by_employee_id(employees, as_of=settlement_date) if settlement_date else {}
     published_roles = set()
     published_slots = defaultdict(list)
+    watch_crew = {}
     off_equipment = {}
     if settlement_date and employee_ids:
         off_equipment = {
             entry.employee_id: entry for entry in off_equipment_on(settlement_date, employee_ids=employee_ids)
         }
+        watch_crew = _active_watch_crew(employee_ids, settlement_date)
         plans = dict(CrewPlan.objects.filter(
             work_date=settlement_date, status=CrewPlanStatus.PUBLISHED,
         ).values_list('pk', 'role__code'))
@@ -1017,8 +1038,10 @@ def _employee_profiles(employees, *, moment, settlement_date=None):
                 prior for prior in published_assignments[employee.pk]
                 if prior.source_crew_plan_slot.plan.role.code not in published_roles
             ]
-        has_plan = bool(slots) or (needs_equipment and work_category in published_roles)
         shift = shift_by_employee.get(employee.pk)
+        # A confirmed assignment or an open shift takes precedence over preparation.
+        watch_slots = watch_crew.get(employee.pk) if not (slots or assignment or shift) else None
+        has_plan = bool(slots or watch_slots) or (needs_equipment and work_category in published_roles)
         shift_type = (
             assignment.shift_type
             if assignment is not None
@@ -1042,8 +1065,9 @@ def _employee_profiles(employees, *, moment, settlement_date=None):
             'work_label': (equipment_label if needs_equipment else position_label) or UNKNOWN_LABEL,
             'equipment_label': equipment_label,
             'equipment_by_shift': equipment_labels_by_shift.get(employee.pk, {}),
-            'published_slots': slots,
-            'has_published_assignment_data': has_plan,
+            'crew_slots': slots or watch_slots or [],
+            'from_watch_crew': bool(watch_slots),
+            'has_crew_data': has_plan,
             'requires_equipment': needs_equipment,
             'off_equipment': off_equipment.get(employee.pk),
             'work_date': settlement_date,
@@ -1165,14 +1189,14 @@ def _resident_work_display(resident, occupancy, profile, *, from_excel):
     recorded = DAY_NIGHT_LABELS.get(work_shift)
     shift = recorded or (profile['shift_label'] if profile else UNKNOWN_LABEL)
     tooltip_shift = shift
-    published = profile and profile['has_published_assignment_data']
-    slots = profile['published_slots'] if published else []
-    if published:
+    has_crew = profile and profile['has_crew_data']
+    slots = profile['crew_slots'] if has_crew else []
+    if has_crew:
         shifts = {slot.shift_type for slot in slots}
         shift = DAY_NIGHT_LABELS.get(next(iter(shifts)), UNKNOWN_LABEL) if len(shifts) == 1 else UNKNOWN_LABEL
         tooltip_shift = shift
         if shift != UNKNOWN_LABEL:
-            tooltip_shift += ' · по расстановке'
+            tooltip_shift += ' · по расстановке вахты' if profile['from_watch_crew'] else ' · по расстановке'
             if from_excel and recorded and recorded != shift:
                 tooltip_shift += f', в Excel — {recorded.lower()}'
     elif from_excel:
@@ -1184,10 +1208,11 @@ def _resident_work_display(resident, occupancy, profile, *, from_excel):
     missing_equipment = False
     caption = 'Организация'
     if profile:
-        caption = 'Техника' if profile['requires_equipment'] else 'Должность'
-        if profile['requires_equipment']:
+        show_equipment = profile['requires_equipment'] or profile['from_watch_crew']
+        caption = 'Техника' if show_equipment else 'Должность'
+        if show_equipment:
             equipment = str(slots[0].equipment) if len(slots) == 1 else ''
-            if not equipment and not from_excel and not published:
+            if not equipment and not from_excel and not has_crew:
                 equipment = (profile['equipment_by_shift'].get(work_shift)
                              if work_shift else profile['equipment_label'])
             missing_equipment = not equipment
@@ -1235,7 +1260,7 @@ def _housing_work_by_resident(residents, occupancies, moment):
         if change:
             shift = WORK_SHIFT_LABELS[change.shift_type]
             profile = profiles.get(resident.employee_id) or {}
-            equipment_shifts = {slot.shift_type for slot in profile.get('published_slots', ())}
+            equipment_shifts = {slot.shift_type for slot in profile.get('crew_slots', ())}
             if not equipment_shifts and profile.get('equipment_label'):
                 equipment_shifts.add(SHIFT_FILTER_VALUES.get(profile['shift_label']))
             if not profile.get('off_equipment') and equipment_shifts.intersection(DAY_NIGHT_LABELS.keys() - {change.shift_type}):

@@ -987,6 +987,82 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(active.checkin_stats, {'created': 1, 'conflicts': 1})
         self.assertEqual(newcomer_labels(employee_ids=ids), {self.person.pk: FIRST, self.unnumbered.pk: NEW})
 
+    def test_other_watch_equipment_does_not_override_current_stay(self):
+        board = self.create_board()
+        machine = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Самосвал QA'),
+                                           garage_number='Q-1')
+        plan = CrewPlan.objects.create(work_date=board.arrival_from, status=CrewPlanStatus.PREPARATION,
+                                       role=self.driver_role, housing_preparation=board)
+        CrewPlanSlot.objects.create(plan=plan, equipment=machine, shift_type='night',
+                                    employee=self.stay.resident.employee)
+        for state in (HousingPreparation.State.DRAFT, HousingPreparation.State.ARCHIVED):
+            board.state = state
+            board.save(update_fields=['state'])
+            fields = self.client.get(reverse('settlement_map_assignments')).json()['beds'][str(self.stay.pk)]
+            self.assertNotEqual(fields['shiftLabel'], 'Ночь')
+            self.assertNotEqual(fields['workLabel'], str(machine))
+
+    def test_active_watch_equipment_follows_checkin(self):
+        self.position.requires_equipment = True
+        self.position.save(update_fields=['requires_equipment'])
+        board = self.create_board()
+        board.arrival_from = self.today - timedelta(days=2)
+        board.arrival_until = self.today - timedelta(days=1)
+        board.beds = {
+            self.beds[1].stable_id: {'employee': self.person.pk, 'shift': ''},
+            self.beds[2].stable_id: {'employee': self.unnumbered.pk, 'shift': 'day'},
+        }
+        board.save()
+        machine = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Самосвал QA'),
+                                           garage_number='Q-1')
+        prepared = CrewPlan.objects.create(work_date=board.arrival_from, status=CrewPlanStatus.PREPARATION,
+                                           role=self.driver_role, housing_preparation=board)
+        slot = CrewPlanSlot.objects.create(plan=prepared, equipment=machine, shift_type='night',
+                                           employee=self.person, secondary_employee=self.unnumbered)
+        active = self._activate(board)
+        self.assertEqual(active.checkin_stats['created'], 2)
+        first, second = [EmployeeBedOccupancy.objects.get(physical_bed=bed) for bed in self.beds[1:]]
+        original = list(EmployeeBedOccupancy.objects.order_by('pk').values())
+
+        def snapshot():
+            return self.client.get(reverse('settlement_map_assignments')).json()['beds']
+
+        beds = snapshot()
+        for stay in (first, second):
+            fields = beds[str(stay.pk)]
+            self.assertEqual((fields['shiftLabel'], fields['workLabel'], fields['assignmentWarning']),
+                             ('Ночь', str(machine), ''))
+            card = self.client.get(reverse('settlement_resident_detail', args=[stay.resident_id]))
+            work = card.json()['resident']['work_assignment']
+            self.assertEqual((work['shift_label'], work['work_label']), ('Ночь', str(machine)))
+            self.assertIn('вахты', work['tooltip_shift_label'])
+        self.assertTrue(beds[str(self.stay.pk)]['assignmentWarning'])
+        excel = self.client.get(reverse('settlement_current_housing_export'))
+        book = load_workbook(BytesIO(b''.join(excel.streaming_content)), read_only=True)
+        self.addCleanup(book.close)
+        self.assertEqual([row[5:7] for row in book['КИС-5'].iter_rows(min_row=4, values_only=True)],
+                         [('Ночь', str(machine))] * 2)
+        slot.shift_type = 'day'
+        slot.save(update_fields=['shift_type'])
+        self.assertEqual(snapshot()[str(first.pk)]['shiftLabel'], 'День')
+        CrewPlanSlot.objects.create(plan=prepared, equipment=machine, shift_type='night', secondary_employee=self.person)
+        self.assertEqual(snapshot()[str(first.pk)]['assignmentWarning'], 'Найдено несколько назначений')
+
+        prepared.preparation_transferred_at = timezone.now()
+        prepared.save(update_fields=['preparation_transferred_at'])
+        daily = CrewPlan.objects.create(work_date=production_work_date(), role=self.driver_role)
+        self.assertEqual(snapshot()[str(second.pk)]['shiftLabel'], 'День')
+        daily.status, daily.published_at = CrewPlanStatus.PUBLISHED, timezone.now()
+        daily.save(update_fields=['status', 'published_at'])
+        other = Equipment.objects.create(equipment_type=machine.equipment_type, garage_number='Q-2')
+        CrewPlanSlot.objects.create(plan=daily, equipment=other, shift_type='night', employee=self.person)
+        beds = snapshot()
+        self.assertTrue(beds[str(second.pk)]['assignmentWarning'])
+        current = beds[str(first.pk)]
+        self.assertEqual((current['shiftLabel'], current['workLabel'], current['assignmentWarning']),
+                         ('Ночь', str(other), ''))
+        self.assertEqual(list(EmployeeBedOccupancy.objects.order_by('pk').values()), original)
+
     def test_current_reports_include_watch_checkins_and_keep_occupied_beds(self):
         board = self.create_board()
         board.arrival_from = self.today - timedelta(days=1)
