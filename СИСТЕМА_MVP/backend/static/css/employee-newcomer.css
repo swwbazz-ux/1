@@ -105,6 +105,12 @@
     text-transform: none;
     pointer-events: none;
 }
+.settlement-bed .newcomer-badge[data-newcomer="new"] {
+    font-family: "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
+    font-size: clamp(10px, 18cqw, 13px);
+    font-size-adjust: ch-width .46;
+    white-space: nowrap;
+}
 .settlement-bed.is-occupied:has(> .newcomer-badge) {
     container-type: size;
 }

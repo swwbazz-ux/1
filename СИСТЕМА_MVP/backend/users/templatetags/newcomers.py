@@ -1,10 +1,9 @@
 from django import template
 from django.utils.html import format_html
 
-from users.newcomers import FIRST, NEW, NEW_FEMALE, first_watches, label_for
+from users.newcomers import FIRST, first_watches, label_for
 
 register = template.Library()
-COMPACT_LABELS = {NEW: 'Принят', NEW_FEMALE: 'Принята', FIRST: '1-я вахта'}
 
 
 @register.simple_tag(takes_context=True)
@@ -23,5 +22,5 @@ def newcomer(context, employee_id, response=None, compact=False, on=None):
     return format_html(
         '<span class="newcomer-badge" data-newcomer="{}" title="{}">{}</span>',
         'first' if label == FIRST else 'new', label,
-        COMPACT_LABELS.get(label, label) if compact else label,
+        '1-я вахта' if compact and label == FIRST else label,
     )

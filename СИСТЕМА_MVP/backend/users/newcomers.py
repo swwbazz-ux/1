@@ -7,8 +7,8 @@ from django.utils import timezone
 
 from .models import Employee
 
-NEW = 'Вновь принят'
-NEW_FEMALE = 'Вновь принята'
+NEW = 'Новенький'
+NEW_FEMALE = 'Новенькая'
 FIRST = 'Первая вахта'
 # Day one counts toward the 30 calendar days. Waiting for arrival is unlimited.
 WINDOW = timedelta(days=29)

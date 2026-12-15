@@ -43,18 +43,17 @@ class NewcomerTests(TestCase):
 
     def test_hiring_labels_in_employee_list_and_on_bed(self):
         template = Template('{% load newcomers %}{% newcomer pk %}{% newcomer pk compact=True %}')
-        for sex, full, short in (
-            (Employee.Sex.MALE, 'Вновь принят', 'Принят'),
-            (Employee.Sex.FEMALE, 'Вновь принята', 'Принята'),
+        for sex, label in (
+            (Employee.Sex.MALE, 'Новенький'),
+            (Employee.Sex.FEMALE, 'Новенькая'),
         ):
             self.worker.sex = sex
             self.worker.save(update_fields=['sex'])
             html = template.render(Context({'pk': self.worker.pk}))
-            self.assertIn(f'title="{full}">{full}</span>', html)
-            self.assertIn(f'title="{full}">{short}</span>', html)
+            self.assertEqual(html.count(f'title="{label}">{label}</span>'), 2)
         self.shift(1)
         person = first_watches()[self.worker.pk]
-        self.assertEqual(person.label(self.today - timedelta(days=2)), 'Вновь принята')
+        self.assertEqual(person.label(self.today - timedelta(days=2)), 'Новенькая')
         self.assertEqual(person.label(self.today), FIRST)
 
     def test_first_shift_without_bed_starts_30_calendar_days_only_once(self):
