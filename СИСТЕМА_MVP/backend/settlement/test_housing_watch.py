@@ -956,6 +956,26 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), current)
         self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
 
+    def test_only_confirmed_checkin_starts_first_watch_on_activation(self):
+        from users.newcomers import FIRST, NEW, newcomer_labels
+
+        board = self.create_board()
+        board.arrival_from = self.today - timedelta(days=1)
+        board.arrival_until = self.today
+        board.beds = {
+            self.beds[0].stable_id: {'employee': self.unnumbered.pk, 'shift': 'night'},
+            self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'day'},
+        }
+        board.save()
+        ids = [self.person.pk, self.unnumbered.pk]
+        for employee in (self.person, self.unnumbered):
+            employee.hired_at = board.arrival_from
+            employee.save(update_fields=['hired_at'])
+        self.assertEqual(newcomer_labels(employee_ids=ids), {pk: NEW for pk in ids})
+        active = self._activate(board)
+        self.assertEqual(active.checkin_stats, {'created': 1, 'conflicts': 1})
+        self.assertEqual(newcomer_labels(employee_ids=ids), {self.person.pk: FIRST, self.unnumbered.pk: NEW})
+
     def test_current_reports_include_watch_checkins_and_keep_occupied_beds(self):
         board = self.create_board()
         board.arrival_from = self.today - timedelta(days=1)
