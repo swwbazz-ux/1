@@ -643,7 +643,7 @@ function offlineShellResponse() {{
         + 'background:#030708;color:#e6f0f2;font:18px/1.4 system-ui,sans-serif;text-align:center;padding:24px}}'
         + 'button{{margin-top:20px;padding:14px 28px;font-size:18px;border-radius:12px;border:0;'
         + 'background:#1f8a70;color:#fff}}</style></head><body><main><h1>Нет связи с сервером</h1>'
-        + '<p>Приложение ещё ни разу не открывалось на этом телефоне с сетью, поэтому показать его нечем.'
+        + '<p>Не удалось получить рабочий экран. Проверьте подключение к интернету.'
         + ' Как только появится связь, экран откроется сам.</p>'
         + '<button type="button" onclick="location.reload()">Повторить</button></main>'
         + '<script>setTimeout(function(){{location.reload()}},10000)</script></body></html>',
@@ -651,8 +651,38 @@ function offlineShellResponse() {{
     );
 }}
 
+// После входа прежнее назначение нельзя показывать даже на первом кадре.
+// Обычный запуск из APK или с ярлыка по-прежнему работает без сети.
+function driverReturningFromLogin(request) {{
+    if (request.mode !== "navigate" || !request.referrer) return false;
+    const source = new URL(request.referrer);
+    return source.origin === self.location.origin
+        && ["/", "/activate-access/", "/reclaim-session/"].includes(source.pathname);
+}}
+
+async function storeCurrentDriverShell(cache, response) {{
+    if (!(await cacheAuthenticatedDriverShell(cache, APP_SHELL_URL, response))) return false;
+    // Удаляем старые варианты только после проверки новой страницы и всей её статики.
+    const keys = await cache.keys();
+    await Promise.all(keys.map((request) => {{
+        const url = new URL(request.url);
+        return SHELL_URLS.includes(url.pathname) && (url.pathname !== APP_SHELL_URL || url.search)
+            ? cache.delete(request) : false;
+    }}));
+    return true;
+}}
+
 async function cacheFirstDriverShell(event, request) {{
     const cache = await caches.open(CACHE_NAME);
+    if (driverReturningFromLogin(request)) {{
+        try {{
+            const response = await fetchWithDriverTimeout(new Request(request, {{ cache: "no-store" }}));
+            event.waitUntil(storeCurrentDriverShell(cache, response.clone()).catch(() => false));
+            return response;
+        }} catch (error) {{
+            return offlineShellResponse();
+        }}
+    }}
     // Ответ отдаётся, как только пришли заголовки; тело кладётся в кэш в фоне.
     // Если дожидаться записи в кэш, остановившееся после заголовков тело
     // подвешивало бы и открытие экрана (разбор c05a5925, 30.09.2026).
@@ -749,7 +779,10 @@ self.addEventListener("fetch", (event) => {{
         event.respondWith(networkFirst(request, PRIVACY_POLICY_URL));
         return;
     }}
-    if (request.mode === "navigate" || url.pathname === APP_SHELL_URL || url.pathname === LEGACY_SHELL_URL) {{
+    // После 401 realtime открывает «/». Возврат копии /driver/ вместо формы входа
+    // замыкал переход на старой смене, в том числе после перезапуска приложения.
+    if (request.mode === "navigate" && !SHELL_URLS.includes(url.pathname)) return;
+    if (SHELL_URLS.includes(url.pathname)) {{
         event.respondWith(cacheFirstDriverShell(event, request));
         return;
     }}
@@ -804,13 +837,7 @@ self.addEventListener("message", (event) => {{
             const response = await fetchWithDriverTimeout(
                 new Request(APP_SHELL_URL, {{ cache: "no-store", credentials: "same-origin" }})
             );
-            if (!(await cacheAuthenticatedDriverShell(cache, APP_SHELL_URL, response))) return false;
-            const keys = await cache.keys();
-            await Promise.all(keys.map((request) => {{
-                const url = new URL(request.url);
-                return url.pathname === APP_SHELL_URL && url.search ? cache.delete(request) : false;
-            }}));
-            return true;
+            return storeCurrentDriverShell(cache, response);
         }}).catch(() => false);
         event.waitUntil(work);
         return;

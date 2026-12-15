@@ -30,6 +30,7 @@ class FakeRequest {
         this.url = new URL(typeof input === "string" ? input : input.url, "https://driverform.ru").href;
         this.method = options.method || input.method || "GET";
         this.mode = options.mode || input.mode || "same-origin";
+        this.referrer = options.referrer || input.referrer || "";
         this.headers = options.headers || input.headers || new Headers();
     }
 }
@@ -143,9 +144,71 @@ async function createExpiredSessionRuntime({missingDependency = "", freshShell =
         oldName,
         exactDependencies,
         setOffline(value) { offline = value; },
+        setAuthenticated(value) { freshShell = value; },
         setShellText(value) { shellText = value; },
     };
 }
+
+async function navigate(runtime, url, referrer = "") {
+    let response;
+    const background = [];
+    runtime.listeners.get("fetch")({
+        request: new FakeRequest(url, {mode: "navigate", referrer}),
+        respondWith(value) { response = value; },
+        waitUntil(value) { background.push(value); },
+    });
+    const result = await response;
+    await Promise.all(background);
+    return result;
+}
+
+test("after a 401 the cached truck cannot intercept login, PIN activation or session recovery", async () => {
+    const runtime = await createExpiredSessionRuntime();
+    let installed;
+    runtime.listeners.get("install")({waitUntil(value) { installed = value; }});
+    await installed;
+    for (const url of ["/", "/?form=1", "/activate-access/", "/reclaim-session/"]) {
+        assert.equal(await navigate(runtime, url, "https://driverform.ru/driver/"), undefined,
+            url + " must go directly to the network");
+    }
+    runtime.setOffline(true);
+    assert.match((await navigate(runtime, "/driver/")).body, /old authenticated shell/);
+});
+
+test("login loads truck 22 immediately and replaces cached truck 24 for offline restarts", async () => {
+    const runtime = await createExpiredSessionRuntime({freshShell: true});
+    runtime.setShellText("truck 24");
+    let installed;
+    runtime.listeners.get("install")({waitUntil(value) { installed = value; }});
+    await installed;
+    const cache = runtime.stores.get("driver-mobile-shell-v315");
+    await cache.put("/driver/?tab=work", await cache.match("/driver/"));
+    runtime.setAuthenticated(false);
+    const expired = await navigate(runtime, "/driver/", "https://driverform.ru/");
+    assert.match(expired.body, /login/);
+    assert.match((await cache.match("/driver/")).body, /truck 24/);
+    runtime.setAuthenticated(true);
+    runtime.setShellText("truck 22");
+    const current = await navigate(runtime, "/driver/", "https://driverform.ru/?form=1");
+    assert.match(current.body, /truck 22/);
+    runtime.setOffline(true);
+    for (const url of ["/driver/", "/driver/?tab=work", "/driver/shift/"]) {
+        assert.match((await navigate(runtime, url)).body, /truck 22/, url);
+    }
+});
+
+test("lost network at sign-in does not present an old assignment as the result of that sign-in", async () => {
+    const runtime = await createExpiredSessionRuntime();
+    let installed;
+    runtime.listeners.get("install")({waitUntil(value) { installed = value; }});
+    await installed;
+    runtime.setOffline(true);
+    const retry = await navigate(runtime, "/driver/", "https://driverform.ru/reclaim-session/");
+    assert.equal(retry.status, 503);
+    assert.doesNotMatch(retry.body, /old authenticated shell/);
+    assert.match(retry.body, /Повторить/);
+    assert.match((await navigate(runtime, "/driver/")).body, /old authenticated shell/);
+});
 
 test("fresh authenticated install caches the exact rendered Driver dependency closure", async () => {
     const runtime = await createExpiredSessionRuntime({freshShell: true});

@@ -1703,21 +1703,28 @@ window.bindDriverMobileShell = function (preferredTab) {
     /* Страница в кэше телефона — та, что была при последней загрузке. Без
        сети после перезапуска она и показывается, поэтому после подтверждений
        сервера и при уходе приложения в фон просим service worker положить
-       свежую (users/views.py, REFRESH_AUTHENTICATED_SHELL). Не чаще раза в 20 с. */
-    function requestDriverShellCacheRefresh(delayMs) {
+       свежую (users/views.py, REFRESH_AUTHENTICATED_SHELL). Новую машину или
+       смену сохраняем сразу, остальные запросы ограничиваем одним за 20 с. */
+    function requestDriverShellCacheRefresh(delayMs, options) {
         var worker = navigator.serviceWorker && navigator.serviceWorker.controller;
         if (!worker || navigator.onLine === false) return;
-        if (window.__driverShellCacheRefreshTimer) return;
-        window.__driverShellCacheRefreshTimer = window.setTimeout(function () {
+        var assignmentChanged = options && options.assignmentChanged;
+        function refresh() {
             window.__driverShellCacheRefreshTimer = null;
             var last = Number(window.__driverShellCacheRefreshAt || 0);
-            if (Date.now() - last < 20000) return;
+            if (!assignmentChanged && Date.now() - last < 20000) return;
             window.__driverShellCacheRefreshAt = Date.now();
             var current = navigator.serviceWorker && navigator.serviceWorker.controller;
             if (current) {
                 try { current.postMessage({type: "REFRESH_AUTHENTICATED_SHELL"}); } catch (error) {}
             }
-        }, Math.max(0, Number(delayMs) || 0));
+        }
+        if (assignmentChanged) {
+            if (window.__driverShellCacheRefreshTimer) window.clearTimeout(window.__driverShellCacheRefreshTimer);
+            refresh();
+        } else if (!window.__driverShellCacheRefreshTimer) {
+            window.__driverShellCacheRefreshTimer = window.setTimeout(refresh, Math.max(0, Number(delayMs) || 0));
+        }
     }
     window.driverRequestShellCacheRefresh = requestDriverShellCacheRefresh;
     if (!window.__driverShellCacheRefreshBound) {

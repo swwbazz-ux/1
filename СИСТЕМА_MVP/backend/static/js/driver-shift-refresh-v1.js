@@ -243,6 +243,12 @@ window.applyOperationalStateRefresh = function (context) {
         /* Сначала пробуем обновить экран послойно: живые узлы остаются, значит и
            обработчики остаются, и барабан не пересобирается. Результат проверяем тем же
            снимком; не сошлось — обычная полная подмена. */
+        // Сравниваем до подмены. При успешном morph старый узел уже получит
+        // новое назначение. Номер из последней закрытой путёвки сюда не входит.
+        var assignmentChanged = snapshotIsCurrent && (
+            oldShell.dataset.driverCurrentTruckId !== freshShell.dataset.driverCurrentTruckId
+            || oldShell.dataset.driverShiftType !== freshShell.dataset.driverShiftType
+        );
         var morphed = false;
         if (typeof window.driverMorphShell === "function" && freshSnapshot) {
             morphed = window.driverMorphShell(oldShell, freshShell)
@@ -312,6 +318,9 @@ window.applyOperationalStateRefresh = function (context) {
         window.driverAppliedFragmentSnapshot = freshSnapshot;
         window.driverDomBehindBaseline = false;
         window.driverForceFragmentApply = false;
+        if (assignmentChanged && typeof window.driverRequestShellCacheRefresh === "function") {
+            window.driverRequestShellCacheRefresh(0, {assignmentChanged: true});
+        }
         return {
             applied: true,
             version: appliedVersion,

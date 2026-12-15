@@ -308,12 +308,38 @@ function createRuntime(options = {}) {
         form,
         button,
         shell,
+        freshShell,
         fakeDocument,
         counters,
         runtimeWindow,
     };
 }
 
+
+test("a confirmed truck or shift change updates the offline copy even after a recent cache refresh", async () => {
+    const cacheRefresh = extractBraceBlock(
+        DRIVER_TEMPLATE_SOURCE,
+        "function requestDriverShellCacheRefresh(",
+        "Driver shell cache refresh"
+    );
+    for (const [truck, shift, expected] of [["22", "night", 1], ["24", "night", 1], ["24", "day", 0]]) {
+        const runtime = createRuntime();
+        const messages = [];
+        const worker = {postMessage(message) { messages.push(message.type); }};
+        runtime.runtimeWindow.__driverShellCacheRefreshAt = Date.now();
+        runtime.runtimeWindow.driverRequestShellCacheRefresh = vm.runInNewContext(
+            "(" + cacheRefresh + ")", {
+                window: runtime.runtimeWindow,
+                navigator: {onLine: true, serviceWorker: {controller: worker}},
+            }
+        );
+        Object.assign(runtime.shell.dataset, {driverCurrentTruckId: "24", driverShiftType: "day"});
+        Object.assign(runtime.freshShell.dataset, {driverCurrentTruckId: truck, driverShiftType: shift});
+        const result = await runtime.refresh({version: 83519});
+        assert.equal(result.applied, true);
+        assert.deepEqual(messages, Array(expected).fill("REFRESH_AUTHENTICATED_SHELL"));
+    }
+});
 
 test("driver opening readings survive blur and realtime fragment event; reset applies deferred version", async () => {
     const runtime = createRuntime();

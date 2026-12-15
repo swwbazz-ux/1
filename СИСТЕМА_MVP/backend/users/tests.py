@@ -585,19 +585,19 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, reverse('driver_manifest'))
         self.assertContains(response, 'rel="manifest"')
         self.assertContains(response, '/driver-sw.js')
-        self.assertContains(response, 'driver-mobile-shell-v401')
+        self.assertContains(response, 'driver-mobile-shell-v402')
         self.assertContains(response, '/static/js/mobile-operational-sounds-v1.js')
         self.assertContains(
             response,
-            '/static/js/driver-offline-outbox-v2.js?v=driver-mobile-shell-v401',
+            '/static/js/driver-offline-outbox-v2.js?v=driver-mobile-shell-v402',
         )
         self.assertContains(
             response,
-            '/static/css/mobile-shift-unified-v1.css?v=driver-mobile-shell-v401',
+            '/static/css/mobile-shift-unified-v1.css?v=driver-mobile-shell-v402',
         )
         self.assertContains(
             response,
-            '/static/js/mobile-shift-unified-v1.js?v=driver-mobile-shell-v401',
+            '/static/js/mobile-shift-unified-v1.js?v=driver-mobile-shell-v402',
         )
         self.assertContains(response, 'data-mobile-sound-profile="driver"')
         self.assertIn('playDriverSound("truck_assigned")', driver_script())
@@ -822,7 +822,7 @@ class AccessLoginTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Service-Worker-Allowed'], '/driver/')
-        self.assertIn('driver-mobile-shell-v401', script)
+        self.assertIn('driver-mobile-shell-v402', script)
         self.assertIn(
             'const PRIVACY_POLICY_URL = "/company/privacy/?from=role-login";',
             script,
@@ -3196,6 +3196,25 @@ class AccessLoginTests(TestCase):
         reason = DowntimeReason.objects.get(name='Ожидание погрузки')
         self.assertEqual(payload['labels']['reason_flows'][str(reason.id)], 'waiting_loading')
 
+    def test_driver_new_watch_shows_current_truck_and_keeps_old_truck_only_in_report(self):
+        previous = self.create_registered_driver_shift_with_capacity(garage_number='24')
+        closed = timezone.now() - timedelta(days=21)
+        EmployeeShift.objects.filter(employee=self.employee).update(
+            opened_at=closed - timedelta(hours=10), closed_at=closed, closed_by=self.employee,
+        )
+        current = Equipment.objects.create(equipment_type=previous.equipment_type, garage_number='22')
+        self.assign_driver_work(current, shift_type='night')
+
+        response = self.client.get('/driver/', HTTP_HOST='localhost')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'class="driver-header-truck">Самосвал 22<')
+        self.assertContains(response, f'data-driver-prepared-truck-id="{current.pk}"')
+        self.assertContains(response, f'data-driver-current-truck-id="{current.pk}"')
+        self.assertContains(response, 'data-driver-shift-type="night"')
+        self.assertContains(response, 'data-driver-report-truck="24"')
+        self.assertFalse(EmployeeShift.objects.filter(employee=self.employee, closed_at__isnull=True).exists())
+
     def test_driver_manifest_keeps_last_closed_shift_report(self):
         truck = self.create_registered_driver_shift()
         shift = EmployeeShift.objects.get(employee=self.employee, closed_at__isnull=True)
@@ -3429,12 +3448,12 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, 'Бл. 55')
         self.assertContains(response, 'data-driver-manual-result')
         self.assertNotContains(response, 'рейс не создан')
-        self.assertContains(response, '/static/js/excavator-dashboard-drag-v1.js?v=driver-mobile-shell-v401')
-        self.assertContains(response, '/static/js/excavator-dump-return-swipe-v1.js?v=driver-mobile-shell-v401')
-        self.assertContains(response, '/static/js/driver-manual-excavator-workspace-v1.js?v=driver-mobile-shell-v401')
-        self.assertContains(response, '/static/css/excavator-work-v55-shift.css?v=driver-mobile-shell-v401')
-        self.assertContains(response, '/static/css/excavator-manual-loading-v1.css?v=driver-mobile-shell-v401')
-        self.assertContains(response, '/static/css/excavator-free-bucket-v1.css?v=driver-mobile-shell-v401')
+        self.assertContains(response, '/static/js/excavator-dashboard-drag-v1.js?v=driver-mobile-shell-v402')
+        self.assertContains(response, '/static/js/excavator-dump-return-swipe-v1.js?v=driver-mobile-shell-v402')
+        self.assertContains(response, '/static/js/driver-manual-excavator-workspace-v1.js?v=driver-mobile-shell-v402')
+        self.assertContains(response, '/static/css/excavator-work-v55-shift.css?v=driver-mobile-shell-v402')
+        self.assertContains(response, '/static/css/excavator-manual-loading-v1.css?v=driver-mobile-shell-v402')
+        self.assertContains(response, '/static/css/excavator-free-bucket-v1.css?v=driver-mobile-shell-v402')
 
         active_trip = Trip.objects.create(
             truck=truck,
@@ -4074,7 +4093,7 @@ class AccessLoginTests(TestCase):
         self.assertContains(driver_shift_response, 'ККД')
         self.assertContains(driver_shift_response, 'window.applyOperationalStateRefresh')
         self.assertContains(driver_shift_response, 'data-realtime-mode="custom"')
-        self.assertContains(driver_shift_response, 'driver-mobile-shell-v401')
+        self.assertContains(driver_shift_response, 'driver-mobile-shell-v402')
 
     def test_driver_quick_reasons_render_stars_and_drum_subset(self):
         self.create_registered_driver_shift()
