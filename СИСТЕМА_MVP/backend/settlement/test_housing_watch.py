@@ -417,7 +417,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(export.status_code, 200)
         with BytesIO(b''.join(export.streaming_content)) as buffer:
             book = load_workbook(buffer, read_only=True)
-            self.assertIn('КИС-5', book.sheetnames)
+            self.assertIn('КИС 5', book.sheetnames)
             book.close()
         replacement = self._employee('Преемник вакантной должности QA')
         DeputySeat.objects.filter(code='b').update(employee=replacement)
@@ -724,7 +724,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         export = self.client.get(reverse('settlement_current_housing_export'), {'mode': 'next'})
         book = load_workbook(BytesIO(b''.join(export.streaming_content)), read_only=True)
         try:
-            self.assertIn(('Гостев Пётр Тестовый', 'Ночь'), {row[4:6] for row in book['КИС-5'].values})
+            self.assertIn(('Гостев Пётр Тестовый', 'ночь'), {row[9:11] for row in book['КИС 5'].values})
         finally:
             book.close()
         self.assertEqual(self.client.post(url, {
@@ -898,6 +898,56 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(placed.status_code, 200)
         self.assertEqual(placed.json()['seat']['id'], admin.pk)
 
+    def test_abk_pairs_watch_seats_and_imports_only_the_selected_watch(self):
+        from .current_housing_import import parse_current_housing_workbook
+        from .preparation_import import _arrival_rows
+
+        board = self.create_board()
+        board.beds = {self.beds[0].stable_id: {'employee': self.person.pk, 'shift': 'night'}}
+        board.save(update_fields=['beds'])
+        original = list(EmployeeBedOccupancy.objects.values())
+        old = self.stay.resident.employee
+        for mode, expected in (('current', old), ('next', self.person)):
+            with self.subTest(mode=mode):
+                result = self.client.get(reverse('settlement_current_housing_export'), {'mode': mode})
+                data = b''.join(result.streaming_content)
+                book = load_workbook(BytesIO(data))
+                self.addCleanup(book.close)
+                sheet = book['КИС 5']
+                self.assertEqual(sheet['B1'].value, 'КИС 5')
+                self.assertIn('Косарев', sheet['B1'].comment.text)
+                self.assertIn('Арбузов', sheet['B1'].comment.text)
+                self.assertEqual(sheet['S1'].value, '2 места')
+                self.assertEqual(sheet['C3'].value, sheet['C4'].value)
+                self.assertEqual(sheet['C3'].value, '01А-1')
+                self.assertEqual(sheet['J3'].value, self.person.full_name)
+                self.assertEqual(sheet['J4'].value, old.full_name)
+                self.assertEqual(sheet['J3'].alignment.horizontal, 'left')
+                self.assertEqual(sheet['J4'].alignment.horizontal, 'right')
+                self.assertEqual(sheet['K3'].value, 'ночь')
+                self.assertEqual(sheet['M3'].value, self.position.name)
+                self.assertEqual(sheet['N3'].value, 'Копперс')
+                self.assertEqual(sheet['O4'].value is not None, mode == 'current')
+                self.assertIsNone(sheet['O3'].value)
+                self.assertEqual(sheet['Q4'].data_type, 'f')
+                self.assertIn('O4:P4', sheet['Q4'].value)
+                self.assertEqual([row.name for row in parse_current_housing_workbook(data)], [expected.full_name])
+                self.assertEqual([row[0] for row in _arrival_rows(data)], [expected.full_name])
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+        board.refresh_from_db()
+        self.assertEqual(board.beds, {self.beds[0].stable_id: {'employee': self.person.pk, 'shift': 'night'}})
+
+    def test_abk_keeps_names_as_text_even_if_excel_would_evaluate_them(self):
+        board = self.create_board()
+        board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': ''}}
+        board.save(update_fields=['beds'])
+        Employee.objects.filter(pk=self.person.pk).update(full_name='=1+1')
+        result = self.client.get(reverse('settlement_current_housing_export'), {'mode': 'next'})
+        book = load_workbook(BytesIO(b''.join(result.streaming_content)))
+        self.addCleanup(book.close)
+        name = book['КИС 5']['J5']
+        self.assertEqual((name.value, name.data_type), ('=1+1', 's'))
+
     def test_housing_download_filenames_follow_selected_watch_before_and_after_activation(self):
         def check_files(mode, title):
             params = {'mode': mode} if mode else {}
@@ -1041,8 +1091,8 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         excel = self.client.get(reverse('settlement_current_housing_export'))
         book = load_workbook(BytesIO(b''.join(excel.streaming_content)), read_only=True)
         self.addCleanup(book.close)
-        self.assertEqual([row[5:7] for row in book['КИС-5'].iter_rows(min_row=4, values_only=True)],
-                         [('Ночь', str(machine))] * 2)
+        self.assertEqual([row[10:12] for row in book['КИС 5'].iter_rows(min_row=5, values_only=True)
+                          if row[19] == 'Основная'], [('ночь', str(machine))] * 2)
         slot.shift_type = 'day'
         slot.save(update_fields=['shift_type'])
         self.assertEqual(snapshot()[str(first.pk)]['shiftLabel'], 'День')
@@ -1088,8 +1138,9 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         excel = self.client.get(reverse('settlement_current_housing_export'))
         book = load_workbook(BytesIO(b''.join(excel.streaming_content)), read_only=True)
         self.addCleanup(book.close)
-        self.assertEqual([row[3:5] for row in book['КИС-5'].iter_rows(min_row=3, values_only=True)], [
-            ('Занято', actual.full_name), ('Занято', self.person.full_name), ('Свободно', None),
+        self.assertEqual([(row[22], row[9]) for row in book['КИС 5'].iter_rows(min_row=3, values_only=True)
+                          if row[19] == 'Основная'], [
+            ('Занято', actual.full_name), ('Занято', self.person.full_name), ('Свободно', 'СВОБОДНО'),
         ])
 
     def test_copy_list_access_and_empty_plan(self):
@@ -1138,7 +1189,11 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         excel = self.client.get(reverse('settlement_current_housing_export'), params)
         book = load_workbook(BytesIO(b''.join(excel.streaming_content)), read_only=True)
         self.addCleanup(book.close)
-        self.assertEqual([row[1] for row in book['КИС-6'].iter_rows(min_row=3, values_only=True)], [1, 2, 10, 40])
+        self.assertEqual([row[1] for row in book['КИС 6'].iter_rows(min_row=3, values_only=True) if row[1]],
+                         [1, 2, 10, 40])
+        self.assertEqual(book['КИС 6']['H3'].value, 'Жилец комнаты 1')
+        self.assertEqual(book['КИС 6']['H5'].value, 'СВОБОДНО')
+        self.assertEqual(book['КИС 6']['Q1'].value, '1 место')
         self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
         self.assertEqual([' '.join(p.text.split()) for p in document.paragraphs], [
             'КИС-5',
@@ -1183,9 +1238,8 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         export = self.client.get(reverse('settlement_current_housing_export'), {'mode': 'next'})
         book = load_workbook(BytesIO(b''.join(export.streaming_content)), read_only=True)
         try:
-            rows = list(book['КИС-5'].values)
-            self.assertIn(self.person.full_name, {row[4] for row in rows})
-            self.assertIn('Ночь', {row[5] for row in rows})
+            rows = list(book['КИС 5'].values)
+            self.assertIn((self.person.full_name, 'ночь'), {row[9:11] for row in rows if row[19] == 'Основная'})
         finally:
             book.close()
         self.assertContains(view, 'data-watch-drag')
@@ -1390,6 +1444,12 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(review['counts'], {'placed': 1})
         self.assertEqual(review['rows'][0]['end'], data['end'])
         self.assertEqual(review['rows'][0]['person']['id'], employee.pk)
+        response = self.client.get(reverse('settlement_current_housing_export'), {'mode': 'next'})
+        book = load_workbook(BytesIO(b''.join(response.streaming_content)))
+        self.addCleanup(book.close)
+        self.assertEqual(book['КИС 5']['P5'].value.date().isoformat(), data['end'])
+        self.assertEqual(book['КИС 5']['R5'].value, 'На продлении')
+        self.assertIsNone(book['КИС 5']['P6'].value)
         self.assertEqual(self.client.post(url, data).status_code, 400)
         data['revision'] = review['revision']
         self.assertEqual(self.client.post(url, data).status_code, 400)
@@ -1971,7 +2031,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
                 self.assertIn(old.full_name, ' '.join(row.text for row in Document(data).paragraphs))
             else:
                 book = load_workbook(data, read_only=True)
-                self.assertIn(old.full_name, {row[4] for row in book['КИС-5'].values})
+                self.assertIn(old.full_name, {row[9] for row in book['КИС 5'].values if row[19] == 'Основная'})
                 book.close()
         self.assertContains(self._reuse_layout(active, previous_id=active.pk + 1), 'Вахты изменились')
         self.assertEqual(HousingPreparation.objects.count(), 1)

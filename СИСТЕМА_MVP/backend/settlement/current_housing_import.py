@@ -294,12 +294,15 @@ def _parse_sheet(sheet, building):
         cell.column for cell in sheet[2]
         if _text(cell.value).casefold().replace('.', '') in {'табельный номер', 'таб №', 'таб номер'}
     ]
+    report_col = next((cell.column for cell in sheet[2] if cell.value == 'Строка отчёта АБК'), None)
 
     rooms = _room_rows(sheet)
     if not rooms:
         raise ValidationError(f'На листе «{sheet.title}» не найдены номера комнат в колонке Б.')
 
     for number in range(3, sheet.max_row + 1):
+        if report_col and sheet.cell(number, report_col).value == 'Справочная':
+            continue
         cell = sheet.cell(number, name_col)
         raw_name = _text(cell.value)
         if not raw_name or VACANT.match(raw_name):

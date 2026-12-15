@@ -191,7 +191,7 @@ def return_dates(active):
     return end - timedelta(days=1), end
 
 
-def preparation_context(rooms, *, employee_photo_url, export_mode=None, preview_next=False):
+def preparation_context(rooms, *, employee_photo_url, export_mode=None, preview_next=False, paired_export=False):
     boards = {
         board.state: board for board in HousingPreparation.objects.exclude(
             state=HousingPreparation.State.ARCHIVED,
@@ -240,6 +240,7 @@ def preparation_context(rooms, *, employee_photo_url, export_mode=None, preview_
     guests = _external_cards(seat for board in layouts for seat in board.beds.values())
     assignments = housing_crew_assignment_labels([board.pk for board in boards.values()])
     export = {'watch': saved, 'return': returning, 'next': draft}.get(export_mode)
+    counterpart = saved if export_mode in ('next', 'return') else (draft or returning)
     if export and export_mode != 'next':
         export.layout_title = 'Прежние места' if export_mode == 'return' else 'План вахты'
         export.layout_title += ' · ' + (next_label if export_mode == 'return' else current_label)
@@ -255,6 +256,8 @@ def preparation_context(rooms, *, employee_photo_url, export_mode=None, preview_
         for room in rooms:
             room.prepared_occupied = 0
             for bed in room.beds.all():
+                if paired_export and counterpart:
+                    bed.other_watch_place = _map_bed(bed, display(counterpart, bed), employees, employee_photo_url)
                 if export or draft or returning:
                     person = display(export or draft or returning, bed)
                     bed.prepared_map_bed = _map_bed(bed, person, employees, employee_photo_url)
@@ -289,6 +292,7 @@ def _map_bed(bed, person, employees, photo_url):
         result.tooltip_shift_label = person['shift_label']
         result.category_label = person['category_label']
         result.position_label = person['position_label']
+        result.organization = person.get('organization', '')
         result.tooltip_work_label = person['assignment_label']
         result.preparation_shift = person['shift']
     return result
@@ -321,6 +325,7 @@ def _seat_display(seat, employees, guests=None, *, assignments=None, board_id=No
             'id': None, 'external_id': pk, 'name': name, 'personnel_number': '',
             'initials': ''.join(part[0] for part in name.split()[:2]).upper(),
             'category_label': 'Гость', 'position_label': guest.position_title if guest else '',
+            'organization': guest.organization if guest else '',
             **planned_work((), seat['shift']),
             'assignment_label': ' · '.join(filter(None, (guest.get_resident_type_display(), guest.organization))) if guest else '',
         }

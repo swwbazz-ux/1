@@ -42,6 +42,7 @@ def _arrival_rows(payload):
             for index, row in enumerate(content):
                 labels = [_name_key(_text(value)).replace('.', '').replace(' ', '') for value in row]
                 if 'фио' in labels or 'фиосотрудника' in labels:
+                    report_column = labels.index('строкаотчетаабк') if 'строкаотчетаабк' in labels else None
                     name_column = next(i for i, label in enumerate(labels) if label in {'фио', 'фиосотрудника'})
                     number_column = next((i for i, label in enumerate(labels)
                                           if label in {'табномер', 'табельныйномер', 'табno', 'табельныйno'}), None)
@@ -57,6 +58,8 @@ def _arrival_rows(payload):
             for index, row in enumerate(content, start=index + 2):
                 if index > 6000:
                     raise ValidationError('В списке заезда слишком много строк.')
+                if report_column is not None and row[report_column] == 'Справочная':
+                    continue
                 name = _text(row[name_column])[:250]
                 if len(_name_key(name).split()) < 2:
                     continue
