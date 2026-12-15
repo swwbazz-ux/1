@@ -1,4 +1,1 @@
-СИСТЕМА_MVP/backend/static/css/employee-newcomer.css
-СИСТЕМА_MVP/backend/templates/users/employee_card.html
-СИСТЕМА_MVP/backend/templates/users/includes/newcomer_assets.html
-СИСТЕМА_MVP/backend/users/newcomers.py
+СИСТЕМА_MVP/backend/reports/pilot_journal_data.py

@@ -13,7 +13,8 @@ from trips.models import DispatcherActionLog, DispatcherActionType, DispatcherDu
 from users.live_monitor import OBSERVER_MODE_CONTROL, create_observer_token
 from users.models import Employee, EmployeeAccess, Role
 
-from .pilot_journal_data import journal_days, public_days
+from .pilot_journal import period_summary
+from .pilot_journal_data import PILOT_RESPONSIBLE_NAME, journal_days, pilot_responsible_employee_id, public_days
 
 
 class PilotJournalEvidenceTests(TestCase):
@@ -199,3 +200,61 @@ class PilotInterventionCommandTests(TestCase):
         slot = self.assign('mining_master_assign_truck', self.mining_master)
         self.assertEqual(slot['master_evidence']['brief'], 'Изменений назначений — 1')
         self.assertFalse(slot['interventions'])
+
+    def test_responsible_logged_in_as_dispatcher_is_not_counted_as_staff(self):
+        dispatcher = self.dispatcher.employee
+        Employee.objects.filter(pk=dispatcher.pk).update(full_name=PILOT_RESPONSIBLE_NAME)
+        slot = self.assign('dispatcher_assign_truck', self.dispatcher)
+        operation = DispatcherActionLog.objects.get()
+        self.assertEqual(operation.actor_role_code, 'dispatcher')
+        self.assertEqual(operation.actor_id, dispatcher.pk)
+        self.assertTrue(operation.duty_shift_id)
+        self.assertEqual(slot['dispatcher_evidence']['code'], 'unknown')
+        self.assertNotIn(PILOT_RESPONSIBLE_NAME, str(slot['dispatcher']))
+        self.assertEqual(len(slot['interventions']), 1)
+        self.assertIn(PILOT_RESPONSIBLE_NAME, slot['interventions'][0])
+        self.assertIn('Пульт горного диспетчера', slot['interventions'][0])
+
+        day = self.morning.date()
+        finished = self.morning + timedelta(hours=12)
+        internal = journal_days(day, day, now=finished)
+        guest_data = journal_days(day, day, now=finished, include_interventions=False)
+        self.assertEqual(period_summary(internal)['dispatcher'], 0)
+        self.assertEqual(guest_data[0]['slots'][0]['dispatcher_evidence']['code'], 'unknown')
+        self.assertNotIn(PILOT_RESPONSIBLE_NAME, str(public_days(internal)))
+
+        replacement = Employee.objects.create(full_name='Другой диспетчер')
+        shift = EmployeeShift.objects.create(employee=replacement, workplace_code='dispatcher', shift_type='day',
+                                             opened_at=self.morning)
+        action = DispatcherActionLog.objects.create(
+            actor=replacement, actor_role_code='dispatcher', duty_shift=shift,
+            action_type=DispatcherActionType.CANCEL_ASSIGNMENT, target_summary='Операция диспетчера смены',
+        )
+        DispatcherActionLog.objects.filter(pk=action.pk).update(created_at=self.morning+timedelta(hours=1))
+        days = journal_days(day, day, now=finished)
+        self.assertEqual(days[0]['slots'][0]['dispatcher_evidence']['brief'], 'Операций — 1')
+        self.assertEqual(period_summary(days)['dispatcher'], 1)
+        self.assertEqual(len(days[0]['slots'][0]['interventions']), 1)
+
+    def test_responsible_logged_in_as_master_moves_assignment_to_interventions(self):
+        Employee.objects.filter(pk=self.mining_master.employee_id).update(full_name=PILOT_RESPONSIBLE_NAME)
+        slot = self.assign('mining_master_assign_truck', self.mining_master)
+        self.assertEqual(slot['master_evidence']['code'], 'unknown')
+        self.assertEqual(len(slot['interventions']), 1)
+        self.assertIn('Пульт горного мастера', slot['interventions'][0])
+        self.assertIn(PILOT_RESPONSIBLE_NAME, slot['interventions'][0])
+
+        now = self.morning + timedelta(hours=1)
+        operation = DispatcherActionLog.objects.create(
+            actor=self.mining_master.employee, actor_role_code='mining_master', haul_assignment=HaulAssignment.objects.get(),
+            action_type=DispatcherActionType.CANCEL_ASSIGNMENT, target_summary='Подтверждена смена расстановки',
+        )
+        DispatcherActionLog.objects.filter(pk=operation.pk).update(created_at=now)
+        slots = journal_days(self.morning.date(), self.morning.date(), now=now)[0]['slots']
+        self.assertEqual(len(slots[0]['interventions']), 1)
+        self.assertIn('Подтверждена смена расстановки', slots[0]['interventions'][0])
+
+    def test_responsible_identifies_unique_admin_among_namesakes(self):
+        for employee_id in (self.admin.employee_id, self.dispatcher.employee_id):
+            Employee.objects.filter(pk=employee_id).update(full_name=PILOT_RESPONSIBLE_NAME)
+        self.assertEqual(pilot_responsible_employee_id(), self.admin.employee_id)

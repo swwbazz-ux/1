@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from assignments.models import HaulAssignment
+from assignments.models import HaulAssignment, HaulAssignmentAction
 from assignments.tablet_usage import TABLET_FOREGROUND, TABLET_INTERACTION
 from assignments.views import mining_master_reporting_shift_queryset
 from core.production_time import (
@@ -16,11 +16,11 @@ from core.production_time import (
     production_shift_context,
     production_work_date_for_shift,
 )
-from shifts.models import EmployeeShift, ShiftType
+from shifts.models import EmployeeShift, ShiftClientAction, ShiftType
 from trips.dispatcher_duty import INTERVENTION_ROLES
 from trips.dispatcher_header import dispatcher_shift_queryset
 from trips.models import DispatcherActionLog, DispatcherActionType, DispatcherDutyTracking, DispatcherDutyWindow
-from users.models import EmployeeAccess
+from users.models import Employee, EmployeeAccess
 
 from .dispatcher_duty import operations
 from .models import PilotJournalEntry
@@ -28,6 +28,7 @@ from .models import PilotJournalEntry
 
 PILOT_START = date(2026, 12, 4)
 PILOT_END = date(2027, 2, 28)
+PILOT_RESPONSIBLE_NAME = 'Сергеев Василий Владимирович'
 SHIFT_LABELS = {ShiftType.DAY: 'День', ShiftType.NIGHT: 'Ночь'}
 
 
@@ -167,20 +168,67 @@ def role_evidence(shifts, activity, phase, *, covered=False):
     return {'code': 'unknown', 'label': 'Недостаточно данных'}
 
 
-def recorded_interventions(date_from, date_to, now):
+def pilot_responsible_employee_id():
+    employees = Employee.objects.filter(full_name=PILOT_RESPONSIBLE_NAME).order_by()
+    matches = list(employees.values_list('pk', flat=True)[:2])
+    if len(matches) > 1:
+        # If the directory contains a namesake, use the unique admin identity.
+        matches = list(employees.filter(accesses__role__code='admin').values_list('pk', flat=True).distinct()[:2])
+    return matches[0] if len(matches) == 1 else None
+
+
+def recorded_master_assignments(responsible_id, start, end, now, logged_ids):
+    """The standalone master app records confirmed assignments in its command receipts."""
+    receipts = ShiftClientAction.objects.filter(
+        employee_id=responsible_id, created_at__gte=start, created_at__lt=end, created_at__lte=now,
+        action_type__in=('mining_master_assign_truck', 'mining_master_move_excavator'),
+    ).order_by().values_list('response_payload', flat=True)
+    assignment_ids = set()
+    for payload in receipts:
+        if not isinstance(payload, dict) or not payload.get('ok'):
+            continue
+        assignment_id = payload.get('assignment_id')
+        if payload.get('created') is True and type(assignment_id) is int and assignment_id > 0:
+            assignment_ids.add(assignment_id)
+        batch = payload.get('assignment_state_ids')
+        if isinstance(batch, dict):
+            assignment_ids.update(value for value in batch.values() if type(value) is int and value > 0)
+    ambiguous = DispatcherActionLog.objects.filter(haul_assignment_id=OuterRef('pk'), actor_role_code='observer')
+    return (HaulAssignment.objects.filter(
+        pk__in=assignment_ids.difference(logged_ids), assigned_by_id=responsible_id, assigned_at__gte=start,
+        assigned_at__lt=end, assigned_at__lte=now,
+    ).filter(~Exists(ambiguous)).select_related('assigned_by', 'truck', 'excavator').order_by('assigned_at', 'pk'))
+
+
+def recorded_interventions(date_from, date_to, now, responsible_id):
     start, _ = production_shift_bounds(date_from, ShiftType.DAY)
     _, end = production_shift_bounds(date_to, ShiftType.NIGHT)
-    rows = (DispatcherActionLog.objects.filter(
-        actor_role_code__in=INTERVENTION_ROLES, created_at__gte=start, created_at__lt=end, created_at__lte=now,
-    ).select_related('actor').order_by('created_at', 'pk'))
-    result = defaultdict(list)
+    actors = Q(actor_role_code__in=INTERVENTION_ROLES)
+    if responsible_id is not None:
+        actors |= Q(actor_id=responsible_id, actor_role_code__in=('dispatcher', 'mining_master', ''))
+    rows = (DispatcherActionLog.objects.filter(actors, created_at__gte=start, created_at__lt=end, created_at__lte=now)
+            .select_related('actor').order_by('created_at', 'pk'))
+    workplaces = {'dispatcher': 'Пульт горного диспетчера', 'mining_master': 'Пульт горного мастера'}
+    events = defaultdict(list)
+    logged_assignments = set()
+
+    def add(at, parts):
+        shift = production_shift_context(at)
+        line = ' · '.join(filter(None, (clock(at), *parts)))
+        events[(shift.production_date, shift.shift_type)].append((at, line))
+
     for row in rows:
-        shift = production_shift_context(row.created_at)
-        result[(shift.production_date, shift.shift_type)].append(
-            ' · '.join(filter(None, (clock(row.created_at), row.actor.full_name,
-                                   row.target_summary, row.duty_detail, row.reason))),
-        )
-    return result
+        if row.actor_id == responsible_id and row.haul_assignment_id:
+            logged_assignments.add(row.haul_assignment_id)
+        add(row.created_at, (row.actor.full_name, workplaces.get(row.actor_role_code),
+                             row.target_summary, row.duty_detail, row.reason))
+    if responsible_id is not None:
+        for assignment in recorded_master_assignments(responsible_id, start, end, now, logged_assignments):
+            operation = ('Снятие с комплекса' if assignment.action == HaulAssignmentAction.RELEASE
+                         else 'Назначение на комплекс')
+            add(assignment.assigned_at, (assignment.assigned_by.full_name, workplaces['mining_master'],
+                                         f'{operation}: {assignment.truck} / {assignment.excavator}'))
+    return {key: [line for _, line in sorted(items)] for key, items in events.items()}
 
 
 def journal_days(date_from, date_to, *, now=None, include_interventions=True):
@@ -188,11 +236,14 @@ def journal_days(date_from, date_to, *, now=None, include_interventions=True):
     start, _ = assigned_shift_open_bounds(date_from, ShiftType.DAY)
     _, end = assigned_shift_open_bounds(date_to, ShiftType.NIGHT)
     bounds = {'opened_at__gte': start, 'opened_at__lt': end, 'opened_at__lte': now}
-    dispatchers = list(dispatcher_shift_queryset(open_only=False).filter(**bounds).order_by('opened_at', 'pk'))
-    masters = list(mining_master_reporting_shift_queryset().filter(**bounds).order_by('opened_at', 'pk'))
+    responsible_id = pilot_responsible_employee_id()
+    dispatchers = list(dispatcher_shift_queryset(open_only=False).filter(**bounds)
+                       .exclude(employee_id=responsible_id).order_by('opened_at', 'pk'))
+    masters = list(mining_master_reporting_shift_queryset().filter(**bounds)
+                   .exclude(employee_id=responsible_id).order_by('opened_at', 'pk'))
     tracking = DispatcherDutyTracking.objects.filter(pk=1).values_list('started_at', flat=True).first()
     dispatcher_details, dispatcher_counts, last_operations = dispatcher_observations(dispatchers, now, tracking)
-    interventions = recorded_interventions(date_from, date_to, now) if include_interventions else {}
+    interventions = recorded_interventions(date_from, date_to, now, responsible_id) if include_interventions else {}
     last = min(now, max((shift.closed_at or now for shift in masters), default=now))
     master_counts = master_assignment_counts(masters, last)
     screen_seen, tablet_minutes = master_observations(masters, now)
