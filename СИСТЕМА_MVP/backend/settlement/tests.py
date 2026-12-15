@@ -9454,8 +9454,18 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
         from docx import Document
         from users.models import ContractorOrganization
 
+        from openpyxl import load_workbook
+
         kis5 = self.beds[0].room.dormitory
         kis6 = Dormitory.objects.create(number='6')
+        empty = Dormitory.objects.create(number='8')
+        PhysicalRoom.objects.create(
+            dormitory=empty, number=301, floor=2, capacity=1, side_position=1,
+            transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED, corridor_side=PhysicalRoom.CorridorSide.LEFT,
+        )
+        locked_room = self.beds[8].room
+        locked_room.transfer_status = PhysicalRoom.TransferStatus.NOT_TRANSFERRED
+        locked_room.save(update_fields=['transfer_status'])
         rented = Dormitory.objects.create(
             number='Р-7', kind=Dormitory.Kind.RENTED,
             contractor_organization=ContractorOrganization.objects.create(name='Арендодатель'),
@@ -9471,10 +9481,10 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
         with mock.patch('settlement.views.timezone.now', return_value=self.moment):
             response = self.client.get(reverse('settlement_housing_word_export'), {'floor': 1, 'dormitory': 5})
             copied = self.client.get(reverse('settlement_housing_list_text'), {'floor': 1, 'dormitory': 5})
+            excel = self.client.get(reverse('settlement_current_housing_export'), {'floor': 1, 'dormitory': 5})
         self.assertEqual(response.status_code, 200)
         document = Document(BytesIO(b''.join(response.streaming_content)))
-        self.assertEqual(copied.json(), {'text': '\n'.join(p.text for p in document.paragraphs)})
-        self.assertEqual([' '.join(p.text.split()) for p in document.paragraphs], [
+        occupied = [
             'КИС-5',
             'КОМНАТА № 101', f'А-1 {self.employees[0].full_name}',
             'КОМНАТА № 102', f'А-1 {self.employees[1].full_name}',
@@ -9483,7 +9493,20 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
             'КОМНАТА № 104', f'А-1 {self.employees[3].full_name}',
             'Общежитие Р-7',
             'КОМНАТА № 105', f'А-1 {self.employees[4].full_name}',
-        ])
+        ]
+        self.assertEqual([' '.join(line.split()) for line in copied.json()['text'].splitlines()], occupied)
+        full = occupied.copy()
+        full[3:3] = [line for n in range(106, 109) for line in (f'КОМНАТА № {n}', 'Нет жильцов')]
+        full[9:9] = ['КОМНАТА № 109', 'Недоступно']
+        full[-3:-3] = ['КИС-8', 'КОМНАТА № 301', 'Койки не заведены']
+        self.assertEqual([' '.join(p.text.split()) for p in document.paragraphs], full)
+        book = load_workbook(BytesIO(b''.join(excel.streaming_content)), read_only=True)
+        self.addCleanup(book.close)
+        self.assertEqual(book.sheetnames, ['КИС-5', 'КИС-6', 'КИС-8', 'Общежитие Р-7'])
+        self.assertEqual(book['КИС-5']['D7'].value, 'Недоступно')
+        self.assertEqual(book['КИС-8']['D3'].value, 'Койки не заведены')
+        self.assertEqual(book['Общежитие Р-7']['E3'].value, self.employees[4].full_name)
+        self.assertEqual(sum(sheet.max_row - 2 for sheet in book), 10)
 
     def test_download_contains_all_current_beds_and_effective_dates(self):
         from io import BytesIO

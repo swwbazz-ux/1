@@ -96,7 +96,9 @@ from .preparation_extensions import (
 )
 from .preparation_people import WATCH_GROUPS, verified_arrival_ids
 from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
-from .current_housing_export import build_current_housing_export, build_housing_list_text, build_housing_word_export
+from .current_housing_export import (
+    attach_current_plan, build_current_housing_export, build_housing_list_text, build_housing_word_export,
+)
 from .watch_templates import active_template_periods, save_preparation_template, save_watch_template, store_watch_snapshot
 from .next_housing import next_housing_snapshot
 from .current_housing_import import (
@@ -1708,18 +1710,21 @@ def settlement_current_housing_export_view(request, *, export_format='xlsx'):
         return JsonResponse({'ok': False, 'error': 'Нет доступа к расселению.'}, status=403)
     moment = timezone.now()
     mode = request.GET.get('mode')
-    planned = mode in ('next', 'watch', 'return')
-    # Word и буфер обмена включают также жильцов за пределами карты КИС.
-    all_buildings = not planned and export_format in ('docx', 'text')
-    rooms = list(_housing_rooms_with_occupancies(moment) if all_buildings else _clerk_map_rooms(moment))
+    # Даже из сохранённого плана действующей вахты в МАКС идут только реальные проживания.
+    planned = mode in ('next', 'return') or (mode == 'watch' and export_format != 'text')
+    rooms = list(_housing_rooms_with_occupancies(moment))
     draft = None
     if planned:
         context = preparation_context(rooms, employee_photo_url=_employee_photo_url, export_mode=mode)
         draft = context['export']
         if not draft:
             return JsonResponse({'error': 'Подготовительная карта не создана.'}, status=404)
-    elif export_format == 'xlsx':
-        _attach_occupancy_view(rooms, moment)
+    elif export_format != 'text':
+        if export_format == 'xlsx':
+            _attach_occupancy_view(rooms, moment)
+        context = preparation_context(rooms, employee_photo_url=_employee_photo_url, export_mode='watch')
+        if context['export']:
+            attach_current_plan(rooms)
     if export_format == 'text':
         return JsonResponse({'text': build_housing_list_text(rooms, draft=draft)})
     filename = getattr(draft, 'layout_title', '') or (

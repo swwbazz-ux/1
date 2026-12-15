@@ -1,4 +1,4 @@
-СИСТЕМА_MVP/backend/templates/users/employee_card.html
-СИСТЕМА_MVP/backend/users/app_catalog.py
-СИСТЕМА_MVP/backend/users/oup_views.py
-СИСТЕМА_MVP/backend/users/views.py
+СИСТЕМА_MVP/backend/settlement/current_housing_export.py
+СИСТЕМА_MVP/backend/settlement/views.py
+СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
+СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html

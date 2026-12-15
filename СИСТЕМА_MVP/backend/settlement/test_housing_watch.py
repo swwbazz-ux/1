@@ -898,7 +898,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
                 self.assertEqual((spacing.space_before, spacing.space_after, spacing.line_spacing), (0, 0, 1.0))
             return [paragraph.text for paragraph in document.paragraphs]
 
-        self.assertEqual(download({'mode': 'next'}), ['В плане пока нет назначенных коек.'])
+        self.assertEqual(download({'mode': 'next'}), ['КИС-5', 'КОМНАТА № 1', 'Нет назначений'])
         other = PhysicalBed.objects.create(
             room=self.beds[0].room, stable_id='KIS5-F1-R01-B2', block='B', position=2,
         )
@@ -918,6 +918,31 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertContains(page, 'aria-label="Скачать список расселения в Word"')
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), current)
         self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
+
+    def test_current_reports_prioritize_stays_and_only_copy_actual_residents(self):
+        board = self.create_board()
+        board.arrival_from = self.today - timedelta(days=1)
+        board.arrival_until = self.today
+        actual = self.stay.resident.employee
+        board.beds = {
+            self.beds[0].stable_id: {'employee': self.unnumbered.pk, 'shift': 'night'},
+            self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'day'},
+            self.beds[2].stable_id: {'employee': actual.pk, 'shift': 'day'},
+        }
+        board.save()
+        self._activate(board)
+        word = self.client.get(reverse('settlement_housing_word_export'))
+        doc = Document(BytesIO(b''.join(word.streaming_content)))
+        lines = [' '.join(p.text.split()) for p in doc.paragraphs]
+        self.assertEqual(lines, ['КИС-5', 'КОМНАТА № 1', f'А-1 {actual.full_name}', f'А-2 {self.person.full_name} (план)'])
+        copied = self.client.get(reverse('settlement_housing_list_text')).json()['text']
+        self.assertEqual([' '.join(line.split()) for line in copied.splitlines()], lines[:3])
+        excel = self.client.get(reverse('settlement_current_housing_export'))
+        book = load_workbook(BytesIO(b''.join(excel.streaming_content)), read_only=True)
+        self.addCleanup(book.close)
+        self.assertEqual([row[3:5] for row in book['КИС-5'].iter_rows(min_row=3, values_only=True)], [
+            ('Занято', actual.full_name), ('Запланировано', self.person.full_name), ('Свободно', None),
+        ])
 
     def test_copy_list_access_and_empty_plan(self):
         url = reverse('settlement_housing_list_text')
@@ -959,7 +984,13 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         with patch('settlement.current_housing_export.Document') as word:
             copied = self.client.get(reverse('settlement_housing_list_text'), params)
         word.assert_not_called()
-        self.assertEqual(copied.json(), {'text': '\n'.join(p.text for p in document.paragraphs)})
+        lines = [p.text for p in document.paragraphs]
+        empty = lines.index('КОМНАТА № 2')
+        self.assertEqual(copied.json(), {'text': '\n'.join(lines[:empty] + lines[empty + 2:])})
+        excel = self.client.get(reverse('settlement_current_housing_export'), params)
+        book = load_workbook(BytesIO(b''.join(excel.streaming_content)), read_only=True)
+        self.addCleanup(book.close)
+        self.assertEqual([row[1] for row in book['КИС-6'].iter_rows(min_row=3, values_only=True)], [1, 2, 10, 40])
         self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
         self.assertEqual([' '.join(p.text.split()) for p in document.paragraphs], [
             'КИС-5',
@@ -967,6 +998,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             'КОМНАТА № 20', 'А-1 Жилец комнаты 20',
             'КИС-6',
             'КОМНАТА № 1', 'А-1 Жилец комнаты 1',
+            'КОМНАТА № 2', 'Нет назначений',
             'КОМНАТА № 10', 'А-1 Жилец комнаты 10',
             'КОМНАТА № 40', 'А-1 Жилец комнаты 40',
         ])
@@ -1763,13 +1795,20 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         def names(mode):
             return self.client.get(url, {'mode': mode}).json()['text']
 
-        self.assertIn(old.full_name, names('watch'))
+        def saved_word():
+            response = self.client.get(reverse('settlement_housing_word_export'), {'mode': 'watch'})
+            document = Document(BytesIO(b''.join(response.streaming_content)))
+            return ' '.join(p.text for p in document.paragraphs)
+
+        self.assertIn(old.full_name, saved_word())
+        self.assertEqual(names('watch'), '')
         self.assertNotIn(old.full_name, names('current'))
         self.assertIn(self.person.full_name, names('next'))
         self.assertEqual(HousingPreparation.objects.count(), 1)
         active = self._activate(board)
-        self.assertIn(self.person.full_name, names('watch'))
-        self.assertNotIn(old.full_name, names('watch'))
+        self.assertIn(self.person.full_name, saved_word())
+        self.assertNotIn(old.full_name, saved_word())
+        self.assertEqual(names('watch'), '')
         self.assertIn(old.full_name, names('return'))
         self.assertNotIn(self.person.full_name, names('return'))
         for route in ['settlement_current_housing_export', 'settlement_housing_word_export']:

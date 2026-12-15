@@ -1,3 +1,4 @@
+import re
 from io import BytesIO
 
 from docx import Document
@@ -25,27 +26,72 @@ def _ordered_rooms(rooms):
     return sorted(rooms, key=lambda room: (room.dormitory.number, room.floor, room.number))
 
 
-def _housing_room_groups(rooms, *, draft):
-    """Общие заголовки и строки жильцов для Word и буфера обмена."""
+def _building_name(dormitory):
+    return f'КИС-{dormitory.number}' if dormitory.kind == Dormitory.Kind.OWN else str(dormitory)
+
+
+def attach_current_plan(rooms):
+    """Как на карте, реальное проживание имеет приоритет и по человеку, и по месту."""
+    taken = {
+        ('employee', stay.resident.employee_id) if stay.resident.employee_id else ('external', stay.resident_id)
+        for room in rooms for bed in room.beds.all() for stay in bed.active_occupancies
+    }
+    for room in rooms:
+        if room.transfer_status != PhysicalRoom.TransferStatus.TRANSFERRED:
+            continue
+        for bed in room.beds.all():
+            place = bed.prepared_map_bed
+            if bed.active_occupancies or not getattr(place, 'active_occupancy', None):
+                continue
+            key = ('external', place.external_id) if place.external_id else (
+                'employee', place.active_occupancy.resident.employee_id,
+            )
+            if key not in taken:
+                bed.current_plan_place = place
+                taken.add(key)
+
+
+def _planned_place(bed, draft):
+    if draft:
+        place = bed.prepared_map_bed
+        return place if getattr(place, 'active_occupancy', None) else None
+    return getattr(bed, 'current_plan_place', None)
+
+
+def _empty_room_label(room, draft):
+    if room.transfer_status != PhysicalRoom.TransferStatus.TRANSFERRED:
+        return 'Недоступно'
+    if not room.beds.all():
+        return 'Койки не заведены'
+    return 'Нет назначений' if draft else 'Нет жильцов'
+
+
+def _housing_room_groups(rooms, *, draft, include_empty):
     previous_building = None
     # Такой отступ сохраняется при вставке простого текста в мессенджер.
     gap = '\u00a0' * 8 + ' '
     for room in _ordered_rooms(rooms):
         lines = []
         for bed in room.beds.all():
-            if draft:
-                name = getattr(bed.prepared_map_bed, 'occupant_name', '')
+            place = _planned_place(bed, draft) if draft or include_empty else None
+            if place:
+                name = place.occupant_name
+            elif not draft and bed.active_occupancies:
+                name = bed.active_occupancies[0].resident.display_name
             else:
-                name = bed.active_occupancies[0].resident.display_name if bed.active_occupancies else ''
+                continue
             name = ' '.join(name.split())
             if name:
-                lines.append(f'{bed.get_block_display()}-{bed.position}{gap}{name}')
+                suffix = ' (план)' if place and not draft else ''
+                lines.append(f'{bed.get_block_display()}-{bed.position}{gap}{name}{suffix}')
         if not lines:
-            continue
+            if not include_empty:
+                continue
+            lines.append(_empty_room_label(room, draft))
         dormitory = room.dormitory
         headings = []
         if dormitory.number != previous_building:
-            headings.append(f'КИС-{dormitory.number}' if dormitory.kind == Dormitory.Kind.OWN else str(dormitory))
+            headings.append(_building_name(dormitory))
             previous_building = dormitory.number
         headings.append(f'КОМНАТА № {room.number}')
         yield headings, lines
@@ -53,14 +99,14 @@ def _housing_room_groups(rooms, *, draft):
 
 def build_housing_list_text(rooms, *, draft=None):
     result = []
-    for headings, lines in _housing_room_groups(rooms, draft=draft):
+    for headings, lines in _housing_room_groups(rooms, draft=draft, include_empty=False):
         result.extend(headings)
         result.extend(lines)
     return '\n'.join(result)
 
 
 def build_housing_word_export(rooms, *, draft=None):
-    """По одному абзацу на строку, чтобы список можно было скопировать в MAX."""
+    """Все комнаты выбранной карты, по одному абзацу на строку."""
     document = Document()
     section = document.sections[0]
     section.page_width, section.page_height = Mm(210), Mm(297)
@@ -72,7 +118,7 @@ def build_housing_word_export(rooms, *, draft=None):
     style.paragraph_format.space_before = style.paragraph_format.space_after = Pt(0)
     style.paragraph_format.line_spacing = 1.0
 
-    for headings, lines in _housing_room_groups(rooms, draft=draft):
+    for headings, lines in _housing_room_groups(rooms, draft=draft, include_empty=True):
         for text in headings:
             paragraph = document.add_paragraph()
             paragraph.paragraph_format.keep_with_next = True
@@ -82,7 +128,7 @@ def build_housing_word_export(rooms, *, draft=None):
             paragraph.paragraph_format.keep_with_next = index < len(lines) - 1
 
     if not document.paragraphs:
-        document.add_paragraph('В плане пока нет назначенных коек.' if draft else 'Заселённых мест пока нет.')
+        document.add_paragraph('В жилфонде нет комнат.')
     output = BytesIO()
     document.save(output)
     output.seek(0)
@@ -92,20 +138,23 @@ def build_housing_word_export(rooms, *, draft=None):
 def build_current_housing_export(rooms, moment, *, draft=None):
     workbook = Workbook()
     workbook.remove(workbook.active)
-    beds_by_building = {'5': [], '6': []}
+    beds_by_building = {}
     for room in _ordered_rooms(rooms):
-        beds_by_building[room.dormitory.number].extend((room, bed) for bed in room.beds.all())
-    bed_ids = [bed.pk for beds in beds_by_building.values() for _, bed in beds]
+        rows = beds_by_building.setdefault(_building_name(room.dormitory), [])
+        rows.extend((room, bed) for bed in room.beds.all() or (None,))
+    if not beds_by_building:
+        beds_by_building['В жилфонде нет комнат'] = []
+    bed_ids = [bed.pk for beds in beds_by_building.values() for _, bed in beds if bed is not None]
     prepared = set() if draft else active_prepared_bed_ids(bed_ids=bed_ids, moment=moment)
     reserved = set() if draft else active_reserved_bed_ids(bed_ids=bed_ids)
     for building, beds in beds_by_building.items():
-        sheet = workbook.create_sheet(f'КИС-{building}')
+        sheet = workbook.create_sheet(re.sub(r'[\\/*?:\[\]]', '-', building)[:31])
         sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(COLUMNS))
         heading = getattr(draft, 'layout_title', '') or (
             f'План заезда {draft.arrival_from:%d.%m.%Y}–{draft.arrival_until:%d.%m.%Y}' if draft
             else f'Текущее расселение на {business_localtime(moment):%d.%m.%Y %H:%M} (Владивосток)'
         )
-        sheet['A1'] = f'КИС-{building} · {heading}'
+        sheet['A1'] = f'{building} · {heading}'
         sheet['A1'].font = Font(bold=True, size=13)
         sheet.row_dimensions[1].height = 24
         sheet.append([label for label, _ in COLUMNS])
@@ -116,7 +165,10 @@ def build_current_housing_export(rooms, moment, *, draft=None):
         sheet.row_dimensions[2].height = 24
 
         for room, bed in beds:
-            planned = getattr(bed.prepared_map_bed, 'active_occupancy', None) if draft else None
+            if bed is None:
+                sheet.append([room.floor, room.number, None, _empty_room_label(room, draft)])
+                continue
+            planned = _planned_place(bed, draft)
             occupancy = None if draft else bed.active_occupancy
             if planned:
                 status = 'Запланировано'
@@ -132,7 +184,7 @@ def build_current_housing_export(rooms, moment, *, draft=None):
                 status = 'Свободно'
             row = [room.floor, room.number, f'{bed.get_block_display()}-{bed.position}', status]
             if planned:
-                row.extend((bed.prepared_map_bed.occupant_name, bed.prepared_map_bed.shift_label))
+                row.extend((planned.occupant_name, planned.shift_label))
             elif occupancy:
                 start, end = occupancy_interval(occupancy)
                 row.extend((

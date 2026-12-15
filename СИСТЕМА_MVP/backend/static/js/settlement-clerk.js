@@ -2360,12 +2360,24 @@
         let pending;
         dialog.querySelector("button").addEventListener("click", () => dialog.close());
         dialog.addEventListener("close", () => { field.value = ""; });
-        root.addEventListener("settlement:map-mode-changed", () => pending?.abort());
+        function updateCopyHint() {
+            const mode = exportMode();
+            const scope = mode === "next" ? "только комнаты с назначениями следующей вахты"
+                : mode === "return" ? "только комнаты с назначениями по прежним местам"
+                : "только фактически заселённые в действующей вахте";
+            copyListButton.title = "Скопировать для МАКС — " + scope;
+        }
+        updateCopyHint();
+        root.addEventListener("settlement:map-mode-changed", () => {
+            pending?.abort();
+            updateCopyHint();
+        });
 
         copyListButton.addEventListener("click", async () => {
             if (pending) return;
-            const planned = exportMode();
-            const url = copyListButton.dataset.maxCopyUrl + (planned ? "?mode=" + planned : "");
+            const mode = exportMode();
+            const planned = mode === "next" || mode === "return";
+            const url = copyListButton.dataset.maxCopyUrl + (planned ? "?mode=" + mode : "");
             pending = new AbortController();
             copyListButton.disabled = true;
             copyListButton.setAttribute("aria-busy", "true");
@@ -2380,7 +2392,7 @@
                 }
                 if (!response.ok) throw new Error();
                 const {text} = await response.json();
-                if (pending.signal.aborted || exportMode() !== planned) return;
+                if (pending.signal.aborted || exportMode() !== mode) return;
                 if (typeof text !== "string") throw new Error();
                 if (!text.trim()) {
                     showMapNotice(planned ? "В плане пока нет назначенных коек." : "Заселённых мест пока нет.");
