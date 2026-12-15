@@ -380,6 +380,43 @@ class UniversalStartTests(TestCase):
         self.assertNotContains(response, 'class="app-catalog-download"')
         self.assertContains(response, 'data-app-card')
 
+    def test_printed_android_links_follow_each_release_without_caching(self):
+        self.add_driver_release()
+        self.add_excavator_release()
+        for profile, initial in [('driver', '0.1.10'), ('excavator', '0.1.18')]:
+            with self.subTest(profile=profile):
+                path = f'/apps/android/{profile}/'
+                self.assertEqual(reverse(f'{profile}_apk_download'), path)
+                response = self.client.get(path)
+                self.assertRedirects(
+                    response, f'/media/apk/{profile}-{initial}.apk', fetch_redirect_response=False,
+                )
+                self.assertIn('no-store', response['Cache-Control'])
+                # Прежний APK остаётся доступен, но тот же QR должен выдать новый.
+                self.add_android_release(profile, version_code=45, version_name='0.2.0')
+                for request in (self.client.get, self.client.head):
+                    response = request(path)
+                    self.assertRedirects(
+                        response, f'/media/apk/{profile}-0.2.0.apk', fetch_redirect_response=False,
+                    )
+                    self.assertIn('no-store', response['Cache-Control'])
+
+    def test_printed_android_links_only_allow_published_role_files(self):
+        self.add_driver_release()
+        self.add_excavator_release()
+        media = Path(self.media_directory.name) / 'apk'
+        (media / 'driver-0.1.10.apk').unlink()
+        (media / 'excavator-update.json').write_bytes((media / 'driver-update.json').read_bytes())
+        with self.assertLogs('users.app_catalog', level='ERROR'):
+            for profile in ('driver', 'excavator'):
+                response = self.client.get(f'/apps/android/{profile}/')
+                self.assertEqual(response.status_code, 503)
+                self.assertNotIn('Location', response)
+                self.assertIn('no-store', response['Cache-Control'])
+                self.assertEqual(response['Retry-After'], '60')
+        self.assertEqual(self.client.get('/apps/android/unknown/').status_code, 404)
+        self.assertEqual(self.client.post('/apps/android/driver/').status_code, 405)
+
     def test_android_sees_configured_apk_buttons_for_its_roles(self):
         self.add_driver_release()
         self.add_excavator_release()

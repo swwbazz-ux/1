@@ -19,11 +19,11 @@ import time
 from urllib.parse import urlencode
 
 from django.core.cache import cache
-from django.http import HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_safe
 
 from .access_auth import find_unactivated_accesses_by_phone, format_phone_for_display
 from .forms import normalize_phone
@@ -37,6 +37,21 @@ START_RESULT_TTL_SECONDS = 30 * 60
 _START_RESULT_TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{43}$')
 _START_RESULT_CACHE_PREFIX = 'universal-start-result:v1:'
 logger = logging.getLogger(__name__)
+
+
+@never_cache
+@require_safe
+def android_apk_download_view(request, role_code):
+    """Печатный QR-код постоянный, а адрес APK берём из текущего выпуска."""
+    apk = android_apk_for_role(role_code)
+    if apk is None:
+        return HttpResponse(
+            'Приложение временно недоступно. Повторите попытку через минуту.',
+            content_type='text/plain; charset=utf-8',
+            status=503,
+            headers={'Retry-After': '60'},
+        )
+    return HttpResponseRedirect(apk['url'])
 
 
 # Раньше здесь стоял предел на число показанных кнопок: восемь штук подряд
