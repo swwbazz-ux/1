@@ -379,7 +379,24 @@
         {% if housing_preparation.saved %}
         {% if next_map %}<section class="settlement-map-mode-panel" data-next-snapshot data-map-mode-panel="next-plan" hidden aria-label="План следующего заезда"></section>{% endif %}
         <section class="settlement-map-mode-panel" data-map-mode-panel="saved" hidden aria-label="План действующей вахты">
-            {% include "settlement/_preparation_map.html" with board=housing_preparation.saved dormitories=dormitories legend_prefix="watch-" only %}
+            {% include "settlement/_preparation_map.html" with board=housing_preparation.saved dormitories=dormitories legend_prefix="watch-" can_check_in=housing_preparation.active.pending_checkins only %}
+            {% if housing_preparation.active.pending_checkins %}
+            <dialog class="settlement-housing-watch-dialog" data-watch-checkin-dialog aria-labelledby="watch-checkin-title">
+                <form method="post" action="{% url 'settlement_preparation_activate' housing_preparation.active.pk %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="check_in_active">
+                    <input type="hidden" name="revision" value="{{ housing_preparation.active.revision }}">
+                    <h2 id="watch-checkin-title">Заселить по плану?</h2>
+                    <p><strong>{{ housing_preparation.current_label }}</strong> · Назначений для проверки — {{ housing_preparation.active.pending_checkins }}</p>
+                    <p>Подтвердите, что люди уже заехали. Система оформит проживание с текущего момента только на свободных местах. Никого не переселит и не выселит.</p>
+                    <p data-watch-checkin-hint>Сначала нажмите «Начать работу».</p>
+                    <div class="settlement-housing-watch__actions">
+                        <button class="settlement-place-button" type="submit" name="confirm" value="1" disabled>Подтвердить заселение</button>
+                        <button class="settlement-auto-preview-trigger" type="button" data-watch-dialog-close autofocus>Отмена</button>
+                    </div>
+                </form>
+            </dialog>
+            {% endif %}
         </section>
         {% endif %}
         {% if housing_preparation.returning and not housing_watches.excel_preview %}
@@ -616,10 +633,15 @@
             <form method="post" action="{% url 'settlement_preparation_activate' housing_preparation.draft.pk %}">
                 {% csrf_token %}
                 <input type="hidden" name="revision" value="{{ housing_preparation.draft.revision }}" data-preparation-confirm-revision>
-                <h2 id="housing-watch-confirm-title">Активировать вахту?</h2>
+                <h2 id="housing-watch-confirm-title">Активировать вахту и заселить людей?</h2>
                 <p><strong>{{ housing_preparation.next_label }}</strong> · Заезд {{ housing_preparation.draft.arrival_from|date:"d.m" }}–{{ housing_preparation.draft.arrival_until|date:"d.m.Y" }}</p>
-                <p>В плане <strong data-preparation-confirm-count>{{ housing_preparation.draft.beds|length }}</strong></p>
-                <p>Жильцы предыдущей вахты остаются на своих койках до выезда. Заселение прибывших подтверждается отдельно.</p>
+                <p>Мест по плану — <strong data-preparation-confirm-count>{{ housing_preparation.draft.beds|length }}</strong></p>
+                <p>Люди на карте будут заселены сразу. Занятые или недоступные места система пропустит.</p>
+                {% if housing_preparation.active.has_managed_stays %}
+                <label><input type="checkbox" name="departure_board" value="{{ housing_preparation.active.pk }}:{{ housing_preparation.active.revision }}">
+                    Подтверждаю выезд предыдущей вахты. Освободить места, занятые при её активации.</label>
+                <p>Продлёнщики, гости и заселённые вручную сохранят свои места.</p>
+                {% endif %}
                 <div class="settlement-housing-watch__actions">
                     <button class="settlement-place-button" type="submit" name="confirm" value="1">Активировать</button>
                     <button class="settlement-auto-preview-trigger" type="button" data-watch-dialog-close autofocus>Отмена</button>
@@ -1463,7 +1485,7 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v9-live-pick"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v81-room-exports"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v82-watch-checkin"></script>
 <script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v25-watch-controls"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v41-operator-shift"></script>

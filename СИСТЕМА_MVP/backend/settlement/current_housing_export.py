@@ -63,7 +63,7 @@ def _building_name(dormitory):
     return f'КИС-{dormitory.number}' if dormitory.kind == Dormitory.Kind.OWN else str(dormitory)
 
 
-def attach_current_plan(rooms):
+def attach_current_plan(rooms, board):
     """Как на карте, реальное проживание имеет приоритет и по человеку, и по месту."""
     taken = {
         ('employee', stay.resident.employee_id) if stay.resident.employee_id else ('external', stay.resident_id)
@@ -73,6 +73,8 @@ def attach_current_plan(rooms):
         if room.transfer_status != PhysicalRoom.TransferStatus.TRANSFERRED:
             continue
         for bed in room.beds.all():
+            if board.beds.get(bed.stable_id, {}).get('watch_stay'):
+                continue
             place = bed.prepared_map_bed
             if bed.active_occupancies or not getattr(place, 'active_occupancy', None):
                 continue

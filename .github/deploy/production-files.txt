@@ -1,2 +1,8 @@
 СИСТЕМА_MVP/backend/settlement/current_housing_export.py
+СИСТЕМА_MVP/backend/settlement/housing_preparation.py
 СИСТЕМА_MVP/backend/settlement/views.py
+СИСТЕМА_MVP/backend/settlement/watch_activation.py
+СИСТЕМА_MVP/backend/static/js/settlement-clerk.js
+СИСТЕМА_MVP/backend/templates/settlement/_preparation_bed.html
+СИСТЕМА_MVP/backend/templates/settlement/_preparation_map.html
+СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html

@@ -31,6 +31,9 @@
             </div>
         </div>
         <div class="settlement-resident-lists">
+            {% if can_check_in %}
+            <button type="button" class="settlement-place-button" data-watch-checkin-open aria-haspopup="dialog">Заселить по плану</button>
+            {% endif %}
             <button type="button" class="settlement-vacancy-trigger" data-layout-vacancies aria-pressed="false"
                     title="Подсветить свободные койки в плане всех общежитий">Свободные места <b>0</b></button>
         </div>

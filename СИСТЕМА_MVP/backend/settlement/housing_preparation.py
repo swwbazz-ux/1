@@ -20,6 +20,7 @@ from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, Physi
 from .personnel_categories import resident_profile_labels
 from .preparation_extensions import preparation_extension_review, preparation_extension_storage
 from .services import effective_occupancy_at_q
+from .watch_activation import check_in_watch
 
 
 SHIFT_LABELS = {'day': 'День', 'night': 'Ночь'}
@@ -228,6 +229,13 @@ def preparation_context(rooms, *, employee_photo_url, export_mode=None, preview_
     })
     for layout in layouts:
         layout.beds = _without_departed(layout, employees)
+    if active:
+        active.has_managed_stays = any(s.get('watch_managed') and s.get('employee') for s in active.beds.values())
+        active.pending_checkins = sum(
+            not seat.get('watch_stay') and active.arrival_decisions.get(
+                str(seat.get('employee')), {},
+            ).get('coming', True) is True for seat in active.beds.values()
+        )
     guests = _external_cards(seat for board in layouts for seat in board.beds.values())
     assignments = housing_crew_assignment_labels([board.pk for board in boards.values()])
     export = {'watch': saved, 'return': returning, 'next': draft}.get(export_mode)
@@ -236,8 +244,11 @@ def preparation_context(rooms, *, employee_photo_url, export_mode=None, preview_
         export.layout_title += ' · ' + (next_label if export_mode == 'return' else current_label)
 
     def display(board, bed):
-        return _seat_display(board.beds.get(bed.stable_id), employees, guests,
-                             assignments=assignments, board_id=board.pk)
+        seat = board.beds.get(bed.stable_id)
+        person = _seat_display(seat, employees, guests, assignments=assignments, board_id=board.pk)
+        if person and seat.get('watch_stay'):
+            person['checked_in'] = True
+        return person
 
     if layouts:
         for room in rooms:
@@ -515,7 +526,7 @@ def fill_preparation_from_excel(*, board_token, entries):
 
 
 @transaction.atomic
-def activate_preparation(*, board_id, revision, access):
+def activate_preparation(*, board_id, revision, access, departure_board=''):
     boards = list(HousingPreparation.objects.select_for_update().exclude(
         state=HousingPreparation.State.ARCHIVED,
     ).order_by('pk'))
@@ -527,6 +538,9 @@ def activate_preparation(*, board_id, revision, access):
     filter_plan_residents(board)
     if not board.beds:
         raise ValidationError('Добавьте жильцов на подготовительную карту.')
+    previous = next((b for b in boards if b.state == HousingPreparation.State.ACTIVE), None)
+    if departure_board and (not previous or departure_board != f'{previous.pk}:{previous.revision}'):
+        raise ValidationError('Предыдущая вахта изменилась. Проверьте карту перед выездом.')
     HousingPreparation.objects.filter(state=HousingPreparation.State.ACTIVE).update(
         state=HousingPreparation.State.ARCHIVED,
     )
@@ -534,5 +548,8 @@ def activate_preparation(*, board_id, revision, access):
     board.revision += 1
     board.activated_at = timezone.now()
     board.activated_by = access
+    board.checkin_stats, board.checkin_problems = check_in_watch(
+        board, actor=access, moment=board.activated_at, previous=previous, finish_previous=bool(departure_board),
+    )
     board.save(update_fields=['state', 'revision', 'activated_at', 'activated_by', 'beds'])
     return board

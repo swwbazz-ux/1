@@ -96,6 +96,7 @@ from .preparation_extensions import (
 )
 from .preparation_people import WATCH_GROUPS, verified_arrival_ids
 from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
+from .watch_activation import reconcile_active_watch
 from .current_housing_export import (
     attach_current_plan, build_current_housing_export, build_housing_list_text, build_housing_word_export,
     housing_export_filename,
@@ -1060,7 +1061,7 @@ def _next_watch_ids(board, queue, extension_ids, lists):
 
 
 def _live_watch_members(board, moment, queue, roster):
-    """Return one housing list per employee. An active plan is not a check-in."""
+    """Return one housing list per employee, including unresolved placements."""
     outside = {person['id'] for person in preparation_watch_people(board, queue)}
     verified = verified_arrival_ids(queue)
     stays = EmployeeBedOccupancy.objects.filter(effective_occupancy_at_q(moment)).values_list(
@@ -1069,7 +1070,8 @@ def _live_watch_members(board, moment, queue, roster):
     occupied = dict(stays)
     placed = set(occupied.values())
     # A plan shown on the map is already allocated. A displaced employee still needs a bed.
-    planned = {seat['employee'] for code, seat in board.beds.items() if seat.get('employee') and code not in occupied}
+    planned = {seat['employee'] for code, seat in board.beds.items()
+               if seat.get('employee') and not seat.get('watch_stay') and code not in occupied}
     roster_ids = set(roster)
     if roster_ids:
         profiles = preparation_employee_profiles(board, roster_ids)
@@ -1725,7 +1727,7 @@ def settlement_current_housing_export_view(request, *, export_format='xlsx'):
             _attach_occupancy_view(rooms, moment)
         context = preparation_context(rooms, employee_photo_url=_employee_photo_url, export_mode='watch')
         if context['export']:
-            attach_current_plan(rooms)
+            attach_current_plan(rooms, context['export'])
     if export_format == 'text':
         return JsonResponse({'text': build_housing_list_text(rooms, draft=draft)})
     filename = housing_export_filename(context, mode, moment)
@@ -2615,6 +2617,7 @@ def settlement_preparation_activate_view(request, board_id):
     access = settlement_clerk_access_from_request(request)
     if not access:
         return HttpResponse('Нет доступа к расселению.', status=403)
+    existing = request.POST.get('action') == 'check_in_active'
     try:
         form = PreparationActivationForm(request.POST)
         if not form.is_valid():
@@ -2622,12 +2625,30 @@ def settlement_preparation_activate_view(request, board_id):
         with transaction.atomic():
             control = _auto_settlement_control_context(request, access)
             lock_settlement_write_lease(control_context=control, using='default')
-            board = activate_preparation(board_id=board_id, revision=form.cleaned_data['revision'], access=access)
-    except ValidationError as error:
-        messages.error(request, ' '.join(error.messages))
-        return redirect(reverse('settlement_map') + '?mode=next')
-    messages.success(request, f'{watch_label(board)} действует. Проверьте расселение по плану.')
-    return redirect(reverse('settlement_map') + '?mode=watch')
+            revision = form.cleaned_data['revision']
+            if existing:
+                board = reconcile_active_watch(board_id=board_id, revision=revision, access=access)
+            else:
+                board = activate_preparation(
+                    board_id=board_id, revision=revision, access=access,
+                    departure_board=request.POST.get('departure_board', ''),
+                )
+    except (ValidationError, OSError) as error:
+        messages.error(request, ' '.join(error.messages) if isinstance(error, ValidationError)
+                       else 'Не удалось проверить продления. Изменения не сохранены.')
+        return redirect(reverse('settlement_map') + ('?mode=saved' if existing else '?mode=next'))
+    stats = getattr(board, 'checkin_stats', None)
+    if stats is not None:
+        summary = f"{watch_label(board)} действует. Заселено {stats.get('created', 0)}, уже проживали {stats.get('existing', 0)}."
+        if stats.get('departed'):
+            summary += f" Оформлен выезд — {stats['departed']}."
+        if stats.get('excluded'):
+            summary += f" Пропущено по статусу — {stats['excluded']}."
+        messages.success(request, summary)
+        if board.checkin_problems:
+            messages.warning(request, f"Проверьте места ({len(board.checkin_problems)}). "
+                                      + ' · '.join(board.checkin_problems[:3]))
+    return redirect('settlement_map')
 
 
 class WatchHousingChangeForm(forms.Form):

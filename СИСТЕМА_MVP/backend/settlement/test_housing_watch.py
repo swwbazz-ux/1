@@ -945,7 +945,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), current)
         self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
 
-    def test_current_reports_prioritize_stays_and_only_copy_actual_residents(self):
+    def test_current_reports_include_watch_checkins_and_keep_occupied_beds(self):
         board = self.create_board()
         board.arrival_from = self.today - timedelta(days=1)
         board.arrival_until = self.today
@@ -956,18 +956,21 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             self.beds[2].stable_id: {'employee': actual.pk, 'shift': 'day'},
         }
         board.save()
-        self._activate(board)
+        active = self._activate(board)
+        self.assertEqual(active.checkin_stats, {'created': 1, 'conflicts': 2})
+        self.assertEqual(self._activate(board).pk, active.pk)
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 2)
         word = self.client.get(reverse('settlement_housing_word_export'))
         doc = Document(BytesIO(b''.join(word.streaming_content)))
         lines = [' '.join(p.text.split()) for p in doc.paragraphs]
-        self.assertEqual(lines, ['КИС-5', 'КОМНАТА № 1', f'А-1 {actual.full_name}', f'А-2 {self.person.full_name} (план)'])
+        self.assertEqual(lines, ['КИС-5', 'КОМНАТА № 1', f'А-1 {actual.full_name}', f'А-2 {self.person.full_name}'])
         copied = self.client.get(reverse('settlement_housing_list_text')).json()['text']
-        self.assertEqual([' '.join(line.split()) for line in copied.splitlines()], lines[:3])
+        self.assertEqual([' '.join(line.split()) for line in copied.splitlines()], lines)
         excel = self.client.get(reverse('settlement_current_housing_export'))
         book = load_workbook(BytesIO(b''.join(excel.streaming_content)), read_only=True)
         self.addCleanup(book.close)
         self.assertEqual([row[3:5] for row in book['КИС-5'].iter_rows(min_row=3, values_only=True)], [
-            ('Занято', actual.full_name), ('Запланировано', self.person.full_name), ('Свободно', None),
+            ('Занято', actual.full_name), ('Занято', self.person.full_name), ('Свободно', None),
         ])
 
     def test_copy_list_access_and_empty_plan(self):
@@ -1805,7 +1808,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             'arrival_from': day, 'arrival_until': day + timedelta(days=1), **changes,
         }, follow=True)
 
-    def test_turnover_keeps_both_layouts_after_checkout_without_creating_stays(self):
+    def test_turnover_keeps_both_layouts_and_checks_in_each_watch_once(self):
         board = self.create_board()
         day = production_work_date()
         first, second, third = [bed.stable_id for bed in self.beds]
@@ -1834,7 +1837,8 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         active = self._activate(board)
         self.assertIn(self.person.full_name, saved_word())
         self.assertNotIn(old.full_name, saved_word())
-        self.assertEqual(names('watch'), '')
+        self.assertIn(self.person.full_name, names('watch'))
+        self.assertEqual(names('watch'), names('current'))
         self.assertIn(old.full_name, names('return'))
         self.assertNotIn(self.person.full_name, names('return'))
         for route in ['settlement_current_housing_export', 'settlement_housing_word_export']:
@@ -1856,14 +1860,21 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         new.save()
         self.assertIn('А-3', names('next'))
         self.assertNotIn('А-1', names('next'))
-        self._reuse_layout(self._activate(new))
+        current = activate_preparation(board_id=new.pk, revision=new.revision, access=self.access,
+                                       departure_board=f'{active.pk}:{active.revision}')
+        self._reuse_layout(current)
         again = HousingPreparation.objects.get(state='draft')
         self.assertEqual(again.incoming_watch_seat, 'b')
         self.assertEqual(again.beds, {second: {'employee': self.person.pk, 'shift': '', 'carried': True}})
         self.assertEqual(again.arrival_decisions, {})
-        self._activate(again)
+        activate_preparation(board_id=again.pk, revision=again.revision, access=self.access,
+                             departure_board=f'{current.pk}:{current.revision}')
         self.assertIn('А-3', names('return'))
-        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.filter(pk=self.stay.pk).values()), original)
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 4)
+        self.assertEqual(EmployeeBedOccupancy.objects.filter(terminated_at__isnull=False).count(), 2)
+        self.assertNotIn(old.full_name, names('current'))
+        self.assertEqual(names('current').count(self.person.full_name), 1)
         board.refresh_from_db()
         self.assertEqual(board.beds[second]['arrival_key'], 'old-key')
 
@@ -2051,13 +2062,16 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board.refresh_from_db()
         self.assertEqual(board.arrival_decisions[str(staff[1].pk)]['housing_reason'], 'sick')
 
-    def test_active_place_is_separate_from_checkins_and_future_plan(self):
+    def test_legacy_active_place_is_separate_from_checkins_and_future_plan(self):
         board = self.create_board()
         busy, source, target = [bed.stable_id for bed in self.beds]
         seat = {'employee': self.person.pk, 'shift': 'day', 'arrival_key': 'keep'}
         board.beds = {source: seat}
+        board.state = 'active'
+        board.activated_at = self.moment
+        board.activated_by = self.access
         board.save()
-        active = self._activate(board)
+        active = board
         snapshot = list(EmployeeBedOccupancy.objects.values())
         url = reverse('settlement_preparation_bed', args=[active.pk])
         page = self.client.get(reverse('settlement_map'))
@@ -2103,6 +2117,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
         board.save()
         active = self._activate(board)
+        board.refresh_from_db()
         self._reuse_layout(active)
         new = HousingPreparation.objects.get(state='draft')
         snapshot = list(EmployeeBedOccupancy.objects.values())
@@ -2279,6 +2294,71 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             self.assertIn(action, current)
         self.assertIn(self.stay.resident.employee.full_name, current)
         self.assertIn(self.person.full_name, saved.split('data-map-mode-panel="next"')[0])
+
+    def test_backfill_active_watch_requires_control_preserves_existing_and_never_undoes_checkout(self):
+        board = self.create_board()
+        busy, vacant, third = [bed.stable_id for bed in self.beds]
+        board.beds = {busy: {'employee': self.stay.resident.employee_id, 'shift': ''},
+                      vacant: {'employee': self.person.pk, 'shift': 'night'},
+                      third: {'employee': self.unnumbered.pk, 'shift': ''}}
+        board.arrival_decisions = {str(self.unnumbered.pk): {'coming': None, 'housing_reason': 'sick'}}
+        board.state = 'active'
+        board.activated_at = self.moment
+        board.activated_by = self.access
+        board.save()
+        self.assertContains(self.client.get(reverse('settlement_map')), 'Заселить по плану')
+        original = EmployeeBedOccupancy.objects.filter(pk=self.stay.pk).values().get()
+        url = reverse('settlement_preparation_activate', args=[board.pk])
+        data = dict(revision=board.revision, confirm=1, action='check_in_active')
+        self.client.post(url, data)
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 1)
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        for changes in [{'revision': board.revision + 1}, {'confirm': ''}]:
+            self.client.post(url, {**data, **changes})
+            self.assertEqual(EmployeeBedOccupancy.objects.count(), 1)
+        self.assertRedirects(self.client.post(url, data), reverse('settlement_map'))
+        board.refresh_from_db()
+        self.assertEqual(board.activated_at, self.moment)
+        self.assertEqual(EmployeeBedOccupancy.objects.filter(pk=self.stay.pk).values().get(), original)
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 2)
+        stay = EmployeeBedOccupancy.objects.get(resident__employee=self.person)
+        self.assertEqual((stay.work_shift, stay.physical_bed_id), ('night', self.beds[1].pk))
+        self.assertEqual(board.beds[vacant]['watch_stay'], stay.pk)
+        self.assertNotIn('watch_managed', board.beds[busy])
+        self.assertNotIn('watch_stay', board.beds[third])
+        stay.terminated_at = timezone.now()
+        stay.save(update_fields=['terminated_at'])
+        self.client.post(url, {**data, 'revision': board.revision})
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 2)
+        self.assertNotIn(self.person.full_name, self.client.get(reverse('settlement_housing_list_text')).json()['text'])
+        doc = self.client.get(reverse('settlement_housing_word_export'))
+        text = ' '.join(p.text for p in Document(BytesIO(b''.join(doc.streaming_content))).paragraphs)
+        self.assertNotIn(self.person.full_name, text)
+
+    def test_reserved_bed_and_duplicate_people_are_not_checked_in(self):
+        from .models import SettlementBedReserve
+
+        board = self.create_board()
+        board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'day'},
+                      self.beds[2].stable_id: {'employee': self.unnumbered.pk, 'shift': ''},
+                      self.beds[0].stable_id: {'employee': self.unnumbered.pk, 'shift': ''}}
+        board.save()
+        SettlementBedReserve.objects.create(physical_bed=self.beds[1], created_by_access=self.access)
+        active = self._activate(board)
+        self.assertEqual(active.checkin_stats, {'conflicts': 3})
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 1)
+
+    def test_activation_rolls_back_whole_switch_on_unexpected_failure(self):
+        board = self.create_board()
+        board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': 'day'}}
+        board.save()
+        with patch('settlement.watch_activation._record', side_effect=RuntimeError('test')):
+            with self.assertRaises(RuntimeError):
+                self._activate(board)
+        board.refresh_from_db()
+        self.assertEqual(board.state, 'draft')
+        self.assertIsNone(board.activated_at)
+        self.assertEqual(EmployeeBedOccupancy.objects.count(), 1)
 
     def test_activation_requires_confirmation_and_preserves_cohabitants(self):
         board = self.create_board()

@@ -351,7 +351,7 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.equal(versionedScripts?.length, 8);
     assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v23-watch-controls/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v9-live-pick/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v81-room-exports/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v82-watch-checkin/);
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
     assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v25-watch-controls">/);

@@ -19,7 +19,9 @@
     function readWatchPlaces() {
         watchPlaces.clear();
         for (const seat of root.querySelectorAll('[data-map-mode-panel="saved"] [data-layout-bed]')) {
-            if (seat.dataset.preparationName) watchPlaces.set(seat.dataset.layoutBed, seat.dataset);
+            if (seat.dataset.preparationName && !seat.hasAttribute("data-watch-checked-in")) {
+                watchPlaces.set(seat.dataset.layoutBed, seat.dataset);
+            }
         }
     }
     readWatchPlaces();
@@ -3577,7 +3579,14 @@
         checkinStart.disabled = !controlAcquireButton || controlAcquireButton.disabled;
     }
 
+    const checkinDialog = root.querySelector("[data-watch-checkin-dialog]");
+    root.querySelector("[data-watch-checkin-open]")?.addEventListener("click", () => checkinDialog.showModal());
+
     function syncControlInteractivity() {
+        if (checkinDialog) {
+            checkinDialog.querySelector("[type=submit]").disabled = !controlHeld;
+            checkinDialog.querySelector("[data-watch-checkin-hint]").hidden = controlHeld;
+        }
         if (controlAcquireButton) {
             controlAcquireButton.disabled = Boolean(
                 controlHeld
