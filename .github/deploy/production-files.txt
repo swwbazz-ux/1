@@ -1,4 +1,10 @@
-СИСТЕМА_MVP/backend/assignments/crew_search.py
-СИСТЕМА_MVP/backend/static/css/deputy-placement-sheet.css
-СИСТЕМА_MVP/backend/static/js/deputy-people-search.js
-СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
+СИСТЕМА_MVP/backend/reports/pilot_journal_data.py
+СИСТЕМА_MVP/backend/reports/pilot_journal_export.py
+СИСТЕМА_MVP/backend/static/css/pilot-journal-v1.css
+СИСТЕМА_MVP/backend/static/js/pilot-journal-work.js
+СИСТЕМА_MVP/backend/templates/reports/includes/pilot_journal_table.html
+СИСТЕМА_MVP/backend/templates/reports/includes/pilot_journal_work.html
+СИСТЕМА_MVP/backend/templates/reports/includes/pilot_journal_work_detail.html
+СИСТЕМА_MVP/backend/templates/reports/pilot_journal.html
+СИСТЕМА_MVP/backend/templates/reports/pilot_journal_base.html
+СИСТЕМА_MVP/backend/templates/reports/pilot_journal_public.html

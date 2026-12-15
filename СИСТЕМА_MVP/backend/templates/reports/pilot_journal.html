@@ -1,4 +1,9 @@
 {% extends "reports/pilot_journal_base.html" %}
+{% load static %}
+{% block extra_head %}
+{{ block.super }}
+<script data-management-tab-script defer src="{% static 'js/pilot-journal-work.js' %}?v=1"></script>
+{% endblock %}
 
 {% block journal_content %}
 <div class="pilot-controls pilot-no-print">

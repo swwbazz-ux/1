@@ -1,11 +1,13 @@
 """Дневные строки журнала из смен, операций ЕКИС и ручных записей."""
 
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
+from django.utils.text import Truncator
 
 from assignments.models import HaulAssignment, HaulAssignmentAction
 from assignments.tablet_usage import TABLET_FOREGROUND, TABLET_INTERACTION
@@ -31,6 +33,7 @@ PILOT_START = date(2026, 12, 4)
 PILOT_END = date(2027, 2, 28)
 PILOT_RESPONSIBLE_NAME = 'Сергеев Василий Владимирович'
 SHIFT_LABELS = {ShiftType.DAY: 'День', ShiftType.NIGHT: 'Ночь'}
+WORKPLACES = {'dispatcher': 'Пульт горного диспетчера', 'mining_master': 'Пульт горного мастера'}
 
 
 def clock(value):
@@ -200,6 +203,43 @@ def recorded_master_assignments(responsible_id, start, end, now, logged_ids):
     ).filter(~Exists(ambiguous)).select_related('assigned_by', 'truck', 'excavator').order_by('assigned_at', 'pk'))
 
 
+@dataclass(frozen=True)
+class Intervention:
+    at: datetime
+    actor_id: int
+    name: str
+    workplace: str
+    title: str
+    line: str
+
+
+def intervention_brief(events):
+    """Краткая подпись для таблицы. Полные записи остаются в порядке смены, включая ночь."""
+    if not events:
+        return None
+    first, last = events[0], events[-1]
+    actors = {event.actor_id for event in events}
+    actor = first.name
+    if len(actors) > 1:
+        actor = f'Исполнителей — {len(actors)}'
+    elif actor == PILOT_RESPONSIBLE_NAME:
+        actor = 'Сергеев В. В.'
+    times = clock(first.at)
+    if times != clock(last.at):
+        times += f'–{clock(last.at)}'
+    counts = Counter(event.workplace for event in events)
+    sources = []
+    for source, count in counts.items():
+        if not source and len(counts) == 1:
+            continue
+        label = source.replace('горного ', '') if source else 'Пульт не указан'
+        sources.append(f'{label} — {count}' if len(events) > 1 else label)
+    return {
+        'actor': actor, 'times': times, 'sources': ' · '.join(sources),
+        'title': last.title,
+    }
+
+
 def recorded_interventions(date_from, date_to, now, responsible_id):
     start, _ = production_shift_bounds(date_from, ShiftType.DAY)
     _, end = production_shift_bounds(date_to, ShiftType.NIGHT)
@@ -208,27 +248,36 @@ def recorded_interventions(date_from, date_to, now, responsible_id):
         actors |= Q(actor_id=responsible_id, actor_role_code__in=('dispatcher', 'mining_master', ''))
     rows = (DispatcherActionLog.objects.filter(actors, created_at__gte=start, created_at__lt=end, created_at__lte=now)
             .select_related('actor').order_by('created_at', 'pk'))
-    workplaces = {'dispatcher': 'Пульт горного диспетчера', 'mining_master': 'Пульт горного мастера'}
     events = defaultdict(list)
     logged_assignments = set()
 
-    def add(at, parts):
+    def add(at, actor, workplace, title, detail='', reason=''):
         shift = production_shift_context(at)
-        line = ' · '.join(filter(None, (clock(at), *parts)))
-        events[(shift.production_date, shift.shift_type)].append((at, line))
+        line = ' · '.join(filter(None, (clock(at), actor.full_name, workplace, title, detail, reason)))
+        # При работе администратора ЕКИС ставит название пульта в начало duty_detail.
+        prefix = (detail or '').partition(' · ')[0]
+        source = workplace or (prefix if prefix in WORKPLACES.values() else '')
+        # Отправленное в пульт назначение ещё может ожидать подтверждения водителем.
+        result = (detail or '').rpartition(' · ')[-1]
+        if result in ('Ожидает подтверждения', 'Без изменений', 'Снятие с комплекса ожидает подтверждения',
+                      'Ожидающее назначение отменено'):
+            title = f"{title.rstrip('.')}. {result}" if title else result
+        events[(shift.production_date, shift.shift_type)].append(
+            Intervention(at, actor.pk, actor.full_name, source, title, line)
+        )
 
     for row in rows:
         if row.actor_id == responsible_id and row.haul_assignment_id:
             logged_assignments.add(row.haul_assignment_id)
-        add(row.created_at, (row.actor.full_name, workplaces.get(row.actor_role_code),
-                             row.target_summary, row.duty_detail, row.reason))
+        add(row.created_at, row.actor, WORKPLACES.get(row.actor_role_code),
+            row.target_summary, row.duty_detail, row.reason)
     if responsible_id is not None:
         for assignment in recorded_master_assignments(responsible_id, start, end, now, logged_assignments):
             operation = ('Снятие с комплекса' if assignment.action == HaulAssignmentAction.RELEASE
                          else 'Назначение на комплекс')
-            add(assignment.assigned_at, (assignment.assigned_by.full_name, workplaces['mining_master'],
-                                         f'{operation}: {assignment.truck} / {assignment.excavator}'))
-    return {key: [line for _, line in sorted(items)] for key, items in events.items()}
+            add(assignment.assigned_at, assignment.assigned_by, WORKPLACES['mining_master'],
+                f'{operation}: {assignment.truck} / {assignment.excavator}')
+    return {key: sorted(items, key=lambda event: event.at) for key, items in events.items()}
 
 
 def published_entry(entry):
@@ -291,6 +340,9 @@ def journal_days(date_from, date_to, *, now=None, include_interventions=True, pu
             begins, ends = production_shift_bounds(day, kind)
             saved = entries.get(key)
             entry = published_entry(saved) if published_only else saved
+            events = interventions.get(key, ())
+            measures = entry.measures if entry else ''
+            measures_preview = Truncator(measures).chars(100)
             driver_count = saved.driver_count if saved else None
             excavator_count = saved.excavator_count if saved else None
             phase = 'future' if now < begins else ('live' if now < ends else 'finished')
@@ -312,7 +364,10 @@ def journal_days(date_from, date_to, *, now=None, include_interventions=True, pu
                 'label': label,
                 'editable': begins <= now,
                 'phase': phase,
-                'interventions': interventions.get(key, ()),
+                'interventions': [event.line for event in events],
+                'intervention_brief': intervention_brief(events),
+                'measures_preview': measures_preview,
+                'work_details': bool(events or measures_preview != measures),
                 'master_evidence': role_evidence(master_shifts[key], master_action, phase),
                 'dispatcher_evidence': role_evidence(
                     dispatcher_shifts[key], dispatcher_action, phase,
@@ -329,11 +384,9 @@ def journal_days(date_from, date_to, *, now=None, include_interventions=True, pu
         notes = [slot['entry'] for slot in slots if slot['entry']]
         columns = (
             '\n'.join(getattr(entry, field) for entry in notes)
-            for field in ('master_note', 'dispatcher_note', 'complaints', 'measures', 'conclusion')
+            for field in ('master_note', 'dispatcher_note', 'complaints', 'conclusion')
         )
-        long_text = any(len(text) > 800 or text.count('\n') > 20 for text in columns) or any(
-            sum(map(len, slot['interventions'])) > 800 for slot in slots
-        )
+        long_text = any(len(text) > 800 or text.count('\n') > 20 for text in columns)
         days.append({
             'date': day, 'slots': slots, 'long_text': long_text,
             'has_complaints': any(slot['has_complaints'] for slot in slots),

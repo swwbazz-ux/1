@@ -3,6 +3,7 @@
 from textwrap import TextWrapper
 
 from django.http import HttpResponse
+from django.utils.text import Truncator
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.cell.rich_text import CellRichText, TextBlock
@@ -14,10 +15,12 @@ from openpyxl.worksheet.page import PageMargins
 
 
 HEADERS = ('Дата', 'Горные мастера', 'Горные диспетчеры', 'Жалобы водителей и экскаваторщиков',
-           'Меры ответственного', 'Вмешательства ответственного', 'Итог смены')
-WIDTHS = (15, 29, 29, 27, 24, 34, 29)
+           'Что ответственный сделал за мастера или диспетчера', 'Итог смены')
+WIDTHS = (15, 29, 29, 27, 58, 29)
 HEADER_ROW = 7
 MAX_TABLE_LINES = 24
+WORK_COLUMN = 5
+MAX_WORK_LINES = 8
 
 
 def count_lines(text, wrapper):
@@ -68,6 +71,25 @@ def append_long_notes(sheet, expanded):
             sheet.row_dimensions[row].height = 14 * len(group) + 10
 
 
+def responsible_work(slot, *, compact=False):
+    events = slot.get('interventions', ())
+    measures = getattr(slot['entry'], 'measures', '')
+    lines = []
+    if events and compact:
+        brief = slot.get('intervention_brief')
+        lines.append(f'Операций — {len(events)}')
+        if brief:
+            lines[0] += f" · {brief['times']} · {brief['actor']}"
+            if brief['sources']:
+                lines.append(brief['sources'])
+    else:
+        lines.extend(events)
+    if measures:
+        note = Truncator(' '.join(measures.split())).chars(70) if compact else measures
+        lines.append(f'Меры — {note}')
+    return '\n'.join(lines)
+
+
 def slot_text(slot):
     entry = slot['entry']
 
@@ -113,7 +135,7 @@ def slot_text(slot):
         conclusion = 'Итог не внесён'
     return (
         work('master'), work('dispatcher'), complaint_text,
-        entry.measures if entry else '', '\n'.join(slot.get('interventions', ())), conclusion,
+        responsible_work(slot), conclusion,
     )
 
 
@@ -150,7 +172,7 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
     sheet.row_dimensions[HEADER_ROW].height = 36
 
     wrappers = [TextWrapper(width=int(width * .86)) for width in WIDTHS[1:]]
-    empty = ('', '', 'Сведения не внесены', '—', 'Не зарегистрированы', '—')
+    empty = ('', '', 'Сведения не внесены', 'Нет записей', '—')
     expanded = []
     for day in days:
         source = [(slot['label'], slot_text(slot)) for slot in day['slots']]
@@ -170,7 +192,8 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
         for column, (value, wrapper) in enumerate(zip(values, wrappers), 2):
             cleaned = ILLEGAL_CHARACTERS_RE.sub('', value)
             cell = sheet.cell(row, column)
-            if count_lines(cleaned, wrapper) > MAX_TABLE_LINES:
+            limit = MAX_WORK_LINES if column == WORK_COLUMN else MAX_TABLE_LINES
+            if count_lines(cleaned, wrapper) > limit:
                 label = f"{day['date']:%d.%m.%Y}. {HEADERS[column - 1]}"
                 expanded.append((cell, label, cleaned))
                 preview = ' '.join(cleaned.split()[:10])[:88].rstrip() + '…'
@@ -184,7 +207,12 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
                         f"Экскаваторщики — {slot['excavator_count'] if slot['excavator_count'] is not None else 'нет сведений'}."
                         for slot in day['slots'] if slot['has_complaints']
                     )
-                cleaned = f'{preview}\nПолный текст — примечание {len(expanded)}'
+                elif column == WORK_COLUMN:
+                    preview = '\n'.join(
+                        f"{slot['label']}. {work}" for slot in day['slots']
+                        if (work := responsible_work(slot, compact=True))
+                    )
+                cleaned = ILLEGAL_CHARACTERS_RE.sub('', f'{preview}\nПолный текст — примечание {len(expanded)}')
                 write_text(cell, cleaned, color='1C5773')
             else:
                 write_text(cell, cleaned)

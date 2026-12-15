@@ -123,8 +123,8 @@ class PilotJournalTests(TestCase):
         self.assertIn('Открытие смены не зафиксировано', workbook.active['B9'].value)
         self.assertIn('Служебное закрытие 07:03', workbook.active['B9'].value)
         self.assertIn('Экскаваторщики — 0', workbook.active['D9'].value)
-        self.assertIn('=HYPERLINK', workbook.active['G9'].value)
-        self.assertEqual(workbook.active['G9'].data_type, 's')
+        self.assertIn('=HYPERLINK', workbook.active['F9'].value)
+        self.assertEqual(workbook.active['F9'].data_type, 's')
 
     def test_period_summary_counts_finished_shifts_and_identifies_an_unwritten_conclusion(self):
         self.save_entry()
@@ -235,12 +235,72 @@ class PilotJournalTests(TestCase):
         workbook = load_workbook(BytesIO(response.content))
         sheet = workbook.active
         self.assertEqual(len(workbook.worksheets), 1)
-        self.assertEqual(sheet.auto_filter.ref, 'A7:G9')
+        self.assertEqual(sheet.auto_filter.ref, 'A7:F9')
         self.assertIn('Полный текст — примечание 1', sheet['D9'].value)
         self.assertTrue(sheet['D9'].hyperlink.location.endswith('!A12'))
         full = '\n'.join(str(row[0]) for row in sheet.iter_rows(min_row=12, values_only=True))
         self.assertIn('КОНЕЦДНЕВНОЙЗАПИСИ', full)
         self.assertIn('КОНЕЦНОЧНОЙЗАПИСИ', full)
+
+    def test_many_interventions_and_measures_stay_together_across_midnight(self):
+        PilotJournalEntry.objects.create(
+            work_date=self.work_date, shift_type='night', measures='Связался с диспетчером',
+            updated_at=self.at, updated_by=self.manager.employee,
+        )
+        for index in range(37):
+            source = 'Пульт горного диспетчера' if index < 32 else 'Пульт горного мастера'
+            row = DispatcherActionLog.objects.create(
+                actor=self.manager.employee, actor_role_code='manager', duty_detail=f'{source} · Гараж',
+                action_type=DispatcherActionType.CANCEL_ASSIGNMENT, target_summary=f'Самосвал № {index + 1}',
+                reason=f'Основание{index:02}',
+            )
+            DispatcherActionLog.objects.filter(pk=row.pk).update(created_at=self.night + timedelta(minutes=index * 10))
+        page = self.client.get(self.journal_url)
+        self.assertContains(page, 'role="columnheader"', count=7)
+        self.assertContains(page, 'Все операции (37)', count=1)
+        self.assertContains(page, 'Пульт диспетчера — 32 · Пульт мастера — 5')
+        self.assertContains(page, '19:03–01:03')
+        self.assertContains(page, 'Последняя операция · Самосвал № 37')
+        self.assertContains(page, 'id="pilot-work-2026-12-05-night"', count=1)
+        self.assertContains(page, '<li data-pilot-intervention>', count=37)
+        self.assertContains(page, 'Основание36', count=1)
+        self.assertNotContains(page, 'pilot-day-group pilot-long-row')
+        self.assertEqual(page.context['summary']['interventions'], 1)
+
+        response = self.client.get(reverse('management_pilot_journal_export', query=self.period))
+        sheet = load_workbook(BytesIO(response.content)).active
+        self.assertIn('Ночь. Операций — 37 · 19:03–01:03', sheet['E9'].value)
+        self.assertIn('Меры — Связался с диспетчером', sheet['E9'].value)
+        self.assertTrue(sheet['E9'].hyperlink.location.endswith('!A12'))
+        self.assertLess(sheet.row_dimensions[9].height, 200)
+        full = '\n'.join(str(row[0]) for row in sheet.iter_rows(min_row=12, values_only=True))
+        self.assertIn('Связался с диспетчером', full)
+        for index in range(37):
+            self.assertEqual(full.count(f'Основание{index:02}'), 1)
+
+    def test_long_manual_measures_have_private_details_until_publication(self):
+        text = 'Проверили расстановку. ' * 14 + 'Связались с водителем.'
+        record = PilotJournalEntry.objects.create(
+            work_date=self.work_date, shift_type='day', measures=text,
+            updated_at=self.at, updated_by=self.manager.employee,
+        )
+        setup = reverse('management_pilot_journal_share', query=self.period)
+        self.client.post(setup, {'action': 'enable_live'})
+        url = self.client.get(setup).context['live_url']
+        guest = Client()
+        identifier = 'id="pilot-work-2026-12-05-day"'
+        self.assertContains(self.client.get(self.journal_url), identifier)
+        private = guest.get(url)
+        self.assertNotContains(private, identifier)
+        self.assertNotContains(private, 'Проверили расстановку')
+        record.publish_summary = True
+        record.save(update_fields=['publish_summary'])
+        public = guest.get(url)
+        self.assertContains(public, identifier)
+        self.assertContains(public, text)
+        day = next(item for item in public.context['days'] if item['date'] == self.work_date)
+        self.assertLessEqual(len(day['slots'][0]['measures_preview']), 100)
+        self.assertFalse(day['slots'][0]['interventions'])
 
     def test_access_validation_and_parallel_edit(self):
         self.assertEqual(Client().get(self.journal_url).status_code, 302)
@@ -300,8 +360,11 @@ class PilotJournalTests(TestCase):
         public = guest.get(url)
         for value in fields.values():
             self.assertContains(public, value)
-        self.assertContains(public, 'Контрольное вмешательство', count=1)
-        self.assertContains(public, 'Вмешательства ответственного')
+        self.assertContains(public, '<li data-pilot-intervention>', count=1)
+        self.assertContains(public, 'Контрольное вмешательство')
+        self.assertContains(public, 'Что ответственный сделал за мастера или диспетчера')
+        self.assertNotContains(public, 'Вмешательства ответственного')
+        self.assertNotContains(public, 'Меры ответственного')
         self.assertContains(public, 'Иванов Диспетчер')
         self.assertContains(public, 'Петров Горный Мастер')
         self.assertContains(public, 'Операций в пульте — 1')
@@ -310,7 +373,7 @@ class PilotJournalTests(TestCase):
         self.assertContains(public, 'Открытие смены не зафиксировано')
         self.assertNotContains(public, 'Недостаточно данных')
         self.assertNotContains(public, '<details class="pilot-evidence">')
-        self.assertContains(public, 'role="columnheader"', count=8)
+        self.assertContains(public, 'role="columnheader"', count=7)
         for private in ('Редактировать', 'Дополнить', '/reports/management/', '<form', 'csrfmiddlewaretoken'):
             self.assertNotContains(public, private)
         whole = self.client.get(reverse('management_pilot_journal', query={
@@ -384,6 +447,8 @@ class PilotJournalTests(TestCase):
         self.assertNotContains(posted, 'Петров')
         self.assertNotContains(posted, 'Дополнить')
         self.assertNotContains(posted, 'Вмешательства ответственного')
+        self.assertNotContains(posted, 'Что ответственный сделал за мастера или диспетчера')
+        self.assertNotContains(posted, 'pilot-work-detail')
         self.assertNotContains(posted, 'Сергеев В. В.')
         self.assertContains(posted, 'role="columnheader"', count=5)
         self.assertEqual(posted.headers['Referrer-Policy'], 'no-referrer')

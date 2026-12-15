@@ -1,0 +1,26 @@
+{% if brief or slot.entry.measures %}
+  {% if slot.work_details %}
+    <button class="pilot-work-open pilot-no-print" type="button" aria-haspopup="dialog"
+            popovertarget="pilot-work-{{ date|date:'Y-m-d' }}-{{ slot.kind }}">
+      {% if slot.interventions|length > 1 %}Все операции ({{ slot.interventions|length }}){% else %}Подробнее{% endif %}
+      <span class="pilot-sr-only"> за {{ date|date:'d.m.Y' }}, {{ slot.label|lower }}</span>
+    </button>
+  {% endif %}
+  {% if brief %}
+    <div><strong>{{ brief.actor|truncatechars:42 }}</strong> · {{ brief.times }}{% if slot.interventions|length == 1 and brief.sources %} · {{ brief.sources }}{% endif %}</div>
+    {% if slot.interventions|length == 1 %}
+      <div>{{ brief.title|truncatechars:100 }}</div>
+    {% else %}
+      {% if brief.sources %}<div>{{ brief.sources }}</div>{% endif %}
+      {% if brief.title %}<div>Последняя операция · {{ brief.title|truncatechars:80 }}</div>{% endif %}
+    {% endif %}
+  {% endif %}
+  {% if slot.entry.measures %}
+    <div class="pilot-work-measures"><strong>Меры</strong> · {{ slot.measures_preview }}</div>
+  {% endif %}
+  {% if slot.work_details %}
+    <span class="pilot-work-reference">Подробности за смену — после таблицы.</span>
+  {% endif %}
+{% else %}
+  <p class="pilot-empty">{% if slot.phase == 'future' %}—{% else %}Нет записей{% endif %}</p>
+{% endif %}
