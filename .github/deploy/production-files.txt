@@ -1,6 +1,3 @@
-СИСТЕМА_MVP/backend/static/css/deputy-placement-header.css
 СИСТЕМА_MVP/backend/static/css/deputy-placement-sheet.css
-СИСТЕМА_MVP/backend/static/js/deputy-mining-manager-v3.js
 СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
-СИСТЕМА_MVP/backend/templates/assignments/includes/deputy_watch_switcher.html
-СИСТЕМА_MVP/backend/templates/includes/deputy_mining_manager_header.html
+СИСТЕМА_MVP/backend/templates/shifts/_watch_shift_changes.html

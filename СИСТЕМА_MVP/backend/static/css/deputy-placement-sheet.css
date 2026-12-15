@@ -304,9 +304,8 @@
 .deputy-board-summary {
     display: flex;
     flex-wrap: wrap;
-    gap: 0 12px;
-    align-items: start;
-    justify-content: space-between;
+    gap: 0 8px;
+    align-items: center;
     min-width: 0;
     padding: 3px 8px;
     border: 1px solid var(--admin-line);
@@ -321,12 +320,49 @@
     border: 0;
 }
 
-.deputy-board-summary > .deputy-watch-shifts {
-    max-width: 100%;
-    border: 0;
+.deputy-board-summary > .deputy-watch-shifts:not([hidden]) {
+    display: contents;
 }
-.deputy-watch-shifts:has(details[open]) { flex: 1 1 100%; }
-.deputy-watch-shifts summary { min-height: 32px; padding: 6px 8px; font-size: 13px; }
+.deputy-watch-shifts summary {
+    min-height: 34px;
+    padding: 1px 8px;
+    align-content: center;
+    font-size: 13px;
+    line-height: 16px;
+    text-wrap: balance;
+}
+.deputy-watch-shifts details[open] {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-height: 34vh;
+    overflow: auto;
+}
+.deputy-watch-shifts details[open] summary {
+    background: var(--admin-green-soft);
+}
+/* Заголовки остаются в строке фильтров, под ними раскрывается только содержимое. */
+@supports selector(details::details-content) {
+    .deputy-watch-shifts details:not([hidden]) { display: contents; }
+    .deputy-watch-shifts details:not([open])::details-content { display: none; }
+    .deputy-watch-shifts summary {
+        flex: 1 1 128px;
+        max-width: max-content;
+    }
+    .deputy-watch-conflicts summary {
+        border-inline-start: 3px solid var(--deputy-shift-alert, #b83b27);
+    }
+    .deputy-watch-shifts details[open]::details-content {
+        order: 1;
+        flex: 1 1 100%;
+        min-width: 0;
+        max-height: 24vh;
+        overflow: auto;
+        border-top: 1px solid var(--admin-line);
+    }
+    .deputy-watch-shifts:has(details[open]:not([hidden]) ~ details[open]:not([hidden])) details[open]::details-content {
+        max-height: 14vh;
+    }
+}
 .deputy-filter-counts button {
     flex: 0 0 auto;
     min-width: 0;
@@ -340,6 +376,13 @@
 
 .deputy-filter-counts button.is-active { border-color: transparent; }
 .deputy-filter-counts strong { min-width: 0; padding: 0; background: transparent; font-weight: 600; }
+
+@media (min-width: 781px) and (max-width: 1440px) {
+    .deputy-board-summary { column-gap: 4px; }
+    .deputy-board-summary > .deputy-filter-counts { gap: 0; }
+    .deputy-filter-counts button { padding-inline: 5px; gap: 5px; }
+    .deputy-watch-shifts summary { padding-inline: 5px; }
+}
 
 .deputy-newcomer-trigger,
 .deputy-newcomer-filters button {
