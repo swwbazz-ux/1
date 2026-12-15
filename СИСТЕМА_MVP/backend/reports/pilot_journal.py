@@ -254,7 +254,7 @@ def edit(request, access, day, shift):
         )}
         for kind, label in SHIFT_LABELS.items() if production_shift_bounds(work_date, kind)[0] <= now
     ]
-    slots = journal_days(work_date, work_date, now=now)[0]['slots']
+    slots = journal_days(work_date, work_date, now=now, include_interventions=False)[0]['slots']
     return render(request, 'reports/pilot_journal_edit.html', {
         'slot': next(slot for slot in slots if slot['kind'] == shift),
         'saved_entry': entry, 'edit_conflict': status == 409,
@@ -288,7 +288,7 @@ def share(request, access):
         })
         return redirect(report_url('management_pilot_journal_share', period, from_daily=from_daily))
     live_link = live_links.first()
-    days = public_days(journal_days(**period, now=now))
+    days = public_days(journal_days(**period, now=now, include_interventions=False))
     submitted = request.method == 'POST'
     form = ShareForm(request.POST if submitted else None, label_suffix='')
     preview = hashlib.sha256(json.dumps(days, sort_keys=True).encode()).hexdigest()
@@ -376,7 +376,8 @@ def live(request, share_id, token):
         raise Http404
     now = timezone.now()
     day = min(PILOT_END, production_work_date(now))
-    days = public_days(journal_days(PILOT_START, day, now=now), include_report=True) if day >= PILOT_START else []
+    days = (public_days(journal_days(PILOT_START, day, now=now, include_interventions=False), include_report=True)
+            if day >= PILOT_START else [])
     return render_guest(request, {'live': True, 'days': mark_public_complaint_counts(days),
                                   'has_public_report': any(slot['published'] for day in days for slot in day['slots']),
                                   'date_from': PILOT_START, 'date_to': max(PILOT_START, day),

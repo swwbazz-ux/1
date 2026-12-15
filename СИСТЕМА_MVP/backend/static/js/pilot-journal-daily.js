@@ -46,7 +46,12 @@
                     paragraphs.push(label.innerText + " — " + label.nextElementSibling.innerText);
                 }
             } else {
-                paragraphs.push(...[...shift.querySelectorAll("p")].map(item => item.innerText));
+                paragraphs.push(...[...shift.querySelectorAll(":scope > p")].map(item => item.innerText));
+            }
+            const interventions = shift.querySelectorAll("[data-pilot-intervention]");
+            if (interventions.length) {
+                paragraphs.push("Вмешательства ответственного");
+                paragraphs.push(...Array.from(interventions, item => item.textContent.trim()));
             }
         }
         paragraphs.push("", report.querySelector(".pilot-issued").innerText);

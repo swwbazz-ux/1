@@ -40,7 +40,7 @@ from shifts.services import (
 )
 from trips.dispatcher_header import build_dispatcher_header_context
 from trips.dispatcher_downtime_projection import format_dispatcher_downtime_duration
-from trips.dispatcher_duty import log_dispatcher_action
+from trips.dispatcher_duty import INTERVENTION_ROLES, log_dispatcher_action
 from trips.tablet_control import get_control_shift, is_tablet_master_request
 from trips.models import (
     DispatcherActionLog,
@@ -3068,6 +3068,12 @@ def dispatcher_action_title(action):
 
 def dispatcher_shift_action_rows(filters):
     production_start, production_end = production_day_bounds(filters['date'])
+    role_labels = {
+        **dict.fromkeys(INTERVENTION_ROLES, 'вмешательство'),
+        'dispatcher': 'действие диспетчера',
+        'mining_master': 'действие мастера',
+        'observer': 'режим управления',
+    }
     actions = DispatcherActionLog.objects.select_related(
         'actor',
         'trip',
@@ -3081,13 +3087,13 @@ def dispatcher_shift_action_rows(filters):
             'time': action.created_at,
             'time_display': timezone.localtime(action.created_at).strftime('%H:%M'),
             'type': 'dispatcher',
-            'type_label': 'действие',
+            'type_label': role_labels.get(action.actor_role_code, 'роль не записана'),
             'status': dispatcher_action_status(action),
             'title': dispatcher_action_title(action),
             'summary': action.target_summary,
             'reason': action.reason or '-',
             'equipment': str(action.trip.truck) if action.trip else '-',
-            'actor': action.actor.full_name if action.actor else '-',
+            'actor': 'Автор не подтверждён' if action.actor_role_code == 'observer' else action.actor.full_name,
             'route': dispatcher_trip_route(action.trip) if action.trip else '-',
             'volume': format_volume(action.trip.volume_m3) + ' м3' if action.trip and action.trip.volume_m3 else '-',
         }

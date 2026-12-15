@@ -8,13 +8,14 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.page import PageMargins
 
 
 HEADERS = ('Дата', 'Горные мастера', 'Горные диспетчеры', 'Жалобы водителей и экскаваторщиков',
-           'Меры ответственного', 'Итог дня')
-WIDTHS = (15, 33, 33, 33, 30, 34)
+           'Меры ответственного', 'Вмешательства ответственного', 'Итог дня')
+WIDTHS = (15, 29, 29, 27, 24, 34, 29)
 HEADER_ROW = 7
 MAX_TABLE_LINES = 24
 
@@ -46,14 +47,14 @@ def emphasize_role_status(cell, source, index):
 
 def append_long_notes(sheet, expanded):
     start = sheet.max_row + 2
-    sheet.merge_cells(start_row=start, start_column=1, end_row=start, end_column=6)
+    sheet.merge_cells(start_row=start, start_column=1, end_row=start, end_column=len(HEADERS))
     write_text(sheet.cell(start, 1), 'Подробные записи', bold=True)
     sheet.row_dimensions[start].height = 23
     wrapper = TextWrapper(width=124)
     for number, (table_cell, label, content) in enumerate(expanded, 1):
         header_row = sheet.max_row + 1
         table_cell.hyperlink = Hyperlink(ref=table_cell.coordinate, location=f"'Журнал испытаний'!A{header_row}")
-        sheet.merge_cells(start_row=header_row, start_column=1, end_row=header_row, end_column=6)
+        sheet.merge_cells(start_row=header_row, start_column=1, end_row=header_row, end_column=len(HEADERS))
         heading = sheet.cell(header_row, 1)
         write_text(heading, f'Примечание {number}. {label}', bold=True)
         heading.fill = PatternFill('solid', fgColor='E8EFF4')
@@ -62,7 +63,7 @@ def append_long_notes(sheet, expanded):
         for offset in range(0, len(lines), 20):
             group = lines[offset:offset + 20]
             row = sheet.max_row + 1
-            sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
+            sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=len(HEADERS))
             write_text(sheet.cell(row, 1), '\n'.join(group))
             sheet.row_dimensions[row].height = 14 * len(group) + 10
 
@@ -106,7 +107,7 @@ def slot_text(slot):
         conclusion = 'Итог не внесён'
     return (
         work('master'), work('dispatcher'), complaint_text,
-        entry.measures if entry else '', conclusion,
+        entry.measures if entry else '', '\n'.join(slot.get('interventions', ())), conclusion,
     )
 
 
@@ -125,7 +126,7 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
         (f'Период с {date_from:%d.%m.%Y} по {date_to:%d.%m.%Y}', 11, True, 19),
         ('Ответственный за опытную эксплуатацию — Сергеев В. В.', 10, False, 17),
         (f'Сформировано {generated_at:%d.%m.%Y %H:%M} (Владивосток). '
-         'Смены и операции — из ЕКИС. Пояснения, жалобы, меры и итоги внесены вручную.', 10, False, 20),
+         'Смены, операции, вмешательства — из ЕКИС. Жалобы, меры и итоги — вручную.', 10, False, 20),
     )
     for row, (text, size, bold, height) in enumerate(title_lines, 1):
         sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=len(HEADERS))
@@ -136,14 +137,14 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
 
     for column, heading in enumerate(HEADERS, 1):
         cell = sheet.cell(HEADER_ROW, column, heading)
-        cell.fill = PatternFill('solid', fgColor='E8EFF4' if column != 6 else 'EEE8D8')
+        cell.fill = PatternFill('solid', fgColor='EEE8D8' if column == len(HEADERS) else 'E8EFF4')
         cell.font = Font(name='Arial', color=ink, size=11, bold=True)
         cell.alignment = Alignment(vertical='center', wrap_text=True, indent=1)
         cell.border = Border(bottom=line, top=line)
     sheet.row_dimensions[HEADER_ROW].height = 36
 
     wrappers = [TextWrapper(width=int(width * .86)) for width in WIDTHS[1:]]
-    empty = ('', '', 'Сведения не внесены', '—', '—')
+    empty = ('', '', 'Сведения не внесены', '—', 'Не зарегистрированы', '—')
     expanded = []
     for day in days:
         source = [(slot['label'], slot_text(slot)) for slot in day['slots']]
@@ -186,12 +187,12 @@ def journal_workbook_response(days, date_from, date_to, generated_at):
             cell.border = Border(bottom=line)
             line_counts.append(count_lines(cleaned, wrapper))
         sheet.row_dimensions[row].height = max(48, 14 * max(line_counts) + 10)
-        sheet.cell(row, 6).fill = PatternFill('solid', fgColor='F6F2E8')
+        sheet.cell(row, len(HEADERS)).fill = PatternFill('solid', fgColor='F6F2E8')
 
-    for column, width in zip('ABCDEF', WIDTHS):
-        sheet.column_dimensions[column].width = width
+    for column, width in enumerate(WIDTHS, 1):
+        sheet.column_dimensions[get_column_letter(column)].width = width
     sheet.freeze_panes = f'B{HEADER_ROW + 1}'
-    sheet.auto_filter.ref = f'A{HEADER_ROW}:F{sheet.max_row}'
+    sheet.auto_filter.ref = f'A{HEADER_ROW}:{get_column_letter(len(HEADERS))}{sheet.max_row}'
     if expanded:
         append_long_notes(sheet, expanded)
     sheet.print_title_rows = f'{HEADER_ROW}:{HEADER_ROW}'

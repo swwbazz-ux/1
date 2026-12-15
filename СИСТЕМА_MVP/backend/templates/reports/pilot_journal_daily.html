@@ -3,7 +3,7 @@
 {% block title %}Доклад о ходе испытаний{% endblock %}
 {% block extra_head %}
 {{ block.super }}
-<script data-management-tab-script defer src="{% static 'js/pilot-journal-daily.js' %}?v=3"></script>
+<script data-management-tab-script defer src="{% static 'js/pilot-journal-daily.js' %}?v=4"></script>
 {% endblock %}
 {% block journal_content %}
 <div class="pilot-controls pilot-daily-tools pilot-no-print">
@@ -49,6 +49,12 @@
         <dt>Горный диспетчер</dt><dd>{% if slot.entry.dispatcher_note %}{{ slot.entry.dispatcher_note }}<br>{% endif %}<span class="pilot-auto-line">{{ slot.dispatcher_evidence.brief|default:slot.dispatcher_evidence.label }} (ЕКИС).{% if slot.last_operation %} Последняя в {{ slot.last_operation }}.{% endif %}</span></dd>
         <dt>Жалобы</dt><dd>{% if slot.has_complaints %}{% if slot.driver_count == 0 and slot.excavator_count == 0 and not slot.entry.complaints %}Жалоб нет.{% else %}Водители — {{ slot.driver_count|default_if_none:"нет сведений" }}. Экскаваторщики — {{ slot.excavator_count|default_if_none:"нет сведений" }}.{% endif %}{% if slot.entry.complaints %}<br>{{ slot.entry.complaints }}{% endif %}{% else %}Сведения не внесены.{% endif %}</dd>
       </dl>
+    {% endif %}
+    {% if slot.interventions %}
+      <div class="pilot-shift-interventions">
+        <strong>Вмешательства ответственного</strong>
+        {% include 'reports/includes/pilot_journal_interventions.html' with events=slot.interventions only %}
+      </div>
     {% endif %}
   </section>
   {% endfor %}

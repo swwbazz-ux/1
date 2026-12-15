@@ -1,0 +1,12 @@
+{% if events|length == 1 %}
+  <p class="pilot-note" data-pilot-intervention>{{ events.0 }}</p>
+{% elif events %}
+  <details class="pilot-evidence">
+    <summary>Операций — {{ events|length }}</summary>
+    <ul class="pilot-trace">
+      {% for event in events %}<li data-pilot-intervention>{{ event }}</li>{% endfor %}
+    </ul>
+  </details>
+{% else %}
+  <p class="pilot-empty">Не зарегистрированы</p>
+{% endif %}

@@ -8,6 +8,7 @@
       <th scope="col" role="columnheader" class="pilot-complaint-col">Жалобы водителей и экскаваторщиков</th>
       {% if not public %}
         <th scope="col" role="columnheader">Меры ответственного</th>
+        <th scope="col" role="columnheader">Вмешательства ответственного</th>
         <th scope="col" role="columnheader" class="pilot-conclusion">Итог дня</th>
       {% elif has_public_report %}
         <th scope="col" role="columnheader" class="pilot-conclusion">Итог и меры</th>
@@ -56,6 +57,9 @@
           {% if not public %}
             <td role="cell" data-label="Меры ответственного">
               {% if slot.entry.measures %}<p class="pilot-note">{{ slot.entry.measures }}</p>{% else %}<p class="pilot-empty">—</p>{% endif %}
+            </td>
+            <td role="cell" data-label="Вмешательства ответственного">
+              {% include 'reports/includes/pilot_journal_interventions.html' with events=slot.interventions only %}
             </td>
             <td role="cell" class="pilot-conclusion" data-label="Итог дня">
               {% if slot.entry.conclusion %}<p class="pilot-note">{{ slot.entry.conclusion }}</p>

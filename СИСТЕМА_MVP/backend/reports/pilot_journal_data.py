@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from assignments.models import HaulAssignment
@@ -13,11 +13,13 @@ from core.production_time import (
     assigned_shift_open_bounds,
     business_localtime,
     production_shift_bounds,
+    production_shift_context,
     production_work_date_for_shift,
 )
 from shifts.models import EmployeeShift, ShiftType
+from trips.dispatcher_duty import INTERVENTION_ROLES
 from trips.dispatcher_header import dispatcher_shift_queryset
-from trips.models import DispatcherActionType, DispatcherDutyTracking, DispatcherDutyWindow
+from trips.models import DispatcherActionLog, DispatcherActionType, DispatcherDutyTracking, DispatcherDutyWindow
 from users.models import EmployeeAccess
 
 from .dispatcher_duty import operations
@@ -78,11 +80,14 @@ def master_assignment_counts(masters, now):
     # Эти роли могут менять расстановку через пульт без смены мастера.
     # У назначения нет поля с ролью автора, поэтому сомнительную запись пропускаем.
     other_access = EmployeeAccess.objects.filter(
-        employee_id__in=by_employee, role__code__in=('admin', 'manager', 'dispatcher'),
+        employee_id__in=by_employee, role__code__in=(*INTERVENTION_ROLES, 'dispatcher'),
     ).values_list('employee_id', flat=True)
+    intervention = DispatcherActionLog.objects.filter(
+        haul_assignment_id=OuterRef('pk'), actor_role_code__in=(*INTERVENTION_ROLES, 'observer'),
+    )
     for employee_id, at in HaulAssignment.objects.filter(
         assigned_by_id__in=by_employee, assigned_at__range=(first, now),
-    ).exclude(assigned_by_id__in=other_access).values_list('assigned_by_id', 'assigned_at'):
+    ).exclude(assigned_by_id__in=other_access).filter(~Exists(intervention)).values_list('assigned_by_id', 'assigned_at'):
         if any(opened <= at and (closed is None or at < closed) for opened, closed in other_shifts[employee_id]):
             continue
         owners = [
@@ -162,7 +167,23 @@ def role_evidence(shifts, activity, phase, *, covered=False):
     return {'code': 'unknown', 'label': 'Недостаточно данных'}
 
 
-def journal_days(date_from, date_to, *, now=None):
+def recorded_interventions(date_from, date_to, now):
+    start, _ = production_shift_bounds(date_from, ShiftType.DAY)
+    _, end = production_shift_bounds(date_to, ShiftType.NIGHT)
+    rows = (DispatcherActionLog.objects.filter(
+        actor_role_code__in=INTERVENTION_ROLES, created_at__gte=start, created_at__lt=end, created_at__lte=now,
+    ).select_related('actor').order_by('created_at', 'pk'))
+    result = defaultdict(list)
+    for row in rows:
+        shift = production_shift_context(row.created_at)
+        result[(shift.production_date, shift.shift_type)].append(
+            ' · '.join(filter(None, (clock(row.created_at), row.actor.full_name,
+                                   row.target_summary, row.duty_detail, row.reason))),
+        )
+    return result
+
+
+def journal_days(date_from, date_to, *, now=None, include_interventions=True):
     now = now or timezone.now()
     start, _ = assigned_shift_open_bounds(date_from, ShiftType.DAY)
     _, end = assigned_shift_open_bounds(date_to, ShiftType.NIGHT)
@@ -171,6 +192,7 @@ def journal_days(date_from, date_to, *, now=None):
     masters = list(mining_master_reporting_shift_queryset().filter(**bounds).order_by('opened_at', 'pk'))
     tracking = DispatcherDutyTracking.objects.filter(pk=1).values_list('started_at', flat=True).first()
     dispatcher_details, dispatcher_counts, last_operations = dispatcher_observations(dispatchers, now, tracking)
+    interventions = recorded_interventions(date_from, date_to, now) if include_interventions else {}
     last = min(now, max((shift.closed_at or now for shift in masters), default=now))
     master_counts = master_assignment_counts(masters, last)
     screen_seen, tablet_minutes = master_observations(masters, now)
@@ -224,6 +246,7 @@ def journal_days(date_from, date_to, *, now=None):
                 'label': label,
                 'editable': begins <= now,
                 'phase': phase,
+                'interventions': interventions.get(key, ()),
                 'master_evidence': role_evidence(master_shifts[key], master_action, phase),
                 'dispatcher_evidence': role_evidence(
                     dispatcher_shifts[key], dispatcher_action, phase,
@@ -243,7 +266,9 @@ def journal_days(date_from, date_to, *, now=None):
             '\n'.join(getattr(entry, field) for entry in notes)
             for field in ('master_note', 'dispatcher_note', 'complaints', 'measures', 'conclusion')
         )
-        long_text = any(len(text) > 800 or text.count('\n') > 20 for text in columns)
+        long_text = any(len(text) > 800 or text.count('\n') > 20 for text in columns) or any(
+            sum(map(len, slot['interventions'])) > 800 for slot in slots
+        )
         days.append({
             'date': day, 'slots': slots, 'long_text': long_text,
             'has_complaints': any(slot['has_complaints'] for slot in slots),

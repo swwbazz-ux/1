@@ -22,6 +22,14 @@ WINDOW_VALIDITY = {WindowState.VISIBLE: ONLINE_WINDOW, WindowState.HIDDEN: BACKG
 SESSION_LOGOUT = UUID(int=0)
 FOREGROUND_HEARTBEAT = UUID(int=1)
 DUTY_PAGE_PREFIXES = ('/dispatcher/', '/reports/')
+INTERVENTION_ROLES = ('admin', 'manager', 'site_manager')
+
+
+def workplace_actor_access(request, access):
+    """Return the signed-in controller when a request uses a verified control link."""
+    if getattr(request, 'observer_control', False):
+        return getattr(request, 'observer_actor_access', None) or access
+    return access
 
 
 def recorder_shift_id(request, state, *, page_path=None):
@@ -145,16 +153,28 @@ def record_dispatcher_logout(request):
 
 def log_dispatcher_action(*, actor, action_type, target_summary, trip=None, shift=None, haul_assignment=None,
                           reason='', request=None, access=None, duty_detail=''):
-    role = access.role.code if access else ''
-    if request is not None and getattr(request, 'observer_mode', False):
+    actual_access = workplace_actor_access(request, access)
+    role = actual_access.role.code if actual_access else ''
+    if getattr(request, 'observer_control', False) and getattr(request, 'observer_actor_access', None):
+        actor = actual_access.employee
+    elif getattr(request, 'observer_mode', False):
         role = 'observer'
     duty = None
     if role == 'dispatcher':
         now = timezone.now()
         duty = (dispatcher_shift_queryset(open_only=False).filter(employee=actor, opened_at__lte=now)
                 .filter(Q(closed_at__isnull=True) | Q(closed_at__gte=now)).order_by('-opened_at').first())
+    if role in INTERVENTION_ROLES:
+        path = getattr(request, 'path', '')
+        if path.startswith('/mining-master/'):
+            source = 'Пульт горного мастера'
+        elif path.startswith('/dispatcher/'):
+            source = 'Пульт горного диспетчера'
+        else:
+            source = ''
+        duty_detail = ' · '.join(filter(None, (source, duty_detail)))
     return DispatcherActionLog.objects.create(
         actor=actor, action_type=action_type, target_summary=target_summary, trip=trip, shift=shift,
         haul_assignment=haul_assignment, reason=str(reason or '').strip(), actor_role_code=role,
-        duty_shift=duty, duty_detail=duty_detail if role == 'dispatcher' else '',
+        duty_shift=duty, duty_detail=duty_detail if role in ('dispatcher', *INTERVENTION_ROLES) else '',
     )

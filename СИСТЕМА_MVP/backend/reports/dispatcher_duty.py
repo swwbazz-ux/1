@@ -215,7 +215,7 @@ def operations(start, end, tracking, shifts):
         staff_shifts[shift.employee_id].append(shift)
     if tracking and start < tracking:
         other = EmployeeAccess.objects.filter(employee_id__in=staff_shifts.keys(),
-            role__code__in=['admin', 'manager', 'mining_master']).values_list('employee_id', flat=True)
+            role__code__in=['admin', 'manager', 'site_manager', 'mining_master']).values_list('employee_id', flat=True)
         eligible |= Q(actor_role_code='', created_at__lt=tracking, actor_id__in=set(staff_shifts).difference(other))
     actions = list(rows.filter(eligible).select_related('actor').order_by('created_at', 'pk'))
     previous_complexes = defaultdict(set)

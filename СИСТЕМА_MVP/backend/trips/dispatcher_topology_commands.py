@@ -37,6 +37,7 @@ from .dispatcher_guards import (
     dispatcher_json_payload,
     dispatcher_shift_required_response,
 )
+from .dispatcher_duty import workplace_actor_access
 from .tablet_control import get_control_shift
 from .loading_source import loading_fields_label, missing_excavator_loading_fields
 from .models import DispatcherActionType
@@ -128,10 +129,12 @@ def execute_dispatcher_move_excavator(
         recorded_at=getattr(request, 'field_verified_occurred_at', None),
         action_logger=partial(action_logger, request=request),
         equipment_label=equipment_label,
+        assigned_by=workplace_actor_access(request, access).employee,
     )
 
 
-def apply_dispatcher_move_excavator(access, payload, *, shift, now, recorded_at, action_logger, equipment_label):
+def apply_dispatcher_move_excavator(access, payload, *, shift, now, recorded_at, action_logger, equipment_label,
+                                    assigned_by=None):
     try:
         client_action_id, signature, repeated_response = begin_client_action(
             employee=access.employee,
@@ -189,7 +192,7 @@ def apply_dispatcher_move_excavator(access, payload, *, shift, now, recorded_at,
             for current_assignment in current_assignments:
                 assignment, _ = schedule_haul_release(
                     truck=current_assignment.truck,
-                    assigned_by=access.employee,
+                    assigned_by=assigned_by or access.employee,
                     now=now,
                     recorded_at=recorded_at,
                     expected_state_id=current_assignment.id,
@@ -238,7 +241,7 @@ def apply_dispatcher_move_excavator(access, payload, *, shift, now, recorded_at,
 
 
 @transaction.atomic
-def change_complex_truck_assignments(payload, *, employee, now, action_logger, equipment_label):
+def change_complex_truck_assignments(payload, *, access, assigned_by, now, action_logger, equipment_label):
     active_excavators = Equipment.objects.select_for_update(of=('self',)).filter(
         equipment_type__name__icontains='Экскаватор', is_active=True,
         excavator_placement__zone=ExcavatorPlacement.Zone.ACTIVE,
@@ -275,7 +278,7 @@ def change_complex_truck_assignments(payload, *, employee, now, action_logger, e
     new_assignments = []
     for assignment in assignments:
         result, _ = schedule_haul_assignment(
-            truck=assignment.truck, excavator=destination, assigned_by=employee,
+            truck=assignment.truck, excavator=destination, assigned_by=assigned_by,
             now=now, expected_state_id=assignment.id,
         )
         new_assignments.append(result)
@@ -289,7 +292,7 @@ def change_complex_truck_assignments(payload, *, employee, now, action_logger, e
         }
     verb = 'возвращены' if returning else 'переведены'
     action_logger(
-        actor=employee,
+        actor=access.employee, access=access,
         action_type=DispatcherActionType.CANCEL_ASSIGNMENT,
         target_summary=f'{equipment_label(origin)} → {equipment_label(destination)}: {verb} самосвалы ({len(new_assignments)})',
     )
@@ -327,10 +330,13 @@ def execute_dispatcher_assign_truck(
         recorded_at=getattr(request, 'field_verified_occurred_at', None),
         action_logger=partial(action_logger, request=request),
         equipment_label=equipment_label,
+        assigned_by=workplace_actor_access(request, access).employee,
     )
 
 
-def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, action_logger, equipment_label):
+def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, action_logger, equipment_label,
+                                 assigned_by=None):
+    assigned_by = assigned_by or access.employee
     action = payload.get('action')
     action_type = 'dispatcher_assign_truck'
     if action == 'transfer_complex':
@@ -359,7 +365,7 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
             return JsonResponse({'ok': False, 'error': 'Выберите действующий комплекс.'}, status=400)
         try:
             count, state = change_complex_truck_assignments(
-                payload, employee=access.employee, now=now,
+                payload, access=access, assigned_by=assigned_by, now=now,
                 action_logger=action_logger, equipment_label=equipment_label,
             )
         except ExcavatorLoadingSettingsRequired as error:
@@ -393,7 +399,7 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
             for current_assignment in current_assignments:
                 assignment, _ = schedule_haul_release(
                     truck=current_assignment.truck,
-                    assigned_by=access.employee,
+                    assigned_by=assigned_by,
                     now=now,
                     recorded_at=recorded_at,
                     expected_state_id=current_assignment.id,
@@ -441,7 +447,7 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
         try:
             assignment, created = schedule_haul_release(
                 truck=truck,
-                assigned_by=access.employee,
+                assigned_by=assigned_by,
                 now=now,
                 recorded_at=recorded_at,
                 expected_state_id=expected_state_id,
@@ -453,6 +459,7 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
             action_type=DispatcherActionType.CANCEL_ASSIGNMENT,
             target_summary=f'{equipment_label(truck)} снят с комплекса и возвращен в гараж',
             duty_detail=assignment_duty_detail(truck, expected_state_id, None, created),
+            haul_assignment=assignment,
         )
         response_payload = {
             'ok': True,
@@ -496,7 +503,7 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
         placement = ExcavatorPlacement.objects.create(excavator=excavator)
     if placement.zone != ExcavatorPlacement.Zone.ACTIVE:
         placement.zone = ExcavatorPlacement.Zone.ACTIVE
-        placement.changed_by = access.employee
+        placement.changed_by = assigned_by
         placement.save(update_fields=['zone', 'changed_by', 'changed_at'])
         if recorded_at is not None:
             ExcavatorPlacement.objects.filter(pk=placement.pk).update(changed_at=recorded_at)
@@ -505,7 +512,7 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
         assignment, created = schedule_haul_assignment(
             truck=truck,
             excavator=excavator,
-            assigned_by=access.employee,
+            assigned_by=assigned_by,
             now=now,
             recorded_at=recorded_at,
             expected_state_id=expected_state_id,

@@ -117,8 +117,8 @@ class PilotJournalTests(TestCase):
         self.assertIn('Жалобы', workbook.active['D7'].value)
         self.assertIn('Минут с действиями на планшете: 1.', workbook.active['B9'].value)
         self.assertIn('Экскаваторщики — 0', workbook.active['D9'].value)
-        self.assertIn('=HYPERLINK', workbook.active['F9'].value)
-        self.assertEqual(workbook.active['F9'].data_type, 's')
+        self.assertIn('=HYPERLINK', workbook.active['G9'].value)
+        self.assertEqual(workbook.active['G9'].data_type, 's')
 
     def test_period_summary_counts_finished_shifts_and_identifies_an_unwritten_conclusion(self):
         self.save_entry()
@@ -213,7 +213,7 @@ class PilotJournalTests(TestCase):
         workbook = load_workbook(BytesIO(response.content))
         sheet = workbook.active
         self.assertEqual(len(workbook.worksheets), 1)
-        self.assertEqual(sheet.auto_filter.ref, 'A7:F9')
+        self.assertEqual(sheet.auto_filter.ref, 'A7:G9')
         self.assertIn('Полный текст — примечание 1', sheet['D9'].value)
         self.assertTrue(sheet['D9'].hyperlink.location.endswith('!A12'))
         full = '\n'.join(str(row[0]) for row in sheet.iter_rows(min_row=12, values_only=True))
@@ -263,11 +263,20 @@ class PilotJournalTests(TestCase):
         self.assertRedirects(self.client.post(entry_url, {'revision': 1, 'publish_summary': 'on', **fields}), daily_url)
 
         self.assertEqual(self.client.get(setup).context['live_url'], url)
+        intervention = DispatcherActionLog.objects.create(
+            actor=self.manager.employee, actor_role_code='manager',
+            action_type=DispatcherActionType.CANCEL_ASSIGNMENT, target_summary='Контрольное вмешательство',
+        )
+        DispatcherActionLog.objects.filter(pk=intervention.pk).update(created_at=self.night + timedelta(hours=6))
+        self.assertContains(self.client.get(daily_url), 'Контрольное вмешательство')
+        self.assertContains(self.client.get(self.journal_url), 'Контрольное вмешательство')
         public = guest.get(url)
         self.assertContains(public, fields['conclusion'])
         self.assertContains(public, fields['measures'])
         self.assertNotContains(public, fields['master_note'])
         self.assertNotContains(public, fields['complaints'])
+        self.assertNotContains(public, 'Контрольное вмешательство')
+        self.assertNotContains(public, 'Вмешательства ответственного')
         self.assertNotContains(public, 'Редактировать')
         self.assertEqual(guest.post(url).status_code, 405)
         self.client.post(entry_url, {'revision': 2, **fields})

@@ -1,13 +1,16 @@
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 from django.test import TestCase
+from django.urls import reverse
 
-from assignments.models import HaulAssignment
+from assignments.models import ExcavatorPlacement, HaulAssignment
 from assignments.tablet_usage import TABLET_FOREGROUND, TABLET_INTERACTION
 from core.production_time import BUSINESS_TIME_ZONE
-from references.models import Equipment, EquipmentType
+from references.models import DumpPoint, Equipment, EquipmentType, RockType
 from shifts.models import EmployeeShift
 from trips.models import DispatcherActionLog, DispatcherActionType, DispatcherDutyTracking, DispatcherDutyWindow
+from users.live_monitor import OBSERVER_MODE_CONTROL, create_observer_token
 from users.models import Employee, EmployeeAccess, Role
 
 from .pilot_journal_data import journal_days, public_days
@@ -103,8 +106,96 @@ class PilotJournalEvidenceTests(TestCase):
         HaulAssignment.objects.filter(pk=assignment.pk).update(assigned_at=self.morning + timedelta(hours=2))
         day, _ = self.slots(self.morning + timedelta(hours=8))
         self.assertEqual(day['master_evidence']['brief'], 'Изменений назначений — 1')
+        control_log = DispatcherActionLog.objects.create(
+            actor=self.employee, actor_role_code='observer', haul_assignment=assignment,
+            action_type=DispatcherActionType.CANCEL_ASSIGNMENT, target_summary='Старая операция управления',
+        )
+        day, _ = self.slots(self.morning + timedelta(hours=8))
+        self.assertEqual(day['master_evidence']['code'], 'opening')
+        self.assertFalse(day['interventions'])
+        control_log.delete()
         role, _ = Role.objects.get_or_create(code='manager', defaults={'name': 'Руководитель'})
         EmployeeAccess.objects.create(employee=self.employee, role=role, access_code='333333',
                                       status=EmployeeAccess.Status.ACTIVATED)
         day, _ = self.slots(self.morning + timedelta(hours=8))
         self.assertEqual(day['master_evidence']['code'], 'opening')
+
+
+class PilotInterventionCommandTests(TestCase):
+    morning = datetime(2026, 12, 9, 7, tzinfo=BUSINESS_TIME_ZONE)
+
+    @classmethod
+    def setUpTestData(cls):
+        for code, name in [('admin', 'Администратор проверки'),
+                           ('dispatcher', 'Диспетчер проверки'), ('mining_master', 'Мастер проверки')]:
+            role, _ = Role.objects.get_or_create(code=code, defaults={'name': code})
+            employee = Employee.objects.create(full_name=name, status=Employee.Status.ACTIVE)
+            access = EmployeeAccess.objects.create(employee=employee, role=role, access_code='123456',
+                                                   status=EmployeeAccess.Status.ACTIVATED)
+            setattr(cls, code, access)
+            if code != 'admin':
+                EmployeeShift.objects.create(employee=employee, workplace_code=code, shift_type='day',
+                                             opened_at=cls.morning)
+        truck_kind, _ = EquipmentType.objects.get_or_create(name='Самосвал')
+        excavator_kind, _ = EquipmentType.objects.get_or_create(name='Экскаватор')
+        cls.truck = Equipment.objects.create(equipment_type=truck_kind, garage_number='71')
+        cls.excavator = Equipment.objects.create(equipment_type=excavator_kind, garage_number='72')
+        ExcavatorPlacement.objects.create(
+            excavator=cls.excavator, zone=ExcavatorPlacement.Zone.ACTIVE,
+            loading_horizon='135', loading_block='1',
+            work_rock_type=RockType.objects.create(name='Руда испытаний'),
+            work_dump_point=DumpPoint.objects.create(name='Пункт испытаний'),
+        )
+
+    def assign(self, route, access, *, control=False):
+        url = reverse(route)
+        kwargs = {}
+        if control:
+            kwargs['HTTP_X_OBSERVER_TOKEN'] = create_observer_token(
+                actor_access=self.admin, target_access=access, mode=OBSERVER_MODE_CONTROL,
+            )
+        else:
+            session = self.client.session
+            session['employee_access_id'] = access.pk
+            session.save()
+        payload = {'action': 'assign', 'client_action_id': 'pilot-audit-1', 'truck_id': self.truck.pk,
+                   'excavator_id': self.excavator.pk, 'expected_assignment_state_id': 0}
+        now = self.morning + timedelta(minutes=45)
+        with patch('django.utils.timezone.now', return_value=now):
+            response = self.client.post(url, payload, content_type='application/json', **kwargs)
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertTrue(response.json()['created'])
+            retry = self.client.post(url, payload, content_type='application/json', **kwargs)
+            self.assertEqual(retry.json()['assignment_id'], response.json()['assignment_id'])
+        return journal_days(self.morning.date(), self.morning.date(), now=now)[0]['slots'][0]
+
+    def assert_intervention(self, slot, source):
+        row = DispatcherActionLog.objects.get()
+        self.assertEqual((row.actor_id, row.actor_role_code, row.duty_shift_id), (self.admin.employee_id, 'admin', None))
+        self.assertEqual(HaulAssignment.objects.get().assigned_by_id, self.admin.employee_id)
+        self.assertEqual(len(slot['interventions']), 1)
+        for value in ('07:45', self.admin.employee.full_name, source, self.truck.garage_number):
+            self.assertIn(value, slot['interventions'][0])
+        self.assertEqual(slot['dispatcher_evidence']['code'], 'opening')
+        self.assertEqual(slot['master_evidence']['code'], 'opening')
+
+    def test_admin_assigning_from_own_dispatcher_access(self):
+        self.assert_intervention(self.assign('dispatcher_assign_truck', self.admin), 'Пульт горного диспетчера')
+
+    def test_admin_assigning_in_signed_dispatcher_control(self):
+        self.assert_intervention(self.assign('dispatcher_assign_truck', self.dispatcher, control=True),
+                                 'Пульт горного диспетчера')
+
+    def test_admin_assigning_in_signed_master_control(self):
+        self.assert_intervention(self.assign('mining_master_assign_truck', self.mining_master, control=True),
+                                 'Пульт горного мастера')
+
+    def test_dispatcher_assignment_remains_in_own_shift(self):
+        slot = self.assign('dispatcher_assign_truck', self.dispatcher)
+        self.assertEqual(slot['dispatcher_evidence']['brief'], 'Операций — 1')
+        self.assertFalse(slot['interventions'])
+
+    def test_master_assignment_remains_in_own_shift(self):
+        slot = self.assign('mining_master_assign_truck', self.mining_master)
+        self.assertEqual(slot['master_evidence']['brief'], 'Изменений назначений — 1')
+        self.assertFalse(slot['interventions'])

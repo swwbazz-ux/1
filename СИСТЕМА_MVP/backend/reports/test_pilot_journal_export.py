@@ -24,7 +24,8 @@ class PilotJournalExportTests(SimpleTestCase):
             measures='Передана заявка', conclusion='Ожидается ответ',
         )
         slots = [
-            dict(common, label='День', entry=entry, driver_count=0, excavator_count=0, has_complaints=True),
+            dict(common, label='День', entry=entry, driver_count=0, excavator_count=0, has_complaints=True,
+                 interventions=['09:27 · Администратор · Самосвал возвращён в гараж']),
             dict(common, label='Ночь', entry=None),
         ]
         response = journal_workbook_response(
@@ -37,4 +38,6 @@ class PilotJournalExportTests(SimpleTestCase):
         self.assertIn('Водители — 0', sheet['D8'].value)
         self.assertEqual(sheet['E7'].value, 'Меры ответственного')
         self.assertEqual(sheet['E8'].value, 'День. Передана заявка')
-        self.assertEqual(sheet['F8'].value, 'День. Ожидается ответ\nНочь. Итог не внесён')
+        self.assertEqual(sheet['F7'].value, 'Вмешательства ответственного')
+        self.assertEqual(sheet['F8'].value, 'День. 09:27 · Администратор · Самосвал возвращён в гараж')
+        self.assertEqual(sheet['G8'].value, 'День. Ожидается ответ\nНочь. Итог не внесён')

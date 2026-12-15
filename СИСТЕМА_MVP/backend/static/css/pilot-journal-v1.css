@@ -204,7 +204,7 @@
             grid-template-columns: 110px 72px repeat(var(--pilot-content-columns), minmax(0, 1fr));
         }
         .pilot-table-published { --pilot-content-columns: 4; }
-        .pilot-table-internal { --pilot-content-columns: 5; }
+        .pilot-table-internal { --pilot-content-columns: 6; }
         .pilot-table :is(thead, tbody) {
             display: grid;
             grid-column: 1 / -1;
@@ -274,6 +274,8 @@
 .pilot-document .pilot-verdict-missing, .pilot-document .pilot-pending { color: #78501b; }
 .pilot-document .pilot-verdict-unknown, .pilot-document .pilot-verdict-opening { color: #425563; }
 .pilot-trace { margin: 4px 0 3px; }
+.pilot-trace:has([data-pilot-intervention]) { padding-inline-start: 1.15em; overflow-wrap: anywhere; }
+.pilot-shift-interventions { margin-top: 8px; }
 .pilot-source { display: inline-block; margin-top: 8px; color: var(--pilot-accent); font-size: .89em; }
 .pilot-form { width: 100%; }
 .pilot-auto-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-top: 8px; }
@@ -342,6 +344,7 @@
     .pilot-document .pilot-date-col { width: 79px; }
     .pilot-document .pilot-shift-col { width: 54px; }
     .pilot-document .pilot-complaint-col { width: 28%; }
+    .pilot-document .pilot-table-internal .pilot-complaint-col { width: 18%; }
     .pilot-document .pilot-slot + .pilot-slot { padding-top: 4px; margin-top: 4px; }
 }
 

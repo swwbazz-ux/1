@@ -13,6 +13,7 @@ from .dispatcher_guards import (
     dispatcher_shift_required_redirect,
     get_dispatcher_control_url,
 )
+from .dispatcher_duty import workplace_actor_access
 from .models import DispatcherActionType
 from .tablet_control import control_access_allowed
 
@@ -68,7 +69,7 @@ def execute_dispatcher_cancel_assignment(
         try:
             pending_release, _ = schedule_haul_release(
                 truck=assignment.truck,
-                assigned_by=access.employee,
+                assigned_by=workplace_actor_access(request, access).employee,
                 now=command_time(request),
                 **({'recorded_at':request.field_verified_occurred_at} if getattr(request,'field_verified_occurred_at',None) else {}),
                 expected_state_id=assignment.id,

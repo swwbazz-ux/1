@@ -24,6 +24,8 @@ from shifts.services import (
     other_role_shift_prompt,
     resolve_other_role_shift,
 )
+from trips.dispatcher_duty import log_dispatcher_action, workplace_actor_access
+from trips.models import DispatcherActionType
 from trips.views import dispatcher_control_view as render_dispatcher_control_view
 from users.access_auth import find_employee_access_by_credentials
 from users.active_role import activate_role_session
@@ -612,6 +614,15 @@ def mining_master_access_from_request(request):
     return access
 
 
+def log_master_intervention(request, access, summary, assignment=None):
+    if getattr(request, 'observer_control', False):
+        log_dispatcher_action(
+            actor=access.employee, access=access, request=request,
+            action_type=DispatcherActionType.CANCEL_ASSIGNMENT, target_summary=summary[:255],
+            haul_assignment=assignment,
+        )
+
+
 def mining_master_json_payload(request):
     try:
         return json.loads(request.body.decode('utf-8') or '{}')
@@ -802,6 +813,7 @@ def mining_master_move_excavator_view(request):
     if repeated_response is not None:
         return JsonResponse(repeated_response)
     lock_production_state()
+    actor = workplace_actor_access(request, access).employee
     excavator = get_object_or_404(
         Equipment.objects
         .select_for_update(of=('self',))
@@ -851,7 +863,7 @@ def mining_master_move_excavator_view(request):
             for visible_assignment in visible_assignments:
                 assignment, _ = schedule_haul_release(
                     truck=visible_assignment.truck,
-                    assigned_by=access.employee,
+                    assigned_by=actor,
                     now=now,
                     expected_state_id=visible_assignment.id,
                 )
@@ -861,8 +873,13 @@ def mining_master_move_excavator_view(request):
             return mining_master_client_action_error(payload, error, code='state_conflict')
 
     placement.zone = zone
-    placement.changed_by = access.employee
+    placement.changed_by = actor
     placement.save(update_fields=['zone', 'changed_by', 'changed_at'])
+    if actual_zone != zone or scheduled_assignments:
+        destination = 'в активную смену' if zone == ExcavatorPlacement.Zone.ACTIVE else 'в гараж'
+        log_master_intervention(
+            request, access, f'{excavator} переведён {destination}. Самосвалов снято — {len(scheduled_assignments)}',
+        )
 
     response_payload = {
         'ok': True,
@@ -908,6 +925,7 @@ def mining_master_assign_truck_view(request):
     if repeated_response is not None:
         return JsonResponse(repeated_response)
     lock_production_state()
+    actor = workplace_actor_access(request, access).employee
 
     if action == 'release_complex':
         excavator = get_object_or_404(
@@ -929,7 +947,7 @@ def mining_master_assign_truck_view(request):
             for visible_assignment in assignments:
                 assignment, _ = schedule_haul_release(
                     truck=visible_assignment.truck,
-                    assigned_by=access.employee,
+                    assigned_by=actor,
                     now=now,
                     expected_state_id=visible_assignment.id,
                 )
@@ -937,6 +955,10 @@ def mining_master_assign_truck_view(request):
                     scheduled_assignments.append(assignment)
         except (ClientActionRequired, HaulAssignmentStateConflict) as error:
             return mining_master_client_action_error(payload, error, code='state_conflict')
+        if scheduled_assignments:
+            log_master_intervention(
+                request, access, f'{excavator}: запланировано снятие самосвалов — {len(scheduled_assignments)}',
+            )
         response_payload = {
             'ok': True,
             'scheduled': len(scheduled_assignments),
@@ -970,12 +992,14 @@ def mining_master_assign_truck_view(request):
         try:
             assignment, created = schedule_haul_release(
                 truck=truck,
-                assigned_by=access.employee,
+                assigned_by=actor,
                 now=now,
                 expected_state_id=expected_state_id,
             )
         except HaulAssignmentStateConflict as error:
             return mining_master_client_action_error(payload, error, code='state_conflict')
+        if created:
+            log_master_intervention(request, access, f'{truck} снят с комплекса', assignment)
         response_payload = {
             'ok': True,
             'assignment_id': assignment.id if assignment else None,
@@ -1009,12 +1033,14 @@ def mining_master_assign_truck_view(request):
         assignment, created = schedule_haul_assignment(
             truck=truck,
             excavator=excavator,
-            assigned_by=access.employee,
+            assigned_by=actor,
             now=now,
             expected_state_id=expected_state_id,
         )
     except HaulAssignmentStateConflict as error:
         return mining_master_client_action_error(payload, error, code='state_conflict')
+    if created:
+        log_master_intervention(request, access, f'{truck} назначен на {excavator}', assignment)
     response_payload = {
         'ok': True,
         'assignment_id': assignment.id,
