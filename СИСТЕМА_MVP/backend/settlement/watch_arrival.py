@@ -434,7 +434,7 @@ def _rows(source, target, batch, target_phase, decisions, *, allow_published_mat
                 item.update(equipment=manual, machine=Equipment.objects.get(pk=manual).garage_number,
                             shift=SHIFT_LABEL[shift], work_shift=shift)
         elif not old and not replacement:
-            item['issue'] = 'Новичок. Требуется ручное назначение заместителя.'
+            item['issue'] = 'Сотрудника нет в архиве прошлой вахты. Заместителю нужно назначить технику вручную.'
         else:
             base = previous.get(replacement) if replacement else old
             if not base or (replacement and not Employee.objects.filter(pk=replacement, status=Employee.Status.DISMISSED).exists()):
@@ -515,7 +515,7 @@ def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None,
     if replacement or manual_equipment:
         newcomer, predecessor = replacement or manual_equipment
         if newcomer in source.snapshot['entries'] or not (draft.rows.get(newcomer) or {}).get('newcomer'):
-            raise ValidationError('Для замены выберите новичка из этого списка.')
+            raise ValidationError('Для замены выберите сотрудника из этого списка.')
         if not batch.rows.filter(
             employee_id=newcomer, route_state=ArrivalRosterRoutingRow.RouteState.TO_DEPUTY,
         ).exists():
@@ -535,7 +535,7 @@ def prepare_draft(*, target_id, schedule_id, brigade, actor=None, draft_id=None,
                     or not Employee.objects.filter(pk=predecessor, status=Employee.Status.DISMISSED).exists()):
                 raise ValidationError('Выберите постоянное рабочее место уволенного сотрудника этой бригады.')
             if any(owner != newcomer and person == predecessor for owner, person in decisions.items()):
-                raise ValidationError('Это постоянное место уже выбрано для другого новичка.')
+                raise ValidationError('Это постоянное место уже выбрано для другого сотрудника.')
             decisions[newcomer] = predecessor
     rows = _rows(source, target, batch, target_phase, decisions)
     if revise and draft.roster_id == batch.arrival_roster_version_id and rows == draft.rows:

@@ -138,8 +138,8 @@ class RotationExportTests(TestCase):
         self.route_response.arrival_on = today
         self.route_response.save()
         sheet = build_cycle_workbook(self.cycle)["Маршруты"]
-        column = self._column_by_header(sheet, "Статус новичка")
-        self.assertEqual(sheet.cell(5, column).value, "Новичок")
+        column = self._column_by_header(sheet, "Статус первой вахты")
+        self.assertEqual(sheet.cell(5, column).value, "Вновь принят")
         EmployeeShift.objects.create(employee=self.route_employee, shift_type="day", opened_at=timezone.now())
         self.route_response.intent = RotationResponse.Intent.DEPARTURE
         self.route_response.departure_on = today + timedelta(days=29)

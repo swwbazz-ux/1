@@ -124,7 +124,7 @@ def watch_arrival_workspace(request, workspace):
                 replacement = manual_equipment = None
                 if action in ('replace', 'assign'):
                     if not data['newcomer']:
-                        raise ValidationError('Выберите новичка.')
+                        raise ValidationError('Выберите сотрудника.')
                     if action == 'replace':
                         replacement = (str(data['newcomer']), str(data['predecessor']) if data['predecessor'] else '')
                     else:

@@ -1,5 +1,5 @@
 """Shared, read-only newcomer labels for staff who have actually started a watch."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from django.db.models import F, Min, Q
@@ -7,7 +7,8 @@ from django.utils import timezone
 
 from .models import Employee
 
-NEW = 'Новичок'
+NEW = 'Вновь принят'
+NEW_FEMALE = 'Вновь принята'
 FIRST = 'Первая вахта'
 # Day one counts toward the 30 calendar days. Waiting for arrival is unlimited.
 WINDOW = timedelta(days=29)
@@ -18,12 +19,13 @@ class Newcomer:
     hired: date
     started: date | None = None
     ends: date | None = None
+    waiting_label: str = NEW
 
     def label(self, on):
         if on < self.hired:
             return ''
         if not self.started or on < self.started:
-            return NEW
+            return self.waiting_label
         return FIRST if on <= (self.ends or self.started + WINDOW) else ''
 
 
@@ -41,7 +43,10 @@ def first_watches(*, employee_ids=None):
     ).filter(Q(dismissed_at=None) | Q(dismissed_at__gt=today))
     if employee_ids is not None:
         staff = staff.filter(pk__in=employee_ids)
-    people = {pk: Newcomer(hired) for pk, hired in staff.values_list('pk', 'hired_at')}
+    people = {
+        pk: Newcomer(hired, waiting_label=NEW_FEMALE if sex == Employee.Sex.FEMALE else NEW)
+        for pk, hired, sex in staff.values_list('pk', 'hired_at', 'sex')
+    }
     if not people:
         return people
 
@@ -50,7 +55,7 @@ def first_watches(*, employee_ids=None):
     def record(pk, start):
         person = people.get(pk)
         if person and person.hired <= start <= today and (not person.started or start < person.started):
-            people[pk] = Newcomer(person.hired, start)
+            people[pk] = replace(person, started=start)
 
     # Even activated housing maps are plans. Only actual stays count.
     occupancies = EmployeeBedOccupancy.objects.filter(
@@ -78,7 +83,7 @@ def first_watches(*, employee_ids=None):
         person = people[pk]
         if person.started:
             end = min((end for start, end in dates if start <= person.started <= end), default=None)
-            people[pk] = Newcomer(person.hired, person.started, end)
+            people[pk] = replace(person, ends=end)
     return people
 
 

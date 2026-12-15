@@ -146,7 +146,7 @@
           <form method="post" class="watch-arrival-form">
             {% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
             <h3>Постоянная замена</h3>
-            <label>Новичок <select name="newcomer" required>
+            <label>Сотрудник на замену <select name="newcomer" required>
               {% for key, row in newcomers %}<option value="{{ key }}">{{ row.name }}</option>{% endfor %}
             </select></label>
             <label>Освободившееся постоянное место <select name="predecessor">

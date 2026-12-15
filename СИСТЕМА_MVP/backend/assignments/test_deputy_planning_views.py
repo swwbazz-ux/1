@@ -920,7 +920,7 @@ class DeputyPlanningViewTests(TestCase):
             slot['employee'] for row in payload['rows'] for slot in row['slots']
             if slot['employee'] and slot['employee']['id'] == self.driver.pk
         )
-        self.assertEqual(person['newcomer'], 'Новичок')
+        self.assertEqual(person['newcomer'], 'Вновь принят')
         self.original_assignment.refresh_from_db()
         self.assertEqual(self.original_assignment.employee_id, self.driver.pk)
         self.assertEqual(self.original_assignment.equipment_id, self.truck_1.pk)

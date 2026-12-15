@@ -25,6 +25,7 @@ XLSX_WHITE = "FFFFFF"
 XLSX_WARNING = "FFF4D6"
 
 DATA_HEADER_ROW = 4
+FIRST_WATCH_HEADER = "Статус первой вахты"
 
 
 def _safe_text(value):
@@ -240,7 +241,7 @@ def _add_data_sheet(workbook, title, description, headers, rows):
 
     for values in rows:
         index = _append_row(sheet, values)
-        if headers[-1] == "Статус новичка" and values[-1]:
+        if headers[-1] == FIRST_WATCH_HEADER and values[-1]:
             first = values[-1] == FIRST
             for cell in sheet[index]:
                 cell.fill = PatternFill("solid", fgColor="CEF5DB" if first else "D9EEFF")
@@ -406,7 +407,7 @@ def build_cycle_workbook(cycle: RotationCollectionCycle, generated_by=None):
             "Детали транспорта",
             "Комментарий",
             "Ответ отправлен",
-            "Статус новичка",
+            FIRST_WATCH_HEADER,
         ),
         route_rows,
     )
@@ -470,7 +471,7 @@ def build_cycle_workbook(cycle: RotationCollectionCycle, generated_by=None):
             "Дата оформления",
             "Примечание к документам",
             "Ответ отправлен",
-            "Статус новичка",
+            FIRST_WATCH_HEADER,
         ),
         approved_rows,
     )
@@ -515,7 +516,7 @@ def build_cycle_workbook(cycle: RotationCollectionCycle, generated_by=None):
             "Последнее изменение",
             "Решение по продлению",
             "Статус документов",
-            "Статус новичка",
+            FIRST_WATCH_HEADER,
         ),
         control_rows,
     )

@@ -27,7 +27,12 @@ test("При переселении меняется одна плашка, об
     const {children, render} = fixture();
     const shift = {className: "settlement-bed-shift", textContent: "Д"};
     children.push(shift);
-    render("Новичок", true);
+    render("Вновь принят", true);
+    assert.equal(children[1].textContent, "Принят");
+    assert.equal(children[1].title, "Вновь принят");
+    render("Вновь принята", true);
+    assert.equal(children[1].textContent, "Принята");
+    assert.equal(children[1].title, "Вновь принята");
     assert.equal(children[1].dataset.newcomer, "new");
     render("Первая вахта", true);
     assert.equal(children.length, 2);
