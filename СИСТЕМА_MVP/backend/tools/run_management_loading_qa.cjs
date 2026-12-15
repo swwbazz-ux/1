@@ -12,6 +12,30 @@ const root = "/reports/management/";
 const tab = root + "loading/";
 const amount = text => Number(text.replace(/[\sм³]/g, "").replace(",", "."));
 
+async function checkViewport(page) {
+    await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    const overflow = await page.evaluate(() => {
+        const panels = ["html", "main", ".loading-board", ".loads-fleet", ".loads-report",
+            ".loads-totals", ".loads-composition", ".loads-timeline", "[data-chart]"];
+        return panels.filter(selector => {
+            const panel = document.querySelector(selector);
+            return panel.scrollHeight > panel.clientHeight + 1 || panel.scrollWidth > panel.clientWidth + 1;
+        });
+    });
+    assert.deepEqual(overflow, [], "Only the excavator list should scroll");
+    const list = page.locator("[data-fleet]");
+    const timeline = page.locator(".loads-timeline");
+    if (await list.isVisible() && await timeline.isVisible()) {
+        const before = await timeline.boundingBox();
+        await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+        assert.deepEqual(await timeline.boundingBox(), before);
+        await list.evaluate(node => { node.scrollTop = 0; });
+    }
+}
+
 async function check(browser, touch) {
     const context = await browser.newContext({baseURL, locale: "ru-RU", hasTouch: touch,
         viewport: touch ? {width: 360, height: 800} : {width: 1366, height: 768}});
@@ -46,6 +70,16 @@ async function check(browser, touch) {
     await Promise.all([page.waitForResponse(r => r.url().includes(tab) && r.ok()), action(page.locator(".loads-apply"))]);
     await ready();
     assert.equal(await page.inputValue("[name=date_to]"), to);
+    const original = page.viewportSize();
+    await page.setViewportSize(touch ? {width: 844, height: 390} : {width: 1280, height: 720});
+    await checkViewport(page);
+    if (touch) {
+        await action(page.locator('[data-view="timeline"]'));
+        assert.ok(await page.locator(".loads-timeline").isVisible());
+        await checkViewport(page);
+    }
+    await page.setViewportSize(original);
+    await checkViewport(page);
     const {rows, machines, rocks} = JSON.parse(await page.locator("#loads-data").textContent());
     const machineIds = [...new Set(rows.map(r => r.machine_id))];
     const machine = machineIds.find(id => new Set(rows.filter(r => r.machine_id === id).map(r => r.rock_id)).size > 1);

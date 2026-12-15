@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "reports/includes/management_pwa_head.html" %}
 {% include "reports/includes/management_workplace_assets.html" %}
-<link data-management-tab-style rel="stylesheet" href="{% static 'css/management-loading.css' %}?v=1">
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/management-loading.css' %}?v=2">
 {% endblock %}
 
 {% block body %}
@@ -63,6 +63,11 @@
                 </aside>
                 <label class="loads-picker">Экскаватор<select data-machine-select></select></label>
                 <div class="loads-report">
+                    <div class="loads-views" role="group" aria-label="Часть отчёта">
+                        <button type="button" aria-pressed="true" data-view="totals">Итоги</button>
+                        <button type="button" aria-pressed="false" data-view="composition">Породы</button>
+                        <button type="button" aria-pressed="false" data-view="timeline">{% if loading.monthly %}По месяцам{% else %}По дням{% endif %}</button>
+                    </div>
                     <section class="loads-totals" aria-labelledby="loads-object">
                         <div class="loads-heading">
                             <h3 id="loads-object"></h3>
@@ -78,7 +83,7 @@
                     </section>
                     <section class="loads-composition">
                         <div class="loads-heading">
-                            <h3>Состав погрузки</h3>
+                            <h3>Состав<span> погрузки</span></h3>
                             <button type="button" data-all-rocks aria-pressed="true">Все породы</button>
                         </div>
                         <div class="loads-breakdown">
@@ -94,6 +99,8 @@
                     <section class="loads-timeline" aria-label="Объём погрузки за период">
                         <div class="loads-heading">
                             <h3 data-chart-title>{% if loading.monthly %}По месяцам{% else %}По дням{% endif %}, м³</h3>
+                            <span data-chart-filter></span>
+                            <span data-chart-missing></span>
                             <span data-chart-detail></span>
                         </div>
                         <div class="loads-scroll"><div data-chart role="group" aria-label="Погрузка по сменам"></div></div>
@@ -111,10 +118,17 @@
             <template id="loads-rock">
                 <button class="loads-rock" type="button"><strong></strong><span></span><b></b><span></span></button>
             </template>
+            <template id="loads-pages">
+                <div class="loads-pages" hidden>
+                    <button type="button" data-step="-1">‹</button>
+                    <span aria-live="polite"></span>
+                    <button type="button" data-step="1">›</button>
+                </div>
+            </template>
             {% endif %}
         </section>
     </section>
 </main>
 {% include "reports/includes/management_report_theme.html" %}
-<script data-management-tab-script src="{% static 'js/management-loading.js' %}?v=1" defer></script>
+<script data-management-tab-script src="{% static 'js/management-loading.js' %}?v=2" defer></script>
 {% endblock %}

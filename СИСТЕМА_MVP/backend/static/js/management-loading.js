@@ -132,6 +132,81 @@
 
     const chart = find("[data-chart]");
     const detail = find("[data-chart-detail]");
+    const report = find(".loads-report");
+    const views = find(".loads-views");
+    function showView(name) {
+        for (const button of views.children) pressed(button, button.dataset.view === name);
+        if (name === "composition") fitRocks(false);
+        if (name === "timeline") fitChart(false);
+    }
+    views.addEventListener("click", event => {
+        if (event.target.dataset.view) showView(event.target.dataset.view);
+    });
+
+    // Measure real labels, including wrapped rock names. Page only the part that
+    // doesn't fit, keeping every period and rock in the document for printing.
+    function pager(group, label, horizontal) {
+        const nav = clone("#loads-pages");
+        const steps = nav.querySelectorAll("button");
+        steps[0].setAttribute("aria-label", "Предыдущие " + label);
+        steps[1].setAttribute("aria-label", "Следующие " + label);
+        group.closest("section").querySelector("h3").after(nav);
+        let pages = [];
+        let index = 0;
+        function showPage(page) {
+            index = page;
+            pages.forEach((items, i) => {
+                for (const item of items) item.classList.toggle("loads-off-page", i !== page);
+            });
+            nav.hidden = pages.length < 2;
+            nav.querySelector("span").textContent = (page + 1) + " / " + pages.length;
+            steps[0].disabled = !page;
+            steps[1].disabled = page + 1 === pages.length;
+        }
+        for (const step of steps) step.addEventListener("click", () => {
+            showPage(index + Number(step.dataset.step));
+            if (horizontal) inspectBar(pages[index][0]);
+        });
+        return function fit(reset) {
+            if (reset) index = 0;
+            if (!group.getClientRects().length) return;
+            const buttons = Array.from(group.querySelectorAll("button"));
+            if (!buttons.length) return;
+            for (const button of buttons) button.classList.remove("loads-off-page");
+            const limit = horizontal ? group.clientWidth :
+                group.parentElement.getBoundingClientRect().bottom - buttons[0].getBoundingClientRect().top;
+            let used = 0;
+            let fits = true;
+            pages = [[]];
+            const column = horizontal && Math.max(43, ...buttons.map(b => b.firstElementChild.offsetWidth + 8));
+            for (const button of buttons) {
+                const size = column || button.getBoundingClientRect().height;
+                if (size > limit + 0.1) fits = false;
+                if (used && used + size > limit + 0.1) {
+                    used = 0;
+                    pages.push([]);
+                }
+                pages.at(-1).push(button);
+                used += size;
+            }
+            const selected = pages.findIndex(items => items.some(item => item.matches("[aria-current], [aria-pressed=true]")));
+            showPage(selected >= 0 ? selected : Math.min(index, pages.length - 1));
+            return fits;
+        };
+    }
+    const fitChart = pager(chart, "столбцы графика", true);
+    const fitRocks = pager(find("[data-rocks]"), "породы", false);
+    function fitReport(reset = false) {
+        if (!report.clientHeight || views.hidden) return;
+        // Keep all panels together unless even one row or the chart would be cut off.
+        const short = report.clientHeight < (report.clientWidth < 550 ? 445 : 395);
+        report.classList.toggle("loads-compact", short);
+        if (!fitRocks(reset) && !short) {
+            report.classList.add("loads-compact");
+            fitRocks(reset);
+        }
+        fitChart(reset);
+    }
     const dates = [];
     // Keep gaps on the timeline, but don't build thousands of empty columns for an extreme date range.
     const sparse = monthly && Number(to.slice(0, 4)) - Number(from.slice(0, 4)) > 10;
@@ -176,19 +251,18 @@
             fragment.append(button);
         }
         chart.replaceChildren(fragment);
-        chart.parentElement.scrollLeft = 0;
         detail.textContent = "Выберите " + (monthly ? "месяц" : "день") + " для разбивки по сменам";
     }
-    function inspectBar(event) {
-        const bar = event.target.closest("button");
-        if (!bar) return;
+    function inspectBar(bar) {
+        if (!bar || bar.hasAttribute("aria-current")) return;
         chart.querySelector("[aria-current]")?.removeAttribute("aria-current");
         bar.setAttribute("aria-current", "true");
         detail.textContent = bar.dataset.summary;
     }
-    chart.addEventListener("focusin", inspectBar);
-    chart.addEventListener("pointerover", inspectBar);
-    chart.addEventListener("click", inspectBar);
+    // Resizing can move a different bar under a stationary pointer.
+    for (const type of ["focusin", "pointermove", "click"]) {
+        chart.addEventListener(type, event => inspectBar(event.target.closest("button")));
+    }
 
     const list = find("[data-rocks]");
     const ring = find(".loads-ring svg");
@@ -205,7 +279,11 @@
         find("[data-share]").textContent = id ? percentage(total, machineTotal.amount) : available.size;
         const suffix = {one: "порода", few: "породы", many: "пород"};
         find("[data-share-label]").textContent = id ? "от объёма" : suffix[plural.select(available.size)];
-        find("[data-caption]").textContent = id ? rocks[id] : "Все породы";
+        const caption = id ? rocks[id] : "Все породы";
+        find("[data-caption]").textContent = caption;
+        const filter = find("[data-chart-filter]");
+        filter.textContent = filter.title = caption;
+        find("[data-chart-missing]").textContent = total.missing ? "Без объёма · " + number(total.missing) : "";
         find("[data-total]").textContent = measure(total);
         find("[data-count]").textContent = count(total.count);
         for (const name of ["day", "night"]) {
@@ -215,15 +293,18 @@
         }
         const warning = find("[data-warning]");
         warning.hidden = !machineTotal.missing;
-        warning.textContent = "Погрузок без объёма за период — " + machineTotal.missing +
-            (id ? ", из них по выбранной породе — " + total.missing : "") + ". Доли рассчитаны по известному объёму.";
+        warning.textContent = "Погрузок без объёма — " + machineTotal.missing +
+            (id ? ", из них по породе — " + total.missing : "") + ". Доли по известному объёму.";
         for (const node of root.querySelectorAll(".loads-composition, .loads-timeline, .loads-figures")) node.hidden = !items.length;
         find("[data-empty]").hidden = !!items.length;
+        views.hidden = !items.length;
         if (items.length) drawChart(items);
+        fitReport(true);
         updateLinks(!!items.length);
     }
     function selectMachine(id, selectedRock = rock.value) {
         machine.value = id;
+        for (const button of views.children) pressed(button, button.dataset.view === "totals");
         picker.value = id;
         for (const button of fleet.children) pressed(button, button.dataset.machine === id);
         find("#loads-object").textContent = id ? "Экскаватор " + label(id) : label(id);
@@ -301,6 +382,9 @@
     }
     find("[data-starting]").remove();
     find(".loads-workspace").hidden = false;
+    const resize = new ResizeObserver(() => fitReport());
+    resize.observe(report);
+    window.ManagementTabs?.signal.addEventListener("abort", () => resize.disconnect(), {once: true});
     const active = fleet.querySelector('[aria-pressed="true"]');
     if (active && active.getBoundingClientRect().bottom > fleet.getBoundingClientRect().bottom) {
         fleet.scrollTop += active.getBoundingClientRect().top - fleet.getBoundingClientRect().top;
