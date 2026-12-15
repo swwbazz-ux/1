@@ -10044,6 +10044,8 @@ class EmployeeSearchEffectiveOccupancyTests(TestCase):
         if present:
             result = payload['results'][0]
             self.assertEqual(result['id'], result['resident_id'])
+            self.assertEqual(result['category_label'], 'Категория не указана')
+            self.assertEqual(result['position_label'], 'Должность не указана')
             self.assertEqual(
                 set(result),
                 {
@@ -10054,6 +10056,8 @@ class EmployeeSearchEffectiveOccupancyTests(TestCase):
                     'personnel_number',
                     'shift_label',
                     'work_label',
+                    'category_label',
+                    'position_label',
                 },
             )
 
@@ -10224,8 +10228,13 @@ class SettlementFrontendContractTests(TestCase):
             'function closeUnsettledPanel',
             1,
         )[1].split('function shortPersonName', 1)[0]
+        # Closing preserves filters. A newly opened live group starts with its own search.
+        closing, opening = drawer_source.split('function openUnsettledPanel', 1)
+        self.assertNotIn('unsettledSearch.value', closing)
+        self.assertIn('if (liveFeedback) {', opening)
+        self.assertEqual(opening.count('unsettledSearch.value = "";'), 1)
+        self.assertEqual(drawer_source.count('unsettledSearch.value'), 1)
         for state_reset in (
-            'unsettledSearch.value',
             'unsettledShift =',
             'state.dormitory =',
             'state.floor =',
