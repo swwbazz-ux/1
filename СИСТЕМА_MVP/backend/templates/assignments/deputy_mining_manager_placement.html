@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261214-icons">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=11">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=12">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=1">
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
 {% endblock %}
@@ -182,6 +182,15 @@
                     <span>Изменено</span><strong data-summary-count="changed_count">0</strong>
                 </button>
             </section>
+            {% if not placement_snapshot and not returning %}
+            <button type="button" class="deputy-newcomer-trigger" data-open-newcomers
+                    aria-haspopup="dialog" aria-controls="deputy-newcomers" data-role-readonly-safe>
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="9" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M19 6v6m-3-3h6"/>
+                </svg>
+                Новенькие и первая вахта
+            </button>
+            {% endif %}
             {% if not returning %}{% include 'shifts/_watch_shift_changes.html' %}{% endif %}
         </div>
 
@@ -261,6 +270,33 @@
 
         <div hidden aria-hidden="true">{% csrf_token %}</div>
     </main>
+
+{% if not placement_snapshot and not returning %}
+<dialog class="deputy-dialog deputy-newcomers" id="deputy-newcomers" aria-labelledby="deputy-newcomers-title">
+    <header class="deputy-dialog-head">
+        <div>
+            <h2 id="deputy-newcomers-title">Новенькие и первая вахта</h2>
+            <p>{% if housing %}{{ housing.incoming_watch_short_name }}{% else %}{{ current_deputy_name|default:"Действующая вахта" }}{% endif %} · {{ selected_date|date:"d.m.Y" }} · Вся техника</p>
+        </div>
+        <button type="button" class="deputy-dialog-close" data-newcomer-close aria-label="Закрыть" data-role-readonly-safe autofocus>
+            <svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14"/></svg>
+        </button>
+    </header>
+    <div class="deputy-newcomer-filters" role="group" aria-label="Период работы" hidden>
+        <button type="button" data-stage="all" aria-pressed="true" data-role-readonly-safe>Все <strong></strong></button>
+        <button type="button" data-stage="new" aria-pressed="false" data-role-readonly-safe>Новенькие <strong></strong></button>
+        <button type="button" data-stage="first" aria-pressed="false" data-role-readonly-safe>Первая вахта <strong></strong></button>
+    </div>
+    <p class="deputy-newcomer-status" role="status"></p>
+    <button type="button" class="admin-button admin-button-secondary" data-newcomer-retry data-role-readonly-safe hidden>Повторить</button>
+    <div class="deputy-newcomer-list" hidden>
+        <div class="deputy-newcomer-line deputy-newcomer-columns" aria-hidden="true">
+            <span>Сотрудник</span><span>Статус</span><span>Техника</span><span>Смена</span>
+        </div>
+        <div data-newcomer-rows></div>
+    </div>
+</dialog>
+{% endif %}
 
 <dialog class="deputy-dialog deputy-candidate-dialog" data-candidate-dialog aria-labelledby="deputy-candidate-title">
     <div class="deputy-dialog-head">
@@ -488,7 +524,7 @@
 {% else %}
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
-<script src="{% static 'js/deputy-people-search.js' %}?v=8" defer></script>
+<script src="{% static 'js/deputy-people-search.js' %}?v=9" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
 <script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261215-newcomer" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>

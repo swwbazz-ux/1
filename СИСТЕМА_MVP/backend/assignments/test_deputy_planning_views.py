@@ -925,6 +925,37 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(self.original_assignment.employee_id, self.driver.pk)
         self.assertEqual(self.original_assignment.equipment_id, self.truck_1.pk)
 
+    def test_newcomer_overview_uses_visible_seats_and_off_equipment_shift_without_creating_plans(self):
+        day = timezone.localdate()
+        self.driver.hired_at = day
+        self.driver.save(update_fields=['hired_at'])
+        reserve, _ = self.create_employee_with_access(
+            'Резерв Тестовая', self.driver_role, phone='+79000000441', access_code='210441',
+            hired_at=day - timedelta(days=4), sex=Employee.Sex.FEMALE,
+        )
+        opened = timezone.now() - timedelta(days=2)
+        EmployeeShift.objects.create(
+            employee=reserve, shift_type='day', opened_at=opened, closed_at=opened + timedelta(hours=1),
+        )
+        CrewOffEquipment.objects.create(
+            work_date=production_work_date(), employee=reserve, status=OffEquipmentStatus.RESERVE, shift_type='night',
+        )
+        other, _ = self.create_employee_with_access(
+            'Другая Вахта', self.driver_role, phone='+79000000442', access_code='210442',
+            hired_at=day, work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=1,
+        )
+
+        people = {row['id']: row for row in self.client.get(reverse('deputy_placement_people')).json()['people']}
+        self.assertNotIn(other.pk, people)
+        self.assertEqual(people[self.driver.pk]['newcomer'], 'Новенький')
+        self.assertEqual(people[self.driver.pk]['places'][0]['number'], 'Т-01')
+        self.assertEqual(people[self.driver.pk]['places'][0]['shift'], 'day')
+        self.assertEqual(people[reserve.pk]['newcomer'], 'Первая вахта')
+        self.assertEqual(people[reserve.pk]['off_equipment'], 'Резерв')
+        self.assertEqual(people[reserve.pk]['off_equipment_shift'], 'night')
+        self.assertEqual(people[reserve.pk]['places'], [])
+        self.assertFalse(CrewPlan.objects.exists())
+
     def create_draft(self):
         plan, _created = get_or_create_crew_draft(
             role=self.driver_role,

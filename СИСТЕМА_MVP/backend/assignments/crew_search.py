@@ -189,12 +189,14 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
         available = sorted(role for role in eligible[employee.pk]
                            if not (reserved_roles[employee.pk] - {role}))
         choices = sorted(options.get(employee.pk, ())) if not reserved_roles[employee.pk] else []
-        duty = ''
+        duty = duty_shift = ''
         if not places and employee.pk in off_equipment and (employee.pk in entries or not (available or choices)):
             entry = entries.get(employee.pk)
             duty = entry.get_status_display() if entry else 'Требует уточнения'
+            duty_shift = entry.shift_type if entry else ''
         if not (places or available or choices or duty):
             continue
         result.append(dict(id=employee.pk, full_name=employee.full_name, personnel_number=employee.personnel_number,
-                           places=places, roles=available, choice_roles=choices, off_equipment=duty))
+                           places=places, roles=available, choice_roles=choices, off_equipment=duty,
+                           off_equipment_shift=duty_shift))
     return result

@@ -275,10 +275,115 @@ window.deputyPeopleSearch = function (ui) {
     }
     input.addEventListener("keydown", handleKeys);
     choices.addEventListener("keydown", handleKeys);
-    function reveal(person, place) {
+    function reveal(person, place, showName = false) {
         clear(true);
-        if (!place?.equipment) input.value = person.full_name;
+        if (showName || !place?.equipment) input.value = person.full_name;
         return select({person, place: place || freePlace(person)}, generation);
+    }
+
+    const opener = ui.root.querySelector("[data-open-newcomers]");
+    const dialog = document.getElementById("deputy-newcomers");
+    if (opener && dialog) {
+        const filters = dialog.querySelector(".deputy-newcomer-filters");
+        const buttons = filters.querySelectorAll("[data-stage]");
+        const notice = dialog.querySelector("[role=status]");
+        const retry = dialog.querySelector("[data-newcomer-retry]");
+        const list = dialog.querySelector(".deputy-newcomer-list");
+        const rows = dialog.querySelector("[data-newcomer-rows]");
+        let groups;
+        let loadId = 0;
+
+        function rowFor(person, place) {
+            const row = document.createElement("button");
+            row.type = "button";
+            row.className = "deputy-newcomer-line";
+            row.setAttribute("data-role-readonly-safe", "");
+            const name = document.createElement("strong");
+            name.textContent = person.full_name;
+            if (person.personnel_number) {
+                const number = document.createElement("small");
+                number.textContent = "Таб. " + person.personnel_number;
+                name.append(number);
+            }
+            const badge = document.createElement("span");
+            window.renderNewcomer(badge, person.newcomer);
+            const machine = document.createElement("span");
+            machine.textContent = place ? ui.categoryLabel(place.role) + (place.number ? " · № " + place.number : "") : "Без техники";
+            let detail = person.off_equipment;
+            if (place?.position === "secondary") detail = place.role === "driver" ? "Стажёр" : "Помощник или стажёр";
+            if (detail) {
+                const note = document.createElement("small");
+                note.textContent = detail;
+                machine.append(note);
+            }
+            const shift = document.createElement("span");
+            const code = place ? place.shift : person.off_equipment_shift;
+            shift.dataset.shift = code || "";
+            shift.textContent = code === "day" ? "День" : code === "night" ? "Ночь" : "Не указана";
+            row.append(name, badge, machine, shift);
+            row.addEventListener("click", () => {
+                dialog.close();
+                input.focus({preventScroll: true});
+                reveal(person, place, true);
+            });
+            return row;
+        }
+
+        function renderGroup(stage) {
+            buttons.forEach(button => {
+                button.setAttribute("aria-pressed", String(stage === button.dataset.stage));
+                button.querySelector("strong").textContent = groups[button.dataset.stage].length;
+            });
+            rows.replaceChildren();
+            for (const person of groups[stage]) {
+                // Count a person once, but keep every seat independently accessible.
+                for (const place of person.places.length ? person.places : [null]) rows.append(rowFor(person, place));
+            }
+            list.scrollTop = 0;
+            list.hidden = !groups[stage].length;
+            notice.hidden = !list.hidden;
+            notice.textContent = list.hidden ? (groups.all.length ? "В этой группе нет сотрудников." :
+                "В этой вахте нет новеньких и сотрудников на первой вахте.") : "";
+        }
+
+        async function loadNewcomers() {
+            const id = ++loadId;
+            rows.replaceChildren();
+            retry.hidden = filters.hidden = list.hidden = true;
+            notice.hidden = false;
+            notice.textContent = "Проверяем все виды техники…";
+            try {
+                // Read the selected watch afresh, including edits made since the last search.
+                const people = await ui.load();
+                if (!dialog.open || id !== loadId) return;
+                const all = people.filter(person => person.newcomer)
+                    .sort((a, b) => a.full_name.localeCompare(b.full_name, "ru") || a.id - b.id);
+                groups = {all, new: [], first: []};
+                for (const person of all) {
+                    groups[person.newcomer === "Первая вахта" ? "first" : "new"].push(person);
+                }
+                renderGroup("all");
+                filters.hidden = false;
+            } catch {
+                if (!dialog.open || id !== loadId) return;
+                notice.textContent = "Не удалось загрузить расстановку. Проверьте связь и повторите.";
+                retry.hidden = false;
+            }
+        }
+
+        buttons.forEach(button => button.addEventListener("click", () => renderGroup(button.dataset.stage)));
+        dialog.querySelector("[data-newcomer-close]").addEventListener("click", () => dialog.close());
+        retry.addEventListener("click", loadNewcomers);
+        opener.addEventListener("click", () => {
+            dialog.showModal();
+            if (choosing || ui.quickSearchBlocked()) {
+                notice.hidden = false;
+                filters.hidden = list.hidden = retry.hidden = true;
+                notice.textContent = "Завершите выбор места или дождитесь сохранения расстановки.";
+                return;
+            }
+            loadNewcomers();
+        });
     }
 
     return {target: () => target, matches: nameMatch, highlight, clear, reveal};
