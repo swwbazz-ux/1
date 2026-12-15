@@ -90,12 +90,12 @@ from .resolver import resolve_ready_arrivals
 from .cohort_readiness import build_arrival_roster_cohort_overview, build_arrival_roster_cohort_readiness
 from .current_housing_draft import CurrentHousingDraft, CurrentHousingDraftStorage
 from .preparation_extensions import (
-    add_extension_row, change_extension_status, edit_extension_row, extension_list, extension_window,
+    add_extension_row, change_extension_status, edit_extension_row, extension_candidate_error, extension_list, extension_window,
     preparation_extension_review,
     preparation_extension_storage, read_preparation_extensions,
     update_extension_dates,
 )
-from .preparation_people import WATCH_GROUPS, verified_arrival_ids
+from .preparation_people import PREPARATION_EXCLUDED_MESSAGE, WATCH_GROUPS, excluded_arrival_ids, verified_arrival_ids
 from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
 from .watch_activation import reconcile_active_watch
 from .current_housing_export import (
@@ -1806,6 +1806,47 @@ class PreparationExtensionWorkbookForm(CurrentHousingWorkbookForm):
     preparation_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
 
+def _lock_active_extensions(request, access):
+    try:
+        lock_settlement_write_lease(control_context=_auto_settlement_control_context(request, access), using='default')
+    except ValidationError as exc:
+        raise ValidationError(
+            ' '.join(exc.messages) + ' Откройте «Расселение», нажмите «Начать работу» и вернитесь к продлёнщикам.'
+        ) from exc
+
+
+@never_cache
+@require_GET
+def settlement_extension_people_view(request, state, board_id):
+    """Resolve the exact roster opened by the clerk, independently of the check-in and previous-map searches."""
+    if not settlement_clerk_access_from_request(request):
+        return JsonResponse({'error': 'Нет доступа к расселению. Войдите в систему заново.'}, status=403)
+    if (state not in (HousingPreparation.State.DRAFT, HousingPreparation.State.ACTIVE)
+            or not board_id.isascii() or not board_id.isdigit() or len(board_id) > 19 or not 0 < int(board_id) < 2**63):
+        return JsonResponse({'error': 'Откройте список продлёнщиков с карты.'}, status=400)
+    board = HousingPreparation.objects.filter(pk=int(board_id), state=state).first()
+    if not board or request.GET.get('board_revision') != str(board.revision):
+        return JsonResponse({'error': 'Вахта или план изменились. Откройте список заново с карты.'}, status=409)
+    try:
+        draft = preparation_extension_storage(board).load()
+        if request.GET.get('revision') != (draft.revision if draft else ''):
+            return JsonResponse({'error': 'Список продлёнщиков изменился. Обновите страницу.'}, status=409)
+        arrivals = preparation_import_storage(board).load()
+    except OSError:
+        return JsonResponse({'error': 'Не удалось прочитать списки этой вахты. Повторите поиск.'}, status=503)
+    people = search_housing_subjects(request.GET.get('q', ''), employees_only=True)
+    if people:
+        review = preparation_extension_review(board, draft, arrivals)
+        excluded = excluded_arrival_ids(arrivals)
+        for person in people:
+            reason = extension_candidate_error(
+                board, review, excluded, pk=int(person['id'].split(':')[1]), name=person['name'],
+                number=person['personnel_number'], linking=request.GET.get('link') == '1',
+            )
+            person.update(can_pick=not reason, pick_reason=reason)
+    return JsonResponse({'results': people})
+
+
 @never_cache
 @require_http_methods(['GET', 'POST'])
 def next_housing_import_view(request):
@@ -1842,6 +1883,8 @@ def next_housing_import_view(request):
             state=HousingPreparation.State.ACTIVE,
         ).first()
         if not board or request.GET['active'] != str(board.pk):
+            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return JsonResponse({'error': 'Вахта изменилась. Откройте список заново с карты.'}, status=409)
             return HttpResponse('Вахта изменилась. Откройте список с карты.', status=409)
         extension_url += f'&active={board.pk}'
     extension_form = PreparationExtensionWorkbookForm(
@@ -1855,6 +1898,8 @@ def next_housing_import_view(request):
     try:
         if uploading_extensions and extension_form.is_valid():
             if not board or extension_form.cleaned_data['preparation_id'] != board.pk:
+                if active_extensions:
+                    raise ValidationError('Действующая вахта изменилась. Откройте список заново с карты.')
                 raise ValidationError('Карта следующего заезда изменилась. Откройте свежий экран загрузки.')
             file = extension_form.cleaned_data['workbook']
             payload = file.read(MAX_FILE_SIZE + 1)
@@ -1862,9 +1907,12 @@ def next_housing_import_view(request):
             extension_storage = preparation_extension_storage(board)
             with extension_storage.locked(), transaction.atomic():
                 if active_extensions:
-                    lock_settlement_write_lease(control_context=_auto_settlement_control_context(request, access), using='default')
+                    _lock_active_extensions(request, access)
                 if not HousingPreparation.objects.select_for_update().filter(pk=board.pk, state=board.state).exists():
                     raise ValidationError('Вахта изменилась. Откройте список с карты.')
+                previous = extension_storage.load()
+                if request.POST.get('extension_revision', '') != (previous.revision if previous else ''):
+                    raise ValidationError('Список продлёнщиков изменился. Проверьте его перед заменой Excel.')
                 extension_storage.save(
                     CurrentHousingDraft.from_workbook(file.name, payload, board.arrival_from)
                     .with_review({'extensions': rows})
@@ -1894,28 +1942,26 @@ def next_housing_import_view(request):
     try:
         with storage.locked():
             draft = storage.load()
-            if draft is None and board and source != 'previous' and not active_extensions:
+            if draft is None and board and source not in ('previous', 'extensions'):
                 draft = legacy.load()
             if source == 'arrivals' and board:
                 saved_previous = previous_storage.load()
             if saving_dates or changing_extension:
                 if not board or request.POST.get('preparation_id') != str(board.pk):
-                    raise ValidationError('Карта следующего заезда изменилась. Откройте свежий список.')
+                    raise ValidationError('Карта заезда изменилась. Откройте список заново с карты.')
                 extension_storage = preparation_extension_storage(board)
                 with extension_storage.locked(), transaction.atomic():
                     if active_extensions:
-                        lock_settlement_write_lease(control_context=_auto_settlement_control_context(request, access), using='default')
+                        _lock_active_extensions(request, access)
                     current = HousingPreparation.objects.select_for_update().filter(
                         pk=board.pk, state=board.state,
                     ).first()
                     if not current:
-                        raise ValidationError('Карта следующего заезда изменилась. Откройте свежий список.')
+                        raise ValidationError('Вахта изменилась. Откройте список заново с карты.')
                     latest = extension_storage.load()
                     if action == 'add_extension':
                         latest = add_extension_row(current, latest, draft, request.POST, access)
                         entry = latest.review['extensions'][-1]
-                        if draft and entry['linked_employee'] in preparation_excluded_people(preparation_queue(current, draft)):
-                            raise ValidationError(PREPARATION_EXCLUDED_MESSAGE)
                         extension_storage.save(latest)
                         message = f"В списке продлёнщиков · {entry['name']}"
                     elif editing_extension:
@@ -2012,7 +2058,9 @@ def next_housing_import_view(request):
     if source == 'extensions' and error:
         extension_error = error if status == 400 else 'Не удалось прочитать или сохранить список. Повторите попытку.'
     recent = SettlementWatchTemplate.objects.filter(snapshot__source_kind='next_excel').defer('snapshot')[:20]
-    queue = preparation_queue(board, draft)
+    # Keep the arrival queue in the page context when available. Do not retry
+    # an absent or unreadable arrival file outside the lock on this page.
+    queue = None if source == 'extensions' and draft is None else preparation_queue(board, draft)
     return render(request, 'settlement/next_housing_import.html', {
         'access': access, 'clerk_active_section': 'external-data', 'form': form, 'draft': draft,
         'import_source': source, 'saved_previous': saved_previous,
@@ -2497,9 +2545,6 @@ def settlement_preparation_watch_status_view(request, board_id):
     except OSError:
         return JsonResponse({'error': 'Не удалось прочитать список заезда. Повторите попытку.'}, status=503)
     return JsonResponse(payload)
-
-
-PREPARATION_EXCLUDED_MESSAGE = 'В списке заезда отмечено «Не заезжает». Чтобы включить сотрудника, восстановите строку.'
 
 
 @require_POST

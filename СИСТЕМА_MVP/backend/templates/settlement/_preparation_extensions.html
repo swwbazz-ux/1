@@ -1,5 +1,6 @@
 <section id="preparation-extensions" class="arrival-import__panel extension-guide" aria-labelledby="preparation-extensions-title">
-  <form method="post" id="extension-dates" hidden>
+  {% url 'settlement_extension_people' preparation.state preparation.pk as directory %}
+  <form method="post" id="extension-dates" hidden action="{% url 'next_housing_import' %}?source=extensions{% if preparation.state == 'active' %}&amp;active={{ preparation.pk }}{% endif %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="save_extension_dates">
     <input type="hidden" name="preparation_id" value="{{ preparation.pk }}">
@@ -16,9 +17,10 @@
   <ol class="arrival-import__steps" aria-label="Как загрузить продлёнщиков">
     <li aria-current="step">Выберите файл</li><li>Проверьте результат</li><li>Подберите койки</li>
   </ol>
-  <form method="post" enctype="multipart/form-data" data-extension-upload>
+  <form method="post" enctype="multipart/form-data" data-extension-upload action="{% url 'next_housing_import' %}?source=extensions{% if preparation.state == 'active' %}&amp;active={{ preparation.pk }}{% endif %}">
     {% csrf_token %}
     {{ extension_form.preparation_id }}{{ extension_form.preparation_id.errors }}
+    <input type="hidden" name="extension_revision" value="{{ extension_review.revision }}">
     <input type="hidden" name="action" value="preview_extensions">
     <div class="arrival-import__file extension-guide__file">
       <label for="{{ extension_form.workbook.id_for_label }}">Выберите Excel-файл со списком продлёнщиков</label>
@@ -115,7 +117,7 @@
     <p data-ext-empty hidden>Нет сотрудников по выбранным условиям. <button type="button" class="arrival-import__secondary" data-ext-reset>Показать всех</button></p>
   </div>
   <dialog class="extension-confirm" aria-labelledby="ext-title" data-ext-dialog>
-    <form method="post" id="ext-editor" data-search="{% url 'settlement_bed_checkin_people' %}">
+    <form method="post" id="ext-editor" data-search="{{ directory }}?link=1&amp;board_revision={{ preparation.revision }}&amp;revision={{ extension_review.revision }}">
       <div class="ext-dialog-head"><h3 id="ext-title"></h3><button type="button" aria-label="Закрыть" data-ext-close>×</button></div>
       <strong data-ext-person></strong>
       <small data-ext-source></small>
@@ -138,7 +140,7 @@
         <summary>Выбрать сотрудника из справочника</summary>
         <small>Выберите нужное ФИО и проверьте табельный номер. Меняется только эта строка списка.</small>
         <input type="search" placeholder="Фамилия или таб. №" aria-label="Поиск в справочнике" autocomplete="off" data-ext-directory>
-        <div data-ext-matches></div>
+        <div data-ext-matches aria-live="polite"></div>
         <button type="button" class="arrival-import__secondary" data-ext-apply-link disabled>Привязать к строке</button>
       </details>
       <p role="alert" hidden></p>
@@ -154,7 +156,7 @@
   {% endif %}
   {% with window=extension_window %}
   <dialog class="extension-confirm" aria-labelledby="ext-add-title" data-ext-add-dialog>
-    <form method="post" id="ext-add-form" data-search="{% url 'settlement_bed_checkin_people' %}">
+    <form method="post" id="ext-add-form" data-search="{{ directory }}?board_revision={{ preparation.revision }}&amp;revision={{ extension_review.revision }}">
       <div class="ext-dialog-head"><h3 id="ext-add-title">Добавить продлёнщика</h3><button type="button" aria-label="Закрыть" data-ext-close>×</button></div>
       <label>Сотрудник
         <input type="search" placeholder="Фамилия или таб. №" autocomplete="off" data-ext-directory autofocus>

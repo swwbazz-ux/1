@@ -1661,9 +1661,7 @@
     accent-color: var(--admin-green); margin: 0;
 }
 #ext-add-form [data-ext-confirm] { font-size: .88rem; }
-#ext-add-form [data-ext-matches] strong { display: block; color: var(--admin-muted); }
-#ext-add-form [data-ext-matches] label:has(:checked) { background: var(--admin-green-soft); }
-#ext-add-form [data-ext-matches] label:has(:disabled) { cursor: default; }
+#ext-add-form > label:has([data-ext-directory]) { display: grid; gap: .45rem; }
 #ext-add-form .ext-add-dates { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 #ext-add-form .ext-add-dates label { flex-basis: 100%; }
 #ext-add-form .ext-add-dates input { flex: 1 1 8rem; width: auto; min-width: 0; }
@@ -1755,6 +1753,9 @@
 :is(#ext-editor, #ext-add-form) [data-ext-confirm], :is(#ext-editor, #ext-add-form) [data-ext-matches] label { display: flex; align-items: center; gap: .45rem; cursor: pointer; }
 :is(#ext-editor, #ext-add-form) [data-ext-matches] { max-height: 11rem; overflow: auto; margin-block: .45rem; }
 :is(#ext-editor, #ext-add-form) [data-ext-matches] label { padding: .45rem; border-bottom: 1px solid var(--admin-line); }
+:is(#ext-editor, #ext-add-form) [data-ext-matches] strong { display: block; color: var(--admin-muted); }
+:is(#ext-editor, #ext-add-form) [data-ext-matches] label:has(:checked) { background: var(--admin-green-soft); }
+:is(#ext-editor, #ext-add-form) [data-ext-matches] label:has(:disabled) { cursor: default; }
 #ext-editor summary { cursor: pointer; color: var(--admin-green); font-weight: 700; padding-block: .55rem; }
 #ext-editor [data-ext-reason]:empty, #ext-editor [data-ext-source]:empty { display: none; }
 .ext-list [data-ext-empty] { padding: 1.15rem; text-align: center; }

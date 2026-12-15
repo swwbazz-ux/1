@@ -29,6 +29,7 @@ from .housing_preparation import activate_preparation, preparation_watch_people
 from .housing_watch import operator_plan, watch_slots, watch_title
 from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementWatchTemplate, WatchHousingPlan
 from .preparation_import import preparation_import_storage, preparation_queue
+from .preparation_extensions import preparation_extension_storage
 
 
 class HousingWatchScenario:
@@ -1230,7 +1231,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(board.beds, expected)
         self.assertEqual(list(EmployeeBedOccupancy.objects.values()), original)
 
-    def extension_upload(self, board, rows, *, headers=None, preparation_id=None):
+    def extension_upload(self, board, rows, *, headers=None, preparation_id=None, revision=None):
         workbook = Workbook()
         workbook.active.append(headers or ['ФИО', 'Дата окончания продления', 'Согласование', 'Таб. №'])
         for row in rows:
@@ -1238,8 +1239,12 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         data = BytesIO()
         workbook.save(data)
         workbook.close()
+        if revision is None:
+            current = preparation_extension_storage(board).load()
+            revision = current.revision if current else ''
         return self.client.post(reverse('next_housing_import'), {
             'action': 'preview_extensions',
+            'extension_revision': revision,
             'extension-preparation_id': preparation_id or board.pk,
             'extension-workbook': SimpleUploadedFile('extensions.xlsx', data.getvalue()),
         }, follow=True)
@@ -2295,6 +2300,162 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         page = self.client.get(reverse('settlement_map'))
         self.assertContains(page, 'Неопознанный Тестовый Сотрудник')
         self.assertEqual(page.context['unsettled_employee_count'], 2)
+
+    def extension_search(self, board, query, *, link=False, revision=None, client=None, **changes):
+        if revision is None:
+            current = preparation_extension_storage(board).load()
+            revision = current.revision if current else ''
+        url = reverse('settlement_extension_people', args=[board.state, board.pk])
+        return (client or self.client).get(url, {
+            'q': query, 'link': int(link), 'revision': revision, 'board_revision': board.revision, **changes,
+        })
+
+    def test_extension_picker_keeps_active_and_next_separate_even_with_an_existing_stay(self):
+        board = self.create_board()
+        old = self.stay.resident.employee
+        Employee.objects.filter(pk=old.pk).update(personnel_number='QA1124')
+        old.refresh_from_db()
+        # This person is still in the outgoing bed, the new plan assigns him another one.
+        seat = self.beds[1].stable_id
+        board.beds = {seat: {'employee': old.pk, 'shift': ''}}
+        board.save()
+        active = self._activate(board)
+        self.assertEqual(self.extension_search(board, old.full_name).status_code, 409)
+        self._reuse_layout(active)
+        future = HousingPreparation.objects.get(state='draft')
+        future.arrival_decisions = {str(old.pk): {'coming': None, 'housing_reason': 'sick'}}
+        future.save()
+        stays = list(EmployeeBedOccupancy.objects.values())
+        url = reverse('next_housing_import') + f'?source=extensions&active={active.pk}'
+        with patch('settlement.views.preparation_queue', side_effect=AssertionError('unexpected bed selection')):
+            page = self.client.get(url)
+        self.assertContains(page, 'Продлёнщики · Действующая вахта')
+        self.assertContains(page, f'action="{url.replace("&", "&amp;")}"', count=2)
+        self.assertContains(self.client.get(reverse('next_housing_import') + '?source=extensions'),
+                            'Продлёнщики · Следующий заезд')
+        self.assertContains(page, reverse('settlement_extension_people', args=['active', active.pk]))
+        self.assertNotContains(page, reverse('settlement_bed_checkin_people'))
+        for query in (old.full_name.split()[0], 'QA1124'):
+            result = self.extension_search(active, query)
+            self.assertEqual(result.status_code, 200)
+            self.assertIn('no-store', result['Cache-Control'])
+            hit = result.json()['results'][0]
+            self.assertEqual(hit['id'], f'employee:{old.pk}')
+            self.assertTrue(hit['can_pick'])
+        self.assertIn('Больничный', self.extension_search(future, 'QA1124').json()['results'][0]['pick_reason'])
+        data = {'action': 'add_extension', 'employee': old.pk, 'confirmed': 'yes',
+                'preparation_id': active.pk, 'board_revision': active.revision, 'revision': '',
+                'end': page.context['extension_window']['watch_end'].isoformat()}
+        def save():
+            return self.client.post(url, data, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertIn('Начать работу', save().json()['error'])
+        self.assertIsNone(preparation_extension_storage(active).load())
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        saved = save()
+        self.assertEqual(saved.status_code, 200, saved.content[:250])
+        self.assertIn(f'bed={seat}', saved.json()['html'])
+        self.assertEqual(save().status_code, 400)
+        self.assertEqual(self.extension_search(active, 'QA1124', revision='').status_code, 409)
+        self.assertIn('уже в списке', self.extension_search(active, 'QA1124').json()['results'][0]['pick_reason'])
+        mapped = self.client.get(reverse('settlement_map'))
+        self.assertEqual(mapped.context['live_extension_ids'], [old.pk])
+        self.assertEqual(mapped.context['active_extension_count'], 1)
+        self.assertEqual(mapped.context['listed_extension_ids'], [])
+        self.assertIsNone(preparation_extension_storage(future).load())
+        self.assertEqual(HousingPreparation.objects.get(pk=active.pk).beds, active.beds)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), stays)
+
+    def test_extension_directory_rejects_closed_wrong_or_unreadable_rosters(self):
+        board = self.create_board()
+        q = self.person.personnel_number
+        self.assertEqual(self.extension_search(board, q, client=Client()).status_code, 403)
+        self.assertEqual(self.extension_search(board, q, board_revision=0).status_code, 409)
+        self.assertEqual(self.extension_search(board, q, revision='old').status_code, 409)
+        self.assertEqual(self.extension_search(board, 'x').json()['results'], [])
+        for state, pk, expected in [('archived', board.pk, 400), ('active', board.pk, 409),
+                                    ('draft', 2**63, 400), ('draft', 'bad', 400)]:
+            url = reverse('settlement_extension_people', args=[state, pk])
+            self.assertEqual(self.client.get(url, {'q': q, 'board_revision': board.revision,
+                                                   'revision': ''}).status_code, expected)
+        with patch('settlement.current_housing_draft.CurrentHousingDraftStorage.load', side_effect=OSError):
+            self.assertEqual(self.extension_search(board, q, revision='').status_code, 503)
+        self.assertIsNone(preparation_extension_storage(board).load())
+
+    def test_extension_picker_and_locked_writes_honour_blocked_or_excluded_people(self):
+        from .current_housing_draft import CurrentHousingDraft
+        board = self.create_board()
+        person = self.person
+        page = self.extension_upload(board, [['Неточная Ф.', '', 'согласован', '']])
+        url = reverse('next_housing_import') + '?source=extensions'
+        revision = page.context['extension_review']['revision']
+        data = {'preparation_id': board.pk, 'board_revision': board.revision, 'revision': revision,
+                'confirmed': 'yes', 'end': board.arrival_until.isoformat()}
+        def blocked(message):
+            for link in (False, True):
+                hit = self.extension_search(board, person.personnel_number, link=link).json()['results'][0]
+                self.assertFalse(hit['can_pick'])
+                self.assertIn(message, hit['pick_reason'])
+                target = {'action': 'add_extension', 'employee': person.pk} if not link else {
+                    'action': 'link_extension', 'employee': '', 'linked_employee': person.pk, 'index': 0}
+                rejected = self.client.post(url, {**data, **target}, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+                self.assertEqual(rejected.status_code, 400)
+                self.assertEqual(rejected.json()['error'], hit['pick_reason'])
+        for reason, label in [('sick', 'Больничный'), ('later', 'Заедет позже'), ('study', 'Учебный отпуск'),
+                              ('defer', 'Заезд не подтверждён'), ('extension_cancelled', 'межвахте')]:
+            board.arrival_decisions = {str(person.pk): {
+                'coming': False if reason == 'extension_cancelled' else None, 'housing_reason': reason,
+            }}
+            board.save()
+            blocked(label)
+        board.arrival_decisions = {}
+        board.save()
+        storage = preparation_import_storage(board)
+        with storage.locked():
+            storage.save(CurrentHousingDraft.from_workbook('', b'', board.arrival_from).with_review({
+                'guided': True, 'excluded_keys': ['skip'], 'rows': [
+                    {'key': 'skip', 'employee': {'id': person.pk}, 'choices': [], 'verify_identity': False},
+                ],
+            }))
+        blocked('Не заезжает')
+        self.assertEqual(preparation_extension_storage(board).load().revision, revision)
+
+    def test_active_extension_link_matches_directory_and_rejects_stale_session(self):
+        board = self.create_board()
+        board.beds = {self.beds[0].stable_id: {'employee': self.person.pk, 'shift': ''}}
+        board.save()
+        page = self.extension_upload(board, [['Неизвестный Н.', board.arrival_until, 'согласован', '']])
+        active = self._activate(board)
+        url = reverse('next_housing_import') + f'?source=extensions&active={active.pk}'
+        directory = reverse('settlement_extension_people', args=['active', active.pk])
+        self.assertContains(self.client.get(url), directory, count=2)
+        person = self.unnumbered
+        self.assertTrue(self.extension_search(active, person.personnel_number, link=True).json()['results'][0]['can_pick'])
+        data = {'action': 'link_extension', 'employee': '', 'index': 0, 'linked_employee': person.pk,
+                'board_revision': active.revision, 'preparation_id': active.pk,
+                'revision': page.context['extension_review']['revision']}
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        result = self.client.post(url, data, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(result.status_code, 200, result.content[:240])
+        self.assertIn(person.full_name, result.json()['html'])
+        self.assertEqual(self.client.get(reverse('settlement_map')).context['live_extension_ids'], [person.pk])
+        HousingPreparation.objects.filter(pk=active.pk).update(state='archived')
+        self.assertEqual(self.extension_search(active, person.personnel_number).status_code, 409)
+        stale = self.client.post(url, data, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(stale.status_code, 409)
+        self.assertIn('Вахта изменилась', stale.json()['error'])
+
+    def test_extension_replacement_cannot_erase_intervening_manual_changes(self):
+        board = self.create_board()
+        rows = [[self.person.full_name, '', 'согласован', self.person.personnel_number]]
+        page = self.extension_upload(board, rows)
+        revision = page.context['extension_review']['revision']
+        data = {'action': 'add_extension', 'employee': self.unnumbered.pk, 'confirmed': 'yes',
+                'board_revision': board.revision, 'preparation_id': board.pk, 'revision': revision,
+                'end': board.arrival_until.isoformat()}
+        self.assertEqual(self.client.post(reverse('next_housing_import') + '?source=extensions', data).status_code, 302)
+        stale = self.extension_upload(board, rows, revision=revision)
+        self.assertContains(stale, 'Список продлёнщиков изменился', status_code=400)
+        self.assertEqual(len(preparation_extension_storage(board).load().review['extensions']), 2)
 
     def test_active_extensions_are_separate_from_the_next_arrival(self):
         board = self.create_board()

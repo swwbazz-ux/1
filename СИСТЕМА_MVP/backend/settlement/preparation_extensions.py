@@ -15,7 +15,7 @@ from users.excavator_machine_access import personnel_only
 from users.models import Employee
 
 from .models import PhysicalBed
-from .preparation_people import WATCH_GROUPS
+from .preparation_people import PREPARATION_EXCLUDED_MESSAGE, WATCH_GROUPS, excluded_arrival_ids
 from .current_housing_draft import CurrentHousingDraft, CurrentHousingDraftStorage
 from .current_housing_import import _date, _name_key, _short_date, _text
 
@@ -302,6 +302,8 @@ def update_extension_dates(board, draft, arrivals, data):
     """Apply only explicit dates to the reviewed workbook, never to occupancy."""
     if not draft or data.get('revision') != draft.revision:
         raise ValidationError('Список изменился. Проверьте новые данные и снова укажите даты.')
+    if 'board_revision' in data and data['board_revision'] != str(board.revision):
+        raise ValidationError('План изменился. Обновите список и проверьте даты.')
     review = preparation_extension_review(board, draft, arrivals)
     fields = {row['date_field']: index for index, row in enumerate(review['rows']) if 'date_field' in row}
     sources = list(draft.review['extensions'])
@@ -338,38 +340,53 @@ def extension_window(board):
     }
 
 
-def add_extension_row(board, draft, arrivals, data, access):
-    """Append a verified employee to this board's private roster under the existing locks."""
-    if data.get('revision') != (draft.revision if draft else '') or data.get('board_revision') != str(board.revision):
-        raise ValidationError('Список или план изменился. Обновите страницу.')
-    raw = data.get('employee', '')
-    if not re.fullmatch(r'[1-9][0-9]{0,18}', raw) or int(raw) >= 2**63:
-        raise ValidationError('Выберите сотрудника из справочника.')
-    pk = int(raw)
-    employee = personnel_only(Employee.objects.filter(pk=pk, is_active=True, status=Employee.Status.ACTIVE)).first()
-    if not employee:
-        raise ValidationError('В справочнике нет такого действующего сотрудника.')
-    if not draft:
-        draft = CurrentHousingDraft.from_workbook('', b'', board.arrival_from).with_review({'extensions': []})
-    review = preparation_extension_review(board, draft, arrivals)
-    number = (employee.personnel_number or '').strip()
+def extension_candidate_error(board, review, excluded, *, pk, name, number, linking=False):
+    """Shared by the picker and the locked write. An outgoing employee may stay on this watch."""
+    number = (number or '').strip()
     matches = {
-        row['status'] for row in review['rows']
+        row['status'] for row in (review['rows'] if review else ())
         if (row['person'] and row['person']['id'] == pk)
-        or (not row['person'] and ((number and row['number'] == number)
-                                  or (not row['number'] and _name_key(row['name']) == _name_key(employee.full_name))))
+        or (not linking and not row['person'] and ((number and row['number'] == number)
+            or (not row['number'] and _name_key(row['name']) == _name_key(name))))
     }
     if matches - {'removed', 'ignored', 'off_watch'}:
-        raise ValidationError('Сотрудник уже в списке. Найдите его по фамилии или табельному номеру.')
+        return 'Сотрудник уже в списке. Найдите его по фамилии или табельному номеру.'
     if 'removed' in matches:
-        raise ValidationError('Сотрудник в разделе «Удалённые». Нажмите там «Вернуть в список».')
+        return 'Сотрудник в разделе «Удалённые». Нажмите там «Вернуть в список».'
     decision = board.arrival_decisions.get(str(pk))
     if decision and decision.get('coming') is not True:
         reason = decision.get('housing_reason')
         if reason == 'extension_cancelled':
-            raise ValidationError('Сотрудник на межвахте. Нажмите «Вернуть с межвахты» в его строке.')
-        label = WATCH_GROUPS.get(reason, 'Не заезжает')
-        raise ValidationError(f'На карте заезда стоит отметка «{label}». Сначала уточните решение о заезде.')
+            return 'Сотрудник на межвахте. Нажмите «Вернуть с межвахты» в его строке.'
+        label = WATCH_GROUPS.get(reason, 'Заезд не подтверждён' if decision.get('coming') is None else 'Не заезжает')
+        return f'На карте заезда стоит отметка «{label}». Сначала уточните решение о заезде.'
+    return PREPARATION_EXCLUDED_MESSAGE if pk in excluded else ''
+
+
+def _extension_employee(board, review, arrivals, data, *, linking=False):
+    raw = data.get('linked_employee' if linking else 'employee', '')
+    if not re.fullmatch(r'[1-9][0-9]{0,18}', raw) or int(raw) >= 2**63:
+        raise ValidationError('Выберите сотрудника из справочника.')
+    employee = personnel_only(Employee.objects.filter(pk=int(raw), is_active=True, status=Employee.Status.ACTIVE)).first()
+    if not employee:
+        raise ValidationError('В справочнике нет такого действующего сотрудника.')
+    reason = extension_candidate_error(
+        board, review, excluded_arrival_ids(arrivals), pk=employee.pk, name=employee.full_name,
+        number=employee.personnel_number, linking=linking,
+    )
+    if reason:
+        raise ValidationError(reason)
+    return employee
+
+
+def add_extension_row(board, draft, arrivals, data, access):
+    """Append a verified employee to this board's private roster under the existing locks."""
+    if data.get('revision') != (draft.revision if draft else '') or data.get('board_revision') != str(board.revision):
+        raise ValidationError('Список или план изменился. Обновите страницу.')
+    if not draft:
+        draft = CurrentHousingDraft.from_workbook('', b'', board.arrival_from).with_review({'extensions': []})
+    review = preparation_extension_review(board, draft, arrivals)
+    employee = _extension_employee(board, review, arrivals, data)
     if data.get('confirmed') != 'yes':
         raise ValidationError('Подтвердите, что продление согласовано.')
     try:
@@ -379,7 +396,8 @@ def add_extension_row(board, draft, arrivals, data, access):
     if end < review['earliest']:
         raise ValidationError(f"Выберите дату не раньше {review['earliest']:%d.%m.%Y}.")
     entry = {
-        'name': employee.full_name, 'number': number, 'linked_employee': pk, 'added_by': access.pk,
+        'name': employee.full_name, 'number': (employee.personnel_number or '').strip(),
+        'linked_employee': employee.pk, 'added_by': access.pk,
         'approval': 'согласован', 'start': '', 'end': end.isoformat(), 'period': '', 'sheet': '', 'line': '',
     }
     return draft.with_review({**draft.review, 'extensions': [*draft.review['extensions'], entry]})
@@ -476,16 +494,7 @@ def edit_extension_row(board, draft, arrivals, data, access):
     sources = list(draft.review['extensions'])
     item = sources[row['index']].copy()
     if action == 'link_extension' and row['can_link']:
-        raw = data.get('linked_employee', '')
-        if not re.fullmatch(r'[1-9][0-9]{0,17}', raw):
-            raise ValidationError('Выберите человека из справочника.')
-        pk = int(raw)
-        if not personnel_only(Employee.objects.filter(pk=pk, is_active=True, status=Employee.Status.ACTIVE)).exists():
-            raise ValidationError('В справочнике нет такого действующего сотрудника.')
-        if any(other['person'] and other['person']['id'] == pk and other['status'] not in ('removed', 'ignored')
-               for other in review['rows']):
-            raise ValidationError('Этот сотрудник уже есть в списке. Проверьте фамилию и табельный номер.')
-        item['linked_employee'] = pk
+        item['linked_employee'] = _extension_employee(board, review, arrivals, data, linking=True).pk
         item.pop('override', None)
         item.pop('manual_end', None)
     elif action == 'ignore_extension' and row['duplicate'] and row['status'] != 'off_watch' and not row.get('ignored'):

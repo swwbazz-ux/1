@@ -17,6 +17,7 @@ WATCH_GROUPS = {
     'study': 'Учебный отпуск',
     'later': 'Заедет позже',
 }
+PREPARATION_EXCLUDED_MESSAGE = 'В списке заезда отмечено «Не заезжает». Чтобы включить сотрудника, восстановите строку.'
 
 
 def _identified_ids(rows):
@@ -40,6 +41,14 @@ def verified_arrival_ids(queue):
 def preparation_excluded_people(queue):
     """IDs positively identified in arrival rows marked «Не заезжает»."""
     return _identified_ids(row for row in queue.get('excluded', ()) if not row.get('deputy_declined')) if queue else set()
+
+
+def excluded_arrival_ids(arrivals):
+    """Same verified Excel exclusions without building all placement suggestions for a lookup."""
+    if not arrivals or not arrivals.review.get('guided'):
+        return set()
+    keys = set(arrivals.review.get('excluded_keys', ()))
+    return _identified_ids(row for row in arrivals.review['rows'] if row['key'] in keys)
 
 
 def _personnel(board):

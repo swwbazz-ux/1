@@ -1,8 +1,8 @@
 {% extends "clerk/base.html" %}
 {% load static %}
-{% block title %}{% if import_source == 'extensions' %}Продлёнщики{% elif import_source == 'previous' %}Прежнее расселение{% elif import_source == 'arrivals' %}Список заезда{% else %}Подготовить расселение{% endif %} · Следующий заезд{% endblock %}
+{% block title %}{% if import_source == 'extensions' %}Продлёнщики{% elif import_source == 'previous' %}Прежнее расселение{% elif import_source == 'arrivals' %}Список заезда{% else %}Подготовить расселение{% endif %} · {% if preparation.state == 'active' %}Действующая вахта{% else %}Следующий заезд{% endif %}{% endblock %}
 {% block clerk_extra_head %}
-<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v20-extension-add">
+<link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-v21-extension-directory">
 {% endblock %}
 {% block clerk_content %}
 <main class="admin-console-page housing-import arrival-import{% if import_source == 'extensions' %} extension-page{% endif %}">
@@ -10,7 +10,7 @@
     <div>
       <h1>{% if import_source == 'extensions' %}Продлёнщики{% elif import_source == 'previous' %}Прежнее расселение{% elif import_source == 'arrivals' %}Список заезда{% else %}Подготовить расселение{% endif %}</h1>
       {% if preparation %}
-      <p>{{ preparation.incoming_watch_name }} · Заезд {{ preparation.arrival_from|date:"d.m" }}–{{ preparation.arrival_until|date:"d.m.Y" }}{% if extension_window and not show_extension_upload %} · Вся вахта по <strong>{{ extension_window.watch_end|date:"d.m.Y" }}</strong>{% endif %}</p>
+      <p>{% if import_source == 'extensions' %}{% if preparation.state == 'active' %}Действующая вахта{% else %}Следующий заезд{% endif %} · {% endif %}{{ preparation.incoming_watch_name }} · Заезд {{ preparation.arrival_from|date:"d.m" }}–{{ preparation.arrival_until|date:"d.m.Y" }}{% if extension_window and not show_extension_upload %} · Вся вахта по <strong>{{ extension_window.watch_end|date:"d.m.Y" }}</strong>{% endif %}</p>
       {% endif %}
     </div>
     <nav class="arrival-import__actions" aria-label="Действия с подготовительной картой">
@@ -175,5 +175,5 @@
 {% endblock %}
 
 {% block clerk_scripts %}
-{% if import_source == 'extensions' %}<script defer src="{% static 'js/settlement-extension-upload.js' %}?v={{ static_asset_release }}-v6"></script>{% endif %}
+{% if import_source == 'extensions' %}<script defer src="{% static 'js/settlement-extension-upload.js' %}?v={{ static_asset_release }}-v7"></script>{% endif %}
 {% endblock %}

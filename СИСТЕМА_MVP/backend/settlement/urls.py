@@ -18,6 +18,7 @@ from .views import (
     settlement_clerk_shift_open_view,
     settlement_clerk_shift_state_view,
     settlement_clerk_extensions_view,
+    settlement_extension_people_view,
     next_housing_import_view,
     settlement_housing_watch_change_view,
     settlement_preparation_create_view,
@@ -75,6 +76,8 @@ urlpatterns = [
     path('timekeeper/watch-arrivals/', watch_arrival_workspace, {'workspace': 'timekeeper'}, name='timekeeper_watch_arrivals'),
     path('deputy-mining-manager/watch-arrivals/', watch_arrival_workspace, {'workspace': 'deputy'}, name='deputy_watch_arrivals'),
     path('clerk/settlement/check-in/people/', settlement_bed_checkin_people_view, name='settlement_bed_checkin_people'),
+    path('clerk/settlement/extensions/<str:state>/<str:board_id>/people/',
+         settlement_extension_people_view, name='settlement_extension_people'),
     path('clerk/settlement/check-in/preview/', settlement_bed_checkin_preview_view, name='settlement_bed_checkin_preview'),
     path('clerk/settlement/check-in/', settlement_bed_checkin_view, name='settlement_bed_checkin'),
     path(

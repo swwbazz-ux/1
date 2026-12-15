@@ -44,9 +44,13 @@
         find("[data-ext-empty]").hidden = count > 0;
     }
 
-    function closeEditor() {
+    function cancelLookup() {
         clearTimeout(lookupTimer);
         lookup?.abort();
+    }
+
+    function closeEditor() {
+        cancelLookup();
         find("dialog[open]")?.close();
     }
 
@@ -93,7 +97,7 @@
             data.bed && item.querySelector("[data-extension-leave]") && "Если сотрудник уезжает, выберите «На межвахту».",
         ].filter(Boolean).join(" ") : recover ? "Строка вернётся в список. Решение о заезде и койка сохранятся." : cancel ? [
             "Продление в плане отменится.", data.bed && "В плане освободится койка " + data.bed + ".",
-            new URLSearchParams(location.search).has("active") && "Фактический выезд оформляется отдельно на карте.",
+            find("#extension-dates").getAttribute("action").includes("active=") && "Фактический выезд оформляется отдельно на карте.",
             item.hasAttribute("data-arriving") && "Человек также есть в списке заезда. Проверьте, что он уезжает.",
             "Действующее расселение сохранится.",
         ].filter(Boolean).join(" ") : restore ? "Отметка о межвахте снимется. Койка автоматически не назначается." :
@@ -122,9 +126,21 @@
         (link.open ? find("[data-ext-directory]") : cancel || remove ? find(".ext-dialog-actions [data-ext-close]") : edit && !controls.hidden ? editor.elements.choice : submit).focus();
     }
 
+    async function readResponse(response) {
+        if (response.redirected) throw new Error("Сессия истекла. Войдите заново.");
+        const result = await response.json().catch(() => null);
+        if (!response.ok) {
+            if (result?.error) throw new Error(result.error);
+            if ([401, 403].includes(response.status)) throw new Error("Нет доступа к расселению. Войдите заново.");
+            if ([404, 409].includes(response.status)) throw new Error("Вахта изменилась. Откройте список заново с карты.");
+            throw new Error("Сервер не смог обработать запрос. Обновите список перед повтором.");
+        }
+        if (!result) throw new Error("Не удалось проверить ответ сервера. Обновите список.");
+        return result;
+    }
+
     function searchDirectory(input) {
-        clearTimeout(lookupTimer);
-        lookup?.abort();
+        cancelLookup();
         const form = input.form;
         const adding = form.id === "ext-add-form";
         const list = form.querySelector("[data-ext-matches]");
@@ -133,16 +149,14 @@
         list.textContent = "";
         if (input.value.trim().length < 2) return;
         const url = new URL(form.dataset.search, location.origin);
-        url.searchParams.set("preparation", find("#extension-dates").elements.preparation_id.value);
         url.searchParams.set("q", input.value.trim());
         const controller = lookup = new AbortController();
         list.textContent = "Ищем…";
         lookupTimer = setTimeout(async () => {
             try {
-                const response = await fetch(url, {signal: controller.signal});
-                const result = await response.json();
-                if (controller.signal.aborted) return;
-                if (!response.ok) throw new Error();
+                const result = await readResponse(await fetch(url, {signal: controller.signal, cache: "no-store"}));
+                if (controller.signal.aborted || !form.closest("dialog[open]")) return;
+                if (!Array.isArray(result.results)) throw new Error("Не удалось прочитать справочник. Обновите список.");
                 list.textContent = result.results.length ? "" : "Совпадений нет. Проверьте фамилию или номер.";
                 for (const person of result.results) {
                     const label = document.createElement("label");
@@ -150,11 +164,7 @@
                     radio.type = "radio";
                     radio.name = adding ? "employee" : "linked_employee";
                     radio.value = person.id.split(":")[1];
-                    const existing = adding && all(".ext-row").find(item => item.dataset.employee === radio.value &&
-                        !["removed", "ignored"].includes(item.dataset.status));
-                    const removed = adding && find('.ext-row[data-status="removed"][data-employee="' + radio.value + '"]');
-                    const hint = existing ? (existing.dataset.status === "off_watch" ? "На межвахте · верните с межвахты" : "Уже в списке") :
-                        removed ? "В «Удалённых» · верните в список" : adding && !person.can_pick ? person.pick_reason : "";
+                    const hint = person.can_pick ? "" : person.pick_reason || "Проверьте статус сотрудника на карте.";
                     radio.disabled = Boolean(hint);
                     const description = document.createElement("span");
                     description.textContent = [person.name, person.personnel_number && "№ " + person.personnel_number].filter(Boolean).join(" · ");
@@ -171,8 +181,9 @@
                     label.append(radio, description);
                     list.append(label);
                 }
-            } catch {
-                if (!controller.signal.aborted) list.textContent = "Не удалось открыть справочник. Повторите поиск.";
+            } catch (failure) {
+                if (!controller.signal.aborted) list.textContent = failure instanceof TypeError ?
+                    "Нет связи со справочником. Проверьте подключение и повторите поиск." : failure.message;
             }
         }, 220);
     }
@@ -190,6 +201,7 @@
             if (input.value) pending.set(input.name, input.value);
             if (!bulk || !input.value) data.delete(input.name);
         }
+        if (adding && !form.querySelector('input[name="employee"]:checked:enabled')) return;
         let target = bulk || adding ? "" : row.dataset.index;
         if (!bulk) {
             if (!quick) for (const [k,v] of new FormData(form)) data.set(k, v);
@@ -202,18 +214,14 @@
         const error = quick ? find("[data-ext-error]") : form.querySelector('[role="alert"]');
         error.hidden = true;
         saving = true;
+        cancelLookup();
         const panel = find("#preparation-extensions");
         panel.inert = true;
         try {
-            const url = new URL(location.pathname + "?source=extensions", location.origin);
-            const active = new URLSearchParams(location.search).get("active");
-            if (active) url.searchParams.set("active", active);
-            const response = await fetch(url, {
+            const response = await fetch(dates.getAttribute("action"), {
                 method: "POST", body: data, headers: {"X-Requested-With": "XMLHttpRequest"},
             });
-            if (response.redirected) throw new Error("Сессия истекла. Войдите заново.");
-            const result = await response.json();
-            if (!response.ok) throw new Error(result.error || "Проверьте решение.");
+            const result = await readResponse(response);
             const next = new DOMParser().parseFromString(result.html, "text/html").querySelector("#preparation-extensions");
             if (!next) throw new Error("Обновите список, чтобы проверить результат.");
             if (adding) {
@@ -255,6 +263,10 @@
         }
     }
 
+    page.addEventListener("cancel", event => {
+        if (saving) event.preventDefault();
+        else cancelLookup();
+    }, true);
     page.addEventListener("input", event => {
         if (event.target.matches("[data-ext-query]")) applyFilter();
         if (event.target.matches("[data-ext-directory]")) searchDirectory(event.target);
