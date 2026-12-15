@@ -1,10 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
-from django.db.models.functions import Coalesce
-from django.utils import timezone
-
 from core.models import OfflineFieldEvent, OfflineFieldEventStatus
 from core.production_time import (
     assigned_shift_open_bounds,
@@ -12,8 +8,12 @@ from core.production_time import (
     production_shift_bounds,
     production_shift_context,
 )
+from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 from downtimes.models import DowntimeEvent
 from references.models import Equipment, EquipmentType
+from shifts.models import EmployeeShift
 from shifts.services import (
     aggregate_completed_trip_facts_by_shift,
     calculate_group_load_plans,
@@ -21,8 +21,13 @@ from shifts.services import (
     calculate_unstaffed_truck_plans,
     progress_cycle_visual_context,
 )
-from shifts.models import EmployeeShift
-from trips.models import DispatcherActionLog, DispatcherActionType, Trip, TripClientAction, TripStatus
+from trips.models import (
+    DispatcherActionLog,
+    DispatcherActionType,
+    Trip,
+    TripClientAction,
+    TripStatus,
+)
 
 from .dispatcher_shift_forms import natural_key
 
@@ -251,17 +256,23 @@ def _recorded_unload_at(trip):
     return None
 
 
+def scoped_loads(trips, employee_scope):
+    """A staffed loading shift owns the load. Only fall back to the actor without a shift."""
+    if employee_scope is None:
+        return trips
+    return trips.filter(
+        Q(loading_shift__employee_id__in=employee_scope)
+        | Q(loading_shift__isnull=True, excavator_operator_id__in=employee_scope)
+        | (Q(loading_shift__isnull=True, excavator_operator__isnull=True, driver_id__in=employee_scope)
+           & _driver_created_load())
+    )
+
+
 def recorded_trip_action_times(trip_ids, *, loading, employee_scope=None):
     """Resolve the action clocks for the exact trips selected by a management total."""
     trips = Trip.objects.filter(pk__in=trip_ids).order_by()
     if loading:
-        if employee_scope is not None:
-            trips = trips.filter(
-                Q(loading_shift__employee_id__in=employee_scope)
-                | Q(loading_shift__isnull=True, excavator_operator_id__in=employee_scope)
-                | (Q(loading_shift__isnull=True, excavator_operator__isnull=True, driver_id__in=employee_scope)
-                   & _driver_created_load())
-            )
+        trips = scoped_loads(trips, employee_scope)
         clocks = _with_load_clock(trips).only('loaded_at', 'load_time_source', 'load_received_at', 'created_at')
         return {trip.pk: _load_times(trip)[0] for trip in clocks}
     if employee_scope is not None:
@@ -377,7 +388,7 @@ def _fleet_shift_status(items, shifts, activity_ids, trip_counts, *, fact_kind, 
                 item.history_plan = progress_cycle_visual_context(progress['progress_percent'])
 
 
-def _equipment_fleets():
+def equipment_fleets():
     types = list(EquipmentType.objects.values_list('pk', 'name'))
     excavator_fleet = Equipment.objects.filter(equipment_type_id__in=[
         pk for pk, name in types if name.casefold() == 'экскаватор'
@@ -403,7 +414,7 @@ def build_live_fleet(as_of, employee_scope=None):
     if employee_scope is None:
         fleets = [
             sorted(query.filter(is_active=True).only('pk', 'garage_number').order_by(), key=_fleet_order)
-            for query in _equipment_fleets()
+            for query in equipment_fleets()
         ]
     else:
         # A scoped site needs the same evidence of ownership as the linked history card.
@@ -464,7 +475,7 @@ def build_live_fleet(as_of, employee_scope=None):
 def build_shift_history(date, shift_type, equipment_id, employee_scope=None, *, now=None, include_fleet_status=True):
     now = now or timezone.now()
     start, end = production_shift_bounds(date, shift_type)
-    excavator_fleet, truck_fleet = _equipment_fleets()
+    excavator_fleet, truck_fleet = equipment_fleets()
     period_shifts = _period_shifts(date, shift_type)
     loading_shifts = period_shifts.filter(
         equipment_id__in=excavator_fleet.order_by().values('pk'), workplace_code__in=('excavator_operator', ''),

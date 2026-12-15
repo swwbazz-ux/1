@@ -305,8 +305,14 @@
             const tab = getTab(url);
             const title = tab?.textContent.trim() || "Отчёт";
             const historyForm = sourceForm?.matches(".shift-history-filters") ? sourceForm : null;
-            const queryChanged = () => historyForm &&
-                new URLSearchParams(new FormData(historyForm)).toString() !== url.search.slice(1);
+            const localFilters = sourceForm?.querySelectorAll("[data-local-filter]");
+            const queryChanged = () => {
+                if (!historyForm && !localFilters?.length) return false;
+                const current = new URLSearchParams(new FormData(sourceForm));
+                // Local filters only change the presentation of the requested data.
+                for (const field of localFilters) current.set(field.name, url.searchParams.get(field.name));
+                return current.toString() !== url.search.slice(1);
+            };
             const started = performance.now();
             const origin = document.activeElement;
             let timer;
@@ -371,6 +377,13 @@
 
                 clearNotice();
                 if (queryChanged()) return;
+                if (localFilters?.length) {
+                    const form = page.querySelector(queryFormSelector);
+                    for (const field of localFilters) {
+                        const next = form?.elements.namedItem(field.name);
+                        if (next) next.value = field.value;
+                    }
+                }
                 if (draftExists() && !window.confirm("Перейти в другой раздел и потерять несохранённые изменения?")) {
                     if (!push) history.pushState({managementTab: true}, "", renderedUrl);
                     return;

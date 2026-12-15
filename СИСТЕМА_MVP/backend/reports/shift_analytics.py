@@ -1,10 +1,6 @@
 import json
-from collections import defaultdict
 from datetime import datetime, time, timedelta
 from decimal import Decimal
-
-from django.db.models import OuterRef, Q, Subquery
-from django.utils import timezone
 
 from core.production_time import (
     assigned_shift_open_bounds,
@@ -14,10 +10,11 @@ from core.production_time import (
     production_work_date,
     production_work_date_for_shift,
 )
+from django.db.models import OuterRef, Q, Subquery
+from django.utils import timezone
 from downtimes.models import DowntimeEvent
 from references.models import TruckCapacityRule
 from trips.models import OPEN_TRIP_STATUSES, Trip, TripClientAction, TripStatus
-
 
 SHIFT_LABELS = {
     '': 'Все смены',
@@ -1052,12 +1049,16 @@ def build_downtime_rows(events, now=None):
     return rows
 
 
-def load_shift_analytics_data(selected_date):
+def capacity_rule_volume():
     capacity = TruckCapacityRule.objects.filter(
         equipment_model_id=OuterRef('truck__model_id'), rock_type_id=OuterRef('rock_type_id'),
     )
+    return Subquery(capacity.values('volume_m3')[:1])
+
+
+def load_shift_analytics_data(selected_date):
     loading_trips = trip_queryset_for_loading(selected_date).annotate(
-        capacity_rule_volume=Subquery(capacity.values('volume_m3')[:1]),
+        capacity_rule_volume=capacity_rule_volume(),
     )
     return {
         'loading_trips': [

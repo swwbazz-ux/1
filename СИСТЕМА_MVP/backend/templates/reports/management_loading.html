@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% load static management_workplace %}
+
+{% block title %}Погрузка экскаваторов по породам{% endblock %}
+{% block body_class %}dispatcher-control-screen{% endblock %}
+{% block extra_head %}
+{% include "reports/includes/management_pwa_head.html" %}
+{% include "reports/includes/management_workplace_assets.html" %}
+<link data-management-tab-style rel="stylesheet" href="{% static 'css/management-loading.css' %}?v=1">
+{% endblock %}
+
+{% block body %}
+<main class="dispatcher-shell dispatcher-analytics-shell dispatcher-night" data-dispatcher-theme>
+    <script>
+        try {
+            if ((localStorage.getItem("dispatcher-theme") || localStorage.getItem("dispatcherTheme")) === "day") {
+                document.currentScript.parentElement.classList.replace("dispatcher-night", "dispatcher-day");
+            }
+        } catch (error) {}
+    </script>
+    <section class="dispatcher-analytics-board management-dashboard-board loading-board" aria-label="Погрузка экскаваторов">
+        {% management_workplace_header "loading" export_url %}
+        <section class="loads" data-loads aria-labelledby="loads-title">
+            <div class="loads-toolbar">
+                <h2 id="loads-title">Погрузка по породам</h2>
+                <form method="get" action="{% url 'management_loading' %}" data-management-query>
+                    <div class="loads-presets" role="group" aria-label="Быстрый выбор периода">
+                        {% for label, start, end in presets %}
+                        <button type="button" data-start="{{ start|date:'Y-m-d' }}" data-end="{{ end|date:'Y-m-d' }}"
+                            aria-pressed="{% if start == form.cleaned_data.date_from and end == form.cleaned_data.date_to %}true{% else %}false{% endif %}">{{ label }}</button>
+                        {% endfor %}
+                    </div>
+                    <div class="loads-range">
+                        <label>С {{ form.date_from }}</label>
+                        <label>По {{ form.date_to }}</label>
+                        <input type="hidden" name="machine" data-local-filter value="{{ request.GET.machine }}">
+                        <input type="hidden" name="rock" data-local-filter value="{{ request.GET.rock }}">
+                        <button type="submit" class="loads-apply">Показать</button>
+                    </div>
+                </form>
+            </div>
+            {% if form.errors %}
+            <div class="loads-note" role="alert">
+                {% for field in form %}{% for error in field.errors %}{{ error }} {% endfor %}{% endfor %}
+                Укажите даты начала и окончания периода.
+            </div>
+            {% endif %}
+            <p class="loads-note" role="status" data-notice hidden></p>
+            {% if loading %}
+            {{ loading|json_script:"loads-data" }}
+            <p data-starting role="status">Готовим отчёт… Если он не появился, <a href="{{ request.get_full_path }}">откройте его ещё раз</a>.</p>
+            <div class="loads-workspace" hidden>
+                <aside class="loads-fleet" aria-label="Выбор экскаватора">
+                    <div class="loads-heading"><h3>Экскаваторы</h3><span data-found role="status"></span></div>
+                    <div class="loads-search">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+                        <input type="text" data-search autocomplete="off" placeholder="Найти по номеру" aria-label="Гаражный номер экскаватора">
+                        <button type="button" data-management-search-clear hidden aria-label="Очистить поиск">×</button>
+                    </div>
+                    <span data-fleet-note>Объём по всем породам</span>
+                    <div data-fleet role="group" aria-label="Погрузка по экскаваторам"></div>
+                    <p data-no-match hidden>Такого номера нет. Проверьте номер или очистите поиск.</p>
+                </aside>
+                <label class="loads-picker">Экскаватор<select data-machine-select></select></label>
+                <div class="loads-report">
+                    <section class="loads-totals" aria-labelledby="loads-object">
+                        <div class="loads-heading">
+                            <h3 id="loads-object"></h3>
+                            <span>{{ form.cleaned_data.date_from|date:"d.m.Y" }} — {{ form.cleaned_data.date_to|date:"d.m.Y" }} · обе смены</span>
+                        </div>
+                        <div class="loads-figures" aria-live="polite" aria-atomic="true">
+                            <div><span data-caption></span><strong data-total></strong><span data-count></span></div>
+                            <div><span><i class="loads-day"></i>День</span><strong data-day></strong><span data-day-count></span></div>
+                            <div><span><i class="loads-night"></i>Ночь</span><strong data-night></strong><span data-night-count></span></div>
+                        </div>
+                        <p class="loads-warning" data-warning hidden></p>
+                        <p data-empty hidden>За этот период погрузок нет. Выберите другие даты или другой экскаватор.</p>
+                    </section>
+                    <section class="loads-composition">
+                        <div class="loads-heading">
+                            <h3>Состав погрузки</h3>
+                            <button type="button" data-all-rocks aria-pressed="true">Все породы</button>
+                        </div>
+                        <div class="loads-breakdown">
+                            <div class="loads-ring" aria-hidden="true">
+                                <svg viewBox="0 0 120 120"></svg>
+                                <div><strong data-share></strong><span data-share-label></span></div>
+                            </div>
+                            <div data-rocks role="group" aria-label="Выберите породу">
+                                <div class="loads-rock loads-columns"><span>Порода</span><span>Погрузки</span><span>Объём, м³</span><span>Доля</span></div>
+                            </div>
+                        </div>
+                    </section>
+                    <section class="loads-timeline" aria-label="Объём погрузки за период">
+                        <div class="loads-heading">
+                            <h3 data-chart-title>{% if loading.monthly %}По месяцам{% else %}По дням{% endif %}, м³</h3>
+                            <span data-chart-detail></span>
+                        </div>
+                        <div class="loads-scroll"><div data-chart role="group" aria-label="Погрузка по сменам"></div></div>
+                    </section>
+                </div>
+            </div>
+            <p class="loads-source">Учтены погрузки в приложении, включая рейсы без подтверждённой разгрузки. Ночь относится к дате начала смены. Данные на {{ as_of|date:"d.m.Y H:i" }}.</p>
+            <noscript>Для выбора экскаватора и породы включите JavaScript или выгрузите период в Excel.</noscript>
+            <template id="loads-machine">
+                <button class="loads-machine" type="button">
+                    <img width="42" height="32" src="{% static 'img/equipment/excavator-yellow.png' %}" alt="">
+                    <strong></strong><span></span><i aria-hidden="true"></i>
+                </button>
+            </template>
+            <template id="loads-rock">
+                <button class="loads-rock" type="button"><strong></strong><span></span><b></b><span></span></button>
+            </template>
+            {% endif %}
+        </section>
+    </section>
+</main>
+{% include "reports/includes/management_report_theme.html" %}
+<script data-management-tab-script src="{% static 'js/management-loading.js' %}?v=1" defer></script>
+{% endblock %}

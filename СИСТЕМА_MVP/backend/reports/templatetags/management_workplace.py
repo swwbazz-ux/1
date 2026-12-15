@@ -1,14 +1,13 @@
 from urllib.parse import urlencode
 
+from core.production_time import production_work_date
 from django import template
 from django.urls import reverse
 from django.utils import timezone
-
-from core.production_time import production_work_date
-from reports.dispatcher_duty import duration
-from reports.views import parse_filter_date
 from users.access_auth import can_review_watch_extensions
 
+from reports.dispatcher_duty import duration
+from reports.views import parse_filter_date
 
 register = template.Library()
 register.filter('duty_duration', duration)
@@ -40,6 +39,7 @@ def management_workplace_header(context, active, export_url=''):
 
     links = [item('summary', 'Сводка', summary_route, {'date': date_value})]
     if access.role.code == 'manager' and not getattr(request, 'observer_mode', False):
+        links.append(item('loading', 'Погрузка', 'management_loading', {}))
         links.append(item('shift_history', 'История смен', 'management_shift_history', {}))
         links.append(item('dispatcher_duty', 'Диспетчера', 'management_dispatcher_duty', {}))
         links.append(item('master_tablet_usage', 'Мастера', 'management_master_tablet_usage', {}))

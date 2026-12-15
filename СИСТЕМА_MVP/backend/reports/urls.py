@@ -3,17 +3,17 @@ from django.urls import path
 from . import pilot_journal
 from .dispatcher_duty import management_dispatcher_duty, management_dispatcher_history
 from .dispatcher_duty_period import management_dispatcher_period
+from .management_loading import management_loading
 from .master_tablet_usage import management_master_tablet_usage
-
 from .views import (
     customer_daily_report_export_view,
     customer_daily_report_view,
-    dispatcher_mining_volumes_export_view,
-    dispatcher_mining_volumes_view,
     dispatcher_downtimes_export_view,
     dispatcher_downtimes_view,
     dispatcher_management_export_view,
     dispatcher_management_view,
+    dispatcher_mining_volumes_export_view,
+    dispatcher_mining_volumes_view,
     dispatcher_reports_export_view,
     dispatcher_reports_view,
     dispatcher_shift_log_export_view,
@@ -22,6 +22,10 @@ from .views import (
     dispatcher_shift_report_view,
     dispatcher_transport_export_view,
     dispatcher_transport_view,
+    downtime_report_export_view,
+    downtime_report_view,
+    driver_period_rating_api,
+    driver_period_shadow_observation_api,
     driver_rating_employee_photo,
     driver_rating_tv_data_api,
     driver_rating_tv_formula_qa_preview_view,
@@ -29,15 +33,11 @@ from .views import (
     driver_rating_tv_qa_live_data_api,
     driver_rating_tv_qa_live_state_api,
     driver_rating_tv_qa_live_view,
-    driver_rating_tv_qa_replay_api,
     driver_rating_tv_qa_preview_view,
+    driver_rating_tv_qa_replay_api,
     driver_rating_tv_view,
-    driver_period_rating_api,
-    driver_period_shadow_observation_api,
     driver_watch_observation_api,
     driver_watch_rating_api,
-    downtime_report_export_view,
-    downtime_report_view,
     management_dashboard_export_view,
     management_dashboard_view,
     management_dynamics_view,
@@ -184,6 +184,7 @@ urlpatterns = [
     path('reports/downtimes/', downtime_report_view, name='downtime_report'),
     path('reports/downtimes/export/', downtime_report_export_view, name='downtime_report_export'),
     path('reports/management/', management_dashboard_view, name='management_dashboard'),
+    path('reports/management/loading/', management_loading, name='management_loading'),
     path('reports/management/pilot-journal/', pilot_journal.journal, name='management_pilot_journal'),
     path('reports/management/pilot-journal/daily/', pilot_journal.daily, name='management_pilot_journal_daily'),
     path('reports/management/pilot-journal/export/', pilot_journal.export, name='management_pilot_journal_export'),
