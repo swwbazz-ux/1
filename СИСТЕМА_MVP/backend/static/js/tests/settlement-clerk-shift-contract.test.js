@@ -17,6 +17,42 @@ const CSS = read("../../css/settlement-clerk.css");
 const JS = read("../settlement-clerk-shift.js");
 const MAP_JS = read("../settlement-clerk.js");
 
+test("room warnings distinguish shared shifts and category exceptions from missing crew data", () => {
+    const source = MAP_JS.slice(MAP_JS.indexOf("function assignmentIssue("), MAP_JS.indexOf("const issueSignatures"));
+    const {assignmentIssue, placementIssues} = require("node:vm").runInNewContext(
+        source + "({assignmentIssue, placementIssues})"
+    );
+    const missing = assignmentIssue("Не назначены техника и смена");
+    assert.ok(missing.missingShift);
+    assert.match(missing.text, /замначальника участка/);
+    assert.match(missing.text, /без техники/);
+    assert.ok(assignmentIssue("Не указана смена").missingShift);
+    assert.ok(assignmentIssue("Смена требует уточнения").missingShift);
+    for (const reason of ["Не назначена техника", "Найдено несколько назначений",
+        "Сверьте назначение техники с новой сменой"]) {
+        const issue = assignmentIssue(reason);
+        assert.equal(issue.title, reason);
+        assert.equal(issue.missingShift, false);
+        assert.match(issue.text, /замначальник/);
+    }
+    const block = {querySelectorAll: () => beds};
+    const beds = ["А1", "А2", "А3"].map(bedNumber => ({
+        dataset: {bedNumber, shiftLabel: "Ночь", shiftConflict: "Блок А: 3 в ночную смену"},
+        closest: () => block
+    }));
+    assert.equal(placementIssues(beds, false).length, 1);
+    assert.match(placementIssues(beds, true)[0].text, /Сменить койку в плане/);
+    const reason = "Рабочих и ИТР размещают в разных комнатах.";
+    beds[0].dataset.categoryException = "Заселено с исключением. " + reason;
+    const issues = placementIssues([beds[0]], false);
+    assert.equal(issues.length, 2);
+    assert.match(issues[0].text, /А1, А2, А3/);
+    assert.match(issues[1].title, /ИТР.*А1/);
+    assert.equal(issues[1].details, reason);
+    beds[0].dataset.shiftConflict = beds[0].dataset.categoryException = "";
+    assert.equal(placementIssues([beds[0]], false).length, 0);
+});
+
 function searchFixture() {
     const opened = [];
     const row = (dataset) => ({
@@ -351,10 +387,10 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.equal(versionedScripts?.length, 8);
     assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v23-watch-controls/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v9-live-pick-newcomer/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v83-watch-checkin-newcomer/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v84-issue-help/);
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);
     assert.match(TEMPLATE, /id="preparation-watch-title">Вне списка заезда</);
-    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v25-watch-controls-newcomer">/);
+    assert.match(TEMPLATE, /settlement-housing-watch\.js[^\n]*-v26-watch-issue-help">/);
     assert.match(TEMPLATE, /settlement-temporary-placement\.js[^\n]*-settlement-map-v41-shared-map/);
     assert.match(TEMPLATE, /js\/settlement-clerk-shift\.js[\s\S]{0,90}settlement-map-v41/);
 });

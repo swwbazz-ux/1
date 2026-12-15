@@ -72,6 +72,7 @@
     var residentBedActions = root.querySelector("[data-resident-bed-actions]");
     var residentMoveButton = root.querySelector("[data-resident-move]");
     var residentWorkHint = root.querySelector("[data-resident-work-hint]");
+    var residentIssues = root.querySelector("[data-resident-issues]");
     var residentSwapButton = root.querySelector("[data-resident-swap]");
     var residentSourceBed = null;
     var residentEditForm = root.querySelector("[data-resident-card-form]");
@@ -1486,6 +1487,7 @@
     function renderBedCards() {
         if (!activeRoom || !panelBeds) return;
         window.settlementRoomResidentSummary(activeRoom, panel.querySelector("[data-room-resident-summary]"));
+        window.settlementRoomIssues(panel.querySelector("[data-room-issues]"), activeRoom, selectedBed);
         panelBeds.replaceChildren();
         var beds = selectedBed ? [selectedBed] : activeRoom.querySelectorAll("[data-bed]");
         beds.forEach(function (bed) {
@@ -2964,11 +2966,126 @@
         return input;
     }
 
+    function assignmentIssue(warning) {
+        const advice = {
+            "Не назначены техника и смена": "Попросите замначальника участка указать в расстановке смену и машину. Если сотрудник работает без техники, это тоже нужно отметить.",
+            "Не назначена техника": "Смена известна. Попросите замначальника участка указать в расстановке машину или работу без техники.",
+            "Не указана смена": "Уточните у замначальника участка, работает ли сотрудник днём или ночью.",
+            "Смена требует уточнения": "Уточните у замначальника участка смену для работы без техники.",
+            "Найдено несколько назначений": "Попросите замначальника участка сверить назначения и оставить верное в расстановке.",
+            "Сверьте назначение техники с новой сменой": "Смена жильца и смена на технике различаются. Сверьте обе с замначальником участка и исправьте ошибочное назначение."
+        };
+        return {
+            title: warning,
+            text: advice[warning] || "Уточните назначение у замначальника участка и сверьте расстановку.",
+            assignment: true,
+            missingShift: ["Не назначены техника и смена", "Не указана смена", "Смена требует уточнения"].includes(warning)
+        };
+    }
+
+    function placementIssues(beds, planned) {
+        const issues = [];
+        const seen = new Set();
+        for (const bed of beds) {
+            const conflict = bed.dataset.shiftConflict;
+            const block = bed.closest("[data-bed-block-size]");
+            if (conflict && block && !seen.has(block)) {
+                seen.add(block);
+                const places = Array.from(block.querySelectorAll("[data-bed]"))
+                    .filter(item => item.dataset.shiftConflict && item.dataset.shiftLabel === bed.dataset.shiftLabel)
+                    .map(item => item.dataset.bedNumber);
+                const action = planned ? "нажмите «Сменить койку в плане» у одного из жильцов" :
+                    "переселите одного из жильцов или обменяйте койки";
+                issues.push({
+                    title: conflict,
+                    text: "Сверьте смены на койках " + places.join(", ") + ". Если всё верно, " + action +
+                        ". В каждом блоке должно остаться не больше двух человек в одну смену."
+                });
+            }
+            const exception = bed.dataset.categoryException;
+            if (!exception) continue;
+            const reason = exception.replace(/^Заселено с исключением\.\s*/, "");
+            const shiftOnly = reason === "Официальная смена сотрудника требует уточнения в расстановке.";
+            const missingCategory = reason.includes("Уточните категорию кадровой должности");
+            let title = "Заселение с исключением";
+            let text = reason;
+            if (shiftOnly) {
+                text = "При заселении не подтвердили смену. Сверьте её с замначальником участка.";
+            } else if (missingCategory) {
+                text = "Не у всех жильцов определена категория. Попросите кадровую службу проверить должности жильцов.";
+            } else if (reason.includes("предназначена для ИТР")) {
+                title = "Рабочий в комнате для ИТР";
+                text = "Если исключение больше не нужно, подберите комнату для рабочих.";
+            } else if (reason.includes("Рабочих и ИТР")) {
+                title = "Рабочие и ИТР в одной комнате";
+                text = "Сверьте категории жильцов. Если исключение больше не нужно, подберите комнату для той же категории.";
+            }
+            issues.push({
+                title: title + " · " + bed.dataset.bedNumber, text,
+                details: !shiftOnly && text !== reason ? reason : ""
+            });
+        }
+        return issues;
+    }
+
+    // Polling must not collapse details, interrupt editing or repeatedly announce the same issue.
+    const issueSignatures = new WeakMap();
+    function showIssues(container, issues) {
+        const signature = JSON.stringify(issues);
+        if (issueSignatures.get(container) === signature) return;
+        issueSignatures.set(container, signature);
+        container.hidden = !issues.length;
+        container.replaceChildren(...issues.map(issue => {
+            const row = element("div", "settlement-map-issue" + (issue.assignment ? " is-assignment" : ""));
+            const icon = element("span", "settlement-map-issue-icon", "!");
+            icon.setAttribute("aria-hidden", "true");
+            row.append(icon, element("strong", "", issue.title), element("span", "", issue.text));
+            if (issue.details) {
+                const details = element("details");
+                details.append(element("summary", "", "Причина исключения"), element("span", "", issue.details));
+                row.appendChild(details);
+            }
+            if (issue.editShift) {
+                const edit = element("button", "settlement-bed-prep-secondary", "Указать смену");
+                edit.type = "button";
+                edit.addEventListener("click", () => {
+                    residentEditButton.click();
+                    residentEditForm.querySelector("[data-watch-shift-choices] input")?.focus();
+                });
+                row.appendChild(edit);
+            }
+            return row;
+        }));
+    }
+
+    window.settlementRoomIssues = function (container, room, bed, planned = false) {
+        showIssues(container, placementIssues(bed ? [bed] : room.querySelectorAll("[data-bed]"), planned));
+    };
+
+    function showResidentIssues(resident, bed, editing) {
+        const issues = placementIssues(bed ? [bed] : [], false);
+        const warning = resident.work_assignment?.assignment_warning;
+        const schedule = resident.watch_shift_edit;
+        if (warning) {
+            const issue = assignmentIssue(warning);
+            if (!issues.length && bed) issue.text = "Койка закреплена. " + issue.text;
+            if (issue.missingShift && resident.editable && schedule) {
+                if (schedule.unavailable_reason) issue.text += " " + schedule.unavailable_reason;
+                else if (schedule.periods?.length || schedule.until_checkout || schedule.until_move_out) {
+                    issue.editShift = !editing;
+                    if (editing) issue.text += " Выберите «День» или «Ночь» и дату начала." +
+                        (controlHeld ? "" : " Для сохранения нажмите «Начать работу».");
+                }
+            }
+            issues.push(issue);
+        }
+        showIssues(residentIssues, issues);
+    }
+
     function updateResidentWorkFields(assignment = {}) {
         var values = {
             shift: assignment.tooltip_shift_label,
-            equipment: assignment.work_caption === "Техника" ? assignment.work_label : "",
-            warning: assignment.assignment_warning
+            equipment: assignment.work_caption === "Техника" ? assignment.work_label : ""
         };
         employeePanelBody.querySelectorAll("[data-resident-work]").forEach(function (field) {
             var value = values[field.dataset.residentWork];
@@ -2992,8 +3109,7 @@
             externalEdit && residentInput("external_personnel_number", resident.personnel_number, {maxLength: 64})]);
         fields.push(
             ["Смена", "", null, "", "shift"],
-            ["Техника", "", null, "", "equipment"],
-            ["Уточнить расстановку", "", null, "", "warning"]
+            ["Техника", "", null, "", "equipment"]
         );
         var schedule = resident.watch_shift_edit;
         if (editing && schedule?.unavailable_reason) {
@@ -3163,6 +3279,8 @@
         residentCardActions.hidden = residentEditButton.hidden = residentBedActions.hidden = true;
         residentMoveButton.hidden = residentSwapButton.hidden = true;
         residentWorkHint.hidden = true;
+        showIssues(residentIssues, []);
+        employeePanelBody.closest(".settlement-employee-panel-body").scrollTop = 0;
         employeePanel.hidden = employeePanelBackdrop.hidden = false;
         employeePanel.setAttribute("aria-hidden", "false");
         employeePanelClose.focus();
@@ -3184,7 +3302,9 @@
             && Number(bed.dataset.residentId) === openedResident?.id;
         var canMove = controlHeld && !saving && residentCardActions.hidden && hasMovableBed;
         residentMoveButton.hidden = residentSwapButton.hidden = !canMove;
-        residentWorkHint.hidden = controlHeld || !residentCardActions.hidden || !hasMovableBed;
+        if (openedResident) showResidentIssues(openedResident, hasMovableBed ? bed : null, !residentCardActions.hidden);
+        residentWorkHint.hidden = controlHeld || !residentCardActions.hidden || !hasMovableBed ||
+            (!residentIssues.hidden && !bed.dataset.shiftConflict && !bed.dataset.categoryException);
         if (!residentCardActions || residentCardActions.hidden) return;
         var submit = residentEditForm.querySelector("[type=submit]");
         submit.hidden = !controlHeld;
@@ -4362,6 +4482,7 @@
                 }
             });
             updateShiftConflicts(previous);
+            if (openedResident) syncResidentCardControls();
             if (changedOccupancy) {
                 refreshResidentSearch();
                 updateSelectionSummary();

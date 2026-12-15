@@ -577,6 +577,7 @@
             bed = target;
             form.hidden = false;
             roomPanel.hidden = true;
+            window.settlementRoomIssues(roomConflict, bed.closest("[data-room-card]"), bed, true);
             form.elements.bed.value = bed.dataset.preparationBed;
             form.elements.employee.value = bed.dataset.occupantId;
             form.elements.external_resident.value = queueSelection?.externalId || bed.dataset.preparationExternal || "";
@@ -623,8 +624,7 @@
             window.settlementRoomResidentSummary(room, dialog.querySelector("[data-room-resident-summary]"));
             title.textContent = "Комната " + room.dataset.roomNumber;
             address.textContent = ["КИС-" + room.dataset.dormitory, room.dataset.floor + " этаж"].join(" · ");
-            roomConflict.textContent = roomButton.getAttribute("aria-description") || "";
-            roomConflict.hidden = !roomConflict.textContent;
+            window.settlementRoomIssues(roomConflict, room, null, true);
             roomBeds.replaceChildren(...Array.from(room.querySelectorAll("[data-preparation-bed]"), (item) => {
                 const button = document.createElement("button");
                 button.type = "button";

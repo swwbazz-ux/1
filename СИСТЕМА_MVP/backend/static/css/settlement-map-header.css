@@ -196,6 +196,53 @@
 
 .settlement-unsettled-list { align-content: start; }
 
+/* Match the map markers while keeping the reason and the next step readable in both themes. */
+.settlement-map-issues:not([hidden]) {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.settlement-map-issue {
+    --issue-color: #be263b;
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 4px 8px;
+    padding: 10px 12px;
+    border-inline-start: 3px solid var(--issue-color);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--issue-color) 7%, var(--admin-panel));
+    color: var(--admin-ink);
+    font-size: 14px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.settlement-map-issue.is-assignment { --issue-color: #a33710; }
+.settlement-map-issue > :not(.settlement-map-issue-icon) { grid-column: 2; }
+.settlement-map-issue > strong { font-size: 15px; }
+.settlement-map-issue > button.settlement-bed-prep-secondary {
+    justify-self: start;
+    width: auto;
+    margin-top: 3px;
+    color: var(--settlement-accent);
+    border-color: currentColor;
+    background: var(--admin-panel);
+}
+.settlement-map-issue summary { cursor: pointer; font-weight: 600; }
+
+.settlement-map-issue-icon {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    border-radius: 50%;
+    background: var(--issue-color);
+    color: white;
+    font: bold 13px/1 sans-serif;
+}
+
 .settlement-resident-card-hint {
     margin: 0 0 8px;
     padding: 8px 10px;

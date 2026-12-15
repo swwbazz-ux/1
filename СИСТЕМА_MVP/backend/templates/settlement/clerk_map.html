@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v23-isolated-lists">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v24-issue-help">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v23-watch-controls">
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
@@ -1149,6 +1149,7 @@
         </div>
 
         <div class="settlement-room-panel-body">
+            <div class="settlement-map-issues" data-room-issues role="status" hidden></div>
             {% if housing_preparation.active %}
             <div data-active-seat-tools hidden data-save-url="{% url 'settlement_preparation_bed' housing_preparation.active.pk %}"
                  data-map-url="{% url 'settlement_map' %}">
@@ -1361,6 +1362,7 @@
         </header>
         <div class="settlement-employee-panel-body">
             <p class="settlement-resident-card-feedback" data-resident-card-feedback role="status" hidden></p>
+            <div class="settlement-map-issues" data-resident-issues role="status" hidden></div>
             <p class="settlement-resident-card-hint" data-resident-work-hint hidden>Чтобы переселить жильца или обменять койки, начните работу на карте.</p>
             <form class="settlement-resident-card-form" data-resident-card-form>
                 <div data-employee-panel-body></div>
@@ -1487,8 +1489,8 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v9-live-pick-newcomer"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v83-watch-checkin-newcomer"></script>
-<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v25-watch-controls-newcomer"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v84-issue-help"></script>
+<script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v26-watch-issue-help"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v41-operator-shift"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v41-plan-guests"></script>
