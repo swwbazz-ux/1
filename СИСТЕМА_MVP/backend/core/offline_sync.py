@@ -3638,6 +3638,7 @@ def _process_driver_shift_opened(access, normalized):
     местной смены делает Codex (OFF-C1-R1); до него водитель от общего слоя
     ничего не требует.
     """
+    from assignments.models import AssignmentStatus, EquipmentAssignment
     from assignments.services import get_active_equipment_assignment
     from references.models import Equipment
     from shifts.models import ShiftType
@@ -3650,8 +3651,33 @@ def _process_driver_shift_opened(access, normalized):
     truck = Equipment.objects.select_related('equipment_type').filter(pk=equipment_id).first()
     if not truck or truck.equipment_type.name != 'Самосвал':
         _invalid('shift_equipment_invalid', 'Техника открытия смены не найдена или это не самосвал.')
+    # Время начала берём с телефона даже при быстрой отправке. При ненадёжных
+    # часах остаётся проверенное время из нормализованного события.
+    opened_at = normalized['occurred_at']
+    device_opened_at = normalized['device_occurred_at']
+    if (
+        not normalized.get('clock_unreliable')
+        and device_opened_at <= normalized['received_at'] + MAX_FUTURE_CLOCK_SKEW
+    ):
+        opened_at = device_opened_at
     payload = normalized['payload']
     assignment = get_active_equipment_assignment(access.employee, 'driver')
+    # За время без связи могла смениться вахта, в том числе день на ночь
+    # на том же самосвале. Используем закрытое назначение только при точном
+    # совпадении водителя, машины и интервала [принято, завершено).
+    if not assignment or (assignment.accepted_at or assignment.assigned_at) > opened_at:
+        previous = (
+            EquipmentAssignment.objects.within_watch(opened_at)
+            .filter(
+                employee=access.employee, role__code='driver', equipment=truck,
+                status=AssignmentStatus.ACCEPTED, shift__isnull=True, shift_type__in=ShiftType.values,
+                accepted_at__lte=opened_at, ended_at__gt=opened_at,
+            )
+            .order_by('-accepted_at', '-pk')
+            .first()
+        )
+        if previous:
+            assignment = previous
     if assignment and assignment.equipment_id == truck.id:
         shift_type = assignment.shift_type
     else:
@@ -3670,17 +3696,6 @@ def _process_driver_shift_opened(access, normalized):
                 f'{"#" + str(assignment.pk) + " на технику #" + str(assignment.equipment_id) if assignment else "не найдена"}'
             ),
         )
-    # Открытие задаёт начало смены для всех последующих фактов, поэтому быстрая
-    # отправка (sent_live) не повод подменять его временем расписки — как у
-    # машиниста. Часы, заведомо ушедшие вперёд или помеченные ненадёжными,
-    # по-прежнему заменяются временем сервера.
-    opened_at = normalized['occurred_at']
-    device_opened_at = normalized['device_occurred_at']
-    if (
-        not normalized.get('clock_unreliable')
-        and device_opened_at <= normalized['received_at'] + MAX_FUTURE_CLOCK_SKEW
-    ):
-        opened_at = device_opened_at
     shift, created, notes = open_driver_shift_from_device(
         employee=access.employee,
         equipment=truck,

@@ -86,6 +86,51 @@ def driver_script():
 
 
 class DriverCatalogSnapshotTests(TransactionTestCase):
+    def test_driver_preflight_only_reads_current_drivers_published_assignment(self):
+        url = reverse('driver_start_assignment')
+        self.assertEqual(self.client.get(url).status_code, 401)
+        role = Role.objects.create(code='driver', name='Водитель')
+        driver = Employee.objects.create(full_name='Водитель', status=Employee.Status.ACTIVE)
+        access = EmployeeAccess.objects.create(
+            employee=driver, role=role, access_code='2000', status=EmployeeAccess.Status.ACTIVATED,
+        )
+        session = self.client.session
+        session['employee_access_id'] = access.pk
+        session.save()
+        self.assertEqual(self.client.post(url).status_code, 405)
+        self.assertEqual(self.client.get(url).json()['state'], 'no_active_assignment')
+        kind = EquipmentType.objects.create(name='Самосвал')
+        old = Equipment.objects.create(equipment_type=kind, garage_number='24')
+        new = Equipment.objects.create(equipment_type=kind, garage_number='22')
+        assignment = EquipmentAssignment.objects.create(
+            employee=driver, role=role, equipment=old, shift_type='day', assigned_by=driver,
+            status=AssignmentStatus.ACCEPTED, accepted_at=timezone.now(),
+        )
+        self.assertEqual(self.client.get(url).json()['truck_id'], old.pk)
+        assignment.ended_at = timezone.now()
+        assignment.save(update_fields=['ended_at'])
+        EquipmentAssignment.objects.create(
+            employee=driver, role=role, equipment=new, shift_type='night', assigned_by=driver,
+            status=AssignmentStatus.ACCEPTED, accepted_at=timezone.now(),
+        )
+        response = self.client.get(url, {'employee_id': driver.pk + 1, 'truck_id': old.pk})
+        self.assertIn('no-store', response.headers['Cache-Control'])
+        self.assertEqual(response.json(), {
+            'access_id': access.pk, 'open_shift_id': None, 'state': 'assigned',
+            'truck_id': new.pk, 'truck_number': '22', 'shift_type': 'night',
+        })
+        self.assertFalse(EmployeeShift.objects.exists())
+        shift = EmployeeShift.objects.create(
+            employee=driver, equipment=old, shift_type='day', opened_at=timezone.now(), opened_by=driver,
+        )
+        self.assertEqual(self.client.get(url).json()['open_shift_id'], shift.pk)
+        shift.refresh_from_db()
+        self.assertIsNone(shift.closed_at)
+        self.assertEqual(shift.equipment_id, old.pk)
+        access.is_active = False
+        access.save(update_fields=['is_active'])
+        self.assertEqual(self.client.get(url).status_code, 401)
+
     # The catalog opens its own PostgreSQL REPEATABLE READ transaction for each request.
     def test_driver_catalog_endpoint_reads_latest_settings_and_requires_driver_access(self):
         url = reverse('driver_free_bucket_catalog')
@@ -3201,6 +3246,7 @@ class AccessLoginTests(TestCase):
         closed = timezone.now() - timedelta(days=21)
         EmployeeShift.objects.filter(employee=self.employee).update(
             opened_at=closed - timedelta(hours=10), closed_at=closed, closed_by=self.employee,
+            end_fuel=810, end_mileage=9991, end_engine_hours=442,
         )
         current = Equipment.objects.create(equipment_type=previous.equipment_type, garage_number='22')
         self.assign_driver_work(current, shift_type='night')
@@ -3209,10 +3255,14 @@ class AccessLoginTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'class="driver-header-truck">Самосвал 22<')
+        self.assertContains(response, f'data-start-assignment-url="{reverse("driver_start_assignment")}"')
         self.assertContains(response, f'data-driver-prepared-truck-id="{current.pk}"')
         self.assertContains(response, f'data-driver-current-truck-id="{current.pk}"')
         self.assertContains(response, 'data-driver-shift-type="night"')
         self.assertContains(response, 'data-driver-report-truck="24"')
+        self.assertIsNone(response.context['previous_reading_shift'])
+        for field in ('start_fuel', 'start_mileage', 'start_engine_hours'):
+            self.assertIsNone(response.context['form'][field].value())
         self.assertFalse(EmployeeShift.objects.filter(employee=self.employee, closed_at__isnull=True).exists())
 
     def test_driver_manifest_keeps_last_closed_shift_report(self):

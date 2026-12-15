@@ -298,7 +298,11 @@
         if (openForm && open) clearOpeningBusy(openForm);
         if (closeForm && !open) clearClosingBusy(closeForm);
         if (openForm && !open && state && state.status === "closed") {
-            resetOpeningForm(openForm, state.end_readings);
+            // Смена могла закрыться на другом самосвале. Её путёвка и очередь
+            // сохраняются, но показания не переносятся между машинами.
+            var nextTruck = positive(shell.dataset.driverPreparedTruckId) || positive(shell.dataset.driverCurrentTruckId);
+            var sameTruck = nextTruck && nextTruck === positive(state.equipment_id);
+            resetOpeningForm(openForm, sameTruck ? state.end_readings : null);
         }
         /* Рейс и простой, нарисованные сервером для другой смены, не
            принадлежат смене на экране (driver-shift-v1.js). */

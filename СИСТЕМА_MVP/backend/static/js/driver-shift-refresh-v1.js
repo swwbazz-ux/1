@@ -249,6 +249,14 @@ window.applyOperationalStateRefresh = function (context) {
             oldShell.dataset.driverCurrentTruckId !== freshShell.dataset.driverCurrentTruckId
             || oldShell.dataset.driverShiftType !== freshShell.dataset.driverShiftType
         );
+        if (snapshotIsCurrent && typeof window.driverStartAssignmentObsolete === "function") {
+            if (assignmentChanged && !oldShell.dataset.driverServerShiftId && !freshShell.dataset.driverServerShiftId
+                && oldShell.dataset.driverAccessId === freshShell.dataset.driverAccessId) {
+                window.driverStartAssignmentObsolete(oldShell, true);
+            } else if (freshShell.dataset.driverPreparedTruckId) {
+                window.driverStartAssignmentObsolete(freshShell, false);
+            }
+        }
         var morphed = false;
         if (typeof window.driverMorphShell === "function" && freshSnapshot) {
             morphed = window.driverMorphShell(oldShell, freshShell)

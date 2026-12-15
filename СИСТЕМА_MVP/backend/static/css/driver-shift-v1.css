@@ -2916,7 +2916,15 @@ body.driver-mobile-screen .driver-mobile-update-actions button {
     white-space: normal;
 }
 
-/* Driver confirmations remain only for destructive actions and fit the visual viewport. */
+/* Общее окно подтверждения светлое, даже на тёмном рабочем экране. */
+body.driver-mobile-screen #app-confirm-modal:not(.is-shift-end-confirm) .app-confirm-content h2 {
+    color: #172635;
+}
+
+body.driver-mobile-screen #app-confirm-modal:not(.is-shift-end-confirm) .app-confirm-content p {
+    color: #34495c;
+}
+
 body.driver-mobile-screen .app-confirm-modal {
     padding: max(12px, env(safe-area-inset-top, 0px)) clamp(10px, 4vw, 24px) max(12px, env(safe-area-inset-bottom, 0px));
 }

@@ -4855,8 +4855,7 @@ def build_driver_free_bucket_catalog(*, current_assignment, version, generated_a
     }
 
 
-@require_GET
-def driver_free_bucket_catalog_view(request):
+def _active_driver_access(request):
     access = (
         EmployeeAccess.objects.select_related('employee', 'role')
         .filter(
@@ -4870,6 +4869,41 @@ def driver_free_bucket_catalog_view(request):
         .first()
     )
     if not access or not role_session_state(request, access)['is_active']:
+        return None
+    return access
+
+
+@require_GET
+def driver_start_assignment_view(request):
+    """Проверка при удержании «Начать смену», без сборки и применения экрана."""
+    access = _active_driver_access(request)
+    if not access:
+        return JsonResponse({'authenticated': False}, status=401)
+    with operational_snapshot_transaction(read_only=True):
+        assignment = get_active_equipment_assignment(access.employee, 'driver')
+        state = work_assignment_state(access.employee, assignment)
+        open_shift_id = (
+            driver_open_shift_queryset(access.employee)
+            .order_by('-opened_at')
+            .values_list('pk', flat=True)
+            .first()
+        )
+        response = JsonResponse({
+            'access_id': access.pk,
+            'open_shift_id': open_shift_id,
+            'state': state,
+            'truck_id': assignment.equipment_id if assignment else None,
+            'truck_number': driver_equipment_number(assignment.equipment) if assignment else '',
+            'shift_type': assignment.shift_type if assignment else '',
+        })
+    add_never_cache_headers(response)
+    return response
+
+
+@require_GET
+def driver_free_bucket_catalog_view(request):
+    access = _active_driver_access(request)
+    if not access:
         return JsonResponse({'authenticated': False}, status=401)
     with operational_snapshot_transaction(read_only=True):
         version = (
@@ -5136,6 +5170,12 @@ def driver_shift_view(request):
         else None
     )
     current_truck = open_shift.equipment if open_shift else driver_prepared_truck
+    # Путёвка остаётся у водителя, показания принадлежат конкретной машине.
+    previous_reading_shift = (
+        last_closed_shift
+        if last_closed_shift and driver_prepared_truck and last_closed_shift.equipment_id == driver_prepared_truck.pk
+        else None
+    )
     assignment_truck = (
         work_assignment.equipment
         if work_assignment and assignment_state in {'assigned', 'assignment_conflict'}
@@ -6023,11 +6063,11 @@ def driver_shift_view(request):
                     return redirect('driver_work')
     else:
         form_initial = {}
-        if last_closed_shift:
+        if previous_reading_shift:
             form_initial = {
-                'start_fuel': last_closed_shift.end_fuel,
-                'start_mileage': last_closed_shift.end_mileage,
-                'start_engine_hours': last_closed_shift.end_engine_hours,
+                'start_fuel': previous_reading_shift.end_fuel,
+                'start_mileage': previous_reading_shift.end_mileage,
+                'start_engine_hours': previous_reading_shift.end_engine_hours,
             }
         form_initial['client_action_id'] = secrets.token_urlsafe(24)
         form = (
@@ -6100,6 +6140,7 @@ def driver_shift_view(request):
             'driver_prepared_truck': driver_prepared_truck,
             'close_review': getattr(request, '_driver_close_confirmation', None),
             'last_closed_shift': last_closed_shift,
+            'previous_reading_shift': previous_reading_shift,
             'active_tab': active_tab,
             'active_downtime': active_downtime,
             'active_downtime_started_at': active_downtime_started_at,

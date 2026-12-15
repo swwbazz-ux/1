@@ -112,12 +112,14 @@ function setup(options = {}) {
         };
     });
     const label = {textContent: "Начать смену"};
+    const listeners = {};
     const button = {
         dataset: {},
         disabled: false,
         classList: new ClassList(),
         style: {setProperty() {}},
-        addEventListener() {},
+        addEventListener(type, callback) { listeners[type] = callback; },
+        press() { listeners.pointerdown(); },
         getAttribute() { return null; },
         setAttribute() {},
         querySelector(selector) { return selector === "[data-mobile-shift-label]" ? label : null; },
@@ -127,8 +129,10 @@ function setup(options = {}) {
     // Обе формы смены на одной странице — как в шаблоне: вторая скрыта.
     const close = options.withCloseForm ? closeFormFixture(() => shell) : null;
     const form = {
-        dataset: {driverLocalShiftForm: "open"},
+        dataset: {driverLocalShiftForm: "open", startAssignmentUrl: options.check ? "/driver/shift/assignment/" : ""},
+        isConnected: true,
         hidden: false,
+        reset() { inputs.forEach(input => { input.value = ""; }); },
         querySelector(selector) {
             if (selector === "[data-driver-shift-open-button]") return button;
             const named = inputs.find((input) => selector === `[name="${input.name}"]`);
@@ -154,6 +158,7 @@ function setup(options = {}) {
         },
         querySelector(selector) {
             if (selector === ".driver-shift-opening-form") return form;
+            if (selector === ".driver-header-truck") return {textContent: "Самосвал 24"};
             if (selector === '[data-driver-local-shift-form="open"]') return form;
             if (close && selector === '[data-driver-local-shift-form="close"]') return close.form;
             if (close && selector === "[data-driver-shift-close-form]") return close.form;
@@ -164,7 +169,7 @@ function setup(options = {}) {
         querySelectorAll() { return []; },
         contains(node) { return inputs.includes(node); },
     };
-    const storage = new Map();
+    const storage = options.storage || new Map();
     const queued = [];
     const document = {
         readyState: "loading",
@@ -196,6 +201,8 @@ function setup(options = {}) {
     windowObject.document = document;
     const context = {window: windowObject, document, Promise, Array, Number, String, Object, JSON, Date, Math, setTimeout, globalThis: windowObject};
     const holdAdapter = block(SCREEN, "function bindDriverShiftHoldAction(form, button, options)");
+    const guard = ["driverStartAssignmentKey", "driverStartAssignmentObsolete", "driverStartAssignmentGuard"]
+        .map(name => block(SCREEN, "function " + name + "(")).join("\n");
     const openingBinding = block(SCREEN, "function bindDriverShiftOpeningForm(shell)");
     const refreshGuard = block(SCREEN, "function isDriverOperationalRefreshUnsafe(shell)");
     const typingCheck = block(SCREEN, "function driverIsTypingIntoForm(shell)");
@@ -213,7 +220,7 @@ function setup(options = {}) {
         "window.clearDriverShiftCloseReadings = clearDriverShiftCloseReadings;",
     ].join("\n");
     vm.runInNewContext(
-        `${HOLD_SOURCE}\n${holdAdapter}\n${openingBinding}\n${refreshGuard}\n${typingCheck}\n${readingHelpers}\n${LOCAL_SHIFT_SOURCE}`,
+        `${HOLD_SOURCE}\n${holdAdapter}\n${guard}\n${openingBinding}\n${refreshGuard}\n${typingCheck}\n${readingHelpers}\n${LOCAL_SHIFT_SOURCE}`,
         context,
         {filename: "driver-local-shift-hold-runtime"}
     );
@@ -225,12 +232,12 @@ function setup(options = {}) {
         target.dataset.mobileShiftHoldBound = "true";
         return {};
     };
-    // Обработчик отправки экрана водителя: местное открытие смены.
+    context.bindDriverShiftOpeningForm(shell);
+    // Как в driver-shift-v1.js, отправка обрабатывается после валидации.
     submitListeners.push((event) => {
         if (event.defaultPrevented) return;
         form.lastOpen = windowObject.DriverLocalShift.open(form);
     });
-    context.bindDriverShiftOpeningForm(shell);
     return {
         form, button, label, inputs, shell, queued, context, close,
         completeHold: () => holdOptions.onComplete(),
@@ -244,6 +251,119 @@ function setup(options = {}) {
         }),
     };
 }
+
+const published = {access_id: 7, state: "assigned", truck_id: 58, truck_number: "24", shift_type: "day"};
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function checkedOpening(storage) {
+    const run = setup({check: true, storage});
+    const win = run.context.window;
+    run.type(["410", "12000", "3000"]);
+    run.dialogs = [];
+    win.openAppConfirmDialog = (message, accept, delay, label) => run.dialogs.push({message, accept, label});
+    win.applyOperationalStateRefresh = async () => { run.refreshed = true; return {applied: true}; };
+    run.check = async (data, status = 200) => {
+        win.fetch = async (url, opts) => {
+            run.request = {url, cache: opts.cache};
+            if (data === null) throw new Error("offline");
+            return {status, ok: status === 200, json: () => data};
+        };
+        run.button.press();
+        await settle();
+        assert.deepEqual(run.request, {url: "/driver/shift/assignment/", cache: "no-store"});
+        run.completeHold();
+    };
+    return run;
+}
+
+test("unchanged assignment starts immediately and queues exactly the truck and shift the driver saw", async () => {
+    const run = checkedOpening();
+    await run.check(published);
+    await run.form.lastOpen;
+    assert.equal(run.dialogs.length, 0);
+    assert.equal(run.queued.length, 1);
+    assert.equal(run.queued[0].equipment_id, 58);
+    assert.equal(run.queued[0].payload.shift_type, "day");
+});
+
+for (const [reason, change] of Object.entries({
+    truck: {truck_id: 99, truck_number: "22"}, shift: {shift_type: "night"},
+    removed: {state: "no_active_assignment", truck_id: null, shift_type: ""},
+    busy: {state: "assignment_conflict"}, opened: {open_shift_id: 201},
+})) {
+    test("changed assignment during input never sends readings, even after refresh: " + reason, async () => {
+        const run = checkedOpening();
+        await run.check({...published, ...change});
+        assert.equal(run.queued.length, 0);
+        assert.equal(run.form.dataset.driverShiftOpeningPending, "false");
+        assert.equal(run.inputs[0].value, "410");
+        assert.equal(run.dialogs[0].label, "Обновить");
+        if (reason === "truck") assert.match(run.dialogs[0].message, /№22/);
+        if (reason === "shift") assert.match(run.dialogs[0].message, /ночная/);
+        run.dialogs[0].accept();
+        assert.equal(run.inputs[0].value, "");
+        assert.equal(run.refreshed, true);
+        assert.equal(run.queued.length, 0);
+    });
+}
+
+test("expired login and a different driver both prevent submission", async () => {
+    for (const [data, status] of [[{}, 401], [{...published, access_id: 8}, 200]]) {
+        const run = checkedOpening();
+        await run.check(data, status);
+        assert.equal(run.queued.length, 0);
+        assert.equal(run.dialogs[0].label, "Войти");
+    }
+});
+
+test("offline opening asks for the visible truck and shift, then keeps the local queue", async () => {
+    const run = checkedOpening();
+    await run.check(null);
+    assert.equal(run.queued.length, 0);
+    assert.match(run.dialogs[0].message, /Самосвал 24, дневная смена/);
+    run.dialogs[0].accept();
+    await run.form.lastOpen;
+    assert.equal(run.queued.length, 1);
+    assert.equal(run.queued[0].equipment_id, 58);
+});
+
+test("a stale cached page cannot reopen an obsolete truck offline after the app restarts", async () => {
+    const storage = new Map();
+    const first = checkedOpening(storage);
+    await first.check({...published, truck_id: 99, truck_number: "22"});
+    const next = checkedOpening(storage);
+    await next.check(null);
+    assert.equal(next.dialogs[0].label, "Обновить");
+    assert.equal(next.queued.length, 0);
+    await next.check(published);
+    assert.equal(next.queued.length, 1);
+});
+
+test("a local waybill for another truck never supplies the new truck's starting readings", () => {
+    const storage = new Map();
+    storage.set("driver-local-shift-v1:7", JSON.stringify({
+        status: "closed", equipment_id: 24, server_shift_id: 192, close_confirmed_version: 2,
+        end_readings: {end_fuel: "810", end_mileage: "9991", end_engine_hours: "442"},
+    }));
+    const run = setup({storage});
+    run.project();
+    assert.deepEqual(run.inputs.map(input => input.value), ["", "", ""]);
+    assert.equal(run.button.disabled, true);
+    assert.equal(JSON.parse(storage.get("driver-local-shift-v1:7")).end_readings.end_fuel, "810");
+});
+
+test("a late server reply beats an unconfirmed offline opening", async () => {
+    const run = checkedOpening();
+    let reply;
+    const response = new Promise(resolve => { reply = resolve; });
+    await run.check(response);
+    assert.equal(run.dialogs[0].label, "Начать смену");
+    reply({...published, shift_type: "night"});
+    await settle();
+    run.dialogs[0].accept();
+    assert.equal(run.dialogs[1].label, "Обновить");
+    assert.equal(run.queued.length, 0);
+});
 
 test("a real hold-and-open leaves no busy marks on the opening form, so server refreshes resume", async () => {
     const run = setup();

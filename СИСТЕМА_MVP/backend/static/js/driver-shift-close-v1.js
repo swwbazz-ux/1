@@ -746,6 +746,141 @@ function bindDriverShiftHoldAction(form, button, options) {
     });
 }
 
+function driverStartAssignmentKey(shell) {
+    return [
+        shell.dataset.driverAccessId,
+        shell.dataset.driverPreparedTruckId || shell.dataset.driverCurrentTruckId,
+        shell.dataset.driverShiftType
+    ].join("/");
+}
+
+/* Между получением нового назначения и записью полной страницы связь может
+   пропасть. Даже при холодном запуске не предлагаем подтвердить заведомо
+   устаревшую пару «машина + смена». Очередь и путёвка хранятся отдельно. */
+function driverStartAssignmentObsolete(shell, obsolete) {
+    var key = "driver-obsolete-start:v1:" + shell.dataset.driverAccessId;
+    var value = driverStartAssignmentKey(shell);
+    try {
+        if (obsolete === true) window.localStorage.setItem(key, value);
+        if (window.localStorage.getItem(key) !== value) return false;
+        if (obsolete !== false) return true;
+        window.localStorage.removeItem(key);
+    } catch (error) { /* Сверка в открытой форме работает и без хранилища. */ }
+    return false;
+}
+
+/* Во время ввода показаний обновление экрана отложено. Сверяем машину и
+   смену параллельно удержанию, без ожидания сети при работе в карьере. */
+function driverStartAssignmentGuard(shell, form, button) {
+    var attempt;
+    var conflict;
+    var truckLabel = shell.querySelector(".driver-header-truck");
+    var identity = shell.querySelector(".driver-header-id");
+
+    function showObsolete() {
+        if (form.hidden || shell.dataset.driverShiftOpen === "true") return;
+        if (truckLabel) truckLabel.textContent = "Назначение устарело";
+        if (identity) identity.removeAttribute("aria-label");
+        window.driverForceFragmentApply = true;
+    }
+
+    if (driverStartAssignmentObsolete(shell)) showObsolete();
+
+    function startCheck() {
+        if (button.disabled || form.hidden) return;
+        var check = {key: driverStartAssignmentKey(shell)};
+        attempt = check;
+        window.fetch(form.dataset.startAssignmentUrl, {
+            credentials: "same-origin", cache: "no-store",
+            headers: {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
+        }).then(function (response) {
+            if (response.status === 401 || response.status === 403 || response.redirected) {
+                return {login: true};
+            }
+            return response.ok ? response.json() : null;
+        }).then(function (data) {
+            if (attempt !== check || !data || !form.isConnected || check.key !== driverStartAssignmentKey(shell)) return;
+            if (data.login || String(data.access_id) !== shell.dataset.driverAccessId) {
+                conflict = {key: check.key, login: true};
+                return;
+            }
+            // Локальное закрытие уже могло попасть в очередь, но ещё не на сервер.
+            var otherOpen = data.open_shift_id && String(data.open_shift_id) !== shell.dataset.driverServerShiftId;
+            var changed = check.key !== [data.access_id, data.truck_id, data.shift_type].join("/");
+            check.matches = !otherOpen && data.state === "assigned" && !changed;
+            driverStartAssignmentObsolete(shell, changed);
+            if (changed) showObsolete();
+            else if (check.matches && truckLabel) truckLabel.textContent = "Самосвал " + data.truck_number;
+            conflict = check.matches ? null : {key: check.key, data: data, otherOpen: otherOpen};
+        }).catch(function () { /* Нет связи. Не забываем уже известное расхождение. */ });
+    }
+    button.addEventListener("pointerdown", startCheck);
+    button.addEventListener("keydown", function (event) {
+        if (!event.repeat && (event.key === "Enter" || event.key === " ")) startCheck();
+    });
+
+    function shiftName(type) {
+        return type === "night" ? "ночная смена" : "дневная смена";
+    }
+
+    function refreshAssignment() {
+        if (!form.isConnected || form.hidden) return;
+        if (window.navigator && window.navigator.onLine === false) {
+            window.showDriverToast("Для обновления нужна связь. Показания сохранены на экране.");
+            return;
+        }
+        form.reset();
+        form.dataset.driverShiftOpeningDirty = "false";
+        window.driverForceFragmentApply = true;
+        window.applyOperationalStateRefresh({version: 0}).then(function (result) {
+            if (!result.applied && typeof window.showDriverToast === "function") {
+                window.showDriverToast("Не удалось обновить назначение. Проверьте связь.");
+            }
+        });
+    }
+
+    function showConflict() {
+        if (conflict.login) {
+            window.openAppConfirmDialog("Войдите снова, чтобы получить назначение. Смена не открыта.",
+                function () { window.location.assign("/"); }, 0, "Войти", {title: "Проверьте вход"});
+            return;
+        }
+        var data = conflict.data;
+        var message = "Нет доступного назначения. Уточните машину у руководителя.";
+        if (conflict.otherOpen) message = "У вас уже открыта смена.";
+        else if (data.state === "assignment_conflict") message = "На самосвале №" + data.truck_number + " ещё открыта другая смена.";
+        else if (data.state === "assigned") message = "Теперь самосвал №" + data.truck_number + ", " + shiftName(data.shift_type) + ".";
+        window.openAppConfirmDialog(message + " Показания не отправлены. При обновлении они сбросятся.",
+            refreshAssignment, 0, "Обновить", {title: "Назначение изменилось"});
+    }
+
+    return function () {
+        var check = attempt;
+        if (!check || check.key !== driverStartAssignmentKey(shell) || !form.isConnected || form.hidden) return false;
+        if (check.matches) return true;
+        if (conflict && conflict.key === check.key) {
+            showConflict();
+            return false;
+        }
+        if (driverStartAssignmentObsolete(shell)) {
+            window.openAppConfirmDialog("Старое назначение отменено. Для обновления нужна связь. Введённые показания сбросятся.",
+                refreshAssignment, 0, "Обновить", {title: "Назначение устарело"});
+            return false;
+        }
+        var truck = truckLabel.textContent.trim();
+        window.openAppConfirmDialog("Не удалось сверить назначение. " + truck + ", " +
+            shiftName(shell.dataset.driverShiftType) + ". Начать смену на этой машине?", function () {
+                if (attempt !== check || !form.isConnected || form.hidden || check.key !== driverStartAssignmentKey(shell)) return;
+                // Ответ мог прийти, пока водитель читал вопрос.
+                if (conflict && conflict.key === check.key) return showConflict();
+                if (driverStartAssignmentObsolete(shell)) return;
+                form.dataset.driverShiftHoldComplete = "true";
+                form.requestSubmit(button);
+            }, 0, "Начать смену", {title: "Проверьте самосвал"});
+        return false;
+    };
+}
+
 function bindDriverShiftOpeningForm(shell) {
     var openShiftForm = shell.querySelector(".driver-shift-opening-form");
     var openShiftButton = shell.querySelector("[data-driver-shift-open-button]");
@@ -900,6 +1035,8 @@ function bindDriverShiftOpeningForm(shell) {
     });
     bindDriverShiftHoldAction(openShiftForm, openShiftButton, {
         holdMs: 1000,
+        beforeSubmit: openShiftForm.dataset.startAssignmentUrl
+            ? driverStartAssignmentGuard(shell, openShiftForm, openShiftButton) : null,
         readyLabel: "Начать смену",
         progressProperty: "--driver-shift-open-hold"
     });

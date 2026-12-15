@@ -12,7 +12,7 @@ from decimal import Decimal
 from django.test import TestCase
 from django.utils import timezone
 
-from assignments.models import HaulAssignment
+from assignments.models import AssignmentStatus, EquipmentAssignment, HaulAssignment
 from core.models import OfflineFieldEvent
 from core import test_free_bucket_sync as free_bucket_fixtures
 from shifts.models import EmployeeShift
@@ -134,6 +134,33 @@ class DriverAutonomousShiftTests(TestCase):
         return list(
             EmployeeShift.objects.filter(employee=self.driver).exclude(pk=self.truck_shift.pk).order_by('opened_at')
         )
+
+    def test_delayed_openings_on_same_truck_use_the_shift_at_each_opening(self):
+        handover = self.base + timedelta(minutes=30)
+        assignments = EquipmentAssignment.objects.filter(employee=self.driver, shift__isnull=True)
+        assignments.filter(ended_at__isnull=True).update(ended_at=self.base - timedelta(hours=2))
+        for kind, start, end in (
+            ('day', self.base - timedelta(hours=1), handover),
+            ('night', handover, None),
+        ):
+            placement = EquipmentAssignment.objects.create(
+                employee=self.driver, equipment=self.truck, role=self.driver_access.role,
+                status=AssignmentStatus.ACCEPTED, assigned_by=self.driver,
+                accepted_at=start, ended_at=end, shift_type=kind,
+            )
+            assignments.filter(pk=placement.pk).update(assigned_at=start)
+        day = self.opening('driver-shift-open:before', 1, self.base)
+        close = self.closing(day, 'driver-shift-close:before', 2, self.base + timedelta(minutes=20))
+        night = self.opening('driver-shift-open:after', 3, handover, depends_on=[close['event_id']])
+        night['payload']['shift_type'] = 'night'
+
+        results = self.sync_driver([day, close, night]).json()['results']
+        self.assertEqual([item['status'] for item in results], ['accepted'] * 3, results)
+        shifts = self.new_shifts()
+        self.assertEqual([(s.equipment_id, s.shift_type) for s in shifts], [
+            (self.truck.pk, 'day'), (self.truck.pk, 'night'),
+        ])
+        self.assertEqual(assignments.get(ended_at__isnull=True).shift_type, 'night')
 
     def test_two_offline_shifts_reach_the_server_with_phone_times_and_trips_in_the_first(self):
         t0 = self.base
