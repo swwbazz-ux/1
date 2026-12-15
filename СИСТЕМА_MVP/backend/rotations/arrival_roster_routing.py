@@ -656,6 +656,7 @@ def deputy_arrival_roster_routing_queue(*, deputy):
             'role': role_labels[saved_role],
             'items': [],
         })['items'].append({
+            'employee_id': row.employee_id,
             'full_name': row.employee.full_name,
             'personnel_number': row.employee.personnel_number or '',
             'arrival_on': _queue_date_label((row.dates_snapshot or {}).get('arrival_on')),
@@ -754,6 +755,7 @@ def _clerk_queue_item(*, row, readiness_source, equipment=None, shift_label=None
     name = employee.full_name if employee is not None else resident.display_name
     return {
         'name': name,
+        'employee_id': row.employee_id,
         'subject_type': 'Сотрудник' if employee is not None else 'Внешний жилец',
         'personnel_number': employee.personnel_number if employee is not None else resident.personnel_number,
         'role': _clerk_role_label(row.role_snapshot),

@@ -1,7 +1,8 @@
+{% load newcomers %}
 {% for row in preparation_queue.rows %}
 <section class="settlement-queue-row" data-preparation-queue-row>
     <div class="settlement-queue-heading">
-        <h3>{{ row.name }}</h3>
+        <h3>{{ row.name }}</h3>{% newcomer row.employee.id %}
         {% if row.employee %}{% include "settlement/_personnel_number.html" with number=row.employee.number only %}{% endif %}
     </div>
     {% if row.employee %}

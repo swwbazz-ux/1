@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load newcomers %}
 {% load static %}
 
 {% block title %}{{ title }}{% if employee_card_context == "oup" %} — ОУП{% endif %}{% endblock %}
@@ -15,6 +16,7 @@
 <script src="{% static 'js/oup-search.js' %}?v=20261214-1" defer></script>
 <link rel="stylesheet" href="{% static 'css/oup-card.css' %}?v=20261214-1">
 {% endif %}
+{% include "users/includes/newcomer_assets.html" only %}
 {% endblock %}
 
 {% block body %}
@@ -88,7 +90,7 @@
                 <div class="employee-card-heading">
                     <div>
                         <span class="employee-card-eyebrow">{% if page_mode == 'create' %}Новая карточка{% elif employee_card_context == "oup" and employee.personnel_number %}Таб. № {{ employee.personnel_number }}{% else %}Карточка сотрудника{% endif %}</span>
-                        <h2>{% if page_mode == 'create' %}Основные сведения{% else %}{{ employee.full_name }}{% endif %}</h2>
+                        <h2>{% if page_mode == 'create' %}Основные сведения{% else %}{{ employee.full_name }}{% endif %}</h2>{% newcomer employee.pk %}
                         {% if deputy_panel %}
                             <div class="employee-card-watch" data-card-watch="{{ deputy_panel.watch }}" aria-live="polite">
                                 <span data-watch-source>По графику</span>

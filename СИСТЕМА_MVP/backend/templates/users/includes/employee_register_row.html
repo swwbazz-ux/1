@@ -1,3 +1,4 @@
+{% load newcomers %}
 {% url detail_url_name employee.id as employee_detail_url %}
 {% if admin_employee_row %}
 <article class="oup-employee-row admin-oup-employee-row status-{{ employee.status }}"
@@ -40,7 +41,7 @@
             {% endif %}
         </span>
         <span>
-            <strong>{{ employee.full_name }}</strong>
+            <strong>{{ employee.full_name }}</strong>{% newcomer employee.pk %}
             {% if not admin_employee_row and employee.personnel_number %}<small class="oup-number">Таб. № {{ employee.personnel_number }}</small>{% endif %}
             <small>{% if employee.employment_type == "contractor" %}Подрядчик: {{ employee.contractor_organization|default:"не указан" }}{% elif admin_employee_row %}{% if employee.personnel_number %}Таб. №{{ employee.personnel_number }} · {% endif %}{{ employee.get_work_category_display }}{% endif %}{% if employee.presence %} · {{ employee.presence.label }}{% endif %}</small>
         </span>

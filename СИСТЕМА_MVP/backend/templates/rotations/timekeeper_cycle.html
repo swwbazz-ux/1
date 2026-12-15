@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load newcomers %}
 {% load static %}
 
 {% block title %}{{ cycle.name|default:"Сбор перевахты" }} — табельщик{% endblock %}
@@ -6,6 +7,7 @@
 {% block extra_head %}
 {% include "includes/role_app_pwa_head.html" with role_code="timekeeper" manifest_url="/timekeeper.webmanifest" service_worker_url="/timekeeper-sw.js" legacy_scope="/timekeeper/" theme_color="#176B73" apple_title="Табельщик" icon_180="img/pwa/timekeeper-180.png" %}
 <link rel="stylesheet" href="{% static 'css/rotation-workplace-v2.css' %}?v=3">
+{% include "users/includes/newcomer_assets.html" only %}
 {% endblock %}
 
 {% block body %}
@@ -182,7 +184,7 @@
                             <div class="rotation-person-cell" data-label="Сотрудник">
                                 <span class="rotation-person-avatar" aria-hidden="true">{{ response.snapshot_full_name|default:response.employee.full_name|default:"С"|first }}</span>
                                 <span>
-                                    <strong>{{ response.snapshot_full_name|default:response.employee.full_name|default:"Сотрудник не указан" }}</strong>
+                                    <strong>{{ response.snapshot_full_name|default:response.employee.full_name|default:"Сотрудник не указан" }}</strong>{% newcomer response.employee_id response %}
                                     <small>
                                         {% if response.snapshot_personnel_number %}№ {{ response.snapshot_personnel_number }}{% endif %}
                                         {% if response.snapshot_position %} · {{ response.snapshot_position }}{% endif %}

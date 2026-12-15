@@ -909,6 +909,22 @@ class DeputyPlanningViewTests(TestCase):
         session['employee_access_id'] = access.id
         session.save()
 
+    def test_crew_plan_marks_new_driver_without_changing_assignment(self):
+        from .deputy_views import build_crew_plan_payload
+
+        self.driver.hired_at = timezone.localdate()
+        self.driver.save(update_fields=['hired_at'])
+        plan = self.create_draft()
+        payload = build_crew_plan_payload(plan, deputy=self.deputy)
+        person = next(
+            slot['employee'] for row in payload['rows'] for slot in row['slots']
+            if slot['employee'] and slot['employee']['id'] == self.driver.pk
+        )
+        self.assertEqual(person['newcomer'], 'Новичок')
+        self.original_assignment.refresh_from_db()
+        self.assertEqual(self.original_assignment.employee_id, self.driver.pk)
+        self.assertEqual(self.original_assignment.equipment_id, self.truck_1.pk)
+
     def create_draft(self):
         plan, _created = get_or_create_crew_draft(
             role=self.driver_role,

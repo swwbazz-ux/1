@@ -1219,6 +1219,7 @@
                 detailEmployee.hidden = false;
                 if (detailEmployeePresence) detailEmployeePresence.textContent = employee.presence_label || "Сотрудник не назначен";
                 if (detailEmployeeName) detailEmployeeName.textContent = employee.name || "Сотрудник не назначен";
+                window.renderNewcomer?.(detailEmployeeName?.parentElement, employee.newcomer);
                 if (detailEmployeePhone) {
                     detailEmployeePhone.textContent = employee.phone || "телефон не указан";
                     if (employee.phone) {

@@ -160,6 +160,7 @@ window.createSettlementBedCheckin = function (form, applied) {
                     label.textContent = person.name;
                     label.append(window.settlementPersonnelNumber(person.personnel_number));
                     button.append(label);
+                    window.renderNewcomer?.(button, person.newcomer);
                     const employee = person.id.startsWith("employee:");
                     if (employee) button.append(window.settlementSearchProfile(person.category_label, person.position_label));
                     const detail = employee ? person.department_label : [person.kind, person.details].filter(Boolean).join(" · ");

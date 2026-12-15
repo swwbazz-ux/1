@@ -1,3 +1,4 @@
+{% load newcomers %}
     <section class="dispatcher-tools" aria-label="Фильтры и служебные списки" hidden>
         <div class="dispatcher-tool-head">
             <div>
@@ -161,7 +162,7 @@
                                 <tr>
                                     <td>{{ shift.opened_at|date:"d.m.Y H:i" }}</td>
                                     <td>
-                                        <strong>{{ shift.employee }}</strong>
+                                        <strong>{{ shift.employee }}</strong>{% newcomer shift.employee_id %}
                                         {% include "users/includes/application_presence.html" with presence=shift.application_presence compact=True show_time=True show_apps=True %}
                                         {% if shift.is_dashboard_stale %}<small class="dispatcher-stale-shift-label">Старая незакрытая смена · на пульте не учитывается</small>{% endif %}
                                     </td>

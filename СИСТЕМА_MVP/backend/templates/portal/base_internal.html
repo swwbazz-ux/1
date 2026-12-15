@@ -9,6 +9,7 @@
     <title>{% block title %}Портал сотрудника{% endblock %} — Коппер Рисорсез</title>
     <link rel="stylesheet" href="{% static 'portal/css/portal-shell-v5.css' %}?v=6">
     {% block extra_head %}{% endblock %}
+    {% include "users/includes/newcomer_assets.html" only %}
 </head>
 <body class="internal-shell {% block body_class %}{% endblock %}">
     <a class="skip-link" href="#main-content">К содержанию</a>

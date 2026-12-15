@@ -1,8 +1,9 @@
+{% load newcomers %}
 {% for person in people %}
 <section class="settlement-queue-row" data-preparation-watch-row
          data-watch-label="{{ person.watch_label }}" data-brigade="{{ person.brigade|default:'' }}">
     <div class="settlement-queue-heading">
-        <h3>{{ person.name }}</h3>
+        <h3>{{ person.name }}</h3>{% newcomer person.id %}
         {% include "settlement/_personnel_number.html" with number=person.number only %}
     </div>
     <div class="settlement-queue-profile" data-queue-profile data-plan-person="{{ person.id }}" data-plan-shift="{{ person.shift }}">

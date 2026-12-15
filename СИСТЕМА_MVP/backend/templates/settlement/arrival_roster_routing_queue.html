@@ -1,4 +1,6 @@
 {% extends "clerk/base.html" %}
+{% load newcomers %}
+{% block clerk_extra_head %}{% include "users/includes/newcomer_assets.html" only %}{% endblock %}
 
 {% block clerk_content %}
 <main class="admin-console-page settlement-page settlement-routing-page">
@@ -96,7 +98,7 @@
         <section aria-labelledby="settlement-removed-title">
             <h3 id="settlement-removed-title">Проверьте подготовленные койки</h3>
             <ul>{% for item in routing_queue.removed %}
-                <li>{{ item.name }} {% include "settlement/_personnel_number.html" with number=item.personnel_number only %}
+                <li>{{ item.name }} {% newcomer item.employee_id %} {% include "settlement/_personnel_number.html" with number=item.personnel_number only %}
                     · {{ item.watch_period }} · Исключён из заезда</li>
             {% endfor %}</ul>
         </section>
@@ -106,7 +108,7 @@
             <h3 id="settlement-pending-title">Ожидают публикации расстановки</h3>
             <p>Замначальника участка публикует технику и смену. После публикации сотрудники появятся в списке готовых.</p>
             <ul>{% for item in routing_queue.pending %}
-                <li>{{ item.name }} {% if item.personnel_number %}· Таб. № {{ item.personnel_number }}{% endif %}
+                <li>{{ item.name }} {% newcomer item.employee_id %} {% if item.personnel_number %}· Таб. № {{ item.personnel_number }}{% endif %}
                     · {{ item.watch_period }} · {{ item.arrival_on }} — {{ item.departure_on }}</li>
             {% endfor %}</ul>
         </section>
@@ -130,7 +132,7 @@
                     <tbody>
                         {% for item in routing_queue.ready %}
                         <tr>
-                            <td>{{ item.name }} {% include "settlement/_personnel_number.html" with number=item.personnel_number only %}</td>
+                            <td>{{ item.name }} {% newcomer item.employee_id %} {% include "settlement/_personnel_number.html" with number=item.personnel_number only %}</td>
                             <td>{{ item.subject_type }}</td>
                             <td>{{ item.role }}</td>
                             <td>{{ item.watch_period }}</td>
@@ -165,7 +167,7 @@
                     <tbody>
                         {% for item in routing_queue.review %}
                         <tr>
-                            <td>{{ item.name }} {% include "settlement/_personnel_number.html" with number=item.personnel_number only %}</td>
+                            <td>{{ item.name }} {% newcomer item.employee_id %} {% include "settlement/_personnel_number.html" with number=item.personnel_number only %}</td>
                             <td>{{ item.subject_type }}</td>
                             <td>{{ item.role }}</td>
                             <td>{{ item.watch_period }}</td>

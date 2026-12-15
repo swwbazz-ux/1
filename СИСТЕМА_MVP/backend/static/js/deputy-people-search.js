@@ -145,6 +145,7 @@ window.deputyPeopleSearch = function (ui) {
             const location = document.createElement("small");
             location.textContent = description(hit);
             button.append(name, location);
+            window.renderNewcomer?.(button, hit.person.newcomer);
             button.addEventListener("click", event => {
                 if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();

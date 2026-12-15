@@ -11,6 +11,8 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.page import PageMargins
 
+from users.newcomers import FIRST, first_watches, label_for
+
 from .models import RotationCollectionCycle, RotationResponse, WatchExtensionCase
 
 
@@ -237,7 +239,14 @@ def _add_data_sheet(workbook, title, description, headers, rows):
     sheet.row_dimensions[DATA_HEADER_ROW].height = 32
 
     for values in rows:
-        _append_row(sheet, values)
+        index = _append_row(sheet, values)
+        if headers[-1] == "Статус новичка" and values[-1]:
+            first = values[-1] == FIRST
+            for cell in sheet[index]:
+                cell.fill = PatternFill("solid", fgColor="CEF5DB" if first else "D9EEFF")
+            badge = sheet.cell(index, len(headers))
+            badge.fill = PatternFill("solid", fgColor="00633A" if first else "07549B")
+            badge.font = Font(name="Arial", size=10, bold=True, color=XLSX_WHITE)
 
     _fit_columns(sheet, headers)
     _configure_print(sheet)
@@ -327,6 +336,7 @@ def _build_summary_sheet(
 
 def build_cycle_workbook(cycle: RotationCollectionCycle, generated_by=None):
     responses = _cycle_responses(cycle)
+    people = first_watches(employee_ids=[response.employee_id for response in responses])
     response_cases = [(response, _extension_case(response)) for response in responses]
     cases = [case for _response, case in response_cases if case is not None]
 
@@ -370,6 +380,7 @@ def build_cycle_workbook(cycle: RotationCollectionCycle, generated_by=None):
                 response.transport_details,
                 response.comment,
                 response.submitted_at,
+                label_for(people, response.employee_id, response=response),
             )
         )
     _add_data_sheet(
@@ -395,6 +406,7 @@ def build_cycle_workbook(cycle: RotationCollectionCycle, generated_by=None):
             "Детали транспорта",
             "Комментарий",
             "Ответ отправлен",
+            "Статус новичка",
         ),
         route_rows,
     )
@@ -429,6 +441,7 @@ def build_cycle_workbook(cycle: RotationCollectionCycle, generated_by=None):
                 case.documentation_at,
                 case.documentation_note,
                 response.submitted_at,
+                label_for(people, response.employee_id, response=response),
             )
         )
     _add_data_sheet(
@@ -457,6 +470,7 @@ def build_cycle_workbook(cycle: RotationCollectionCycle, generated_by=None):
             "Дата оформления",
             "Примечание к документам",
             "Ответ отправлен",
+            "Статус новичка",
         ),
         approved_rows,
     )
@@ -479,6 +493,7 @@ def build_cycle_workbook(cycle: RotationCollectionCycle, generated_by=None):
                 response.updated_at,
                 _display(case, "decision_status") if case else "",
                 _display(case, "documentation_status") if case else "",
+                label_for(people, response.employee_id, response=response),
             )
         )
     control_sheet = _add_data_sheet(
@@ -500,12 +515,13 @@ def build_cycle_workbook(cycle: RotationCollectionCycle, generated_by=None):
             "Последнее изменение",
             "Решение по продлению",
             "Статус документов",
+            "Статус новичка",
         ),
         control_rows,
     )
     for row_index, response in enumerate(responses, start=DATA_HEADER_ROW + 1):
         if not _is_submitted(response):
-            for cell in control_sheet[row_index]:
+            for cell in control_sheet[row_index][:-1]:
                 cell.fill = PatternFill("solid", fgColor=XLSX_WARNING)
 
     return workbook

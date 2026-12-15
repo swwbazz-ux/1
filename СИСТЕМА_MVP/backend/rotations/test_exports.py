@@ -129,6 +129,27 @@ class RotationExportTests(TestCase):
                 parts.extend(cell.text for cell in row.cells)
         return "\n".join(parts)
 
+    def test_newcomer_on_arrival_and_first_watch_on_departure(self):
+        from shifts.models import EmployeeShift
+
+        today = timezone.localdate()
+        self.route_employee.hired_at = today - timedelta(days=12)
+        self.route_employee.save()
+        self.route_response.arrival_on = today
+        self.route_response.save()
+        sheet = build_cycle_workbook(self.cycle)["Маршруты"]
+        column = self._column_by_header(sheet, "Статус новичка")
+        self.assertEqual(sheet.cell(5, column).value, "Новичок")
+        EmployeeShift.objects.create(employee=self.route_employee, shift_type="day", opened_at=timezone.now())
+        self.route_response.intent = RotationResponse.Intent.DEPARTURE
+        self.route_response.departure_on = today + timedelta(days=29)
+        self.route_response.save()
+        workbook = load_workbook(BytesIO(workbook_bytes(build_cycle_workbook(self.cycle))))
+        cell = workbook["Маршруты"].cell(5, column)
+        self.assertEqual(cell.value, "Первая вахта")
+        self.assertTrue(cell.font.bold)
+        self.assertTrue(cell.fill.fgColor.rgb.endswith("00633A"))
+
     def test_workbook_has_four_sheets_and_only_approved_extension(self):
         workbook = build_cycle_workbook(self.cycle, generated_by=self.generated_by)
 

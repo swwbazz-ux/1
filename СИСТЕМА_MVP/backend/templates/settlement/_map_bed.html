@@ -1,3 +1,4 @@
+{% load newcomers %}
 <button type="button"
         class="settlement-bed{% if bed.active_occupancy %} is-occupied{% if picker %} no-photo{% endif %}{% else %} is-free{% endif %}"
         data-bed
@@ -50,6 +51,7 @@
                   data-bed-empty-icon{% if bed.active_occupancy %} hidden{% endif %}></span>
         </span>
     </span>
+    {% newcomer bed.active_occupancy.resident.employee_id compact=True %}
     <span class="settlement-bed-position" data-bed-position>{{ block.label }}{{ bed.position }}</span>
     <span class="settlement-bed-person"
           data-bed-person-label{% if not bed.active_occupancy %} hidden{% endif %}>{{ bed.occupant_name }}</span>

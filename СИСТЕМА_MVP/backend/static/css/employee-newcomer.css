@@ -1,0 +1,152 @@
+/* Employment stage is separate from availability, role, shift and warnings. */
+.newcomer-badge[data-newcomer],
+:is(.oup-person-cell, .rotation-person-cell, .employee-card-heading, .deputy-employee-main, .mm-detail-employee-info) .newcomer-badge[data-newcomer] {
+    display: inline-flex;
+    width: fit-content;
+    align-items: center;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin: 3px 0;
+    padding: 5px 10px;
+    border-radius: 5px;
+    background: var(--newcomer-fill, #07549b);
+    color: #fff;
+    font: 800 14px/1.2 Arial, sans-serif;
+    letter-spacing: .035em;
+    text-transform: uppercase;
+    white-space: normal;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+.newcomer-badge[data-newcomer="first"] { --newcomer-fill: #00633a; }
+/* Let the scroll container, not the contents of a row, absorb a height shortage. */
+.admin-employees-shell .admin-employees-register .oup-register-list {
+    grid-auto-rows: max-content;
+    align-content: start;
+}
+/* Give the name and badge their own lines, even in the condensed register. */
+.oup-employee-row .oup-person-cell > span:last-child {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+}
+.oup-employee-row .oup-person-cell strong,
+.oup-employee-row .oup-person-cell small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.oup-employee-row .oup-person-cell .newcomer-badge { margin: 0; }
+.oup-employee-row .oup-person-avatar { flex-shrink: 0; }
+.oup-employee-row .oup-person-cell small:empty { display: none; }
+:is(.admin-night, .dispatcher-night, [data-theme="dark"]) {
+    --newcomer-blue: #143752;
+    --newcomer-green: #103f30;
+}
+:is(.oup-employee-row, .employee-card-heading, .employee-grid .employee-card, .employee-profile__header,
+    .rotation-response-row, .settlement-unsettled-employee, .settlement-queue-row, .duty-person,
+    .deputy-employee-card, .settlement-queue-choice):has(.newcomer-badge) {
+    background-color: var(--newcomer-blue, #d9eeff);
+    box-shadow: inset 6px 0 #1471bd;
+}
+:is(.oup-employee-row, .employee-card-heading, .employee-grid .employee-card, .employee-profile__header,
+    .rotation-response-row, .settlement-unsettled-employee, .settlement-queue-row, .duty-person,
+    .deputy-employee-card, .settlement-queue-choice):has(.newcomer-badge[data-newcomer="first"]) {
+    background-color: var(--newcomer-green, #c8f4d8);
+    box-shadow: inset 6px 0 #008045;
+}
+.oup-employee-row:has(.newcomer-badge)::before { display: none; }
+.oup-employee-row:has(.newcomer-badge):is(:hover, :focus-visible) {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+.employee-card-heading:has(.newcomer-badge), .duty-person:has(.newcomer-badge) {
+    padding: 8px 12px;
+}
+.employee-card-heading .newcomer-badge[data-newcomer] { font-size: 17px; }
+.employee-profile__header:has(.newcomer-badge) {
+    --newcomer-blue: #113656;
+    --newcomer-green: #103f30;
+    overflow-wrap: anywhere;
+}
+.employee-profile__header:has(.newcomer-badge) :is(.screen-kicker, p) { color: #e6f4f0; }
+.gd-equipment-detail .mm-detail-employee-info .newcomer-badge[data-newcomer] {
+    color: #fff;
+    font: 800 14px/1.2 Arial, sans-serif;
+    border: 1px solid currentColor;
+}
+.rotation-person-cell:has(.newcomer-badge) > span:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    display: grid;
+    justify-items: start;
+}
+.settlement-queue-heading:has(.newcomer-badge) { flex-wrap: wrap; }
+.settlement-queue-heading .newcomer-badge { flex: 0 0 auto; }
+/* Keep the room grid aligned. The existing map viewport scrolls at small sizes. */
+.settlement-floor-plan:has(.newcomer-badge) {
+    --settlement-room-min-height: max(215px, min(25dvh, 260px));
+    --settlement-plan-block-size: calc(2 * var(--settlement-room-min-height) + var(--settlement-corridor-height) + 2 * var(--settlement-map-gap));
+    min-width: calc(132px * var(--settlement-side-slots));
+}
+/* Three non-overlapping bands for alerts/shift, portrait and stage. */
+.settlement-bed .newcomer-badge[data-newcomer] {
+    position: absolute;
+    inset: auto 0 0;
+    width: auto;
+    font-size: clamp(10px, .7vw, 13px);
+    line-height: 15px;
+    letter-spacing: 0;
+    border-radius: 0 0 5px 5px;
+    padding: 0;
+    margin: 0;
+    justify-content: center;
+    text-transform: none;
+    pointer-events: none;
+}
+.settlement-bed.is-occupied:has(> .newcomer-badge) {
+    container-type: size;
+}
+.settlement-bed.is-occupied:has(> .newcomer-badge) .settlement-bed-visual {
+    inset: 14px 1px 15px;
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed.is-occupied.no-photo:has(> .newcomer-badge) .settlement-bed-avatar-initial {
+    font-size: clamp(13px, 30cqh, 21px);
+    transform: none;
+}
+:is(#settlement-map-list, .settlement-preparation-floors) .settlement-bed:has(> .newcomer-badge) .settlement-bed-shift:not([hidden]) {
+    inset: 0 0 auto auto;
+    padding: 0;
+    min-width: 13px;
+    min-height: 13px;
+    font-size: 10px;
+}
+.settlement-bed:has(> .newcomer-badge) .settlement-bed-warning {
+    inset: 0 auto auto 0;
+    width: 13px;
+    height: 13px;
+    font: bold 10px/13px Arial, sans-serif;
+}
+.settlement-bed:has(> .newcomer-badge) .settlement-bed-itr {
+    inset: 0 auto auto 50%;
+    transform: translateX(-50%);
+    padding: 0 2px;
+    font-size: 9px;
+    line-height: 13px;
+    border-radius: 0 0 3px 3px;
+}
+#settlement-map-list .settlement-bed[data-watch-place]:has(> .newcomer-badge)::before {
+    inset: 1px auto auto 1px;
+    font-size: 9px;
+}
+#settlement-map-list .settlement-bed[data-watch-place][data-watch-itr]:has(> .newcomer-badge)::before {
+    content: "Пл.";
+}
+@media print {
+    .newcomer-badge[data-newcomer] {
+        color: black !important;
+        background: white !important;
+        outline: 1px solid black;
+    }
+}

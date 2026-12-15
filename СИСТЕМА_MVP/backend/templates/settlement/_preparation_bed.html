@@ -1,3 +1,4 @@
+{% load newcomers %}
 <button type="button" class="settlement-bed settlement-preparation-bed no-photo {% if person %}is-occupied{% else %}is-free{% endif %}"
         {% if editable %}data-preparation-bed="{{ bed.stable_id }}"{% else %}data-layout-bed="{{ bed.stable_id }}"{% endif %}
         data-preparation-place="КИС-{{ room.dormitory.number }} · {{ room.floor }} этаж · комната {{ room.number }} · {{ block.label }}{{ bed.position }}"
@@ -20,5 +21,6 @@
     </span>
     {% if person.category_label == "ИТР" %}<span class="settlement-bed-itr" aria-hidden="true">ИТР</span>{% endif %}
     {% if person %}<span class="settlement-bed-shift" aria-hidden="true">{% if person.shift == "day" %}Д{% elif person.shift == "night" %}Н{% else %}?{% endif %}</span>{% endif %}
+    {% newcomer person.id compact=True %}
     <span class="settlement-bed-position">{{ block.label }}{{ bed.position }}</span>
 </button>

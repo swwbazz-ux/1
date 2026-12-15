@@ -703,6 +703,18 @@ class DispatcherGarageCurrentStateTests(TestCase):
             is_critical=True,
         )
 
+    def test_equipment_card_shows_first_watch_from_the_drivers_shift(self):
+        driver = Employee.objects.create(
+            full_name='Новый Водитель', hired_at=timezone.localdate() - timedelta(days=3),
+        )
+        EmployeeShift.objects.create(
+            employee=driver, equipment=self.active_truck, shift_type='day',
+            opened_at=timezone.now() - timedelta(minutes=10),
+        )
+        key = str(self.active_truck.pk)
+        card = self.build_dashboard(equipment_card_ids=[key])['equipment_cards'][key]
+        self.assertEqual(card['employee']['newcomer'], 'Первая вахта')
+
     def build_dashboard(self, *, reporting_period=None, equipment_card_ids=None, active_trips=None):
         if active_trips is None:
             active_trips = Trip.objects.filter(status__in=(TripStatus.ACTIVE, TripStatus.LOADED_WAITING_UNLOAD))

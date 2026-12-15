@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static newcomers %}
 
 {% block title %}Реестр заезда{% endblock %}
 {% block body_class %}deputy-mining-manager-screen deputy-reports-screen{% endblock %}
 {% block extra_head %}
+{% include "users/includes/newcomer_assets.html" only %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
 {% endblock %}
@@ -38,7 +39,7 @@
                                 <article class="deputy-publication-row">
                                     <div>
                                         <span>Сотрудник</span>
-                                        <strong>{{ item.full_name }}</strong>
+                                        <strong>{{ item.full_name }}</strong>{% newcomer item.employee_id %}
                                         {% if item.personnel_number %}<small>Таб. № {{ item.personnel_number }}</small>{% endif %}
                                     </div>
                                     <div>

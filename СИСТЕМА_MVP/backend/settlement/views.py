@@ -33,6 +33,7 @@ from users.work_profiles import (
     PRODUCTION_APP_ROLE_CODES, effective_specializations_by_employee_id,
     legacy_work_category_for_specialization,
 )
+from users.newcomers import newcomer_labels
 from users.models import (
     ContractorOrganization,
     Employee,
@@ -2594,8 +2595,11 @@ def settlement_preparation_bed_view(request, board_id):
         return JsonResponse({'error': ' '.join(error.messages)}, status=409)
     except OSError:
         return JsonResponse({'error': 'Не удалось открыть список заезда. Повторите попытку.'}, status=503)
+    labels = newcomer_labels(employee_ids=[s['id'] for s in (person, source_person) if s and s['id']])
     for seat in (person, source_person):
         if seat and seat['id']:
+            if labels.get(seat['id']):
+                seat['newcomer'] = labels[seat['id']]
             seat['photo_url'] = _employee_photo_url(Employee.objects.get(pk=seat['id']))
     queue = preparation_queue(board)
     return JsonResponse({
@@ -3762,6 +3766,8 @@ def _occupancy_response(occupancy):
             'id': occupancy.pk,
             'resident_id': resident.pk,
             'employee_id': resident.employee_id,
+            'newcomer': (newcomer_labels(employee_ids=[resident.employee_id]).get(resident.employee_id, '')
+                         if resident.employee_id else ''),
             'bed_stable_id': bed.stable_id,
             'occupant_name': resident.display_name,
             'personnel_number': resident.personnel_number,
@@ -4353,6 +4359,14 @@ def _bed_reserve_payload(reserve):
     }
 
 
+def _mark_housing_people(people):
+    employees = {int(row['id'].split(':')[1]): row for row in people if row['id'].startswith('employee:')}
+    for pk, label in newcomer_labels(employee_ids=employees.keys()).items():
+        if label:
+            employees[pk]['newcomer'] = label
+    return people
+
+
 @require_GET
 @never_cache
 def settlement_bed_checkin_people_view(request):
@@ -4360,7 +4374,7 @@ def settlement_bed_checkin_people_view(request):
         return JsonResponse({'ok': False, 'error': 'Нет доступа к расселению.'}, status=403)
     query = request.GET.get('q', '')
     if 'preparation' not in request.GET:
-        return JsonResponse({'results': search_housing_subjects(query)})
+        return JsonResponse({'results': _mark_housing_people(search_housing_subjects(query))})
     board_id = request.GET['preparation']
     if not board_id.isascii() or not board_id.isdigit() or len(board_id) > 19 or int(board_id) >= 2**63:
         return JsonResponse({'error': 'Некорректный номер карты заезда.'}, status=400)
@@ -4374,6 +4388,7 @@ def settlement_bed_checkin_people_view(request):
         board = HousingPreparation(incoming_watch_seat=board.outgoing_watch_seat, arrival_from=return_dates(board)[0])
     people = search_housing_subjects(query, employees_only=True)
     excluded = preparation_excluded_people(preparation_queue(board)) if people and not preview else set()
+    _mark_housing_people(people)
     by_id = {int(person['id'].split(':')[1]): person for person in people}
     profiles = preparation_employee_profiles(board, by_id)
     for employee_id, person in by_id.items():

@@ -691,6 +691,7 @@
                         heading.className = "settlement-person-identity";
                         heading.append(person.name, window.settlementPersonnelNumber(person.personnel_number));
                         button.append(heading, window.settlementSearchProfile(person.category_label, person.position_label));
+                        window.renderNewcomer?.(button, person.newcomer);
                         if (person.can_pick === false) {
                             button.disabled = true;
                             button.append(person.pick_reason || "Подбор койки недоступен");
@@ -769,6 +770,7 @@
         document.addEventListener("visibilitychange", refreshWork);
 
         function syncBed(target, person) {
+            window.renderNewcomer?.(target, person?.newcomer, true);
             Object.assign(target.dataset, {
                 occupantId: person?.id ?? "", preparationExternal: person?.external_id ?? "",
                 residentId: person?.external_id ? "plan:external:" + person.external_id : person ? "plan:" + person.id : "",

@@ -1,3 +1,4 @@
+{% load newcomers %}
 <div data-housing-watch-plan>
     {% if housing.error %}
         <p role="status">{{ housing.error }}</p>
@@ -22,7 +23,7 @@
             {% for row in housing.rows %}
                 <li id="housing-{{ mode }}-{{ row.key }}{% if not row.editable %}-{{ forloop.counter }}{% endif %}">
                     <div>
-                        <strong>{{ row.employee.full_name }}</strong>
+                        <strong>{{ row.employee.full_name }}</strong>{% newcomer row.employee.pk %}
                         {% if row.employee.personnel_number %}<small> · Таб. № {{ row.employee.personnel_number }}</small>{% endif %}
                         <div>
                             {{ row.address|default:"Койка не выбрана" }}

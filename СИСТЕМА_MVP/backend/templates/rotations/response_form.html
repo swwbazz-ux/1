@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load newcomers %}
 {% load static %}
 
 {% block title %}{% if is_timekeeper %}Ответ сотрудника{% else %}Моя перевахта{% endif %}{% endblock %}
@@ -6,6 +7,7 @@
 {% block extra_head %}
 {% if is_timekeeper %}{% include "includes/role_app_pwa_head.html" with role_code="timekeeper" manifest_url="/timekeeper.webmanifest" service_worker_url="/timekeeper-sw.js" legacy_scope="/timekeeper/" theme_color="#176B73" apple_title="Табельщик" icon_180="img/pwa/timekeeper-180.png" %}{% endif %}
 <link rel="stylesheet" href="{% static 'css/rotation-workplace-v2.css' %}?v=3">
+{% include "users/includes/newcomer_assets.html" only %}
 {% endblock %}
 
 {% block body %}
@@ -63,7 +65,7 @@
                 <span class="rotation-person-avatar" aria-hidden="true">{{ response.employee.full_name|default:"С"|first }}</span>
                 <span>
                     <span class="rotation-eyebrow">{{ response.cycle.name|default:"Сбор перевахты" }}</span>
-                    <h2 id="rotation-response-title">{{ response.employee.full_name|default:"Данные сотрудника" }}</h2>
+                    <h2 id="rotation-response-title">{{ response.employee.full_name|default:"Данные сотрудника" }}</h2>{% newcomer response.employee_id response %}
                     <p>
                         {% if response.cycle.target_watch_period %}Вахта: {{ response.cycle.target_watch_period }}.{% endif %}
                         {% if response.cycle.response_deadline %} Ответить до {{ response.cycle.response_deadline|date:"d.m.Y H:i" }}.{% endif %}

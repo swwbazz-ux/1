@@ -91,6 +91,7 @@ from shifts.services import (
     validate_driver_close_readings,
     validate_excavator_shift_readings,
 )
+from users.newcomers import newcomer_labels
 from users.models import Employee, EmployeeAccess
 from .manual_loading import (
     MANUAL_DUMP_CARD_VISIBILITY,
@@ -1054,7 +1055,7 @@ def mining_master_equipment_shift_is_current(shift, *, now=None):
     return shift.shift_type == production_shift_type(now)
 
 
-def dispatcher_employee_badge(employee, *, presence_label='В смене'):
+def dispatcher_employee_badge(employee, *, presence_label='В смене', newcomer=''):
     if not employee:
         return None
     photo_url = ''
@@ -1078,6 +1079,7 @@ def dispatcher_employee_badge(employee, *, presence_label='В смене'):
         'photo': photo_url,
         'initials': initials or '??',
         'presence_label': presence_label,
+        **({'newcomer': newcomer} if newcomer else {}),
         'presence_status': presence.get('status_code') or '',
         'last_seen_label': format_dispatcher_datetime(presence.get('last_seen_at')),
         'client_label': ', '.join(client_labels),
@@ -1773,6 +1775,7 @@ def build_dispatcher_equipment_card(
     percent=0,
     employee=None,
     employee_presence_label='В смене',
+    newcomer='',
     details=None,
     shift_report=None,
     category='equipment',
@@ -1808,7 +1811,7 @@ def build_dispatcher_equipment_card(
         'status_label': status_label,
         'zone': zone,
         'percent': percent,
-        'employee': dispatcher_employee_badge(employee, presence_label=employee_presence_label),
+        'employee': dispatcher_employee_badge(employee, presence_label=employee_presence_label, newcomer=newcomer),
         'details': card_details,
         'shift_report': shift_report or {},
         'category': category,
@@ -2156,6 +2159,16 @@ def build_dispatcher_dashboard_context(
     for assignment in accepted_assignments_list + pending_assignments_list:
         assignment_by_truck_id.setdefault(assignment.truck_id, assignment)
     equipment_cards = {}
+    newcomer_cache = None
+
+    def employee_stage(employee):
+        nonlocal newcomer_cache
+        if not employee:
+            return ''
+        if newcomer_cache is None:
+            newcomer_cache = newcomer_labels()
+        return newcomer_cache.get(employee.pk, '')
+
     requested_equipment_card_ids = (
         None
         if equipment_card_ids is None
@@ -3310,6 +3323,7 @@ def build_dispatcher_dashboard_context(
             zone=tile.get('complex') or 'гараж',
             percent=tile.get('percent', 0),
             employee=equipment_employee,
+            newcomer=employee_stage(equipment_employee),
             employee_presence_label=employee_presence_label,
             shift=open_shift_by_equipment_id.get(equipment.id),
             details=details,
@@ -3370,6 +3384,7 @@ def build_dispatcher_dashboard_context(
             category='complex',
             plan=card.get('plan'),
             employee=equipment_employee,
+            newcomer=employee_stage(equipment_employee),
             employee_presence_label=employee_presence_label,
             shift=open_shift_by_equipment_id.get(complex_excavator.id),
             settings=dispatcher_excavator_settings(
@@ -3442,6 +3457,7 @@ def build_dispatcher_dashboard_context(
                 zone=f'{complex_card.get("id")} / в составе',
                 percent=tile.get('percent', 0),
                 employee=equipment_employee,
+                newcomer=employee_stage(equipment_employee),
                 shift=open_shift_by_equipment_id.get(equipment.id) if equipment else None,
                 trip_history_url=trip_history_url(equipment),
                 manual_trip=dispatcher_manual_trip_payload(
@@ -3516,6 +3532,7 @@ def build_dispatcher_dashboard_context(
                 zone='гараж',
                 percent=tile.get('percent', 0),
                 employee=equipment_employee,
+                newcomer=employee_stage(equipment_employee),
                 employee_presence_label=employee_presence_label,
                 shift=open_shift_by_equipment_id.get(equipment.id),
                 trip_history_url=trip_history_url(equipment),

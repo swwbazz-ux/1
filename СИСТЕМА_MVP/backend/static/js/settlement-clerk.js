@@ -20,6 +20,7 @@
         watchPlaces.clear();
         for (const seat of root.querySelectorAll('[data-map-mode-panel="saved"] [data-layout-bed]')) {
             if (seat.dataset.preparationName && !seat.hasAttribute("data-watch-checked-in")) {
+                seat.dataset.newcomerLabel = seat.querySelector(".newcomer-badge")?.title || "";
                 watchPlaces.set(seat.dataset.layoutBed, seat.dataset);
             }
         }
@@ -647,6 +648,7 @@
         bed.toggleAttribute("data-extension-listed", listed.has(occupied ? bed.dataset.occupantId : plan?.preparationPerson));
         var unavailable = !isTransferredBed(bed) || Boolean(bed.disabled);
         const displayed = occupied || Boolean(plan);
+        if (!occupied) window.renderNewcomer?.(bed, plan?.newcomerLabel, true);
         const displayName = plan ? plan.preparationName : bed.dataset.occupantName;
         if (plan) bed.dataset.watchShift = plan.preparationShift;
         else delete bed.dataset.watchShift;
@@ -679,6 +681,8 @@
         } else {
             label.push(unavailable ? "недоступно" : "свободно");
         }
+        const stage = bed.querySelector(".newcomer-badge")?.title;
+        if (stage) label.push(stage);
         bed.setAttribute("aria-label", label.join(", "));
         bed.dataset.bedState = unavailable ? "unavailable" : (occupied ? "occupied" : plan ? "planned" : "free");
         bed.classList.toggle("is-occupied", displayed);
@@ -974,6 +978,10 @@
                 var heading = element("strong", "settlement-person-identity", labels.name);
                 if ("number" in labels) heading.append(window.settlementPersonnelNumber(labels.number));
                 option.append(heading);
+                const row = match.bed || match.layoutBed || match.unsettled ||
+                    match.choice?.closest("[data-preparation-watch-row], [data-preparation-queue-row]");
+                const stage = row?.querySelector(".newcomer-badge")?.title;
+                window.renderNewcomer?.(option, match.person?.newcomer || match.newcomer || stage);
                 if (labels.profile) option.append(labels.profile);
                 option.append(element("small", "", labels.context));
                 list.appendChild(option);
@@ -1191,7 +1199,7 @@
             if (verify) details.push(imported ? "сверьте с ОУП" : "Совпадение в Excel · сверьте с ОУП");
             if (data.queueAssigned) details.push("подтвердить койку в плане");
             else if (!employeeId) details.push("требуется сверка");
-            candidates.push({choice, listButton, pending, context: details.filter(Boolean).join(" · ")});
+            candidates.push({choice, listButton, pending, newcomer: profile?.newcomer, context: details.filter(Boolean).join(" · ")});
         });
         directoryResults.forEach(person => {
             var id = String(person.id).replace(/^employee:/, "");
@@ -1203,7 +1211,7 @@
             if (person.can_pick === false) details.unshift(person.pick_reason || "Подбор койки недоступен");
             else details.unshift("Ручной подбор");
             if (person.brigade) details.push("Бригада №" + person.brigade);
-            candidates.push({context: details.join(" · "), person: {id, name: person.name, number: person.personnel_number,
+            candidates.push({context: details.join(" · "), person: {id, name: person.name, number: person.personnel_number, newcomer: person.newcomer,
                 context: details.concat(person.schedule || []).join(" · "),
                 category: person.category_label, position: person.position_label}, disabled: person.can_pick === false});
         });
@@ -3823,6 +3831,7 @@
         destination.dataset.stayEnd = occupancy.stay_period?.end || "";
         destination.dataset.residentId = String(occupancy.resident_id || "");
         destination.dataset.occupantId = String(occupancy.employee_id || "");
+        window.renderNewcomer?.(destination, occupancy.newcomer, true);
         destination.dataset.occupantName = occupancy.occupant_name;
         destination.dataset.personnelNumber = occupancy.personnel_number || "";
         destination.dataset.occupantPhotoUrl = occupancy.photo_url || "";
@@ -3851,6 +3860,7 @@
         delete bed.dataset.stayEnd;
         bed.dataset.residentId = "";
         bed.dataset.occupantId = "";
+        window.renderNewcomer?.(bed, "");
         bed.dataset.occupantName = "";
         bed.dataset.personnelNumber = "";
         bed.dataset.occupantPhotoUrl = "";

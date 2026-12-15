@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load newcomers %}
 {% load static %}
 
 {% block title %}Загрузить прошлую расстановку{% endblock %}
@@ -7,6 +8,7 @@
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
 <script src="{% static 'js/deputy-crew-excel-import-v1.js' %}?v=20261211-archive-sheets" defer></script>
+{% include "users/includes/newcomer_assets.html" only %}
 {% endblock %}
 
 {% block body %}
@@ -65,7 +67,7 @@
                                 <summary>Совпавшие назначения ({{ preview.assignments|length }})</summary>
                                 <ul>
                                     {% for seat in preview.assignments %}
-                                    <li>{{ seat.employee.full_name }} · {{ seat.category }} · № {{ seat.number }} · {{ seat.shift_label }} · {{ seat.position_label }}</li>
+                                    <li>{{ seat.employee.full_name }}{% newcomer seat.employee.pk %} · {{ seat.category }} · № {{ seat.number }} · {{ seat.shift_label }} · {{ seat.position_label }}</li>
                                     {% endfor %}
                                 </ul>
                             </details>

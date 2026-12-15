@@ -316,7 +316,8 @@
             || Boolean(activeRosterExtensionUntil(employee)) || employee.in_deputy_watch === true;
     }
 
-    function appendExtensionBadge(container, employee) {
+    function appendEmployeeBadges(container, employee) {
+        window.renderNewcomer?.(container, employee.newcomer);
         var extensionUntil = activeRosterExtensionUntil(employee);
         if (extensionUntil) {
             var badge = createElement("span", "deputy-extension-badge", "На продлении до " + extensionUntil);
@@ -1020,6 +1021,7 @@
         }
         if (recordKicker) recordKicker.textContent = kicker;
         if (recordTitle) recordTitle.textContent = title;
+        window.renderNewcomer?.(recordTitle?.parentElement, "");
         if (recordSubtitle) recordSubtitle.textContent = subtitle || "";
         return true;
     }
@@ -1060,6 +1062,7 @@
         if (!employee || !prepareRecordDialog("Карточка сотрудника", employeeName(employee), employeeMeta(employee))) return;
         recordDialog.classList.add("is-employee");
         recordVisual.appendChild(createAvatar(employee, false));
+        window.renderNewcomer?.(recordTitle?.parentElement, employee.newcomer);
         recordAssignment.hidden = false;
         var date = recordAssignment.querySelector("time");
         date.dateTime = state.plan.work_date;
@@ -1122,6 +1125,7 @@
         if (!prepareRecordDialog("Специализация", employeeName(employee), context)) return;
         recordDialog.classList.add("is-specialization");
         recordVisual.appendChild(createAvatar(employee, false));
+        window.renderNewcomer?.(recordTitle?.parentElement, employee.newcomer);
         appendRecordField("Кадровая должность", employee.position_label);
         appendRecordField("Производственная специализация", "Выбранная специализация сохранится в карточке сотрудника для следующих смен.", "is-summary");
         choices.forEach(function (choice) {
@@ -1143,6 +1147,7 @@
         var equipment = row.equipment || {};
         var context = [equipment.type_label, equipment.label, slot.label].filter(Boolean).join(" · ");
         if (!prepareRecordDialog("Специализация", slot.reported_name, context)) return;
+        window.renderNewcomer?.(recordTitle?.parentElement, slot.specialization_review?.newcomer);
         recordDialog.classList.add("is-specialization");
         recordVisual.appendChild(createAvatar({full_name: slot.reported_name}, false));
 
@@ -1553,7 +1558,7 @@
             });
             main.appendChild(routes);
             if (employee.chooseCategory) {
-                appendExtensionBadge(main, employee);
+                appendEmployeeBadges(main, employee);
                 card.appendChild(main);
                 return card;
             }
@@ -1562,7 +1567,7 @@
         var position = createElement("small", "", positionLabel);
         position.title = positionLabel;
         main.appendChild(position);
-        appendExtensionBadge(main, employee);
+        appendEmployeeBadges(main, employee);
         markArrival(card, main, employee);
         if (canAssign && card.classList.contains("arrival-missing")) {
             card.addEventListener("click", event => {
@@ -1800,7 +1805,7 @@
             var main = createElement("span", "deputy-employee-main");
             main.appendChild(createElement("strong", "", employeeName(employee)));
             main.appendChild(createElement("small", "", employee.busy_reason || employee.assigned_label || employeeMeta(employee) || "Сотрудник"));
-            appendExtensionBadge(main, employee);
+            appendEmployeeBadges(main, employee);
             var choices = choicesForCrewPosition(employee, currentSlot.position);
             if (choices.length) {
                 main.appendChild(createElement("small", "", "Можно сохранить специализацию при назначении"));
@@ -1928,6 +1933,7 @@
         var review = slot.specialization_review || {};
         if (!slot.reported_name || !review.employee_id) return null;
         return {id: review.employee_id, full_name: slot.reported_name, position: review.position,
+            newcomer: review.newcomer,
             extension_until: review.extension_until, extension_expires_at: review.extension_expires_at,
             reported: true, eligible_positions: ["primary"]};
     }
@@ -1983,7 +1989,7 @@
             main.appendChild(createElement("strong", "", employeeName(occupant)));
             main.appendChild(createElement("small", "", isSecondary ? positionLabel : employeeMeta(occupant) || positionLabel));
             markArrival(button, main, occupant);
-            appendExtensionBadge(main, occupant);
+            appendEmployeeBadges(main, occupant);
             person.appendChild(main);
             var flags = createElement("span", "deputy-slot-flags");
             if (reportedName) {

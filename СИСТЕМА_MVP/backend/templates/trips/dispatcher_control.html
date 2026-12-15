@@ -125,6 +125,7 @@
         <meta name="apple-mobile-web-app-title" content="Горный диспетчер">
         <link rel="apple-touch-icon" href="{% static 'img/pwa/dispatcher-180.png' %}">
     {% endif %}
+{% include "users/includes/newcomer_assets.html" with dynamic=True only %}
 {% endblock %}
 {% block body_class %}dispatcher-control-screen{% if mining_master_mobile_enabled %} mining-master-mobile-screen{% endif %}{% endblock %}
 
@@ -2562,6 +2563,7 @@ document.addEventListener("DOMContentLoaded", function () {
             var employee = data.employee || {};
             detailEmployee.hidden = false;
             if (detailEmployeeName) detailEmployeeName.textContent = employee.name || "Сотрудник не назначен";
+            window.renderNewcomer?.(detailEmployeeName?.parentElement, employee.newcomer);
             if (detailEmployeePhone) {
                 detailEmployeePhone.textContent = employee.phone || "телефон не указан";
                 if (employee.phone) {
@@ -6962,7 +6964,7 @@ document.addEventListener("DOMContentLoaded", function () {
 <script src="{% static 'js/dispatcher-detail-settings-v1.js' %}?v=dispatcher-desktop-shell-v171-required-fields" defer></script>
 <script src="{% static 'js/dispatcher-detail-charts-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/equipment-label-fit-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
-<script src="{% static 'js/dispatcher-detail-v1.js' %}?v=dispatcher-desktop-shell-v171-trip-list" defer></script>
+<script src="{% static 'js/dispatcher-detail-v1.js' %}?v=dispatcher-desktop-shell-v171-trip-list-newcomer" defer></script>
 <script src="{% static 'js/dispatcher-equipment-card-trigger-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 {% if access.role.code == 'manager' %}<script src="{% static 'js/management-search.js' %}?v=1" defer></script>{% endif %}
 <script src="{% static 'js/dispatcher-equipment-search-v1.js' %}?v=dispatcher-desktop-shell-v171-management1" defer></script>

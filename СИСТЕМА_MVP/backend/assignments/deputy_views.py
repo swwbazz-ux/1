@@ -28,6 +28,7 @@ from shifts.models import WatchPeriod
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
 from users.deputy_seats import seat_scope
 from users.watch_rules import lock_watch_rules_for_placement
+from users.newcomers import newcomer_labels
 from users.models import AdminActionLog, Employee, EmployeeAccess, ProductionSpecialization, Role, TemporaryWorkTransfer
 from users.active_role import role_session_state
 from users.role_apps import (
@@ -460,7 +461,7 @@ def _extension_badge_payload(extension):
     }
 
 
-def _employee_payload(employee, *, brigades, profiles, presence=None, eligible_positions=None, extension=None):
+def _employee_payload(employee, *, brigades, profiles, newcomers=None, presence=None, eligible_positions=None, extension=None):
     if not employee:
         return None
     photo_url = ''
@@ -479,6 +480,7 @@ def _employee_payload(employee, *, brigades, profiles, presence=None, eligible_p
     )
     payload = {
         'in_deputy_watch': _in_deputy_roster(employee, brigades, (), profiles),
+        **({'newcomer': newcomers[employee.pk]} if newcomers and newcomers.get(employee.pk) else {}),
         'id': employee.id,
         'full_name': employee.full_name or '',
         'short_name': _employee_short_name(employee),
@@ -787,6 +789,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
     payload_employee_ids.update(employee.id for employee in factual_candidates)
     if not housing and deputy and not for_export and not returning:
         extensions = _deputy_extensions(deputy, plan.work_date, employee_ids=payload_employee_ids, include_clerk=True)
+    newcomers = {} if for_export else newcomer_labels(employee_ids=payload_employee_ids)
     profiles = watch_profiles_on_date(plan.work_date, payload_employee_ids)
     if brigades != ALL_BRIGADES:
         eligible_employees = [employee for employee in eligible_employees
@@ -925,6 +928,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
                 )
                 specialization_review = {
                     'employee_id': reported_employee.pk,
+                    **({'newcomer': newcomers[reported_employee.pk]} if newcomers.get(reported_employee.pk) else {}),
                     **_extension_badge_payload(extensions.get(reported_employee.pk)),
                     'position': (
                         personnel_position.name if personnel_position else reported_employee.position
@@ -950,7 +954,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
                 'time_label': 'по расстановке',
                 'employee': _employee_payload(
                     slot.employee,
-                    brigades=brigades, profiles=profiles,
+                    brigades=brigades, profiles=profiles, newcomers=newcomers,
                     presence=presence_by_employee.get(slot.employee_id),
                     extension=extensions.get(slot.employee_id),
                     eligible_positions=[
@@ -964,7 +968,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
                 ),
                 'secondary_employee': _employee_payload(
                     slot.secondary_employee,
-                    brigades=brigades, profiles=profiles,
+                    brigades=brigades, profiles=profiles, newcomers=newcomers,
                     presence=presence_by_employee.get(slot.secondary_employee_id),
                     extension=extensions.get(slot.secondary_employee_id),
                     eligible_positions=[
@@ -1087,7 +1091,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
         'employees': [
             _employee_payload(
                 employee,
-                brigades=brigades, profiles=profiles,
+                brigades=brigades, profiles=profiles, newcomers=newcomers,
                 presence=presence_by_employee.get(employee.id),
                 extension=extensions.get(employee.id),
                 eligible_positions=[
@@ -1108,6 +1112,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
                 'full_name': employee.full_name,
                 'brigade_code': _employee_brigade_code(employee, profiles),
                 'in_deputy_watch': _in_deputy_roster(employee, brigades, (), profiles),
+                **({'newcomer': newcomers[employee.pk]} if newcomers and newcomers.get(employee.pk) else {}),
                 'position_label': employee.personnel_position.name if employee.personnel_position_id else employee.position,
                 'specialization_issue': (
                     'Специализация отличается' if factual_specializations[employee.pk]
@@ -1177,6 +1182,10 @@ def deputy_placement_people(request):
         ),
         housing=housing,
     )
+    labels = newcomer_labels(employee_ids=[person['id'] for person in people])
+    for person in people:
+        if labels.get(person['id']):
+            person['newcomer'] = labels[person['id']]
     return JsonResponse({'access_id': access.pk, 'people': people})
 
 
