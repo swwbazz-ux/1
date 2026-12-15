@@ -1,0 +1,68 @@
+<section class="deputy-workspaces" data-deputy-watch-workspaces aria-label="Расстановки по вахтам">
+    <nav class="deputy-watch-cards" aria-label="Выбрать расстановку">
+        <a class="deputy-watch-card" href="{{ current_placement_url }}" data-deputy-watch-current data-deputy-watch-link
+           {% if not housing and not returning %}aria-current="page"{% endif %}>
+            <small>Действующая вахта</small>
+            <strong>{{ current_deputy_name }}</strong>
+        </a>
+        {% if returning or not source_board %}
+            <a class="deputy-watch-card{% if not return_url %} is-unavailable{% endif %}"
+               {% if return_url %}href="{{ return_url }}" data-deputy-watch-link{% else %}role="link" aria-disabled="true" tabindex="0"{% endif %}
+               aria-describedby="deputy-watch-instructions"
+               {% if returning %}aria-current="page"{% endif %}>
+                <small>Следующий заезд</small>
+                <strong>{{ return_name }}</strong>
+            </a>
+        {% elif source_placement_url %}
+            <a class="deputy-watch-card" href="{{ source_placement_url }}" data-deputy-watch-source data-deputy-watch-link
+               data-watch-transfer-url="{% url 'deputy_mining_manager_watch_transfer' source_board.pk %}?operation=swap"
+               draggable="true" aria-keyshortcuts="Shift+Enter" aria-describedby="deputy-watch-instructions"
+               {% if housing.pk == source_board.pk %}aria-current="page"{% endif %}>
+                <small>Следующий заезд</small>
+                <strong>{{ source_board.incoming_watch_short_name }}</strong>
+                <svg class="deputy-watch-grip" width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true">
+                    <circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/>
+                    <circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/>
+                    <circle cx="3" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/>
+                </svg>
+            </a>
+        {% else %}
+            <div class="deputy-watch-card is-unavailable" role="link" aria-disabled="true" tabindex="0" aria-describedby="deputy-watch-instructions">
+                <small>Следующий заезд</small>
+                <strong>{{ source_board.incoming_watch_short_name }}</strong>
+            </div>
+        {% endif %}
+    </nav>
+    <div class="deputy-watch-instructions" role="tooltip" id="deputy-watch-instructions">
+        {% if returning or not source_board %}
+            <p>Прежняя расстановка сохранена для следующего заезда.</p>
+            {% if not source_placement_url %}
+                <small>Новый план можно будет редактировать, когда делопроизводитель создаст карту заезда.</small>
+            {% endif %}
+        {% elif source_placement_url %}
+            <p>Чтобы поменять вахты местами, перетащите «Следующий заезд» на «Действующую вахту».</p>
+            <small>Или нажмите Shift + Enter.</small>
+            {% if source_board.state == 'draft' %}
+                <small>Сначала делопроизводитель должен активировать карту расселения.</small>
+            {% elif source_board.arrival_from > current_production_date %}
+                <small>Обмен станет доступен {{ source_board.arrival_from|date:"d.m.Y" }}.</small>
+            {% else %}
+                <small>Вся техника, обе смены. Сначала вы увидите, что изменится.</small>
+            {% endif %}
+        {% elif source_board.incoming_watch_holder %}
+            <p>План следующего заезда готовит замначальника {{ source_board.incoming_watch_holder.full_name.split.0 }}.</p>
+        {% else %}
+            <p>План следующего заезда пока недоступен.</p>
+        {% endif %}
+    </div>
+    {% if returning and source_placement_url %}
+        <a class="deputy-watch-other" href="{{ source_placement_url }}" data-deputy-watch-link>Открыть новый план</a>
+    {% endif %}
+    {% if other_placement_url %}
+        <a class="deputy-watch-other" href="{{ other_placement_url }}" data-deputy-watch-link>
+            {% if other_board.state == 'draft' %}Следующий заезд{% else %}Готов к обмену{% endif %} · {{ other_board.incoming_watch_short_name }}
+        </a>
+    {% elif return_url and source_board and not returning %}
+        <a class="deputy-watch-other" href="{{ return_url }}" data-deputy-watch-link>Прежняя расстановка</a>
+    {% endif %}
+</section>

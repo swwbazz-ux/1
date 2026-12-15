@@ -1,9 +1,6 @@
-СИСТЕМА_MVP/backend/settlement/housing_preparation.py
-СИСТЕМА_MVP/backend/settlement/urls.py
-СИСТЕМА_MVP/backend/settlement/views.py
-СИСТЕМА_MVP/backend/settlement/watch_activation.py
-СИСТЕМА_MVP/backend/settlement/watch_turnover.py
-СИСТЕМА_MVP/backend/static/css/settlement-turnover.css
-СИСТЕМА_MVP/backend/static/js/settlement-turnover.js
-СИСТЕМА_MVP/backend/templates/settlement/_watch_turnover.html
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
+СИСТЕМА_MVP/backend/static/css/deputy-placement-header.css
+СИСТЕМА_MVP/backend/static/css/deputy-placement-sheet.css
+СИСТЕМА_MVP/backend/static/js/deputy-mining-manager-v3.js
+СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
+СИСТЕМА_MVP/backend/templates/assignments/includes/deputy_watch_switcher.html
+СИСТЕМА_MVP/backend/templates/includes/deputy_mining_manager_header.html

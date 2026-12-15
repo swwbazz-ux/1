@@ -360,6 +360,11 @@ function createDeputyRuntime(options = {}) {
     const document = new DocumentStub();
     const window = new EventTargetStub();
     const shell = appendRootNode(document, "data-admin-theme");
+    if (options.watchUrl) {
+        const watches = appendRootNode(document, "data-deputy-watch-workspaces", "section");
+        const link = watches.appendChild(new ElementStub("a", {"data-deputy-watch-link": ""}));
+        link.href = options.watchUrl;
+    }
     const root = appendRootNode(document, "data-deputy-planning-root", "main");
     appendDataNode(document, options.payload || planningPayload());
 
@@ -373,6 +378,11 @@ function createDeputyRuntime(options = {}) {
     board.appendChild(new ElementStub("p", {"data-board-empty": ""}));
     const machineFilter = new ElementStub("input", {"data-seat-machine-filter": ""});
     const machineCount = new ElementStub("output", {"data-seat-machine-count": ""});
+    const guide = root.appendChild(new ElementStub("div", {"data-seat-guide": ""}));
+    guide.appendChild(new ElementStub("span", {"data-seat-person": ""}));
+    guide.appendChild(new ElementStub("span", {"data-seat-status": ""}));
+    guide.appendChild(new ElementStub("button", {"data-seat-remove": ""}));
+    guide.appendChild(new ElementStub("button", {"data-seat-cancel": ""}));
     const autosaveState = new ElementStub("span", {"data-autosave-state": ""});
     const autosaveText = new ElementStub("span", {"data-autosave-text": ""});
     const publishButton = new ElementStub("button", {"data-publish-button": ""});
@@ -710,8 +720,18 @@ test("unlocked deputy drag-and-drop persists exactly once", async () => {
     );
 });
 
+test("the watch switcher above the planning root keeps the category and destination", () => {
+    const runtime = createDeputyRuntime({watchUrl: "https://localhost/deputy-mining-manager/?housing=4"});
+    const link = runtime.document.querySelector("[data-deputy-watch-link]");
+    const params = new URL(link.href).searchParams;
+    assert.equal(params.get("housing"), "4");
+    assert.equal(params.get("role"), "driver");
+    assert.equal(runtime.fetchCalls.length, 0);
+});
+
 test("choosing a machine number filters existing rows and cancel restores both shifts without writes", () => {
     const runtime = createDeputyRuntime({locked: false});
+    const guide = runtime.root.querySelector("[data-seat-guide]");
     const select = runtime.employeeList.querySelector("[data-seat-select]");
     const filter = runtime.root.querySelector("[data-seat-machine-filter]");
     const count = runtime.root.querySelector("[data-seat-machine-count]");
@@ -719,7 +739,10 @@ test("choosing a machine number filters existing rows and cancel restores both s
     const first = runtime.board.querySelector('[data-equipment-id="501"]');
     const second = runtime.board.querySelector('[data-equipment-id="502"]');
 
+    assert.equal(guide.hidden, true);
     select.dispatchEvent({type: "click", detail: 1});
+    assert.equal(guide.hidden, false);
+    assert.ok(guide.classList.contains("is-picking-seat"));
     assert.equal(count.textContent, "2 из 2");
     filter.value = "№ 00502";
     filter.dispatchEvent({type: "input"});
@@ -735,6 +758,7 @@ test("choosing a machine number filters existing rows and cancel restores both s
     assert.equal(boardEmpty.hidden, false);
     select.dispatchEvent({type: "click", detail: 1});
     assert.equal(filter.value, "");
+    assert.equal(guide.hidden, true);
     assert.equal(first.hidden || second.hidden, false);
     assert.ok(boardEmpty.hidden);
     assert.equal(select.getAttribute("aria-pressed"), "false");
@@ -743,6 +767,7 @@ test("choosing a machine number filters existing rows and cancel restores both s
 
 test("native drag from a surname result reveals other machines until cancellation", () => {
     const runtime = createDeputyRuntime({locked: false, payload: planningPayload({assigned: true})});
+    const guide = runtime.root.querySelector("[data-seat-guide]");
     runtime.searchInput.value = "Иванов";
     runtime.searchInput.dispatchEvent({type: "input"});
     const rows = () => runtime.board.querySelectorAll(".deputy-equipment-row");
@@ -750,10 +775,13 @@ test("native drag from a surname result reveals other machines until cancellatio
     assert.equal(rows().length, 1);
     const source = sourceRow.querySelector('[data-seat-key="day:primary"]');
     source.dispatchEvent(dragEvent("dragstart"));
+    assert.equal(guide.hidden, false);
+    assert.equal(guide.classList.contains("is-picking-seat"), false);
     assert.equal(rows().length, 2);
     assert.equal(rows()[0], sourceRow);
     assert.ok(rows()[1].querySelector(".is-seat-target"));
     source.dispatchEvent(dragEvent("dragend"));
+    assert.equal(guide.hidden, true);
     assert.deepEqual(rows(), [sourceRow]);
     assert.equal(runtime.searchInput.value, "Иванов");
     assert.equal(runtime.fetchCalls.length, 0);

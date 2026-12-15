@@ -2,6 +2,24 @@
     --admin-console-header-height: 54px;
 }
 
+@media (min-width: 781px) {
+    /* A second navigation row must take space from the sheet, not push it below the viewport. */
+    .deputy-placement-screen .deputy-shell {
+        display: flex;
+        flex-direction: column;
+        height: calc(100dvh / var(--admin-interface-scale));
+        min-height: 0;
+    }
+
+    .deputy-placement-screen .deputy-console-header { flex: none; }
+    .deputy-placement-screen .deputy-shell .deputy-planning-page {
+        flex: 1;
+        min-height: 0;
+        height: auto;
+        overflow-y: auto;
+    }
+}
+
 .deputy-placement-screen .deputy-console-header {
     --deputy-header-font: "Segoe UI", Arial, sans-serif;
     --deputy-header-surface: #d7e5df;
@@ -15,6 +33,64 @@
     height: auto;
     max-height: none;
     padding: 4px 12px;
+}
+
+.deputy-placement-screen .deputy-console-header:has(.deputy-workspaces) {
+    grid-template-columns: fit-content(22rem) minmax(max-content, 1fr) max-content auto;
+    column-gap: 12px;
+    overflow: visible;
+    z-index: 20;
+}
+
+.deputy-console-header .deputy-workspaces {
+    position: relative;
+    grid-area: 1 / 3;
+    flex-wrap: nowrap;
+    gap: 4px 8px;
+}
+
+.deputy-console-header .deputy-watch-cards {
+    min-width: 0;
+    max-width: 400px;
+    gap: 4px;
+}
+
+.deputy-console-header .deputy-watch-card {
+    min-height: 40px;
+    padding-inline-start: 8px;
+    overflow-wrap: anywhere;
+}
+
+.deputy-watch-grip { pointer-events: none; }
+.deputy-watch-other { max-width: 19ch; font-size: 13px; line-height: 1.25; text-wrap: balance; }
+
+.deputy-console-header .deputy-watch-instructions {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    width: min(100%, 360px);
+    padding: 10px 12px;
+    border: 1px solid var(--deputy-header-line);
+    border-radius: 6px;
+    background: var(--admin-panel);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+    display: none;
+}
+
+.deputy-workspaces:has([aria-describedby]:focus-visible) .deputy-watch-instructions {
+    display: block;
+}
+
+@media (hover: hover) {
+    .deputy-workspaces:has([aria-describedby]:hover, .deputy-watch-instructions:hover) .deputy-watch-instructions {
+        display: block;
+        transition: visibility 0s .25s;
+        @starting-style { visibility: hidden; }
+    }
+}
+
+.deputy-console-header .deputy-workspaces:is(.is-hint-dismissed, :has(.is-watch-drop-target)) .deputy-watch-instructions {
+    display: none;
 }
 
 .deputy-placement-screen .admin-night .deputy-console-header {
@@ -66,6 +142,7 @@
 }
 
 .deputy-placement-screen .deputy-console-header .admin-console-actions {
+    grid-area: 1 / -2;
     grid-template-columns: 36px auto;
 }
 
@@ -74,13 +151,32 @@
     background: var(--deputy-utility-surface);
 }
 
-@media (min-width: 781px) and (max-width: 1100px) {
-    .deputy-placement-screen .deputy-console-header {
-        grid-template-columns: fit-content(19rem) minmax(0, 1fr) auto;
+@media (max-width: 1400px) {
+    .deputy-placement-screen .deputy-console-header:has(.deputy-workspaces) {
         column-gap: 8px;
+        padding-inline: 8px;
     }
 
-    .deputy-placement-screen .admin-console-nav a { padding-inline: 8px; }
+    .deputy-placement-screen .admin-console-nav a { padding-inline: 6px; font-size: 13px; }
+    .deputy-console-header .deputy-watch-card strong { font-size: 14px; }
+    .deputy-placement-screen .deputy-console-header .admin-console-identity strong { font-size: 14px; }
+    .deputy-placement-screen .deputy-console-header:has(.deputy-watch-other) {
+        grid-template-columns: minmax(0, 1fr) max-content auto;
+    }
+    .deputy-console-header .deputy-workspaces:has(.deputy-watch-other) { grid-area: 1 / 2; }
+    .deputy-placement-screen .deputy-console-header:has(.deputy-watch-other) .admin-console-main {
+        grid-area: 2 / 1 / 3 / -1;
+    }
+}
+
+@media (max-width: 1180px) {
+    .deputy-placement-screen .deputy-console-header:has(.deputy-workspaces) {
+        grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+    .deputy-console-header .deputy-workspaces { grid-area: 1 / 2; }
+    .deputy-placement-screen .deputy-console-header:has(.deputy-workspaces) .admin-console-main {
+        grid-area: 2 / 1 / 3 / -1;
+    }
 }
 
 @media (max-width: 1000px) {
@@ -109,7 +205,8 @@
 }
 
 @media (max-width: 780px) {
-    .deputy-placement-screen .deputy-console-header {
+    .deputy-placement-screen .deputy-console-header,
+    .deputy-placement-screen .deputy-console-header:has(.deputy-workspaces) {
         grid-template-columns: minmax(0, 1fr) auto;
         grid-template-rows: auto auto;
         min-height: 0;
@@ -118,15 +215,18 @@
 
     .deputy-placement-screen .deputy-console-header .admin-console-actions { grid-area: 1 / 2; }
     .deputy-placement-screen .deputy-console-header .admin-console-main { grid-area: 2 / 1 / 3 / -1; }
+    .deputy-placement-screen .deputy-console-header .deputy-workspaces {
+        grid-area: 3 / 1 / 4 / -1;
+        flex-wrap: wrap;
+    }
+    .deputy-console-header .deputy-watch-cards { flex: 1 1 100%; max-width: none; grid-auto-columns: minmax(0, 1fr); }
+    .deputy-console-header .deputy-watch-other { max-width: none; padding-block: 4px; }
+    .deputy-console-header .deputy-watch-card { min-height: 44px; }
 }
 
 @media (max-width: 720px) {
-    .deputy-placement-screen .deputy-console-header { padding: 3px 6px; }
-
-    .deputy-placement-screen .deputy-console-header .admin-console-identity :is(strong, em) {
-        overflow-wrap: anywhere;
-        white-space: normal;
-    }
+    .deputy-placement-screen .deputy-console-header,
+    .deputy-placement-screen .deputy-console-header:has(.deputy-workspaces) { padding: 3px 6px; }
 
     .deputy-placement-screen .deputy-console-header .admin-console-nav a {
         min-height: 44px;
@@ -140,4 +240,12 @@
 
     .deputy-placement-screen .deputy-console-header .admin-console-actions :is(a, button) { min-height: 44px; }
     .deputy-placement-screen .deputy-console-header .admin-theme-button { width: 44px; }
+}
+
+@media (pointer: coarse) {
+    .deputy-console-header .deputy-watch-card { min-height: 44px; }
+}
+
+@media (max-width: 359px) {
+    .deputy-console-header .deputy-watch-card strong { font-size: 13px; }
 }

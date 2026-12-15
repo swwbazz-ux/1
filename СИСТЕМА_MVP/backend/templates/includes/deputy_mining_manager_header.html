@@ -33,6 +33,12 @@
         </nav>
     </section>
 
+    {% if compact_placement and not placement_snapshot %}
+        {% if source_board or return_name %}
+            {% include "assignments/includes/deputy_watch_switcher.html" %}
+        {% endif %}
+    {% endif %}
+
     <section class="admin-console-actions" aria-label="Настройки и выход">
         <button type="button"
                 class="admin-theme-button"

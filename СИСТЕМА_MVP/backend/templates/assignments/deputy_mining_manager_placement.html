@@ -6,8 +6,8 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261214-icons">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=13">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=1">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=14">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=2">
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
 {% endblock %}
 
@@ -22,70 +22,6 @@
             <strong>{{ planning_payload.role.category_label }} · Версия {{ planning_payload.plan.revision }} · {{ selected_date|date:"d.m.Y" }}</strong>
             <span>Только просмотр</span>
         </div>
-        {% elif source_board or return_name %}
-        <section class="deputy-workspaces" data-deputy-watch-workspaces aria-label="Расстановки по вахтам">
-            <nav class="deputy-watch-cards" aria-label="Выбрать расстановку">
-                <a class="deputy-watch-card" href="{{ current_placement_url }}" data-deputy-watch-current data-deputy-watch-link
-                   {% if not housing and not returning %}aria-current="page"{% endif %}>
-                    <small>Действующая вахта</small>
-                    <strong>{{ current_deputy_name }}</strong>
-                </a>
-                {% if returning or not source_board %}
-                    <a class="deputy-watch-card{% if not return_url %} is-unavailable{% endif %}"
-                       {% if return_url %}href="{{ return_url }}" data-deputy-watch-link{% endif %}
-                       {% if returning %}aria-current="page"{% endif %}>
-                        <small>Следующий заезд</small>
-                        <strong>{{ return_name }}</strong>
-                    </a>
-                {% elif source_placement_url %}
-                    <a class="deputy-watch-card" href="{{ source_placement_url }}" data-deputy-watch-source data-deputy-watch-link
-                       data-watch-transfer-url="{% url 'deputy_mining_manager_watch_transfer' source_board.pk %}?operation=swap"
-                       draggable="true" aria-describedby="deputy-watch-instructions"
-                       {% if housing.pk == source_board.pk %}aria-current="page"{% endif %}>
-                        <small>Следующий заезд</small>
-                        <strong>{{ source_board.incoming_watch_short_name }}</strong>
-                        <span class="deputy-watch-grip" aria-hidden="true">⠿</span>
-                    </a>
-                {% else %}
-                    <div class="deputy-watch-card is-unavailable">
-                        <small>Следующий заезд</small>
-                        <strong>{{ source_board.incoming_watch_short_name }}</strong>
-                    </div>
-                {% endif %}
-            </nav>
-            {% if returning or not source_board %}
-                <div class="deputy-watch-instructions">
-                    <p>Прежняя расстановка сохранена для следующего заезда.</p>
-                    {% if source_placement_url %}
-                        <a class="deputy-watch-other" href="{{ source_placement_url }}" data-deputy-watch-link>Открыть новый план</a>
-                    {% else %}
-                        <small>Новый план можно будет редактировать, когда делопроизводитель создаст карту заезда.</small>
-                    {% endif %}
-                </div>
-            {% elif source_placement_url %}
-                <div class="deputy-watch-instructions">
-                    <p id="deputy-watch-instructions">Чтобы поменять вахты местами, перетащите «Следующий заезд» на «Действующую вахту».</p>
-                    {% if source_board.state == 'draft' %}
-                        <small>Сначала делопроизводитель должен активировать карту расселения.</small>
-                    {% elif source_board.arrival_from > current_production_date %}
-                        <small>Обмен станет доступен {{ source_board.arrival_from|date:"d.m.Y" }}.</small>
-                    {% else %}
-                        <small>Вся техника, обе смены. Сначала вы увидите, что изменится.</small>
-                    {% endif %}
-                </div>
-            {% elif source_board.incoming_watch_holder %}
-                <p class="deputy-watch-instructions">План следующего заезда готовит замначальника {{ source_board.incoming_watch_holder.full_name.split.0 }}.</p>
-            {% endif %}
-            {% if other_placement_url %}
-                <a class="deputy-watch-other" href="{{ other_placement_url }}" data-deputy-watch-link>
-                    {% if other_board.state == 'draft' %}Следующий заезд{% else %}Готов к обмену{% endif %} · {{ other_board.incoming_watch_short_name }}
-                </a>
-            {% elif return_url and source_board and not returning %}
-                <a class="deputy-watch-other" href="{{ return_url }}" data-deputy-watch-link>Прежняя расстановка</a>
-            {% endif %}
-        </section>
-        {% else %}
-        <section class="deputy-workspaces" data-deputy-watch-workspaces hidden></section>
         {% endif %}
         <section class="deputy-planning-toolbar" aria-label="Управление расстановкой">
             <nav class="deputy-category-nav" data-category-nav data-placement-url="{% url 'deputy_mining_manager_placement_data' %}"
@@ -542,6 +478,6 @@
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=10" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261215-newcomer" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261215-compact-header" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

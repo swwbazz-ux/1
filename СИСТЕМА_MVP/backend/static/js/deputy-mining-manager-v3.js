@@ -800,12 +800,12 @@
     function updateSeatGuide(message) {
         if (!seatGuide) return;
         var choice = pickedSeat || dragPayload;
-        seatGuide.hidden = !planEditable();
+        seatGuide.hidden = !planEditable() || !choice;
         seatGuide.classList.toggle("has-choice", Boolean(choice));
         seatGuide.classList.toggle("is-picking-seat", Boolean(pickedSeat));
         seatPerson.hidden = !choice;
         seatPerson.textContent = choice ? employeeName(choice.employee) : "";
-        var guidance = "Нажмите «Выбрать» у сотрудника и укажите место в смене. Карточку также можно перетащить.";
+        var guidance = "";
         if (dragExpandedBoard) guidance = "Показаны все машины. Отпустите карточку на нужном месте.";
         else if (choice?.source && pickedSeat) guidance = "Сейчас: " + seatLabel(choice.source) + ". Выберите новое место.";
         else if (choice) guidance = "Укажите место в смене. Подходящие места подсвечены.";
@@ -2357,7 +2357,7 @@
     }
 
     function bindWatchWorkspaces() {
-        var workspaces = root.querySelector("[data-deputy-watch-workspaces]");
+        var workspaces = document.querySelector("[data-deputy-watch-workspaces]");
         if (!workspaces) return;
         var source = workspaces.querySelector("[data-deputy-watch-source]");
         var current = workspaces.querySelector("[data-deputy-watch-current]");
@@ -2365,6 +2365,16 @@
         var dragType = "application/x-deputy-watch";
         var transfer;
         var opening = 0;
+
+        var next = workspaces.querySelector('[aria-describedby="deputy-watch-instructions"]');
+        if (next) {
+            var showHint = function () { workspaces.classList.remove("is-hint-dismissed"); };
+            next.addEventListener("mouseenter", showHint);
+            next.addEventListener("focus", showHint);
+            document.addEventListener("keydown", function (event) {
+                if (event.key === "Escape") workspaces.classList.add("is-hint-dismissed");
+            });
+        }
 
         root.addEventListener("deputy:placement-rendered", function () {
             if (!state.role.code) return;

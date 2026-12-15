@@ -326,6 +326,17 @@ class DeputyPlanningViewTests(TestCase):
         prepared = self.client.get(url, {'role': 'driver', 'housing': future.pk})
         self.assertTemplateUsed(regular, 'assignments/deputy_mining_manager_placement.html')
         self.assertTemplateUsed(prepared, 'assignments/deputy_mining_manager_placement.html')
+        for screen in (regular, prepared):
+            self.assertTemplateUsed(screen, 'assignments/includes/deputy_watch_switcher.html')
+            self.assertContains(screen, 'data-deputy-watch-workspaces', count=1)
+            header = screen.content.decode().split('</header>', 1)[0]
+            self.assertLess(header.index('class="admin-console-nav"'), header.index('data-deputy-watch-workspaces'))
+            self.assertLess(header.index('data-deputy-watch-workspaces'), header.index('class="admin-console-actions"'))
+            self.assertIn('data-deputy-watch-current', header)
+            self.assertIn('aria-describedby="deputy-watch-instructions"', header)
+            self.assertIn('role="tooltip" id="deputy-watch-instructions"', header)
+        self.assertContains(prepared, 'data-deputy-watch-source', count=1)
+        self.assertContains(prepared, 'aria-keyshortcuts="Shift+Enter"')
         self.assertContains(prepared, 'Действующая вахта')
         self.assertContains(prepared, '<strong>Вахта №1 · Арбузов</strong>', html=True)
         self.assertContains(prepared, '<strong>Вахта №2 · Косарев</strong>', html=True)
