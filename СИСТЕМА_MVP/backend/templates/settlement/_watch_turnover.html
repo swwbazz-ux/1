@@ -1,0 +1,57 @@
+<section class="turnover" data-count="{{ review.rows|length }}" data-revision="{{ board.revision }}" data-group="{{ review.group|length }}">
+  <input type="hidden" name="turnover_signature" value="{{ review.signature }}">
+  {% if review.rows %}
+    <div class="turnover-tools">
+      <strong>Проверить · {{ review.rows|length }}</strong>
+      <span>Уточнить выезд · {{ review.departures }}</span>
+      {% if review.arrivals %}<span>Уточнить заезд · {{ review.arrivals }}</span>{% endif %}
+      <input type="search" data-turnover-filter placeholder="Фамилия, таб. №, койка" aria-label="Найти жильца или место" autocomplete="off">
+    </div>
+    <div class="turnover-scroll">
+      {% for row in review.rows %}
+      <div class="turnover-row" data-turnover-row>
+        <div class="turnover-bed">
+          {% if board.state == 'active' %}<a href="{% url 'settlement_map' %}?bed={{ row.code|urlencode }}" title="Показать на карте">{{ row.address }}</a>{% else %}<strong>{{ row.address }}</strong>{% endif %}
+          {% if row.since %}<small>С {{ row.since }}</small>{% endif %}
+        </div>
+        <div class="turnover-names">
+          <div><span>Числится</span> <strong>{{ row.resident|default:"Свободно" }}</strong></div>
+          <div><span>По плану</span> {{ row.planned|default:"Нет назначения" }}</div>
+          <small>{{ row.reason }}</small>
+          {% if row.other_code and board.state == 'active' %}
+            <a href="{% url 'settlement_map' %}?bed={{ row.other_code|urlencode }}">Открыть койку жильца · {{ row.other_address }}</a>
+          {% endif %}
+        </div>
+        {% if row.can_leave %}
+          <label><input type="checkbox" name="left_stay" value="{{ row.stay }}" aria-label="Выехал · {{ row.resident }}"> Выехал</label>
+        {% elif row.can_arrive %}
+          <label><input type="checkbox" name="arrived_bed" value="{{ row.code }}" aria-label="Заехал · {{ row.planned }}"> Заехал</label>
+        {% else %}
+          <span class="turnover-safe">Проверить на карте</span>
+        {% endif %}
+      </div>
+      {% endfor %}
+      <p data-turnover-empty hidden>Совпадений нет.</p>
+    </div>
+  {% else %}
+    <p>Нет отдельных мест для проверки.</p>
+  {% endif %}
+  {% if review.group %}
+    <details>
+      <summary>Выезд предыдущей вахты · {{ review.group|length }}</summary>
+      <div class="turnover-scroll">
+        {% for item in review.group %}<div class="turnover-group-row">{{ item.address }} · {{ item.name }}</div>{% endfor %}
+      </div>
+    </details>
+    <label><input type="checkbox" name="departure_board" value="{{ review.previous }}">
+      Подтверждаю выезд всех из раздела «Выезд предыдущей вахты»</label>
+  {% endif %}
+  {% if review.rows or review.group %}
+    <div class="turnover-confirm">
+      <label><input type="checkbox" name="reviewed" value="yes" required>
+        <span data-turnover-summary>Сверил места. Без отметки проживание сохранится.</span>
+      </label>
+    </div>
+  {% endif %}
+  <p data-turnover-hint hidden>Для изменений нажмите «Начать работу» на карте.</p>
+</section>

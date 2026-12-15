@@ -26,6 +26,7 @@ from .views import (
     settlement_preparation_arrival_decision_view,
     settlement_preparation_watch_status_view,
     settlement_preparation_activate_view,
+    settlement_turnover_view,
     settlement_current_housing_export_view,
     settlement_current_housing_import_view,
     settlement_watch_template_detail_view,
@@ -121,6 +122,7 @@ urlpatterns = [
     path('clerk/settlement/preparation/<int:board_id>/arrival-decision/', settlement_preparation_arrival_decision_view,
          name='settlement_preparation_arrival_decision'),
     path('clerk/settlement/preparation/<int:board_id>/activate/', settlement_preparation_activate_view, name='settlement_preparation_activate'),
+    path('clerk/settlement/preparation/<int:board_id>/turnover/', settlement_turnover_view, name='settlement_turnover'),
     path('clerk/settlement/watch-templates/', settlement_watch_templates_view, name='settlement_watch_templates'),
     path(
         'clerk/settlement/watch-templates/<int:template_id>/',

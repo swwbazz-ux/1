@@ -1,0 +1,65 @@
+.settlement-map-entry [data-turnover-open][hidden],
+.turnover-dialog [hidden],
+.turnover [hidden] { display: none !important; }
+.settlement-map-entry [data-turnover-open] b { margin-inline-start: 4px; }
+.turnover-group-row { padding: 5px 8px; }
+.turnover summary { cursor: pointer; }
+.turnover-names a { color: var(--admin-green); text-decoration: underline; }
+.settlement-map-entry .settlement-map-links [data-turnover-open].has-turnover {
+    border-color: #c58323;
+}
+[data-turnover-open] b { padding-inline: 3px; font-variant-numeric: tabular-nums; }
+[data-turnover-open].has-turnover b { color: #633b00; background: #ffe8ac; border-radius: 4px; }
+.settlement-housing-watch-dialog.turnover-dialog {
+    box-sizing: border-box;
+    width: min(94vw, 860px);
+    max-height: 94dvh;
+    padding: clamp(12px, 2vw, 22px);
+    overflow: auto;
+}
+.turnover-dialog form { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.turnover-dialog h2 { font-size: 20px; line-height: 1.25; }
+.turnover-dialog p { margin: 0; }
+.turnover-dialog .settlement-housing-watch__actions { display: flex; flex-wrap: wrap; margin-top: 0; }
+.turnover-dialog .settlement-housing-watch__actions button { width: auto; }
+.turnover { display: grid; gap: 10px; font-size: 14px; }
+.turnover-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.turnover-dialog .turnover-tools input[type="search"] {
+    width: min(100%, 240px);
+    min-height: 34px;
+    margin-inline-start: auto;
+}
+.turnover-scroll {
+    max-height: min(42dvh, 430px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--admin-line);
+    border-radius: 8px;
+}
+.turnover-row {
+    display: grid;
+    grid-template-columns: 115px minmax(0, 1fr) 116px;
+    align-items: center;
+    gap: 5px 10px;
+    padding: 9px;
+    overflow-wrap: anywhere;
+}
+.turnover-row + .turnover-row { border-top: 1px solid var(--admin-line); }
+.turnover-bed a { color: var(--admin-green); font-weight: 700; text-decoration: underline; }
+.turnover-row small, .turnover-names span, .turnover-safe { color: var(--admin-muted); font-size: 13px; }
+.turnover-row small { display: block; margin-top: 3px; }
+.turnover-names span { display: inline-block; min-width: 62px; }
+.turnover-dialog label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.turnover-dialog input[type="checkbox"] { margin: 0; width: 18px; height: 18px; flex: none; accent-color: var(--admin-green); }
+.turnover-row label { padding: 8px; border: 1px solid var(--admin-line); border-radius: 6px; font-weight: 600; }
+.turnover-row:has(:checked) { background: var(--admin-green-soft); }
+.turnover-confirm { font-weight: 600; }
+.turnover [data-turnover-empty] { padding: 12px; }
+@media (max-width: 640px) {
+    .turnover-row { grid-template-columns: minmax(0, 1fr) 106px; }
+    .turnover-names { grid-column: 1 / -1; grid-row: 2; }
+    .turnover-dialog .turnover-tools input[type="search"] { width: 100%; }
+    .settlement-map-entry:has([data-turnover-open]:not([hidden])) .settlement-map-links {
+        grid-column: 1 / -1 !important;
+    }
+}

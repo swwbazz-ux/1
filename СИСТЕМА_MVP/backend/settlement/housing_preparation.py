@@ -21,6 +21,7 @@ from .personnel_categories import resident_profile_labels
 from .preparation_extensions import preparation_extension_review, preparation_extension_storage
 from .services import effective_occupancy_at_q
 from .watch_activation import check_in_watch
+from .watch_turnover import confirm_turnover, turnover_review
 
 
 SHIFT_LABELS = {'day': 'День', 'night': 'Ночь'}
@@ -526,7 +527,7 @@ def fill_preparation_from_excel(*, board_token, entries):
 
 
 @transaction.atomic
-def activate_preparation(*, board_id, revision, access, departure_board=''):
+def activate_preparation(*, board_id, revision, access, departure_board='', turnover=None, control=None):
     boards = list(HousingPreparation.objects.select_for_update().exclude(
         state=HousingPreparation.State.ARCHIVED,
     ).order_by('pk'))
@@ -541,6 +542,12 @@ def activate_preparation(*, board_id, revision, access, departure_board=''):
     previous = next((b for b in boards if b.state == HousingPreparation.State.ACTIVE), None)
     if departure_board and (not previous or departure_board != f'{previous.pk}:{previous.revision}'):
         raise ValidationError('Предыдущая вахта изменилась. Проверьте карту перед выездом.')
+    review = turnover_review(board, timezone.now(), lock=True)
+    departed = 0
+    if turnover is not None:
+        departed, _ = confirm_turnover(board, review, turnover, control)
+    elif review['departures']:
+        raise ValidationError('Остались временные жильцы. Перед активацией откройте сверку мест.')
     HousingPreparation.objects.filter(state=HousingPreparation.State.ACTIVE).update(
         state=HousingPreparation.State.ARCHIVED,
     )
@@ -549,7 +556,10 @@ def activate_preparation(*, board_id, revision, access, departure_board=''):
     board.activated_at = timezone.now()
     board.activated_by = access
     board.checkin_stats, board.checkin_problems = check_in_watch(
-        board, actor=access, moment=board.activated_at, previous=previous, finish_previous=bool(departure_board),
+        board, actor=access, moment=board.activated_at, previous=previous,
+        departures=[r['id'] for r in review['group']] if departure_board else (),
     )
+    if departed:
+        board.checkin_stats['departed'] = board.checkin_stats.get('departed', 0) + departed
     board.save(update_fields=['state', 'revision', 'activated_at', 'activated_by', 'beds'])
     return board

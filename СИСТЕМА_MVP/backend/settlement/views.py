@@ -98,6 +98,7 @@ from .preparation_extensions import (
 from .preparation_people import PREPARATION_EXCLUDED_MESSAGE, WATCH_GROUPS, excluded_arrival_ids, verified_arrival_ids
 from .preparation_import import build_preparation_import, preparation_import_storage, preparation_queue, preparation_snapshot_date
 from .watch_activation import reconcile_active_watch
+from .watch_turnover import turnover_review
 from .current_housing_export import (
     attach_current_plan, build_current_housing_export, build_housing_list_text, build_housing_word_export,
     housing_export_filename,
@@ -2686,30 +2687,68 @@ class PreparationActivationForm(forms.Form):
     confirm = forms.BooleanField()
 
 
+@never_cache
+@require_GET
+def settlement_turnover_view(request, board_id):
+    if not settlement_clerk_access_from_request(request):
+        return HttpResponse('Нет доступа к расселению.', status=403)
+    state = request.GET.get('state')
+    if state not in (HousingPreparation.State.ACTIVE, HousingPreparation.State.DRAFT) or board_id >= 2**63:
+        return HttpResponse('Уточните вахту.', status=400)
+    board = HousingPreparation.objects.filter(pk=board_id, state=state).first()
+    if not board:
+        return HttpResponse('Вахта изменилась. Обновите карту.', status=409)
+    if state == HousingPreparation.State.DRAFT:
+        from .housing_preparation import filter_plan_residents
+        filter_plan_residents(board)
+    try:
+        review = turnover_review(board, timezone.now())
+    except ValidationError as error:
+        return HttpResponse(' '.join(error.messages), status=409, content_type='text/plain')
+    except OSError:
+        return HttpResponse('Не удалось проверить продления. Повторите сверку.', status=503)
+    return render(request, 'settlement/_watch_turnover.html', {
+        'review': review, 'board': board,
+    })
+
+
 @require_POST
 def settlement_preparation_activate_view(request, board_id):
     access = settlement_clerk_access_from_request(request)
     if not access:
         return HttpResponse('Нет доступа к расселению.', status=403)
-    existing = request.POST.get('action') == 'check_in_active'
+    action = request.POST.get('action', '')
+    existing = action in ('check_in_active', 'turnover')
+    if board_id >= 2**63 or action not in ('', 'check_in_active', 'turnover'):
+        return HttpResponse('Недопустимое действие.', status=400)
+    turnover = request.POST if action == 'turnover' or 'turnover_signature' in request.POST else None
+    if turnover is None and any(key in request.POST for key in ('left_stay', 'arrived_bed', 'departure_board')):
+        messages.error(request, 'Обновите карту и сверьте выезд перед активацией.')
+        return redirect(reverse('settlement_map') + '?mode=next')
+    if action == 'check_in_active' and turnover is not None:
+        return HttpResponse('Откройте сверку мест.', status=400)
     try:
         form = PreparationActivationForm(request.POST)
         if not form.is_valid():
             raise ValidationError('Подтвердите активацию карты.')
-        with transaction.atomic():
+        # Match the extension editor's lock order. No roster replacement during confirmation.
+        with CurrentHousingDraftStorage(board_id, extensions=True).locked(), transaction.atomic():
             control = _auto_settlement_control_context(request, access)
             lock_settlement_write_lease(control_context=control, using='default')
             revision = form.cleaned_data['revision']
             if existing:
-                board = reconcile_active_watch(board_id=board_id, revision=revision, access=access)
+                board = reconcile_active_watch(board_id=board_id, revision=revision, access=access,
+                                               turnover=turnover, control=control)
             else:
                 board = activate_preparation(
                     board_id=board_id, revision=revision, access=access,
-                    departure_board=request.POST.get('departure_board', ''),
+                    departure_board=request.POST.get('departure_board', ''), turnover=turnover, control=control,
                 )
     except (ValidationError, OSError) as error:
         messages.error(request, ' '.join(error.messages) if isinstance(error, ValidationError)
                        else 'Не удалось проверить продления. Изменения не сохранены.')
+        if action == 'turnover':
+            return redirect('settlement_map')
         return redirect(reverse('settlement_map') + ('?mode=saved' if existing else '?mode=next'))
     stats = getattr(board, 'checkin_stats', None)
     if stats is not None:
@@ -2720,7 +2759,7 @@ def settlement_preparation_activate_view(request, board_id):
             summary += f" Пропущено по статусу — {stats['excluded']}."
         messages.success(request, summary)
         if board.checkin_problems:
-            messages.warning(request, f"Проверьте места ({len(board.checkin_problems)}). "
+            messages.warning(request, f"Откройте «Сверка мест» · пропущено {len(board.checkin_problems)}. "
                                       + ' · '.join(board.checkin_problems[:3]))
     return redirect('settlement_map')
 

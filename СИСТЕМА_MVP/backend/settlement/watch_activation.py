@@ -18,6 +18,7 @@ from .models import (
 )
 from .preparation_extensions import preparation_extension_review, preparation_extension_storage
 from .residents import get_or_create_employee_resident
+from .watch_turnover import confirm_turnover, managed_departures, turnover_review
 from .services import (
     _create_occupancy, _locked_related_occupancies, _validate_occupancy_conflicts,
     _validate_resident_state, _validate_room_sex, effective_occupancy_at_q, validate_placement_input_contract,
@@ -49,16 +50,14 @@ def _record(board, actor, stay, reason, action):
     )
 
 
-def _finish_previous(previous, board, actor, moment, extensions):
+def _finish_previous(previous, board, actor, moment, extensions, approved_ids):
     # Only close unchanged, open-ended employee stays created by the previous activation.
     # A guest, a manually checked-in or moved resident and an extension keep their stay.
-    protected = {s.get('employee') for s in board.beds.values()} | set(extensions)
-    prior = {s['watch_stay']: (code, s['employee']) for code, s in previous.beds.items()
-             if s.get('watch_stay') and s.get('watch_managed') and s.get('employee')
-             and s['employee'] not in protected}
+    prior = managed_departures(previous, board, extensions)
     closed = 0
     stays = EmployeeBedOccupancy.objects.select_for_update(of=('self',)).filter(
-        effective_occupancy_at_q(moment), pk__in=prior, ends_at=None, terminated_at=None,
+        effective_occupancy_at_q(moment), pk__in=prior.keys() & set(approved_ids), ends_at=None, terminated_at=None,
+        assignment_type=EmployeeBedOccupancy.AssignmentType.PERMANENT,
         starts_at__lt=moment,
     ).select_related('resident', 'physical_bed').order_by('pk')
     for stay in stays:
@@ -111,7 +110,7 @@ def _check_in(board, actor, seat, bed, moment, reason):
     return stay
 
 
-def check_in_watch(board, *, actor, moment, previous=None, reconcile=False, finish_previous=False):
+def check_in_watch(board, *, actor, moment, previous=None, reconcile=False, departures=(), only_codes=None):
     """Called under the board lock. Each expected placement error rolls back its own writes."""
     if not transaction.get_connection().in_atomic_block or board.state != HousingPreparation.State.ACTIVE or not board.activated_at:
         raise ValidationError('Для заселения нужна действующая вахта.')
@@ -129,8 +128,10 @@ def check_in_watch(board, *, actor, moment, previous=None, reconcile=False, fini
     ).order_by('pk').values_list('pk', flat=True))
     blocked = planned_blocked_bed_ids(bed_ids=[b.pk for b in beds.values()], moment=moment, for_update=True)
     departing = 0
-    if previous and not reconcile and finish_previous:
-        departing = _finish_previous(previous, board, actor, moment, extensions)
+    if previous and not reconcile and departures:
+        departing = _finish_previous(previous, board, actor, moment, extensions, departures)
+        if departing != len(departures):
+            raise ValidationError('Список выезжающих изменился. Откройте сверку мест ещё раз.')
     guests = {s['external_resident'] for s in board.beds.values() if s.get('external_resident')}
     related = EmployeeBedOccupancy.objects.select_for_update(of=('self',)).filter(
         Q(resident__employee_id__in=people) | Q(resident_id__in=guests) | Q(physical_bed__stable_id__in=beds),
@@ -148,6 +149,8 @@ def check_in_watch(board, *, actor, moment, previous=None, reconcile=False, fini
     stats = Counter()
     problems = []
     for code, seat in board.beds.items():
+        if only_codes is not None and code not in only_codes:
+            continue
         key = _identity(seat)
         employee = seat.get('employee')
         decision = board.arrival_decisions.get(str(employee), {})
@@ -201,17 +204,25 @@ def check_in_watch(board, *, actor, moment, previous=None, reconcile=False, fini
 
 
 @transaction.atomic
-def reconcile_active_watch(*, board_id, revision, access):
-    """For already activated maps only. Do not reactivate or check anyone out."""
+def reconcile_active_watch(*, board_id, revision, access, turnover=None, control=None):
+    """Reconcile the current map. Only a reviewed, explicit selection can end a stay."""
     board = HousingPreparation.objects.select_for_update().filter(
         pk=board_id, state=HousingPreparation.State.ACTIVE, revision=revision, activated_at__isnull=False,
     ).first()
     if not board:
         raise ValidationError('Действующая вахта изменилась. Обновите карту.')
+    selected, departed = None, 0
+    if turnover is not None:
+        review = turnover_review(board, timezone.now(), lock=True)
+        departed, selected = confirm_turnover(board, review, turnover, control)
     board.checkin_stats, board.checkin_problems = check_in_watch(
-        board, actor=access, moment=timezone.now(), reconcile=True,
+        board, actor=access, moment=timezone.now(), reconcile=True, only_codes=selected,
     )
-    if board.checkin_stats.get('created') or board.checkin_stats.get('existing'):
+    if selected and board.checkin_stats.get('created', 0) != len(selected):
+        raise ValidationError(['Сверка отменена. Изменения не сохранены.', *board.checkin_problems])
+    if departed:
+        board.checkin_stats['departed'] = departed
+    if departed or board.checkin_stats.get('created') or board.checkin_stats.get('existing'):
         board.revision += 1
         board.save(update_fields=['beds', 'revision'])
     return board

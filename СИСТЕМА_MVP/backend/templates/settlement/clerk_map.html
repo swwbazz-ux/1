@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v24-issue-help">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v23-watch-controls">
+<link rel="stylesheet" href="{% static 'css/settlement-turnover.css' %}?v={{ static_asset_release }}-v1">
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
 {% endblock %}
 
@@ -124,6 +125,14 @@
                 {% endif %}
                 {% elif housing_watches.active %}
                 <a href="{% url 'settlement_map' %}?housing_plan=1#housing-watch-work">Заселение по плану</a>
+                {% endif %}
+                {% if housing_preparation.active %}
+                <button type="button" class="settlement-live-housing" data-turnover-open="active" aria-haspopup="dialog"
+                        aria-controls="active-turnover" title="Сравнить проживание с планом действующей вахты">Сверка мест <b>…</b></button>
+                {% endif %}
+                {% if housing_preparation.draft %}
+                <button type="button" class="settlement-live-housing" data-turnover-open="draft" aria-haspopup="dialog"
+                        aria-controls="settlement-watch-activation" title="Проверить занятые места до активации">Сверка мест <b>…</b></button>
                 {% endif %}
             </nav>
             <section class="settlement-control-panel"
@@ -598,6 +607,21 @@
 
     </main>
 
+    {% if housing_preparation.active %}
+    <dialog class="settlement-housing-watch-dialog turnover-dialog" id="active-turnover" aria-labelledby="turnover-title">
+        <form method="post" action="{% url 'settlement_preparation_activate' housing_preparation.active.pk %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="turnover">
+            <input type="hidden" name="revision" value="{{ housing_preparation.active.revision }}">
+            <h2 id="turnover-title">Сверка мест · {{ housing_preparation.current_label }}</h2>
+            <div data-turnover-url="{% url 'settlement_turnover' housing_preparation.active.pk %}?state=active" aria-live="polite"></div>
+            <div class="settlement-housing-watch__actions">
+                <button class="settlement-place-button" type="submit" name="confirm" value="1" disabled>Сохранить отмеченные</button>
+                <button class="settlement-auto-preview-trigger" type="button" data-watch-dialog-close autofocus>Закрыть</button>
+            </div>
+        </form>
+    </dialog>
+    {% endif %}
     {% if next_map %}
         {% if housing_preparation.draft %}{% include "settlement/_preparation_editor.html" with board=housing_preparation.draft %}{% endif %}
         <dialog class="settlement-room-panel settlement-preparation-editor" id="settlement-preparation-watch"
@@ -631,21 +655,17 @@
             </div>
         </dialog>
         {% endif %}
-        <dialog id="settlement-watch-activation" class="settlement-housing-watch-dialog" data-watch-confirm aria-labelledby="housing-watch-confirm-title">
+        <dialog id="settlement-watch-activation" class="settlement-housing-watch-dialog turnover-dialog" data-watch-confirm aria-labelledby="housing-watch-confirm-title">
             <form method="post" action="{% url 'settlement_preparation_activate' housing_preparation.draft.pk %}">
                 {% csrf_token %}
                 <input type="hidden" name="revision" value="{{ housing_preparation.draft.revision }}" data-preparation-confirm-revision>
                 <h2 id="housing-watch-confirm-title">Активировать вахту и заселить людей?</h2>
                 <p><strong>{{ housing_preparation.next_label }}</strong> · Заезд {{ housing_preparation.draft.arrival_from|date:"d.m" }}–{{ housing_preparation.draft.arrival_until|date:"d.m.Y" }}</p>
                 <p>Мест по плану — <strong data-preparation-confirm-count>{{ housing_preparation.draft.beds|length }}</strong></p>
-                <p>Люди на карте будут заселены сразу. Занятые или недоступные места система пропустит.</p>
-                {% if housing_preparation.active.has_managed_stays %}
-                <label><input type="checkbox" name="departure_board" value="{{ housing_preparation.active.pk }}:{{ housing_preparation.active.revision }}">
-                    Подтверждаю выезд предыдущей вахты. Освободить места, занятые при её активации.</label>
-                <p>Продлёнщики, гости и заселённые вручную сохранят свои места.</p>
-                {% endif %}
+                <p>При активации система заселит людей по плану на доступные места. Выезд отмеченных жильцов оформится сразу.</p>
+                <div data-turnover-url="{% url 'settlement_turnover' housing_preparation.draft.pk %}?state=draft" aria-live="polite"></div>
                 <div class="settlement-housing-watch__actions">
-                    <button class="settlement-place-button" type="submit" name="confirm" value="1">Активировать</button>
+                    <button class="settlement-place-button" type="submit" name="confirm" value="1" disabled>Активировать</button>
                     <button class="settlement-auto-preview-trigger" type="button" data-watch-dialog-close autofocus>Отмена</button>
                 </div>
             </form>
@@ -1491,6 +1511,7 @@
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v9-live-pick-newcomer"></script>
 <script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v84-issue-help"></script>
 <script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v26-watch-issue-help"></script>
+<script src="{% static 'js/settlement-turnover.js' %}?v={{ static_asset_release }}-v1"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v41-operator-shift"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v41-plan-guests"></script>

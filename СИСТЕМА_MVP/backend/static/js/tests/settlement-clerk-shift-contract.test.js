@@ -380,11 +380,14 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.ok(externalIndex > shiftIndex, "external residents stay last");
     const checkinIndex = TEMPLATE.indexOf("js/settlement-bed-checkin.js");
     const watchIndex = TEMPLATE.indexOf("js/settlement-housing-watch.js");
+    const turnoverIndex = TEMPLATE.indexOf("js/settlement-turnover.js");
     const prepIndex = TEMPLATE.indexOf("js/settlement-temporary-placement.js");
     assert.ok(checkinIndex >= 0 && checkinIndex < mapIndex);
-    assert.ok(mapIndex < watchIndex && watchIndex < prepIndex && prepIndex < shiftIndex);
+    assert.ok(mapIndex < watchIndex && watchIndex < turnoverIndex && turnoverIndex < prepIndex && prepIndex < shiftIndex);
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
-    assert.equal(versionedScripts?.length, 8);
+    assert.equal(versionedScripts?.length, 9);
+    assert.match(TEMPLATE, /settlement-turnover\.js[^\n]*-v1">/);
+    assert.match(TEMPLATE, /settlement-turnover\.css[^\n]*-v1">/);
     assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v23-watch-controls/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v9-live-pick-newcomer/);
     assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v84-issue-help/);
