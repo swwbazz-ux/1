@@ -89,8 +89,8 @@
 
                 <div class="employee-card-heading">
                     <div>
-                        <span class="employee-card-eyebrow">{% if page_mode == 'create' %}Новая карточка{% elif employee_card_context == "oup" and employee.personnel_number %}Таб. № {{ employee.personnel_number }}{% else %}Карточка сотрудника{% endif %}</span>
-                        <h2>{% if page_mode == 'create' %}Основные сведения{% else %}{{ employee.full_name }}{% endif %}</h2>{% newcomer employee.pk %}
+                        <span class="employee-card-eyebrow">{% if page_mode == 'create' %}Новая карточка{% elif employee_card_context == "oup" and employee.personnel_number %}Таб. № {{ employee.personnel_number }}{% else %}Карточка сотрудника{% endif %}</span>{% newcomer employee.pk %}
+                        <h2>{% if page_mode == 'create' %}Основные сведения{% else %}{{ employee.full_name }}{% endif %}</h2>
                         {% if deputy_panel %}
                             <div class="employee-card-watch" data-card-watch="{{ deputy_panel.watch }}" aria-live="polite">
                                 <span data-watch-source>По графику</span>

@@ -6,47 +6,63 @@
     align-items: center;
     max-width: 100%;
     box-sizing: border-box;
-    margin: 3px 0;
-    padding: 5px 10px;
-    border-radius: 5px;
-    background: var(--newcomer-fill, #07549b);
-    color: #fff;
-    font: 800 14px/1.2 Arial, sans-serif;
-    letter-spacing: .035em;
-    text-transform: uppercase;
+    margin: 1px 0;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: var(--newcomer-surface, var(--badge-tint));
+    color: var(--badge-ink);
+    font: 600 12px/1.25 Arial, sans-serif;
+    letter-spacing: normal;
+    text-transform: none;
     white-space: normal;
     vertical-align: middle;
     overflow-wrap: anywhere;
 }
-.newcomer-badge[data-newcomer="first"] { --newcomer-fill: #00633a; }
+.newcomer-badge[data-newcomer="new"] {
+    --badge-tint: var(--newcomer-blue, #e5f2ff);
+    --badge-ink: var(--newcomer-blue-ink, #175589);
+}
+.newcomer-badge[data-newcomer="first"] {
+    --badge-tint: var(--newcomer-green, #dcf6e8);
+    --badge-ink: var(--newcomer-green-ink, #11643f);
+}
 /* Let the scroll container, not the contents of a row, absorb a height shortage. */
 .admin-employees-shell .admin-employees-register .oup-register-list {
     grid-auto-rows: max-content;
     align-content: start;
 }
-/* Give the name and badge their own lines, even in the condensed register. */
+/* Reserve the first line for the name. The stage shares the personnel number line. */
 .oup-employee-row .oup-person-cell > span:last-child {
     min-width: 0;
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: 3px 8px;
 }
 .oup-employee-row .oup-person-cell strong,
 .oup-employee-row .oup-person-cell small {
     white-space: normal;
     overflow-wrap: anywhere;
 }
-.oup-employee-row .oup-person-cell .newcomer-badge { margin: 0; }
+.oup-employee-row .oup-person-cell strong { flex-basis: 100%; }
+.oup-employee-row .oup-person-cell small { flex: 1 1 0; min-width: 0; }
+.oup-employee-row .oup-person-cell small + small { flex-basis: 100%; }
+.oup-employee-row .oup-person-cell .newcomer-badge[data-newcomer] {
+    margin: 0;
+    padding: 0;
+}
 .oup-employee-row .oup-person-avatar { flex-shrink: 0; }
 .oup-employee-row .oup-person-cell small:empty { display: none; }
-:is(.admin-night, .dispatcher-night, [data-theme="dark"]) {
+:is(.admin-night, .dispatcher-night, [data-theme="dark"], .employee-profile__header) {
+    --newcomer-blue-ink: #a7d7ff;
+    --newcomer-green-ink: #9deac2;
     --newcomer-blue: #143752;
     --newcomer-green: #103f30;
 }
 :is(.oup-employee-row, .employee-card-heading, .employee-grid .employee-card, .employee-profile__header,
     .rotation-response-row, .settlement-unsettled-employee, .settlement-queue-row, .duty-person,
     .deputy-employee-card, .settlement-queue-choice):has(.newcomer-badge) {
+    --newcomer-surface: transparent;
     background-color: var(--newcomer-blue, #d9eeff);
     box-shadow: inset 6px 0 #1471bd;
 }
@@ -64,18 +80,18 @@
 .employee-card-heading:has(.newcomer-badge), .duty-person:has(.newcomer-badge) {
     padding: 8px 12px;
 }
-.employee-card-heading .newcomer-badge[data-newcomer] { font-size: 17px; }
+.employee-card-eyebrow:has(+ .newcomer-badge) { display: inline-block; }
+.employee-card-heading .newcomer-badge[data-newcomer] {
+    margin: 0 0 0 8px;
+    padding: 0;
+    vertical-align: baseline;
+}
 .employee-profile__header:has(.newcomer-badge) {
     --newcomer-blue: #113656;
     --newcomer-green: #103f30;
     overflow-wrap: anywhere;
 }
 .employee-profile__header:has(.newcomer-badge) :is(.screen-kicker, p) { color: #e6f4f0; }
-.gd-equipment-detail .mm-detail-employee-info .newcomer-badge[data-newcomer] {
-    color: #fff;
-    font: 800 14px/1.2 Arial, sans-serif;
-    border: 1px solid currentColor;
-}
 .rotation-person-cell:has(.newcomer-badge) > span:last-child {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -95,6 +111,9 @@
     position: absolute;
     inset: auto 0 0;
     width: auto;
+    background: #07549b;
+    color: #fff;
+    font-weight: 800;
     font-size: clamp(10px, 20cqw, 13px);
     line-height: 15px;
     letter-spacing: 0;
@@ -102,9 +121,9 @@
     padding: 0;
     margin: 0;
     justify-content: center;
-    text-transform: none;
     pointer-events: none;
 }
+.settlement-bed .newcomer-badge[data-newcomer="first"] { background: #00633a; }
 .settlement-bed .newcomer-badge[data-newcomer="new"] {
     font-family: "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
     font-size: clamp(10px, 18cqw, 13px);
