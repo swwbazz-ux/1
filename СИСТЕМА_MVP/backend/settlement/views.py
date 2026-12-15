@@ -1744,20 +1744,20 @@ def settlement_current_housing_export_view(request, *, export_format='xlsx'):
     planned = mode in ('next', 'return') or (mode == 'watch' and export_format != 'text')
     rooms = list(_housing_rooms_with_occupancies(moment))
     draft = None
+    if planned or export_format != 'text':
+        context = preparation_context(
+            rooms, employee_photo_url=_employee_photo_url, export_mode=mode if planned else 'watch',
+            paired_export=export_format == 'xlsx',
+        )
     if planned:
-        context = preparation_context(rooms, employee_photo_url=_employee_photo_url, export_mode=mode)
         draft = context['export']
         if not draft:
             return JsonResponse({'error': 'Подготовительная карта не создана.'}, status=404)
-    elif export_format != 'text':
-        if export_format == 'xlsx':
-            _attach_occupancy_view(rooms, moment)
-        context = preparation_context(rooms, employee_photo_url=_employee_photo_url, export_mode='watch')
-        if context['export']:
-            attach_current_plan(rooms, context['export'])
     if export_format == 'text':
         return JsonResponse({'text': build_housing_list_text(rooms, draft=draft)})
     filename = housing_export_filename(context, mode, moment)
+    if not planned and context['export']:
+        attach_current_plan(rooms, context['export'])
     if export_format == 'docx':
         return FileResponse(
             build_housing_word_export(rooms, draft=draft),
@@ -1765,8 +1765,13 @@ def settlement_current_housing_export_view(request, *, export_format='xlsx'):
             as_attachment=True,
             filename=f'{filename}.docx',
         )
+    cases = _attach_occupancy_view(rooms, moment) if mode != 'watch' else {}
+    if mode in ('next', 'return') and context['saved']:
+        attach_current_plan(rooms, context['saved'], place_attribute='other_watch_place')
+    selected = {'next': context['draft'], 'return': None}.get(mode, context['active'])
+    listed, _ = _watch_extension_people(selected, production_work_date(moment))
     return FileResponse(
-        build_current_housing_export(rooms, moment, draft=draft),
+        build_current_housing_export(rooms, moment, context=context, mode=mode, listed=listed, cases=cases),
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         as_attachment=True,
         filename=f'{filename}.xlsx',

@@ -3,23 +3,14 @@ from io import BytesIO
 
 from docx import Document
 from docx.shared import Mm, Pt, RGBColor
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill
-from openpyxl.utils import get_column_letter
 
 from core.production_time import business_localtime
 from references.models import Dormitory
 
 from .bed_availability import active_prepared_bed_ids, active_reserved_bed_ids
+from .housing_abk_excel import BedRow, build_abk_workbook
 from .intervals import occupancy_interval
-from .models import PhysicalRoom
-
-
-COLUMNS = (
-    ('Этаж', 8), ('Комната', 11), ('Койка', 13), ('Статус', 23),
-    ('Жилец', 37), ('Смена', 15), ('Техника / должность / организация', 43),
-    ('Заселение', 22), ('Окончание проживания', 24), ('Закрепление', 28),
-)
+from .models import PhysicalBed, PhysicalRoom
 
 
 def _watch_file_label(label):
@@ -63,7 +54,7 @@ def _building_name(dormitory):
     return f'КИС-{dormitory.number}' if dormitory.kind == Dormitory.Kind.OWN else str(dormitory)
 
 
-def attach_current_plan(rooms, board):
+def attach_current_plan(rooms, board, *, place_attribute='prepared_map_bed'):
     """Как на карте, реальное проживание имеет приоритет и по человеку, и по месту."""
     taken = {
         ('employee', stay.resident.employee_id) if stay.resident.employee_id else ('external', stay.resident_id)
@@ -75,7 +66,7 @@ def attach_current_plan(rooms, board):
         for bed in room.beds.all():
             if board.beds.get(bed.stable_id, {}).get('watch_stay'):
                 continue
-            place = bed.prepared_map_bed
+            place = getattr(bed, place_attribute)
             if bed.active_occupancies or not getattr(place, 'active_occupancy', None):
                 continue
             key = ('external', place.external_id) if place.external_id else (
@@ -170,77 +161,107 @@ def build_housing_word_export(rooms, *, draft=None):
     return output
 
 
-def build_current_housing_export(rooms, moment, *, draft=None):
-    workbook = Workbook()
-    workbook.remove(workbook.active)
-    beds_by_building = {}
-    for room in _ordered_rooms(rooms):
-        rows = beds_by_building.setdefault(_building_name(room.dormitory), [])
-        rows.extend((room, bed) for bed in room.beds.all() or (None,))
-    if not beds_by_building:
-        beds_by_building['В жилфонде нет комнат'] = []
-    bed_ids = [bed.pk for beds in beds_by_building.values() for _, bed in beds if bed is not None]
-    prepared = set() if draft else active_prepared_bed_ids(bed_ids=bed_ids, moment=moment)
-    reserved = set() if draft else active_reserved_bed_ids(bed_ids=bed_ids)
-    for building, beds in beds_by_building.items():
-        sheet = workbook.create_sheet(re.sub(r'[\\/*?:\[\]]', '-', building)[:31])
-        sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(COLUMNS))
-        heading = getattr(draft, 'layout_title', '') or (
-            f'План заезда {draft.arrival_from:%d.%m.%Y}–{draft.arrival_until:%d.%m.%Y}' if draft
-            else f'Текущее расселение на {business_localtime(moment):%d.%m.%Y %H:%M} (Владивосток)'
+def _bed_label(room, bed):
+    if bed.block == PhysicalBed.Block.ITR:
+        block = 'А' if bed.position == 1 else 'Б'
+    else:
+        block = bed.get_block_display()
+    return f'{room.number:02d}{block}-{bed.position}'
+
+
+def _plan_row(place, extensions, *, carried=False, selected=False, unconfirmed=False):
+    if not getattr(place, 'active_occupancy', None):
+        return BedRow(status='Свободно')
+    employee = place.active_occupancy.resident.employee_id
+    extension = extensions.get(employee) if selected else None
+    status = 'Прежнее место' if carried else 'Запланировано'
+    if extension:
+        status = 'На продлении'
+    return BedRow(
+        status=status, name=place.occupant_name, personnel=place.personnel_number,
+        shift={'День': 'день', 'Ночь': 'ночь'}.get(place.shift_label, ''),
+        equipment=place.tooltip_work_label.removeprefix('По плану: ') if employee else '',
+        position=place.position_label, organization=place.organization or 'Копперс',
+        starts=extension['starts_on'] if extension else None, ends=extension['ends_on'] if extension else None,
+        comment=status if selected and (extension or carried or unconfirmed) else '',
+    )
+
+
+def _current_row(bed, extensions, cases, *, selected, prepared, reserved):
+    if bed.active_occupancy:
+        stay = bed.active_occupancy
+        resident = stay.resident
+        extension = extensions.get(resident.employee_id) if selected else None
+        case = cases.get(resident.employee_id) if selected else None
+        start, end = occupancy_interval(stay)
+        through = extension['ends_on'] if extension else None
+        if not through and case:
+            through = case.extension_end
+        ends = business_localtime(end).replace(tzinfo=None) if end else through
+        extended = bool(extension or case)
+        return BedRow(
+            status='На продлении' if extended else 'Занято', name=bed.occupant_name,
+            shift={'День': 'день', 'Ночь': 'ночь'}.get(bed.shift_label, ''),
+            equipment=bed.work_label if bed.work_caption == 'Техника' and bed.work_label != 'Не указано' else '',
+            position=bed.position_label if resident.employee_id else resident.position_title,
+            organization=resident.organization or 'Копперс',
+            starts=business_localtime(start).replace(tzinfo=None) if selected else None,
+            ends=ends if selected else None, personnel=bed.personnel_number,
+            assignment=bed.assignment_type_label, comment='На продлении' if extended else '',
         )
-        sheet['A1'] = f'{building} · {heading}'
-        sheet['A1'].font = Font(bold=True, size=13)
-        sheet.row_dimensions[1].height = 24
-        sheet.append([label for label, _ in COLUMNS])
-        for index, (_, width) in enumerate(COLUMNS, start=1):
-            sheet.column_dimensions[get_column_letter(index)].width = width
-            sheet.cell(2, index).font = Font(bold=True, color='FFFFFF')
-            sheet.cell(2, index).fill = PatternFill('solid', fgColor='244A5A')
-        sheet.row_dimensions[2].height = 24
+    if plan := _planned_place(bed, None):
+        return _plan_row(plan, extensions, selected=selected, unconfirmed=True)
+    if bed.pk in prepared:
+        return BedRow(status='Подготовлено', comment='Подготовлено')
+    if bed.pk in reserved:
+        return BedRow(status='В резерве', comment='В резерве')
+    return BedRow(status='Свободно')
 
-        for room, bed in beds:
-            if bed is None:
-                sheet.append([room.floor, room.number, None, _empty_room_label(room, draft)])
-                continue
-            planned = _planned_place(bed, draft)
-            occupancy = None if draft else bed.active_occupancy
-            if planned:
-                status = 'Запланировано'
-            elif occupancy:
-                status = 'На продлении' if bed.on_extension else 'Занято'
-            elif room.transfer_status != PhysicalRoom.TransferStatus.TRANSFERRED:
-                status = 'Недоступно'
-            elif bed.pk in prepared:
-                status = 'Подготовлено'
-            elif bed.pk in reserved:
-                status = 'В резерве'
+
+def build_current_housing_export(rooms, moment, *, context, mode, listed, cases):
+    future_selected = mode in ('next', 'return')
+    active, draft = context['active'], context['draft']
+    future = draft or context['returning']
+    # As in the clerk's workbook, permanent watch 2 is left-aligned above watch 1.
+    # Activation swaps the sources, never the order of the two lines.
+    current_seat = active.incoming_watch_seat if active else draft.outgoing_watch_seat if draft else ''
+    future_first = current_seat == 'a' or (not current_seat and future is not None and future.incoming_watch_seat == 'b')
+    watches = (context['current_label'] or 'Текущее расселение', context['next_label'] or 'Нет второй вахты')
+    if future_first:
+        watches = watches[::-1]
+    selected = 0 if future_first == future_selected else 1
+    bed_ids = [bed.pk for room in rooms for bed in room.beds.all()]
+    prepared = active_prepared_bed_ids(bed_ids=bed_ids, moment=moment)
+    reserved = active_reserved_bed_ids(bed_ids=bed_ids)
+    extensions = {row['person']['id']: row for row in listed}
+    buildings = {}
+    transferred = PhysicalRoom.TransferStatus.TRANSFERRED
+    for room in sorted(rooms, key=lambda r: (r.dormitory.number, r.transfer_status != transferred, r.number)):
+        building = _building_name(room.dormitory)
+        if room.dormitory.kind == Dormitory.Kind.OWN:
+            building = f'КИС {room.dormitory.number}'
+        unavailable = room.transfer_status != transferred
+        rows = []
+        for bed in room.beds.all():
+            if unavailable:
+                current = incoming = BedRow(status='Недоступно', comment='Недоступно')
             else:
-                status = 'Свободно'
-            row = [room.floor, room.number, f'{bed.get_block_display()}-{bed.position}', status]
-            if planned:
-                row.extend((planned.occupant_name, planned.shift_label))
-            elif occupancy:
-                start, end = occupancy_interval(occupancy)
-                row.extend((
-                    bed.occupant_name, bed.shift_label, bed.work_label,
-                    business_localtime(start).replace(tzinfo=None),
-                    business_localtime(end).replace(tzinfo=None) if end else None,
-                    bed.assignment_type_label,
-                ))
-            sheet.append(row)
-            for cell in sheet[sheet.max_row]:
-                if isinstance(cell.value, str):
-                    cell.data_type = 's'
-            if occupancy:
-                for col in (8, 9):
-                    sheet.cell(sheet.max_row, col).number_format = 'dd.mm.yyyy hh:mm'
-
-        sheet.freeze_panes = 'D3'
-        sheet.auto_filter.ref = f'A2:{get_column_letter(len(COLUMNS))}{sheet.max_row}'
-
-    output = BytesIO()
-    workbook.save(output)
-    workbook.close()
-    output.seek(0)
-    return output
+                if mode == 'watch':
+                    current = _plan_row(bed.prepared_map_bed, extensions, selected=True)
+                else:
+                    current = _current_row(bed, extensions, cases, selected=not future_selected,
+                                           prepared=prepared, reserved=reserved)
+                if future and (draft or future.beds):
+                    place = bed.prepared_map_bed if future_selected else bed.other_watch_place
+                    incoming = _plan_row(place, extensions, selected=future_selected, carried=not draft)
+                else:
+                    incoming = BedRow()
+            rows.append((_bed_label(room, bed), (incoming, current) if future_first else (current, incoming)))
+        if not rows:
+            empty = _empty_room_label(room, None)
+            rows.append((None, (BedRow(status=empty, comment=empty),) * 2))
+        buildings.setdefault(building, []).append((room.number, room.floor, unavailable, rows))
+    return build_abk_workbook(
+        buildings or {'В жилфонде нет комнат': []}, watches=watches, selected=selected,
+        title=housing_export_filename(context, mode, moment),
+    )

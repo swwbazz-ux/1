@@ -4883,6 +4883,45 @@ class SettlementMapAccessTests(TestCase):
         )
         self.assertNotEqual(response['Location'], '/home/')
 
+    def test_abk_export_covers_stock_and_groups_unavailable_rooms_after_working_grid(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+
+        self.authenticate(self.client, self.clerk_access)
+        result = self.client.get(reverse('settlement_current_housing_export'), {'floor': 1, 'dormitory': 5})
+        book = load_workbook(BytesIO(b''.join(result.streaming_content)))
+        self.addCleanup(book.close)
+        self.assertEqual(book.sheetnames, ['КИС 5', 'КИС 6'])
+        for building, ready, total, name, last, summary in (
+            ('КИС 5', 168, 216, 'J', 'R', 'S'), ('КИС 6', 108, 138, 'H', 'P', 'Q'),
+        ):
+            sheet = book[building]
+            self.assertEqual(sheet.max_row, 2 + total * 2)
+            self.assertEqual(sheet[f'{summary}1'].value, f'{ready} мест')
+            self.assertEqual(sheet.sheet_view.zoomScale, 40)
+            self.assertIn(f'B1:{last}1', sheet.merged_cells)
+            self.assertIn('B3:B14', sheet.merged_cells)
+            self.assertEqual(sheet.auto_filter.ref, f'B2:{last}{sheet.max_row}')
+            self.assertEqual(sheet[f'{name}2'].value.strip(), 'Ф.И.О. сотрудника')
+            self.assertEqual(sheet[f'{name}3'].font.name, 'Times New Roman')
+            self.assertEqual(sheet[f'{name}3'].font.sz, 20)
+            self.assertEqual(sheet[f'{name}3'].fill.fgColor.rgb, 'FFF8CBAD')
+            self.assertEqual(sheet[f'{last}2'].fill.fgColor.rgb, 'FFC5E0B4')
+            self.assertEqual(sheet['C3'].border.bottom.style, 'thin')
+            self.assertEqual(sheet['C9'].value, '01Б-1')
+            self.assertTrue(sheet.column_dimensions['D'].hidden)
+            self.assertTrue(sheet.column_dimensions['L' if name == 'J' else 'J'].hidden)
+            self.assertFalse(sheet.column_dimensions[name].hidden)
+            for row in range(3, sheet.max_row + 1):
+                self.assertEqual(sheet.row_dimensions[row].hidden, row > 2 + ready * 2)
+                if row > 2 + ready * 2:
+                    self.assertIsNone(sheet[f'{name}{row}'].value)
+                    self.assertEqual(sheet[f'{last}{row}'].value, 'Недоступно')
+        self.assertEqual(book['КИС 5']['C327'].value, '36А-1')
+        self.assertEqual(book['КИС 5']['C329'].value, '36Б-2')
+        self.assertIn('B327:B330', book['КИС 5'].merged_cells)
+        self.assertIn('M3:N3', book['КИС 6']['O3'].value)
+
     def test_room_19_correction_keeps_residents_and_both_watch_plans(self):
         from io import BytesIO
         from openpyxl import load_workbook
@@ -4930,10 +4969,11 @@ class SettlementMapAccessTests(TestCase):
             export = self.client.get(reverse('settlement_current_housing_export'), {'mode': mode})
             book = load_workbook(BytesIO(b''.join(export.streaming_content)), read_only=True)
             try:
-                rows = [row for row in book['КИС-5'].values if row[1] == 19]
+                rows = [row for row in book['КИС 5'].values
+                        if row[19] == 'Основная' and (row[2] or '').startswith('19')]
                 self.assertEqual(len(rows), 6)
-                self.assertEqual({row[0] for row in rows}, {2})
-                self.assertEqual([row[4] for row in rows if row[4]], [name])
+                self.assertEqual({row[21] for row in rows}, {2})
+                self.assertEqual([row[9] for row in rows if row[22] != 'Свободно'], [name])
             finally:
                 book.close()
 
@@ -9502,11 +9542,11 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
         self.assertEqual([' '.join(p.text.split()) for p in document.paragraphs], full)
         book = load_workbook(BytesIO(b''.join(excel.streaming_content)), read_only=True)
         self.addCleanup(book.close)
-        self.assertEqual(book.sheetnames, ['КИС-5', 'КИС-6', 'КИС-8', 'Общежитие Р-7'])
-        self.assertEqual(book['КИС-5']['D7'].value, 'Недоступно')
-        self.assertEqual(book['КИС-8']['D3'].value, 'Койки не заведены')
-        self.assertEqual(book['Общежитие Р-7']['E3'].value, self.employees[4].full_name)
-        self.assertEqual(sum(sheet.max_row - 2 for sheet in book), 10)
+        self.assertEqual(book.sheetnames, ['КИС 5', 'КИС 6', 'КИС 8', 'Общежитие Р-7'])
+        self.assertEqual(book['КИС 5']['R13'].value, 'Недоступно')
+        self.assertEqual(book['КИС 8']['R3'].value, 'Койки не заведены')
+        self.assertEqual(book['Общежитие Р-7']['J3'].value, self.employees[4].full_name)
+        self.assertEqual(sum(sheet.max_row - 2 for sheet in book), 20)
 
     def test_download_contains_all_current_beds_and_effective_dates(self):
         from io import BytesIO
@@ -9532,13 +9572,15 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
         self.assertIn('no-store', response['Cache-Control'])
         book = load_workbook(BytesIO(b''.join(response.streaming_content)), read_only=True)
         try:
-            self.assertEqual(book.sheetnames, ['КИС-5', 'КИС-6'])
-            occupied, released, *_ = list(book['КИС-5'].iter_rows(min_row=3, values_only=True))
-            self.assertEqual(occupied[:5], (1, 101, 'А-1', 'Занято', self.employees[0].full_name))
-            self.assertEqual(occupied[7:9], (datetime(2026, 8, 5, 20), datetime(2026, 8, 5, 23)))
-            self.assertEqual(released[:5], (1, 102, 'А-1', 'Свободно', None))
-            self.assertEqual(next(book['КИС-6'].iter_rows(min_row=3, values_only=True))[:4],
-                             (2, 17, 'А-1', 'Свободно'))
+            self.assertEqual(book.sheetnames, ['КИС 5', 'КИС 6'])
+            occupied, blank, released, *_ = book['КИС 5'].iter_rows(min_row=3, values_only=True)
+            self.assertEqual(occupied[1:3], (101, '101А-1'))
+            self.assertEqual((occupied[21], occupied[22], occupied[9]), (1, 'Занято', self.employees[0].full_name))
+            self.assertEqual(occupied[14:16], (datetime(2026, 8, 5, 20), datetime(2026, 8, 5, 23)))
+            self.assertIsNone(blank[9])
+            self.assertEqual((released[1], released[2], released[9]), (102, '102А-1', 'СВОБОДНО'))
+            free = next(book['КИС 6'].iter_rows(min_row=3, values_only=True))
+            self.assertEqual((free[19], free[1], free[2], free[7]), (2, 17, '17А-1', 'СВОБОДНО'))
         finally:
             book.close()
 
