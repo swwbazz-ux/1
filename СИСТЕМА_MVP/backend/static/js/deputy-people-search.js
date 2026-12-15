@@ -70,7 +70,9 @@ window.deputyPeopleSearch = function (ui) {
         const place = hit.place;
         const parts = place.offEquipment ? ["Без техники", place.offEquipment] : [ui.categoryLabel(place.role)];
         if (place.equipment) {
-            parts.push("№ " + place.number, place.shift === "day" ? "1-я смена" : "2-я смена");
+            const shift = ui.phone?.active ? (place.shift === "day" ? "День" : "Ночь")
+                : (place.shift === "day" ? "1-я смена" : "2-я смена");
+            parts.push("№ " + place.number, shift);
             if (place.position === "secondary") parts.push("Второе место");
         } else if (place.chooseCategory) return ["Выберите технику", ...hit.person.choice_roles.map(ui.categoryLabel),
             hit.person.personnel_number && "Таб. " + hit.person.personnel_number].filter(Boolean).join(" · ");
@@ -150,7 +152,7 @@ window.deputyPeopleSearch = function (ui) {
                 if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
                 select(hit, ticket);
-                if (!hit.place.offEquipment) input.focus({preventScroll: true});
+                if (!hit.place.offEquipment && !ui.phone?.active) input.focus({preventScroll: true});
             });
             choices.appendChild(button);
         }
@@ -275,9 +277,9 @@ window.deputyPeopleSearch = function (ui) {
     }
     input.addEventListener("keydown", handleKeys);
     choices.addEventListener("keydown", handleKeys);
-    function reveal(person, place, showName = false) {
+    function reveal(person, place, showName = false, previousQuery = "") {
         clear(true);
-        if (showName || !place?.equipment) input.value = person.full_name;
+        if (showName || !place?.equipment) input.value = previousQuery || person.full_name;
         return select({person, place: place || freePlace(person)}, generation);
     }
 
@@ -343,7 +345,7 @@ window.deputyPeopleSearch = function (ui) {
             row.append(name, badge, machine, shift);
             row.addEventListener("click", () => {
                 dialog.close();
-                input.focus({preventScroll: true});
+                if (!ui.phone?.active) input.focus({preventScroll: true});
                 reveal(person, place, true);
             });
             return row;

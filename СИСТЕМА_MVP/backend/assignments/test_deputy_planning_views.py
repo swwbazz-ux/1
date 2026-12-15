@@ -2344,7 +2344,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
         self.assertIn('deputy-mining-manager-desktop-shell-', script)
         self.assertIn(
-            'const CACHE_NAME = "deputy-mining-manager-desktop-shell-v26";',
+            'const CACHE_NAME = "deputy-mining-manager-desktop-shell-v27";',
             script,
         )
         self.assertIn('/static/js/role-readonly.js', script)
@@ -2367,6 +2367,8 @@ class DeputyPlanningViewTests(TestCase):
         self.assertIn('GET_VERSION', script)
         self.assertIn('/static/css/deputy-mining-manager-v3.css', core_assets)
         self.assertIn('/static/js/deputy-mining-manager-v3.js', core_assets)
+        self.assertIn('/static/css/deputy-placement-phone.css', core_assets)
+        self.assertIn('/static/js/deputy-placement-phone.js', core_assets)
         self.assertIn('/static/js/deputy-mining-manager-pwa-v1.js', core_assets)
         self.assertIn('/static/img/equipment/truck-green.png', core_assets)
         self.assertIn('/static/img/equipment/excavator-green.png', core_assets)

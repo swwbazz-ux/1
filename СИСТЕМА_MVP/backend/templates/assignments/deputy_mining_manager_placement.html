@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261214-icons">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=15">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-phone.css' %}?v=1">
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
 {% endblock %}
 
@@ -24,6 +25,15 @@
         </div>
         {% endif %}
         <section class="deputy-planning-toolbar" aria-label="Управление расстановкой">
+            <button type="button" class="phone-trigger phone-menu" data-phone-toggle="menu" aria-expanded="false" data-role-readonly-safe
+                    aria-label="Вахты и разделы" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
+                <span><strong data-phone-watch>Расстановка</strong><small>{% if placement_snapshot %}Просмотр{% elif returning %}Архив{% elif housing %}План{% else %}Вахта{% endif %} · {{ selected_date|date:"d.m" }}</small></span>
+            </button>
+            <button type="button" class="phone-trigger phone-category" data-phone-toggle="categories" aria-expanded="false" data-role-readonly-safe hidden>
+                <span><strong data-phone-category></strong><small data-phone-status></small></span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
             <nav class="deputy-category-nav" data-category-nav data-placement-url="{% url 'deputy_mining_manager_placement_data' %}"
                  {% if not returning %}data-off-equipment-url="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}"{% endif %}
                  data-access-id="{{ access.pk }}" data-current-date="{{ current_production_date|date:'Y-m-d' }}" aria-label="Категории техники" hidden></nav>
@@ -64,6 +74,15 @@
             {% if not placement_snapshot and not returning %}
             <a class="deputy-mobile-duty" href="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}">Без техники</a>
             {% endif %}
+            <button type="button" class="phone-trigger phone-free" data-phone-toggle="people" aria-expanded="false" data-role-readonly-safe hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 7 0 0 1 14 0v2M16 4a4 4 0 0 1 0 7m2 3a6 6 0 0 1 4 6v1"/></svg>
+                Свободные <strong data-phone-free></strong>
+            </button>
+            <button type="button" class="phone-trigger phone-more" data-phone-toggle="tools" aria-expanded="false" data-role-readonly-safe
+                    aria-label="Фильтры и действия" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+                <span>Ещё</span>
+            </button>
             <div class="deputy-toolbar-actions"{% if returning %} hidden{% endif %}>
                 <span class="deputy-autosave-state" data-autosave-state role="status" aria-live="polite">
                     <span class="deputy-autosave-dot" aria-hidden="true"></span>
@@ -100,6 +119,7 @@
             </section>
         </section>
 
+        <section class="deputy-phone-tools" aria-label="Фильтры и действия" hidden></section>
         <div class="deputy-board-summary">
             <section class="deputy-filter-counts" aria-label="Фильтры расстановки">
                 <button type="button" class="is-active" data-row-filter="all" aria-pressed="true">
@@ -476,8 +496,9 @@
 {% else %}
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
-<script src="{% static 'js/deputy-people-search.js' %}?v=10" defer></script>
+<script src="{% static 'js/deputy-people-search.js' %}?v=11" defer></script>
+<script src="{% static 'js/deputy-placement-phone.js' %}?v=1" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261215-compact-header" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261216-phone" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

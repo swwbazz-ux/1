@@ -356,6 +356,32 @@ function appendRootNode(document, attributeName, nodeName = "div") {
     return node;
 }
 
+function appendDialog(document, attributeName) {
+    const dialog = appendRootNode(document, attributeName, "dialog");
+    dialog.open = false;
+    dialog.showModal = () => {
+        dialog.open = true;
+        dialog.setAttribute("open", "");
+    };
+    dialog.close = () => {
+        dialog.open = false;
+        dialog.removeAttribute("open");
+        dialog.dispatchEvent({type: "close"});
+    };
+    return dialog;
+}
+
+function phoneStub(overrides = {}) {
+    return {
+        active: true,
+        startPick() {},
+        restore() {},
+        reveal() {},
+        saved() {},
+        ...overrides,
+    };
+}
+
 function createDeputyRuntime(options = {}) {
     const document = new DocumentStub();
     const window = new EventTargetStub();
@@ -383,6 +409,17 @@ function createDeputyRuntime(options = {}) {
     guide.appendChild(new ElementStub("span", {"data-seat-status": ""}));
     guide.appendChild(new ElementStub("button", {"data-seat-remove": ""}));
     guide.appendChild(new ElementStub("button", {"data-seat-cancel": ""}));
+    const confirmation = appendDialog(document, "data-seat-confirm-dialog");
+    confirmation.appendChild(new ElementStub("h2", {"data-seat-confirm-title": ""}));
+    confirmation.appendChild(new ElementStub("div", {"data-seat-confirm-content": ""}));
+    confirmation.appendChild(new ElementStub("button", {"data-seat-confirm-cancel": ""}));
+    confirmation.appendChild(new ElementStub("button", {"data-seat-confirm-submit": ""}));
+    const candidates = appendDialog(document, "data-candidate-dialog");
+    candidates.appendChild(new ElementStub("h2", {id: "deputy-candidate-title"}));
+    candidates.appendChild(new ElementStub("p", {"data-candidate-context": ""}));
+    candidates.appendChild(new ElementStub("input", {"data-candidate-search": ""}));
+    candidates.appendChild(new ElementStub("div", {"data-candidate-list": ""}));
+    if (options.phone) window.deputyPlacementPhone = () => options.phone;
     const autosaveState = new ElementStub("span", {"data-autosave-state": ""});
     const autosaveText = new ElementStub("span", {"data-autosave-text": ""});
     const publishButton = new ElementStub("button", {"data-publish-button": ""});
@@ -419,7 +456,7 @@ function createDeputyRuntime(options = {}) {
             async json() {
                 return {
                     ok: true,
-                    payload: planningPayload({assigned: true, version: 2}),
+                    payload: options.savedPayload || planningPayload({assigned: true, version: 2}),
                 };
             },
         };
@@ -501,6 +538,8 @@ function createDeputyRuntime(options = {}) {
         employeeList,
         employeeEmpty,
         board,
+        confirmation,
+        candidates,
         autosaveText,
         fetchCalls,
         setLocked(value) {
@@ -763,6 +802,144 @@ test("choosing a machine number filters existing rows and cancel restores both s
     assert.ok(boardEmpty.hidden);
     assert.equal(select.getAttribute("aria-pressed"), "false");
     assert.equal(runtime.fetchCalls.length, 0);
+});
+
+test("phone ignores taps on the seat background and saves an empty seat only after confirmation", async () => {
+    const saved = [];
+    const phone = phoneStub({saved: (node) => saved.push(node)});
+    const runtime = createDeputyRuntime({locked: false, phone});
+    const {board, confirmation, employeeList, fetchCalls} = runtime;
+    const select = employeeList.querySelector("[data-seat-select]");
+    const seat = board.querySelector('[data-seat-key="day:primary"]');
+    select.dispatchEvent({type: "click", detail: 1});
+    seat.dispatchEvent({type: "click", detail: 1});
+    assert.equal(select.getAttribute("aria-pressed"), "true");
+    assert.equal(confirmation.open, false);
+    assert.equal(fetchCalls.length, 0);
+
+    seat.querySelector(".deputy-slot-action").dispatchEvent({type: "click"});
+    assert.equal(confirmation.open, true);
+    const outcome = confirmation.querySelector(".deputy-seat-outcome");
+    assert.equal(outcome.querySelector("strong").textContent, "Иванов Иван");
+    assert.match(outcome.querySelector("span").textContent, /501.*День/);
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(saved.length, 0);
+
+    const submit = confirmation.querySelector("[data-seat-confirm-submit]");
+    submit.dispatchEvent({type: "click"});
+    await flushPromises();
+    assert.equal(confirmation.open, false);
+    submit.dispatchEvent({type: "click"});
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, planningPayload().endpoints.slot);
+    assert.equal(fetchCalls[0].init.method, "POST");
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0], board.querySelector('[data-seat-key="day:primary"]'));
+    assert.deepEqual(JSON.parse(fetchCalls[0].init.body), {
+        plan_id: 7, expected_version: 1, equipment_id: 501,
+        shift_type: "day", employee_id: 101, position: "primary",
+    });
+});
+
+test("phone cancellation restores the previous view and never moves the selected driver", () => {
+    const previous = {panel: "people", query: "Иванов", list: 60, top: 100};
+    const restored = [];
+    const phone = phoneStub({startPick: () => previous, restore: (view) => restored.push(view)});
+    const runtime = createDeputyRuntime({locked: false, phone, payload: planningPayload({assigned: true})});
+    const {root, board, confirmation, fetchCalls} = runtime;
+    const source = board.querySelector('[data-seat-key="day:primary"]');
+    source.querySelector("[data-seat-select]").dispatchEvent({type: "click", detail: 1});
+    const filter = root.querySelector("[data-seat-machine-filter]");
+    filter.value = "502";
+    filter.dispatchEvent({type: "input"});
+    assert.equal(board.querySelector('[data-equipment-id="501"]').hidden, true);
+    root.querySelector("[data-seat-cancel]").dispatchEvent({type: "click"});
+    assert.deepEqual(restored, [previous]);
+    assert.equal(filter.value, "");
+    assert.equal(root.querySelector("[data-seat-guide]").hidden, true);
+    assert.equal(board.querySelector('[data-equipment-id="501"]').hidden, false);
+    assert.equal(source.getAttribute("data-search-employee"), "101");
+    assert.equal(confirmation.open, false);
+
+    source.querySelector("[data-seat-select]").dispatchEvent({type: "click", detail: 1});
+    const night = board.querySelector('[data-seat-key="night:primary"]');
+    night.querySelector(".deputy-slot-action").dispatchEvent({type: "click"});
+    assert.equal(confirmation.open, true);
+    assert.equal(restored.length, 1);
+    confirmation.querySelector("[data-seat-confirm-cancel]").dispatchEvent({type: "click"});
+    assert.deepEqual(restored, [previous, previous]);
+    assert.equal(fetchCalls.length, 0);
+});
+
+test("phone transfer keeps the source machine and shift and rechecks edit access before saving", async () => {
+    const savedPayload = planningPayload({assigned: true, version: 2});
+    const day = savedPayload.rows[0].slots[0];
+    savedPayload.rows[1].slots = [
+        {...day, employee: null},
+        {...savedPayload.rows[0].slots[1], employee: day.employee},
+    ];
+    day.employee = null;
+    for (const locked of [false, true]) {
+        const runtime = createDeputyRuntime({
+            locked: false, phone: phoneStub(), payload: planningPayload({assigned: true}), savedPayload,
+        });
+        const {board, confirmation, fetchCalls} = runtime;
+        board.querySelector("[data-seat-select]").dispatchEvent({type: "click", detail: 1});
+        const machine = board.querySelector('[data-equipment-id="502"]');
+        const night = machine.querySelector('[data-seat-key="night:primary"]');
+        night.querySelector(".deputy-slot-action").dispatchEvent({type: "click"});
+        assert.equal(confirmation.open, true);
+        assert.equal(fetchCalls.length, 0);
+        runtime.setLocked(locked);
+        confirmation.querySelector("[data-seat-confirm-submit]").dispatchEvent({type: "click"});
+        await flushPromises();
+        assert.equal(fetchCalls.length, locked ? 0 : 1);
+        const assigned = board.querySelector('[data-search-employee="101"]');
+        assert.equal(assigned.getAttribute("data-search-equipment"), locked ? "501" : "502");
+        assert.equal(assigned.getAttribute("data-search-shift"), locked ? "day" : "night");
+        if (!locked) {
+            assert.deepEqual(JSON.parse(fetchCalls[0].init.body), {
+                plan_id: 7, expected_version: 1, employee_id: 101, position: "primary",
+                source_equipment_id: 501, source_shift_type: "day", equipment_id: 502, shift_type: "night",
+            });
+        }
+    }
+});
+
+test("phone candidate search previews a night transfer and cancel discards the pending change", () => {
+    const payload = planningPayload({assigned: true});
+    payload.rows[0].slots[1].label = "Вторая смена";
+    const runtime = createDeputyRuntime({locked: false, phone: phoneStub(), payload});
+    const {board, candidates, confirmation, fetchCalls} = runtime;
+    const search = candidates.querySelector("[data-candidate-search]");
+    search.focus = () => assert.fail("opening the picker must leave the phone keyboard closed");
+    const seat = board.querySelector('[data-seat-key="night:primary"]');
+    seat.querySelector(".deputy-slot-action").dispatchEvent({type: "click"});
+    assert.equal(candidates.open, true);
+    assert.match(candidates.querySelector("[data-candidate-context]").textContent, /501.*Ночь/);
+    search.value = "Иванов";
+    search.dispatchEvent({type: "input"});
+    candidates.querySelector(".deputy-candidate").dispatchEvent({type: "click"});
+    assert.equal(candidates.open, false);
+    assert.equal(confirmation.open, true);
+    assert.match(confirmation.querySelector(".deputy-seat-outcome").querySelector("span").textContent, /501.*Ночь/);
+    confirmation.querySelector("[data-seat-confirm-cancel]").dispatchEvent({type: "click"});
+    assert.equal(confirmation.open, false);
+    confirmation.querySelector("[data-seat-confirm-submit]").dispatchEvent({type: "click"});
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(board.querySelector('[data-seat-key="day:primary"]').getAttribute("data-search-employee"), "101");
+});
+
+test("desktop with the phone layout inactive still assigns an empty seat immediately", async () => {
+    const phone = phoneStub({active: false});
+    const runtime = createDeputyRuntime({locked: false, phone});
+    runtime.employeeList.querySelector("[data-seat-select]").dispatchEvent({type: "click", detail: 1});
+    const seat = runtime.board.querySelector('[data-seat-key="day:primary"]');
+    seat.querySelector(".deputy-slot-action").dispatchEvent({type: "click"});
+    await flushPromises();
+    assert.equal(runtime.confirmation.open, false);
+    assert.equal(runtime.fetchCalls.length, 1);
+    assert.ok(runtime.board.querySelector(".deputy-slot-person"));
 });
 
 test("native drag from a surname result reveals other machines until cancellation", () => {

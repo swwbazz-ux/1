@@ -1,0 +1,450 @@
+/* Landscape phone only. Keep the existing desktop and portrait sheet intact. */
+body.deputy-phone-layout {
+    --bar-height: 54px;
+    --machine-width: clamp(72px, 11vw, 110px);
+    overflow: hidden;
+    height: var(--phone-height, 100dvh);
+    text-size-adjust: 100%;
+    -webkit-text-size-adjust: 100%;
+}
+.deputy-phone-layout .deputy-shell {
+    --admin-interface-scale: 1;
+    zoom: 1;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    overflow: hidden;
+}
+.deputy-phone-layout .deputy-shell .deputy-planning-page,
+.deputy-phone-layout .deputy-planning-page > .deputy-planning-workspace,
+.deputy-phone-layout .deputy-planning-workspace .deputy-assignment-board {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: 0;
+    width: 100%;
+    max-width: none;
+    min-height: 0;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+}
+.deputy-phone-layout .deputy-planning-page { position: relative; }
+.deputy-phone-layout .deputy-shell .deputy-planning-toolbar {
+    position: static;
+    order: -1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    margin: 0;
+    padding: 5px 7px;
+    height: var(--bar-height);
+    border: none;
+    border-radius: 0;
+    box-shadow: inset 0 -1px var(--admin-line);
+}
+.deputy-phone-layout .deputy-planning-toolbar > .deputy-search-field {
+    order: 0;
+    flex: 1;
+    width: auto;
+    min-width: 0;
+}
+.deputy-phone-layout .deputy-planning-toolbar [data-planning-search],
+.deputy-phone-layout .deputy-seat-find [data-seat-machine-filter],
+.deputy-phone-layout .deputy-candidate-dialog input[type=search] {
+    font: 400 16px/1.2 var(--placement-font);
+    height: 44px;
+    min-height: 44px;
+    padding-inline: 10px;
+    background: var(--admin-panel);
+    border: 1px solid var(--admin-line);
+    border-radius: 7px;
+}
+.deputy-phone-layout .phone-trigger:not([hidden]) {
+    appearance: none;
+    width: auto;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0 9px;
+    background: var(--admin-panel);
+    color: var(--admin-ink);
+    font: 600 14px/1.15 var(--placement-font);
+    border: 1px solid var(--admin-line);
+    border-radius: 7px;
+}
+.deputy-phone-layout .phone-trigger svg { flex: none; width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+.deputy-phone-layout .phone-trigger strong { font-weight: 700; }
+.deputy-phone-layout .phone-menu:not([hidden]) { text-align: left; background: transparent; padding-left: 1px; border-color: transparent; }
+.deputy-phone-layout .phone-menu strong { display: block; max-width: 16vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.deputy-phone-layout .phone-trigger small { display: block; font-size: 11px; font-weight: 500; margin-top: 2px; }
+.deputy-phone-layout .phone-trigger[aria-expanded=true],
+.deputy-phone-layout .phone-trigger:active { background: var(--admin-green); border-color: var(--admin-green); color: var(--placement-button-ink); }
+.deputy-phone-layout .phone-category:not([hidden]) { max-width: 25vw; text-align: left; }
+.deputy-phone-layout .phone-category span { min-width: 0; }
+.deputy-phone-layout .phone-category :is(strong, small) { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.deputy-phone-layout .phone-category svg { width: 15px; }
+.deputy-phone-layout .phone-more { position: relative; }
+.deputy-phone-layout .phone-more.is-filtered { border-color: var(--admin-green); box-shadow: inset 0 -3px var(--admin-green); }
+.deputy-phone-layout .deputy-planning-page:has(.deputy-watch-conflicts:not([hidden]), .deputy-autosave-state.is-error) .phone-more::after {
+    content: "!";
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    color: #fff;
+    background: #b53626;
+    font: 700 12px/17px var(--placement-font);
+    width: 17px;
+    border-radius: 50%;
+}
+.deputy-phone-layout .deputy-planning-page:has(.deputy-autosave-state.is-saving) .phone-more { box-shadow: inset 0 -3px #cc8e16; }
+.deputy-phone-layout .deputy-shell :is(.deputy-mobile-shifts, .deputy-mobile-duty, .deputy-seat-grip),
+.deputy-phone-layout .deputy-shell:not([data-phone-panel=menu]) > .deputy-console-header,
+.deputy-phone-layout .deputy-shell:not([data-phone-panel=categories]) .deputy-category-nav,
+.deputy-phone-layout .deputy-shell:not([data-phone-panel=people]) .deputy-employee-pool,
+.deputy-phone-layout .deputy-shell[data-phone-panel=people] .deputy-assignment-board,
+.deputy-phone-layout .deputy-planning-page:has(.is-picking-seat) .deputy-planning-toolbar { display: none; }
+
+/* One scrollable panel at a time. The toolbar remains reachable. */
+.deputy-phone-layout .deputy-shell[data-phone-panel=menu] .deputy-console-header,
+.deputy-phone-layout .deputy-shell[data-phone-panel=categories] .deputy-category-nav,
+.deputy-phone-layout .deputy-shell .deputy-phone-tools:not([hidden]),
+.deputy-phone-layout .deputy-shell .deputy-search-results:not([hidden]) {
+    position: absolute;
+    inset: var(--bar-height) 0 0;
+    z-index: 20;
+    margin: 0;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    padding: 8px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--admin-panel);
+    border: none;
+    border-radius: 0;
+    align-content: start;
+}
+.deputy-phone-layout .deputy-shell[data-phone-panel=menu] .deputy-console-header {
+    position: fixed;
+    inset: calc(var(--bar-height) + env(safe-area-inset-top)) env(safe-area-inset-right) auto env(safe-area-inset-left);
+    height: calc(var(--phone-height, 100dvh) - var(--bar-height) - env(safe-area-inset-top));
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+}
+.deputy-phone-layout .deputy-console-header :is(.admin-console-main, .deputy-workspaces) { flex: 1 0 100%; }
+.deputy-phone-layout .deputy-console-header .deputy-workspaces { order: -1; }
+.deputy-phone-layout .deputy-console-header .admin-console-nav { display: flex; flex-wrap: wrap; }
+.deputy-phone-layout .deputy-console-header .admin-console-nav a { min-height: 44px; }
+.deputy-phone-layout .deputy-shell[data-phone-panel=categories] .deputy-category-nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(170px,1fr));
+    gap: 6px;
+}
+.deputy-phone-layout .deputy-category-nav a { min-height: 54px; width: 100%; justify-content: start; font-size: 14px; }
+.deputy-phone-layout .deputy-phone-tools > :is(.deputy-board-summary, .deputy-planning-scope, .deputy-toolbar-actions:not([hidden])) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 0;
+    border: 0;
+    border-bottom: 1px solid var(--admin-line);
+    border-radius: 0;
+}
+.deputy-phone-layout .deputy-phone-tools .deputy-filter-counts {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+}
+.deputy-phone-layout .deputy-phone-tools .deputy-filter-counts button {
+    display: flex; flex-direction: column-reverse; gap: 1px; align-items: center;
+    justify-content: center; padding: 3px; white-space: normal; font-size: 13px;
+}
+.deputy-phone-layout .deputy-phone-tools .deputy-filter-counts strong { font-size: 17px; }
+.deputy-phone-layout .deputy-phone-tools :is(button, summary, a) { min-height: 44px; }
+.deputy-phone-layout .deputy-aux-actions[open] { flex: 1 0 100%; }
+.deputy-phone-layout .deputy-aux-actions .deputy-aux-options { position: static; box-shadow: none; width: 100%; }
+.deputy-phone-layout .deputy-shell .deputy-search-results:not([hidden]) { z-index: 21; padding: 4px 10px; }
+.deputy-phone-layout .deputy-search-results [data-search-choices] { max-height: none; overflow: visible; }
+.deputy-phone-layout [data-search-choices] a { min-height: 52px; }
+.deputy-phone-layout [data-search-choices] small { font-size: 13px; }
+.deputy-phone-layout .deputy-shell[data-phone-panel=people] .deputy-employee-pool {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-height: none;
+    min-height: 0;
+}
+.deputy-phone-layout .deputy-employee-pool .deputy-employee-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    overflow: auto;
+    min-height: 0;
+    max-height: none;
+    padding: 4px 6px;
+    gap: 4px;
+}
+.deputy-phone-layout .deputy-employee-list .deputy-employee-card { grid-template-columns: 32px minmax(0, 1fr) auto; }
+.deputy-phone-layout .deputy-employee-card .deputy-seat-choice { min-height: 44px; }
+.deputy-phone-layout .deputy-employee-list .deputy-employee-main strong { font-size: 14px; }
+
+/* Fixed column headings and one common vertical scroll surface. */
+.deputy-phone-layout .deputy-assignment-board .deputy-board-scroll {
+    overflow: auto;
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    max-height: none;
+    height: auto;
+    scroll-padding-top: 50px;
+    overscroll-behavior: contain;
+}
+.deputy-phone-layout .deputy-board-scroll[data-visible-shift] .deputy-assignment-table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 0;
+    border-spacing: 0;
+}
+.deputy-phone-layout .deputy-board-scroll[data-visible-shift] .deputy-assignment-table :is(th,td) {
+    display: table-cell;
+    width: auto;
+    padding: 3px 4px;
+}
+.deputy-phone-layout .deputy-board-scroll[data-visible-shift] .deputy-assignment-table th { height: 48px; padding: 0; font-size: 14px; text-align: center; }
+.deputy-phone-layout .deputy-board-scroll[data-visible-shift] .deputy-assignment-table th:first-child { width: var(--machine-width); }
+.deputy-phone-layout .deputy-assignment-table .deputy-shift-title { font-size: 14px; padding: 0; }
+.deputy-phone-layout .deputy-assignment-table tr:has(.deputy-swap-shifts:not([hidden])) .deputy-shift-day { padding-inline-end: 78px; }
+.deputy-phone-layout .deputy-shift-heading:has(.deputy-swap-shifts:not([hidden])) {
+    display: grid;
+    grid-template-columns: 156px minmax(0, 1fr);
+    align-items: center;
+    margin-inline-start: -78px;
+}
+.deputy-phone-layout .deputy-shift-heading .deputy-swap-shifts:not([hidden]) { display: inline-flex; height: 44px; width: 100%; padding: 2px 6px; gap: 5px; }
+.deputy-phone-layout .is-picking-seat ~ .deputy-assignment-board .deputy-shift-heading .deputy-swap-shifts { display: none; }
+.deputy-phone-layout .is-picking-seat ~ .deputy-assignment-board .deputy-shift-heading { display: block; margin: 0; }
+.deputy-phone-layout .is-picking-seat ~ .deputy-assignment-board .deputy-assignment-table tr .deputy-shift-day { padding-inline-end: 0; }
+.deputy-phone-layout .deputy-board-scroll[data-visible-shift] .deputy-equipment-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    padding: 0;
+    gap: 1px;
+}
+.deputy-phone-layout .deputy-equipment-cell .deputy-equipment-icon { border: none; width: 32px; height: 24px; background: transparent; }
+.deputy-phone-layout .deputy-equipment-icon img { width: 100%; height: 100%; }
+.deputy-phone-layout .deputy-equipment-main { min-width: 0; max-width: 100%; justify-items: center; gap: 0; }
+.deputy-phone-layout .deputy-equipment-main strong { font-size: 21px; line-height: 1.1; }
+.deputy-phone-layout .deputy-equipment-main small,
+.deputy-phone-layout .deputy-equipment-main .deputy-equipment-note { font-size: 11px; line-height: 1.2; white-space: normal; }
+.deputy-phone-layout .deputy-equipment-main .deputy-equipment-state { display: none; }
+
+/* Align the third touch target with the two regular actions when the trainee seat is free. */
+.deputy-phone-layout .deputy-employee-card,
+.deputy-phone-layout .deputy-crew-position { -webkit-user-drag: none; -webkit-touch-callout: none; }
+.deputy-phone-layout .deputy-assignment-table .deputy-slot {
+    --extra: 32%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+}
+.deputy-phone-layout .deputy-slot .deputy-crew-position {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    min-width: 0;
+    min-height: 0;
+    padding: 1px 3px;
+    gap: 2px;
+}
+.deputy-phone-layout .deputy-slot .deputy-avatar,
+.deputy-phone-layout .deputy-planning-workspace .deputy-slot .deputy-crew-position.is-primary > .deputy-crew-position-label,
+.deputy-phone-layout .deputy-slot .is-primary .deputy-employee-main > strong + small,
+.deputy-phone-layout :is(.deputy-slot, .deputy-candidate) .deputy-presence :is(b, time, .application-presence__clients) { display: none; }
+.deputy-phone-layout :is(.deputy-slot, .deputy-candidate) .application-presence__line { padding: 4px; }
+.deputy-phone-layout .deputy-crew-position .deputy-slot-person {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    min-height: 44px;
+    padding: 2px 3px;
+    flex-wrap: nowrap;
+}
+.deputy-phone-layout .deputy-slot-person .deputy-employee-main { flex: 1; min-width: 0; gap: 2px; }
+.deputy-phone-layout .deputy-slot-person .deputy-employee-main strong {
+    font: 600 15px/1.2 var(--placement-font);
+    color: var(--admin-ink);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.deputy-phone-layout .deputy-slot-person .deputy-slot-flags { flex: none; flex-direction: column; max-width: 24%; }
+.deputy-phone-layout .deputy-slot-flags:empty { display: none; }
+.deputy-phone-layout .deputy-crew-position .deputy-slot-controls {
+    display: flex;
+    flex-direction: row;
+    justify-content: start;
+    align-self: stretch;
+    width: auto;
+    gap: 4px;
+}
+.deputy-phone-layout .deputy-slot .deputy-crew-position :is(.deputy-seat-choice,.deputy-slot-action) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    min-height: 44px;
+    padding: 2px 4px;
+    font: 600 14px/1.2 var(--placement-font);
+    white-space: normal;
+    border-radius: 6px;
+    scroll-margin: 2px;
+}
+.deputy-phone-layout .deputy-slot :is(.deputy-slot-move, .is-primary .deputy-slot-empty) {
+    background: var(--admin-green-soft);
+    color: var(--admin-green);
+    border: 1px solid color-mix(in srgb, var(--admin-green) 28%, var(--admin-line));
+}
+.deputy-phone-layout .deputy-slot .deputy-crew-position.is-secondary:not(.has-employee) {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    padding-inline: 5px;
+}
+.deputy-phone-layout .deputy-slot .is-secondary:not(.has-employee) .deputy-slot-issue { overflow-wrap: anywhere; }
+.deputy-phone-layout .deputy-slot:has(> .is-secondary:not(.has-employee)):not(:has(.deputy-slot-issue)) > .is-primary.has-employee:has(.deputy-slot-controls) {
+    grid-area: 1 / 1;
+}
+.deputy-phone-layout .deputy-slot:has(> .is-secondary:not(.has-employee)):not(:has(.deputy-slot-issue)) > .is-primary .deputy-slot-controls {
+    margin-inline-end: calc(var(--extra) + 4px);
+}
+.deputy-phone-layout .deputy-slot:not(:has(.deputy-slot-issue)) > .is-primary.has-employee:has(.deputy-slot-controls) + .is-secondary:not(.has-employee) {
+    grid-area: 1 / 1;
+    align-self: end;
+    justify-self: end;
+    width: var(--extra);
+    z-index: 1;
+    padding: 0 2px 2px 0;
+    border: none;
+    background: transparent;
+}
+.deputy-phone-layout .deputy-planning-workspace .deputy-slot .deputy-crew-position.is-secondary:has(.deputy-slot-empty) > .deputy-crew-position-label {
+    display: none;
+}
+.deputy-phone-layout .deputy-slot .is-secondary .deputy-slot-empty::before { display: none; }
+.deputy-phone-layout .deputy-slot .is-secondary:not(.is-seat-unavailable) .deputy-slot-empty {
+    font-size: 0;
+    gap: 0;
+}
+.deputy-phone-layout .deputy-slot .is-secondary:not(.is-seat-unavailable) .deputy-slot-empty::after {
+    content: "+ " attr(data-extra-seat);
+    font: 600 13px/1.1 var(--placement-font);
+}
+.deputy-phone-layout .is-picking-seat ~ .deputy-assignment-board .deputy-slot .deputy-slot-move { display: none; }
+.deputy-phone-layout .deputy-slot .is-seat-target .deputy-slot-action { font-weight: 700; }
+.deputy-phone-layout .deputy-slot .deputy-crew-position.is-seat-target.is-primary .deputy-slot-action {
+    background: var(--admin-green);
+    color: var(--placement-button-ink);
+}
+.deputy-phone-layout .deputy-slot .phone-saved { outline: 2px solid var(--admin-green); outline-offset: -2px; }
+.deputy-phone-layout .deputy-slot .is-seat-unavailable .deputy-slot-action { background: transparent; color: var(--admin-muted); border-color: transparent; }
+
+/* Choosing a destination replaces the main toolbar; both shifts stay visible. */
+.deputy-phone-layout .deputy-planning-workspace .deputy-seat-guide.is-picking-seat {
+    display: flex;
+    flex: none;
+    gap: 8px;
+    align-items: center;
+    padding: 5px 8px;
+    min-height: var(--bar-height);
+    border: 0;
+    border-radius: 0;
+}
+.deputy-phone-layout .deputy-seat-guide .deputy-seat-message { flex: 1; min-width: 0; font-size: 13px; display: grid; gap: 1px; }
+.deputy-phone-layout .deputy-seat-message strong { font-size: 15px; }
+.deputy-phone-layout .deputy-seat-guide .deputy-seat-find { display: flex; align-items: center; gap: 4px; width: auto; }
+.deputy-phone-layout .deputy-seat-find [data-seat-machine-filter] { width: 140px; }
+.deputy-phone-layout .deputy-seat-find label { position: absolute; clip-path: inset(50%); }
+.deputy-phone-layout .deputy-seat-tools .admin-button { min-width: 0; width: auto; height: 44px; padding: 0 12px; font-size: 14px; }
+.deputy-phone-layout .deputy-seat-tools [data-seat-remove] { color: var(--admin-red); }
+.deputy-phone-layout .deputy-seat-tools [data-seat-cancel] { color: var(--admin-green); border-color: var(--admin-green); }
+
+/* Short screens, including the visible area above a software keyboard. */
+.deputy-phone-layout .deputy-dialog[open] {
+    inset-block: 0 calc(100dvh - var(--phone-height, 100dvh));
+    max-height: calc(var(--phone-height, 100dvh) - 12px);
+    max-width: calc(100% - 24px);
+    overflow: auto;
+}
+.deputy-phone-layout .deputy-dialog :is(.deputy-dialog-head, .deputy-dialog-actions, .deputy-candidate-tools) {
+    padding: 5px 12px;
+    gap: 8px;
+}
+.deputy-phone-layout .deputy-dialog-head :is(h2,h3) { font-size: 18px; line-height: 1.15; margin: 0; }
+.deputy-phone-layout .deputy-dialog-head p { font-size: 14px; margin: 2px 0; }
+.deputy-phone-layout .deputy-candidate-dialog[open] { width: min(940px, calc(100% - 24px)); }
+.deputy-phone-layout .deputy-candidate-dialog .deputy-dialog-head span,
+.deputy-phone-layout .deputy-candidate-search #deputy-candidate-search-label { display: none; }
+.deputy-phone-layout .deputy-dialog .deputy-dialog-close { flex: none; width: 44px; height: 44px; }
+.deputy-phone-layout .deputy-candidate-dialog .deputy-factual-candidates:not([hidden]) {
+    display: flex; padding: 0 12px; gap: 8px; align-items: center; min-height: 36px;
+}
+.deputy-phone-layout .deputy-factual-candidates input { width: 20px; height: 20px; margin: 0; }
+.deputy-phone-layout .deputy-candidate-dialog input[type=search] { padding-right: 44px; }
+.deputy-phone-layout .deputy-dialog .deputy-dialog-actions { display: flex; flex-flow: row nowrap; }
+.deputy-phone-layout .deputy-candidate-dialog .deputy-dialog-actions button { flex: 1; min-width: 0; width: auto; }
+.deputy-phone-layout .deputy-dialog-actions button { min-height: 44px; font-size: 14px; }
+.deputy-phone-layout .deputy-dialog .deputy-seat-confirm-content { padding: 8px 12px; gap: 6px; }
+.deputy-phone-layout .deputy-seat-outcome { gap: 2px; padding: 5px 8px; }
+.deputy-phone-layout .deputy-candidate-dialog .deputy-candidate-tools { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.deputy-phone-layout .deputy-candidate-dialog .deputy-candidate-list {
+    min-height: 64px; overflow: auto; grid-auto-rows: max-content; align-content: start; padding: 3px 10px 6px;
+    grid-template-columns: repeat(auto-fit, minmax(255px, 1fr));
+}
+.deputy-phone-layout .deputy-candidate-dialog .deputy-candidate {
+    height: auto; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px; padding: 4px 6px;
+}
+.deputy-phone-layout .deputy-candidate .deputy-avatar { width: 32px; height: 32px; }
+.deputy-phone-layout .deputy-candidate .deputy-employee-main :is(strong,small) { overflow-wrap: anywhere; white-space: normal; }
+.deputy-phone-layout .deputy-candidate .deputy-employee-main strong { font: 600 14px/1.2 var(--placement-font); }
+.deputy-phone-layout .deputy-seat-confirm-content p { margin-block: 4px; }
+.deputy-phone-layout .deputy-toast { pointer-events: none; }
+.deputy-phone-layout.deputy-short-view .deputy-candidate-dialog:has([data-candidate-search]:focus) :is(.deputy-dialog-head, .deputy-factual-candidates, .deputy-dialog-actions) { display: none; }
+.deputy-phone-layout.deputy-short-view .deputy-candidate-dialog[open]:not(:has([data-candidate-search]:focus)) { display: block; }
+.deputy-phone-layout.deputy-short-view .deputy-candidate-dialog .deputy-candidate-list { min-height: 46px; }
+@media (max-width: 760px) {
+    .deputy-phone-layout .phone-free svg,
+    .deputy-phone-layout .phone-more span { display: none; }
+    .deputy-phone-layout .deputy-planning-toolbar .phone-trigger { padding-inline: 6px; font-size: 13px; gap: 4px; }
+    .deputy-phone-layout .deputy-slot-person .deputy-employee-main strong { font-size: 14px; }
+    .deputy-phone-layout .deputy-slot .deputy-crew-position :is(.deputy-seat-choice, .deputy-slot-edit) { font-size: 13px; padding-inline: 2px; }
+}
+@media (max-width: 620px) {
+    .deputy-phone-layout .deputy-shell .deputy-planning-toolbar { gap: 4px; padding-inline: 4px; }
+    .deputy-phone-layout .deputy-slot .deputy-crew-position :is(.deputy-seat-choice, .deputy-slot-edit) { font-size: 12px; }
+    .deputy-phone-layout .deputy-seat-find [data-seat-machine-filter] { width: 122px; }
+    .deputy-phone-layout .deputy-seat-find [data-seat-machine-count] { display: none; }
+}
