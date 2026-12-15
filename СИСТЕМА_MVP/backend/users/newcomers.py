@@ -29,12 +29,12 @@ class Newcomer:
         return FIRST if on <= (self.ends or self.started + WINDOW) else ''
 
 
-def first_watches(*, employee_ids=None):
+def first_watches(*, employee_ids=None, now=None):
     """Batch facts once. Never send this directory to the client."""
     from settlement.models import EmployeeBedOccupancy
     from shifts.models import EmployeeShift
 
-    now = timezone.now()
+    now = now or timezone.now()
     today = timezone.localdate(now)
     staff = Employee.objects.filter(
         is_active=True, employment_type=Employee.EmploymentType.STAFF,
@@ -87,9 +87,11 @@ def first_watches(*, employee_ids=None):
     return people
 
 
-def newcomer_labels(*, employee_ids=None, on=None):
-    on = on or timezone.localdate()
-    return {pk: person.label(on) for pk, person in first_watches(employee_ids=employee_ids).items()}
+def newcomer_labels(*, employee_ids=None, on=None, now=None):
+    now = now or timezone.now()
+    on = on or timezone.localdate(now)
+    people = first_watches(employee_ids=employee_ids, now=now)
+    return {pk: person.label(on) for pk, person in people.items()}
 
 
 def label_for(people, employee_id, *, on=None, response=None):

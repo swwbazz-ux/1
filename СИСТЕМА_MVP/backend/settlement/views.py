@@ -3766,7 +3766,7 @@ def _occupancy_response(occupancy):
             'id': occupancy.pk,
             'resident_id': resident.pk,
             'employee_id': resident.employee_id,
-            'newcomer': (newcomer_labels(employee_ids=[resident.employee_id]).get(resident.employee_id, '')
+            'newcomer': (newcomer_labels(employee_ids=[resident.employee_id], now=moment).get(resident.employee_id, '')
                          if resident.employee_id else ''),
             'bed_stable_id': bed.stable_id,
             'occupant_name': resident.display_name,
