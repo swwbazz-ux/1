@@ -22,6 +22,7 @@ from .crew_off_equipment_transfer import transfer_off_equipment
 from .crew_search import _placement_roles, free_candidate_roles
 from users.deputy_seats import seat_scope
 
+from .crew_permissions import PlacementWatches, READ_ONLY_MESSAGE, require_current_crew
 from .deputy_views import (
     deputy_seat_transaction,
     _crew_category_navigation, _deputy_brigades, _deputy_extensions, _in_deputy_roster, _json_payload, _validation_response,
@@ -118,6 +119,7 @@ def deputy_off_equipment_transfer_view(request):
     if not access:
         return JsonResponse({'ok': False, 'error': 'Недостаточно прав.'}, status=403)
     try:
+        require_current_crew(access.employee)
         payload = _json_payload(request)
         if not isinstance(payload, dict):
             raise ValidationError('Переданы некорректные данные.')
@@ -154,6 +156,11 @@ def deputy_off_equipment_view(request):
     moment = timezone.now()
     work_date = production_work_date(moment)
     housing = get_housing_workspace(access, request.GET['housing']) if 'housing' in request.GET else None
+    watch_read_only = not housing and not PlacementWatches.load(
+        lock=request.method == 'POST',
+    ).can_edit_current(access.employee)
+    if watch_read_only and request.method == 'POST':
+        return HttpResponseForbidden(READ_ONLY_MESSAGE)
     if housing and request.method == 'POST':
         return HttpResponseForbidden('Подготовительная расстановка: просмотр состояний сотрудников.')
     if housing:
@@ -242,7 +249,7 @@ def deputy_off_equipment_view(request):
             error and form.data.get('employee_id') == str(employee.pk)
             and form.data.get('expected_version', '') == version
         )
-        readonly_reason = ''
+        readonly_reason = 'Только просмотр' if watch_read_only else ''
         if housing:
             readonly_reason = 'Подготовительная расстановка'
         elif employee.pk in assigned_ids:
@@ -266,7 +273,7 @@ def deputy_off_equipment_view(request):
         })
     free = [row['employee'] for row in rows if not row['entry'] and not row['declined']
             and not row['employee'].is_protected]
-    if free:
+    if free and not watch_read_only:
         eligible, choices = free_candidate_roles(free, _placement_roles(), allow_choices=not housing)
         for row in rows:
             person = row['employee']
@@ -283,7 +290,7 @@ def deputy_off_equipment_view(request):
     fragment = request.method == 'GET' and request.headers.get('X-Duty-Overview') == '1'
     template = 'assignments/includes/deputy_duty_overview.html' if fragment else 'assignments/deputy_off_equipment.html'
     return render(request, template, {
-        'access': access, 'work_date': work_date, 'housing': housing,
+        'access': access, 'work_date': work_date, 'housing': housing, 'watch_read_only': watch_read_only,
         'categories': [] if fragment else _crew_category_navigation(work_date, housing=housing),
         'rows': rows, 'filters': filters, 'active_filter': active_filter, 'query': query,
         'summary_total': summary_total, 'status_counts': status_counts, 'status_cards': status_cards,

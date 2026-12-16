@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from assignments.crew_permissions import PlacementWatches
 from assignments.deputy_views import _deputy_brigades, deputy_access_from_request, deputy_seat_transaction
 from core.production_time import production_work_date
 from rotations.models import ArrivalRosterRoutingRow
@@ -164,7 +165,13 @@ def watch_arrival_workspace(request, workspace):
                 if row['map_url'] and not row['housing_issue']:
                     row['checkin_url'] = project_checkin_url(draft, row)
     except ValidationError as exc:
+        if getattr(exc, 'code', '') == 'watch_read_only':
+            return HttpResponseForbidden(' '.join(exc.messages))
         error = ' '.join(exc.messages)
+    transfer_read_only = bool(
+        workspace == 'deputy' and draft and transfer_date <= production_work_date()
+        and not PlacementWatches.load().can_edit_current(access.employee)
+    )
     roster_routes = dict(ArrivalRosterRoutingRow.objects.filter(
         batch__arrival_roster_version_id=draft.roster_id, employee_id__isnull=False,
     ).values_list('employee_id', 'route_state')) if draft else {}
@@ -198,5 +205,5 @@ def watch_arrival_workspace(request, workspace):
         'project_rows': project_rows, 'newcomers': newcomers, 'vacancies': vacancies, 'equipment': equipment, 'housing': housing, 'error': error,
         'approval': approval, 'approval_versions': approval_versions, 'changes': changes,
         'show_draft': show_draft, 'review_needed': review_needed,
-        'transfer_date': transfer_date, 'transfer_error': transfer_error, 'transfer_links': transfer_links,
+        'transfer_read_only': transfer_read_only, 'transfer_date': transfer_date, 'transfer_error': transfer_error, 'transfer_links': transfer_links,
     }, status=400 if error or selection.errors else 200)

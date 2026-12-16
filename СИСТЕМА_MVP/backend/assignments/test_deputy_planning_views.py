@@ -300,11 +300,14 @@ class DeputyPlanningViewTests(TestCase):
         housing_plan.refresh_from_db()
         daily = self.create_draft()
         other = get_or_create_crew_draft(role=self.excavator_role)[0]
+        self.assertEqual(self.exchange_shifts(daily).status_code, 403)
+        self.authenticate(self.client, outgoing_access)
         preview = self.exchange_shifts(daily).json()['payload']
         CrewPlan.objects.filter(pk=other.pk).update(version=other.version + 1)
         self.assertEqual(self.exchange_shifts(daily, versions=preview['versions']).status_code, 409)
         self.assertEqual(daily.slots.get(equipment=self.truck_1, shift_type='day').employee_id, self.driver.pk)
 
+        self.authenticate(self.client, self.deputy_access)
         preview = self.exchange_shifts(housing_plan).json()['payload']
         other_deputy = Client()
         self.authenticate(other_deputy, outgoing_access)
@@ -369,7 +372,17 @@ class DeputyPlanningViewTests(TestCase):
         self.assertContains(outgoing_screen, 'План следующего заезда готовит замначальника Косарев.')
         self.assertNotContains(outgoing_screen, 'data-deputy-watch-source')
         self.assertEqual(old_client.get(url, {'housing': current.pk}).status_code, 200)
-        for link in (url, people_url, off_equipment_url, reverse('deputy_mining_manager_placement_data')):
+        preview = old_client.get(url, {'housing': future.pk})
+        self.assertContains(preview, 'Только просмотр')
+        self.assertNotContains(preview, 'data-deputy-watch-source')
+        self.assertNotContains(preview, 'Загрузить прошлую расстановку')
+        board = old_client.get(reverse('deputy_mining_manager_placement_data'), {'housing': future.pk}).json()['payload']
+        self.assertFalse(board['plan']['editable'])
+        self.assertEqual(board['employees'], [])
+        self.assertEqual(board['endpoints'], {})
+        self.assertFalse(board['plan']['arrival_url'])
+        self.assertEqual(board['summary']['assigned_count'], 1)
+        for link in (people_url, off_equipment_url):
             self.assertEqual(old_client.get(link, {'housing': future.pk}).status_code, 404)
         self.assertEqual(old_client.get(reverse('deputy_mining_manager_export', args=[plan.pk])).status_code, 404)
         self.assertEqual(old_client.post(reverse('deputy_mining_manager_slot'), {
@@ -501,6 +514,154 @@ class DeputyPlanningViewTests(TestCase):
                          ['slots'][1]['employee']['id'], self.driver.pk)
         self.assertTrue(all('return_for=' in category['url'] for category in payload['categories']))
         self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
+
+    def test_foreign_read_does_not_open_plans_or_sync_equipment(self):
+        _, future, _, _, outgoing, _ = self.housing_workspaces()
+        current = Client()
+        self.authenticate(current, outgoing)
+        page = reverse('deputy_mining_manager_placement')
+        data = reverse('deputy_mining_manager_placement_data')
+        for client, query in ((self.client, {}), (current, {'housing': future.pk})):
+            with self.subTest(query=query):
+                screen = client.get(page, query)
+                self.assertContains(screen, 'data-deputy-watch-readonly')
+                for action in ('data-publish-button', 'data-temporary-transfer-open',
+                               'data-swap-shifts-dialog', 'Импорт из Excel'):
+                    self.assertNotContains(screen, action)
+                board = client.get(data, query).json()['payload']
+                self.assertIsNone(board['plan']['id'])
+                self.assertFalse(board['plan']['editable'])
+                self.assertEqual(board['employees'], [])
+                self.assertEqual(board['factual_candidates'], [])
+                self.assertEqual(board['endpoints'], {})
+                self.assertEqual(board['summary']['equipment_total'], 2)
+                self.assertEqual(board['summary']['assigned_count'], 0 if query else 1)
+        self.assertFalse(CrewPlan.objects.exists())
+        self.assertFalse(CrewPlanSlot.objects.exists())
+        self.assertEqual(EquipmentAssignment.objects.get().pk, self.original_assignment.pk)
+
+    def test_handover_changes_daily_writer_even_for_open_tab_and_fresh_version(self):
+        board, prepared, _, _, _ = self._prepared_watch_with_two_crews()
+        daily = self.create_draft()
+        old = Client()
+        self.authenticate(old, board.created_by)
+        data = reverse('deputy_mining_manager_placement_data')
+        before = old.get(data).json()['payload']
+        self.assertTrue(before['plan']['editable'])
+        self.assertFalse(self.client.get(data).json()['payload']['plan']['editable'])
+        url = self._swap_url(board)
+        preview = self.client.get(url).json()['payload']
+        self.assertEqual(self.client.post(url, {'snapshot': preview['snapshot']},
+                                          content_type='application/json').status_code, 200)
+        after = old.get(data).json()['payload']
+        self.assertEqual(after['plan']['id'], before['plan']['id'])
+        self.assertFalse(after['plan']['editable'])
+        self.assertEqual(after['endpoints'], {})
+        self.assertTrue(self.client.get(data).json()['payload']['plan']['editable'])
+        daily.refresh_from_db()
+        driver = prepared.slots.get(equipment=self.truck_2, shift_type='night').employee
+        self.assertEqual(daily.slots.get(equipment=self.truck_2, shift_type='night').employee, driver)
+
+        def snapshot():
+            return [list(model.objects.order_by('pk').values()) for model in (
+                CrewPlan, CrewPlanSlot, CrewOffEquipment, EquipmentAssignment, TemporaryWorkTransfer,
+            )]
+
+        saved = snapshot()
+        base = {'plan_id': daily.pk, 'expected_version': daily.version}
+        move = {**base, 'employee_id': driver.pk, 'equipment_id': self.truck_1.pk, 'shift_type': 'day'}
+        for name, body in (
+            ('deputy_mining_manager_slot', {**move, 'expected_version': before['plan']['version']}),
+            ('deputy_mining_manager_slot', move),
+            ('deputy_mining_manager_slot', {**move, 'employee_id': None,
+                                           'equipment_id': self.truck_2.pk, 'shift_type': 'night'}),
+            ('deputy_mining_manager_swap_shifts', {**base, 'preview': True}),
+            ('deputy_mining_manager_swap_shifts', {**base, 'preview': False, 'versions': {}}),
+            ('deputy_mining_manager_publish', base),
+            ('deputy_mining_manager_temporary_transfer_request', move),
+            ('deputy_off_equipment_transfer', {**move, 'expected_plan_version': daily.version,
+                                              'status': 'reserve', 'work_date': daily.work_date.isoformat()}),
+        ):
+            with self.subTest(endpoint=name, body=body):
+                rejected = old.post(reverse(name), body, content_type='application/json')
+                self.assertEqual(rejected.status_code, 403)
+                self.assertEqual(rejected.json()['code'], 'watch_read_only')
+        self.assertEqual(old.post(reverse('deputy_mining_manager_import')).status_code, 403)
+        duty = reverse('deputy_off_equipment')
+        self.assertContains(old.get(duty), 'Только просмотр')
+        self.assertEqual(old.post(duty, {'employee_id': driver.pk}).status_code, 403)
+        self.assertEqual(snapshot(), saved)
+        # Exactly the same request succeeds for the new leader only.
+        accepted = self.client.post(reverse('deputy_mining_manager_slot'), move, content_type='application/json')
+        self.assertEqual(accepted.status_code, 200, accepted.content[:250])
+        self.assertTrue(daily.slots.filter(equipment=self.truck_1, shift_type='day', employee=driver).exists())
+        self.assertFalse(daily.slots.filter(equipment=self.truck_2, shift_type='night', employee=driver).exists())
+        self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.PUBLISHED).exists())
+
+    def test_empty_incoming_plan_and_another_arrival_cannot_switch_the_daily_owner(self):
+        _, board, _, _, outgoing, _ = self.housing_workspaces()
+        self.housing_plan(board)
+        activate_preparation(board_id=board.pk, revision=board.revision, access=outgoing)
+        HousingPreparation.objects.create(
+            outgoing_deputy=board.incoming_deputy, incoming_deputy=board.outgoing_deputy,
+            outgoing_watch_seat='b', incoming_watch_seat='a', created_by=outgoing,
+            arrival_from=board.arrival_from + timedelta(days=30), arrival_until=board.arrival_until + timedelta(days=30),
+        )
+        url = reverse('deputy_mining_manager_placement_data')
+        self.assertFalse(self.client.get(url).json()['payload']['plan']['editable'])
+        self.assertTrue(self.client.get(url, {'housing': board.pk}).json()['payload']['plan']['editable'])
+        self.authenticate(self.client, outgoing)
+        self.assertTrue(self.client.get(url).json()['payload']['plan']['editable'])
+        self.assertFalse(self.client.get(url, {'housing': board.pk}).json()['payload']['plan']['editable'])
+
+    def test_read_only_extension_badge_uses_the_receiving_deputy_after_handover(self):
+        with TemporaryDirectory() as root, override_settings(PORTAL_PRIVATE_MEDIA_ROOT=root):
+            _, board, _, _, outgoing, _ = self.housing_workspaces()
+            end = board.arrival_from + timedelta(days=7)
+            self.clerk_extension(board, end=end.isoformat())
+            plan = self.housing_plan(board)
+            self.assertEqual(self.set_housing_seat(plan, self.driver).status_code, 200)
+            activate_preparation(board_id=board.pk, revision=board.revision, access=outgoing)
+            url = self._swap_url(board)
+            preview = self.client.get(url).json()['payload']
+            response = self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
+            self.assertEqual(response.status_code, 200, response.content[:200])
+            for access, editable in ((self.deputy_access, True), (outgoing, False)):
+                self.authenticate(self.client, access)
+                payload = self.client.get(reverse('deputy_mining_manager_placement_data')).json()['payload']
+                self.assertEqual(payload['plan']['editable'], editable)
+                worker = next(s['employee'] for row in payload['rows'] for s in row['slots'] if s['employee'])
+                self.assertEqual(worker['id'], self.driver.pk)
+                self.assertEqual(worker['extension_until'], end.strftime('%d.%m.%Y'))
+
+    def test_unknown_owner_does_not_grant_both_deputies_write_access(self):
+        _, _, _, _, outgoing, _ = self.housing_workspaces()
+        HousingPreparation.objects.all().update(state=HousingPreparation.State.ARCHIVED)
+        daily = self.create_draft()
+        for access in (outgoing, self.deputy_access):
+            self.authenticate(self.client, access)
+            self.assertFalse(self.client.get(reverse('deputy_mining_manager_placement_data')).json()['payload']['plan']['editable'])
+            self.assertEqual(self.set_housing_seat(daily, self.driver).status_code, 403)
+
+        # Removing one appointment must not give the remaining deputy archived ownership.
+        DeputySeat.objects.filter(employee=outgoing.employee).update(employee=None)
+        self.assertEqual(self.set_housing_seat(daily, self.driver).status_code, 403)
+
+    def test_admin_can_work_on_daily_and_next_plans_without_owning_a_seat(self):
+        _, future, arriving, _, _, _ = self.housing_workspaces()
+        employee, access = self.create_employee_with_access(
+            'Администратор расстановки', self.deputy_role, phone='+79000006093', access_code='690093',
+        )
+        role, _ = Role.objects.get_or_create(code='admin', defaults={'name': 'Администратор'})
+        EmployeeAccess.objects.create(employee=employee, role=role, access_code='690094',
+                                      status=EmployeeAccess.Status.ACTIVATED)
+        self.authenticate(self.client, access)
+        plan = self.housing_plan(future)
+        self.assertEqual(self.set_housing_seat(plan, arriving).status_code, 200)
+        daily = self.create_draft()
+        self.assertEqual(self.set_housing_seat(daily, self.driver).status_code, 200)
+        self.assertTrue(daily.slots.filter(equipment=self.truck_2, shift_type='night', employee=self.driver).exists())
+        self.assertTrue(plan.slots.filter(equipment=self.truck_2, shift_type='night', employee=arriving).exists())
 
     def test_watch_swap_rechecks_both_sides_and_preserves_every_draft_on_failure(self):
         board, plan, other, _, operator = self._prepared_watch_with_two_crews()
@@ -671,7 +832,10 @@ class DeputyPlanningViewTests(TestCase):
         plan.refresh_from_db()
         activate_preparation(board_id=future.pk, revision=future.revision, access=clerk_access)
         daily = self.create_draft()
+        self.assertEqual(self.set_housing_seat(daily, self.driver).status_code, 403)
+        self.authenticate(self.client, clerk_access)  # Пока не передана техника, действует прежняя вахта.
         self.assertEqual(self.set_housing_seat(daily, self.driver).status_code, 200)
+        self.authenticate(self.client, self.deputy_access)
         response = self.transfer_housing_plan(plan)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()['code'], 'occupied_draft_slot')
@@ -2344,7 +2508,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
         self.assertIn('deputy-mining-manager-desktop-shell-', script)
         self.assertIn(
-            'const CACHE_NAME = "deputy-mining-manager-desktop-shell-v27";',
+            'const CACHE_NAME = "deputy-mining-manager-desktop-shell-v28";',
             script,
         )
         self.assertIn('/static/js/role-readonly.js', script)
@@ -2848,6 +3012,10 @@ class DeputyPlanningViewTests(TestCase):
         )
 
         DeputySeat.objects.update_or_create(code='b', defaults={'employee': other_deputy})
+        upcoming = HousingPreparation.objects.create(
+            outgoing_watch_seat='a', incoming_watch_seat='b', created_by=self.deputy_access,
+            arrival_from=work_date, arrival_until=work_date,
+        )
         url = reverse('deputy_mining_manager_placement')
         response = self.client.get(url)
         self.assertNotContains(response, 'data-brigade-filter="3"')
@@ -2896,6 +3064,11 @@ class DeputyPlanningViewTests(TestCase):
             self.assertEqual(slot['shift_type'], shift)
             self.assertEqual(slot['employee']['extension_until'], work_date.strftime('%d.%m.%Y'))
         self.authenticate(self.client, other_access)
+        self.assertEqual(self.set_housing_seat(plan, people['Продление']).status_code, 403)
+        self.assertFalse(self.client.get(url).context['planning_payload']['plan']['editable'])
+        # Check the second leader's candidate list when that seat holds the working watch.
+        upcoming.outgoing_watch_seat, upcoming.incoming_watch_seat = 'b', 'a'
+        upcoming.save(update_fields=['outgoing_watch_seat', 'incoming_watch_seat'])
         response = self.client.get(url)
         self.assertNotContains(response, 'data-brigade-filter="1"')
         board = response.context['planning_payload']

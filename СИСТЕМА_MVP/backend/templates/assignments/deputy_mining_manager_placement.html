@@ -16,7 +16,7 @@
 <div class="admin-shell admin-exports-shell deputy-shell admin-day" data-admin-theme>
     {% include "includes/deputy_mining_manager_header.html" with active_section="placement" screen_title="Расстановка" compact_placement=True %}
 
-    <main class="admin-console-page deputy-planning-page" data-deputy-planning-root{% if placement_snapshot or returning %} data-deputy-snapshot{% endif %}{% if returning %} data-deputy-return{% endif %}>
+    <main class="admin-console-page deputy-planning-page" data-deputy-planning-root{% if watch_read_only %} data-deputy-watch-readonly{% endif %}{% if placement_snapshot or returning or watch_read_only %} data-deputy-snapshot{% endif %}{% if returning %} data-deputy-return{% endif %}>
         {% if placement_snapshot %}
         <div class="deputy-view-context">
             <a href="{% url 'deputy_mining_manager_reports' %}">← К опубликованным расстановкам</a>
@@ -28,14 +28,14 @@
             <button type="button" class="phone-trigger phone-menu" data-phone-toggle="menu" aria-expanded="false" data-role-readonly-safe
                     aria-label="Вахты и разделы" hidden>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
-                <span><strong data-phone-watch>Расстановка</strong><small>{% if placement_snapshot %}Просмотр{% elif returning %}Архив{% elif housing %}План{% else %}Вахта{% endif %} · {{ selected_date|date:"d.m" }}</small></span>
+                <span><strong data-phone-watch>Расстановка</strong><small>{% if watch_read_only %}Только просмотр{% else %}{% if placement_snapshot %}Просмотр{% elif returning %}Архив{% elif housing %}План{% else %}Вахта{% endif %} · {{ selected_date|date:"d.m" }}{% endif %}</small></span>
             </button>
             <button type="button" class="phone-trigger phone-category" data-phone-toggle="categories" aria-expanded="false" data-role-readonly-safe hidden>
                 <span><strong data-phone-category></strong><small data-phone-status></small></span>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
             <nav class="deputy-category-nav" data-category-nav data-placement-url="{% url 'deputy_mining_manager_placement_data' %}"
-                 {% if not returning %}data-off-equipment-url="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}"{% endif %}
+                 {% if not returning and not watch_read_only %}data-off-equipment-url="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}"{% endif %}
                  data-access-id="{{ access.pk }}" data-current-date="{{ current_production_date|date:'Y-m-d' }}" aria-label="Категории техники" hidden></nav>
             <div class="deputy-planning-scope">
                 <div class="deputy-plan-stamp">
@@ -44,7 +44,7 @@
                         <strong data-work-date>{{ selected_date|date:"d.m.Y" }}</strong>
                     </div>
                     {% if not placement_snapshot %}
-                    <strong class="deputy-working-copy">{% if returning %}Прежние места · Только просмотр{% elif housing %}План вахты{% else %}Рабочий черновик{% endif %}</strong>
+                    <strong class="deputy-working-copy">{% if watch_read_only %}Только просмотр{% elif returning %}Прежние места · Только просмотр{% elif housing %}План вахты{% else %}Рабочий черновик{% endif %}</strong>
                     {% endif %}
                 </div>
                 <div class="deputy-brigade-switch" role="group" aria-label="Фильтр сотрудников по бригаде">
@@ -71,7 +71,7 @@
                        aria-controls="deputy-search-results" data-planning-search>
                 <output class="deputy-search-announcement" aria-live="polite" data-search-announcement></output>
             </div>
-            {% if not placement_snapshot and not returning %}
+            {% if not placement_snapshot and not returning and not watch_read_only %}
             <a class="deputy-mobile-duty" href="{% url 'deputy_off_equipment' %}{% if housing %}?housing={{ housing.pk }}{% endif %}">Без техники</a>
             {% endif %}
             <button type="button" class="phone-trigger phone-free" data-phone-toggle="people" aria-expanded="false" data-role-readonly-safe hidden>
@@ -83,7 +83,8 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
                 <span>Ещё</span>
             </button>
-            <div class="deputy-toolbar-actions"{% if returning %} hidden{% endif %}>
+            <div class="deputy-toolbar-actions"{% if returning or watch_read_only %} hidden{% endif %}>
+                {% if not watch_read_only %}
                 <span class="deputy-autosave-state" data-autosave-state role="status" aria-live="polite">
                     <span class="deputy-autosave-dot" aria-hidden="true"></span>
                     <span data-autosave-text>Все изменения сохранены</span>
@@ -112,6 +113,7 @@
                 <button class="admin-button admin-button-primary deputy-publish-button"
                         type="button"
                         data-publish-button{% if housing or placement_snapshot or returning %} hidden{% endif %}>Опубликовать</button>
+                {% endif %}
             </div>
             <section class="deputy-search-results" id="deputy-search-results" aria-label="Результаты поиска" hidden>
                 <div role="status" data-search-status></div>
@@ -138,7 +140,7 @@
                     <span>Изменено</span><strong data-summary-count="changed_count">0</strong>
                 </button>
             </section>
-            {% if not placement_snapshot and not returning %}
+            {% if not placement_snapshot and not returning and not watch_read_only %}
             <button type="button" class="deputy-newcomer-trigger" data-open-newcomers
                     aria-haspopup="dialog" aria-controls="deputy-newcomers" data-role-readonly-safe>
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -147,7 +149,7 @@
                 Новенькие и первая вахта
             </button>
             {% endif %}
-            {% if not returning %}{% include 'shifts/_watch_shift_changes.html' %}{% endif %}
+            {% if not returning and not watch_read_only %}{% include 'shifts/_watch_shift_changes.html' %}{% endif %}
         </div>
 
         {% if messages %}
@@ -159,7 +161,7 @@
         {% endif %}
 
         <section class="deputy-planning-workspace" aria-label="Рабочая область расстановки">
-            {% if not placement_snapshot and not returning %}
+            {% if not placement_snapshot and not returning and not watch_read_only %}
             <div class="deputy-seat-guide" data-seat-guide hidden>
                 <div class="deputy-seat-message" role="status" aria-atomic="true">
                     <strong data-seat-person hidden></strong>
@@ -199,7 +201,7 @@
                 <div class="deputy-mobile-shifts" aria-label="Смены" role="group">
                     <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="day" aria-pressed="true">Дневная смена</button>
                     <button type="button" class="admin-button admin-button-secondary" data-mobile-shift="night" aria-pressed="false">Ночная смена</button>
-                    {% if not placement_snapshot and not returning %}{% include "includes/deputy_swap_shifts_button.html" %}{% endif %}
+                    {% if not placement_snapshot and not returning and not watch_read_only %}{% include "includes/deputy_swap_shifts_button.html" %}{% endif %}
                 </div>
                 <div class="deputy-board-scroll" id="deputy-seat-board" data-assignment-board data-visible-shift="day">
                     <table class="deputy-assignment-table" aria-label="Расстановка по технике и сменам">
@@ -211,7 +213,7 @@
                                 </th>
                                 <th scope="col" class="deputy-shift-night" aria-labelledby="deputy-night-title">
                                     <div class="deputy-shift-heading">
-                                        {% if not placement_snapshot and not returning %}{% include "includes/deputy_swap_shifts_button.html" %}{% endif %}
+                                        {% if not placement_snapshot and not returning and not watch_read_only %}{% include "includes/deputy_swap_shifts_button.html" %}{% endif %}
                                         <span class="deputy-shift-title" id="deputy-night-title">Ночная смена</span>
                                     </div>
                                 </th>
@@ -227,7 +229,7 @@
         <div hidden aria-hidden="true">{% csrf_token %}</div>
     </main>
 
-{% if not placement_snapshot and not returning %}
+{% if not placement_snapshot and not returning and not watch_read_only %}
 <dialog class="deputy-dialog deputy-newcomers" id="deputy-newcomers" aria-labelledby="deputy-newcomers-title">
     <header class="deputy-dialog-head">
         <div>
@@ -312,7 +314,7 @@
     </div>
 </dialog>
 
-{% if not placement_snapshot and not returning %}
+{% if not placement_snapshot and not returning and not watch_read_only %}
 <dialog id="deputy-swap-dialog" class="deputy-dialog deputy-seat-confirm" data-swap-shifts-dialog
         aria-labelledby="deputy-swap-shifts-title" aria-describedby="deputy-swap-shifts-description">
     <header class="deputy-dialog-head">
@@ -405,7 +407,7 @@
     </form>
 </dialog>
 
-{% if source_placement_url %}
+{% if can_exchange %}
 <dialog class="deputy-dialog deputy-publish-dialog deputy-watch-dialog" id="deputy-watch-transfer-dialog" data-deputy-watch-dialog aria-labelledby="deputy-watch-transfer-title">
     <div class="deputy-dialog-head">
         <div>
@@ -497,8 +499,8 @@
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
 <script src="{% static 'js/deputy-people-search.js' %}?v=11" defer></script>
-<script src="{% static 'js/deputy-placement-phone.js' %}?v=1" defer></script>
+<script src="{% static 'js/deputy-placement-phone.js' %}?v=2" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261216-phone" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261216-watch" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

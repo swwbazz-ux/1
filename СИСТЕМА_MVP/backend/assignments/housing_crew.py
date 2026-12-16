@@ -19,12 +19,12 @@ from .models import CrewPlan, CrewPlanSlot, CrewPlanStatus
 from .services import _sync_crew_draft_equipment_slots, get_or_create_crew_draft, production_work_date, update_crew_draft_slot
 
 
-def housing_workspaces():
-    boards = {
-        board.state: board for board in HousingPreparation.objects.exclude(
-            state=HousingPreparation.State.ARCHIVED,
-        ).select_related('incoming_deputy', 'outgoing_deputy')
-    }
+def housing_workspaces(*, lock=False):
+    live = HousingPreparation.objects.exclude(state=HousingPreparation.State.ARCHIVED)
+    if lock:
+        # Serialize the ownership check with both activation and the equipment handover.
+        live = live.select_for_update(of=('self',)).order_by('pk')
+    boards = {board.state: board for board in live.select_related('incoming_deputy', 'outgoing_deputy')}
     return boards.get(HousingPreparation.State.ACTIVE), boards.get(HousingPreparation.State.DRAFT)
 
 

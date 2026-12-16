@@ -663,6 +663,7 @@
     }
 
     function savedPlacementLabel() {
+        if (state.plan.watch_read_only) return "Только просмотр";
         if (root.hasAttribute("data-deputy-snapshot")) return "Опубликованная версия";
         var label = state.plan.housing_preparation ? "План сохранён" : "Черновик сохранён";
         return state.plan.updated_at_label ? label + " · " + state.plan.updated_at_label : label;
@@ -1304,6 +1305,7 @@
             var payload = result.payload;
             if (textValue(result.access_id) !== categoryNav.dataset.accessId ||
                 result.current_date !== categoryNav.dataset.currentDate ||
+                Boolean(payload.plan?.watch_read_only) !== Boolean(state.plan.watch_read_only) ||
                 JSON.stringify(payload.brigades) !== JSON.stringify(state.brigades)) {
                 location.assign(url.href);
                 return;
@@ -1358,7 +1360,7 @@
     }
 
     function renderCategories() {
-        if (!categoryNav || (root.hasAttribute("data-deputy-snapshot") && !state.plan.return_for)) return;
+        if (!categoryNav || (root.hasAttribute("data-deputy-snapshot") && !state.plan.return_for && !state.plan.watch_read_only)) return;
         categoryNav.replaceChildren();
         categoryNav.hidden = false;
         state.categories.forEach(function (category) {
@@ -2270,6 +2272,11 @@
             result = { ok: false, error: "Сервер вернул некорректный ответ." };
         }
         if (!response.ok || !result.ok) {
+            if (response.status === 403 && result.code === "watch_read_only") {
+                // A tab opened before the handover can no longer edit this watch.
+                state.plan.editable = false;
+                location.replace(location.href);
+            }
             var requestError = new Error(result.error || result.message || "Не удалось сохранить изменения.");
             requestError.payload = result.payload;
             requestError.code = result.code || "";

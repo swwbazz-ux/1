@@ -26,7 +26,7 @@ from references.models import Equipment
 from shifts.watch_shift_changes import watch_shift_changes_for_display
 from shifts.models import WatchPeriod
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
-from users.deputy_seats import seat_scope
+from users.deputy_seats import seat_holder, seat_scope
 from users.watch_rules import lock_watch_rules_for_placement
 from users.newcomers import newcomer_labels
 from users.models import AdminActionLog, Employee, EmployeeAccess, ProductionSpecialization, Role, TemporaryWorkTransfer
@@ -48,15 +48,15 @@ from rotations.arrival_roster_routing import deputy_arrival_roster_routing_queue
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, crew_equipment_number
 from .crew_search import placement_people_index, placement_shift_conflicts
+from .crew_permissions import PlacementWatches, READ_ONLY_MESSAGE, require_current_crew
 from .crew_shift_swap import swap_crew_shifts
 from .crew_watch_swap import (
-    can_view_return, open_watch_draft, pending_handover, preview_watch_swap, saved_crew, saved_handover,
+    can_view_return, open_watch_draft, preview_watch_swap, saved_crew,
     swap_crew_watches,
 )
 from .housing_crew import (
-    can_open_housing_crew, can_transfer_housing_crew, check_housing_member, get_housing_workspace,
+    _owns_housing_crew, can_open_housing_crew, can_transfer_housing_crew, check_housing_member, get_housing_workspace,
     housing_roster, housing_roster_with_extensions, housing_crew_url, housing_watch_preview,
-    housing_workspaces,
     transfer_housing_watch,
 )
 from .deputy_scope import ALL_BRIGADES, _deputy_brigades, _deputy_extensions, _in_deputy_roster
@@ -644,8 +644,8 @@ def _crew_category_navigation(work_date, *, housing=None):
     return categories
 
 
-def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=None):
-    from settlement.watch_arrival_transfer import watch_publication_context
+def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=None, watches=None):
+    from settlement.watch_arrival_transfer import transferred_project, watch_publication_context
 
     housing = plan.housing_preparation if plan and plan.housing_preparation_id else None
     member_ids, confirmed, extensions = housing_roster_with_extensions(housing) if housing else (None, set(), {})
@@ -694,6 +694,20 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
     returning = saved_slots is not None
     if returning:
         slots = saved_slots
+    watch_read_only = False
+    project = None
+    if not (returning or for_export):
+        if housing:
+            watch_read_only = not _owns_housing_crew(deputy, housing)
+        elif plan.status == CrewPlanStatus.DRAFT:
+            watches = watches or PlacementWatches.load()
+            project = transferred_project(plan) if plan.pk else None
+            watch_read_only = not watches.can_edit_draft(deputy, project=project, work_date=plan.work_date)
+            if watch_read_only:
+                brigades = seat_scope(watches.current_seat)
+    if watch_read_only:
+        # Project inherited crews without opening or synchronizing another watch's draft.
+        slots = crew_export_slots(plan, slots)
     if for_export:
         slots = [slot for slot in crew_export_slots(plan, slots) if slot.equipment.is_own]
         if not slots:
@@ -704,7 +718,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
         for employee_id in (slot.employee_id, slot.secondary_employee_id, slot.reported_employee_id)
         if employee_id
     }
-    if not housing and not for_export and not returning:
+    if not housing and not for_export and not returning and not watch_read_only:
         expire_due_temporary_work_transfers()
     eligible_employee_ids = eligible_crew_employee_ids(plan.role.code)
     secondary_eligible_employee_ids = _secondary_eligible_employee_ids(plan.role.code, eligible_employee_ids)
@@ -713,7 +727,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
     other_bookings = {} if plan.status == CrewPlanStatus.SUPERSEDED else crew_bookings_on_other_equipment(plan)
     other_role_assignment_employee_ids = set(other_bookings)
     today = production_work_date()
-    watch_publication = None if housing or for_export or returning else watch_publication_context(plan)
+    watch_publication = watch_publication_context(plan, draft=project) if project else None
     editable = plan.status == CrewPlanStatus.DRAFT and (
         plan.work_date >= today or watch_publication and today.isoformat() <= watch_publication['ends_on']
     )
@@ -723,8 +737,8 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
     if housing:
         editable = housing.state != housing.State.ARCHIVED and plan.preparation_transferred_at is None
         can_publish = can_transfer_housing_crew(plan, housing, today) and bool(assigned_employee_ids)
-    if for_export:
-        editable = False  # Printed rows need no picker, transfer forms, or online presence.
+    if for_export or watch_read_only:
+        editable = False
     eligible_employees = []
     transfer_candidates = []
     factual_candidates = []
@@ -785,12 +799,14 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
         slot_map[(slot.equipment_id, slot.shift_type)] = slot
 
     payload_employee_ids = set(assigned_employee_ids)
-    if not for_export:
+    if not for_export and not watch_read_only:
         payload_employee_ids.update(all_eligible_employee_ids)
     payload_employee_ids.update(employee.id for employee in transfer_candidates)
     payload_employee_ids.update(employee.id for employee in factual_candidates)
     if not housing and deputy and not for_export and not returning:
-        extensions = _deputy_extensions(deputy, plan.work_date, employee_ids=payload_employee_ids, include_clerk=True)
+        # A visitor sees the same extension badges as the receiving deputy.
+        leader = seat_holder(watches.current_seat) if watch_read_only else deputy
+        extensions = _deputy_extensions(leader, plan.work_date, employee_ids=payload_employee_ids, include_clerk=True)
     newcomers = {} if for_export else newcomer_labels(employee_ids=payload_employee_ids)
     profiles = watch_profiles_on_date(plan.work_date, payload_employee_ids)
     if brigades != ALL_BRIGADES:
@@ -1056,18 +1072,19 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
             'version': plan.version,
             'revision': plan.revision,
             'editable': bool(editable),
+            'watch_read_only': watch_read_only,
             'watch_publication': watch_publication,
             'housing_preparation': housing.pk if housing else None,
             'unconfirmed': sorted((visible_ids & member_ids) - confirmed) if housing else [],
             'arrival_revision': housing.revision if housing else None,
             'arrival_url': reverse('deputy_arrival_decision', args=[housing.pk])
-                           if housing and housing.state == housing.State.DRAFT else '',
+                           if editable and housing and housing.state == housing.State.DRAFT else '',
             'housing_state': housing.state if housing else '',
             'preparation_transferred': bool(plan.preparation_transferred_at),
             'status': plan.status,
             'work_date': plan.work_date.isoformat(),
             'work_date_label': plan.work_date.strftime('%d.%m.%Y'),
-            'updated_at_label': timezone.localtime(plan.updated_at).strftime('%H:%M'),
+            'updated_at_label': timezone.localtime(plan.updated_at).strftime('%H:%M') if plan.updated_at else '',
         },
         'role': {
             'code': plan.role.code,
@@ -1079,7 +1096,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
         'brigades': brigades,
         'brigade_filters': brigade_filters,
         'categories': _crew_category_navigation(plan.work_date, housing=housing),
-        'endpoints': {} if returning else {
+        'endpoints': {} if returning or watch_read_only else {
             'slot': reverse('deputy_mining_manager_slot'),
             'swap_shifts': reverse('deputy_mining_manager_swap_shifts') if (
                 editable and (housing or plan.work_date >= today and not watch_publication)
@@ -1347,18 +1364,41 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
     requested_plan_id = request.GET.get('plan', '').strip()
     housing_key = request.GET.get('housing', '')
     return_key = request.GET.get('return_for', '')
-    housing = get_housing_workspace(access, housing_key) if housing_key and not requested_plan_id else None
-    active_housing, next_housing = housing_workspaces()
-    receipt = saved_handover(active_housing)
+    role = _role_from_request(request)
+    shift_changes = request.GET.get('watch_shift_changes') == '1'
+    plan = None
+    if selected_date == today and not (return_key or housing_key or requested_plan_id or shift_changes):
+        # Even opening an editable board may create a draft or synchronize its seats.
+        with transaction.atomic():
+            watches = PlacementWatches.load(lock=True)
+            daily = CrewPlan.objects.filter(
+                work_date=selected_date, role=role, status=CrewPlanStatus.DRAFT,
+            ).first()
+            project = transferred_project(daily) if daily else None
+            if watches.can_edit_draft(access.employee, project=project, work_date=selected_date):
+                plan, _ = get_or_create_crew_draft(work_date=selected_date, role=role, actor=access.employee)
+            else:
+                plan = daily or CrewPlan(work_date=selected_date, role=role)
+    else:
+        watches = PlacementWatches.load()
+    active_housing, next_housing, receipt = watches.active, watches.upcoming, watches.receipt
+    housing = None
+    if housing_key and not requested_plan_id:
+        # Only the visible next watch has a shared preview. The editor, personnel
+        # directory, Excel and transfer endpoints still require the incoming seat.
+        preview = next((board for board in (next_housing, active_housing if watches.awaiting_swap else None)
+                        if board and str(board.pk) == housing_key), None)
+        housing = preview or get_housing_workspace(access, housing_key)
     if return_key and (not receipt or str(active_housing.pk) != return_key or housing_key or requested_plan_id
                        or not can_view_return(access.employee, active_housing)):
         raise Http404
     if receipt and housing == active_housing:
         if data_only:
             return JsonResponse({'error': 'Вахты уже поменялись. Обновите расстановку.'}, status=409)
-        return redirect(housing_crew_url(_role_from_request(request).code))
-    if request.GET.get('watch_shift_changes') == '1':
-        if return_key:
+        return redirect(housing_crew_url(role.code))
+    if shift_changes:
+        if return_key or not (can_open_housing_crew(access, housing) if housing
+                              else watches.can_edit_current(access.employee)):
             return JsonResponse({'rows': [], 'conflicts': [], 'housing_conflicts': []})
         rows = [] if housing else watch_shift_changes_for_display(selected_date, brigades=watch_scope)
         conflicts = placement_shift_conflicts(today, rows) if selected_date == today and not requested_plan_id else []
@@ -1367,14 +1407,18 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             not requested_plan_id and (housing or selected_date == today)
         ) else []
         return JsonResponse({'rows': rows, 'conflicts': conflicts, 'housing_conflicts': issues})
-    role = _role_from_request(request)
     saved_slots = None
     if return_key:
         plan, saved_slots = saved_crew(active_housing, receipt, access.employee, role)
         selected_date = plan.work_date
     elif housing:
         selected_date = housing.arrival_from
-        plan = open_watch_draft(housing, role=role, actor=access.employee, previous=active_housing)
+        if can_open_housing_crew(access, housing):
+            plan = open_watch_draft(housing, role=role, actor=access.employee, previous=active_housing)
+        else:
+            plan = housing.crew_plans.filter(role=role).first() or CrewPlan(
+                role=role, work_date=selected_date, housing_preparation=housing, status=CrewPlanStatus.PREPARATION,
+            )
     elif requested_plan_id:
         plan = get_object_or_404(
             CrewPlan.objects.filter(
@@ -1384,11 +1428,9 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             id=requested_plan_id,
         )
         selected_date = plan.work_date
-    elif selected_date == today:
-        plan, _ = get_or_create_crew_draft(work_date=selected_date, role=role, actor=access.employee)
     elif selected_date > today:
         plan = CrewPlan.objects.filter(work_date=selected_date, role=role, status=CrewPlanStatus.DRAFT).first()
-    else:
+    elif selected_date < today:
         plan = (
             CrewPlan.objects
             .filter(work_date=selected_date, role=role, status=CrewPlanStatus.PUBLISHED)
@@ -1398,7 +1440,7 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
         transferred = CrewPlan.objects.filter(work_date=selected_date, role=role, status=CrewPlanStatus.DRAFT).first()
         if transferred and transferred_project(transferred):
             plan = transferred
-    payload = build_crew_plan_payload(plan, deputy=access.employee, saved_slots=saved_slots)
+    payload = build_crew_plan_payload(plan, deputy=access.employee, saved_slots=saved_slots, watches=watches)
     if return_key:
         payload['plan']['return_for'] = return_key
         for category in payload['categories']:
@@ -1410,29 +1452,18 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
     if data_only:
         return JsonResponse({'payload': payload, 'access_id': access.pk,
                              'current_date': production_work_date().isoformat()})
-    # Housing may have switched earlier than the deputy's working drafts.
-    awaiting_swap = active_housing and not receipt and (
-        pending_handover(active_housing) or (
-            (housing == active_housing or not next_housing)
-            and not active_housing.crew_plans.filter(preparation_transferred_at__isnull=False).exists()
-        )
-    )
-    if active_housing:
-        current_deputy_name = active_housing.watch_leader_name(incoming=not awaiting_swap, short=True)
-    else:
-        current_deputy_name = next_housing.watch_leader_name(incoming=False, short=True) if next_housing else ''
+    awaiting_swap = watches.awaiting_swap
+    current_deputy_name = watches.current_name
+    watch_read_only = bool(payload['plan'] and payload['plan'].get('watch_read_only'))
     source_board = housing or (active_housing if awaiting_swap else next_housing)
     other_board = next_housing if source_board == active_housing else (active_housing if awaiting_swap else None)
     return_name = active_housing.watch_leader_name(incoming=False, short=True) if receipt else ''
     return_url = housing_crew_url(role.code) + f'&return_for={active_housing.pk}' if (
         receipt and can_view_return(access.employee, active_housing)
     ) else ''
-    source_url = housing_crew_url(role.code, board=source_board) if (
-        source_board and can_open_housing_crew(access, source_board)
-    ) else ''
-    other_url = housing_crew_url(role.code, board=other_board) if (
-        other_board and can_open_housing_crew(access, other_board)
-    ) else ''
+    can_exchange = bool(source_board and can_open_housing_crew(access, source_board))
+    source_url = housing_crew_url(role.code, board=source_board) if source_board else ''
+    other_url = housing_crew_url(role.code, board=other_board) if other_board else ''
     return render(
         request,
         'assignments/deputy_mining_manager_placement.html',
@@ -1444,11 +1475,11 @@ def deputy_mining_manager_placement_view(request, *, data_only=False):
             'current_production_date': production_work_date(),
             'housing': housing, 'current_deputy_name': current_deputy_name,
             'return_name': return_name, 'return_url': return_url, 'returning': bool(return_key),
-            'source_board': source_board, 'source_placement_url': source_url,
+            'source_board': source_board, 'source_placement_url': source_url, 'can_exchange': can_exchange,
             'other_board': other_board, 'other_placement_url': other_url,
             'current_placement_url': housing_crew_url(role.code),
-            'placement_snapshot': bool(requested_plan_id),
-            'watch_shift_changes': [] if housing or return_key else watch_shift_changes_for_display(selected_date, brigades=watch_scope),
+            'placement_snapshot': bool(requested_plan_id), 'watch_read_only': watch_read_only,
+            'watch_shift_changes': [] if housing or return_key or watch_read_only else watch_shift_changes_for_display(selected_date, brigades=watch_scope),
             'watch_shift_viewer': 'deputy',
         },
     )
@@ -1536,6 +1567,8 @@ def deputy_mining_manager_import_view(request):
     access = deputy_access_from_request(request)
     if not access:
         return redirect('role_home')
+    if not PlacementWatches.load(lock=request.method == 'POST').can_edit_current(access.employee):
+        raise PermissionDenied(READ_ONLY_MESSAGE)
     work_date = production_work_date()
     context = {'access': access, 'work_date': work_date}
     status = 200
@@ -1618,6 +1651,8 @@ def _json_payload(request):
 def _validation_response(error):
     code = getattr(error, 'code', '') or ''
     status = 409 if code in {'stale_version', 'stale_baseline', 'plan_work_date_closed'} else 400
+    if code == 'watch_read_only':
+        status = 403
     messages = getattr(error, 'messages', None) or [str(error)]
     return JsonResponse({'ok': False, 'error': messages[0], 'code': code}, status=status)
 
@@ -1663,7 +1698,6 @@ def deputy_arrival_decision(request, board_id):
 @deputy_seat_transaction
 def deputy_mining_manager_slot_view(request):
     from settlement.watch_arrival_transfer import transferred_project
-    from settlement.watch_arrival_scope import deputy_can_access_draft
 
     access = deputy_access_from_request(request)
     if not access:
@@ -1678,8 +1712,8 @@ def deputy_mining_manager_slot_view(request):
         brigades = _deputy_brigades(access.employee)
         housing = plan.housing_preparation_id
         watch = None if housing else transferred_project(plan)
-        if watch and not deputy_can_access_draft(watch, brigades):
-            raise ValidationError('Нет доступа к проекту этой бригады.')
+        if not housing:
+            require_current_crew(access.employee, project=watch, work_date=plan.work_date)
 
         def validate_new_employee(candidate, work_date):
             scope = _deputy_brigades(access.employee)
@@ -1739,6 +1773,8 @@ def deputy_mining_manager_swap_shifts_view(request):
         if not isinstance(payload, dict) or type(payload.get('preview')) is not bool:
             raise ValidationError('Обновите страницу и повторите действие.')
         plan = get_object_or_404(CrewPlan, id=payload.get('plan_id'))
+        if not plan.housing_preparation_id:
+            require_current_crew(access.employee)
         preview = payload['preview']
         result = swap_crew_shifts(
             plan=plan, expected_version=int(payload.get('expected_version')), access=access,
@@ -1794,6 +1830,7 @@ def deputy_mining_manager_publish_view(request):
             return JsonResponse({'ok': True, 'payload': {
                 'placement_redirect': housing_crew_url(plan.role.code),
             }})
+        require_current_crew(access.employee)
         watch = transferred_project(plan)
         if watch:
             publish_transferred_watch(
@@ -1839,6 +1876,7 @@ def deputy_mining_manager_temporary_transfer_request_view(request):
         return JsonResponse({'ok': False, 'error': 'Недостаточно прав.'}, status=403)
     try:
         payload = _json_payload(request)
+        require_current_crew(access.employee)
         plan = get_object_or_404(
             CrewPlan.objects.select_related('role'),
             id=payload.get('plan_id'),

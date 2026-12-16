@@ -10,6 +10,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
+from assignments.crew_permissions import PlacementWatches, READ_ONLY_MESSAGE
 from assignments.models import CrewOffEquipment, CrewPlan, CrewPlanStatus
 from assignments.off_equipment import BLOCKING_STATUSES, validate_off_equipment_assignment
 from assignments.services import (
@@ -118,12 +119,15 @@ def crew_transfer_preview(draft):
 
 @transaction.atomic
 def transfer_crew_drafts(*, project_id, revision, access, brigades):
+    watches = PlacementWatches.load(lock=True)
     draft = _approved_revision(project_id, revision, lock=True)
     actor, access = _locked_deputy_publish_access(actor_access=access, actor=access.employee)
     if not deputy_can_access_draft(draft, brigades):
         raise ValidationError('Нет доступа к проекту этой бригады.')
     validate_approved_project(draft)
     work_date = default_transfer_date(draft)
+    if work_date <= production_work_date() and not watches.can_edit_current(actor):
+        raise ValidationError(READ_ONLY_MESSAGE, code='watch_read_only')
     receipts = draft.decisions.get(TRANSFER_RECEIPTS, {})
     if receipt := watch_transfer_receipt(draft):
         ids = receipt['plans']
@@ -177,8 +181,7 @@ def transferred_project(plan):
     )
 
 
-def watch_publication_context(plan):
-    draft = transferred_project(plan)
+def watch_publication_context(plan, *, draft):
     if not draft or plan.status != CrewPlanStatus.DRAFT:
         return None
     receipt = watch_transfer_receipt(draft)

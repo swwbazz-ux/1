@@ -17,7 +17,7 @@ from rotations.employee_watch_profile_changes import apply_employee_watch_profil
 from shifts.brigade_phase_calendar import create_watch_period_brigade_phase_draft, confirm_watch_period_brigade_phase_version
 from rotations.timekeeper_auth import start_timekeeper_app_session
 from shifts.models import WatchPeriod
-from users.models import Employee, EmployeeAccess, PersonnelPosition, WorkSchedule
+from users.models import DeputySeat, Employee, EmployeeAccess, PersonnelPosition, WorkSchedule
 
 from .models import EmployeeBedOccupancy, PhysicalBed, PhysicalRoom, SettlementResident, SettlementBedReserve, WatchArrivalApproval, WatchArrivalDraft
 from .test_arrival_roster_cohort_readiness import ArrivalRosterCohortReadinessTests as CalendarFixture
@@ -492,6 +492,30 @@ class WatchArrivalTests(TestCase):
         slot.refresh_from_db()
         self.assertIsNone(slot.employee_id)
         self.assertEqual(CrewPlan.objects.filter(work_date=self.target.starts_on).count(), 1)
+
+    def test_two_deputies_edit_only_their_own_transferred_brigade_project(self):
+        draft = self.approve_returning()
+        other = self._employee('Другой заместитель')
+        DeputySeat.objects.update_or_create(code='a', defaults={'employee': other})
+        access = EmployeeAccess.objects.create(
+            employee=other, role=self.deputy_role, access_code='qa-other', status=EmployeeAccess.Status.ACTIVATED,
+        )
+        deputy, visitor = self.login(self.deputy_access), self.login(access)
+        url, data = self.transfer_request(draft)
+        moved = deputy.post(url, data)
+        self.assertEqual(moved.status_code, 302)
+        owner = deputy.get(moved.url).context['planning_payload']
+        preview = visitor.get(moved.url).context['planning_payload']
+        self.assertTrue(owner['plan']['editable'])
+        self.assertFalse(preview['plan']['editable'])
+        self.assertEqual(preview['endpoints'], {})
+        change = {
+            'plan_id': owner['plan']['id'], 'expected_version': owner['plan']['version'],
+            'equipment_id': self.trucks[0].pk, 'shift_type': 'night',
+        }
+        slot = reverse('deputy_mining_manager_slot')
+        self.assertEqual(visitor.post(slot, change, content_type='application/json').status_code, 403)
+        self.assertEqual(deputy.post(slot, change, content_type='application/json').status_code, 200)
 
     def test_crew_transfer_conflict_and_replaced_roster_do_not_overwrite(self):
         draft = self.approve_returning()

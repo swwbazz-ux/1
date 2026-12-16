@@ -83,7 +83,9 @@ window.deputyPlacementPhone = function (root, shell) {
         const active = media.matches;
         open("");
         document.body.classList.toggle("deputy-phone-layout", active);
-        for (const toggle of toggles) toggle.hidden = !active;
+        for (const toggle of toggles) {
+            toggle.hidden = !active || (toggle.dataset.phoneToggle === "people" && root.hasAttribute("data-deputy-snapshot"));
+        }
         // Move the existing controls, preserving all listeners and in-flight requests.
         for (const {element, anchor} of groups) {
             if (active) {

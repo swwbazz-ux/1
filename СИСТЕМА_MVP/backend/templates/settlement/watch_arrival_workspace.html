@@ -86,6 +86,8 @@
               {% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
               <button class="admin-button" name="action" value="revise">Начать пересмотр</button>
             </form>
+          {% elif transfer_read_only %}
+            <p>Действующая расстановка доступна только для просмотра.</p>
           {% elif workspace == 'deputy' and transfer_date <= draft.target.ends_on %}
             <form method="post" class="watch-arrival-form">
               {% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}">
