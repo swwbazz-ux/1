@@ -88,7 +88,7 @@ function fakeElement(tagName) {
     return node;
 }
 
-function loadSettingsRuntime() {
+function loadSettingsRuntime(fetch = () => {}) {
     const selectors = [
         "[data-gd-detail-settings]", "[data-gd-detail-settings-title]",
         "[data-gd-detail-settings-hint]", "[data-gd-detail-settings-status]",
@@ -107,7 +107,7 @@ function loadSettingsRuntime() {
         },
     };
     const window = {setTimeout() {}};
-    vm.runInNewContext(SETTINGS_SOURCE, {window, document, fetch() {}}, {filename: SETTINGS_PATH});
+    vm.runInNewContext(SETTINGS_SOURCE, {window, document, fetch}, {filename: SETTINGS_PATH});
     return {window, nodes};
 }
 
@@ -188,6 +188,57 @@ test("detail settings presenter renders work fields and destination rows indepen
 
     settings.reset();
     assert.equal(nodes.get("[data-gd-detail-settings]").hidden, true);
+});
+
+test("ответ сохранения и таймер закрытия применяются только к исходному открытию карточки", async () => {
+    let token = 1, closed = 0, wake = 0, finish;
+    const timers = [];
+    const {window, nodes} = loadSettingsRuntime(() => new Promise(resolve => { finish = resolve; }));
+    window.setTimeout = callback => timers.push(callback);
+    window.AppRealtime = {wake: () => wake++};
+    const settings = window.createDispatcherDetailSettings({
+        detailLayer: {dataset: {gdSettingsUrl: "/complex/5/"}},
+        getShiftOpen: () => true,
+        getRequestToken: () => token,
+        closeEquipmentCard: () => closed++,
+    });
+    const draft = {
+        editable: true, rock_type_id: 7, rock_types: [{id: 7, name: "Порода"}],
+        dump_points: [{id: 1, name: "Отвал"}], destinations: [{dump_point_id: 1}],
+        loading_horizon: "135",
+    };
+    const ok = {ok: true, contract: "dispatcher-equipment-settings-v2", settings: draft};
+    const save = nodes.get("[data-gd-setting-save]");
+    const status = nodes.get("[data-gd-detail-settings-status]");
+    const horizon = nodes.get("[data-gd-setting-horizon]");
+    const click = save.listeners.get("click");
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    settings.render(draft);
+    click();
+    token++;
+    settings.render({...draft, loading_horizon: "210"});
+    finish({ok: true, json: async () => ok});
+    await flush();
+    assert.equal(horizon.value, "210");
+    assert.equal(status.textContent, "");
+    assert.equal(wake, 1);
+    assert.equal(timers.length, 0);
+    for (const json of [async () => { throw new SyntaxError("HTML"); }, async () => ({ok: true})]) {
+        click();
+        finish({ok: true, json});
+        await flush();
+        assert.match(status.textContent, /Не удалось/);
+        assert.equal(horizon.value, "210");
+        assert.equal(save.disabled, false);
+        assert.equal(timers.length, 0);
+    }
+    click();
+    finish({ok: true, json: async () => ok});
+    await flush();
+    assert.equal(status.textContent, "Настройки сохранены");
+    token++;
+    timers.shift()();
+    assert.equal(closed, 0);
 });
 
 function optionValues(select) {

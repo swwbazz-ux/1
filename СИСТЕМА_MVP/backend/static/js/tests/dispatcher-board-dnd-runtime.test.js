@@ -307,8 +307,14 @@ test("палец двигает саму карточку за точку зах
         truck.dispatch(type, {target: truck, touches, changedTouches: [point]});
     }
     touch("touchstart", 120);
+    assert.equal(truck.classList.contains("dispatcher-touch-pending"), true);
     touch("touchend", 120);
+    assert.equal(truck.classList.contains("dispatcher-touch-pending"), false);
     assert.equal(slot, undefined);
+    touch("touchstart", 120);
+    hold();
+    touch("touchend", 120);
+    assert.equal(harness.posts.length, 0);
     touch("touchstart", 120);
     hold();
     assert.equal(slot.className, "dispatcher-touch-slot");
@@ -394,8 +400,16 @@ test("самосвал из комплекса возвращается в га�
     const harness = createHarness({postResult: {assignment_state_id: 54}});
 
     bind(harness, {drags: [truck], truckGarageDrops: [garage]});
+    harness.board.classList.add("is-truck-garage-empty");
     truck.dispatch("dragstart", {dataTransfer: dataTransfer()});
+    assert.equal(harness.board.classList.contains("is-truck-dragging"), true);
+    garage.contains = child => child === truck;
+    garage.dispatch("dragenter");
+    garage.dispatch("dragleave", {relatedTarget: truck});
+    assert.equal(garage.classList.contains("dispatcher-drop-target"), true);
     garage.dispatch("drop");
+    truck.dispatch("dragend");
+    assert.equal(harness.board.classList.contains("is-truck-dragging"), false);
     await flush();
 
     assert.equal(harness.confirmations.length, 0);
@@ -484,10 +498,19 @@ test("снятие всего комплекса требует подтверж
     const harness = createHarness({autoConfirm: false, postResult: {assignment_state_ids: {19: 61}}});
 
     bind(harness, {drags: [complex], truckGarageDrops: [garage]});
+    complex.dataset.truckTransferStates = "{}";
+    assert.equal(harness.dnd.placeTile(complex, garage), false);
+    complex.dataset.truckTransferStates = '{"19":"60"}';
+    complex.dataset.dispatcherDrop = "complex";
+    complex.contains = node => node === truck;
+    truck.dataset.dispatcherDrag = "truck";
+    assert.equal(harness.dnd.placeTile(truck, complex), false);
     complex.dispatch("dragstart", {dataTransfer: dataTransfer()});
     garage.dispatch("drop");
     assert.equal(harness.posts.length, 0);
     assert.equal(harness.confirmations.length, 1);
+    complex.dataset.truckTransferStates = '{"19":"70","20":"71"}';
+    truck.dataset.haulAssignmentStateId = "70";
 
     harness.confirmations[0].action();
     await flush();

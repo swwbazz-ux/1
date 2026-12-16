@@ -557,15 +557,6 @@ def touch_application_session(
             evidence=connection_evidence,
         )
         return True
-    cache.set(
-        cache_key,
-        marker,
-        (
-            BACKGROUND_HEARTBEAT_WRITE_INTERVAL_SECONDS
-            if presence_kind == PRESENCE_BACKGROUND
-            else HEARTBEAT_WRITE_INTERVAL_SECONDS
-        ),
-    )
     now = timezone.now()
     defaults = {
         'access': access,
@@ -589,9 +580,25 @@ def touch_application_session(
         app_code=app.role_code,
         evidence=connection_evidence,
     )
-    ActiveApplicationSession.objects.update_or_create(
-        session_key=session_key,
-        defaults=defaults,
+    if app.role_code == 'dispatcher':
+        # При переходе между экранами фон и открытая вкладка пишут одновременно.
+        # Один UPSERT не требует повышать блокировку чтения до записи в SQLite.
+        ActiveApplicationSession.objects.bulk_create(
+            [ActiveApplicationSession(session_key=session_key, **defaults)],
+            update_conflicts=True,
+            unique_fields=['session_key'],
+            update_fields=list(defaults),
+        )
+    else:
+        ActiveApplicationSession.objects.update_or_create(
+            session_key=session_key,
+            defaults=defaults,
+        )
+    cache.set(
+        cache_key,
+        marker,
+        BACKGROUND_HEARTBEAT_WRITE_INTERVAL_SECONDS
+        if presence_kind == PRESENCE_BACKGROUND else HEARTBEAT_WRITE_INTERVAL_SECONDS,
     )
     return True
 

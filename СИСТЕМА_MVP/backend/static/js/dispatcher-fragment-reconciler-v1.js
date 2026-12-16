@@ -153,6 +153,33 @@
             return true;
         }
 
+        function syncDispatcherShiftHeader(currentTopbar, freshTopbar) {
+            // Сохраняем живые часы, поиск и переключатели. Имя и период приходят с сервера.
+            [".dispatcher-command-identity", ".dispatcher-command-context"].forEach(function (selector) {
+                var current = currentTopbar.querySelector(selector);
+                var fresh = freshTopbar.querySelector(selector);
+                if (current && fresh && dispatcherNodeMarkup(current) !== dispatcherNodeMarkup(fresh)) {
+                    current.replaceWith(fresh);
+                }
+            });
+            function actionKey(slot) {
+                var form = slot.querySelector("form");
+                var button = slot.querySelector("button");
+                if (!form || !button) return "";
+                // У формы служебного закрытия идентификатор смены входит в action.
+                // CSRF, введённую причину и метки привязки обработчиков не сравниваем.
+                return JSON.stringify([
+                    form.getAttribute("action"), button.type, button.value, button.dataset.confirm,
+                    button.dataset.confirmDate, button.dataset.confirmTime, button.dataset.confirmPerson
+                ]);
+            }
+            var currentSlot = currentTopbar.querySelector(".dispatcher-shift-slot");
+            var freshSlot = freshTopbar.querySelector(".dispatcher-shift-slot");
+            if (currentSlot && freshSlot && actionKey(currentSlot) !== actionKey(freshSlot)) {
+                currentSlot.replaceWith(freshSlot);
+            }
+        }
+
         function reconcileDispatcherDesktopBoard(currentBoard, freshBoard) {
             if (!currentBoard || !freshBoard) return null;
             var regions = [
@@ -171,6 +198,7 @@
                 return reconcileDispatcherKeyedRegion(currentBoard, freshBoard, definition);
             });
             if (!reconciled) return null;
+            syncDispatcherShiftHeader(currentTopbar, freshTopbar);
             syncDispatcherNodeAttributes(currentBoard, freshBoard);
             return currentBoard;
         }

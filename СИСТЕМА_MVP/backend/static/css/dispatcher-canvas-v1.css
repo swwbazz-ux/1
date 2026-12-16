@@ -13,6 +13,83 @@
    внутри, как и раньше, только в масштабе окна.
    ============================================================================ */
 
+@media screen and (orientation: landscape) and (max-width: 1180px) {
+    .dispatcher-canvas[data-dispatcher-canvas="off"] > .dispatcher-secondary-screen {
+        width: 100%;
+        height: 100dvh;
+        min-height: 0;
+        transform: none;
+        overflow: auto;
+    }
+
+    .dispatcher-secondary-screen .dispatcher-topbar.dispatcher-unified-topbar,
+    .dispatcher-secondary-screen .dispatcher-topbar.dispatcher-unified-topbar .dispatcher-command-header {
+        height: auto;
+        min-height: 0;
+        max-height: none;
+        overflow: visible;
+    }
+
+    .dispatcher-secondary-screen .dispatcher-command-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+    }
+
+    .dispatcher-secondary-screen .dispatcher-command-main {
+        order: -1;
+        flex: 1 1 100%;
+        grid-template-rows: auto auto;
+        padding: 6px 20px 6px 10px;
+        height: auto;
+    }
+
+    .dispatcher-secondary-screen .dispatcher-command-main .dispatcher-nav {
+        width: 100%;
+        display: flex;
+        gap: 4px;
+    }
+
+    .dispatcher-secondary-screen .dispatcher-command-main .dispatcher-nav a {
+        min-width: 0;
+        padding-inline: 5px;
+        flex: 1 1 auto;
+    }
+
+    .dispatcher-secondary-screen .dispatcher-command-identity {
+        flex: 1 1 190px;
+        padding: 6px;
+    }
+
+    .dispatcher-secondary-screen .dispatcher-command-actions {
+        flex: 1 1 320px;
+        padding: 6px;
+        height: auto;
+    }
+
+    .dispatcher-secondary-screen .dispatcher-command-utility {
+        width: 100% !important;
+    }
+
+    .dispatcher-secondary-screen .dispatcher-report-controlbar {
+        display: flex;
+        flex-wrap: wrap;
+    }
+
+    .dispatcher-secondary-screen .dispatcher-report-controlbar > .dispatcher-subnav,
+    .dispatcher-secondary-screen .dispatcher-report-controlbar > .dispatcher-report-controlbar-filters {
+        flex: 1 1 auto;
+        flex-wrap: wrap;
+        width: auto;
+    }
+}
+
+@media screen and (orientation: landscape) and (max-width: 720px) {
+    .dispatcher-secondary-screen .dispatcher-radial-clock {
+        display: none;
+    }
+}
+
 .dispatcher-canvas[data-dispatcher-canvas="on"] {
     position: fixed;
     top: 50%;
@@ -292,9 +369,12 @@
 
 /* Фильтр или трансформация комплекса ограничили бы движение самосвала
    границами комплекса. Координаты поднятой карточки задаёт весь холст. */
+[data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-source {
+    z-index: auto !important;
+}
+
 [data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-source,
 [data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-lift {
-    z-index: 90 !important;
     animation: none !important;
     transform: none !important;
     filter: none !important;
@@ -302,6 +382,7 @@
 }
 
 [data-dispatcher-phone-layout] .dispatcher-board .dispatcher-touch-lift {
+    z-index: 90 !important;
     position: fixed;
     top: 0;
     left: 0;

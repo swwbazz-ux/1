@@ -108,8 +108,6 @@
        В альбомной ориентации минимальная ширина соответствует монитору 16:9. */
     var CANVAS_HEIGHT = 1108;
     var CANVAS_WIDTH_MIN = 1400;
-    var PHONE_HEIGHT = 800;
-    var PHONE_WIDTH_MIN = 1400;
     var phoneBoard = false;
     var visibleViewport = window.visualViewport;
     var overlayFramePending = false;
@@ -162,28 +160,6 @@
         window.requestAnimationFrame(fitVisibleOverlays);
     }
 
-    function fitDispatcherPhoneShell(shell, enabled) {
-        /* innerWidth/innerHeight берутся напрямую: vh/dvh внутри уже
-           уменьшенной transform-ом оболочки давали повторное сжатие и
-           плавающую высоту при появлении системных панелей телефона. */
-        if (!shell) return;
-        if (!enabled) {
-            shell.style.transform = "";
-            shell.style.width = "";
-            return;
-        }
-        var designWidth = Math.max(
-            PHONE_WIDTH_MIN,
-            Math.round(PHONE_HEIGHT * window.innerWidth / window.innerHeight)
-        );
-        var scale = Math.min(
-            window.innerWidth / designWidth,
-            window.innerHeight / PHONE_HEIGHT
-        );
-        shell.style.width = designWidth + "px";
-        shell.style.transform = "scale(" + scale + ")";
-    }
-
     function disableDispatcherCanvas(canvas) {
         canvas.setAttribute("data-dispatcher-canvas", "off");
         canvas.style.removeProperty("--dispatcher-canvas-w");
@@ -196,7 +172,6 @@
     function fitDispatcherCanvas() {
         var canvas = document.querySelector("[data-dispatcher-canvas]");
         if (!canvas) return;
-        var shell = canvas.querySelector(".dispatcher-shell");
         var isMiningMasterMobile = document.body.classList.contains(
             "mining-master-mobile-screen"
         );
@@ -204,23 +179,19 @@
             "(orientation: landscape) and (max-width: 1180px)"
         ).matches;
         phoneBoard = canvas.hasAttribute("data-dispatcher-phone-fit") &&
-            !isMiningMasterMobile && window.matchMedia(
+            !isMiningMasterMobile && (isPhoneLandscape || window.matchMedia(
                 "(pointer: coarse) and (max-width: 1180px) and (max-height: 600px), (pointer: coarse) and (max-width: 600px)"
-            ).matches;
+            ).matches);
         document.documentElement.toggleAttribute("data-dispatcher-phone-layout", phoneBoard);
         scheduleVisibleOverlays();
-        var usePhoneShellFit = isPhoneLandscape
-            && canvas.hasAttribute("data-dispatcher-phone-fit");
         var deputyViewer = canvas.hasAttribute("data-deputy-dispatcher-canvas");
         var deputyNarrow = deputyViewer && window.matchMedia(
             "(max-width: 720px), (max-width: 1000px) and (max-height: 600px)"
         ).matches;
         if (isMiningMasterMobile || deputyNarrow || (!deputyViewer && isPhoneLandscape && !phoneBoard)) {
             disableDispatcherCanvas(canvas);
-            fitDispatcherPhoneShell(shell, usePhoneShellFit && !deputyViewer);
             return;
         }
-        fitDispatcherPhoneShell(shell, false);
         // При повторном входе в мобильный пульт innerWidth до первой
         // отрисовки может включать переполнение ещё не подогнанной доски.
         // Размер корневого окна не зависит от этого переполнения и от зума.

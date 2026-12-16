@@ -11,7 +11,7 @@
 {% block body %}
 {# Холст: экран масштабируется под окно целиком, как пульт (static/js/dispatcher-canvas-v1.js). #}
 <div class="dispatcher-canvas" data-dispatcher-canvas="off">
-<main class="dispatcher-shell dispatcher-analytics-shell" data-dispatcher-theme>
+<main class="dispatcher-shell dispatcher-analytics-shell dispatcher-secondary-screen" data-dispatcher-theme>
     <section class="dispatcher-analytics-board dispatcher-reports-home-board" aria-label="Отчеты диспетчера">
         <header class="dispatcher-topbar dispatcher-unified-topbar">
             {% include "includes/dispatcher_header.html" with dispatcher_nav_active="reports" dispatcher_header_screen="Отчеты и шаблоны" %}

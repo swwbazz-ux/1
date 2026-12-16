@@ -60,9 +60,11 @@ function createHarness({payload = null, unsafeDrag = false, deferredRequests = f
     freshBoard.dataset.dispatcherShiftOpen = "true";
     let activeBoard = currentBoard;
     const pendingRequests = [];
+    const detail = {hidden: true, dataset: {gdActiveCardId: "7"}, querySelector() { return null; }};
     const storage = new Map();
     const calls = {
         request: [],
+        openedCards: [],
         syncShift: 0,
         reset: 0,
         bind: 0,
@@ -86,6 +88,8 @@ function createHarness({payload = null, unsafeDrag = false, deferredRequests = f
         activeElement: null,
         querySelector(selector) {
             if (selector === ".dispatcher-board") return activeBoard;
+            if (this.pendingTouch && selector.includes(".dispatcher-touch-pending")) return {};
+            if (!detail.hidden && selector.includes("[data-gd-equipment-detail]")) return detail;
             if (unsafeDrag && selector.includes(".dispatcher-dragging")) return {};
             return null;
         },
@@ -132,10 +136,10 @@ function createHarness({payload = null, unsafeDrag = false, deferredRequests = f
             calls.syncShift += 1;
             calls.lifecycle.push("sync");
         },
-        getEquipmentCards() { return {}; },
+        getEquipmentCards() { return {7: {id: 7}}; },
         setEquipmentCards() {},
-        getDetailLayer() { return null; },
-        openEquipmentCard() {},
+        getDetailLayer() { return detail; },
+        openEquipmentCard(id) { calls.openedCards.push(id); },
         resetBoardDragSession() {
             calls.reset += 1;
             calls.lifecycle.push("reset");
@@ -149,6 +153,7 @@ function createHarness({payload = null, unsafeDrag = false, deferredRequests = f
     });
     return {
         runtime,
+        detail,
         window,
         body,
         currentBoard,
@@ -189,6 +194,40 @@ test("активный drag откладывает fragment и не сбрасы
     assert.equal(harness.calls.request.length, 0);
     assert.equal(harness.calls.reset, 0);
     assert.equal(harness.calls.bind, 0);
+});
+
+test("ожидание захвата пальцем блокирует и новый запрос, и уже летящий фрагмент", async () => {
+    const h = createHarness({deferredRequests: true});
+    const event = {version: 11, events: [{type: "assignment_changed"}]};
+    const pending = h.runtime.applyOperationalStateRefresh(event);
+    h.window.document.pendingTouch = true;
+    h.resolveRequest(0, {version: 11, html: "new"});
+    assert.equal((await pending).deferred, true);
+    assert.equal((await h.runtime.applyOperationalStateRefresh(event)).reason, "dispatcher_busy");
+    assert.equal(h.calls.request.length, 1);
+    assert.equal(h.calls.reset, 0);
+    assert.equal(h.body.dataset.operationalStateVersion, "10");
+    h.window.document.pendingTouch = false;
+    const retry = h.runtime.applyOperationalStateRefresh(event);
+    h.resolveRequest(1, {version: 11, html: "new"});
+    assert.equal((await retry).applied, true);
+    assert.equal(h.activeBoard(), h.newBoard);
+});
+
+test("медленный ответ сохраняет последнюю прокрутку гаража и не открывает заново закрытую карточку", async () => {
+    const h = createHarness({deferredRequests: true});
+    const garage = {scrollTop: 10, scrollLeft: 0};
+    const replacement = {scrollTop: 0, scrollLeft: 0};
+    h.currentBoard.querySelector = selector => selector === ".dispatcher-trucks" ? garage : null;
+    h.newBoard.querySelector = selector => selector === ".dispatcher-trucks" ? replacement : null;
+    h.detail.hidden = false;
+    const pending = h.runtime.refreshBoardFromServer({forceFullBoard: true});
+    h.detail.hidden = true;
+    garage.scrollTop = 320;
+    h.resolveRequest(0, {version: 11, html: "new"});
+    assert.equal(await pending, true);
+    assert.deepEqual(h.calls.openedCards, []);
+    assert.equal(replacement.scrollTop, 320);
 });
 
 test("assignment_changed always refreshes the authoritative dispatcher board", async () => {

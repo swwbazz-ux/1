@@ -667,6 +667,51 @@ test("dispatcher fragment reconciliation is keyed by equipment and complex ident
     assert.doesNotMatch(reconcileSource, /currentBoard\.replaceWith/);
 });
 
+test("смена ответственного обновляет имя и права, сохраняя поиск и черновик только для той же смены", () => {
+    const window = {};
+    vm.runInNewContext(RECONCILER_SOURCE, {window});
+    const runtime = window.createDispatcherFragmentReconciler({document: {}});
+    function board(owner, action, day, value = "") {
+        const parts = {};
+        function part(selector, outerHTML) {
+            parts[selector] = {outerHTML, replaceWith(node) {
+                node.replaceWith = this.replaceWith;
+                parts[selector] = node;
+            }};
+            return parts[selector];
+        }
+        part(".dispatcher-command-identity", owner);
+        part(".dispatcher-command-context", day);
+        part(".dispatcher-equipment-search", "31");
+        if (action !== null) {
+            const slot = part(".dispatcher-shift-slot", action + value);
+            slot.draft = value;
+            slot.querySelector = selector => {
+                if (selector === "form" && action) return {getAttribute: () => action};
+                if (selector === "button" && action) return {type: "submit", value: "", dataset: {}};
+                return null;
+            };
+        }
+        const topbar = {querySelector: selector => parts[selector] || null};
+        const region = {attributes: [], querySelectorAll: () => []};
+        return {parts, attributes: [], querySelector: selector => selector === ".dispatcher-topbar" ? topbar : region};
+    }
+    const live = board("А", "/close/1", "День", "Пересменка");
+    const search = live.parts[".dispatcher-equipment-search"];
+    runtime.reconcileBoard(live, board("А", "/close/1", "Ночь"));
+    assert.equal(live.parts[".dispatcher-command-context"].outerHTML, "Ночь");
+    assert.equal(live.parts[".dispatcher-shift-slot"].draft, "Пересменка");
+    runtime.reconcileBoard(live, board("Б", "/close/2", "Ночь"));
+    assert.equal(live.parts[".dispatcher-command-identity"].outerHTML, "Б");
+    assert.equal(live.parts[".dispatcher-shift-slot"].outerHTML, "/close/2");
+    assert.equal(live.parts[".dispatcher-equipment-search"], search);
+    runtime.reconcileBoard(live, board("Б", "", "Ночь"));
+    assert.equal(live.parts[".dispatcher-shift-slot"].outerHTML, "");
+    const viewer = board("А", null, "День");
+    runtime.reconcileBoard(viewer, board("Б", "/close/2", "Ночь"));
+    assert.equal(viewer.parts[".dispatcher-shift-slot"], undefined);
+});
+
 test("one changed truck replaces only that keyed tile", () => {
     const helperNames = [
         "function dispatcherNodeMarkup(node)",
@@ -677,6 +722,7 @@ test("one changed truck replaces only that keyed tile", () => {
         "function syncDispatcherNodeAttributes(currentNode, freshNode)",
         "function dispatcherItemKey(node, keyName, index)",
         "function reconcileDispatcherKeyedRegion(currentBoard, freshBoard, definition)",
+        "function syncDispatcherShiftHeader(currentTopbar, freshTopbar)",
         "function reconcileDispatcherDesktopBoard(currentBoard, freshBoard)",
     ];
     const helpers = helperNames.map((signature) => (
@@ -780,4 +826,40 @@ test("dispatcher downtime close is explicit, direct and never queued offline", (
     assert.match(confirmSource, /будет зафиксирована в отчёте/);
     assert.match(TEMPLATE_SOURCE, /data-gd-detail-downtime-close/);
     assert.match(TEMPLATE_SOURCE, /data-dispatcher-downtime-close-url-template/);
+});
+
+test("завершение простоя не затрагивает другую карточку при смене техники", async () => {
+    const source = ["closeDetailDowntime", "requestDetailDowntimeClose"].map(name =>
+        extractBraceBlock(RUNTIME_SOURCE, "function " + name + "()", name)).join("\n");
+    let confirm, finish, timer, closed = 0, posts = 0;
+    const ctx = {
+        detailLayer: {dataset: {gdDowntimeEventId: "4", gdRequestedVersion: "1"}},
+        equipmentCards: {}, detailRequestToken: 1, detailDowntimeTimer: null,
+        detailDowntimeClose: {}, detailDowntimeResult: {},
+        dispatcherDowntimeCloseUrl: () => "/4/close/", getCsrfToken: () => "",
+        closeEquipmentCard: () => closed++,
+        fetch: () => { posts++; return new Promise(resolve => { finish = resolve; }); },
+        window: {
+            openAppConfirmDialog: (_, callback) => { confirm = callback; },
+            setTimeout: callback => { timer = callback; },
+        },
+    };
+    vm.runInNewContext(source, ctx);
+    ctx.requestDetailDowntimeClose();
+    ctx.detailRequestToken++;
+    confirm();
+    assert.equal(posts, 0);
+    ctx.closeDetailDowntime();
+    ctx.detailRequestToken++;
+    ctx.detailDowntimeClose = {disabled: false, textContent: "Завершить простой"};
+    finish({ok: true, json: async () => ({ok: true})});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ctx.detailDowntimeClose.textContent, "Завершить простой");
+    assert.equal(timer, undefined);
+    ctx.closeDetailDowntime();
+    finish({ok: true, json: async () => ({ok: true})});
+    await new Promise(resolve => setImmediate(resolve));
+    ctx.detailRequestToken++;
+    timer();
+    assert.equal(closed, 0);
 });

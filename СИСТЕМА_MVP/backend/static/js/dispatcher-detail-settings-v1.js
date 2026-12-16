@@ -11,6 +11,7 @@
         var dispatcherShiftIsOpen = options.getShiftOpen || function () { return false; };
         var currentDispatcherBoardVersion = options.getBoardVersion || function () { return 0; };
         var closeEquipmentCard = options.closeEquipmentCard || function () {};
+        var getRequestToken = options.getRequestToken || function () { return 0; };
 
         var detailSettings = document.querySelector("[data-gd-detail-settings]");
         var highlightRequired = detailSettings && detailSettings.dataset.gdRequiredFields !== undefined;
@@ -296,7 +297,8 @@
         }
 
         function saveDetailSettings() {
-            if (!detailLayer || !detailSettingSave) return;
+            if (!detailLayer || !detailSettingSave || detailSettingSave.disabled) return;
+            var requestToken = getRequestToken();
             var url = detailLayer.dataset.gdSettingsUrl || "";
             if (!url) return;
             var destinations = collectDetailDestinations();
@@ -330,21 +332,26 @@
                 })
             }).then(function (response) {
                 return response.json().catch(function () { return {}; }).then(function (payload) {
-                    if (!response.ok) {
+                    if (!response.ok || !payload || payload.ok !== true ||
+                        payload.contract !== "dispatcher-equipment-settings-v2" || !payload.settings) {
                         var error = new Error("settings_request_failed");
-                        error.code = payload.error || "";
+                        error.code = (payload && payload.error) || "";
                         throw error;
                     }
                     return payload;
                 });
             }).then(function (payload) {
-                if (detailSettingsStatus) detailSettingsStatus.textContent = "Настройки сохранены";
-                if (payload && payload.settings) renderDetailSettings(payload.settings);
                 if (global.AppRealtime && typeof global.AppRealtime.wake === "function") {
                     global.AppRealtime.wake("dispatcher_settings_saved");
                 }
-                global.setTimeout(closeEquipmentCard, 650);
+                if (requestToken !== getRequestToken()) return;
+                renderDetailSettings(payload.settings);
+                if (detailSettingsStatus) detailSettingsStatus.textContent = "Настройки сохранены";
+                global.setTimeout(function () {
+                    if (requestToken === getRequestToken()) closeEquipmentCard();
+                }, 650);
             }).catch(function (error) {
+                if (requestToken !== getRequestToken()) return;
                 if (detailSettingsStatus) detailSettingsStatus.textContent = detailSettingsErrorMessage(error && error.code);
                 detailSettingSave.disabled = dispatcherRoleIsReadonly() || !dispatcherShiftIsOpen();
             });

@@ -137,16 +137,17 @@ test("desktop canvas fills the viewport with one proportional transform", () => 
     assert.equal(runtime.shell.style.transform, "");
 });
 
-test("phone landscape uses the control-only 1400x800 shell fit", () => {
-    const runtime = runCanvas({width: 784, height: 336, phone: true});
-    assert.equal(runtime.attributes.get("data-dispatcher-canvas"), "off");
-    assert.equal(runtime.shell.style.width, "1867px");
-    assert.match(runtime.shell.style.transform, /^scale\(0\.4199/);
+test("узкое окно с мышью сохраняет боковые гаражи на том же холсте, что и телефон", () => {
+    const runtime = runCanvas({width: 1024, height: 768, phone: true});
+    assert.equal(runtime.attributes.get("data-dispatcher-canvas"), "on");
+    assert(runtime.rootAttributes.has("data-dispatcher-phone-layout"));
+    assert.equal(runtime.canvas.style.getPropertyValue("--dispatcher-canvas-w"), "1970px");
 
     runtime.state.phone = false;
     runtime.window.innerWidth = 1536;
     runtime.window.innerHeight = 886;
     runtime.listeners.resize[0]();
+    assert.equal(runtime.rootAttributes.has("data-dispatcher-phone-layout"), false);
     assert.equal(runtime.shell.style.width, "");
     assert.equal(runtime.shell.style.transform, "");
     assert.equal(runtime.attributes.get("data-dispatcher-canvas"), "on");

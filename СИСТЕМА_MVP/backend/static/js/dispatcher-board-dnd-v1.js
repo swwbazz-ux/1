@@ -38,6 +38,12 @@
             dragGhost.remove();
             dragGhost = null;
         }
+        function showDropGarages(tile) {
+            var board = getBoard();
+            if (!board) return;
+            if (tile.dataset.dispatcherDrag === "complex") board.classList.add("is-complex-dragging");
+            if (tile.dataset.complexTruck === "true") board.classList.add("is-truck-dragging");
+        }
         function liftTouchTile(session) {
             var tile = session.tile;
             var canvas = tile.closest("[data-dispatcher-canvas]");
@@ -60,8 +66,7 @@
             tile.style.setProperty("--drag-width", rect.width / session.scale + "px");
             tile.style.setProperty("--drag-height", rect.height / session.scale + "px");
             tile.classList.add("dispatcher-dragging", "dispatcher-touch-lift");
-            var board = getBoard();
-            if (board && tile.dataset.dispatcherDrag === "complex") board.classList.add("is-complex-dragging");
+            showDropGarages(tile);
             var origin = tile.getBoundingClientRect();
             session.anchorX = session.x - rect.left + origin.left;
             session.anchorY = session.y - rect.top + origin.top;
@@ -76,6 +81,7 @@
         }
         function resetSession() {
             if (touchDrag) {
+                touchDrag.tile.classList.remove("dispatcher-touch-pending");
                 global.clearTimeout(touchDrag.timer);
                 if (touchDrag.frame) global.cancelAnimationFrame(touchDrag.frame);
                 if (touchDrag.slot) {
@@ -93,7 +99,7 @@
                 draggedTile.classList.remove("dispatcher-dragging");
             }
             var board = getBoard();
-            if (board) board.classList.remove("is-complex-dragging");
+            if (board) board.classList.remove("is-complex-dragging", "is-truck-dragging");
             clearDragGhost();
             draggedTile = null;
             rootDocument.querySelectorAll(".dispatcher-drop-target").forEach(function (target) {
@@ -145,14 +151,18 @@
                     tile.classList.contains("is-assigned") || tile.classList.contains("is-placeholder")) return;
                 var touch = event.changedTouches[0];
                 var session = {tile: tile, id: touch.identifier, x: touch.clientX, y: touch.clientY, target: null};
+                session.startX = session.x;
+                session.startY = session.y;
                 if (touchDrag) resetSession();
                 touchDrag = session;
+                tile.classList.add("dispatcher-touch-pending");
                 session.timer = global.setTimeout(function () {
                     if (!tile.isConnected || !dispatcherShiftIsOpen()) {
                         resetSession();
                         return;
                     }
                     draggedTile = tile;
+                    tile.classList.remove("dispatcher-touch-pending");
                     liftTouchTile(session);
                 }, 260);
             }, {passive: true});
@@ -185,7 +195,9 @@
             tile.addEventListener("touchend", function (event) {
                 var touch = getTouch(event);
                 if (!touch) return;
-                var target = draggedTile === tile && !event.touches.length ? targetAt(touch.clientX, touch.clientY) : null;
+                // Гараж может раскрыться прямо под пальцем. Одно удержание не меняет расстановку.
+                var moved = Math.hypot(touch.clientX - touchDrag.startX, touch.clientY - touchDrag.startY) > 4;
+                var target = draggedTile === tile && moved && !event.touches.length ? targetAt(touch.clientX, touch.clientY) : null;
                 if (draggedTile === tile) event.preventDefault();
                 resetSession();
                 if (target) placeTile(tile, target);
@@ -217,9 +229,8 @@
                 }
                 draggedTile = tile;
                 tile.classList.add("dispatcher-dragging");
-                var board = getBoard();
-                if (board && tile.dataset.dispatcherDrag === "complex") {
-                    board.classList.add("is-complex-dragging");
+                showDropGarages(tile);
+                if (tile.dataset.dispatcherDrag === "complex") {
                     var progress = tile.querySelector(".equipment-progress-complex");
                     if (progress) {
                         dragGhost = progress.cloneNode(true);
@@ -282,6 +293,7 @@
             var kind = tile.dataset.dispatcherDrag;
             var destination = target.dataset.dispatcherDrop;
             if (destination === "complex") {
+                if (tile.dataset.complexTruck === "true" && target.contains && target.contains(tile)) return false;
                 if (target.dataset.loadingSettingsBlocked === "true" && (kind === "complex" || kind === "truck")) {
                     return false;
                 }
@@ -292,7 +304,11 @@
                 return kind === "excavator" || (kind === "truck" && Boolean(target.dataset.equipmentId));
             }
             if (destination === "excavator-garage") return kind === "complex";
-            return destination === "truck-garage" && (kind === "complex" || tile.dataset.complexTruck === "true");
+            if (destination !== "truck-garage") return false;
+            if (kind !== "complex") return tile.dataset.complexTruck === "true";
+            return tile.dataset.truckTransferStates
+                ? tile.dataset.truckTransferStates !== "{}"
+                : Object.keys(collectComplexAssignmentStates(tile)).length > 0;
         }
 
         function placeTile(tile, target) {
@@ -358,7 +374,11 @@
                 return true;
             }
             var name = (tile.dataset.equipmentName || "комплекс").trim();
-            var truckCount = tile.querySelectorAll("[data-complex-truck='true']").length;
+            // Состав должен совпадать с тем, который диспетчер видел при подтверждении.
+            // Временно работающие под чужим ковшом машины остаются в штатной расстановке.
+            var assignmentStates = tile.dataset.truckTransferStates
+                ? JSON.parse(tile.dataset.truckTransferStates) : collectComplexAssignmentStates(tile);
+            var truckCount = Object.keys(assignmentStates).length;
             if (destination === "excavator-garage") {
                 requestDispatcherDesktopDangerConfirmation({
                     title: "Расформировать комплекс?",
@@ -370,7 +390,7 @@
                             excavator_id: tile.dataset.equipmentId,
                             zone: "inactive",
                             expected_zone: "active",
-                            expected_assignment_states: collectComplexAssignmentStates(tile)
+                            expected_assignment_states: assignmentStates
                         }, { queueOnNetworkFailure: false }).then(function (response) {
                             return refreshDesktopBoardAfterStructuralAction(response, function () {
                                 applyHaulAssignmentStates(response, tile);
@@ -389,7 +409,7 @@
                         dispatcherPost(dispatcherAssignTruckUrl, {
                             action: "release_complex",
                             excavator_id: tile.dataset.equipmentId,
-                            expected_assignment_states: collectComplexAssignmentStates(tile)
+                            expected_assignment_states: assignmentStates
                         }, { queueOnNetworkFailure: false }).then(function (response) {
                             if (response && !response.queued && tile.dataset.truckTransferStates) {
                                 tile.dataset.truckTransferStates = "{}";
@@ -405,12 +425,15 @@
         function bindDropTarget(target) {
             if (!target || target.dataset.dispatcherDropBound === "true") return;
             target.dataset.dispatcherDropBound = "true";
-            target.addEventListener("dragover", function (event) {
+            function highlightDrop(event) {
                 if (!canPlaceTile(draggedTile, target)) return;
                 event.preventDefault();
                 target.classList.add("dispatcher-drop-target");
-            });
-            target.addEventListener("dragleave", function () {
+            }
+            target.addEventListener("dragenter", highlightDrop);
+            target.addEventListener("dragover", highlightDrop);
+            target.addEventListener("dragleave", function (event) {
+                if (event.relatedTarget && target.contains(event.relatedTarget)) return;
                 target.classList.remove("dispatcher-drop-target");
             });
             target.addEventListener("drop", function (event) {

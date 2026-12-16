@@ -4674,6 +4674,35 @@ body.management-dynamics-chart-modal-open {
     display: none;
 }
 
+.dispatcher-board.is-truck-garage-empty:is(.is-truck-dragging, .is-complex-dragging) .dispatcher-right {
+    display: block;
+    justify-self: end;
+    width: calc(var(--gd-truck-slot-w) + 14px);
+    z-index: 75;
+}
+
+/* До края холста остаются 8px отступа. Они тоже принимают сброс. */
+.dispatcher-board:is(.is-truck-dragging, .is-complex-dragging) {
+    overflow: clip;
+    overflow-clip-margin: 8px;
+}
+
+.dispatcher-board:is(.is-truck-dragging, .is-complex-dragging) .dispatcher-truck-garage {
+    margin-right: -8px;
+    padding-right: 14px;
+}
+
+.dispatcher-board.is-complex-dragging .dispatcher-excavator-garage {
+    margin-left: -8px;
+    padding-left: 14px;
+}
+
+.dispatcher-board.is-truck-garage-empty .dispatcher-trucks {
+    border: 2px dashed var(--gd-cyan);
+    border-radius: 6px;
+    background: url("../img/equipment/truck-gray.png") center 12px / 75% auto no-repeat;
+}
+
 .dispatcher-garage-panel {
     height: 100%;
     min-height: 0;

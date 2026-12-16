@@ -17,6 +17,8 @@ from .application_connection import (
 )
 from .models import ActiveApplicationSession, Employee, EmployeeAccess, NativePushDevice, Role
 from .live_monitor import (
+    PRESENCE_BACKGROUND,
+    touch_application_session,
     application_presence_by_access_ids,
     application_presence_by_employee_ids,
 )
@@ -94,6 +96,27 @@ class LiveMonitorPresenceTests(TestCase):
 
     def _monitor(self):
         return self.admin.get(reverse('system_admin_live_monitor'))
+
+    def test_dispatcher_switching_pages_preserves_background_and_first_seen(self):
+        dispatcher = Client()
+        access = self._make_access('Диспетчер', '+79990000306', 'dispatcher')
+        self._authorize(dispatcher, access)
+        url = reverse('application_session_heartbeat')
+        request = RequestFactory().get('/dispatcher/control/', HTTP_HOST='dispatcher.localhost')
+        request.session = dispatcher.session
+        self.assertTrue(touch_application_session(
+            request, reported_path=request.path, presence_kind=PRESENCE_BACKGROUND,
+        ))
+        initial = ActiveApplicationSession.objects.get(access=access)
+        self.assertIsNotNone(initial.background_seen_at)
+        for path in ('/dispatcher/control/', '/dispatcher/catalog/', '/dispatcher/reports/'):
+            response = dispatcher.post(url, {'path': path}, HTTP_HOST='dispatcher.localhost')
+            self.assertEqual(response.status_code, 204)
+            current = ActiveApplicationSession.objects.get(access=access)
+            self.assertEqual(current.first_seen_at, initial.first_seen_at)
+            self.assertEqual(current.background_seen_at, initial.background_seen_at)
+            self.assertIsNotNone(current.foreground_seen_at)
+            self.assertEqual(current.path, path)
 
     def test_admin_visiting_clerk_workplace_reports_own_role_and_actual_app(self):
         url = reverse('application_session_heartbeat')

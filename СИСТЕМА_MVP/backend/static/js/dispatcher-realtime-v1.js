@@ -135,7 +135,7 @@
             )) {
                 return true;
             }
-            if (hostDocument.querySelector(".dispatcher-dragging, .dispatcher-drop-target, .is-dragging")) {
+            if (hostDocument.querySelector(".dispatcher-touch-pending, .dispatcher-dragging, .dispatcher-drop-target, .is-dragging")) {
                 return true;
             }
             return false;
@@ -149,8 +149,6 @@
         function refreshDispatcherDesktopBoardFromServer(refreshOptions) {
             refreshOptions = refreshOptions || {};
             if (!isDispatcherDesktopPage()) return Promise.resolve(false);
-            var currentBoard = hostDocument.querySelector(".dispatcher-board");
-            var desktopState = captureDispatcherDesktopState(currentBoard);
             if (!hostWindow.AppOperationalFragment) return Promise.resolve(false);
             var requestedVersion = Number(refreshOptions.version || 0);
             var requestGeneration = ++dispatcherDesktopRefreshGeneration;
@@ -177,8 +175,10 @@
                     payload.html,
                     ".dispatcher-board"
                 );
-                currentBoard = hostDocument.querySelector(".dispatcher-board");
+                var currentBoard = hostDocument.querySelector(".dispatcher-board");
                 if (!freshBoard || !currentBoard) return false;
+                // Пока шёл запрос, диспетчер мог закрыть карточку или прокрутить гараж.
+                var desktopState = captureDispatcherDesktopState(currentBoard);
                 if (typeof options.syncShiftRuntime === "function") {
                     options.syncShiftRuntime(freshBoard);
                 }

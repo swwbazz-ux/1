@@ -545,6 +545,7 @@
             roleIsReadonly: dispatcherRoleIsReadonly,
             getShiftOpen: dispatcherShiftIsOpen,
             getBoardVersion: currentDispatcherBoardVersion,
+            getRequestToken: function () { return detailRequestToken; },
             closeEquipmentCard: closeEquipmentCard
         });
 
@@ -1139,6 +1140,7 @@
 
         function closeDetailDowntime() {
             if (!detailLayer || !detailDowntimeClose || detailDowntimeClose.disabled) return;
+            var requestToken = detailRequestToken;
             var eventId = detailLayer.dataset.gdDowntimeEventId || "";
             var url = dispatcherDowntimeCloseUrl(eventId);
             var requestedVersion = Number(detailLayer.dataset.gdRequestedVersion || -1);
@@ -1171,19 +1173,23 @@
                     return payload;
                 });
             }).then(function () {
-                if (detailDowntimeResult) detailDowntimeResult.textContent = "Простой завершён. Обновляем пульт…";
-                detailDowntimeClose.textContent = "Простой завершён";
                 if (window.AppRealtime && typeof window.AppRealtime.wake === "function") {
                     window.AppRealtime.wake("dispatcher_downtime_closed");
                 }
-                window.setTimeout(closeEquipmentCard, 500);
+                if (requestToken !== detailRequestToken) return;
+                if (detailDowntimeResult) detailDowntimeResult.textContent = "Простой завершён. Обновляем пульт…";
+                detailDowntimeClose.textContent = "Простой завершён";
+                window.setTimeout(function () {
+                    if (requestToken === detailRequestToken) closeEquipmentCard();
+                }, 500);
             }).catch(function (error) {
-                if (detailDowntimeResult) detailDowntimeResult.textContent = dispatcherDowntimeCloseError(error);
-                detailDowntimeClose.disabled = dispatcherRoleIsReadonly() || !dispatcherShiftIsOpen();
-                detailDowntimeClose.textContent = "Завершить простой";
                 if (error && error.status === 409 && window.AppRealtime && typeof window.AppRealtime.wake === "function") {
                     window.AppRealtime.wake("dispatcher_downtime_stale");
                 }
+                if (requestToken !== detailRequestToken) return;
+                if (detailDowntimeResult) detailDowntimeResult.textContent = dispatcherDowntimeCloseError(error);
+                detailDowntimeClose.disabled = dispatcherRoleIsReadonly() || !dispatcherShiftIsOpen();
+                detailDowntimeClose.textContent = "Завершить простой";
             });
         }
 
@@ -1198,7 +1204,10 @@
                 if (detailDowntimeResult) detailDowntimeResult.textContent = "Подтверждение недоступно. Обновите страницу.";
                 return;
             }
-            window.openAppConfirmDialog(message, closeDetailDowntime, 0, "Завершить", {
+            var requestToken = detailRequestToken;
+            window.openAppConfirmDialog(message, function () {
+                if (requestToken === detailRequestToken) closeDetailDowntime();
+            }, 0, "Завершить", {
                 confirmTitle: "Завершить простой?",
                 confirmDescription: message
             });

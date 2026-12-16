@@ -1,4 +1,6 @@
 .dispatcher-shell.dispatcher-catalog {
+    width: 100%;
+    transform: none;
     --catalog-good-text: #8fe6ac;
     --catalog-error-text: #ffaba5;
     height: 100dvh;
