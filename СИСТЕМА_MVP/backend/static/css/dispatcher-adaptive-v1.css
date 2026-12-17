@@ -1866,9 +1866,8 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-com
 
    Поле стоит в строке вкладок шапки, справа от них: набранный номер
    подсвечивает машину везде, где она стоит на пульте — плитку в комплексе,
-   плитку в гараже, карточку комплекса по экскаватору. Вкладки на пульте
-   ужаты к левому краю, всё оставшееся в строке отдано полю; на других
-   экранах диспетчера поля нет и строка вкладок остаётся прежней.
+   плитку в гараже, карточку комплекса по экскаватору. У диспетчера
+   четыре вкладки и поиск занимают пять равных мест под заголовком.
 
    Совпадение мерцает голубым ободом и свечением; остальные плитки на время
    поиска притушены, чтобы найденное читалось через комнату. Карточки
@@ -1889,9 +1888,41 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-com
 
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-command-main:has(.dispatcher-equipment-search) .dispatcher-nav {
     grid-area: nav;
-    grid-template-columns: repeat(4, minmax(0, 118px));
-    gap: 18px;
+    grid-template-columns: repeat(4, minmax(0, var(--gd-tab-width, 118px)));
+    gap: var(--gd-tab-gap, 18px);
     width: auto;
+}
+
+/* У руководства расширенный поиск, у наблюдателя может не быть вкладок. */
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-command-main:has(> .dispatcher-nav + label.dispatcher-equipment-search) {
+    --gd-tab-width: 1fr;
+    --gd-tab-gap: 12px;
+    container: dispatcher-tabs / inline-size;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-areas:
+        "ctx ctx ctx ctx ctx"
+        "nav nav nav nav search";
+    column-gap: var(--gd-tab-gap);
+}
+
+.dispatcher-command-main:has(> label.dispatcher-equipment-search) .dispatcher-nav a {
+    font-size: clamp(12px, 1.95cqi, 15px);
+    /* В масштабе пульта отдельный слой с transform смещает линию на пиксель. */
+    will-change: auto;
+    animation: none;
+}
+
+@container dispatcher-tabs (max-width: 620px) {
+    .dispatcher-header-row .dispatcher-command-main .dispatcher-nav a {
+        font-size: clamp(12px, 2.5cqi, 15px);
+        font-weight: 700;
+    }
+}
+
+/* В общей шапке ширина задана в HTML. Из 22px отступа оставляем по 10px
+   с обеих сторон, чтобы кнопка рейтинга не заходила в колонку поиска. */
+.dispatcher-command-main:has(> .dispatcher-nav + label.dispatcher-equipment-search) + .dispatcher-command-actions .dispatcher-command-utility {
+    width: calc(100% + 24px) !important;
 }
 
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-equipment-search {
@@ -1985,6 +2016,37 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-equ
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-equipment-search-count.is-none {
     background: rgba(226, 63, 63, .16);
     color: var(--gd-red, #e23f3f);
+}
+
+/* Лупа, номер и счётчик делят одну ячейку, не меняя ширину поля при вводе. */
+body.dispatcher-control-screen .dispatcher-nav + label.dispatcher-equipment-search {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    min-width: 0;
+    margin-bottom: 0;
+    padding-inline: 0;
+}
+
+.dispatcher-nav + label.dispatcher-equipment-search > * {
+    grid-area: 1 / 1;
+}
+
+.dispatcher-nav + label.dispatcher-equipment-search > :not(input) {
+    pointer-events: none;
+}
+
+body.dispatcher-control-screen .dispatcher-nav + label.dispatcher-equipment-search input {
+    padding-inline: 22px;
+}
+
+.dispatcher-nav + label.dispatcher-equipment-search:is(:focus-within, .has-query) .dispatcher-equipment-search-cap {
+    justify-self: start;
+    margin-left: 4px;
+}
+
+.dispatcher-nav + label.dispatcher-equipment-search .dispatcher-equipment-search-count {
+    justify-self: end;
+    margin-right: 4px;
 }
 
 /* --- Подсветка совпадений ------------------------------------------------- */

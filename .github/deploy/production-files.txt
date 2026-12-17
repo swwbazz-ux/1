@@ -1,6 +1,2 @@
-СИСТЕМА_MVP/backend/static/css/dispatcher-control-v1.css
-СИСТЕМА_MVP/backend/static/css/dispatcher-workspace-v1.css
-СИСТЕМА_MVP/backend/static/js/dispatcher-board-dnd-v1.js
-СИСТЕМА_MVP/backend/static/js/dispatcher-board-v1.js
-СИСТЕМА_MVP/backend/templates/base.html
+СИСТЕМА_MVP/backend/static/css/dispatcher-adaptive-v1.css
 СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
