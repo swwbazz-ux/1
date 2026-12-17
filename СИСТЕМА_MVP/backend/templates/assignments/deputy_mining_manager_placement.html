@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261214-icons">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=17">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=18">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=2">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-phone.css' %}?v=1">
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
@@ -259,8 +259,20 @@
             <option value="day">День</option>
             <option value="night">Ночь</option>
         </select>
+        <button type="button" data-secondary-copy hidden data-role-readonly-safe
+                title="Скопировать фамилии для МАКС" aria-label="Скопировать фамилии для МАКС">
+            <svg width="24" height="24" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+                <path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M50.7571.2617C78.2929.2617 99.8857 22.5974 99.8857 50.1474S77.6071 99.4903 51.0214 99.4903c-9.4357 0-14.0071-1.3286-21.3714-6.5429-.5071-.3571-1.2-.2643-1.6286.1929C22.3571 99.1831 7.85 103.426 7.1857 95.176c0-14.3857-7.1857-23.7286-7.1857-45.3C0 21.5546 23.2214.2617 50.7571.2617Zm.7715 24.55c-13.0643-.6857-23.2643 8.3857-25.5143 22.5714-1.8643 11.75 1.4357 26.0715 4.2643 26.7929 1.2.3072 4.0785-1.9 6.1785-3.8786.3929-.3714.9929-.4357 1.45-.15 3.2715 2 6.9715 3.5 11.05 3.7143 13.4143.7 25.3-9.8 26.0072-23.2143.7-13.4143-10.0214-25.1428-23.4357-25.8357Z"/>
+            </svg>
+            <span>Скопировать фамилии</span>
+            <span data-secondary-copied aria-live="polite"></span>
+        </button>
         <a class="admin-button admin-button-primary" data-secondary-download hidden data-role-readonly-safe>Скачать Excel</a>
     </div>
+    <label class="deputy-secondary-manual" hidden>
+        Не удалось скопировать автоматически. Нажмите Ctrl+C или выберите «Копировать».
+        <textarea rows="3" readonly spellcheck="false" aria-label="Фамилии для МАКС" data-role-readonly-safe></textarea>
+    </label>
     <p class="deputy-newcomer-status" role="status"></p>
     <button type="button" class="admin-button admin-button-secondary" data-secondary-retry data-role-readonly-safe hidden>Повторить</button>
     <div class="deputy-newcomer-list" hidden>
@@ -541,7 +553,7 @@
 <script src="{% static 'js/deputy-people-search.js' %}?v=12" defer></script>
 <script src="{% static 'js/deputy-placement-phone.js' %}?v=3" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
-<script src="{% static 'js/deputy-secondary-crew.js' %}?v=1" defer></script>
+<script src="{% static 'js/deputy-secondary-crew.js' %}?v=2" defer></script>
 <script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261217-seats" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

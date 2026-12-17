@@ -559,7 +559,39 @@ button.deputy-newcomer-line:is(:hover, :focus-visible),
     border: 1px solid var(--admin-line);
     padding: 4px 8px;
 }
-.deputy-secondary [data-secondary-download] { margin-left: auto; text-decoration: none; }
+.deputy-secondary [data-secondary-copy] {
+    position: relative;
+    margin-left: auto;
+    min-height: 36px;
+    font-size: 14px;
+}
+.deputy-secondary [data-secondary-copy] svg {
+    box-sizing: border-box;
+    padding: 3px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #00bfff, #471aff 48%, #9500ff);
+    color: #fff;
+}
+.deputy-secondary [data-secondary-copied] { position: absolute; color: var(--admin-green); }
+.deputy-secondary [data-secondary-copy].is-copied {
+    background: var(--admin-green-soft);
+    border-color: var(--admin-green);
+}
+.deputy-secondary .is-copied :is(svg, svg + span) { visibility: hidden; }
+.deputy-secondary-manual { padding: 0 18px 12px; font-size: 14px; }
+.deputy-secondary-manual textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 6px;
+    padding: 8px;
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    background: var(--admin-panel);
+    color: var(--admin-ink);
+    font: inherit;
+}
+.deputy-secondary [data-secondary-download] { text-decoration: none; }
 .deputy-secondary [data-secondary-retry] { align-self: flex-start; margin: 0 18px 18px; }
 .deputy-secondary .deputy-newcomer-list { min-height: 0; flex: 1 1 auto; }
 .deputy-secondary .deputy-newcomer-line {
@@ -579,6 +611,18 @@ button.deputy-newcomer-line:is(:hover, :focus-visible),
         font-size: 14px;
     }
     .deputy-secondary button.deputy-newcomer-line::after { grid-area: auto; }
+}
+@media (max-width: 760px) {
+    .deputy-secondary .deputy-newcomer-filters [data-secondary-copy] { flex: 0 0 44px; }
+    .deputy-secondary [data-secondary-copy] svg + span { display: none; }
+    .deputy-secondary [data-secondary-copied] { width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .deputy-secondary [data-secondary-copy].is-copied::after {
+        content: "✓";
+        position: absolute;
+        font-size: 20px;
+        color: var(--admin-green);
+    }
+    .deputy-secondary [data-secondary-download] { min-width: 0; }
 }
 @media (max-width: 585px) {
     .deputy-secondary .deputy-newcomer-stages { width: 100%; }

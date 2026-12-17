@@ -702,7 +702,7 @@ test("second seat labels follow the machine and single-seat machines offer no se
     }
 });
 
-test("secondary list filters, download and reveal use the same seat and never save", async () => {
+test("secondary list copies filtered surnames for MAX and keeps download and reveal on the same seat", async () => {
     const document = new DocumentStub();
     const add = (parent, tag, attrs) => parent.appendChild(new ElementStub(tag, attrs));
     const opener = add(document.body, "button", {"data-open-secondary": ""});
@@ -721,13 +721,24 @@ test("secondary list filters, download and reveal use the same seat and never sa
         return button;
     });
     const shift = add(filters, "select", {"data-secondary-shift": ""});
+    const copy = add(filters, "button", {"data-secondary-copy": ""});
+    const copied = add(copy, "span", {"data-secondary-copied": ""});
+    const manual = add(dialog, "label");
+    manual.className = "deputy-secondary-manual";
+    const field = add(manual, "textarea");
+    let selected;
+    field.focus = () => {};
+    field.select = () => { selected = field.value; };
+    const writes = [];
+    const clipboard = {writeText: async text => { writes.push(text); }};
     const download = add(filters, "a", {"data-secondary-download": ""});
     const list = add(dialog, "div");
     list.className = "deputy-newcomer-list";
     const rows = add(list, "div", {"data-secondary-rows": ""});
     const seats = [
-        {id: 21, full_name: "Тестов Иван", kind: "trainee", role: "crew_bus", shift: "day"},
-        {id: 22, full_name: "Озёров Пётр", kind: "assistant", role: "excavator_operator", shift: "night"}
+        {id: 21, full_name: "  Тестов-Юдин  Иван Иванович", kind: "trainee", role: "crew_bus", shift: "day"},
+        {id: 22, full_name: "Озёров Пётр", kind: "assistant", role: "excavator_operator", shift: "night"},
+        {id: 23, full_name: "Озёров Илья", kind: "trainee", role: "driver", shift: "day"}
     ];
     const window = {}, calls = [];
     const file = path.join(__dirname, "..", "deputy-secondary-crew.js");
@@ -737,24 +748,49 @@ test("secondary list filters, download and reveal use the same seat and never sa
     };
     vm.runInNewContext(fs.readFileSync(file, "utf8"), {
         window, document, fetch, location: {origin: "https://localhost"}, URL, AbortController,
+        navigator: {clipboard}, setTimeout: () => 1, clearTimeout() {},
     });
     let hit;
     const ui = {root: document.body, accessId: "3", secondaryUrl: () => "/plans/7/secondary/"};
     window.deputySecondaryCrew(ui, (person, place) => { hit = [person.id, place.role, place.shift]; }, () => false);
     opener.dispatchEvent({type: "click"});
     await flushPromises();
-    assert.deepEqual(groups.map(button => button.querySelector("strong").textContent), [2, 1, 1]);
+    assert.deepEqual(groups.map(button => button.querySelector("strong").textContent), [3, 2, 1]);
+    copy.dispatchEvent({type: "click"});
+    await flushPromises();
+    assert.deepEqual(writes, ["Тестов-Юдин\nОзёров\nОзёров"]);
+    assert.equal(copied.textContent, "Скопировано · 3");
+    groups[1].dispatchEvent({type: "click"});
+    assert.equal(copied.textContent, "");
+    copy.dispatchEvent({type: "click"});
+    await flushPromises();
+    assert.equal(writes[1], "Тестов-Юдин\nОзёров");
     groups[2].dispatchEvent({type: "click"});
     shift.value = "day";
     shift.dispatchEvent({type: "change"});
     assert.equal(rows.childElementCount, 0);
     assert.equal(download.hidden, true);
+    assert.equal(copy.hidden, true);
+    copy.dispatchEvent({type: "click"});
+    assert.equal(writes.length, 2);
     shift.value = "night";
     shift.dispatchEvent({type: "change"});
     assert.equal(rows.childElementCount, 1);
     assert.equal(download.hidden, false);
     assert.equal(download.href, "https://localhost/plans/7/secondary/?format=xlsx&kind=assistant&shift=night");
+    assert.equal(copy.hidden, false);
+    copy.dispatchEvent({type: "click"});
+    await flushPromises();
+    assert.equal(writes[2], "Озёров");
+    clipboard.writeText = async () => { throw Error("denied"); };
+    copy.dispatchEvent({type: "click"});
+    await flushPromises();
+    assert.equal(copied.textContent, "");
+    assert.equal(manual.hidden, false);
+    assert.equal(selected, "Озёров");
     rows.children[0].dispatchEvent({type: "click"});
+    assert.equal(manual.hidden, true);
+    assert.equal(field.value, "");
     assert.deepEqual(hit, [22, "excavator_operator", "night"]);
     assert.equal(dialog.open, false);
     assert.deepEqual(calls, [["/plans/7/secondary/", "GET"]]);

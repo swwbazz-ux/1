@@ -7,11 +7,50 @@ window.deputySecondaryCrew = function (ui, reveal, blocked) {
     const groups = filters.querySelectorAll("[data-kind]");
     const shift = filters.querySelector("[data-secondary-shift]");
     const download = filters.querySelector("[data-secondary-download]");
+    const copy = filters.querySelector("[data-secondary-copy]");
+    const copied = copy.querySelector("[data-secondary-copied]");
+    const manual = dialog.querySelector(".deputy-secondary-manual");
+    const field = manual.querySelector("textarea");
     const notice = dialog.querySelector('[role="status"]');
     const retry = dialog.querySelector("[data-secondary-retry]");
     const list = dialog.querySelector(".deputy-newcomer-list");
     const rows = dialog.querySelector("[data-secondary-rows]");
-    let request, source, seats, kind;
+    let request, source, seats, kind, copyTimer;
+    let visible = [];
+
+    function resetCopy() {
+        clearTimeout(copyTimer);
+        copy.classList.remove("is-copied");
+        copied.textContent = "";
+        manual.hidden = true;
+        field.value = "";
+    }
+
+    copy.addEventListener("click", async () => {
+        const current = visible;
+        if (!dialog.open || !current.length) return;
+        resetCopy();
+        // Как в поиске расстановки, фамилия — первая часть ФИО. Однофамильцев сохраняем.
+        const names = current.map(row => row.full_name.trim().split(/\s+/, 1)[0]).filter(Boolean);
+        if (!names.length) return;
+        const text = names.join("\n");
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch {
+            if (current !== visible || !dialog.open) return;
+            manual.hidden = false;
+            field.rows = Math.min(names.length, 5);
+            field.value = text;
+            field.focus();
+            field.select();
+            field.scrollTop = 0;
+            return;
+        }
+        if (current !== visible || !dialog.open) return;
+        copied.textContent = "Скопировано · " + names.length;
+        copy.classList.add("is-copied");
+        copyTimer = setTimeout(resetCopy, 2200);
+    });
 
     function render() {
         const selected = seats.filter(row => shift.value === "all" || row.shift === shift.value);
@@ -20,8 +59,10 @@ window.deputySecondaryCrew = function (ui, reveal, blocked) {
             button.setAttribute("aria-pressed", String(button.dataset.kind === kind));
             button.querySelector("strong").textContent = inGroup(button.dataset.kind).length;
         }
+        resetCopy();
+        visible = inGroup(kind);
         rows.replaceChildren();
-        for (const row of inGroup(kind)) {
+        for (const row of visible) {
             const button = document.createElement("button");
             button.type = "button";
             button.className = "deputy-newcomer-line";
@@ -46,7 +87,7 @@ window.deputySecondaryCrew = function (ui, reveal, blocked) {
             rows.append(button);
         }
         list.scrollTop = 0;
-        list.hidden = download.hidden = !rows.childElementCount;
+        list.hidden = download.hidden = copy.hidden = !rows.childElementCount;
         notice.hidden = !list.hidden;
         notice.textContent = !list.hidden ? "" : seats.length
             ? "По этому фильтру назначений нет."
@@ -99,7 +140,11 @@ window.deputySecondaryCrew = function (ui, reveal, blocked) {
     });
     shift.addEventListener("change", render);
     dialog.querySelector("[data-secondary-close]").addEventListener("click", () => dialog.close());
-    dialog.addEventListener("close", () => request?.abort());
+    dialog.addEventListener("close", () => {
+        request?.abort();
+        visible = [];
+        resetCopy();
+    });
     retry.addEventListener("click", load);
     opener.addEventListener("click", () => {
         dialog.style.height = "";
