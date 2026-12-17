@@ -72,6 +72,22 @@
             dispatcherMutations.reconcileTruckUniqueness();
             refreshTruckLayout();
         }
+        function disbandSummary(disband) {
+            var template = document.getElementById("dispatcher-disband-summary");
+            if (!template) return null;
+            var summary = template.content.cloneNode(true);
+            summary.querySelector("[data-disband-excavator]").textContent = disband.excavator;
+            var trucks = summary.querySelector("[data-disband-trucks]");
+            var timing = summary.querySelector("[data-disband-timing]");
+            if (disband.trucks) {
+                trucks.textContent = disband.trucks;
+                timing.textContent = disband.timing;
+            } else {
+                trucks.parentElement.remove();
+                timing.parentElement.remove();
+            }
+            return summary;
+        }
         function requestDispatcherDesktopDangerConfirmation(options) {
             options = options || {};
             if (typeof options.action !== "function") return;
@@ -86,7 +102,9 @@
                 options.acceptLabel || "Подтвердить",
                 {
                     confirmTitle: options.title || "Опасное действие",
-                    confirmDescription: options.message || "Подтвердите действие."
+                    confirmDescription: options.message || "Подтвердите действие.",
+                    confirmContent: options.disband && disbandSummary(options.disband),
+                    focusCancel: Boolean(options.disband)
                 }
             );
         }

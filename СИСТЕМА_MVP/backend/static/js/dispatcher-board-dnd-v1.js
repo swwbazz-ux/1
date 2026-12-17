@@ -145,9 +145,9 @@
 
             function targetAt(x, y) {
                 var hit = rootDocument.elementFromPoint(x, y);
-                var target = hit && hit.closest("[data-dispatcher-drop]");
+                var target = hit && hit.closest("[data-dispatcher-drop], [data-complex-slots]");
                 if (!target || target.contains(tile)) return null;
-                target = placementTarget(target);
+                target = placementTarget(tile, target);
                 return canPlaceTile(tile, target) ? target : null;
             }
 
@@ -302,11 +302,13 @@
             card.dataset.truckTransferStates = JSON.stringify(states);
         }
 
-        // Любая рамка принимает перенос. Подсветка и добавление всегда у первого плюса.
-        function placementTarget(target) {
-            if (!target || target.dataset.complexSlot === undefined || !target.classList.contains("status-empty")) return target;
-            var grid = target.parentNode;
-            return (grid && grid.querySelector(".status-empty[data-complex-slot]")) || target;
+        // Для экскаватора из гаража всё поле ведёт к первому плюсу.
+        // Для самосвалов и переноса состава важен конкретный комплекс.
+        function placementTarget(tile, target) {
+            if (!target || !tile || tile.dataset.dispatcherDrag !== "excavator") return target;
+            var grid = target.dataset.dispatcherDrop === "complex" ? target.parentNode : target;
+            if (!grid || grid.dataset.complexSlots === undefined) return target;
+            return grid.querySelector(".status-empty[data-complex-slot]");
         }
 
         function canPlaceTile(tile, target) {
@@ -315,11 +317,11 @@
             var kind = tile.dataset.dispatcherDrag;
             var destination = target.dataset.dispatcherDrop;
             if (destination === "complex") {
-                if (target.classList.contains("status-empty")) {
-                    return kind === "excavator" && !tile.classList.contains("is-placing-excavator") &&
+                if (kind === "excavator") {
+                    return !tile.classList.contains("is-placing-excavator") &&
                         !target.classList.contains("is-placing-excavator");
                 }
-                if (kind === "excavator" && target.dataset.complexSlot !== undefined) return false;
+                if (target.classList.contains("status-empty")) return false;
                 if (tile.dataset.complexTruck === "true" && target.contains && target.contains(tile)) return false;
                 if (target.dataset.loadingSettingsBlocked === "true" && (kind === "complex" || kind === "truck")) {
                     return false;
@@ -328,7 +330,7 @@
                     return Boolean(target.dataset.truckTransferStates && tile.dataset.equipmentId !== target.dataset.equipmentId &&
                         tile.dataset.truckTransferStates && tile.dataset.truckTransferStates !== "{}");
                 }
-                return kind === "excavator" || (kind === "truck" && Boolean(target.dataset.equipmentId));
+                return kind === "truck" && Boolean(target.dataset.equipmentId);
             }
             if (destination === "excavator-garage") return kind === "complex";
             if (destination !== "truck-garage") return false;
@@ -339,7 +341,7 @@
         }
 
         function placeTile(tile, target) {
-            target = placementTarget(target);
+            target = placementTarget(tile, target);
             if (!canPlaceTile(tile, target)) return false;
             var kind = tile.dataset.dispatcherDrag;
             var destination = target.dataset.dispatcherDrop;
@@ -407,17 +409,25 @@
                 }).catch(showDispatcherDnDError);
                 return true;
             }
-            var name = (tile.dataset.equipmentName || "комплекс").trim();
             // Состав должен совпадать с тем, который диспетчер видел при подтверждении.
             // Временно работающие под чужим ковшом машины остаются в штатной расстановке.
             var assignmentStates = tile.dataset.truckTransferStates
                 ? JSON.parse(tile.dataset.truckTransferStates) : collectComplexAssignmentStates(tile);
             var truckCount = Object.keys(assignmentStates).length;
             if (destination === "excavator-garage") {
+                var excavator = (tile.dataset.equipmentName || tile.dataset.excavatorSlot || tile.dataset.zoneLabel || "").trim();
+                var truckLabel = "";
+                var timing = "";
+                if (truckCount) {
+                    var form = new Intl.PluralRules("ru").select(truckCount);
+                    truckLabel = truckCount + " " + ({one: "самосвал", few: "самосвала", many: "самосвалов"})[form];
+                    timing = "Снятие " + (truckCount === 1 ? "назначения" : "назначений") + " займёт до 5 минут.";
+                }
                 requestDispatcherDesktopDangerConfirmation({
                     title: "Расформировать комплекс?",
-                    message: "Экскаватор " + name + " уйдет в гараж экскаваторов, а все самосвалы " +
-                        "комплекса (" + truckCount + " шт.) — в гараж самосвалов через 5 минут.",
+                    message: "Вернуть в гараж экскаватор" + (excavator ? " " + excavator : "") +
+                        (truckCount ? " и " + truckLabel + "? " + timing : "?"),
+                    disband: {excavator: excavator, trucks: truckLabel, timing: timing},
                     acceptLabel: "Расформировать",
                     action: function () {
                         dispatcherPost(dispatcherMoveExcavatorUrl, {
@@ -434,6 +444,7 @@
                     }
                 });
             } else {
+                var name = (tile.dataset.equipmentName || "комплекс").trim();
                 requestDispatcherDesktopDangerConfirmation({
                     title: "Снять все самосвалы?",
                     message: "Снять все самосвалы комплекса " + name + " (" + truckCount +
@@ -459,28 +470,34 @@
         function bindDropTarget(target) {
             if (!target || target.dataset.dispatcherDropBound === "true") return;
             target.dataset.dispatcherDropBound = "true";
-            function highlightDrop(event) {
-                var destination = placementTarget(target);
+            function handleDropEvent(event) {
+                // Сетка ловит только промежутки. События с карточек уже обработаны на них.
+                if (target.dataset.complexSlots !== undefined && event.target !== target) return;
+                var destination = placementTarget(draggedTile, target);
+                if (!destination) return;
+                if (event.type === "dragleave") {
+                    if (event.relatedTarget && target.contains(event.relatedTarget)) return;
+                    destination.classList.remove("dispatcher-drop-target");
+                    return;
+                }
                 if (!canPlaceTile(draggedTile, destination)) return;
                 event.preventDefault();
-                destination.classList.add("dispatcher-drop-target");
+                if (event.type === "drop") {
+                    destination.classList.remove("dispatcher-drop-target");
+                    placeTile(draggedTile, destination);
+                } else {
+                    destination.classList.add("dispatcher-drop-target");
+                }
             }
-            target.addEventListener("dragenter", highlightDrop);
-            target.addEventListener("dragover", highlightDrop);
-            target.addEventListener("dragleave", function (event) {
-                if (event.relatedTarget && target.contains(event.relatedTarget)) return;
-                placementTarget(target).classList.remove("dispatcher-drop-target");
-            });
-            target.addEventListener("drop", function (event) {
-                event.preventDefault();
-                placementTarget(target).classList.remove("dispatcher-drop-target");
-                placeTile(draggedTile, target);
+            ["dragenter", "dragover", "dragleave", "drop"].forEach(function (type) {
+                target.addEventListener(type, handleDropEvent);
             });
         }
         function bind() {
             rootDocument.querySelectorAll("[data-dispatcher-drag]").forEach(bindDragTile);
             if (!dispatcherShiftIsOpen()) return;
             rootDocument.querySelectorAll("[data-truck-transfer-return]").forEach(bindRestore);
+            rootDocument.querySelectorAll("[data-complex-slots]").forEach(bindDropTarget);
             rootDocument.querySelectorAll("[data-dispatcher-drop='complex']").forEach(bindDropTarget);
             rootDocument.querySelectorAll("[data-dispatcher-drop='excavator-garage']").forEach(bindDropTarget);
             rootDocument.querySelectorAll("[data-dispatcher-drop='truck-garage']").forEach(bindDropTarget);

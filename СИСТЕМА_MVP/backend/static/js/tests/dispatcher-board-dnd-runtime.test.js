@@ -425,6 +425,49 @@ test("самосвал из комплекса возвращается в га�
 });
 
 
+test("занятый комплекс, его самосвал и зазор принимают экскаватор в одну и ту же свободную ячейку", async () => {
+    for (const over of ["complex", "truck", "gap"]) {
+        const harness = createHarness({postResult: {ok: true}});
+        const excavator = new ElementStub({dataset: {dispatcherDrag: "excavator", equipmentId: "8"}});
+        const active = new ElementStub({dataset: {
+            dispatcherDrag: "complex", dispatcherDrop: "complex", complexSlot: "0", equipmentId: "5",
+            loadingSettingsBlocked: "true", truckTransferStates: '{"17":41}',
+        }});
+        const truck = new ElementStub({dataset: {dispatcherDrag: "truck", equipmentId: "17", complexTruck: "true"}});
+        const first = new ElementStub({
+            classNames: ["status-empty"], dataset: {dispatcherDrop: "complex", complexSlot: "1", zoneId: "empty-2"},
+        });
+        const grid = new ElementStub({dataset: {complexSlots: ""}}).setOne(".status-empty[data-complex-slot]", first);
+        active.parentNode = first.parentNode = grid;
+        truck.parentNode = active;
+        harness.documentStub.setAll("[data-complex-slots]", [grid]);
+        bind(harness, {drags: [excavator], complexDrops: [active, first]});
+        harness.dnd.bind();
+        assert.equal(grid.listenerCount("drop"), 1);
+        const hit = {complex: active, truck, gap: grid}[over];
+        const owner = hit === grid ? grid : active;
+        excavator.dispatch("dragstart", {dataTransfer: dataTransfer()});
+        assert.ok(owner.dispatch("dragover", {target: hit}).defaultPrevented);
+        assert.ok(first.classList.contains("dispatcher-drop-target"));
+        assert.ok(!active.classList.contains("dispatcher-drop-target"));
+        owner.dispatch("drop", {target: hit});
+        if (owner !== grid) assert.equal(grid.dispatch("drop", {target: hit}).defaultPrevented, false);
+        excavator.dispatch("dragend");
+        assert.ok(first.classList.contains("is-placing-excavator"));
+        assert.ok(!active.classList.contains("is-placing-excavator"));
+        assert.equal(harness.dnd.placeTile(excavator, grid), false);
+        await flush();
+        assert.equal(harness.posts.length, 1);
+        assert.deepEqual(plain(harness.posts[0].payload), {excavator_id: "8", zone: "active", expected_zone: "inactive"});
+        assert.equal(harness.confirmations.length, 0);
+        assert.deepEqual(harness.order, ["activate:8:empty-2"]);
+        assert.equal(active.dataset.truckTransferStates, '{"17":41}');
+        assert.equal(active.dataset.equipmentId, "5");
+        assert.equal(harness.dnd.placeTile(truck, grid), false);
+        assert.equal(harness.dnd.placeTile(active, grid), false);
+    }
+});
+
 test("свободная ячейка принимает только экскаватор из гаража и ждёт подтверждения", async () => {
     const slot = new ElementStub({
         classNames: ["status-empty"],
@@ -439,7 +482,6 @@ test("свободная ячейка принимает только экска
         const harness = createHarness({postResult});
         assert.equal(harness.dnd.placeTile(truck, slot), false);
         assert.equal(harness.dnd.placeTile(active, slot), false);
-        assert.equal(harness.dnd.placeTile(excavator, active), false);
         assert.equal(harness.dnd.placeTile(excavator, slot), true);
         const other = new ElementStub({dataset: {dispatcherDrag: "excavator", equipmentId: "9"}});
         assert.equal(harness.dnd.placeTile(other, slot), false);
@@ -462,7 +504,7 @@ test("перенос на двенадцатый плюс подсвечивае
     });
     const first = makeSlot(11);
     const last = makeSlot(12);
-    const grid = new ElementStub().setOne(".status-empty[data-complex-slot]", first);
+    const grid = new ElementStub({dataset: {complexSlots: ""}}).setOne(".status-empty[data-complex-slot]", first);
     first.parentNode = last.parentNode = grid;
     bind(harness, {drags: [tile], complexDrops: [first, last]});
     tile.dispatch("dragstart", {dataTransfer: dataTransfer()});
@@ -541,6 +583,28 @@ test("экскаватор из гаража активируется струк
 });
 
 
+test("расформирование показывает штатные назначения и не предупреждает о сроке для пустого комплекса", () => {
+    const garage = new ElementStub({dataset: {dispatcherDrop: "excavator-garage"}});
+    for (const [count, trucks] of [[0, ""], [1, "1 самосвал"], [2, "2 самосвала"], [5, "5 самосвалов"], [11, "11 самосвалов"]]) {
+        const states = Object.fromEntries(Array.from({length: count}, (_, i) => [i + 1, String(100 + i)]));
+        const complex = new ElementStub({
+            dataset: {
+                dispatcherDrag: "complex", equipmentId: "40", equipmentName: "ОРС-40",
+                truckTransferStates: JSON.stringify(states),
+            },
+        });
+        const harness = createHarness({autoConfirm: false});
+        assert.equal(harness.dnd.placeTile(complex, garage), true);
+        const [confirmation] = harness.confirmations;
+        assert.equal(confirmation.disband.excavator, "ОРС-40");
+        assert.equal(confirmation.disband.trucks, trucks);
+        assert.equal(confirmation.disband.timing.includes("до 5 минут"), count > 0);
+        if (!count) assert.doesNotMatch(confirmation.message, /самосвал|минут|0 шт/i);
+        assert.equal(harness.posts.length, 0);
+    }
+});
+
+
 test("расформирование требует подтверждения и обновляет токены до local fallback", async () => {
     const truck = new ElementStub({
         dataset: {complexTruck: "true", equipmentId: "17", haulAssignmentStateId: "41"},
@@ -560,6 +624,7 @@ test("расформирование требует подтверждения �
 
     assert.equal(harness.confirmations.length, 1);
     assert.equal(harness.posts.length, 0, "без подтверждения опасная команда не уходит");
+    assert.equal(harness.confirmations[0].disband.trucks, "1 самосвал");
 
     harness.confirmations[0].action();
     await flush();
@@ -598,6 +663,7 @@ test("снятие всего комплекса требует подтверж
     garage.dispatch("drop");
     assert.equal(harness.posts.length, 0);
     assert.equal(harness.confirmations.length, 1);
+    assert.equal(harness.confirmations[0].disband, undefined);
     complex.dataset.truckTransferStates = '{"19":"70","20":"71"}';
     truck.dataset.haulAssignmentStateId = "70";
 

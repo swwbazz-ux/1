@@ -387,7 +387,7 @@ test("open to closed fragment blocks dispatcher drag-and-drop with fetch count z
 test("fallback расформирования сохраняет новые версии назначений до переноса плиток", async () => {
     const placementTargetSource = extractBraceBlock(
         DND_SOURCE,
-        "function placementTarget(target)",
+        "function placementTarget(tile, target)",
         "Dispatcher placement target"
     );
     const placeTileSource = extractBraceBlock(

@@ -2105,7 +2105,13 @@ document.addEventListener("DOMContentLoaded", function () {
         syncConfirmTheme();
         applyConfirmVariant(options);
         pendingConfirmAction = action;
-        confirmMessage.textContent = (options && (options.confirmDescription || options.description)) || message || "Выполнить действие?";
+        if (options && options.confirmContent) {
+            confirmMessage.replaceChildren(options.confirmContent);
+            confirmDialog.setAttribute("aria-describedby", confirmMessage.id);
+        } else {
+            confirmDialog.removeAttribute("aria-describedby");
+            confirmMessage.textContent = (options && (options.confirmDescription || options.description)) || message || "Выполнить действие?";
+        }
         delaySeconds = Number(delaySeconds || 0);
         if (delaySeconds > 0) {
             var remaining = delaySeconds;
@@ -2128,7 +2134,7 @@ document.addEventListener("DOMContentLoaded", function () {
         confirmDialog.setAttribute("aria-modal", "true");
         confirmModal.hidden = false;
         document.body.classList.add("modal-open");
-        if (delaySeconds > 0) {
+        if (delaySeconds > 0 || (options && options.focusCancel)) {
             confirmCancel.focus();
         } else {
             confirmAccept.focus();

@@ -5021,6 +5021,15 @@ body.management-dynamics-chart-modal-open {
     scrollbar-color: var(--gd-line) transparent;
 }
 
+/* У сетки пульта сохраняем прокрутку, не занимая место полосой справа. */
+.dispatcher-shell:not([data-dispatcher-view-only]) .dispatcher-zone-grid {
+    scrollbar-width: none;
+}
+
+.dispatcher-shell:not([data-dispatcher-view-only]) .dispatcher-zone-grid::-webkit-scrollbar {
+    display: none;
+}
+
 .dispatcher-complex-card {
     min-height: 0;
     z-index: 1;

@@ -498,6 +498,165 @@ a {
     box-shadow: 0 0 16px color-mix(in srgb, currentColor 22%, transparent);
 }
 
+/* Возврат комплекса в гараж. Остальные подтверждения используют обычный вид. */
+#app-confirm-modal:has(.gd-disband-route) {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    padding: 10px;
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-dialog {
+    --gd-disband-inset: clamp(14px, 3vw, 22px);
+    display: block;
+    width: min(460px, 100%);
+    max-height: 100%;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--gd-line) transparent;
+    padding: var(--gd-disband-inset);
+    font-family: "Segoe UI", Arial, sans-serif;
+}
+
+#app-confirm-modal:has(.gd-disband-route) :is(.app-confirm-icon, .app-confirm-accent) {
+    display: none;
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-close {
+    top: var(--gd-disband-inset);
+    right: calc(var(--gd-disband-inset) - 10px);
+    width: 36px;
+    height: 36px;
+    font: 400 24px/1 Arial, sans-serif;
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-content {
+    padding: 0;
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-content h2 {
+    margin: 0 32px 14px 0;
+    font: 600 clamp(18px, 3vw, 21px)/30px "Segoe UI", Arial, sans-serif;
+    text-transform: none;
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-content p {
+    margin: 0;
+    color: var(--gd-ink);
+    font: 400 16px/1.35 "Segoe UI", Arial, sans-serif;
+}
+
+.gd-disband-route {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: clamp(8px, 2vw, 22px);
+    padding: 12px 16px;
+    border: 1px solid var(--gd-line);
+    border-radius: 6px;
+    background: var(--gd-panel-soft);
+}
+
+.gd-disband-machines {
+    display: grid;
+    gap: 8px;
+    overflow-wrap: anywhere;
+}
+
+.gd-disband-machines > span,
+.gd-disband-destination,
+.gd-disband-timing {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.gd-disband-machines img {
+    width: 42px;
+    height: 32px;
+    object-fit: contain;
+    flex: none;
+}
+
+.dispatcher-day .gd-disband-machines img {
+    filter: brightness(.36);
+}
+
+.gd-disband-route > svg {
+    color: var(--gd-muted);
+}
+
+.gd-disband-destination {
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.gd-disband-timing {
+    margin-top: 12px;
+    color: color-mix(in srgb, var(--gd-muted) 75%, var(--gd-ink));
+    font-size: 14px;
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-dialog .app-confirm-actions button {
+    width: auto;
+    min-width: 0;
+    min-height: 40px;
+    padding: 8px 18px;
+    font: 600 15px/1.3 "Segoe UI", Arial, sans-serif;
+    text-transform: none;
+    letter-spacing: 0;
+    transform: none;
+    box-shadow: none;
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-actions .secondary {
+    border-color: var(--gd-line);
+    background: transparent;
+    color: var(--gd-ink);
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-actions .secondary:hover {
+    background: var(--gd-panel-soft);
+    border-color: var(--gd-muted);
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-actions .danger {
+    border-color: transparent;
+    background: #ba3737;
+    color: #fff;
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-actions .danger:hover {
+    background: #a32d2d;
+}
+
+#app-confirm-modal:has(.gd-disband-route) .app-confirm-dialog button:focus-visible {
+    outline: 2px solid var(--gd-ink);
+    outline-offset: 3px;
+    transform: none;
+    box-shadow: none;
+}
+
+@media (max-width: 440px) {
+    .gd-disband-route {
+        padding: 10px;
+    }
+
+    .gd-disband-destination svg {
+        display: none;
+    }
+
+    #app-confirm-modal:has(.gd-disband-route) .app-confirm-dialog .app-confirm-actions button {
+        padding-inline: 12px;
+    }
+}
+
 #app-confirm-modal.is-shift-end-confirm.dispatcher-day .app-confirm-dialog,
 #app-confirm-modal.is-shift-end-confirm.dispatcher-night .app-confirm-dialog {
     grid-template-columns: 10px minmax(0, 1fr);
