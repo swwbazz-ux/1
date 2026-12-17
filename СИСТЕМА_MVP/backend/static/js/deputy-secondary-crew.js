@@ -9,6 +9,7 @@ window.deputySecondaryCrew = function (ui, reveal, blocked) {
     const download = filters.querySelector("[data-secondary-download]");
     const copy = filters.querySelector("[data-secondary-copy]");
     const copied = copy.querySelector("[data-secondary-copied]");
+    const columns = Array.from(dialog.querySelectorAll("[data-secondary-column]"));
     const manual = dialog.querySelector(".deputy-secondary-manual");
     const field = manual.querySelector("textarea");
     const notice = dialog.querySelector('[role="status"]');
@@ -17,37 +18,44 @@ window.deputySecondaryCrew = function (ui, reveal, blocked) {
     const rows = dialog.querySelector("[data-secondary-rows]");
     let request, source, seats, kind, copyTimer;
     let visible = [];
+    let copyVersion = 0;
 
     function resetCopy() {
+        copyVersion++;
         clearTimeout(copyTimer);
+        copy.disabled = !columns.some(column => column.checked);
         copy.classList.remove("is-copied");
         copied.textContent = "";
         manual.hidden = true;
         field.value = "";
     }
 
+    for (const column of columns) column.addEventListener("change", resetCopy);
     copy.addEventListener("click", async () => {
-        const current = visible;
-        if (!dialog.open || !current.length) return;
+        if (!dialog.open || !visible.length || copy.disabled) return;
         resetCopy();
-        // Как в поиске расстановки, фамилия — первая часть ФИО. Однофамильцев сохраняем.
-        const names = current.map(row => row.full_name.trim().split(/\s+/, 1)[0]).filter(Boolean);
-        if (!names.length) return;
-        const text = names.join("\n");
+        const version = copyVersion;
+        const keys = columns.filter(column => column.checked).map(column => column.value);
+        const lines = visible.map(row => keys
+            .map(key => (row[key] || "").trim().replace(/\s+/g, " "))
+            .filter(Boolean).join(" · ")
+        ).filter(Boolean);
+        if (!lines.length) return;
+        const text = lines.join("\n");
         try {
             await navigator.clipboard.writeText(text);
         } catch {
-            if (current !== visible || !dialog.open) return;
+            if (version !== copyVersion || !dialog.open) return;
             manual.hidden = false;
-            field.rows = Math.min(names.length, 5);
+            field.rows = Math.min(lines.length, 5);
             field.value = text;
             field.focus();
             field.select();
             field.scrollTop = 0;
             return;
         }
-        if (current !== visible || !dialog.open) return;
-        copied.textContent = "Скопировано · " + names.length;
+        if (version !== copyVersion || !dialog.open) return;
+        copied.textContent = "Скопировано · " + lines.length;
         copy.classList.add("is-copied");
         copyTimer = setTimeout(resetCopy, 2200);
     });

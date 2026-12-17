@@ -702,7 +702,7 @@ test("second seat labels follow the machine and single-seat machines offer no se
     }
 });
 
-test("secondary list copies filtered surnames for MAX and keeps download and reveal on the same seat", async () => {
+test("secondary list copies full names or only selected columns for MAX in filtered row order", async () => {
     const document = new DocumentStub();
     const add = (parent, tag, attrs) => parent.appendChild(new ElementStub(tag, attrs));
     const opener = add(document.body, "button", {"data-open-secondary": ""});
@@ -734,11 +734,26 @@ test("secondary list copies filtered surnames for MAX and keeps download and rev
     const download = add(filters, "a", {"data-secondary-download": ""});
     const list = add(dialog, "div");
     list.className = "deputy-newcomer-list";
+    const columns = ["full_name", "label", "machine", "shift_label"].map(value => {
+        const input = add(list, "input", {"data-secondary-column": ""});
+        input.value = value;
+        input.checked = value === "full_name";
+        return input;
+    });
+    const selectColumns = (...values) => {
+        for (const column of columns) {
+            column.checked = values.includes(column.value);
+            column.dispatchEvent({type: "change"});
+        }
+    };
     const rows = add(list, "div", {"data-secondary-rows": ""});
     const seats = [
-        {id: 21, full_name: "  Тестов-Юдин  Иван Иванович", kind: "trainee", role: "crew_bus", shift: "day"},
-        {id: 22, full_name: "Озёров Пётр", kind: "assistant", role: "excavator_operator", shift: "night"},
-        {id: 23, full_name: "Озёров Илья", kind: "trainee", role: "driver", shift: "day"}
+        {id: 21, full_name: "  Тестов-Юдин  Иван Иванович", kind: "trainee", role: "crew_bus", shift: "day",
+            label: "Стажёр", machine: "Автобус № 3", shift_label: "День"},
+        {id: 22, full_name: "Озёров Пётр\nАндреевич ", kind: "assistant", role: "excavator_operator", shift: "night",
+            label: "Помощник", machine: "Экскаватор № 5", shift_label: "Ночь"},
+        {id: 23, full_name: "Озёров Илья", kind: "trainee", role: "driver", shift: "day",
+            label: "Стажёр", machine: "Самосвал № 7", shift_label: "День"}
     ];
     const window = {}, calls = [];
     const file = path.join(__dirname, "..", "deputy-secondary-crew.js");
@@ -758,13 +773,13 @@ test("secondary list copies filtered surnames for MAX and keeps download and rev
     assert.deepEqual(groups.map(button => button.querySelector("strong").textContent), [3, 2, 1]);
     copy.dispatchEvent({type: "click"});
     await flushPromises();
-    assert.deepEqual(writes, ["Тестов-Юдин\nОзёров\nОзёров"]);
+    assert.deepEqual(writes, ["Тестов-Юдин Иван Иванович\nОзёров Пётр Андреевич\nОзёров Илья"]);
     assert.equal(copied.textContent, "Скопировано · 3");
     groups[1].dispatchEvent({type: "click"});
     assert.equal(copied.textContent, "");
     copy.dispatchEvent({type: "click"});
     await flushPromises();
-    assert.equal(writes[1], "Тестов-Юдин\nОзёров");
+    assert.equal(writes[1], "Тестов-Юдин Иван Иванович\nОзёров Илья");
     groups[2].dispatchEvent({type: "click"});
     shift.value = "day";
     shift.dispatchEvent({type: "change"});
@@ -781,13 +796,35 @@ test("secondary list copies filtered surnames for MAX and keeps download and rev
     assert.equal(copy.hidden, false);
     copy.dispatchEvent({type: "click"});
     await flushPromises();
-    assert.equal(writes[2], "Озёров");
+    assert.equal(writes[2], "Озёров Пётр Андреевич");
+    selectColumns();
+    assert.equal(copy.disabled, true);
+    assert.equal(copied.textContent, "");
+    copy.dispatchEvent({type: "click"});
+    assert.equal(writes.length, 3);
+    selectColumns("shift_label", "machine");
+    assert.equal(copy.disabled, false);
+    copy.dispatchEvent({type: "click"});
+    await flushPromises();
+    assert.equal(writes[3], "Экскаватор № 5 · Ночь");
+    selectColumns("full_name", "machine", "label", "shift_label");
     clipboard.writeText = async () => { throw Error("denied"); };
     copy.dispatchEvent({type: "click"});
     await flushPromises();
     assert.equal(copied.textContent, "");
     assert.equal(manual.hidden, false);
-    assert.equal(selected, "Озёров");
+    assert.equal(selected, "Озёров Пётр Андреевич · Помощник · Экскаватор № 5 · Ночь");
+    selectColumns("label");
+    assert.equal(manual.hidden, true);
+    assert.equal(field.value, "");
+    let rejectWrite;
+    clipboard.writeText = () => new Promise((_, reject) => { rejectWrite = reject; });
+    copy.dispatchEvent({type: "click"});
+    selectColumns("full_name");
+    rejectWrite(Error("denied"));
+    await flushPromises();
+    assert.equal(manual.hidden, true);
+    assert.equal(download.href, "https://localhost/plans/7/secondary/?format=xlsx&kind=assistant&shift=night");
     rows.children[0].dispatchEvent({type: "click"});
     assert.equal(manual.hidden, true);
     assert.equal(field.value, "");
