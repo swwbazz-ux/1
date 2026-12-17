@@ -1,2 +1,2 @@
-СИСТЕМА_MVP/backend/templates/base.html
-СИСТЕМА_MVP/backend/templates/includes/dispatcher_realtime.js
+СИСТЕМА_MVP/backend/static/js/dispatcher-board-layout-v1.js
+СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html

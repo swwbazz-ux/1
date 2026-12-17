@@ -134,38 +134,10 @@
             fillGarageSlots(garage, "truck", Math.max(0, garageRows - freeTrucks.length));
         }
 
-        // Запоминаем только порядок действующих комплексов. Состав задаёт сервер.
-        var slotsKey = "dispatcher:complex-slots:v1";
-        var complexOrder = null;
-
-        function readComplexOrder() {
-            try {
-                var stored = JSON.parse(global.localStorage.getItem(slotsKey));
-                if (Array.isArray(stored)) return stored;
-            } catch (_) { /* Доступ к хранилищу может быть отключён. */ }
-            return [];
-        }
-
         function arrangeComplexSlots(active, empty) {
-            if (!complexOrder) complexOrder = readComplexOrder();
-            var remaining = new Map(active.map(function (card) { return [card.dataset.equipmentId, card]; }));
-            var ordered = [];
-            // Пропуски старой раскладки и выбывшие машины не занимают места.
-            complexOrder.forEach(function (id) {
-                if (!remaining.has(id)) return;
-                ordered.push(remaining.get(id));
-                remaining.delete(id);
-            });
-            remaining.forEach(function (card) { ordered.push(card); });
-            var next = ordered.map(function (card) { return card.dataset.equipmentId; });
-            if (next.length !== complexOrder.length || next.some(function (id, index) { return complexOrder[index] !== id; })) {
-                complexOrder = next;
-                try {
-                    global.localStorage.setItem(slotsKey, JSON.stringify(next));
-                } catch (_) { /* До перезагрузки используем раскладку в памяти. */ }
-            }
             var visible = Math.max(9, Math.ceil(active.length / 3) * 3);
-            ordered.concat(empty).forEach(function (card, index) {
+            // Действующие комплексы уже отсортированы по номеру, свободные места идут за ними.
+            active.concat(empty).forEach(function (card, index) {
                 // Сохраняем исходный порядок DOM для сверки с фрагментом при автообновлении.
                 if (card.dataset.complexSlot !== String(index)) {
                     card.style.setProperty("order", String(index));

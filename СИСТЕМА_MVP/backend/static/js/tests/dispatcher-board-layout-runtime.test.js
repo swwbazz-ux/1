@@ -224,44 +224,48 @@ function fixtureWithSlots(ids, capacity = 15) {
     return fixture;
 }
 
-test("новый комплекс встаёт сразу за последним, при снятии соседа места уплотняются", () => {
-    let stored = null;
-    const storage = {getItem: () => stored, setItem: (_, value) => { stored = value; }};
+function visualOrder(fixture) {
+    return fixture.grid.children.slice().sort((a, b) =>
+        Number(a.style.getPropertyValue("order")) - Number(b.style.getPropertyValue("order"))
+    ).map(card => card.dataset.zoneLabel || "+");
+}
+
+test("возврат К-8 из гаража восстанавливает числовой порядок без пропусков и перестановки узлов", () => {
     const ids = Array.from({length: 10}, (_, i) => i + 10);
-    const screen = createHarness(storage);
-    const before = fixtureWithSlots(ids);
+    const screen = createHarness();
+    const before = fixtureWithSlots([5, 8, ...ids]);
     screen.activate(before);
     screen.layout.normalizeComplexGrid();
     assert.equal(before.grid.children.filter(c => c.classList.contains("is-reserve-row")).length, 3);
-    assert.equal(before.grid.children[11].dataset.complexSlot, "11");
-    for (const app of [screen, createHarness(storage)]) {
-        const after = fixtureWithSlots([8, ...ids]);
-        app.activate(after);
-        app.layout.normalizeComplexGrid();
-        const cards = after.grid.children;
-        assert.equal(cards[0].dataset.equipmentId, "8");
-        assert.equal(cards[0].style.getPropertyValue("order"), "10");
-        assert.equal(cards[11].dataset.complexSlot, "11");
-        for (let i = 1; i <= 10; i++) assert.equal(cards[i].dataset.complexSlot, String(i - 1));
-        assert.deepEqual(JSON.parse(stored), [...ids.map(String), "8"]);
-    }
-    const reduced = fixtureWithSlots([8, ...ids.slice(0, 3), ...ids.slice(7)]);
+    const reduced = fixtureWithSlots([5, ...ids.slice(0, 3), ...ids.slice(7)]);
     screen.activate(reduced);
     screen.layout.normalizeComplexGrid();
-    assert.equal(reduced.grid.children[0].dataset.complexSlot, "6");
+    assert.deepEqual(visualOrder(reduced).slice(0, 8), ["К-5", "К-10", "К-11", "К-12", "К-17", "К-18", "К-19", "+"]);
     assert.equal(reduced.grid.children[7].dataset.complexSlot, "7");
-    assert.deepEqual(JSON.parse(stored), ["10", "11", "12", "17", "18", "19", "8"]);
     assert.equal(reduced.grid.children.filter(c => c.classList.contains("is-reserve-row")).length, 6);
+    const returned = reduced.grid.children[7];
+    returned.className = "dispatcher-complex-card status-normal";
+    returned.dataset.equipmentId = "8";
+    returned.dataset.zoneLabel = "К-8";
+    screen.layout.normalizeComplexGrid();
+    assert.equal(reduced.grid.children[7], returned);
+    assert.equal(returned.dataset.complexSlot, "1");
+    assert.deepEqual(visualOrder(reduced).slice(0, 9), ["К-5", "К-8", "К-10", "К-11", "К-12", "К-17", "К-18", "К-19", "+"]);
 });
 
-test("старая раскладка с пробелами исправляется при открытии и сохраняет порядок соседей", () => {
-    let stored = JSON.stringify(["3", null, "9", "2", null, "3", "1", null]);
-    const app = createHarness({getItem: () => stored, setItem: (_, value) => { stored = value; }});
-    const board = fixtureWithSlots([1, 2, 3, 4]);
-    app.activate(board);
-    app.layout.normalizeComplexGrid();
-    assert.deepEqual(JSON.parse(stored), ["3", "2", "1", "4"]);
-    assert.deepEqual(board.grid.children.slice(0, 5).map(c => c.dataset.complexSlot), ["2", "1", "0", "3", "4"]);
+test("старая раскладка, смена статуса и перезагрузка не нарушают порядок по номеру комплекса", () => {
+    const storage = {getItem: () => JSON.stringify(["3", null, "9", "2", "3", "1"])};
+    for (const app of [createHarness(storage), createHarness(storage)]) {
+        const board = fixtureWithSlots([1, 2, 3, 4]);
+        const labels = ["К-ТМС-530", "К-8", "К-CAT-9", "К-99"];
+        labels.forEach((label, index) => { board.grid.children[index].dataset.zoneLabel = label; });
+        app.activate(board);
+        for (const status of ["normal", "red", "orange", "normal"]) {
+            board.grid.children[3].className = "dispatcher-complex-card status-" + status;
+            app.layout.normalizeComplexGrid();
+            assert.deepEqual(visualOrder(board).slice(0, 5), ["К-8", "К-CAT-9", "К-99", "К-ТМС-530", "+"]);
+        }
+    }
 });
 
 test("при заполненном поле для переноса подготовлен один ряд, запрет хранилища не мешает", () => {
@@ -274,7 +278,9 @@ test("при заполненном поле для переноса подго�
     const after = fixtureWithSlots([8, ...ids]);
     app.activate(after);
     app.layout.normalizeComplexGrid();
-    assert.equal(after.grid.children[0].dataset.complexSlot, "9");
+    assert.equal(after.grid.children[0].dataset.complexSlot, "0");
+    assert.equal(after.grid.children[9].dataset.complexSlot, "9");
+    assert.equal(after.grid.children[10].dataset.complexSlot, "10");
     assert.ok(after.grid.children.every(c => !c.classList.contains("is-next-row")));
 });
 
