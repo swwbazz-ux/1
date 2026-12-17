@@ -1,0 +1,50 @@
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>{{ app.name }} · Установка приложения</title>
+    <link rel="icon" href="{{ app.icon_192_url }}">
+    <link rel="stylesheet" href="{% static 'css/android-install.css' %}?v=1">
+    {% if auto_download %}<script defer src="{% static 'js/android-install.js' %}?v=1"></script>{% endif %}
+</head>
+<body>
+    <main>
+        <header>
+            <img src="{{ app.icon_192_url }}" alt="" width="58" height="58">
+            <div>
+                <span>Коппер Рисорсез</span>
+                <h1>{{ app.name }}</h1>
+            </div>
+        </header>
+        {% if ios %}
+            <h2>На iPhone и iPad</h2>
+            <p>Установочный файл подходит только для Android. На этом устройстве можно войти через браузер.</p>
+            <a href="{{ web_url }}">Открыть в браузере</a>
+        {% elif apk %}
+            <h2 id="download-title">Установка на Android</h2>
+            <p id="download-hint">Нажмите кнопку, чтобы скачать приложение.</p>
+            <a id="download" href="{{ apk.url }}" download>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+                </svg>
+                Скачать приложение
+            </a>
+            <small>Android · APK · Версия {{ apk.version }}</small>
+            <ol>
+                <li>Откройте <b>«Загрузки»</b> на телефоне.</li>
+                <li>Нажмите на файл <b>{{ filename }}</b> и выберите <b>«Установить»</b>.</li>
+                <li>Откройте приложение. Введите телефон и PIN из сообщения в MAX.</li>
+            </ol>
+            <aside>Если телефон сообщает об угрозе, остановите установку и обратитесь к администратору.</aside>
+        {% else %}
+            <h2>Загрузка временно недоступна</h2>
+            <p>Повторите попытку через минуту. Если загрузка не начнётся, обратитесь к администратору.</p>
+            <a href="{{ request.path }}">Повторить попытку</a>
+        {% endif %}
+    </main>
+</body>
+</html>

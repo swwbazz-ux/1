@@ -128,6 +128,7 @@ from .app_catalog import (
     PUBLIC_APP_CATALOG_ROLES,
     app_catalog_public_url,
     app_catalog_items,
+    android_install_url,
     employee_login_url,
     role_app_qr_asset_path,
 )
@@ -3793,7 +3794,9 @@ def system_admin_employee_detail_view(request, employee_id):
     if current_role_access and selected_id == str(current_role_access.pk):
         employee_accesses.sort(key=lambda item: item.pk != current_role_access.pk)
     for employee_access in employee_accesses:
-        employee_access.login_url = employee_login_url(request, employee_access.role.code)
+        role_code = employee_access.role.code
+        employee_access.android_install_url = android_install_url(request, role_code)
+        employee_access.login_url = employee_access.android_install_url or employee_login_url(request, role_code)
     role_form_initial = {'role': current_role_access.role_id} if current_role_access else None
     active_equipment_assignment = get_active_equipment_assignment(employee)
     effective_employee_specialization = effective_specialization(employee)

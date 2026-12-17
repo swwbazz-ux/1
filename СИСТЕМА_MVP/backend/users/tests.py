@@ -1212,7 +1212,8 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, '2468')
         self.assertContains(response, 'ожидает первого входа')
         self.assertContains(response, 'employee-login-share')
-        expected_start_url = 'http://driver.localhost/'
+        expected_start_url = 'http://localhost/install/driver/'
+        self.assertContains(response, 'Скопировать для MAX', count=1)
         self.assertContains(response, f'<span>{expected_start_url}</span>')
         self.assertContains(response, f'data-login-url="{expected_start_url}"', html=False)
         self.assertContains(response, 'Телефон: +79990000000')

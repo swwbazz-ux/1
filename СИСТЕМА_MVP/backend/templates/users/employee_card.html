@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="{% static 'css/oup-workplace-v1.css' %}?v=20260901-1">
 <link rel="stylesheet" href="{% static 'css/oup-work-period-v1.css' %}?v=20260718-3">
 {% endif %}
-<link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261214-2">
+<link rel="stylesheet" href="{% static 'css/employee-card-unified.css' %}?v=20261218-1">
 {% if employee_card_context == "oup" %}
 <link rel="stylesheet" href="{% static 'css/oup-ui.css' %}?v=20261214-1">
 <script src="{% static 'js/oup-search.js' %}?v=20261214-1" defer></script>
@@ -514,10 +514,30 @@
                                     <div class="employee-card-access-head"><strong>{{ item.role.name }}</strong><span>{{ item.get_status_display }}</span></div>
                                     <p>{% if item.status == "not_activated" and item.primary_code_issued_at %}ожидает первого входа{% elif item.status == "activated" %}Пинкод активирован{% elif item.status == "blocked" %}Доступ заблокирован{% else %}Доступ отключен{% endif %}</p>
                                     <small class="employee-presence-summary{% if item.presence %} is-{{ item.presence.status }}{% endif %}">{% if item.presence %}<i class="employee-presence-dot is-{{ item.presence.status }}"></i>{{ item.presence.label }} · {% endif %}Последний вход: {{ item.last_login_at|date:"d.m.Y H:i"|default:"—" }}{% if item.presence.last_seen_at %} · связь: {{ item.presence.last_seen_at|date:"d.m.Y H:i" }}{% endif %}</small>
-                                    {% if item.status == "not_activated" and item.primary_code_issued_at %}
-                                        <div class="employee-card-login-share employee-login-share" data-login-share data-login-url="{{ item.login_url }}" data-login-phone="{{ employee.phone|default:'—' }}" data-login-code="{{ item.access_code }}">
-                                            <div data-login-share-text><span>{{ item.login_url }}</span><span>Телефон: {{ employee.phone|default:"—" }}</span><span>Пин код: {{ item.access_code }}</span></div>
-                                            <div><button type="button" data-login-copy>Скопировать</button><button type="button" data-login-share-button>Отправить</button></div>
+                                    {% if item.is_active and item.status == "not_activated" and item.primary_code_issued_at %}
+                                        <div class="employee-card-login-share employee-login-share{% if item.android_install_url %} has-android-install{% endif %}" data-login-share data-login-url="{{ item.login_url }}" data-login-phone="{{ employee.phone|default:'—' }}" data-login-code="{{ item.access_code }}">
+                                            <div data-login-share-text>{% if item.android_install_url %}<strong>{{ item.role.name }} · Android</strong>{% endif %}<span>{{ item.login_url }}</span>
+                                                <span>Телефон: {{ employee.phone|default:"—" }}</span>
+                                                <span>Пин код: {{ item.access_code }}</span>
+                                            </div>
+                                            {% if item.android_install_url %}
+                                                <div class="employee-install-actions">
+                                                    <button type="button" data-login-copy data-copy-max
+                                                            aria-label="Скопировать для MAX" title="Скопировать ссылку, телефон и PIN для MAX">
+                                                        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+                                                            <path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M50.7571.2617C78.2929.2617 99.8857 22.5974 99.8857 50.1474S77.6071 99.4903 51.0214 99.4903c-9.4357 0-14.0071-1.3286-21.3714-6.5429-.5071-.3571-1.2-.2643-1.6286.1929C22.3571 99.1831 7.85 103.426 7.1857 95.176c0-14.3857-7.1857-23.7286-7.1857-45.3C0 21.5546 23.2214.2617 50.7571.2617Zm.7715 24.55c-13.0643-.6857-23.2643 8.3857-25.5143 22.5714-1.8643 11.75 1.4357 26.0715 4.2643 26.7929 1.2.3072 4.0785-1.9 6.1785-3.8786.3929-.3714.9929-.4357 1.45-.15 3.2715 2 6.9715 3.5 11.05 3.7143 13.4143.7 25.3-9.8 26.0072-23.2143.7-13.4143-10.0214-25.1428-23.4357-25.8357Z"/>
+                                                        </svg>
+                                                    </button>
+                                                    <button type="button" data-login-share-button aria-label="Отправить" title="Отправить данные для входа">
+                                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">
+                                                            <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+                                                            <path d="m8.6 10.5 6.8-4m-6.8 7 6.8 4"/>
+                                                        </svg>
+                                                    </button>
+                                                </div>
+                                            {% else %}
+                                                <div><button type="button" data-login-copy>Скопировать</button><button type="button" data-login-share-button>Отправить</button></div>
+                                            {% endif %}
                                         </div>
                                     {% endif %}
                                     {% if employee_card_context == "oup" and can_submit_employee_card and item.is_active and employee.is_active and not employee.is_protected %}
@@ -622,5 +642,5 @@
 </div>
 {% endif %}
 
-<script src="{% static 'js/employee-card-unified.js' %}?v=20261214-2"></script>
+<script src="{% static 'js/employee-card-unified.js' %}?v=20261218-1"></script>
 {% endblock %}

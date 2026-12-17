@@ -54,6 +54,27 @@ def android_apk_download_view(request, role_code):
     return HttpResponseRedirect(apk['url'])
 
 
+@never_cache
+@require_safe
+def android_install_view(request, role_code):
+    """Общая ссылка для роли. Для скачивания не нужны сессия или данные сотрудника."""
+    app = get_role_app(role_code)
+    ios = is_ios_request(request)
+    apk = None if ios else android_apk_for_role(role_code)
+    unavailable = not ios and not apk
+    response = render(request, 'users/android_install.html', {
+        'app': app,
+        'apk': apk,
+        'filename': apk['url'].rsplit('/', 1)[-1] if apk else '',
+        'auto_download': bool(apk) and is_android_request(request),
+        'ios': ios,
+        'web_url': role_app_public_url(request, role_code) if ios else None,
+    }, status=503 if unavailable else 200)
+    if unavailable:
+        response['Retry-After'] = '60'
+    return response
+
+
 # Раньше здесь стоял предел на число показанных кнопок: восемь штук подряд
 # читались как список, а не как выбор. Со значками в два столбца место
 # перестало быть узким местом, и прятать что-то больше не нужно.

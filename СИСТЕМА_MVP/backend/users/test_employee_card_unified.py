@@ -237,6 +237,46 @@ class UnifiedEmployeeCardTests(TestCase):
         self.assertEqual(employee_login_url(local, 'settlement_clerk'), 'http://localhost:8000/clerk/')
         self.assertEqual(employee_login_url(local, 'driver'), 'http://driver.localhost:8000/')
 
+    @override_settings(ALLOWED_HOSTS=['admin.driverform.ru', 'oup.driverform.ru'])
+    def test_max_install_links_belong_to_individual_pending_admin_accesses(self):
+        self.login_as(self.admin_access)
+        driver = self.employee.accesses.get(role=self.driver_role)
+        driver.status = EmployeeAccess.Status.NOT_ACTIVATED
+        driver.primary_code_issued_at = timezone.now()
+        driver.save(update_fields=['status', 'primary_code_issued_at'])
+        excavator, _ = Role.objects.get_or_create(
+            code='excavator_operator', defaults={'name': 'Машинист экскаватора'},
+        )
+        other = EmployeeAccess.objects.create(employee=self.employee, role=excavator, access_code='721345',
+                                              primary_code_issued_at=timezone.now())
+        EmployeeAccess.objects.create(employee=self.employee, role=self.oup_role, access_code='311232',
+                                      primary_code_issued_at=timezone.now())
+
+        def admin_card():
+            return self.client.get(reverse('system_admin_employee_detail', args=[self.employee.pk]),
+                                   HTTP_HOST='admin.driverform.ru', secure=True)
+
+        page = admin_card()
+        self.assertContains(page, 'aria-label="Скопировать для MAX"', count=2)
+        self.assertContains(page, 'data-copy-max', count=2)
+        self.assertNotContains(page, '>Скопировать для MAX<')
+        self.assertCountEqual(
+            re.findall(r'data-login-url="([^"]+)"[^>]*data-login-code="([^"]+)"', page.content.decode()),
+            [('https://www.driverform.ru/install/driver/', '202020'),
+             ('https://www.driverform.ru/install/excavator/', '721345'),
+             ('https://oup.driverform.ru/', '311232')],
+        )
+        other.status = EmployeeAccess.Status.BLOCKED
+        other.save(update_fields=['status'])
+        page = admin_card()
+        self.assertContains(page, 'Скопировать для MAX', count=1)
+        self.assertNotContains(page, '721345')
+        self.assertNotContains(page, 'excavator/install/')
+        oup = self.client.get(reverse('oup_employee_detail', args=[self.employee.pk]),
+                              HTTP_HOST='oup.driverform.ru', secure=True)
+        self.assertNotContains(oup, 'Скопировать для MAX')
+        self.assertContains(oup, 'data-login-url="https://driver.driverform.ru/"')
+
     def test_role_change_keeps_edited_access_and_its_own_link(self):
         self.login_as(self.admin_access)
         person = Employee.objects.create(full_name='Тест двух ролей', status=Employee.Status.ACTIVE)

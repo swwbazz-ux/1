@@ -1062,6 +1062,45 @@ summary.employee-card-section-heading {
     cursor: pointer;
 }
 
+.employee-card-login-share [data-login-share-text],
+.employee-card-login-share [data-login-share-text] > * {
+    overflow-wrap: anywhere;
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+}
+.employee-card-login-share.has-android-install {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+}
+.employee-card-login-share > .employee-install-actions:last-child {
+    grid-template-columns: auto;
+    gap: 4px;
+    margin: 0;
+}
+.employee-install-actions button {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border-radius: 8px;
+}
+.employee-install-actions button:hover { border-color: var(--employee-primary); }
+.employee-install-actions button:focus-visible { outline: 2px solid var(--employee-primary); outline-offset: 1px; }
+.employee-install-actions [data-copy-max] svg {
+    width: 24px;
+    height: 24px;
+    padding: 3px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #00bfff, #471aff 48%, #9500ff);
+    color: #fff;
+    stroke: none;
+}
+
 .employee-card-access-actions {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

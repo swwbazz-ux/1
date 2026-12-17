@@ -12,9 +12,14 @@
         textarea.style.opacity = "0";
         document.body.appendChild(textarea);
         textarea.select();
-        var copied = document.execCommand("copy");
-        textarea.remove();
-        return copied ? Promise.resolve() : Promise.reject(new Error("copy_failed"));
+        try {
+            if (document.execCommand("copy")) return Promise.resolve();
+        } catch (error) {
+            return Promise.reject(error);
+        } finally {
+            textarea.remove();
+        }
+        return Promise.reject(new Error("copy_failed"));
     }
 
     function showNotice(message, kind) {
@@ -422,11 +427,9 @@
     }
 
     function loginMessage(container) {
-        return [
-            container.dataset.loginUrl || "https://driverform.ru/apps/",
-            "Телефон: " + (container.dataset.loginPhone || "—"),
-            "Пин код: " + (container.dataset.loginCode || "—")
-        ].join("\n");
+        // Копируем только показанные строки конкретного доступа.
+        var preview = container.querySelector("[data-login-share-text]");
+        return Array.from(preview.children, function (line) { return line.textContent.trim(); }).join("\n");
     }
 
     function initLoginShare() {
@@ -434,9 +437,21 @@
             var copyButton = container.querySelector("[data-login-copy]");
             var shareButton = container.querySelector("[data-login-share-button]");
             var message = loginMessage(container);
+
+            function copyLogin(success) {
+                copyText(message).then(function () {
+                    showNotice(success);
+                }).catch(function () {
+                    var selection = window.getSelection();
+                    if (selection) selection.selectAllChildren(container.querySelector("[data-login-share-text]"));
+                    showNotice("Скопируйте выделенный текст вручную.", "error");
+                });
+            }
             if (copyButton) {
                 copyButton.addEventListener("click", function () {
-                    copyText(message).then(function () { showNotice("Данные для входа скопированы"); });
+                    copyLogin(copyButton.hasAttribute("data-copy-max")
+                        ? "Скопировано. Вставьте в личный чат сотрудника в MAX."
+                        : "Данные для входа скопированы");
                 });
             }
             if (shareButton) {
@@ -444,7 +459,7 @@
                     if (navigator.share) {
                         navigator.share({title: "Данные для входа", text: message}).catch(function () {});
                     } else {
-                        copyText(message).then(function () { showNotice("Данные скопированы для отправки"); });
+                        copyLogin("Данные скопированы для отправки");
                     }
                 });
             }

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.templatetags.static import static
+from django.urls import reverse
 
 from .role_apps import READY_TRAFFIC_ROLE_CODES, get_role_app
 
@@ -123,6 +124,13 @@ def role_app_public_url(request, role_code):
     if host in {'127.0.0.1', 'localhost'} or host.endswith('.localhost'):
         return f'http://{app.subdomain}.localhost{port_suffix}/'
     return role_app_qr_target_url(role_code)
+
+
+def android_install_url(request, role_code):
+    release = ANDROID_APK_BY_ROLE.get(role_code)
+    if release is None:
+        return None
+    return _main_site_url(request, reverse(f"{release['profile']}_apk_install"))
 
 
 def employee_login_url(request, role_code):

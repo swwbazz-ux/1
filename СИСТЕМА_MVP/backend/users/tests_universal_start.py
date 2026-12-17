@@ -380,6 +380,48 @@ class UniversalStartTests(TestCase):
         self.assertNotContains(response, 'class="app-catalog-download"')
         self.assertContains(response, 'data-app-card')
 
+    @override_settings(ALLOWED_HOSTS=['www.driverform.ru'])
+    def test_install_links_pick_current_apk_for_role_without_login(self):
+        self.add_driver_release()
+        self.add_excavator_release()
+        for profile, version, title in [('driver', '0.1.10', 'Водитель самосвала'),
+                                        ('excavator', '0.1.18', 'Машинист экскаватора')]:
+            with self.subTest(profile=profile):
+                path = reverse(f'{profile}_apk_install')
+                self.assertEqual(path, f'/install/{profile}/')
+                opts = dict(HTTP_HOST='www.driverform.ru', secure=True)
+                response = self.client.get(path, HTTP_USER_AGENT=ANDROID_USER_AGENT, **opts)
+                self.assertContains(response, title)
+                self.assertContains(response, f'href="/media/apk/{profile}-{version}.apk"', count=1)
+                self.assertContains(response, 'android-install.js')
+                self.assertIn('no-store', response['Cache-Control'])
+                self.assertNotContains(response, 'data-login-code')
+                self.assertNotIn('Location', response)
+                for ua in (DESKTOP_USER_AGENT, IPHONE_USER_AGENT):
+                    manual = self.client.get(path, HTTP_USER_AGENT=ua, **opts)
+                    self.assertNotContains(manual, 'android-install.js')
+                self.assertNotContains(manual, '/media/apk/')
+                self.add_android_release(profile, version_code=46, version_name='0.2.1')
+                current = self.client.get(path, HTTP_USER_AGENT=ANDROID_USER_AGENT, **opts)
+                self.assertContains(current, f'href="/media/apk/{profile}-0.2.1.apk"')
+                self.assertNotContains(current, f'{profile}-{version}.apk')
+                self.assertEqual(self.client.post(path, **opts).status_code, 405)
+
+    def test_install_page_cannot_substitute_a_different_apk(self):
+        self.add_driver_release()
+        media = Path(self.media_directory.name) / 'apk'
+        (media / 'excavator-update.json').write_bytes((media / 'driver-update.json').read_bytes())
+        (media / 'driver-0.1.10.apk').unlink()
+        with self.assertLogs('users.app_catalog', level='ERROR'):
+            for profile in ('driver', 'excavator'):
+                page = self.client.get(reverse(f'{profile}_apk_install'), HTTP_USER_AGENT=ANDROID_USER_AGENT)
+                self.assertContains(page, 'Повторить попытку', status_code=503)
+                self.assertEqual(page['Retry-After'], '60')
+                self.assertIn('no-store', page['Cache-Control'])
+                self.assertNotIn(b'/media/apk/', page.content)
+                self.assertNotIn(b'android-install.js', page.content)
+        self.assertEqual(self.client.get('/install/unknown/').status_code, 404)
+
     def test_printed_android_links_follow_each_release_without_caching(self):
         self.add_driver_release()
         self.add_excavator_release()

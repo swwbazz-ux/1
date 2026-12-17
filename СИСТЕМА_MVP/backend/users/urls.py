@@ -36,7 +36,7 @@ from .live_monitor_views import (
     system_admin_live_monitor_view,
     system_admin_probe_connection_view,
 )
-from .start_views import android_apk_download_view, universal_start_view
+from .start_views import android_apk_download_view, android_install_view, universal_start_view
 from .client_errors import client_error_report_view
 from .excavator_machine_views import machine_excavator_login, machine_excavator_manage
 from .field_test_views import system_admin_field_test_view
@@ -114,6 +114,11 @@ urlpatterns = [
     # Общий вход: одна ссылка на всех, система сама подскажет нужное приложение.
     path('start/', universal_start_view, name='universal_start'),
     path('apps/', app_catalog_view, name='app_catalog'),
+    path('install/driver/', android_install_view, {'role_code': 'driver'}, name='driver_apk_install'),
+    path(
+        'install/excavator/', android_install_view,
+        {'role_code': 'excavator_operator'}, name='excavator_apk_install',
+    ),
     # Эти адреса напечатаны на листах с QR-кодами. Сменяется только целевой APK.
     path('apps/android/driver/', android_apk_download_view, {'role_code': 'driver'}, name='driver_apk_download'),
     path(
