@@ -1318,7 +1318,9 @@ class DeputyPlanningViewTests(TestCase):
                 self.assertEqual(len(payload['categories']), 10)
                 self.assertEqual(len(payload['rows']), len(category.numbers))
                 self.assertTrue(all(len(row['slots']) == 2 for row in payload['rows']))
-                self.assertFalse(payload['role']['supports_secondary'])
+                allowed = code in {'crew_bus', 'crew_prm', 'crew_kdm', 'crew_planner'}
+                self.assertEqual(payload['role']['supports_secondary'], allowed)
+                self.assertEqual(payload['secondary_employee_label'], 'Стажёр' if allowed else '')
                 self.assertNotIn(self.driver.id, {e['id'] for e in payload['employees']})
         self.driver.base_specialization = ProductionSpecialization.objects.get(code='bulldozer_operator')
         self.driver.save(update_fields=['base_specialization'])
@@ -1624,6 +1626,89 @@ class DeputyPlanningViewTests(TestCase):
         ).exists())
         self.assertFalse(EquipmentAssignment.objects.filter(employee=person, role=self.driver_role).exists())
 
+    def test_truck_driver_report_can_become_a_work_assignment_after_approved_transfer(self):
+        from .deputy_views import build_crew_plan_payload
+        from users.work_profiles import approve_temporary_work_transfer
+
+        base = ProductionSpecialization.objects.get(code='cargo_kdm_driver')
+        target = ProductionSpecialization.objects.get(code='haul_truck_driver')
+        target.access_role = self.driver_role
+        target.save(update_fields=['access_role'])
+        person = Employee.objects.create(
+            full_name='Тестовый водитель грузового автомобиля',
+            personnel_position=PersonnelPosition.objects.get(name='Водитель автомобиля грузового'),
+            status=Employee.Status.ACTIVE, base_specialization=base,
+            work_schedule=WorkSchedule.objects.get(code='schedule_12'), brigade_number=3,
+        )
+        period = WatchPeriod.objects.create(
+            name='Текущая вахта', starts_on=timezone.localdate(), ends_on=timezone.localdate(), is_active=True,
+        )
+        plan = self.create_draft()
+        data = build_crew_plan_payload(plan, deputy=self.deputy)
+        candidate = next(e for e in data['factual_candidates'] if e['id'] == person.pk)
+        self.assertEqual(candidate['specialization_name'], base.name)
+        self.assertEqual(candidate['specialization_issue'], 'Специализация отличается')
+        self.assertEqual(candidate['specialization_choices'], [])
+        self.assertTrue(data['temporary_transfer']['available'])
+        body = {
+            'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
+            'shift_type': WorkShiftType.SHIFT_2, 'employee_id': person.pk,
+        }
+        slot_url = reverse('deputy_mining_manager_slot')
+        recorded = self.client.post(slot_url, {**body, 'factual': True}, content_type='application/json')
+        self.assertEqual(recorded.status_code, 200, recorded.content)
+        self.assertFalse(TemporaryWorkTransfer.objects.filter(employee=person).exists())
+        self.assertFalse(EquipmentAssignment.objects.filter(employee=person).exists())
+        slot = plan.slots.get(equipment=self.truck_2, shift_type=WorkShiftType.SHIFT_2)
+        self.assertIsNone(slot.employee_id)
+        self.assertEqual(slot.reported_employee_id, person.pk)
+
+        request = self.client.post(reverse('deputy_mining_manager_temporary_transfer_request'), {
+            'plan_id': plan.pk, 'employee_id': person.pk, 'watch_period_id': period.pk,
+            'target_specialization_id': target.pk, 'reason': 'Подмена',
+        }, content_type='application/json')
+        self.assertEqual(request.status_code, 200, request.content)
+        body['expected_version'] = recorded.json()['payload']['plan']['version']
+        pending = self.client.post(slot_url, body, content_type='application/json')
+        self.assertEqual(pending.json()['code'], 'invalid_work_category')
+        reviewer = Employee.objects.create(full_name='Сотрудник ОУП')
+        approve_temporary_work_transfer(transfer=TemporaryWorkTransfer.objects.get(employee=person), reviewed_by=reviewer)
+        plan.refresh_from_db()
+        data = build_crew_plan_payload(plan, deputy=self.deputy)
+        review = next(s['specialization_review'] for row in data['rows'] for s in row['slots']
+                      if s.get('reported_name') == person.full_name)
+        self.assertTrue(review['can_assign'])
+        assigned = self.client.post(slot_url, body, content_type='application/json')
+        self.assertEqual(assigned.status_code, 200, assigned.content)
+        slot.refresh_from_db()
+        self.assertIsNone(slot.reported_employee_id)
+        self.assertEqual(slot.employee_id, person.pk)
+        published = self.client.post(reverse('deputy_mining_manager_publish'), {
+            'plan_id': plan.pk, 'expected_version': assigned.json()['payload']['plan']['version'],
+        }, content_type='application/json')
+        self.assertEqual(published.status_code, 200, published.content)
+        self.assertTrue(EquipmentAssignment.objects.filter(
+            employee=person, role=self.driver_role, equipment=self.truck_2, shift_type=WorkShiftType.SHIFT_2,
+            ended_at__isnull=True,
+        ).exists())
+        person.refresh_from_db()
+        self.assertEqual(person.base_specialization, base)
+
+    def test_future_day_picker_only_offers_planned_assignments(self):
+        from .deputy_views import build_crew_plan_payload
+
+        person, _ = self.create_employee_with_access(
+            'Тестовый машинист', self.excavator_role, phone='+79000000091', access_code='219991',
+        )
+        tomorrow, _ = get_or_create_crew_draft(
+            role=self.driver_role, actor=self.deputy, work_date=production_work_date() + timedelta(days=1),
+        )
+        data = build_crew_plan_payload(tomorrow, deputy=self.deputy)
+        self.assertTrue(data['plan']['editable'])
+        self.assertIn(person.pk, {e['id'] for e in data['temporary_transfer']['candidates']})
+        self.assertEqual(data['factual_candidates'], [])
+        self.assertFalse(data['temporary_transfer']['available'])
+
     def test_deputy_uses_unique_specialization_without_a_saved_value(self):
         specialization = ProductionSpecialization.objects.get(code='haul_truck_driver')
         specialization.access_role = self.driver_role
@@ -1737,7 +1822,7 @@ class DeputyPlanningViewTests(TestCase):
         payload = page.context['planning_payload']
         candidate = next(item for item in payload['factual_candidates'] if item['id'] == person.pk)
         self.assertEqual(candidate['specialization_choices'], [{
-            'id': correct.pk, 'name': correct.name, 'positions': ['primary'],
+            'id': correct.pk, 'name': correct.name, 'positions': ['primary', 'secondary'],
         }])
         slot_url = reverse('deputy_mining_manager_slot')
         body = {
@@ -1899,7 +1984,95 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(slot.secondary_employee, trainee)
         self.assertIsNone(get_active_equipment_assignment(trainee, 'excavator_operator'))
 
-    def test_excavator_second_place_distinguishes_assistant_and_trainee(self):
+    def test_secondary_seats_match_the_machine_even_on_direct_writes(self):
+        from .crew_categories import AUXILIARY_CATEGORIES
+
+        call_command('prepare_deputy_fleet')
+        for code, category in AUXILIARY_CATEGORIES.items():
+            with self.subTest(role=code):
+                person = Employee.objects.create(
+                    full_name=f'Тестовый сотрудник {code}', rotation='График №12/1 Бригада 1',
+                    status=Employee.Status.ACTIVE,
+                    base_specialization=ProductionSpecialization.objects.get(code=category.specialization),
+                )
+                page = self.client.get(reverse('deputy_mining_manager_placement_data'), {'role': code})
+                payload = page.json()['payload']
+                seat = payload['rows'][0]
+                candidate = next(p for p in payload['employees'] if p['id'] == person.pk)
+                body = {
+                    'plan_id': payload['plan']['id'], 'expected_version': payload['plan']['version'],
+                    'equipment_id': seat['equipment']['id'], 'shift_type': 'night',
+                    'employee_id': person.pk, 'position': 'secondary',
+                }
+                response = self.client.post(reverse('deputy_mining_manager_slot'), body, content_type='application/json')
+                slot = CrewPlanSlot.objects.get(plan_id=body['plan_id'], equipment_id=body['equipment_id'], shift_type='night')
+                self.assertIsNone(slot.employee_id)
+                if code in {'crew_bus', 'crew_kdm', 'crew_prm', 'crew_planner'}:
+                    self.assertIn('secondary', candidate['eligible_positions'])
+                    self.assertEqual(response.status_code, 200, response.content[:200])
+                    self.assertEqual(slot.secondary_employee_id, person.pk)
+                else:
+                    self.assertNotIn('secondary', candidate['eligible_positions'])
+                    self.assertEqual(response.json()['code'], 'invalid_crew_position')
+                    self.assertIsNone(slot.secondary_employee_id)
+
+    def test_secondary_list_and_print_cover_all_own_categories_and_only_selected_seats(self):
+        call_command('prepare_deputy_fleet')
+        machine = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'),
+                                           garage_number='Экскаватор № 3')
+        helper = Employee.objects.create(full_name='Помощников Иван', rotation='График №12/1 Бригада 1')
+        trainee = Employee.objects.create(full_name='Стажёров Пётр', rotation='График №12/1 Бригада 1')
+        driver, _ = get_or_create_crew_draft(role=self.driver_role, actor=self.deputy)
+        excavators, _ = get_or_create_crew_draft(role=self.excavator_role, actor=self.deputy)
+        buses, _ = get_or_create_crew_draft(role=Role.objects.get(code='crew_bus'), actor=self.deputy)
+        excavators.slots.filter(equipment=machine, shift_type='night').update(secondary_employee=helper)
+        buses.slots.filter(equipment__garage_number__endswith='007', shift_type='day').update(secondary_employee=trainee)
+        Equipment.objects.filter(pk=self.truck_2.pk).update(is_own=False)
+        driver.slots.filter(equipment=self.truck_2, shift_type='night').update(secondary_employee=self.deputy)
+        url = reverse('deputy_secondary_crew', args=[driver.pk])
+        before = list(CrewPlanSlot.objects.order_by('pk').values())
+        result = self.client.get(url).json()
+        self.assertEqual(result['access_id'], self.deputy_access.pk)
+        self.assertEqual([(r['id'], r['kind'], r['number'], r['shift']) for r in result['rows']], [
+            (helper.pk, 'assistant', '3', 'night'), (trainee.pk, 'trainee', '007', 'day'),
+        ])
+        self.assertEqual(self.client.get(url, {'shift': 'day', 'kind': 'assistant'}).json()['rows'], [])
+        self.assertEqual(self.client.get(url, {'kind': 'primary'}).status_code, 400)
+        for kind, shift, expected in [('all', 'all', result['rows']), ('assistant', 'night', result['rows'][:1]),
+                                      ('trainee', 'day', result['rows'][1:])]:
+            response = self.client.get(url, {'format': 'xlsx', 'kind': kind, 'shift': shift})
+            book = load_workbook(BytesIO(response.content))
+            self.assertEqual(len(book.sheetnames), 1)
+            sheet = book.active
+            self.assertEqual(sheet.page_setup.orientation, 'portrait')
+            self.assertEqual(str(sheet.page_setup.paperSize), sheet.PAPERSIZE_A4)
+            self.assertEqual(sheet.page_setup.fitToWidth, 1)
+            self.assertEqual(sheet.print_title_rows.replace('$', ''), '1:2')
+            self.assertEqual(list(sheet.values)[2:], [
+                (i, row['full_name'], row['label'], row['machine'], row['shift_label'])
+                for i, row in enumerate(expected, 1)
+            ])
+        self.assertEqual(CrewPlan.objects.count(), 3)
+        self.assertEqual(list(CrewPlanSlot.objects.order_by('pk').values()), before)
+
+    def test_secondary_list_and_download_separate_current_from_next_watch_on_same_date(self):
+        current, future, incoming, trainee, outgoing_access, _ = self.housing_workspaces()
+        plan = self.housing_plan(future)
+        plan.slots.filter(equipment=self.truck_1, shift_type='day').update(secondary_employee=trainee)
+        active, _ = get_or_create_crew_draft(role=self.driver_role, actor=outgoing_access.employee)
+        active.slots.filter(equipment=self.truck_2, shift_type='night').update(secondary_employee=self.driver)
+        prepared_url = reverse('deputy_secondary_crew', args=[plan.pk])
+        active_url = reverse('deputy_secondary_crew', args=[active.pk])
+        other = Client()
+        self.authenticate(other, outgoing_access)
+        self.assertEqual([r['id'] for r in self.client.get(prepared_url).json()['rows']], [trainee.pk])
+        self.assertEqual([r['id'] for r in other.get(active_url).json()['rows']], [self.driver.pk])
+        for fmt in ('json', 'xlsx'):
+            self.assertEqual(other.get(prepared_url, {'format': fmt}).status_code, 404)
+            self.assertEqual(self.client.get(active_url, {'format': fmt}).status_code, 404)
+            self.assertEqual(Client().get(active_url, {'format': fmt}).status_code, 403)
+
+    def test_excavator_second_place_is_always_an_assistant(self):
         excavator = Equipment.objects.create(
             equipment_type=EquipmentType.objects.create(name='Экскаватор'),
             garage_number='3',
@@ -1924,12 +2097,12 @@ class DeputyPlanningViewTests(TestCase):
             HTTP_HOST='localhost',
         )
         payload = response.context['planning_payload']
-        self.assertEqual(payload['secondary_employee_label'], 'Помощник или стажёр')
+        self.assertEqual(payload['secondary_employee_label'], 'Помощник машиниста')
         eligible_positions = {row['id']: row['eligible_positions'] for row in payload['employees']}
         self.assertEqual(eligible_positions[operator.id], ['primary', 'secondary'])
         self.assertEqual(eligible_positions[assistant.id], ['secondary'])
 
-        for employee, label in ((operator, 'Стажёр'), (assistant, 'Помощник машиниста')):
+        for employee in (operator, assistant):
             response, plan = self.autosave_slot(
                 plan,
                 equipment=excavator,
@@ -1938,7 +2111,7 @@ class DeputyPlanningViewTests(TestCase):
                 position='secondary',
             )
             slot = response.json()['payload']['rows'][0]['slots'][0]
-            self.assertEqual(slot['secondary_label'], label)
+            self.assertEqual(slot['secondary_label'], 'Помощник машиниста')
             self.assertEqual(slot['secondary_employee']['id'], employee.id)
 
     def test_excel_import_preserves_unspecified_slots_and_rejects_duplicates(self):
@@ -2508,7 +2681,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
         self.assertIn('deputy-mining-manager-desktop-shell-', script)
         self.assertIn(
-            'const CACHE_NAME = "deputy-mining-manager-desktop-shell-v28";',
+            'const CACHE_NAME = "deputy-mining-manager-desktop-shell-v29";',
             script,
         )
         self.assertIn('/static/js/role-readonly.js', script)
@@ -2533,6 +2706,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertIn('/static/js/deputy-mining-manager-v3.js', core_assets)
         self.assertIn('/static/css/deputy-placement-phone.css', core_assets)
         self.assertIn('/static/js/deputy-placement-phone.js', core_assets)
+        self.assertIn('/static/js/deputy-secondary-crew.js', core_assets)
         self.assertIn('/static/js/deputy-mining-manager-pwa-v1.js', core_assets)
         self.assertIn('/static/img/equipment/truck-green.png', core_assets)
         self.assertIn('/static/img/equipment/excavator-green.png', core_assets)

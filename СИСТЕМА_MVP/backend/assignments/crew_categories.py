@@ -28,6 +28,18 @@ CATEGORY_LABELS = {
 }
 
 
+# The seat belongs to the machine, independent of the employee's HR title.
+SECONDARY_SEATS = {
+    'driver': 'trainee',
+    'excavator_operator': 'assistant',
+    'crew_bus': 'trainee',
+    'crew_kdm': 'trainee',
+    'crew_prm': 'trainee',
+    'crew_planner': 'trainee',
+}
+SECONDARY_LABELS = {'trainee': 'Стажёр', 'assistant': 'Помощник машиниста'}
+
+
 def crew_equipment_number(equipment):
     # Garage numbers are globally unique in the directory. For equipment sharing
     # a number, the directory stores the type prefix; the board shows the sheet number.

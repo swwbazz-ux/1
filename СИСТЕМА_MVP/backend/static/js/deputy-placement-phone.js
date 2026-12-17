@@ -114,7 +114,7 @@ window.deputyPlacementPhone = function (root, shell) {
         if (event.target.closest("[data-brigade-filter]")) {
             refresh();
             open("people");
-        } else if (event.target.closest("[data-category-nav] a, [data-row-filter], [data-open-newcomers]")) {
+        } else if (event.target.closest("[data-category-nav] a, [data-row-filter], [data-open-newcomers], [data-open-secondary]")) {
             refresh();
             open("");
         }

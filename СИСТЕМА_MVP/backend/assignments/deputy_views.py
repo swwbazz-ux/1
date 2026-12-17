@@ -46,7 +46,7 @@ from users.work_profiles import (
 )
 from rotations.arrival_roster_routing import deputy_arrival_roster_routing_queue
 
-from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, crew_equipment_number
+from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, SECONDARY_LABELS, SECONDARY_SEATS, crew_equipment_number
 from .crew_search import placement_people_index, placement_shift_conflicts
 from .crew_permissions import PlacementWatches, READ_ONLY_MESSAGE, require_current_crew
 from .crew_shift_swap import swap_crew_shifts
@@ -86,7 +86,6 @@ from .services import (
     crew_export_slots,
     crew_specialization_choices,
     eligible_crew_employee_ids,
-    employee_matches_work_role,
     get_or_create_crew_draft,
     is_excavator_assistant_specialization,
     production_work_date,
@@ -179,6 +178,7 @@ const CORE_ASSETS = [
   "/static/js/deputy-mining-manager-v3.js",
   "/static/js/deputy-placement-phone.js",
   "/static/js/deputy-people-search.js",
+  "/static/js/deputy-secondary-crew.js",
   "/static/js/deputy-mining-manager-pwa-v1.js",
   "/static/favicon.ico",
   "/static/img/pwa/deputy-mining-manager-180.png",
@@ -522,11 +522,11 @@ def _employee_payload(employee, *, brigades, profiles, newcomers=None, presence=
 
 
 def _secondary_eligible_employee_ids(role_code, primary_employee_ids=None):
-    if role_code not in {'driver', 'excavator_operator'}:
+    if role_code not in SECONDARY_SEATS:
         return set()
     if primary_employee_ids is None:
         primary_employee_ids = eligible_crew_employee_ids(role_code)
-    if role_code == 'driver':
+    if SECONDARY_SEATS[role_code] == 'trainee':
         return primary_employee_ids
     employees = (
         Employee.objects.filter(
@@ -723,7 +723,8 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
     eligible_employee_ids = eligible_crew_employee_ids(plan.role.code)
     secondary_eligible_employee_ids = _secondary_eligible_employee_ids(plan.role.code, eligible_employee_ids)
     all_eligible_employee_ids = eligible_employee_ids | secondary_eligible_employee_ids
-    secondary_position_label = 'Стажёр' if plan.role.code == 'driver' else 'Помощник или стажёр'
+    secondary_kind = SECONDARY_SEATS.get(plan.role.code)
+    secondary_position_label = SECONDARY_LABELS.get(secondary_kind, '')
     other_bookings = {} if plan.status == CrewPlanStatus.SUPERSEDED else crew_bookings_on_other_equipment(plan)
     other_role_assignment_employee_ids = set(other_bookings)
     today = production_work_date()
@@ -782,10 +783,11 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
         transfer_candidates = [
             employee for employee in employees_with_other_specialization if employee.pk not in transfer_pending_employee_ids
         ]
-        factual_candidates = [
-            employee for employee in employees_with_other_specialization
-            if employee.pk not in assigned_employee_ids and employee.pk not in other_bookings
-        ]
+        if plan.work_date <= today:
+            factual_candidates = [
+                employee for employee in employees_with_other_specialization
+                if employee.pk not in assigned_employee_ids and employee.pk not in other_bookings
+            ]
         current_watch_periods = list(
             WatchPeriod.objects.filter(
                 is_active=True,
@@ -926,14 +928,6 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
             if changed or secondary_changed:
                 changed_count += 1
                 row_changed = True
-            secondary_label = secondary_position_label
-            if slot.secondary_employee_id and plan.role.code == 'excavator_operator':
-                secondary_label = (
-                    'Стажёр'
-                    if slot.secondary_employee_id in eligible_employee_ids
-                    or employee_matches_work_role(slot.secondary_employee, plan.role, infer_from_position=True)
-                    else 'Помощник машиниста'
-                )
             specialization_review = None
             if slot.reported_employee_id:
                 reported_employee = slot.reported_employee
@@ -1003,7 +997,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
                     slot.reported_employee, brigades, extensions, profiles,
                 )),
                 'specialization_review': specialization_review,
-                'secondary_label': secondary_label,
+                'secondary_label': secondary_position_label,
                 'changed': changed,
                 'secondary_changed': secondary_changed,
                 'conflict': bool(issue),
@@ -1090,7 +1084,8 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
             'code': plan.role.code,
             'label': plan.role.name,
             'category_label': TARGET_ROLE_LABELS.get(plan.role.code, plan.role.name),
-            'supports_secondary': plan.role.code not in AUXILIARY_CATEGORIES,
+            'supports_secondary': bool(secondary_kind),
+            'secondary_kind': secondary_kind,
             'primary_label': 'Водитель' if plan.role.code in {'driver', 'crew_kdm', 'crew_prm', 'crew_bus'} else 'Машинист',
         },
         'brigades': brigades,
@@ -1104,6 +1099,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
             'publish': reverse('deputy_mining_manager_publish') if can_publish else '',
             'off_equipment_transfer': reverse('deputy_off_equipment_transfer') if not housing and plan.work_date == today else '',
             'export': reverse('deputy_mining_manager_export', args=[plan.id]),
+            'secondary': reverse('deputy_secondary_crew', args=[plan.id]),
             'temporary_transfer_request': '' if housing else reverse('deputy_mining_manager_temporary_transfer_request'),
         },
         'summary': summary,
@@ -1133,6 +1129,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
                 'in_deputy_watch': _in_deputy_roster(employee, brigades, (), profiles),
                 **({'newcomer': newcomers[employee.pk]} if newcomers and newcomers.get(employee.pk) else {}),
                 'position_label': employee.personnel_position.name if employee.personnel_position_id else employee.position,
+                'specialization_name': factual_specializations[employee.pk].name if factual_specializations[employee.pk] else '',
                 'specialization_issue': (
                     'Специализация отличается' if factual_specializations[employee.pk]
                     else 'Специализация не указана'
@@ -1146,6 +1143,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
         'temporary_transfer': {
             'available': bool(
                 editable
+                and plan.work_date == today
                 and transfer_candidates
                 and transfer_specializations
                 and current_watch_periods
@@ -1323,6 +1321,11 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
     sheet.auto_filter.ref = f'A{DEPUTY_XLSX_TABLE_HEADER_ROW}:D{last_row}'
     sheet.print_area = f'A1:D{last_row}'
     sheet.print_title_rows = f'1:{DEPUTY_XLSX_TABLE_HEADER_ROW}'
+    _portrait_print_setup(sheet)
+    return workbook
+
+
+def _portrait_print_setup(sheet):
     sheet.page_setup.blackAndWhite = True
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
     sheet.page_setup.orientation = sheet.ORIENTATION_PORTRAIT
@@ -1331,7 +1334,123 @@ def build_deputy_crew_plan_workbook(plan, *, actor):
     sheet.page_setup.fitToHeight = 0
     sheet.print_options.horizontalCentered = True
     sheet.page_margins = PageMargins(left=.25, right=.25, top=.35, bottom=.45, header=.15, footer=.2)
-    return workbook
+
+
+def _secondary_crew_rows(plan, deputy, housing):
+    """Same saved seats as the board, without creating drafts for unopened tabs."""
+    occupied = []
+    for source in _crew_export_plans(plan):
+        kind = SECONDARY_SEATS.get(source.role.code)
+        if not kind or not source.pk:
+            continue
+        slots = list(source.slots.select_related('equipment__equipment_type', 'secondary_employee'))
+        for seat in crew_export_slots(source, slots):
+            if seat.secondary_employee_id and seat.equipment.is_own:
+                occupied.append((source.role.code, kind, seat))
+    if not occupied:
+        return []
+
+    ids = {seat.secondary_employee_id for _, _, seat in occupied}
+    profiles = watch_profiles_on_date(plan.work_date, ids)
+    if housing:
+        members, _, extensions = housing_roster_with_extensions(housing)
+        brigades = seat_scope(housing.incoming_watch_seat)
+    else:
+        members = ids
+        extensions = _deputy_extensions(deputy, plan.work_date, employee_ids=ids, include_clerk=True)
+        brigades = _deputy_brigades(deputy)
+
+    rows = []
+    for role, kind, seat in occupied:
+        person = seat.secondary_employee
+        if person.pk not in members or not _in_deputy_roster(person, brigades, extensions, profiles):
+            continue
+        number = crew_equipment_number(seat.equipment)
+        rows.append({
+            'id': person.pk, 'full_name': person.full_name,
+            'kind': kind, 'label': SECONDARY_LABELS[kind], 'position': 'secondary',
+            'role': role, 'equipment': seat.equipment_id, 'number': number,
+            'machine': f'{seat.equipment.equipment_type.name} № {number}',
+            'shift': seat.shift_type, 'shift_label': 'День' if seat.shift_type == WorkShiftType.SHIFT_1 else 'Ночь',
+        })
+    return sorted(rows, key=lambda row: (row['full_name'].casefold(), row['id'], row['shift']))
+
+
+def _secondary_workbook(title, rows):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = 'Стажёры и помощники'
+    sheet.sheet_view.showGridLines = False
+    sheet.merge_cells('A1:E1')
+    sheet['A1'] = title
+    sheet['A1'].font = Font(name='Times New Roman', size=13, bold=True)
+    sheet['A1'].alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    sheet.row_dimensions[1].height = 36
+    sheet.append(['№', 'ФИО', 'Роль', 'Техника', 'Смена'])
+    for index, row in enumerate(rows, 1):
+        sheet.append([index, _excel_text(row['full_name']), row['label'], _excel_text(row['machine']), row['shift_label']])
+    line = Side(style='thin', color='000000')
+    border = Border(left=line, right=line, top=line, bottom=line)
+    widths = {'A': 6, 'B': 36, 'C': 19, 'D': 26, 'E': 10}
+    for column, width in widths.items():
+        sheet.column_dimensions[column].width = width
+    for cells in sheet.iter_rows(min_row=2):
+        header = cells[0].row == 2
+        lines = 1 if header else 2
+        for cell, width in zip(cells, widths.values()):
+            cell.font = Font(name='Times New Roman', size=11, bold=header)
+            cell.border = border
+            cell.alignment = Alignment(horizontal='left' if cell.column == 2 and not header else 'center',
+                                       vertical='center', wrap_text=True)
+            lines = max(lines, 1 + len(str(cell.value)) // (width - 2))
+        sheet.row_dimensions[cells[0].row].height = min(409, 6 + 16 * lines)
+    sheet.freeze_panes = 'B3'
+    sheet.print_title_rows = '1:2'
+    sheet.print_area = f'A1:E{sheet.max_row}'
+    _portrait_print_setup(sheet)
+    return book
+
+
+@never_cache
+@require_GET
+def deputy_secondary_crew(request, plan_id):
+    from settlement.watch_arrival_transfer import transferred_project
+
+    access = deputy_access_from_request(request)
+    if not access:
+        return JsonResponse({'error': 'Требуется вход в расстановку.'}, status=403)
+    plan = get_object_or_404(
+        CrewPlan.objects.select_related('role', 'housing_preparation'),
+        pk=plan_id, role__code__in=CATEGORY_LABELS,
+        status__in=[CrewPlanStatus.DRAFT, CrewPlanStatus.PREPARATION, CrewPlanStatus.PUBLISHED],
+    )
+    watches = PlacementWatches.load()
+    housing = None
+    if plan.housing_preparation_id:
+        housing = get_housing_workspace(access, str(plan.housing_preparation_id))
+        if plan.preparation_transferred_at or (watches.receipt and housing == watches.active):
+            raise Http404
+        watch = housing.incoming_watch_short_name
+    else:
+        if not watches.can_edit_draft(access.employee, project=transferred_project(plan), work_date=plan.work_date):
+            raise Http404
+        watch = watches.current_name
+    groups = {'all': 'Стажёры и помощники', 'trainee': 'Стажёры', 'assistant': 'Помощники'}
+    shifts = {'all': '', WorkShiftType.SHIFT_1: 'День', WorkShiftType.SHIFT_2: 'Ночь'}
+    kind = request.GET.get('kind', 'all')
+    shift = request.GET.get('shift', 'all')
+    fmt = request.GET.get('format', 'json')
+    if kind not in groups or shift not in shifts or fmt not in ('json', 'xlsx'):
+        return JsonResponse({'error': 'Проверьте фильтры списка.'}, status=400)
+    rows = [row for row in _secondary_crew_rows(plan, access.employee, housing)
+            if (kind == 'all' or row['kind'] == kind) and (shift == 'all' or row['shift'] == shift)]
+    if fmt == 'json':
+        return JsonResponse({'access_id': access.pk, 'rows': rows})
+    title = ' · '.join(filter(None, (groups[kind], shifts[shift], watch, f'{plan.work_date:%d.%m.%Y}')))
+    return _crew_excel_response(
+        _secondary_workbook(title, rows), f'crew_{kind}_{shift}_{plan.work_date}.xlsx',
+        f'{title.replace(" · ", "_")}.xlsx',
+    )
 
 
 def _deputy_crew_plan_filename(plan):
@@ -1500,6 +1619,10 @@ def deputy_mining_manager_export_view(request, plan_id):
         get_housing_workspace(access, str(plan.housing_preparation_id))
     workbook = build_deputy_crew_plan_workbook(plan, actor=access.employee)
     ascii_name, localized_name = _deputy_crew_plan_filename(plan)
+    return _crew_excel_response(workbook, ascii_name, localized_name)
+
+
+def _crew_excel_response(workbook, ascii_name, localized_name):
     response = HttpResponse(content_type=DEPUTY_XLSX_CONTENT_TYPE)
     response['Content-Disposition'] = (
         f'attachment; filename="{ascii_name}"; '

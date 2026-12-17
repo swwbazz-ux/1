@@ -27,7 +27,7 @@ from users.work_profiles import (
     active_specializations_for_positions, effective_specialization, effective_specializations_by_employee_id,
     eligible_employee_ids_for_work_role, employee_has_effective_access_role, legacy_work_category_for_specialization,
 )
-from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS
+from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, SECONDARY_SEATS
 from .off_equipment import clear_assigned_reserves, validate_off_equipment_assignment
 
 from .complex_transfer import invalidate_complex_transfer
@@ -236,7 +236,7 @@ def is_excavator_assistant_specialization(specialization):
 
 
 def secondary_employee_matches_work_role(employee, role):
-    if role.code == 'driver':
+    if SECONDARY_SEATS.get(role.code) == 'trainee':
         return employee_matches_work_role(employee, role, infer_from_position=True)
     if role.code == 'excavator_operator':
         return employee_matches_work_role(employee, role, infer_from_position=True) or is_excavator_assistant_specialization(
@@ -257,7 +257,7 @@ def crew_specialization_choices(employee, role, choices_by_position):
         matches_primary = spec.code == category.specialization if category else spec.access_role_id == role.pk
         if matches_primary:
             positions = [CREW_SLOT_POSITION_PRIMARY]
-            if role.code in {'driver', 'excavator_operator'}:
+            if role.code in SECONDARY_SEATS:
                 positions.append(CREW_SLOT_POSITION_SECONDARY)
         elif role.code == 'excavator_operator' and is_excavator_assistant_specialization(spec):
             positions = [CREW_SLOT_POSITION_SECONDARY]
@@ -301,11 +301,17 @@ def _save_crew_specialization(employee, role, position, specialization_id, actor
     emit_employee_changed(employee, 'crew_specialization_saved')
 
 
+def _validate_crew_position(role, position):
+    if position not in CREW_SLOT_POSITIONS:
+        raise ValidationError('Неизвестная позиция в экипаже.', code='invalid_crew_position')
+    if position == CREW_SLOT_POSITION_SECONDARY and role.code not in SECONDARY_SEATS:
+        raise ValidationError('На этой технике только одно место.', code='invalid_crew_position')
+
+
 def _validate_crew_employee(employee, role, *, position=CREW_SLOT_POSITION_PRIMARY, check_live_booking=True):
     if not employee.is_active or employee.status != Employee.Status.ACTIVE:
         raise ValidationError('Сотрудник неактивен.', code='inactive_employee')
-    if position not in CREW_SLOT_POSITIONS:
-        raise ValidationError('Неизвестная позиция в экипаже.', code='invalid_crew_position')
+    _validate_crew_position(role, position)
     matches_position = (
         employee_matches_work_role(employee, role, infer_from_position=True)
         if position == CREW_SLOT_POSITION_PRIMARY
@@ -315,7 +321,7 @@ def _validate_crew_employee(employee, role, *, position=CREW_SLOT_POSITION_PRIMA
         position_label = (
             'основной рабочей роли'
             if position == CREW_SLOT_POSITION_PRIMARY
-            else ('стажёра' if role.code == 'driver' else 'помощника машиниста или стажёра')
+            else ('помощника машиниста' if role.code == 'excavator_operator' else 'стажёра')
         )
         raise ValidationError(
             f'Производственная специализация сотрудника не соответствует позиции {position_label}.',
@@ -701,8 +707,7 @@ def update_crew_draft_slot(
     if shift_type not in WorkShiftType.values:
         raise ValidationError('Выберите смену 1 или смену 2.', code='invalid_shift')
     position = str(position or CREW_SLOT_POSITION_PRIMARY)
-    if position not in CREW_SLOT_POSITIONS:
-        raise ValidationError('Неизвестная позиция в экипаже.', code='invalid_crew_position')
+    _validate_crew_position(role, position)
     employee_field = (
         'employee'
         if position == CREW_SLOT_POSITION_PRIMARY

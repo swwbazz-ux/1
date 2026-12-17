@@ -13,7 +13,7 @@ from django.core.exceptions import ValidationError
 from references.models import Equipment
 from users.models import Employee, Role
 
-from .crew_categories import CATEGORY_LABELS, crew_equipment_number
+from .crew_categories import CATEGORY_LABELS, SECONDARY_LABELS, SECONDARY_SEATS, crew_equipment_number
 from .crew_excel_import import (
     TRANSITION, _crew_values, _employee_matches, _name_parts, _number,
 )
@@ -57,7 +57,9 @@ class DraftSeat:
 
     @property
     def position_label(self):
-        return 'Основное место' if self.position == CREW_SLOT_POSITION_PRIMARY else 'Второе место'
+        if self.position == CREW_SLOT_POSITION_PRIMARY:
+            return 'Основное место'
+        return SECONDARY_LABELS[SECONDARY_SEATS[self.role.code]]
 
 
 def _exported_people(value):

@@ -618,6 +618,20 @@
         openDialog(temporaryTransferDialog);
     }
 
+    function canRequestTransferFor(employeeId) {
+        return canRequestTemporaryTransfer() && temporaryTransferData().candidates.some(function (employee) {
+            return employee.id === employeeId;
+        });
+    }
+
+    function openTransferFor(employeeId) {
+        if (!planEditable() || saving || !canRequestTransferFor(employeeId)) return;
+        openTemporaryTransferDialog();
+        temporaryTransferEmployee.value = textValue(employeeId);
+        var targets = temporaryTransferData().target_specializations;
+        if (targets.length === 1) temporaryTransferSpecialization.value = textValue(targets[0].id);
+    }
+
     function showToast(message, isError) {
         if (!toast) return;
         window.clearTimeout(toastTimer);
@@ -910,6 +924,31 @@
         return choice.source ? Boolean(sourceSeat(choice.employee)) : inDeputyRoster(choice.employee);
     }
 
+    function appendFactualNotice(content, employee) {
+        var note = createElement("div", "deputy-factual-notice");
+        var issue = employee.specialization_issue || "Специализация не указана";
+        note.appendChild(createElement("strong", "", issue));
+        if (employee.specialization_name) {
+            note.appendChild(createElement("span", "", "Сейчас — " + employee.specialization_name));
+        }
+        var required = temporaryTransferData().target_specializations.map(function (spec) { return spec.name; });
+        note.appendChild(createElement("span", "", "Для этой техники — " + (required.join(", ") || state.role.label)));
+        content.appendChild(note);
+        content.appendChild(createElement("p", "deputy-seat-write-note",
+            "Запись сохранится в черновике. Техника в приложении сотрудника не изменится даже после публикации."));
+        if (canRequestTransferFor(employee.id)) {
+            var transfer = createElement("button", "deputy-factual-transfer", "Запросить временный перевод в ОУП");
+            transfer.type = "button";
+            transfer.addEventListener("click", function () {
+                if (pendingSeatChange?.choice?.employee !== employee) return;
+                pendingSeatChange = null;
+                closeDialog(seatConfirmDialog);
+                openTransferFor(employee.id);
+            });
+            content.appendChild(transfer);
+        }
+    }
+
     function showSeatConfirmation(title, outcomes, action, callback, choice) {
         if (!seatConfirmDialog) return;
         var content = seatConfirmDialog.querySelector("[data-seat-confirm-content]");
@@ -922,8 +961,12 @@
             row.appendChild(createElement("span", "", outcome.destination));
             content.appendChild(row);
         });
-        content.appendChild(createElement("p", "deputy-seat-write-note",
-            state.plan.housing_preparation ? "Изменение сохранится в плане вахты." : "Изменение сохранится в черновике. Для ввода в работу опубликуйте его."));
+        if (choice?.factual) {
+            appendFactualNotice(content, choice.employee);
+        } else {
+            content.appendChild(createElement("p", "deputy-seat-write-note",
+                state.plan.housing_preparation ? "Изменение сохранится в плане вахты." : "Изменение сохранится в черновике. Для ввода в работу опубликуйте его."));
+        }
         pendingSeatChange = { planId: state.plan.id, version: state.plan.version, run: callback, choice: choice };
         openDialog(seatConfirmDialog);
     }
@@ -950,19 +993,19 @@
             saveSlot(target.row, target.slot, employee.id, source, target.position, choice.factual,
                 choice.specializationId, employeeName(employee) + " → " + seatLabel(target));
         }
-        if (!occupant) {
-            if (phone?.active) {
-                showSeatConfirmation(action + "?", [{employee: employee, destination: seatLabel(target)}], action, commit, choice);
-            } else commit();
+        if (!occupant && !phone?.active && !choice.factual) {
+            commit();
             return;
         }
-        var displacedDestination = action === "Поменять местами" ? seatLabel(choice.source)
-            : (occupant.reported ? "Запись о фактическом составе будет снята."
-                : "Назначение будет снято. Сотрудник освободится.");
-        showSeatConfirmation(action + "?", [
-            { employee: employee, destination: seatLabel(target) },
-            { employee: occupant, destination: displacedDestination }
-        ], action, commit, choice);
+        var outcomes = [{ employee: employee, destination: seatLabel(target) }];
+        if (occupant) {
+            var displacedDestination = action === "Поменять местами" ? seatLabel(choice.source)
+                : (occupant.reported ? "Запись о фактическом составе будет снята."
+                    : "Назначение будет снято. Сотрудник освободится.");
+            outcomes.push({ employee: occupant, destination: displacedDestination });
+        }
+        if (choice.factual) action = occupant ? "Заменить в расстановке" : "Указать в расстановке";
+        showSeatConfirmation(action + "?", outcomes, action, commit, choice);
     }
 
     function requestSeatRemoval(target, choice) {
@@ -1155,7 +1198,7 @@
             }, choices.length === 1);
         });
         if (target.position === "primary") {
-            addReviewAction("Назначить на смену без сохранения специализации", function () {
+            addReviewAction("Указать только в расстановке", function () {
                 requestSeatChange({ employee: employee, source: sourceSeat(employee), factual: true }, target);
             });
         }
@@ -1178,6 +1221,8 @@
                 ? "Действующая специализация не подходит для этого места."
                 : "В карточке сотрудника не сохранена производственная специализация.";
             appendRecordField("Почему появилась пометка", reason + " Для этой техники требуется «" + required + "».", "is-summary is-warning");
+        } else if (review.can_assign) {
+            appendRecordField("Можно назначить", "Специализация подходит. Нажмите «Назначить сотрудника», затем опубликуйте расстановку.", "is-summary");
         } else {
             appendRecordField("Результат проверки", review.issue || (review.employee_id
                 ? "Сотрудник подходит для этого места." : "Требуется сверка карточки сотрудника."), "is-summary");
@@ -1192,30 +1237,24 @@
         if (!review.warning) appendRecordField("Требуется для техники", required);
         if (review.warning) {
             var help = choices.length
-                ? "Если это постоянная работа сотрудника, сохраните специализацию в его карточке. Для подмены можно оставить текущее назначение."
-                : "Если сотрудник действительно работает на этой машине, оставьте его в смене. Расстановку с этой пометкой можно сохранить и опубликовать. Чтобы убрать пометку, попросите ОУП проверить карточку и указать подходящую специализацию.";
+                ? "Сотрудник указан только в расстановке. Если это его постоянная работа, выберите специализацию и подтвердите назначение."
+                : "Сотрудник указан только в расстановке. Для назначения техники в приложении попросите ОУП проверить специализацию или согласовать временный перевод.";
             appendRecordField("Что делать", help, "is-summary");
         }
         if (planEditable()) {
             if (review.can_assign) {
                 addReviewAction("Назначить сотрудника", function () {
                     saveSlot(row, slot, review.employee_id, null, "primary");
-                });
+                }, true);
             } else if (choices.length) {
                 choices.forEach(function (choice) {
                     addReviewAction("Сохранить «" + choice.name + "» и назначить", function () {
                         saveSlot(row, slot, review.employee_id, null, "primary", false, choice.id);
                     }, choices.length === 1);
                 });
-            } else if (canRequestTemporaryTransfer() && temporaryTransferData().candidates.some(function (employee) {
-                return employee.id === review.employee_id;
-            })) {
+            } else if (canRequestTransferFor(review.employee_id)) {
                 addReviewAction("Запросить перевод", function () {
-                    openTemporaryTransferDialog();
-                    temporaryTransferEmployee.value = textValue(review.employee_id);
-                    if (temporaryTransferData().target_specializations.length === 1) {
-                        temporaryTransferSpecialization.value = textValue(temporaryTransferData().target_specializations[0].id);
-                    }
+                    openTransferFor(review.employee_id);
                 });
             }
             addReviewAction("Заменить сотрудника", function () {
@@ -1800,23 +1839,20 @@
     function renderCandidatePicker() {
         if (!candidateList || !currentSlot) return;
         var query = normalizeSearch(candidateSearchInput && candidateSearchInput.value);
-        var showFactual = currentSlot.position === "primary" && factualCandidates && factualCandidates.checked;
-        var candidatesWithChoices = state.factual_candidates.filter(function (employee) {
-            return choicesForCrewPosition(employee, currentSlot.position).length;
+        var visibleEmployees = candidateEmployees.filter(employeeMatchesBrigade);
+        var factualOnly = new Set();
+        state.factual_candidates.filter(employeeMatchesBrigade).forEach(function (employee) {
+            if (choicesForCrewPosition(employee, currentSlot.position).length) {
+                visibleEmployees.push(employee);
+            } else if (currentSlot.position === "primary") {
+                factualOnly.add(employee);
+                if (query || factualCandidates?.checked) visibleEmployees.push(employee);
+            }
         });
-        var candidatesForPosition = showFactual ? state.factual_candidates : candidateEmployees.concat(candidatesWithChoices);
-        var visibleEmployees = candidatesForPosition.filter(employeeMatchesBrigade);
+        if (factualCandidatesControl) factualCandidatesControl.hidden = Boolean(query) || !factualOnly.size;
         var candidates = rankedEmployeeMatches(visibleEmployees, query).map(function (match) {
             return match.employee;
         });
-        if (query && !showFactual && currentSlot.position === "primary") {
-            var otherSpecializations = state.factual_candidates.filter(function (employee) {
-                return !choicesForCrewPosition(employee, currentSlot.position).length && employeeMatchesBrigade(employee);
-            });
-            candidates = candidates.concat(rankedEmployeeMatches(otherSpecializations, query).map(function (match) {
-                return Object.assign({}, match.employee, {disabled: true});
-            }));
-        }
         candidateList.replaceChildren();
         if (candidateCount) {
             candidateCount.textContent = query
@@ -1837,21 +1873,22 @@
             main.appendChild(createElement("small", "", detail));
             appendEmployeeBadges(main, employee);
             var choices = choicesForCrewPosition(employee, currentSlot.position);
+            var factual = factualOnly.has(employee);
             if (choices.length) {
                 main.appendChild(createElement("small", "", "Можно сохранить специализацию при назначении"));
-            } else if (employee.specialization_issue) {
-                main.appendChild(createElement("small", "", employee.specialization_issue));
+            } else if (factual) {
+                main.appendChild(createElement("small", "deputy-candidate-issue", employee.specialization_issue));
             }
             button.appendChild(main);
-            if (showFactual && !choices.length) {
-                main.appendChild(createElement("small", "", "Фактический состав с предупреждением"));
+            if (factual && !button.disabled) {
+                button.appendChild(createElement("span", "deputy-factual-action", "В расстановку"));
             } else if (!choices.length) {
                 button.appendChild(createPresenceBadge(employee));
             }
             button.addEventListener("click", function () {
                 if (button.disabled || !currentSlot) return;
                 var target = currentSlot;
-                var choice = { employee: employee, source: sourceSeat(employee), factual: showFactual };
+                var choice = { employee: employee, source: sourceSeat(employee), factual: factual };
                 closeDialog(candidateDialog, { preserveEquipmentActive: true });
                 if (choices.length) {
                     openSpecializationChoice(employee, target, choices);
@@ -1929,9 +1966,6 @@
         });
         candidateEmployees = Array.from(candidatesById.values());
         if (factualCandidates) factualCandidates.checked = false;
-        if (factualCandidatesControl) {
-            factualCandidatesControl.hidden = position !== "primary" || !state.factual_candidates.some(employeeMatchesBrigade);
-        }
         if (candidateSearchInput) candidateSearchInput.value = "";
         renderCandidatePicker();
         var candidateTitle = candidateDialog.querySelector("#deputy-candidate-title");
@@ -1983,6 +2017,7 @@
             : (state.role.primary_label || (state.role.code === "driver" ? "Водитель" : "Машинист"));
         var button = createElement("div", "deputy-crew-position is-" + position);
         button.setAttribute("data-seat-key", slot.shift_type + ":" + position);
+        if (isSecondary && state.role.secondary_kind) button.dataset.crewKind = state.role.secondary_kind;
         var target = { row: row, slot: slot, position: position };
         seatTargets.set(button, target);
         function actOnSeat() {
@@ -2017,14 +2052,14 @@
             person.setAttribute("aria-label", "Открыть карточку сотрудника: " + employeeName(occupant));
             var main = createElement("span", "deputy-employee-main");
             main.appendChild(createElement("strong", "", employeeName(occupant)));
-            main.appendChild(createElement("small", "", isSecondary ? positionLabel : employeeMeta(occupant) || positionLabel));
+            main.appendChild(createElement("small", isSecondary ? "deputy-crew-label" : "", isSecondary ? positionLabel : employeeMeta(occupant) || positionLabel));
             markArrival(button, main, occupant);
             appendEmployeeBadges(main, occupant);
             person.appendChild(main);
             var flags = createElement("span", "deputy-slot-flags");
             if (reportedName) {
                 var warning = !slot.specialization_review || review.warning;
-                var label = "Фактический состав";
+                var label = review.can_assign ? "Можно назначить" : "Фактический состав";
                 if (warning) label = review.current === "" ? "Специализация не указана" : "Специализация отличается";
                 var badge = createElement("span", "deputy-specialization-review" + (warning ? "" : " is-resolved"));
                 badge.appendChild(createElement("span", "deputy-review-label", label));
@@ -2077,7 +2112,7 @@
             target.actionDescription = "Назначить сотрудника: " + textValue(slot.label) + " · " + positionLabel
                 + " · " + row.equipment.label;
             var emptyAction = createElement("button", "deputy-slot-empty deputy-slot-action", target.actionLabel);
-            if (isSecondary) emptyAction.setAttribute("data-extra-seat", positionLabel);
+            if (isSecondary) emptyAction.setAttribute("data-extra-seat", state.role.secondary_kind === "assistant" ? "Помощник" : positionLabel);
             emptyAction.type = "button";
             emptyAction.disabled = !planEditable();
             emptyAction.setAttribute("aria-label", target.actionDescription);
@@ -2711,7 +2746,7 @@
             });
             applyPayload(payload);
             closeDialog(temporaryTransferDialog);
-            showToast("Запрос передан в ОУП. После одобрения сотрудник появится в списке для расстановки.", false);
+            showToast("Запрос передан в ОУП. После одобрения подтвердите назначение в расстановке.", false);
         } catch (error) {
             showToast(error.message || "Не удалось отправить запрос в ОУП.", true);
         } finally {
@@ -2904,6 +2939,7 @@
             root: shell || root,
             input: searchInput, query: currentQuery, normalize: normalizeSearch, role: function () { return state.role.code; },
             quickSearchBlocked: function () { return saving || Boolean(categoryRequest || dragPayload || pickedSeat); },
+            secondaryUrl: () => state.endpoints?.secondary, accessId: categoryNav.dataset.accessId,
             load: loadSearchPeople, render: renderSearch, findBadge: markSearchBadge, busy: function () { return saving; },
             isSnapshot: function () { return new URL(location.href).searchParams.has("plan"); },
             categoryLabel: function (code) { return categoryFor(code)?.label || code; },

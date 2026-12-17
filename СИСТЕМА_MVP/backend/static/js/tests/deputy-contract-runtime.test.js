@@ -132,6 +132,7 @@ class ElementStub extends EventTargetStub {
         super();
         this.nodeName = String(nodeName).toUpperCase();
         this.attributes = new Map();
+        this.dataset = {};
         this.classList = new ClassListStub();
         this.children = [];
         this.parentNode = null;
@@ -178,6 +179,14 @@ class ElementStub extends EventTargetStub {
         child.parentNode = this;
         this.children.push(child);
         return child;
+    }
+
+    append(...children) {
+        children.forEach(child => this.appendChild(child));
+    }
+
+    get childElementCount() {
+        return this.children.length;
     }
 
     insertBefore(child, reference) {
@@ -418,6 +427,8 @@ function createDeputyRuntime(options = {}) {
     candidates.appendChild(new ElementStub("h2", {id: "deputy-candidate-title"}));
     candidates.appendChild(new ElementStub("p", {"data-candidate-context": ""}));
     candidates.appendChild(new ElementStub("input", {"data-candidate-search": ""}));
+    const other = candidates.appendChild(new ElementStub("label", {"data-factual-candidates-control": ""}));
+    other.appendChild(new ElementStub("input", {"data-factual-candidates": ""}));
     candidates.appendChild(new ElementStub("div", {"data-candidate-list": ""}));
     if (options.phone) window.deputyPlacementPhone = () => options.phone;
     const autosaveState = new ElementStub("span", {"data-autosave-state": ""});
@@ -675,6 +686,80 @@ test("Excel link keeps the plan URL when the machine list is filtered", () => {
     assert.equal(runtime.fetchCalls.length, 0);
 });
 
+test("second seat labels follow the machine and single-seat machines offer no second slot", () => {
+    for (const [kind, label] of [["assistant", "Помощник машиниста"], ["trainee", "Стажёр"], [null, ""]]) {
+        const payload = planningPayload();
+        Object.assign(payload.role, {secondary_kind: kind, supports_secondary: Boolean(kind)});
+        payload.secondary_employee_label = label;
+        if (kind) payload.rows[0].slots[1].secondary_employee = payload.employees.pop();
+        const {board} = createDeputyRuntime({locked: false, payload});
+        const seats = board.querySelector('[data-equipment-id="501"]').querySelectorAll(".is-secondary");
+        assert.equal(seats.length, kind ? 2 : 0);
+        if (!kind) continue;
+        assert.equal(seats[0].querySelector(".deputy-crew-position-label").textContent, label);
+        assert.equal(seats[1].dataset.crewKind, kind);
+        assert.equal(seats[1].querySelector(".deputy-crew-label").textContent, label);
+    }
+});
+
+test("secondary list filters, download and reveal use the same seat and never save", async () => {
+    const document = new DocumentStub();
+    const add = (parent, tag, attrs) => parent.appendChild(new ElementStub(tag, attrs));
+    const opener = add(document.body, "button", {"data-open-secondary": ""});
+    const dialog = add(document.body, "dialog", {id: "deputy-secondary"});
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; dialog.dispatchEvent({type: "close"}); };
+    add(dialog, "button", {"data-secondary-close": ""});
+    add(dialog, "button", {"data-secondary-retry": ""});
+    add(dialog, "p", {role: "status"});
+    const filters = add(dialog, "div");
+    filters.className = "deputy-newcomer-filters";
+    const groups = ["all", "trainee", "assistant"].map(kind => {
+        const button = add(filters, "button", {"data-kind": kind});
+        button.dataset.kind = kind;
+        add(button, "strong");
+        return button;
+    });
+    const shift = add(filters, "select", {"data-secondary-shift": ""});
+    const download = add(filters, "a", {"data-secondary-download": ""});
+    const list = add(dialog, "div");
+    list.className = "deputy-newcomer-list";
+    const rows = add(list, "div", {"data-secondary-rows": ""});
+    const seats = [
+        {id: 21, full_name: "Тестов Иван", kind: "trainee", role: "crew_bus", shift: "day"},
+        {id: 22, full_name: "Озёров Пётр", kind: "assistant", role: "excavator_operator", shift: "night"}
+    ];
+    const window = {}, calls = [];
+    const file = path.join(__dirname, "..", "deputy-secondary-crew.js");
+    const fetch = async (url, opts) => {
+        calls.push([url, opts.method || "GET"]);
+        return {ok: true, json: async () => ({access_id: 3, rows: seats})};
+    };
+    vm.runInNewContext(fs.readFileSync(file, "utf8"), {
+        window, document, fetch, location: {origin: "https://localhost"}, URL, AbortController,
+    });
+    let hit;
+    const ui = {root: document.body, accessId: "3", secondaryUrl: () => "/plans/7/secondary/"};
+    window.deputySecondaryCrew(ui, (person, place) => { hit = [person.id, place.role, place.shift]; }, () => false);
+    opener.dispatchEvent({type: "click"});
+    await flushPromises();
+    assert.deepEqual(groups.map(button => button.querySelector("strong").textContent), [2, 1, 1]);
+    groups[2].dispatchEvent({type: "click"});
+    shift.value = "day";
+    shift.dispatchEvent({type: "change"});
+    assert.equal(rows.childElementCount, 0);
+    assert.equal(download.hidden, true);
+    shift.value = "night";
+    shift.dispatchEvent({type: "change"});
+    assert.equal(rows.childElementCount, 1);
+    assert.equal(download.hidden, false);
+    assert.equal(download.href, "https://localhost/plans/7/secondary/?format=xlsx&kind=assistant&shift=night");
+    rows.children[0].dispatchEvent({type: "click"});
+    assert.deepEqual(hit, [22, "excavator_operator", "night"]);
+    assert.equal(dialog.open, false);
+    assert.deepEqual(calls, [["/plans/7/secondary/", "GET"]]);
+});
+
 test("expired extensions leave the other deputy's open sidebar", () => {
     const deadline = "2026-11-26T07:00:00+10:00";
     const cutoff = Date.parse(deadline);
@@ -928,6 +1013,90 @@ test("phone candidate search previews a night transfer and cancel discards the p
     confirmation.querySelector("[data-seat-confirm-submit]").dispatchEvent({type: "click"});
     assert.equal(fetchCalls.length, 0);
     assert.equal(board.querySelector('[data-seat-key="day:primary"]').getAttribute("data-search-employee"), "101");
+});
+
+function otherSpecializationPicker({phone, occupied = false, missing = false} = {}) {
+    const payload = planningPayload({assigned: occupied});
+    payload.brigades = ["3", "4"];
+    const normal = occupied ? payload.rows[0].slots[0].employee : payload.employees[0];
+    normal.in_deputy_watch = true;
+    normal.full_name = "Фёдоров Иван";
+    payload.factual_candidates = [{
+        id: 102, full_name: "Фёдоров Борис", in_deputy_watch: true,
+        specialization_name: missing ? "" : "Водитель КДМ",
+        specialization_issue: missing ? "Специализация не указана" : "Специализация отличается",
+    }, {
+        id: 103, full_name: "Фёдоров Другой", in_deputy_watch: false,
+    }];
+    const runtime = createDeputyRuntime({locked: false, phone, payload});
+    const seat = runtime.board.querySelector(occupied ? '[data-seat-key="day:primary"]' : '[data-seat-key="night:primary"]');
+    seat.querySelector(".deputy-slot-action").dispatchEvent({type: "click"});
+    return runtime;
+}
+
+test("surname search enables a mismatched primary candidate with a separate factual confirmation", async () => {
+    for (const phone of [undefined, phoneStub()]) {
+        const {candidates, confirmation, fetchCalls} = otherSpecializationPicker({phone});
+        const search = candidates.querySelector("[data-candidate-search]");
+        const toggle = candidates.querySelector("[data-factual-candidates-control]");
+        assert.equal(toggle.hidden, false);
+        assert.equal(candidates.querySelectorAll(".deputy-candidate").length, 1);
+        search.value = "федо";
+        search.dispatchEvent({type: "input"});
+        assert.equal(toggle.hidden, true);
+        const results = candidates.querySelectorAll(".deputy-candidate");
+        assert.equal(results.length, 2);
+        const target = results.find(item => item.querySelector(".deputy-factual-action"));
+        assert.equal(target.querySelector("strong").textContent, "Фёдоров Борис");
+        assert.equal(target.disabled, false);
+        target.dispatchEvent({type: "click"});
+        assert.equal(confirmation.open, true);
+        assert.equal(fetchCalls.length, 0);
+        const note = confirmation.querySelector(".deputy-factual-notice");
+        assert.match(note.querySelector("strong").textContent, /Специализация отличается/);
+        assert.match(note.querySelector("span").textContent, /Водитель КДМ/);
+        assert.match(confirmation.querySelector(".deputy-seat-write-note").textContent, /в приложении/);
+        assert.equal(confirmation.querySelector(".deputy-factual-transfer"), null);
+        const submit = confirmation.querySelector("[data-seat-confirm-submit]");
+        submit.dispatchEvent({type: "click"});
+        submit.dispatchEvent({type: "click"});
+        await flushPromises();
+        assert.equal(fetchCalls.length, 1);
+        assert.deepEqual(JSON.parse(fetchCalls[0].init.body), {
+            plan_id: 7, expected_version: 1, equipment_id: 501,
+            shift_type: "night", employee_id: 102, position: "primary", factual: true,
+        });
+    }
+});
+
+test("including other specializations keeps the normal candidate and never downgrades their assignment", async () => {
+    const {candidates, confirmation, fetchCalls} = otherSpecializationPicker();
+    const toggle = candidates.querySelector("[data-factual-candidates]");
+    toggle.checked = true;
+    toggle.dispatchEvent({type:"change"});
+    const results = candidates.querySelectorAll(".deputy-candidate");
+    assert.equal(results.length, 2);
+    results.find(item => item.querySelector("strong").textContent === "Фёдоров Иван").dispatchEvent({type: "click"});
+    await flushPromises();
+    assert.equal(confirmation.open, false);
+    assert.equal(fetchCalls.length, 1);
+    const body = JSON.parse(fetchCalls[0].init.body);
+    assert.equal(body.employee_id, 101);
+    assert.equal(body.factual, undefined);
+});
+
+test("factual replacement shows both people and missing specialization, cancel makes no request", () => {
+    const {candidates, confirmation, fetchCalls} = otherSpecializationPicker({occupied: true, missing: true});
+    const search = candidates.querySelector("[data-candidate-search]");
+    search.value = "Фёдоров Борис";
+    search.dispatchEvent({type:"input"});
+    candidates.querySelector(".deputy-candidate").dispatchEvent({type: "click"});
+    const rows = confirmation.querySelectorAll(".deputy-seat-outcome");
+    assert.deepEqual(rows.map(row => row.querySelector("strong").textContent), ["Фёдоров Борис", "Фёдоров Иван"]);
+    assert.match(confirmation.querySelector(".deputy-factual-notice").querySelector("strong").textContent, /не указана/);
+    confirmation.querySelector("[data-seat-confirm-cancel]").dispatchEvent({type:"click"});
+    confirmation.querySelector("[data-seat-confirm-submit]").dispatchEvent({type:"click"});
+    assert.equal(fetchCalls.length, 0);
 });
 
 test("desktop with the phone layout inactive still assigns an empty seat immediately", async () => {

@@ -6,7 +6,7 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261214-icons">
-<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=15">
+<link rel="stylesheet" href="{% static 'css/deputy-placement-sheet.css' %}?v=17">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-header.css' %}?v=2">
 <link rel="stylesheet" href="{% static 'css/deputy-placement-phone.css' %}?v=1">
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
@@ -148,6 +148,14 @@
                 </svg>
                 Новенькие и первая вахта
             </button>
+            <button type="button" class="deputy-newcomer-trigger" data-open-secondary
+                    aria-haspopup="dialog" aria-controls="deputy-secondary" data-role-readonly-safe>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M2 20v-1a6 6 0 0 1 12 0v1M16 13a6 6 0 0 1 6 6v1M16 4a3.5 3.5 0 0 1 0 7"/>
+                    <circle cx="8" cy="7.5" r="3.5"/>
+                </svg>
+                Стажёры и помощники
+            </button>
             {% endif %}
             {% if not returning and not watch_read_only %}{% include 'shifts/_watch_shift_changes.html' %}{% endif %}
         </div>
@@ -230,6 +238,38 @@
     </main>
 
 {% if not placement_snapshot and not returning and not watch_read_only %}
+<dialog class="deputy-dialog deputy-newcomers deputy-secondary" id="deputy-secondary" aria-labelledby="deputy-secondary-title">
+    <header class="deputy-dialog-head">
+        <div>
+            <h2 id="deputy-secondary-title">Стажёры и помощники</h2>
+            <p>{% if housing %}План заезда · {{ housing.incoming_watch_short_name }}{% else %}{{ current_deputy_name|default:"Действующая вахта" }}{% endif %} · {{ selected_date|date:"d.m.Y" }} · Вся своя техника</p>
+        </div>
+        <button type="button" class="deputy-dialog-close" data-secondary-close aria-label="Закрыть" data-role-readonly-safe autofocus>
+            <svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14"/></svg>
+        </button>
+    </header>
+    <div class="deputy-newcomer-filters" hidden>
+        <div class="deputy-newcomer-stages" role="group" aria-label="Место в экипаже">
+            <button type="button" data-kind="all" aria-pressed="true" data-role-readonly-safe>Все <strong></strong></button>
+            <button type="button" data-kind="trainee" aria-pressed="false" data-role-readonly-safe>Стажёры <strong></strong></button>
+            <button type="button" data-kind="assistant" aria-pressed="false" data-role-readonly-safe>Помощники <strong></strong></button>
+        </div>
+        <select aria-label="Смена" data-secondary-shift data-role-readonly-safe>
+            <option value="all">Обе смены</option>
+            <option value="day">День</option>
+            <option value="night">Ночь</option>
+        </select>
+        <a class="admin-button admin-button-primary" data-secondary-download hidden data-role-readonly-safe>Скачать Excel</a>
+    </div>
+    <p class="deputy-newcomer-status" role="status"></p>
+    <button type="button" class="admin-button admin-button-secondary" data-secondary-retry data-role-readonly-safe hidden>Повторить</button>
+    <div class="deputy-newcomer-list" hidden>
+        <div class="deputy-newcomer-line deputy-newcomer-columns" aria-hidden="true">
+            <span>Сотрудник</span><span>Роль</span><span>Техника</span><span>Смена</span>
+        </div>
+        <div data-secondary-rows></div>
+    </div>
+</dialog>
 <dialog class="deputy-dialog deputy-newcomers" id="deputy-newcomers" aria-labelledby="deputy-newcomers-title">
     <header class="deputy-dialog-head">
         <div>
@@ -305,7 +345,7 @@
     </div>
     <label class="deputy-factual-candidates" data-factual-candidates-control hidden>
         <input type="checkbox" data-factual-candidates>
-        Показать сотрудников с другой специализацией
+        Показать также сотрудников с другой специализацией
     </label>
     <div class="deputy-candidate-list" id="deputy-candidate-list" data-candidate-list></div>
     <div class="deputy-dialog-actions">
@@ -498,9 +538,10 @@
 {% else %}
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
-<script src="{% static 'js/deputy-people-search.js' %}?v=11" defer></script>
-<script src="{% static 'js/deputy-placement-phone.js' %}?v=2" defer></script>
+<script src="{% static 'js/deputy-people-search.js' %}?v=12" defer></script>
+<script src="{% static 'js/deputy-placement-phone.js' %}?v=3" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261216-watch" defer></script>
+<script src="{% static 'js/deputy-secondary-crew.js' %}?v=1" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261217-seats" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

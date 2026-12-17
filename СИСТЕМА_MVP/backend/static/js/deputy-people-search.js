@@ -73,7 +73,7 @@ window.deputyPeopleSearch = function (ui) {
             const shift = ui.phone?.active ? (place.shift === "day" ? "День" : "Ночь")
                 : (place.shift === "day" ? "1-я смена" : "2-я смена");
             parts.push("№ " + place.number, shift);
-            if (place.position === "secondary") parts.push("Второе место");
+            if (place.position === "secondary") parts.push(place.role === "excavator_operator" ? "Помощник машиниста" : "Стажёр");
         } else if (place.chooseCategory) return ["Выберите технику", ...hit.person.choice_roles.map(ui.categoryLabel),
             hit.person.personnel_number && "Таб. " + hit.person.personnel_number].filter(Boolean).join(" · ");
         else if (!place.offEquipment) parts.push("Свободен");
@@ -283,6 +283,8 @@ window.deputyPeopleSearch = function (ui) {
         return select({person, place: place || freePlace(person)}, generation);
     }
 
+    window.deputySecondaryCrew?.(ui, reveal, () => choosing || ui.quickSearchBlocked());
+
     const opener = ui.root.querySelector("[data-open-newcomers]");
     const dialog = document.getElementById("deputy-newcomers");
     if (opener && dialog) {
@@ -322,7 +324,7 @@ window.deputyPeopleSearch = function (ui) {
             let detail;
             if (place) {
                 machine.textContent = ui.categoryLabel(place.role) + (place.number ? " · № " + place.number : "");
-                if (place.position === "secondary") detail = place.role === "driver" ? "Стажёр" : "Помощник или стажёр";
+                if (place.position === "secondary") detail = place.role === "excavator_operator" ? "Помощник машиниста" : "Стажёр";
             } else if (person.needs_specialization) {
                 machine.textContent = "Уточнить специализацию";
                 detail = person.position_label;
