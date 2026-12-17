@@ -42,6 +42,20 @@
             var board = getBoard();
             if (!board) return;
             if (tile.dataset.dispatcherDrag === "complex") board.classList.add("is-complex-dragging");
+            if (tile.dataset.dispatcherDrag === "excavator") {
+                board.classList.add("is-excavator-dragging");
+                var grid = board.querySelector("[data-complex-slots]");
+                if (grid && grid.scrollHeight > grid.clientHeight) {
+                    var bounds = grid.getBoundingClientRect();
+                    var first = grid.querySelector(".status-empty[data-complex-slot]");
+                    if (first && first.offsetHeight > 0) {
+                        var rect = first.getBoundingClientRect();
+                        if (rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1) {
+                            first.scrollIntoView({block: "nearest", inline: "nearest"});
+                        }
+                    }
+                }
+            }
             if (tile.dataset.complexTruck === "true") board.classList.add("is-truck-dragging");
         }
         function liftTouchTile(session) {
@@ -99,7 +113,7 @@
                 draggedTile.classList.remove("dispatcher-dragging");
             }
             var board = getBoard();
-            if (board) board.classList.remove("is-complex-dragging", "is-truck-dragging");
+            if (board) board.classList.remove("is-complex-dragging", "is-truck-dragging", "is-excavator-dragging");
             clearDragGhost();
             draggedTile = null;
             rootDocument.querySelectorAll(".dispatcher-drop-target").forEach(function (target) {
@@ -133,6 +147,7 @@
                 var hit = rootDocument.elementFromPoint(x, y);
                 var target = hit && hit.closest("[data-dispatcher-drop]");
                 if (!target || target.contains(tile)) return null;
+                target = placementTarget(target);
                 return canPlaceTile(tile, target) ? target : null;
             }
 
@@ -287,12 +302,24 @@
             card.dataset.truckTransferStates = JSON.stringify(states);
         }
 
+        // Любая рамка принимает перенос. Подсветка и добавление всегда у первого плюса.
+        function placementTarget(target) {
+            if (!target || target.dataset.complexSlot === undefined || !target.classList.contains("status-empty")) return target;
+            var grid = target.parentNode;
+            return (grid && grid.querySelector(".status-empty[data-complex-slot]")) || target;
+        }
+
         function canPlaceTile(tile, target) {
             if (!dispatcherShiftIsOpen() || !tile || !target ||
                 tile.classList.contains("is-assigned") || tile.classList.contains("is-placeholder")) return false;
             var kind = tile.dataset.dispatcherDrag;
             var destination = target.dataset.dispatcherDrop;
             if (destination === "complex") {
+                if (target.classList.contains("status-empty")) {
+                    return kind === "excavator" && !tile.classList.contains("is-placing-excavator") &&
+                        !target.classList.contains("is-placing-excavator");
+                }
+                if (kind === "excavator" && target.dataset.complexSlot !== undefined) return false;
                 if (tile.dataset.complexTruck === "true" && target.contains && target.contains(tile)) return false;
                 if (target.dataset.loadingSettingsBlocked === "true" && (kind === "complex" || kind === "truck")) {
                     return false;
@@ -312,6 +339,7 @@
         }
 
         function placeTile(tile, target) {
+            target = placementTarget(target);
             if (!canPlaceTile(tile, target)) return false;
             var kind = tile.dataset.dispatcherDrag;
             var destination = target.dataset.dispatcherDrop;
@@ -333,6 +361,9 @@
                         }
                     });
                 } else if (kind === "excavator") {
+                    // До ответа удерживаем ряд и исключаем повторный сброс в то же место.
+                    tile.classList.add("is-placing-excavator");
+                    target.classList.add("is-placing-excavator");
                     dispatcherPost(dispatcherMoveExcavatorUrl, {
                         excavator_id: tile.dataset.equipmentId,
                         zone: "active",
@@ -341,7 +372,10 @@
                         return refreshDesktopBoardAfterStructuralAction(response, function () {
                             activateDesktopComplexFromExcavatorTile(tile, target);
                         });
-                    }).catch(handleDesktopOptimisticBoardError);
+                    }).catch(handleDesktopOptimisticBoardError).finally(function () {
+                        tile.classList.remove("is-placing-excavator");
+                        target.classList.remove("is-placing-excavator");
+                    });
                 } else {
                     var previousComplex = tile.dataset.complexTruck === "true" && tile.closest("[data-dispatcher-drop='complex']");
                     dispatcherPost(dispatcherAssignTruckUrl, {
@@ -426,19 +460,20 @@
             if (!target || target.dataset.dispatcherDropBound === "true") return;
             target.dataset.dispatcherDropBound = "true";
             function highlightDrop(event) {
-                if (!canPlaceTile(draggedTile, target)) return;
+                var destination = placementTarget(target);
+                if (!canPlaceTile(draggedTile, destination)) return;
                 event.preventDefault();
-                target.classList.add("dispatcher-drop-target");
+                destination.classList.add("dispatcher-drop-target");
             }
             target.addEventListener("dragenter", highlightDrop);
             target.addEventListener("dragover", highlightDrop);
             target.addEventListener("dragleave", function (event) {
                 if (event.relatedTarget && target.contains(event.relatedTarget)) return;
-                target.classList.remove("dispatcher-drop-target");
+                placementTarget(target).classList.remove("dispatcher-drop-target");
             });
             target.addEventListener("drop", function (event) {
                 event.preventDefault();
-                target.classList.remove("dispatcher-drop-target");
+                placementTarget(target).classList.remove("dispatcher-drop-target");
                 placeTile(draggedTile, target);
             });
         }

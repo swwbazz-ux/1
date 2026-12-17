@@ -14,14 +14,15 @@
                 tile.dataset.excavatorSlot,
                 tile.dataset.equipmentSort,
                 tile.dataset.equipmentNumber,
-                tile.dataset.equipmentName,
-                tile.querySelector("strong") ? tile.querySelector("strong").textContent : ""
+                tile.dataset.equipmentName
             ];
             for (var index = 0; index < candidates.length; index += 1) {
                 var match = String(candidates[index] || "").match(/\d+/);
                 if (match) return parseInt(match[0], 10);
             }
-            return 999999;
+            var label = tile.querySelector("strong");
+            var number = label && label.textContent.match(/\d+/);
+            return number ? parseInt(number[0], 10) : 999999;
         }
 
         function getDesktopEquipmentSortLabel(tile) {
@@ -47,16 +48,35 @@
                 });
         }
 
+        var garageRows = 12;
+
+        function fillGarageSlots(garage, kind, count) {
+            if (!garage) return;
+            var slots = garage.querySelectorAll(".is-placeholder");
+            for (var index = count; index < slots.length; index += 1) {
+                slots[index].remove();
+            }
+            for (var next = slots.length; next < count; next += 1) {
+                var slot = hostDocument.createElement("article");
+                slot.className = kind === "truck"
+                    ? "dispatcher-truck-tile is-placeholder"
+                    : "dispatcher-equipment-tile dispatcher-excavator-garage-tile status-empty is-placeholder";
+                slot.setAttribute("aria-hidden", "true");
+                slot.innerHTML = '<img src="/static/img/equipment/' + kind + '-gray.png" alt="">';
+                garage.appendChild(slot);
+            }
+        }
+
         function refreshExcavatorGarage() {
             var board = hostDocument.querySelector(".dispatcher-board");
             var excavatorGarage = hostDocument.querySelector("[data-dispatcher-excavator-garage]");
             if (!board || !excavatorGarage) return;
-            sortEquipmentList(
-                excavatorGarage.querySelector(".dispatcher-excavators"),
-                ".dispatcher-excavator-garage-tile:not(.is-placeholder)"
-            );
+            var garage = excavatorGarage.querySelector(".dispatcher-excavators");
+            sortEquipmentList(garage, ".dispatcher-excavator-garage-tile:not(.is-placeholder)");
             var activeTiles = excavatorGarage.querySelectorAll("[data-garage-item='excavator']:not(.is-assigned)");
             board.classList.toggle("is-excavator-garage-empty", activeTiles.length === 0);
+            var occupied = excavatorGarage.querySelectorAll(".dispatcher-excavator-garage-tile:not(.is-placeholder)");
+            fillGarageSlots(garage, "excavator", Math.max(0, garageRows - occupied.length));
         }
 
         function refreshTruckGarage() {
@@ -64,25 +84,52 @@
             if (!board) return;
             var garage = hostDocument.querySelector(".dispatcher-trucks");
             sortEquipmentList(garage, "[data-garage-item='truck']:not(.is-placeholder)");
-            var freeTrucks = hostDocument.querySelectorAll("[data-garage-item='truck']:not(.is-assigned)");
-            var columns = Math.max(1, Math.min(3, Math.ceil(freeTrucks.length / 12)));
-            var scrollNeeded = freeTrucks.length > columns * 12;
-            board.style.setProperty("--truck-garage-columns", String(columns));
-            board.style.setProperty("--truck-garage-scrollbar-w", scrollNeeded ? "14px" : "0px");
-            board.classList.toggle("is-truck-garage-empty", freeTrucks.length === 0);
             if (!garage) return;
-            var visibleCapacity = columns * 12;
-            var placeholderCount = freeTrucks.length ? Math.max(0, visibleCapacity - freeTrucks.length) : 0;
-            var placeholders = garage.querySelectorAll(".dispatcher-truck-tile.is-placeholder");
-            if (placeholders.length === placeholderCount) return;
-            placeholders.forEach(function (slot) { slot.remove(); });
-            for (var index = 0; index < placeholderCount; index += 1) {
-                var slot = hostDocument.createElement("article");
-                slot.className = "dispatcher-truck-tile is-placeholder";
-                slot.setAttribute("aria-hidden", "true");
-                slot.innerHTML = '<img src="/static/img/equipment/truck-gray.png" alt="">';
-                garage.appendChild(slot);
+            var freeTrucks = garage.querySelectorAll("[data-garage-item='truck']:not(.is-assigned)");
+            board.classList.toggle("is-truck-garage-empty", freeTrucks.length === 0);
+            fillGarageSlots(garage, "truck", Math.max(0, garageRows - freeTrucks.length));
+        }
+
+        // Запоминаем только порядок действующих комплексов. Состав задаёт сервер.
+        var slotsKey = "dispatcher:complex-slots:v1";
+        var complexOrder = null;
+
+        function readComplexOrder() {
+            try {
+                var stored = JSON.parse(global.localStorage.getItem(slotsKey));
+                if (Array.isArray(stored)) return stored;
+            } catch (_) { /* Доступ к хранилищу может быть отключён. */ }
+            return [];
+        }
+
+        function arrangeComplexSlots(active, empty) {
+            if (!complexOrder) complexOrder = readComplexOrder();
+            var remaining = new Map(active.map(function (card) { return [card.dataset.equipmentId, card]; }));
+            var ordered = [];
+            // Пропуски старой раскладки и выбывшие машины не занимают места.
+            complexOrder.forEach(function (id) {
+                if (!remaining.has(id)) return;
+                ordered.push(remaining.get(id));
+                remaining.delete(id);
+            });
+            remaining.forEach(function (card) { ordered.push(card); });
+            var next = ordered.map(function (card) { return card.dataset.equipmentId; });
+            if (next.length !== complexOrder.length || next.some(function (id, index) { return complexOrder[index] !== id; })) {
+                complexOrder = next;
+                try {
+                    global.localStorage.setItem(slotsKey, JSON.stringify(next));
+                } catch (_) { /* До перезагрузки используем раскладку в памяти. */ }
             }
+            var visible = Math.max(9, Math.ceil(active.length / 3) * 3);
+            ordered.concat(empty).forEach(function (card, index) {
+                // Сохраняем исходный порядок DOM для сверки с фрагментом при автообновлении.
+                if (card.dataset.complexSlot !== String(index)) {
+                    card.style.setProperty("order", String(index));
+                    card.dataset.complexSlot = String(index);
+                }
+                card.classList.toggle("is-reserve-row", index >= visible);
+                card.classList.toggle("is-next-row", active.length === visible && index >= visible && index < visible + 3);
+            });
         }
 
         function normalizeComplexGrid() {
@@ -119,6 +166,10 @@
                     return (parseInt(a.dataset.excavatorSlot || "999", 10) || 999) - (parseInt(b.dataset.excavatorSlot || "999", 10) || 999);
                 });
             var empty = cards.filter(function (card) { return card.classList.contains("status-empty"); });
+            if (grid.dataset.complexSlots !== undefined) {
+                arrangeComplexSlots(active, empty);
+                return;
+            }
             var ordered = active.concat(empty);
             if (ordered.every(function (card, index) { return card === cards[index]; })) return;
             ordered.forEach(function (card) { grid.appendChild(card); });

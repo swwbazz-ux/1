@@ -61,19 +61,17 @@
                 : false;
         }
         var board = document.querySelector(".dispatcher-board");
-        var refreshComplexTruckRack = typeof complexTruckRacks.refreshRack === "function"
-            ? complexTruckRacks.refreshRack
-            : function () {};
         var refreshAllComplexTruckRacks = typeof complexTruckRacks.refreshAll === "function"
             ? complexTruckRacks.refreshAll
             : function () {};
-        function refreshDesktopBoardIntegrity() {
-            if (dispatcherMutations) dispatcherMutations.reconcileTruckUniqueness();
+        function refreshTruckLayout() {
             refreshTruckGarage();
             refreshAllComplexTruckRacks();
         }
-        refreshExcavatorGarage();
-        refreshTruckGarage();
+        function refreshDesktopBoardIntegrity() {
+            dispatcherMutations.reconcileTruckUniqueness();
+            refreshTruckLayout();
+        }
         function requestDispatcherDesktopDangerConfirmation(options) {
             options = options || {};
             if (typeof options.action !== "function") return;
@@ -104,7 +102,6 @@
             refreshIntegrity: refreshDesktopBoardIntegrity,
             refreshTruckGarage: refreshTruckGarage,
             refreshExcavatorGarage: refreshExcavatorGarage,
-            refreshComplexTruckRack: refreshComplexTruckRack,
             refreshComplexTruckRacks: refreshAllComplexTruckRacks,
             normalizeComplexGrid: normalizeComplexGrid
         });
@@ -140,15 +137,17 @@
             document.querySelectorAll("[data-equipment-card-id]").forEach(bindEquipmentCardTrigger);
             normalizeComplexGrid();
             refreshExcavatorGarage();
-            refreshTruckGarage();
-            refreshAllComplexTruckRacks();
+            refreshTruckLayout();
         }
 
         return {
             bindInteractions: bindDispatcherDesktopInteractions,
             resetDragSession: dispatcherDnD.resetSession,
             placeTile: dispatcherDnD.placeTile,
-            refreshIntegrity: refreshDesktopBoardIntegrity,
+            refreshIntegrity: function () {
+                // После привязки фрагмента раскладку меняет только удаление дублей.
+                if (dispatcherMutations.reconcileTruckUniqueness()) refreshTruckLayout();
+            },
             refreshComplexTruckRacks: refreshAllComplexTruckRacks,
             sortEquipmentList: sortDesktopEquipmentList
         };

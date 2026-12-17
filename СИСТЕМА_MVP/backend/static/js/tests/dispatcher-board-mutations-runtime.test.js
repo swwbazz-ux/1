@@ -359,13 +359,46 @@ test("перемещение самосвала сохраняет его пла
 });
 
 
+test("перенос между комплексами и снятие семи самосвалов требуют по одной раскладке", () => {
+    const {documentStub, calls, mutations} = createHarness();
+    const garage = new ElementStub({classNames: ["dispatcher-trucks"]});
+    const source = new ElementStub({classNames: ["complex-assigned-trucks"]});
+    const target = new ElementStub({dataset: {zoneId: "K-5"}});
+    const rack = new ElementStub({classNames: ["complex-assigned-trucks"]});
+    target.appendChild(rack);
+    const trucks = Array.from({length: 7}, (_, index) => new ElementStub({
+        classNames: ["complex-truck-tile"],
+        dataset: {dispatcherDrag: "truck", equipmentId: String(30 + index), haulAssignmentStateId: String(110 + index)},
+    }));
+    trucks.forEach((truck, i) => (i ? rack : source).appendChild(truck));
+    documentStub.register(garage, source, target, rack, ...trucks);
+    assert.equal(mutations.moveTruckToComplex(trucks[0], target), true);
+    assert.equal(source.children.length, 0);
+    assert.equal(rack.children.length, 7);
+    assert.equal(calls.integrity, 1);
+    assert.equal(calls.rack, 0);
+
+    assert.equal(mutations.releaseComplexTrucks(target), true);
+    assert.equal(calls.integrity, 2);
+    assert.equal(calls.truckGarage + calls.rack + calls.racks, 0);
+    assert.equal(rack.children.length, 0);
+    assert.equal(garage.children.length, 7);
+    trucks.forEach((truck, i) => {
+        assert.equal(truck.parentNode, garage);
+        assert.equal(truck.dataset.haulAssignmentStateId, String(110 + i));
+        assert.equal(truck.dataset.garageItem, "truck");
+    });
+});
+
+
 test("сверка дублей оставляет одну плитку самосвала", () => {
     const {documentStub, mutations} = createHarness();
     const kept = new ElementStub({dataset: {dispatcherDrag: "truck", equipmentId: "17"}});
     const duplicate = new ElementStub({dataset: {dispatcherDrag: "truck", equipmentId: "17"}});
     documentStub.register(kept, duplicate);
 
-    mutations.reconcileTruckUniqueness();
+    assert.equal(mutations.reconcileTruckUniqueness(), true);
+    assert.equal(mutations.reconcileTruckUniqueness(), false);
 
     assert.equal(kept.removed, false);
     assert.equal(duplicate.removed, true);
@@ -430,6 +463,9 @@ test("расформирование очищает только планову�
     assert.equal(complex.hasAttribute("role"), false);
     assert.equal(calls.drag.includes(garageTile), true);
     assert.equal(calls.card.includes(garageTile), true);
+    assert.equal(calls.integrity, 1);
+    assert.equal(calls.truckGarage + calls.rack + calls.racks, 0);
+    assert.equal(calls.excavatorGarage, 1);
 });
 
 
@@ -466,13 +502,8 @@ test("активация из гаража создаёт только ожид�
 });
 
 
-test("доска собирается только с выделенным модулем локальных перестановок", () => {
-    const documentStub = {
-        body: {classList: new ClassListStub()},
-        querySelector() { return null; },
-        querySelectorAll() { return []; },
-        createElement() { return new ElementStub(); },
-    };
+test("после привязки доска повторяет раскладку только при удалении дубля", () => {
+    const documentStub = new DocumentStub();
     const context = {document: documentStub, window: {}};
     vm.runInNewContext(DND_SOURCE, context, {filename: "dispatcher-board-dnd-v1.js"});
     vm.runInNewContext(MUTATIONS_SOURCE, context, {filename: "dispatcher-board-mutations-v1.js"});
@@ -480,6 +511,8 @@ test("доска собирается только с выделенным мо�
     vm.runInNewContext(LAYOUT_SOURCE, context, {filename: "dispatcher-board-layout-v1.js"});
     vm.runInNewContext(BOARD_SOURCE, context, {filename: "dispatcher-board-v1.js"});
 
+    let garageRefreshes = 0;
+    let layouts = 0;
     const board = context.window.createDispatcherBoard({
         post() { return Promise.resolve({}); },
         getShiftOpen() { return false; },
@@ -490,9 +523,24 @@ test("доска собирается только с выделенным мо�
         equipmentStateLabel() { return ""; },
         neutralEquipmentIcon() { return ""; },
         setNodeEquipmentState() {},
-        layout: context.window.createDispatcherBoardLayout({document: documentStub}),
+        layout: {
+            ...context.window.createDispatcherBoardLayout({document: documentStub}),
+            refreshTruckGarage() { garageRefreshes += 1; },
+        },
+        complexTruckRacks: {refreshAll() { layouts += 1; }},
     });
 
     assert.equal(typeof board.bindInteractions, "function");
     assert.equal(typeof board.refreshIntegrity, "function");
+    board.bindInteractions();
+    board.refreshIntegrity();
+    assert.deepEqual([garageRefreshes, layouts], [1, 1]);
+    const truck = () => new ElementStub({dataset: {dispatcherDrag: "truck", equipmentId: "17"}});
+    const original = truck();
+    const duplicate = truck();
+    documentStub.register(original, duplicate);
+    board.refreshIntegrity();
+    assert.equal(original.removed, false);
+    assert.equal(duplicate.removed, true);
+    assert.deepEqual([garageRefreshes, layouts], [2, 2]);
 });

@@ -18,7 +18,6 @@
         var refreshDesktopBoardIntegrity = options.refreshIntegrity || function () {};
         var refreshTruckGarage = options.refreshTruckGarage || function () {};
         var refreshExcavatorGarage = options.refreshExcavatorGarage || function () {};
-        var refreshComplexTruckRack = options.refreshComplexTruckRack || function () {};
         var refreshAllComplexTruckRacks = options.refreshComplexTruckRacks || function () {};
         var normalizeComplexGrid = options.normalizeComplexGrid || function () {};
 
@@ -40,15 +39,18 @@
         }
         function reconcileTruckUniqueness() {
             var seen = {};
+            var removed = false;
             rootDocument.querySelectorAll('[data-dispatcher-drag="truck"][data-equipment-id]').forEach(function (tile) {
                 var truckId = tile.dataset.equipmentId || "";
                 if (!truckId) return;
                 if (seen[truckId]) {
                     tile.remove();
+                    removed = true;
                     return;
                 }
                 seen[truckId] = true;
             });
+            return removed;
         }
         function findTruckGarageList() {
             return rootDocument.querySelector(".dispatcher-trucks");
@@ -56,13 +58,7 @@
         function findComplexTruckRack(complexCard) {
             return complexCard ? complexCard.querySelector(".complex-assigned-trucks") : null;
         }
-        function getFirstTruckGaragePlaceholder() {
-            var garage = findTruckGarageList();
-            return garage ? garage.querySelector(".dispatcher-truck-tile.is-placeholder") : null;
-        }
-        function moveTruckToGarage(tile) {
-            var garage = findTruckGarageList();
-            if (!garage || !tile) return false;
+        function putTruckInGarage(tile, garage) {
             removeDuplicateDesktopTruckTiles(tile.dataset.equipmentId, tile);
             tile.classList.remove("complex-truck-tile", "dispatcher-dragging");
             tile.removeAttribute("data-truck-tile");
@@ -73,7 +69,7 @@
             tile.removeAttribute("aria-disabled");
             delete tile.dataset.complexTruck;
             delete tile.dataset.assignedZone;
-            var firstPlaceholder = getFirstTruckGaragePlaceholder();
+            var firstPlaceholder = garage.querySelector(".dispatcher-truck-tile.is-placeholder");
             if (firstPlaceholder && firstPlaceholder.parentNode === garage) {
                 garage.insertBefore(tile, firstPlaceholder);
             } else {
@@ -81,13 +77,17 @@
             }
             bindDispatcherDragTile(tile);
             bindEquipmentCard(tile);
+        }
+        function moveTruckToGarage(tile) {
+            var garage = findTruckGarageList();
+            if (!garage || !tile) return false;
+            putTruckInGarage(tile, garage);
             refreshDesktopBoardIntegrity();
             return true;
         }
         function moveTruckToComplex(tile, complexCard) {
             var rack = findComplexTruckRack(complexCard);
             if (!rack || !tile) return false;
-            var sourceRack = tile.closest(".complex-assigned-trucks");
             var zoneId = complexCard.dataset.zoneId || "";
             removeDuplicateDesktopTruckTiles(tile.dataset.equipmentId, tile);
             tile.classList.add("complex-truck-tile");
@@ -103,25 +103,24 @@
             var empty = rack.querySelector(".complex-truck-empty");
             if (empty) empty.hidden = true;
             rack.appendChild(tile);
-            if (sourceRack && sourceRack !== rack) {
-                refreshComplexTruckRack(sourceRack);
-            }
             bindDispatcherDragTile(tile);
             bindEquipmentCard(tile);
             refreshDesktopBoardIntegrity();
             return true;
         }
-        function releaseComplexTrucks(complexCard) {
+        // Переносим всю группу до единственного пересчёта размеров на доске.
+        function emptyTruckRack(complexCard) {
             var rack = findComplexTruckRack(complexCard);
             if (!rack) return false;
-            var trucks = Array.from(rack.querySelectorAll(".complex-truck-tile"));
-            if (!trucks.length) {
-                refreshComplexTruckRack(rack);
-                return true;
-            }
-            trucks.forEach(moveTruckToGarage);
-            refreshComplexTruckRack(rack);
-            refreshTruckGarage();
+            var trucks = rack.querySelectorAll(".complex-truck-tile");
+            var garage = findTruckGarageList();
+            if (trucks.length && !garage) return false;
+            trucks.forEach(function (truck) { putTruckInGarage(truck, garage); });
+            return true;
+        }
+        function releaseComplexTrucks(complexCard) {
+            if (!emptyTruckRack(complexCard)) return false;
+            refreshDesktopBoardIntegrity();
             return true;
         }
         function findExcavatorGarageList() {
@@ -162,6 +161,8 @@
             delete complexCard.dataset.equipmentName;
             delete complexCard.dataset.equipmentState;
             delete complexCard.dataset.excavatorSlot;
+            delete complexCard.dataset.truckTransferStates;
+            delete complexCard.dataset.loadingSettingsBlocked;
             delete complexCard.dataset.dragBound;
             delete complexCard.dataset.cardBound;
             complexCard.removeAttribute("role");
@@ -202,7 +203,7 @@
         function moveComplexToExcavatorGarage(complexCard) {
             var garage = findExcavatorGarageList();
             if (!garage || !complexCard || complexCard.classList.contains("status-empty")) return false;
-            releaseComplexTrucks(complexCard);
+            if (!emptyTruckRack(complexCard)) return false;
             var tile = buildExcavatorGarageTile(complexCard);
             var firstPlaceholder = getFirstExcavatorGaragePlaceholder();
             if (firstPlaceholder && firstPlaceholder.parentNode === garage) {
@@ -214,8 +215,7 @@
             bindDispatcherDragTile(tile);
             bindEquipmentCard(tile);
             refreshExcavatorGarage();
-            refreshTruckGarage();
-            refreshAllComplexTruckRacks();
+            refreshDesktopBoardIntegrity();
             normalizeComplexGrid();
             return true;
         }

@@ -50,9 +50,11 @@
             var capacity = cols * rows;
             var visible = tiles.length <= capacity ? tiles.length : Math.max(1, capacity - 1);
 
+            var touchSlot = rack.querySelector(".dispatcher-touch-slot");
             tiles.forEach(function (tile, index) {
                 var hidden = index >= visible;
-                if (tile.hidden !== hidden) tile.hidden = hidden;
+                var cell = touchSlot && tile.classList.contains("dispatcher-touch-lift") ? touchSlot : tile;
+                if (cell.hidden !== hidden) cell.hidden = hidden;
             });
 
             var more = rack.querySelector(".complex-truck-more");
@@ -87,7 +89,7 @@
             ghosts.forEach(function (ghost, index) {
                 var hidden = index >= slots;
                 if (ghost.hidden !== hidden) ghost.hidden = hidden;
-                var current = rack.children[tiles.length + index];
+                var current = rack.children[tiles.length + (touchSlot ? 1 : 0) + index];
                 if (current !== ghost) rack.insertBefore(ghost, current || null);
             });
 
@@ -112,7 +114,9 @@
         }
 
         function prepareComplexTruckRack(rack) {
-            sortEquipmentList(rack, ".complex-truck-tile");
+            // При раскрытии гаража под пальцем остаётся исходная карточка.
+            // Отсоединение её от DOM при сортировке прервало бы перенос.
+            if (!rack.querySelector(".dispatcher-touch-slot")) sortEquipmentList(rack, ".complex-truck-tile");
             var tiles = Array.from(rack.querySelectorAll(".complex-truck-tile"));
             var empty = rack.querySelector(".complex-truck-empty");
             if (!empty && tiles.length === 0) {
@@ -122,10 +126,6 @@
                 rack.appendChild(empty);
             }
             return { rack: rack, tiles: tiles, empty: empty };
-        }
-
-        function refreshRack() {
-            refreshAll();
         }
 
         function refreshAll() {
@@ -157,7 +157,7 @@
                 common = COMPLEX_TILE_FLOOR;
             }
 
-            var width = measured[0].width;
+            var width = Math.min.apply(null, measured.map(function (m) { return m.width; }));
             var height = measured[0].height;
             var fitCols = Math.max(1, Math.floor((width + COMPLEX_TILE_GAP) / (common.w + COMPLEX_TILE_GAP)));
             var fitRows = Math.max(1, Math.floor((height + COMPLEX_TILE_GAP) / (common.h + COMPLEX_TILE_GAP)));
@@ -184,6 +184,10 @@
                 });
             }
             complexRackResizeObserver.disconnect();
+            // Ширина ряда самосвалов задана в пикселях. При появлении боковых
+            // гаражей меняется ширина поля, а сам ряд до пересчёта остаётся прежним.
+            var complexes = document.querySelector(".dispatcher-complexes");
+            if (complexes) complexRackResizeObserver.observe(complexes);
             document.querySelectorAll(".complex-assigned-trucks").forEach(function (rack) {
                 complexRackResizeObserver.observe(rack);
             });
@@ -192,7 +196,7 @@
         watch();
         return {
             refreshAll: refreshAll,
-            refreshRack: refreshRack,
+            refreshRack: refreshAll,
             watch: watch
         };
     }

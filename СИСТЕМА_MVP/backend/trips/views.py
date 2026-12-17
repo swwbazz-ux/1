@@ -2965,7 +2965,13 @@ def build_dispatcher_dashboard_context(
         return (status_order.get(card['status_key'], 3), *complex_number_order(card))
 
     complex_zones = sorted(complex_cards, key=complex_number_order if stable_complex_order else complex_priority_order)
-    while len(complex_zones) < 9:
+    # Резерв по размеру парка позволяет добавлять машины до обновления фрагмента.
+    # Пульт показывает свободные места после последнего действующего комплекса.
+    grid_size = 9
+    if stable_complex_order:
+        fleet_size = len(complex_zones) + len(inactive_excavator_tiles)
+        grid_size = max(grid_size, ((fleet_size + 2) // 3) * 3)
+    while len(complex_zones) < grid_size:
         index = len(complex_zones) + 1
         complex_zones.append({
             'id': f'K-{index}',

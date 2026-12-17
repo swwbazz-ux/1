@@ -1063,7 +1063,7 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-tru
     line-height: 1;
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-truck-garage .dispatcher-truck-tile img {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .dispatcher-truck-garage .dispatcher-truck-tile:not(.is-placeholder) img {
     position: static;
     top: auto;
     left: auto;

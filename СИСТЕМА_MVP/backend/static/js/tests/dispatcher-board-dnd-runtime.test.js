@@ -425,6 +425,95 @@ test("самосвал из комплекса возвращается в га�
 });
 
 
+test("свободная ячейка принимает только экскаватор из гаража и ждёт подтверждения", async () => {
+    const slot = new ElementStub({
+        classNames: ["status-empty"],
+        dataset: {dispatcherDrop: "complex", complexSlot: "11", zoneId: "empty-12"},
+    });
+    const active = new ElementStub({dataset: {
+        dispatcherDrop: "complex", dispatcherDrag: "complex", equipmentId: "5", complexSlot: "0", truckTransferStates: '{"1":2}',
+    }});
+    const excavator = new ElementStub({dataset: {dispatcherDrag: "excavator", equipmentId: "8"}});
+    const truck = new ElementStub({dataset: {dispatcherDrag: "truck", equipmentId: "31"}});
+    for (const postResult of [new Error("conflict"), {ok: true}]) {
+        const harness = createHarness({postResult});
+        assert.equal(harness.dnd.placeTile(truck, slot), false);
+        assert.equal(harness.dnd.placeTile(active, slot), false);
+        assert.equal(harness.dnd.placeTile(excavator, active), false);
+        assert.equal(harness.dnd.placeTile(excavator, slot), true);
+        const other = new ElementStub({dataset: {dispatcherDrag: "excavator", equipmentId: "9"}});
+        assert.equal(harness.dnd.placeTile(other, slot), false);
+        assert.equal(harness.dnd.placeTile(excavator, slot), false);
+        assert.equal(harness.posts.length, 1);
+        assert.equal(harness.structuralCalls.length, 0);
+        await flush();
+        assert.ok(!slot.classList.contains("is-placing-excavator"));
+        assert.ok(!excavator.classList.contains("is-placing-excavator"));
+        assert.equal(harness.structuralCalls.length, postResult.ok ? 1 : 0);
+    }
+});
+
+test("перенос на двенадцатый плюс подсвечивает и заполняет свободное одиннадцатое место", async () => {
+    const harness = createHarness({postResult: {ok: true}});
+    const tile = new ElementStub({dataset: {dispatcherDrag: "excavator", equipmentId: "8"}});
+    const makeSlot = (number) => new ElementStub({
+        classNames: ["status-empty"],
+        dataset: {dispatcherDrop: "complex", complexSlot: String(number - 1), zoneId: "empty-" + number},
+    });
+    const first = makeSlot(11);
+    const last = makeSlot(12);
+    const grid = new ElementStub().setOne(".status-empty[data-complex-slot]", first);
+    first.parentNode = last.parentNode = grid;
+    bind(harness, {drags: [tile], complexDrops: [first, last]});
+    tile.dispatch("dragstart", {dataTransfer: dataTransfer()});
+    assert.ok(last.dispatch("dragover").defaultPrevented);
+    assert.ok(first.classList.contains("dispatcher-drop-target"));
+    assert.ok(!last.classList.contains("dispatcher-drop-target"));
+    last.dispatch("dragleave");
+    assert.ok(!first.classList.contains("dispatcher-drop-target"));
+    last.dispatch("dragover");
+    last.dispatch("drop");
+    assert.ok(!first.classList.contains("dispatcher-drop-target"));
+    assert.ok(first.classList.contains("is-placing-excavator"));
+    assert.ok(!last.classList.contains("is-placing-excavator"));
+    await flush();
+    assert.deepEqual(harness.order, ["activate:8:empty-11"]);
+    assert.equal(harness.posts.length, 1);
+});
+
+test("дополнительный ряд доступен при переносе и убирается после отмены и отказа сервера", async () => {
+    const harness = createHarness({postResult: new Error("conflict")});
+    const excavator = new ElementStub({dataset: {dispatcherDrag: "excavator", equipmentId: "8"}});
+    const slot = new ElementStub({
+        classNames: ["status-empty", "is-next-row"],
+        dataset: {dispatcherDrop: "complex", complexSlot: "14"},
+    });
+    const grid = new ElementStub();
+    grid.clientHeight = 950;
+    grid.scrollHeight = 1176;
+    grid.getBoundingClientRect = () => ({top: 0, bottom: 950});
+    grid.setOne(".status-empty[data-complex-slot]", slot);
+    slot.offsetHeight = 228;
+    slot.getBoundingClientRect = () => ({top: 948, bottom: 1176});
+    let revealed = 0;
+    slot.scrollIntoView = () => { revealed++; };
+    harness.board.setOne("[data-complex-slots]", grid);
+    bind(harness, {drags: [excavator], complexDrops: [slot]});
+    excavator.dispatch("dragstart", {dataTransfer: dataTransfer()});
+    assert.equal(revealed, 1);
+    assert.ok(harness.board.classList.contains("is-excavator-dragging"));
+    excavator.dispatch("dragend");
+    assert.ok(!harness.board.classList.contains("is-excavator-dragging"));
+    assert.equal(harness.posts.length, 0);
+    excavator.dispatch("dragstart", {dataTransfer: dataTransfer()});
+    slot.dispatch("drop");
+    excavator.dispatch("dragend");
+    assert.ok(slot.classList.contains("is-placing-excavator"));
+    await flush();
+    assert.ok(!slot.classList.contains("is-placing-excavator"));
+    assert.deepEqual(harness.errors, ["structural:conflict"]);
+});
+
 test("экскаватор из гаража активируется структурной командой без offline queue", async () => {
     const excavator = new ElementStub({
         dataset: {dispatcherDrag: "excavator", equipmentId: "8", equipmentName: "8"},

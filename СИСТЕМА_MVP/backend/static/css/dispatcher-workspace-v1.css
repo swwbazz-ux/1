@@ -8,34 +8,28 @@
     --gd-truck-slot-h: var(--gd-equipment-slot-h);
     --gd-truck-slot-gap: var(--gd-equipment-slot-gap);
     --gd-excavator-garage-width: clamp(82px, 5.4vw, 106px);
-    --truck-garage-columns: 3;
-    --truck-garage-scrollbar-w: 0px;
-    --truck-garage-width: min(
-        calc(
-            (var(--truck-garage-columns) * var(--gd-truck-slot-w)) +
-            ((var(--truck-garage-columns) - 1) * var(--gd-truck-slot-gap)) +
-            14px +
-            var(--truck-garage-scrollbar-w)
-        ),
-        43vw
-    );
+    --truck-garage-width: var(--gd-excavator-garage-width);
     grid-template-columns: var(--gd-excavator-garage-width) minmax(0, 1fr) var(--truck-garage-width);
     grid-template-rows: var(--gd-header-h) minmax(0, 1fr);
     gap: 10px;
 }
 
+/* При переносе пустой гараж занимает обычную колонку, как после сброса. */
 .dispatcher-board.is-excavator-garage-empty {
     grid-template-columns: 0 minmax(0, 1fr) var(--truck-garage-width);
-    column-gap: 0;
+    column-gap: 10px;
 }
 
 .dispatcher-board.is-excavator-garage-empty.is-complex-dragging {
     grid-template-columns: var(--gd-excavator-garage-width) minmax(0, 1fr) var(--truck-garage-width);
-    column-gap: 10px;
 }
 
 .dispatcher-board.is-truck-garage-empty {
     --truck-garage-width: 0px;
+}
+
+.dispatcher-board.is-truck-garage-empty:is(.is-truck-dragging, .is-complex-dragging) {
+    --truck-garage-width: var(--gd-excavator-garage-width);
 }
 
 .dispatcher-topbar {
@@ -4649,77 +4643,61 @@ body.management-dynamics-chart-modal-open {
     display: block;
 }
 
-.dispatcher-board.is-excavator-garage-empty .dispatcher-left {
-    display: none;
-}
-
-.dispatcher-board.is-excavator-garage-empty.is-complex-dragging .dispatcher-left {
-    display: block;
-}
-
-.dispatcher-board.is-excavator-garage-empty .dispatcher-complexes {
-    margin-left: 10px;
-}
-
-.dispatcher-board.is-excavator-garage-empty.is-complex-dragging .dispatcher-complexes {
-    margin-left: 0;
-}
-
 .dispatcher-right {
     grid-column: 3;
     display: block;
 }
 
+.dispatcher-board.is-excavator-garage-empty .dispatcher-complexes {
+    margin-left: 0;
+}
+
+.dispatcher-board.is-excavator-garage-empty .dispatcher-left,
 .dispatcher-board.is-truck-garage-empty .dispatcher-right {
     display: none;
 }
 
+.dispatcher-board.is-excavator-garage-empty.is-complex-dragging .dispatcher-left,
 .dispatcher-board.is-truck-garage-empty:is(.is-truck-dragging, .is-complex-dragging) .dispatcher-right {
     display: block;
-    justify-self: end;
-    width: calc(var(--gd-truck-slot-w) + 14px);
-    z-index: 75;
 }
 
-/* До края холста остаются 8px отступа. Они тоже принимают сброс. */
+/* Расширяем только область сброса на внешний отступ холста, не сдвигая рамку. */
 .dispatcher-board:is(.is-truck-dragging, .is-complex-dragging) {
     overflow: clip;
     overflow-clip-margin: 8px;
 }
 
-.dispatcher-board:is(.is-truck-dragging, .is-complex-dragging) .dispatcher-truck-garage {
-    margin-right: -8px;
-    padding-right: 14px;
+.dispatcher-board:is(.is-truck-dragging, .is-complex-dragging) .dispatcher-garage-panel {
+    overflow: visible;
 }
 
-.dispatcher-board.is-complex-dragging .dispatcher-excavator-garage {
-    margin-left: -8px;
-    padding-left: 14px;
+.dispatcher-board.is-complex-dragging .dispatcher-excavator-garage::after,
+.dispatcher-board:is(.is-truck-dragging, .is-complex-dragging) .dispatcher-truck-garage::after {
+    content: "";
+    position: absolute;
+    inset-block: -1px;
+    width: 9px;
 }
 
-.dispatcher-board.is-truck-garage-empty .dispatcher-trucks {
-    border: 2px dashed var(--gd-cyan);
-    border-radius: 6px;
-    background: url("../img/equipment/truck-gray.png") center 12px / 75% auto no-repeat;
+.dispatcher-excavator-garage::after {
+    right: 100%;
+}
+
+.dispatcher-truck-garage::after {
+    left: 100%;
 }
 
 .dispatcher-garage-panel {
+    position: relative;
     height: 100%;
     min-height: 0;
-    padding: 8px;
+    padding: 6px;
     border: 1px solid var(--gd-line);
     border-radius: 7px;
     background: var(--gd-panel);
     box-shadow: var(--gd-shadow);
     overflow: hidden;
-}
-
-.dispatcher-excavator-garage {
-    padding: 6px;
-}
-
-.dispatcher-truck-garage {
-    padding: 6px;
 }
 
 .dispatcher-panel-head,
@@ -4761,32 +4739,51 @@ body.management-dynamics-chart-modal-open {
     white-space: nowrap;
 }
 
-.dispatcher-excavators {
-    grid-template-columns: 1fr;
+.dispatcher-excavators,
+.dispatcher-trucks {
+    --gd-garage-scrollbar: 4px;
+    display: grid;
+    grid-template-columns: minmax(0, var(--gd-equipment-slot-w));
     grid-template-rows: repeat(12, var(--gd-equipment-slot-h));
     grid-auto-rows: var(--gd-equipment-slot-h);
     align-content: start;
+    justify-content: center;
     gap: var(--gd-equipment-slot-gap);
     height: 100%;
     min-height: 0;
-    padding-right: 2px;
+    /* Полоса прокрутки занимает боковой отступ панели с обеих сторон.
+       При переполнении одного гаража обе колонки сохраняют ширину ячеек. */
+    margin-inline: calc(-1 * var(--gd-garage-scrollbar));
+    scrollbar-gutter: stable both-edges;
+    padding-right: 0;
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(31, 192, 255, .55) rgba(5, 17, 23, .48);
+    scrollbar-width: auto;
+    scrollbar-color: auto;
 }
 
-.dispatcher-excavators::-webkit-scrollbar {
-    width: 4px;
+@supports not selector(::-webkit-scrollbar) {
+    .dispatcher-excavators,
+    .dispatcher-trucks {
+        scrollbar-width: thin;
+        scrollbar-color: rgba(31, 192, 255, .55) rgba(5, 17, 23, .48);
+    }
 }
 
-.dispatcher-excavators::-webkit-scrollbar-track {
+.dispatcher-excavators::-webkit-scrollbar,
+.dispatcher-trucks::-webkit-scrollbar {
+    width: var(--gd-garage-scrollbar);
+}
+
+.dispatcher-excavators::-webkit-scrollbar-track,
+.dispatcher-trucks::-webkit-scrollbar-track {
     background: rgba(5, 17, 23, .48);
     border-radius: 999px;
 }
 
-.dispatcher-excavators::-webkit-scrollbar-thumb {
+.dispatcher-excavators::-webkit-scrollbar-thumb,
+.dispatcher-trucks::-webkit-scrollbar-thumb {
     background: rgba(31, 192, 255, .55);
     border-radius: 999px;
 }
@@ -5087,6 +5084,47 @@ body.management-dynamics-chart-modal-open {
     background: conic-gradient(from -90deg, rgba(126, 143, 151, .2) 0 100%);
 }
 
+.dispatcher-zone-grid[data-complex-slots] {
+    /* В пятом ряду сохраняем место под предупреждение, забой и итоги. */
+    grid-auto-rows: minmax(228px, 1fr);
+}
+
+[data-complex-slots] .dispatcher-complex-card.status-empty {
+    grid-template-rows: minmax(0, 1fr);
+    border: 1px solid color-mix(in srgb, var(--gd-muted) 57%, transparent);
+    background: color-mix(in srgb, var(--gd-muted) 4%, transparent);
+    box-shadow: none;
+    color: color-mix(in srgb, var(--gd-muted) 80%, transparent);
+}
+
+[data-complex-slots] > .status-empty:nth-child(n + 10):not([data-complex-slot]),
+[data-complex-slots] > .status-empty.is-reserve-row {
+    display: none;
+}
+
+.is-excavator-dragging [data-complex-slots] > .status-empty.is-next-row,
+[data-complex-slots]:has(> .is-placing-excavator) > .status-empty.is-next-row {
+    display: grid;
+}
+
+.dispatcher-board:not(.is-readonly) [data-complex-slots] .complex-empty {
+    width: 36px;
+    height: 36px;
+    color: inherit;
+    background:
+        linear-gradient(currentColor, currentColor) center / 100% 3px no-repeat,
+        linear-gradient(currentColor, currentColor) center / 3px 100% no-repeat;
+    pointer-events: none;
+}
+
+[data-complex-slots] .dispatcher-complex-card.status-empty.dispatcher-drop-target {
+    border-color: var(--gd-green);
+    background: var(--gd-green-soft);
+    box-shadow: inset 0 0 0 1px var(--gd-green);
+    color: var(--gd-green);
+    outline: none;
+}
+
 .complex-empty {
     display: grid;
     gap: 8px;
@@ -5106,21 +5144,6 @@ body.management-dynamics-chart-modal-open {
     font-weight: 900;
     letter-spacing: .02em;
     text-transform: uppercase;
-}
-
-.dispatcher-trucks {
-    display: grid;
-    grid-template-columns: repeat(var(--truck-garage-columns), var(--gd-truck-slot-w));
-    grid-auto-rows: var(--gd-truck-slot-h);
-    align-content: start;
-    justify-content: start;
-    gap: var(--gd-truck-slot-gap);
-    height: 100%;
-    overflow-x: hidden;
-    overflow-y: auto;
-    padding-right: 0;
-    scrollbar-color: var(--gd-line) transparent;
-    scrollbar-width: thin;
 }
 
 .dispatcher-truck-tile {
@@ -5220,6 +5243,7 @@ body.management-dynamics-chart-modal-open {
 }
 
 .dispatcher-truck-tile.is-placeholder img {
+    top: 50%;
     filter: grayscale(1);
     opacity: .1;
 }
@@ -6070,6 +6094,12 @@ body.mining-master-screen .dispatcher-complex-card .complex-truck-tile {
 .dispatcher-complex-card:not(.status-empty):active {
     transform: translateY(0) scale(.985);
     filter: saturate(1.05);
+}
+
+/* В гаражах сохраняем подсветку и тень без уменьшения прямоугольника. */
+.dispatcher-garage-panel :is(.dispatcher-excavator-garage-tile, .dispatcher-truck-tile):is(:hover, :active, .dispatcher-dragging):not(.is-search-hit) {
+    animation-name: none;
+    transform: none;
 }
 
 .complex-assigned-trucks:has(.dispatcher-complex-restore) .complex-truck-empty {

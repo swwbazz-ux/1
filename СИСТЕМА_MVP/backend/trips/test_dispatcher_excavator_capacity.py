@@ -45,8 +45,17 @@ class DispatcherExcavatorCapacityLayoutTests(SimpleTestCase):
             backend_root / 'static' / 'css' / 'app.css'
         ).read_text(encoding='utf-8')
 
-        desktop_block = desktop_css.split('.dispatcher-excavators {', 1)[1].split('}', 1)[0]
+        shared_garages = '.dispatcher-excavators,\n.dispatcher-trucks {'
+        self.assertIn(shared_garages, desktop_css)
+        desktop_block = desktop_css.split(shared_garages, 1)[1].split('}', 1)[0]
         mobile_block = mobile_css.rsplit('.mm-mobile-excavator-garage-grid {', 1)[1].split('}', 1)[0]
+        self.assertIn('grid-template-columns: minmax(0, var(--gd-equipment-slot-w));', desktop_block)
+        self.assertIn('justify-content: center;', desktop_block)
+        self.assertIn('scrollbar-gutter: stable both-edges;', desktop_block)
+        self.assertIn('margin-inline: calc(-1 * var(--gd-garage-scrollbar));', desktop_block)
+        self.assertIn('grid-template-rows: repeat(12, var(--gd-equipment-slot-h));', desktop_block)
+        self.assertIn('grid-auto-rows: var(--gd-equipment-slot-h);', desktop_block)
+        self.assertIn('gap: var(--gd-equipment-slot-gap);', desktop_block)
         self.assertIn('overflow-y: auto;', desktop_block)
         self.assertIn('overflow-x: hidden;', desktop_block)
         self.assertIn('minmax(92px, 1fr)', mobile_block)
@@ -110,8 +119,9 @@ class DispatcherExcavatorCapacityTests(TestCase):
         session['device_kind'] = 'personal'
         session.save()
 
-    def build_dashboard(self):
+    def build_dashboard(self, *, stable_complex_order=True):
         return build_dispatcher_dashboard_context(
+            stable_complex_order=stable_complex_order,
             dispatcher_shift=self.dispatcher_shift,
             active_trips=(
                 Trip.objects
@@ -168,6 +178,23 @@ class DispatcherExcavatorCapacityTests(TestCase):
             for card in dashboard['complex_zones']
             if card.get('excavator') and not card.get('is_empty')
         ]
+
+    def test_dispatcher_grid_has_unique_drop_slots_past_ninth_complex(self):
+        machines = list(self.excavators.values())
+        for count, machine in enumerate(machines, start=1):
+            ExcavatorPlacement.objects.create(
+                excavator=machine, zone=ExcavatorPlacement.Zone.ACTIVE, changed_by=self.dispatcher,
+            )
+            if count not in (9, 10, 11, 12, 14):
+                continue
+            with self.subTest(count=count):
+                dashboard = self.build_dashboard()
+                zones = dashboard['complex_zones']
+                self.assertEqual(len(zones), 15)
+                self.assertEqual(len({zone['zone_key'] for zone in zones}), len(zones))
+                self.assertEqual(sum(bool(zone.get('is_empty')) for zone in zones), 15 - count)
+                self.assertCountEqual(self.real_complex_ids(dashboard), [item.id for item in machines[:count]])
+                self.assertEqual(len(self.build_dashboard(stable_complex_order=False)['complex_zones']), count)
 
     def test_all_fourteen_excavators_are_present_in_exactly_one_zone(self):
         active_excavator = self.excavators['12']

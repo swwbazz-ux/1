@@ -194,9 +194,9 @@ function makeBoardFixture() {
     return {board, truckGarage, excavatorGarage, excavatorList, grid};
 }
 
-function createHarness() {
+function createHarness(localStorage) {
     const document = new DocumentStub();
-    const context = {window: {}, document};
+    const context = {window: {localStorage}, document};
     vm.runInNewContext(LAYOUT_SOURCE, context, {filename: "dispatcher-board-layout-v1.js"});
     const layout = context.window.createDispatcherBoardLayout({document});
     return {
@@ -207,6 +207,93 @@ function createHarness() {
         },
     };
 }
+
+function fixtureWithSlots(ids, capacity = 15) {
+    const fixture = makeBoardFixture();
+    fixture.grid.dataset.stableComplexOrder = "";
+    fixture.grid.dataset.complexSlots = "";
+    for (let index = 0; index < capacity; index++) {
+        const id = ids[index];
+        fixture.grid.appendChild(new ElementStub({
+            classNames: ["dispatcher-complex-card", id ? "status-normal" : "status-empty"],
+            dataset: id ? {equipmentId: String(id), zoneLabel: "К-" + id} : {},
+        }));
+    }
+    return fixture;
+}
+
+test("новый комплекс встаёт сразу за последним, при снятии соседа места уплотняются", () => {
+    let stored = null;
+    const storage = {getItem: () => stored, setItem: (_, value) => { stored = value; }};
+    const ids = Array.from({length: 10}, (_, i) => i + 10);
+    const screen = createHarness(storage);
+    const before = fixtureWithSlots(ids);
+    screen.activate(before);
+    screen.layout.normalizeComplexGrid();
+    assert.equal(before.grid.children.filter(c => c.classList.contains("is-reserve-row")).length, 3);
+    assert.equal(before.grid.children[11].dataset.complexSlot, "11");
+    for (const app of [screen, createHarness(storage)]) {
+        const after = fixtureWithSlots([8, ...ids]);
+        app.activate(after);
+        app.layout.normalizeComplexGrid();
+        const cards = after.grid.children;
+        assert.equal(cards[0].dataset.equipmentId, "8");
+        assert.equal(cards[0].style.getPropertyValue("order"), "10");
+        assert.equal(cards[11].dataset.complexSlot, "11");
+        for (let i = 1; i <= 10; i++) assert.equal(cards[i].dataset.complexSlot, String(i - 1));
+        assert.deepEqual(JSON.parse(stored), [...ids.map(String), "8"]);
+    }
+    const reduced = fixtureWithSlots([8, ...ids.slice(0, 3), ...ids.slice(7)]);
+    screen.activate(reduced);
+    screen.layout.normalizeComplexGrid();
+    assert.equal(reduced.grid.children[0].dataset.complexSlot, "6");
+    assert.equal(reduced.grid.children[7].dataset.complexSlot, "7");
+    assert.deepEqual(JSON.parse(stored), ["10", "11", "12", "17", "18", "19", "8"]);
+    assert.equal(reduced.grid.children.filter(c => c.classList.contains("is-reserve-row")).length, 6);
+});
+
+test("старая раскладка с пробелами исправляется при открытии и сохраняет порядок соседей", () => {
+    let stored = JSON.stringify(["3", null, "9", "2", null, "3", "1", null]);
+    const app = createHarness({getItem: () => stored, setItem: (_, value) => { stored = value; }});
+    const board = fixtureWithSlots([1, 2, 3, 4]);
+    app.activate(board);
+    app.layout.normalizeComplexGrid();
+    assert.deepEqual(JSON.parse(stored), ["3", "2", "1", "4"]);
+    assert.deepEqual(board.grid.children.slice(0, 5).map(c => c.dataset.complexSlot), ["2", "1", "0", "3", "4"]);
+});
+
+test("при заполненном поле для переноса подготовлен один ряд, запрет хранилища не мешает", () => {
+    const app = createHarness({getItem() { throw Error("blocked"); }, setItem() { throw Error("blocked"); }});
+    const ids = Array.from({length: 9}, (_, i) => i + 10);
+    const full = fixtureWithSlots(ids);
+    app.activate(full);
+    app.layout.normalizeComplexGrid();
+    assert.equal(full.grid.children.filter(c => c.classList.contains("is-next-row")).length, 3);
+    const after = fixtureWithSlots([8, ...ids]);
+    app.activate(after);
+    app.layout.normalizeComplexGrid();
+    assert.equal(after.grid.children[0].dataset.complexSlot, "9");
+    assert.ok(after.grid.children.every(c => !c.classList.contains("is-next-row")));
+});
+
+test("сортировка читает подпись только при отсутствии номера в данных", () => {
+    const {layout} = createHarness();
+    const rack = new ElementStub();
+    const numbered = makeTruck(10);
+    numbered.querySelector = () => { throw new Error("Номер уже известен"); };
+    const fallback = makeTruck("", {name: "Самосвал"});
+    let queries = 0;
+    fallback.querySelector = selector => {
+        assert.equal(selector, "strong");
+        queries += 1;
+        return {textContent: "№ 8"};
+    };
+    rack.appendChild(numbered);
+    rack.appendChild(fallback);
+    layout.sortEquipmentList(rack, ".dispatcher-truck-tile");
+    assert.equal(rack.children[0], fallback);
+    assert.equal(queries, 1);
+});
 
 test("сортировка сохраняет плитки и ставит технику перед пустыми ячейками", () => {
     const {layout} = createHarness();
@@ -284,6 +371,50 @@ test("все комплексы сортируются до замеров, по
     assert.deepEqual(operations, ["read", "read", "read"]);
 });
 
+test("раскрытие гаража сужает ряд до края комплекса и сохраняет захваченную карточку на месте в DOM", () => {
+    const {layout, document, activate} = createHarness();
+    const fixture = makeBoardFixture();
+    activate(fixture);
+    document.body = new ElementStub();
+    fixture.grid.classList.add("dispatcher-complexes");
+    const rack = new ElementStub({classNames: ["complex-assigned-trucks"]});
+    fixture.grid.appendChild(rack);
+    rack.closest = () => null;
+    rack.getAttribute = () => "7";
+    rack.clientWidth = 378;
+    rack.clientHeight = 198;
+    for (let i = 1; i <= 7; i++) {
+        const truck = makeTruck(i);
+        truck.classList.add("complex-truck-tile");
+        rack.appendChild(truck);
+    }
+    let resize;
+    const observed = [];
+    const context = {window: {}, document, ResizeObserver: class {
+        constructor(callback) { resize = callback; }
+        observe(node) { observed.push(node); }
+        disconnect() {}
+    }};
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "..", "dispatcher-complex-truck-racks-v1.js"), "utf8"), context);
+    const racks = context.window.createDispatcherComplexTruckRacks({sortEquipmentList: layout.sortEquipmentList});
+    racks.refreshAll();
+    assert.ok(observed.includes(fixture.grid));
+    const held = rack.children[3];
+    held.classList.add("dispatcher-touch-lift");
+    const slot = new ElementStub({classNames: ["dispatcher-touch-slot"]});
+    rack.insertBefore(slot, held);
+    const before = rack.children.slice();
+    rack.clientWidth = 344;
+    resize();
+    const columns = Number(rack.style.getPropertyValue("--complex-truck-cols"));
+    const width = parseInt(rack.style.getPropertyValue("--complex-truck-w"), 10);
+    assert.ok(columns > 0 && columns * width + (columns - 1) * 6 <= rack.clientWidth);
+    assert.equal(rack.children[3], slot);
+    assert.equal(rack.children[4], held);
+    assert.deepEqual(rack.children, before);
+    assert.ok(!held.hidden);
+});
+
 test("гараж самосвалов считает только свободную технику и создаёт нужные пустые места", () => {
     const harness = createHarness();
     const fixture = makeBoardFixture();
@@ -296,19 +427,20 @@ test("гараж самосвалов считает только свободн
     harness.layout.refreshTruckGarage();
 
     assert.equal(oldPlaceholder.removed, true);
-    assert.equal(fixture.board.style.getPropertyValue("--truck-garage-columns"), "2");
-    assert.equal(fixture.board.style.getPropertyValue("--truck-garage-scrollbar-w"), "0px");
     assert.equal(fixture.board.classList.contains("is-truck-garage-empty"), false);
-    assert.equal(fixture.truckGarage.querySelectorAll(".dispatcher-truck-tile.is-placeholder").length, 11);
+    assert.equal(fixture.truckGarage.querySelectorAll(".dispatcher-truck-tile.is-placeholder").length, 0);
+    assert.equal(fixture.truckGarage.querySelectorAll("[data-garage-item='truck']:not(.is-assigned)").length, 13);
 
     Array.from({length: 24}, (_, index) => makeTruck(index + 101)).forEach((truck) => fixture.truckGarage.appendChild(truck));
     harness.layout.refreshTruckGarage();
-    assert.equal(fixture.board.style.getPropertyValue("--truck-garage-columns"), "3");
-    assert.equal(fixture.board.style.getPropertyValue("--truck-garage-scrollbar-w"), "14px");
+    assert.equal(fixture.truckGarage.querySelectorAll("[data-garage-item='truck']:not(.is-assigned)").length, 37);
+    assert.equal(fixture.board.style.getPropertyValue("--truck-garage-columns"), "");
+    assert.equal(fixture.board.style.getPropertyValue("--truck-garage-scrollbar-w"), "");
 
     fixture.truckGarage.querySelectorAll("[data-garage-item='truck']:not(.is-assigned)").forEach((truck) => truck.remove());
     harness.layout.refreshTruckGarage();
     assert.equal(fixture.board.classList.contains("is-truck-garage-empty"), true);
+    assert.equal(fixture.truckGarage.querySelectorAll(".dispatcher-truck-tile.is-placeholder").length, 12);
 });
 
 test("гараж экскаваторов сортирует свободные плитки и не считает назначенные", () => {
@@ -331,12 +463,47 @@ test("гараж экскаваторов сортирует свободные 
 
     harness.layout.refreshExcavatorGarage();
 
-    assert.deepEqual(fixture.excavatorList.children, [assigned, second, fifth]);
+    assert.deepEqual(fixture.excavatorList.children.slice(0, 3), [assigned, second, fifth]);
+    assert.equal(fixture.excavatorList.querySelectorAll(".is-placeholder").length, 9);
     assert.equal(fixture.board.classList.contains("is-excavator-garage-empty"), false);
     second.remove();
     fifth.remove();
     harness.layout.refreshExcavatorGarage();
     assert.equal(fixture.board.classList.contains("is-excavator-garage-empty"), true);
+    assert.equal(fixture.excavatorList.children.length, 12);
+});
+
+test("оба пустых гаража готовы к сбросу и сохраняют 12 мест после ухода последней машины", () => {
+    const {layout, activate} = createHarness();
+    const fixture = makeBoardFixture();
+    activate(fixture);
+    for (const [kind, garage, refresh, tile] of [
+        ["truck", fixture.truckGarage, layout.refreshTruckGarage, makeTruck(31)],
+        ["excavator", fixture.excavatorList, layout.refreshExcavatorGarage, new ElementStub({
+            dataset: {garageItem: "excavator", excavatorSlot: "8"},
+            classNames: ["dispatcher-excavator-garage-tile"],
+        })],
+    ]) {
+        const hidden = () => fixture.board.classList.contains("is-" + kind + "-garage-empty");
+        const slots = () => garage.querySelectorAll(".is-placeholder");
+        refresh();
+        const initial = slots();
+        assert.equal(hidden(), true);
+        assert.equal(initial.length, 12);
+        assert.ok(initial.every(node => node.innerHTML.includes(kind + "-gray.png") && !node.dataset.garageItem));
+        garage.appendChild(tile);
+        refresh();
+        assert.equal(hidden(), false);
+        assert.equal(garage.children[0], tile);
+        assert.deepEqual(slots(), initial.slice(0, 11));
+        tile.remove();
+        refresh();
+        assert.equal(hidden(), true);
+        assert.equal(slots().length, 12);
+        const empty = slots();
+        refresh();
+        assert.deepEqual(slots(), empty);
+    }
 });
 
 test("сетка комплексов ставит риск выше нормы, а пустые карточки — в конец", () => {
@@ -367,15 +534,16 @@ test("после fragment-замены layout работает с новой д�
     oldFixture.truckGarage.appendChild(makeTruck(1));
     harness.activate(oldFixture);
     harness.layout.refreshTruckGarage();
-    assert.equal(oldFixture.board.style.getPropertyValue("--truck-garage-columns"), "1");
+    assert.equal(oldFixture.truckGarage.querySelectorAll(".is-placeholder").length, 11);
 
     const newFixture = makeBoardFixture();
     Array.from({length: 13}, (_, index) => makeTruck(index + 1)).forEach((truck) => newFixture.truckGarage.appendChild(truck));
     harness.activate(newFixture);
     harness.layout.refreshTruckGarage();
 
-    assert.equal(newFixture.board.style.getPropertyValue("--truck-garage-columns"), "2");
-    assert.equal(oldFixture.board.style.getPropertyValue("--truck-garage-columns"), "1");
+    assert.equal(newFixture.truckGarage.querySelectorAll(".is-placeholder").length, 0);
+    assert.equal(newFixture.truckGarage.children.length, 13);
+    assert.equal(oldFixture.truckGarage.querySelectorAll(".is-placeholder").length, 11);
 });
 
 test("на пульте номер сохраняет место при простое и возобновлении работы", () => {

@@ -192,19 +192,6 @@
     --gd-excavator-garage-width: clamp(82px, calc(5.4 * var(--gd-vw)), 106px);
 }
 
-:where(.dispatcher-canvas[data-dispatcher-canvas="on"]) .dispatcher-board {
-    /* та же формула, но 43vw считается от текущей опорной ширины */
-    --truck-garage-width: min(
-        calc(
-            (var(--truck-garage-columns) * var(--gd-truck-slot-w)) +
-            ((var(--truck-garage-columns) - 1) * var(--gd-truck-slot-gap)) +
-            14px +
-            var(--truck-garage-scrollbar-w)
-        ),
-        calc(43 * var(--gd-vw))
-    );
-}
-
 :where(.dispatcher-canvas[data-dispatcher-canvas="on"]) .dispatcher-unified-topbar {
     /* clamp(290px, 22vw, 430px) */
     --gd-header-actions-width: clamp(290px, calc(22 * var(--gd-vw)), 430px);

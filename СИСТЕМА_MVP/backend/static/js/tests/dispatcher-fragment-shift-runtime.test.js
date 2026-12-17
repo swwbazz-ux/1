@@ -385,6 +385,11 @@ test("open to closed fragment blocks dispatcher drag-and-drop with fetch count z
 
 
 test("fallback расформирования сохраняет новые версии назначений до переноса плиток", async () => {
+    const placementTargetSource = extractBraceBlock(
+        DND_SOURCE,
+        "function placementTarget(target)",
+        "Dispatcher placement target"
+    );
     const placeTileSource = extractBraceBlock(
         RUNTIME_SOURCE,
         "function placeTile(tile, target)",
@@ -438,6 +443,7 @@ test("fallback расформирования сохраняет новые ве
         var collectComplexAssignmentStates = dispatcherHaulAssignmentState.collectComplexStates;
         var applyHaulAssignmentStates = dispatcherHaulAssignmentState.applyStates;
         ${structuralRefreshSource}
+        ${placementTargetSource}
         ${placeTileSource}
         `,
         context,
