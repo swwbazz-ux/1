@@ -388,6 +388,21 @@ class DispatcherSharedShiftStartTests(TestCase):
         self.assertNotIn('canTrustLocalDispatcherAssignmentEvents', dispatcher_script)
         self.assertNotIn('localAssignmentAppliedUntil', dispatcher_script)
 
+    def test_dispatcher_reports_and_linked_pages_have_no_manual_refresh_prompt(self):
+        for route in (
+            'dispatcher_reports', 'dispatcher_shift_log', 'dispatcher_mining_volumes',
+            'dispatcher_downtimes', 'dispatcher_transport', 'dispatcher_management',
+            'dispatcher_shift_trucks', 'dispatcher_shift_excavation',
+            'dispatcher_shift_hourly', 'dispatcher_shift_hourly_grid',
+            'customer_daily_report', 'volume_report', 'downtime_report', 'report_template_builder',
+        ):
+            with self.subTest(route=route):
+                response = self.client.get(reverse(route))
+                self.assertContains(response, 'configureDispatcherRealtime')
+                self.assertContains(response, 'data-connection-indicator')
+                self.assertNotContains(response, 'data-app-realtime-update')
+                self.assertNotContains(response, 'На сервере появились новые данные.')
+
     def test_dispatcher_screen_has_own_pwa_and_sync_overlay(self):
         response = self.client.get(reverse('dispatcher_control'))
         dispatcher_script_path = (
@@ -448,7 +463,8 @@ class DispatcherSharedShiftStartTests(TestCase):
         self.assertContains(response, 'data-app-sync-overlay')
         self.assertIn('showAppSyncOverlay', dispatcher_script)
         self.assertContains(response, 'data-app-realtime-status')
-        self.assertContains(response, 'data-app-realtime-update')
+        self.assertNotContains(response, 'data-app-realtime-update')
+        self.assertNotContains(response, 'На сервере появились новые данные.')
         self.assertContains(response, 'data-realtime-screen')
         self.assertContains(response, 'data-operational-state-version')
         self.assertContains(response, 'window.AppRealtimeConfig')
@@ -457,7 +473,8 @@ class DispatcherSharedShiftStartTests(TestCase):
         self.assertContains(response, 'workPollIntervalMs: 5000')
         self.assertContains(response, 'observerPollIntervalMs: 15000')
         self.assertContains(response, 'dispatcher-control')
-        self.assertContains(response, '{name: "dispatcher-reports", role: "dispatcher", mode: "manual"')
+        self.assertContains(response, '{name: "dispatcher-reports", role: "dispatcher", mode: "connection"')
+        self.assertNotContains(response, 'role: "dispatcher", mode: "manual"')
         self.assertContains(response, 'system-admin')
         self.assertContains(response, '{name: "management-shift-analytics", role: "management", mode: "custom"')
         self.assertContains(response, '{name: "management-reports", role: "management", mode: "manual"')

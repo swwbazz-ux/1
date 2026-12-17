@@ -1,12 +1,2 @@
-СИСТЕМА_MVP/backend/assignments/crew_categories.py
-СИСТЕМА_MVP/backend/assignments/deputy_views.py
-СИСТЕМА_MVP/backend/assignments/housing_crew_excel.py
-СИСТЕМА_MVP/backend/assignments/services.py
-СИСТЕМА_MVP/backend/assignments/urls.py
-СИСТЕМА_MVP/backend/static/css/deputy-placement-sheet.css
-СИСТЕМА_MVP/backend/static/js/deputy-mining-manager-v3.js
-СИСТЕМА_MVP/backend/static/js/deputy-people-search.js
-СИСТЕМА_MVP/backend/static/js/deputy-placement-phone.js
-СИСТЕМА_MVP/backend/static/js/deputy-secondary-crew.js
-СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
-СИСТЕМА_MVP/backend/users/role_apps.py
+СИСТЕМА_MVP/backend/templates/base.html
+СИСТЕМА_MVP/backend/templates/includes/dispatcher_realtime.js

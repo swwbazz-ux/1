@@ -50,10 +50,12 @@ class DispatcherCatalogTests(TestCase):
     def url(section):
         return reverse('dispatcher_catalog_section', args=[section])
 
-    def test_catalog_uses_connection_mode_before_the_dispatcher_reports_fallback(self):
+    def test_catalog_sets_quiet_defaults_before_loading_the_list_refresh_handler(self):
         response = self.client.get(self.url('downtimes'))
         catalog_mode = '{name: "dispatcher-catalog", role: "dispatcher", mode: "connection"'
-        fallback_mode = '{name: "dispatcher-reports", role: "dispatcher", mode: "manual"'
+        fallback_mode = '{name: "dispatcher-reports", role: "dispatcher", mode: "connection"'
+        self.assertNotContains(response, 'data-app-realtime-update')
+        self.assertContains(response, 'configureDispatcherRealtime')
         self.assertContains(response, catalog_mode)
         self.assertContains(response, fallback_mode)
         html = response.content.decode()
