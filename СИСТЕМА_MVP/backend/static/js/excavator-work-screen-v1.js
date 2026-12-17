@@ -3117,6 +3117,19 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
                 idPrefix: "excavator-shift-close",
                 noDependency: true
             }).then(function (event) { return {ok: true, local_saved: true, event_id: event.event_id}; })
+            : shell.dataset.crewSlot ? fetch(shiftUrl, {
+                method: "POST", credentials: "same-origin", cache: "no-store",
+                headers: {"Content-Type": "application/json", "X-CSRFToken": csrfToken, "Accept": "application/json"},
+                body: JSON.stringify(Object.assign({}, payload, {crew_slot_id: shell.dataset.crewSlot}))
+            }).then(function (response) {
+                return response.json().then(function (result) {
+                    if (!response.ok || !result.ok) throw result;
+                    return result;
+                });
+            }).catch(function (error) {
+                if (error && error.error) throw error;
+                throw new Error("Сервер не подтвердил начало смены. Проверьте связь и обновите экран.");
+            })
             : queueExcavatorFieldEvent("excavator.shift.opened", Object.assign({}, payload, {
                 shift_type: shell.dataset.eoAssignmentShiftType,
                 assignment_id: Number(shell.dataset.eoStartAssignmentId || 0) || null

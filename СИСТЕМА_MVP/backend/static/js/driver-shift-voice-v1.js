@@ -621,7 +621,7 @@ window.addEventListener("operational-state-refresh-applied", function (event) {
 
 function driverAppliedActionVoice(actionKind, freshShell) {
     if (actionKind === "shift-open") {
-        return freshShell.querySelector("[data-driver-shift-close-button]")
+        return freshShell.dataset.driverShiftOpen === "true"
             ? {cue: "shift_start", voice: "voice_shift_opened"}
             : {cue: "action_error", voice: "voice_action_failed"};
     }

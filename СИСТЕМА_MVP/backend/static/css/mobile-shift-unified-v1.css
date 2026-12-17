@@ -888,3 +888,16 @@ html[data-mobile-shift-orientation="landscape"] .mobile-shift__content {
         font-size: 8px;
     }
 }
+
+.mobile-shift__cell.mobile-shift__crew {
+    grid-column: 1 / -1;
+    grid-template-rows: auto auto;
+    align-content: center;
+}
+
+.mobile-shift__cell.mobile-shift__crew > strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: clamp(11px, min(3.5vw, 1.9vh), 17px);
+    line-height: 1.15;
+}

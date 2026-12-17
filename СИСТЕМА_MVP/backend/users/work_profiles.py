@@ -138,6 +138,18 @@ def _specialization_matches_role(specialization, role_code):
     )
 
 
+def app_role_matches_profile(employee, role_code, **kwargs):
+    """Only field sign-in can use a published assistant seat as a profile match."""
+    if employee_has_effective_access_role(employee, role_code, **kwargs):
+        return True
+    if role_code != 'excavator_operator' or not employee.contractor_access_is_valid(timezone.localdate()):
+        return False
+    from assignments.services import get_field_assignment, secondary_employee_matches_work_role
+    assignment = get_field_assignment(employee, role_code)
+    return bool(assignment and assignment.employee_id != employee.pk
+                and secondary_employee_matches_work_role(employee, assignment.role))
+
+
 def employee_has_effective_access_role(
     employee,
     role_code,

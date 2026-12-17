@@ -84,18 +84,30 @@
                 {% endif %}
             </div>
 
-            {% if mobile_shift_role == "driver" and mobile_shift_state == "blocked" %}
+            {% if not crew_busy and mobile_shift_role == "driver" and mobile_shift_state == "blocked" %}
                 <div class="mobile-shift__notice">{% if shift_start_conflict_message %}{{ shift_start_conflict_message }}{% else %}Смена и техника ещё не назначены.{% endif %}</div>
             {% endif %}
         </section>
 
         <section class="mobile-shift__section mobile-shift__summary">
-            <header class="mobile-shift__section-head"><span>Итог смены</span><b>Сейчас</b></header>
+            <header class="mobile-shift__section-head">{% if work_assignment.crew_slot_id and not open_shift %}<span>Экипаж</span><b>{% if crew_busy %}Только просмотр{% else %}Для старта нужна связь{% endif %}</b>{% else %}<span>Итог смены</span><b>Сейчас</b>{% endif %}</header>
             <div class="mobile-shift__grid">
+                {% if work_assignment.crew_slot_id and not open_shift %}
+                    <div class="mobile-shift__cell mobile-shift__crew" role="status">
+                        {% if crew_busy %}
+                            <span>Смену ведёт с {{ crew_busy.opened_at|date:"H:i" }}</span>
+                            <strong>{{ crew_busy.employee.full_name }}</strong>
+                        {% else %}
+                            <span>Напарник</span>
+                            <strong>{{ work_assignment.crew_partner.full_name }}</strong>
+                        {% endif %}
+                    </div>
+                {% else %}
                 <div class="mobile-shift__cell"><span>План</span><strong{% if mobile_shift_role == "excavator" %} data-eo-local-shift-plan{% endif %}>{% if shift_plan_has_plan %}{{ shift_plan_percent }}%{% else %}Нет плана{% endif %}</strong></div>
                 <div class="mobile-shift__cell"><span>Факт</span><strong{% if mobile_shift_role == "driver" %} data-driver-shift-fact{% elif mobile_shift_role == "excavator" %} data-eo-local-shift-fact{% endif %}>{% if mobile_shift_role == "driver" %}{{ shift_trip_count }} шт.{% else %}{{ shift_fact_value }}{% endif %}</strong>{% if mobile_shift_role == "excavator" and shift_fact_meta %}<em data-eo-local-shift-fact-meta>{{ shift_fact_meta }}</em>{% endif %}</div>
-                <div class="mobile-shift__cell"><span>Техника</span><strong>{% if mobile_shift_role == "driver" %}{% if mobile_shift_state == "blocked" %}—{% elif current_truck %}{{ current_truck.garage_number }}{% elif work_assignment_equipment %}{{ work_assignment_equipment.garage_number }}{% else %}—{% endif %}{% else %}{{ shift_start_excavator.garage_number|default:"—" }}{% endif %}</strong></div>
-                <div class="mobile-shift__cell"><span>Состояние</span><strong{% if mobile_shift_role == "excavator" %} data-eo-local-shift-status{% endif %}>{% if mobile_shift_role == "driver" %}{% if mobile_shift_state == "open" %}{% if active_trip %}В пути{% else %}Свободен{% endif %}{% elif mobile_shift_state == "blocked" %}Недоступен{% else %}Смена закрыта{% endif %}{% else %}{% if open_shift %}{% if active_trips_count %}В работе{% else %}Свободен{% endif %}{% elif equipment_open_shift %}Занят{% elif work_assignment_state == "assigned" %}Смена закрыта{% else %}Недоступен{% endif %}{% endif %}</strong></div>
+                {% endif %}
+                <div class="mobile-shift__cell"><span>Техника</span><strong>{% if mobile_shift_role == "driver" %}{% if crew_busy %}{{ work_assignment.equipment.garage_number }}{% elif mobile_shift_state == "blocked" %}—{% elif current_truck %}{{ current_truck.garage_number }}{% elif work_assignment_equipment %}{{ work_assignment_equipment.garage_number }}{% else %}—{% endif %}{% else %}{{ shift_start_excavator.garage_number|default:"—" }}{% endif %}</strong></div>
+                <div class="mobile-shift__cell"><span>Состояние</span><strong{% if mobile_shift_role == "excavator" %} data-eo-local-shift-status{% endif %}>{% if mobile_shift_role == "driver" %}{% if mobile_shift_state == "open" %}{% if active_trip %}В пути{% else %}Свободен{% endif %}{% elif crew_busy %}Занят{% elif mobile_shift_state == "blocked" %}Недоступен{% else %}Смена закрыта{% endif %}{% else %}{% if open_shift %}{% if active_trips_count %}В работе{% else %}Свободен{% endif %}{% elif equipment_open_shift %}Занят{% elif work_assignment_state == "assigned" %}Смена закрыта{% else %}Недоступен{% endif %}{% endif %}</strong></div>
             </div>
         </section>
         {% if mobile_shift_role == "excavator" %}

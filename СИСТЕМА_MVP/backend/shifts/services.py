@@ -569,11 +569,13 @@ def validate_driver_close_confirmation(token, shift, employee, readings, client_
         raise ValidationError('Показания изменились. Получите новое подтверждение.')
 
 
-def _existing_driver_shift_action(action_type, client_action_id):
+def _existing_driver_shift_action(action_type, client_action_id, employee):
     action = ShiftClientAction.objects.select_related('shift').filter(
         action_type=action_type,
         client_action_id=client_action_id,
     ).first()
+    if action and action.shift.employee_id != employee.pk:
+        raise ValidationError('Эта операция принадлежит другому сотруднику.')
     return action.shift if action else None
 
 
@@ -625,6 +627,7 @@ def resolve_published_watch_period_for_shift(
         return None
     work_date = production_work_date_for_shift(opened_at, shift_type)
     is_published_placement = CrewPlanSlot.objects.filter(
+        Q(employee=employee) | Q(secondary_employee=employee),
         plan__work_date=work_date,
         plan__role__code=role_code,
         plan__status=CrewPlanStatus.PUBLISHED,
@@ -637,7 +640,6 @@ def resolve_published_watch_period_for_shift(
         plan__published_by__accesses__created_at__lte=F('plan__published_at'),
         plan__published_by__status='active',
         plan__published_by__is_active=True,
-        employee=employee,
         equipment=equipment,
         shift_type=shift_type,
     ).exists()
@@ -663,7 +665,7 @@ def resolve_published_watch_period_for_shift(
 
 
 def open_driver_shift(*, employee, work_assignment, readings, client_action_id, close_other_role_shift=False):
-    existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id)
+    existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id, employee)
     if existing_shift:
         return existing_shift, False
     from references.models import Equipment
@@ -671,7 +673,7 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
     try:
         with transaction.atomic():
             lock_idempotency_key('driver_shift_opened', client_action_id)
-            existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id)
+            existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id, employee)
             if existing_shift:
                 return existing_shift, False
             employee = lock_active_employee_for_shift(employee, role_code='driver')
@@ -682,7 +684,7 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
                 .select_related('equipment', 'equipment__model', 'role')
                 .filter(
                     pk=work_assignment.pk,
-                    employee=employee,
+                    employee_id=work_assignment.employee_id,
                     role__code='driver',
                     status=AssignmentStatus.ACCEPTED,
                     ended_at__isnull=True,
@@ -702,6 +704,12 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
                 .select_related('model')
                 .get(pk=locked_assignment.equipment_id)
             )
+            from assignments.services import get_field_assignment
+            current = get_field_assignment(employee, 'driver')
+            if not current or current.pk != locked_assignment.pk or (
+                getattr(current, 'crew_slot_id', None) != getattr(work_assignment, 'crew_slot_id', None)
+            ):
+                raise ValidationError('Экипаж изменился. Обновите экран перед началом смены.')
             resolve_other_role_shift(
                 employee,
                 workplace_code='driver',
@@ -777,6 +785,8 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
                         ))
                 ShiftReadingCorrection.objects.bulk_create(corrections)
             response = {'ok': True, 'shift_id': shift.pk, 'truck_id': equipment.pk, 'driver_id': employee.pk}
+            if getattr(current, 'crew_slot_id', None):
+                response['crew_slot_id'] = current.crew_slot_id
             ShiftClientAction.objects.create(
                 action_type='driver_shift_opened',
                 client_action_id=client_action_id,
@@ -797,7 +807,7 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
             )
             return shift, True
     except IntegrityError as error:
-        existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id)
+        existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id, employee)
         if existing_shift:
             return existing_shift, False
         equipment_open_shift = (
@@ -831,7 +841,7 @@ def open_driver_shift_from_device(
     технического журнала вызывающего кода. Повтор того же ``client_action_id``
     возвращает уже созданную смену без второй записи.
     """
-    existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id)
+    existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id, employee)
     if existing_shift:
         return existing_shift, False, []
     from references.models import Equipment
@@ -841,7 +851,7 @@ def open_driver_shift_from_device(
     notes = []
     with transaction.atomic():
         lock_idempotency_key('driver_shift_opened', client_action_id)
-        existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id)
+        existing_shift = _existing_driver_shift_action('driver_shift_opened', client_action_id, employee)
         if existing_shift:
             return existing_shift, False, []
         employee = Employee.objects.select_for_update().get(pk=employee.pk)
@@ -856,6 +866,11 @@ def open_driver_shift_from_device(
             .select_related('model')
             .get(pk=equipment.pk)
         )
+        from assignments.services import published_pairs
+        if published_pairs('driver').filter(
+            Q(equipment=equipment, shift_type=shift_type) | Q(secondary_employee=employee)
+        ).exists():
+            raise ValidationError('Для экипажа из двух человек начните смену при наличии связи.')
         displaced = list(
             EmployeeShift.objects
             .select_for_update(of=('self',))
@@ -867,6 +882,11 @@ def open_driver_shift_from_device(
             )
             .order_by('opened_at', 'id')
         )
+        if displaced and ShiftClientAction.objects.filter(
+            shift_id__in=[row.pk for row in displaced], action_type='driver_shift_opened',
+            response_payload__has_key='crew_slot_id',
+        ).exists():
+            raise ValidationError('Смена экипажа уже открыта. Повторное открытие отменено.')
         for previous in displaced:
             # Открытие не может закрыть смену раньше её собственного начала:
             # если прежняя открыта позже (отметка долго лежала без связи),
@@ -2104,6 +2124,8 @@ def _open_excavator_shift_atomic(
     confirm_face_on_start=False,
     opened_at=None,
     reconcile_opening=False,
+    expected_assignment=None,
+    from_device=False,
 ):
     from references.models import Equipment
 
@@ -2131,6 +2153,18 @@ def _open_excavator_shift_atomic(
     existing = existing_shift_action_payload(action_type, client_action_id, employee=employee)
     if existing:
         return existing
+
+    from assignments.services import get_field_assignment, published_pairs
+    if from_device and published_pairs('excavator_operator').filter(
+        equipment=equipment, shift_type=shift_type,
+    ).exists():
+        raise ExcavatorShiftError('Для начала смены экипажа нужна связь.', status=409, code='crew_online_required')
+    if expected_assignment is not None:
+        current = get_field_assignment(employee, 'excavator_operator')
+        if (not current or current.pk != expected_assignment.pk or current.equipment_id != equipment.pk
+                or current.shift_type != shift_type
+                or getattr(current, 'crew_slot_id', None) != getattr(expected_assignment, 'crew_slot_id', None)):
+            raise ExcavatorShiftError('Экипаж изменился. Обновите экран.', status=409, code='crew_changed')
 
     if equipment.archived_at:
         raise ExcavatorShiftError('Экскаватор в архиве.', status=409, code='equipment_inactive')
@@ -2298,6 +2332,8 @@ def open_excavator_shift(
     confirm_face_on_start=False,
     opened_at=None,
     reconcile_opening=False,
+    expected_assignment=None,
+    from_device=False,
 ):
     try:
         return _open_excavator_shift_atomic(
@@ -2312,6 +2348,8 @@ def open_excavator_shift(
             confirm_face_on_start=confirm_face_on_start,
             opened_at=opened_at,
             reconcile_opening=reconcile_opening,
+            expected_assignment=expected_assignment,
+            from_device=from_device,
         )
     except IntegrityError as error:
         existing = existing_shift_action_payload(

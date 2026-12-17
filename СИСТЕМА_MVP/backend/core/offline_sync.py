@@ -1290,6 +1290,7 @@ def _process_excavator_shift_opened(access, normalized, *, request=None):
         )
     try:
         result = open_excavator_shift(
+            from_device=True,
             employee=access.employee,
             equipment=assignment.equipment,
             shift_type=assignment.shift_type,
@@ -3696,17 +3697,20 @@ def _process_driver_shift_opened(access, normalized):
                 f'{"#" + str(assignment.pk) + " на технику #" + str(assignment.equipment_id) if assignment else "не найдена"}'
             ),
         )
-    shift, created, notes = open_driver_shift_from_device(
-        employee=access.employee,
-        equipment=truck,
-        shift_type=shift_type,
-        readings={
-            field: _device_shift_reading(payload.get(field))
-            for field in ('start_fuel', 'start_mileage', 'start_engine_hours')
-        },
-        client_action_id=normalized['event_id'],
-        opened_at=opened_at,
-    )
+    try:
+        shift, created, notes = open_driver_shift_from_device(
+            employee=access.employee,
+            equipment=truck,
+            shift_type=shift_type,
+            readings={
+                field: _device_shift_reading(payload.get(field))
+                for field in ('start_fuel', 'start_mileage', 'start_engine_hours')
+            },
+            client_action_id=normalized['event_id'],
+            opened_at=opened_at,
+        )
+    except ValidationError as error:
+        _conflict('driver_open_rejected', ' '.join(error.messages))
     for note in notes:
         _log_discrepancy(
             access=access,

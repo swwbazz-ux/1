@@ -11,7 +11,7 @@ import time
 from django.core.exceptions import ValidationError
 from django.core.files import locks
 from django.db import IntegrityError, connection, transaction
-from django.db.models import F, Max, Q
+from django.db.models import Exists, F, Max, OuterRef, Q
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -1326,6 +1326,11 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
     changed_employee_ids.update(reconfirmed)
     changed_equipment_ids.update(slot.equipment_id for slot in desired_slots.values() if slot.employee_id in reconfirmed)
     changed_employee_ids.update(changed_secondary_employee_ids)
+    # The primary phone must switch between autonomous and confirmed start too.
+    changed_employee_ids.update(
+        slot.employee_id for slot in slots
+        if slot.employee_id and slot.secondary_employee_id != slot.baseline_secondary_employee_id
+    )
     changed_equipment_ids.update(changed_secondary_equipment_ids)
     (
         CrewPlan.objects.select_for_update()
@@ -1445,6 +1450,48 @@ def get_active_equipment_assignment(employee, role_code=None):
     if role_code:
         assignments = assignments.filter(role__code=role_code)
     return assignments.first()
+
+
+def published_pairs(role_code):
+    # A new revision may replace only the second seat, retaining the primary assignment.
+    latest = CrewPlan.objects.filter(
+        role__code=role_code, status=CrewPlanStatus.PUBLISHED,
+        work_date__lte=production_work_date(),
+    ).order_by('-work_date', '-revision').values('pk')[:1]
+    live = EquipmentAssignment.objects.within_watch().filter(
+        employee_id=OuterRef('employee_id'), equipment_id=OuterRef('equipment_id'),
+        shift_type=OuterRef('shift_type'), role__code=role_code,
+        source_kind=EquipmentAssignment.SourceKind.DEPUTY_PUBLISHED_PLAN,
+        source_crew_plan_slot__plan__work_date__lte=OuterRef('plan__work_date'),
+        status=AssignmentStatus.ACCEPTED, ended_at__isnull=True, shift__isnull=True,
+    )
+    return CrewPlanSlot.objects.filter(
+        Exists(live), plan_id__in=latest, employee_id__isnull=False, secondary_employee__is_active=True,
+        secondary_employee__status=Employee.Status.ACTIVE,
+    )
+
+
+def get_field_assignment(employee, role_code):
+    """Project both published seats onto one assignment. Never transfer its ownership."""
+    primary = get_active_equipment_assignment(employee, role_code)
+    if role_code not in ('driver', 'excavator_operator'):
+        return primary
+    pairs = published_pairs(role_code)
+    if primary:
+        pairs = pairs.filter(employee=employee, equipment_id=primary.equipment_id,
+                             shift_type=primary.shift_type)
+    else:
+        pairs = pairs.filter(secondary_employee=employee)
+    slot = pairs.select_related('employee', 'secondary_employee').first()
+    if not slot:
+        return primary
+    assignment = primary or get_active_equipment_assignment(slot.employee, role_code)
+    if not (assignment and assignment.source_kind == EquipmentAssignment.SourceKind.DEPUTY_PUBLISHED_PLAN
+            and assignment.equipment_id == slot.equipment_id and assignment.shift_type == slot.shift_type):
+        return primary
+    assignment.crew_slot_id = slot.pk
+    assignment.crew_partner = slot.secondary_employee if primary else slot.employee
+    return assignment
 
 
 def validate_work_assignment(*, employee, role, equipment, shift_type, exclude_assignment=None):

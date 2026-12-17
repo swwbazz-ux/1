@@ -806,7 +806,8 @@ function driverStartAssignmentGuard(shell, form, button) {
             }
             // Локальное закрытие уже могло попасть в очередь, но ещё не на сервер.
             var otherOpen = data.open_shift_id && String(data.open_shift_id) !== shell.dataset.driverServerShiftId;
-            var changed = check.key !== [data.access_id, data.truck_id, data.shift_type].join("/");
+            var changed = check.key !== [data.access_id, data.truck_id, data.shift_type].join("/")
+                || String(data.crew_slot_id || "") !== (form.dataset.crewSlot || "");
             check.matches = !otherOpen && data.state === "assigned" && !changed;
             driverStartAssignmentObsolete(shell, changed);
             if (changed) showObsolete();
@@ -867,6 +868,8 @@ function driverStartAssignmentGuard(shell, form, button) {
                 refreshAssignment, 0, "Обновить", {title: "Назначение устарело"});
             return false;
         }
+        // The paired form always requests an exclusive server start.
+        if (form.dataset.crewSlot) return true;
         var truck = truckLabel.textContent.trim();
         window.openAppConfirmDialog("Не удалось сверить назначение. " + truck + ", " +
             shiftName(shell.dataset.driverShiftType) + ". Начать смену на этой машине?", function () {

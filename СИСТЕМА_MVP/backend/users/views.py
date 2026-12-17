@@ -39,6 +39,7 @@ from assignments.services import (
     accept_haul_assignment_now,
     clear_active_equipment_assignment,
     get_active_equipment_assignment,
+    get_field_assignment,
     reconcile_due_haul_assignments,
     work_assignment_state,
 )
@@ -208,7 +209,7 @@ from .session_device import (
 from .work_profiles import (
     cancel_temporary_work_transfer,
     effective_specialization,
-    employee_has_effective_access_role,
+    app_role_matches_profile,
     expire_due_temporary_work_transfers,
     production_access_is_out_of_sync,
     sync_employee_production_access,
@@ -904,7 +905,7 @@ def get_current_access(request):
             access = None
     if access and is_machine_actor(access.employee) and not role_session_state(request, access)['is_active']:
         return None
-    if access and not employee_has_effective_access_role(access.employee, access.role.code):
+    if access and not app_role_matches_profile(access.employee, access.role.code):
         return None
     return access
 
@@ -1077,7 +1078,7 @@ def _own_catalog_apps(employee, *, include_admin_workplaces=True):
             role__is_active=True,
             role__code__in=PUBLIC_APP_CATALOG_ROLE_CODES,
         )
-        if employee_has_effective_access_role(access.employee, access.role.code)
+        if app_role_matches_profile(access.employee, access.role.code)
     }
     # Администратор открывает эти приложения со своей записью доступа.
     if include_admin_workplaces and 'admin' in accesses:
@@ -1378,7 +1379,7 @@ def login_view(
         matches = [
             candidate
             for candidate in matches
-            if employee_has_effective_access_role(
+            if app_role_matches_profile(
                 candidate.employee,
                 candidate.role.code,
                 allow_pending_access=True,
@@ -1488,7 +1489,7 @@ def login_view(
             elsewhere = [
                 candidate
                 for candidate in elsewhere
-                if employee_has_effective_access_role(
+                if app_role_matches_profile(
                     candidate.employee,
                     candidate.role.code,
                     allow_pending_access=True,
@@ -1534,7 +1535,7 @@ def login_view(
             role_codes=allowed_role_codes,
             preferred_role_code='admin' if target_role_app and target_role_app.role_code == 'settlement_clerk' else None,
         )
-        if access and not employee_has_effective_access_role(
+        if access and not app_role_matches_profile(
             access.employee,
             access.role.code,
             allow_pending_access=True,
@@ -1557,7 +1558,7 @@ def login_view(
                     role_codes=([role_app.role_code] if role_app else None),
                 )
                 if candidate.status == EmployeeAccess.Status.ACTIVATED
-                and employee_has_effective_access_role(
+                and app_role_matches_profile(
                     candidate.employee,
                     candidate.role.code,
                     allow_pending_access=True,
@@ -1673,7 +1674,7 @@ def login_view(
                 phone,
                 role_codes=allowed_role_codes or ([role_app.role_code] if role_app else None),
             )
-            if employee_has_effective_access_role(
+            if app_role_matches_profile(
                 candidate.employee,
                 candidate.role.code,
                 allow_pending_access=True,
@@ -1858,7 +1859,7 @@ def activate_access_view(request):
     elif host_role_app:
         access_queryset = access_queryset.filter(role__code=host_role_app.role_code)
     access = access_queryset.first()
-    if access and not employee_has_effective_access_role(
+    if access and not app_role_matches_profile(
         access.employee,
         access.role.code,
         allow_pending_access=True,
@@ -3881,7 +3882,7 @@ def system_admin_generate_access_view(request, employee_id):
                 if (
                     employee.personnel_position_id
                     and role.code in {'driver', 'excavator_operator'}
-                    and not employee_has_effective_access_role(employee, role.code)
+                    and not app_role_matches_profile(employee, role.code)
                 ):
                     messages.error(
                         request,
@@ -4880,7 +4881,7 @@ def driver_start_assignment_view(request):
     if not access:
         return JsonResponse({'authenticated': False}, status=401)
     with operational_snapshot_transaction(read_only=True):
-        assignment = get_active_equipment_assignment(access.employee, 'driver')
+        assignment = get_field_assignment(access.employee, 'driver')
         state = work_assignment_state(access.employee, assignment)
         open_shift_id = (
             driver_open_shift_queryset(access.employee)
@@ -4892,6 +4893,7 @@ def driver_start_assignment_view(request):
             'access_id': access.pk,
             'open_shift_id': open_shift_id,
             'state': state,
+            **({'crew_slot_id': assignment.crew_slot_id} if getattr(assignment, 'crew_slot_id', None) else {}),
             'truck_id': assignment.equipment_id if assignment else None,
             'truck_number': driver_equipment_number(assignment.equipment) if assignment else '',
             'shift_type': assignment.shift_type if assignment else '',
@@ -4917,7 +4919,7 @@ def driver_free_bucket_catalog_view(request):
             .first()
         )
         if truck_id is None:
-            work_assignment = get_active_equipment_assignment(access.employee, 'driver')
+            work_assignment = get_field_assignment(access.employee, 'driver')
             if work_assignment and work_assignment_state(access.employee, work_assignment) == 'assigned':
                 truck_id = work_assignment.equipment_id
         current_assignment = (
@@ -5134,8 +5136,9 @@ def driver_shift_view(request):
     )
     report_shift = open_shift or last_closed_shift
     report_truck = report_shift.equipment if report_shift else None
-    work_assignment = get_active_equipment_assignment(access.employee, 'driver')
+    work_assignment = get_field_assignment(access.employee, 'driver')
     assignment_state = work_assignment_state(access.employee, work_assignment)
+    busy_shift = None
     shift_start_conflict_message = ''
     if work_assignment and assignment_state == 'assignment_conflict':
         busy_shift = (
@@ -6036,8 +6039,10 @@ def driver_shift_view(request):
     if request.method == 'POST' and not open_shift:
         form = DriverOpenShiftForm(request.POST, employee=access.employee, work_assignment=work_assignment) if assignment_state == 'assigned' else None
         if form and form.is_valid():
-            current_work_assignment = get_active_equipment_assignment(access.employee, 'driver')
-            if work_assignment_state(access.employee, current_work_assignment) != 'assigned':
+            current_work_assignment = get_field_assignment(access.employee, 'driver')
+            if (work_assignment_state(access.employee, current_work_assignment) != 'assigned'
+                    or current_work_assignment.pk != work_assignment.pk
+                    or request.POST.get('crew_slot_id', '') != str(getattr(current_work_assignment, 'crew_slot_id', ''))):
                 form.add_error(None, 'Назначение изменилось. Обновите экран перед началом смены.')
             else:
                 try:
@@ -6127,6 +6132,7 @@ def driver_shift_view(request):
             'open_shift': open_shift,
             'work_assignment': work_assignment,
             'work_assignment_state': assignment_state,
+            'crew_busy': busy_shift if getattr(work_assignment, 'crew_slot_id', None) else None,
             'shift_start_conflict_message': shift_start_conflict_message,
             'other_role_shift_prompt': other_role_shift_prompt_context,
             'work_assignment_shift_label': work_assignment.work_shift_label if work_assignment else '',

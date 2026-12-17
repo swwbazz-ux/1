@@ -3070,7 +3070,7 @@ window.bindDriverMobileShell = function (preferredTab) {
             var shiftKind = form.dataset.driverInPlace;
             /* Смена открывается и закрывается на телефоне сразу, событием очереди;
                сервер догонит, когда появится связь (владелец, 30.09.2026). */
-            var submitPromise = localShift && (shiftKind === "shift-open" || shiftKind === "shift-close")
+            var submitPromise = localShift && ((shiftKind === "shift-open" && !form.dataset.crewSlot) || shiftKind === "shift-close")
                 ? (shiftKind === "shift-open" ? localShift.open(form) : localShift.close(form)).then(function () {
                     var nextTab = shiftKind === "shift-open" ? "work" : "manifest";
                     var tabButton = document.querySelector(

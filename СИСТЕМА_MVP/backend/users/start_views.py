@@ -30,7 +30,7 @@ from .forms import normalize_phone
 from .app_catalog import APP_CATALOG_ROLE_CODES, android_apk_for_role, role_app_public_url
 from .role_apps import get_role_app
 from .models import EmployeeAccess
-from .work_profiles import employee_has_effective_access_role
+from .work_profiles import app_role_matches_profile
 
 
 START_RESULT_TTL_SECONDS = 30 * 60
@@ -171,7 +171,7 @@ def _render_start_result(request, phone):
     matches = [
         candidate
         for candidate in find_unactivated_accesses_by_phone(phone)
-        if employee_has_effective_access_role(
+        if app_role_matches_profile(
             candidate.employee,
             candidate.role.code,
             allow_pending_access=True,

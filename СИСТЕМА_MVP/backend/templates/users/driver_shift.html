@@ -242,9 +242,10 @@
                 </div>
             </form>
         {% elif form %}
-            <form method="post" class="mobile-shift-host driver-shift-opening-form" data-driver-in-place="shift-open" data-driver-local-shift-form="open" data-start-assignment-url="{% url 'driver_start_assignment' %}">
+            <form method="post" class="mobile-shift-host driver-shift-opening-form" data-driver-in-place="shift-open" data-crew-slot="{{ work_assignment.crew_slot_id|default:'' }}" data-driver-local-shift-form="open" data-start-assignment-url="{% url 'driver_start_assignment' %}">
                 {% csrf_token %}
                 {{ form.client_action_id }}
+                {% if work_assignment.crew_slot_id %}<input type="hidden" name="crew_slot_id" value="{{ work_assignment.crew_slot_id }}">{% endif %}
                 {% include "includes/mobile_shift_screen.html" with mobile_shift_role="driver" mobile_shift_state="closed" mobile_shift_form=form mobile_shift_previous=previous_reading_shift %}
             </form>
         {% else %}
@@ -255,9 +256,10 @@
         {% comment %} Вторая форма смены, скрытая: телефон сам переключает «открыта ↔ закрыта»
            без ответа сервера (driver-local-shift-v1.js, владелец 30.09.2026). {% endcomment %}
         {% if driver_next_open_form %}
-            <form method="post" class="mobile-shift-host driver-shift-opening-form" data-driver-in-place="shift-open" data-driver-local-shift-form="open" data-start-assignment-url="{% url 'driver_start_assignment' %}" hidden>
+            <form method="post" class="mobile-shift-host driver-shift-opening-form" data-driver-in-place="shift-open" data-crew-slot="{{ work_assignment.crew_slot_id|default:'' }}" data-driver-local-shift-form="open" data-start-assignment-url="{% url 'driver_start_assignment' %}" hidden>
                 {% csrf_token %}
                 {{ driver_next_open_form.client_action_id }}
+                {% if work_assignment.crew_slot_id %}<input type="hidden" name="crew_slot_id" value="{{ work_assignment.crew_slot_id }}">{% endif %}
                 {% include "includes/mobile_shift_screen.html" with mobile_shift_role="driver" mobile_shift_state="closed" mobile_shift_form=driver_next_open_form mobile_shift_previous=open_shift open_shift=None other_role_shift_prompt=None %}
             </form>
         {% elif driver_local_close_form %}
