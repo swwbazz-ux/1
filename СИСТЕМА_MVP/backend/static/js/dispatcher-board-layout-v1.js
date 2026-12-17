@@ -67,6 +67,49 @@
             }
         }
 
+        // Подсказка не выбирает место в очереди и не запускает назначение.
+        var clearSlotHint = null;
+        function hintExcavators() {
+            if (clearSlotHint) clearSlotHint();
+            var garage = hostDocument.querySelector("[data-dispatcher-excavator-garage]");
+            if (!garage) return;
+            var events = new AbortController();
+            var timer = global.setTimeout(clear, 4400);
+            function clear() {
+                global.clearTimeout(timer);
+                events.abort();
+                garage.classList.remove("is-showing-excavators");
+                clearSlotHint = null;
+            }
+            clearSlotHint = clear;
+            garage.classList.add("is-showing-excavators");
+            // Снимаем подсветку до захвата карточки мышью или пальцем.
+            ["pointerdown", "keydown", "visibilitychange"].forEach(function (type) {
+                hostDocument.addEventListener(type, clear, {capture: true, signal: events.signal});
+            });
+        }
+
+        function refreshSlotHints(board, hasExcavators) {
+            var grid = board.querySelector("[data-complex-slots]");
+            if (!grid || !hostDocument.querySelector("[data-excavator-slot-hints]")) return;
+            var enabled = hasExcavators && board.dataset.dispatcherShiftOpen === "true";
+            if (!enabled && clearSlotHint) clearSlotHint();
+            grid.querySelectorAll(".dispatcher-complex-card.status-empty").forEach(function (slot) {
+                var button = slot.querySelector(".dispatcher-slot-hint");
+                if (!enabled) {
+                    if (button) button.remove();
+                    return;
+                }
+                if (button) return;
+                button = hostDocument.createElement("button");
+                button.type = "button";
+                button.className = "dispatcher-slot-hint";
+                button.setAttribute("aria-label", "Подсветить экскаваторы в гараже для переноса на поле");
+                button.addEventListener("click", hintExcavators);
+                slot.appendChild(button);
+            });
+        }
+
         function refreshExcavatorGarage() {
             var board = hostDocument.querySelector(".dispatcher-board");
             var excavatorGarage = hostDocument.querySelector("[data-dispatcher-excavator-garage]");
@@ -75,6 +118,7 @@
             sortEquipmentList(garage, ".dispatcher-excavator-garage-tile:not(.is-placeholder)");
             var activeTiles = excavatorGarage.querySelectorAll("[data-garage-item='excavator']:not(.is-assigned)");
             board.classList.toggle("is-excavator-garage-empty", activeTiles.length === 0);
+            refreshSlotHints(board, activeTiles.length > 0);
             var occupied = excavatorGarage.querySelectorAll(".dispatcher-excavator-garage-tile:not(.is-placeholder)");
             fillGarageSlots(garage, "excavator", Math.max(0, garageRows - occupied.length));
         }

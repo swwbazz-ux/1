@@ -5126,6 +5126,52 @@ body.management-dynamics-chart-modal-open {
     pointer-events: none;
 }
 
+[data-complex-slots] .dispatcher-slot-hint {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    box-shadow: none;
+    cursor: pointer;
+}
+
+.dispatcher-board:not(.is-excavator-dragging, .is-truck-dragging, .is-complex-dragging)
+[data-complex-slots] .status-empty:has(> .dispatcher-slot-hint:is(:hover, :focus-visible)) {
+    color: var(--gd-green);
+    border-color: var(--gd-green);
+}
+
+[data-complex-slots] .dispatcher-slot-hint:focus-visible {
+    outline: 2px solid var(--gd-green);
+    outline-offset: -4px;
+}
+
+/* Подсвечиваем рамку поверх плана, не сдвигая плитки и не меняя цвет статуса. */
+.is-showing-excavators [data-dispatcher-drag="excavator"][draggable="true"]:not(.is-assigned, .is-placeholder, .is-placing-excavator, .dispatcher-dragging)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 3px var(--gd-green), inset 0 0 18px var(--gd-green-soft);
+    pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .is-showing-excavators [data-dispatcher-drag="excavator"]::after {
+        animation: dispatcher-excavator-hint 1.1s ease-in-out 4;
+    }
+}
+
+@keyframes dispatcher-excavator-hint {
+    0%, 100% { opacity: .16; }
+    35%, 55% { opacity: 1; }
+}
+
 [data-complex-slots] .dispatcher-complex-card.status-empty.dispatcher-drop-target {
     border-color: var(--gd-green);
     background: var(--gd-green-soft);

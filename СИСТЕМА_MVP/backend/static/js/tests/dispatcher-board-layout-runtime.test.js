@@ -72,8 +72,9 @@ function nodeMatches(node, selector) {
     });
 }
 
-class ElementStub {
+class ElementStub extends EventTarget {
     constructor({dataset = {}, classNames = [], textContent = ""} = {}) {
+        super();
         this.dataset = {...dataset};
         this.classList = new ClassListStub(classNames);
         this.style = new StyleStub();
@@ -140,8 +141,9 @@ class ElementStub {
     }
 }
 
-class DocumentStub {
+class DocumentStub extends EventTarget {
     constructor() {
+        super();
         this.activeRoot = null;
     }
 
@@ -196,7 +198,7 @@ function makeBoardFixture() {
 
 function createHarness(localStorage) {
     const document = new DocumentStub();
-    const context = {window: {localStorage}, document};
+    const context = {window: {localStorage, setTimeout, clearTimeout}, document, AbortController};
     vm.runInNewContext(LAYOUT_SOURCE, context, {filename: "dispatcher-board-layout-v1.js"});
     const layout = context.window.createDispatcherBoardLayout({document});
     return {
@@ -441,6 +443,38 @@ test("гараж самосвалов считает только свободн
     harness.layout.refreshTruckGarage();
     assert.equal(fixture.board.classList.contains("is-truck-garage-empty"), true);
     assert.equal(fixture.truckGarage.querySelectorAll(".dispatcher-truck-tile.is-placeholder").length, 12);
+});
+
+test("плюс подсказывает гараж без назначения, до захвата техники или закрытия смены", () => {
+    const {layout, activate, document} = createHarness();
+    const fixture = fixtureWithSlots([5], 3);
+    const {board, grid, excavatorGarage, excavatorList} = fixture;
+    activate(fixture);
+    board.dataset.excavatorSlotHints = "";
+    board.dataset.dispatcherShiftOpen = "true";
+    const buttons = () => grid.querySelectorAll(".dispatcher-slot-hint");
+    const lit = () => excavatorGarage.classList.contains("is-showing-excavators");
+    layout.refreshExcavatorGarage();
+    assert.equal(buttons().length, 0);
+
+    excavatorList.appendChild(new ElementStub({
+        dataset: {garageItem: "excavator", excavatorSlot: "8"},
+        classNames: ["dispatcher-excavator-garage-tile"],
+    }));
+    layout.refreshExcavatorGarage();
+    layout.refreshExcavatorGarage();
+    assert.deepEqual(buttons().map(b => b.parentNode), grid.children.slice(1));
+    buttons()[1].dispatchEvent(new Event("click"));
+    assert.equal(lit(), true);
+    assert.equal(grid.querySelectorAll(".status-empty").length, 2);
+    document.dispatchEvent(new Event("pointerdown"));
+    assert.equal(lit(), false);
+    buttons()[0].dispatchEvent(new Event("click"));
+    assert.equal(lit(), true);
+    board.dataset.dispatcherShiftOpen = "false";
+    layout.refreshExcavatorGarage();
+    assert.equal(lit(), false);
+    assert.equal(buttons().length, 0);
 });
 
 test("гараж экскаваторов сортирует свободные плитки и не считает назначенные", () => {

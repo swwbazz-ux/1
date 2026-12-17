@@ -7,7 +7,7 @@
         {{ block.super }}
     {% else %}
         <link rel="stylesheet" href="{% static 'css/dispatcher-control-v1.css' %}?v=dispatcher-desktop-shell-v171&amp;disband=1">
-        <link rel="stylesheet" href="{% static 'css/dispatcher-workspace-v1.css' %}?v=dispatcher-desktop-shell-v171&amp;transfer=1&amp;garage=3&amp;slots=2">
+        <link rel="stylesheet" href="{% static 'css/dispatcher-workspace-v1.css' %}?v=dispatcher-desktop-shell-v171&amp;transfer=1&amp;garage=3&amp;slots=2&amp;hint=1">
         <link rel="stylesheet" href="{% static 'css/dispatcher-detail-v1.css' %}?v=dispatcher-desktop-shell-v171-loading-point">
         <link rel="stylesheet" href="{% static 'css/dispatcher-adaptive-v1.css' %}?v=dispatcher-desktop-shell-v171-phone-board&amp;tabs=1">
         <link rel="stylesheet" href="{% static 'css/dispatcher-detail-overrides-v1.css' %}?v=dispatcher-desktop-shell-v171-phone-board&amp;garage=2">
@@ -139,6 +139,7 @@
 <main
     class="dispatcher-shell"
     data-dispatcher-theme
+    {% if not mining_master_mobile_enabled and not deputy_dispatcher_viewer and access.role.code != 'manager' and not observer_mode %}data-excavator-slot-hints{% endif %}
     data-static-prefix="{% static '' %}"
     {% if deputy_dispatcher_viewer %}
     data-dispatcher-view-only="true"
@@ -6985,7 +6986,7 @@ document.addEventListener("DOMContentLoaded", function () {
 <script src="{% static 'js/dispatcher-equipment-card-trigger-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 {% if access.role.code == 'manager' %}<script src="{% static 'js/management-search.js' %}?v=1" defer></script>{% endif %}
 <script src="{% static 'js/dispatcher-equipment-search-v1.js' %}?v=dispatcher-desktop-shell-v171-management1" defer></script>
-<script src="{% static 'js/dispatcher-board-layout-v1.js' %}?v=dispatcher-desktop-shell-v171-phone-perf&amp;garage=2&amp;slots=3" defer></script>
+<script src="{% static 'js/dispatcher-board-layout-v1.js' %}?v=dispatcher-desktop-shell-v171-phone-perf&amp;garage=2&amp;slots=3&amp;hint=1" defer></script>
 <script src="{% static 'js/dispatcher-complex-truck-racks-v1.js' %}?v=dispatcher-desktop-shell-v171-phone-perf&amp;garage=3" defer></script>
 <script src="{% static 'js/dispatcher-haul-assignment-state-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-board-dnd-v1.js' %}?v=dispatcher-desktop-shell-v171-phone-drag&amp;garage=1&amp;slots=3&amp;disband=1" defer></script>
