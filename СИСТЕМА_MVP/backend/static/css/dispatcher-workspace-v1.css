@@ -5163,7 +5163,8 @@ body.management-dynamics-chart-modal-open {
 
 @media (prefers-reduced-motion: no-preference) {
     .is-showing-excavators [data-dispatcher-drag="excavator"]::after {
-        animation: dispatcher-excavator-hint 1.1s ease-in-out 4;
+        /* До снятия класса таймером сохраняем последний приглушённый кадр. */
+        animation: dispatcher-excavator-hint 1.1s ease-in-out 4 both;
     }
 }
 
