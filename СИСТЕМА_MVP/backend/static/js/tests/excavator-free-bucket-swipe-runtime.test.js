@@ -57,6 +57,51 @@ function gestureFixture({freeBucket = true, target = null} = {}) {
 
 }
 
+test('a bucket restored during refresh picks up and drops only on the replacement dashboard', () => {
+    const source = fs.readFileSync(path.join(backend, 'static/js/excavator-dashboard-drag-v1.js'), 'utf8');
+    const start = template.indexOf('    function bindExcavatorTruckCard(');
+    const end = template.indexOf('    freeBucketController = window.', start);
+    assert.ok(start >= 0 && end > start);
+    const binding = template.slice(start, end);
+    const handlers = {};
+    const drops = [];
+    const card = {
+        dataset: {eoFreeBucket: '1', eoCanLoad: '1'}, style: {},
+        classList: {add() {}, remove() {}, contains: () => false},
+        getBoundingClientRect: () => ({left: 0, top: 0, width: 90, height: 90}),
+        addEventListener(name, fn) { (handlers[name] ||= []).push(fn); },
+    };
+    function dashboard(name, cards) {
+        const shell = {
+            contains: node => cards.includes(node),
+            classList: {remove() {}},
+            addEventListener() {},
+            querySelectorAll: selector => selector === '[data-eo-truck-card]' ? cards : [],
+        };
+        const window = {setTimeout: fn => fn(), clearTimeout() {}};
+        const context = vm.createContext({window, shell});
+        vm.runInContext(source, context);
+        context.excavatorDashboardDrag = window.ExcavatorDashboardDrag.attach({
+            shell, onDrop: (truck, target) => drops.push([name, truck, target]),
+        });
+        vm.runInContext(binding, context);
+        return context;
+    }
+    const previous = dashboard('old', []);
+    // Realtime renders the acceptance before the new local shift has finished importing.
+    previous.bindExcavatorTruckCard(card);
+    const current = dashboard('current', [card]);
+    current.bindExcavatorTruckCard(card);
+    assert.equal(handlers.pointerdown.length, 1);
+    const pointer = {pointerId: 7, button: 0, clientX: 40, clientY: 40, preventDefault() {}};
+    handlers.pointerdown[0](pointer);
+    assert.equal(previous.excavatorDashboardDrag.active(), null);
+    const target = {dataset: {eoDumpTarget: '9'}};
+    Object.assign(current.excavatorDashboardDrag.active(), {started: true, target});
+    handlers.pointerup[0]({...pointer, clientY: 250});
+    assert.deepEqual(drops, [['current', card, target]]);
+});
+
 test('predominantly upward swipe cancels exactly once and never creates a load', () => {
     const fixture = gestureFixture({target: {dataset: {eoDumpTarget: '9'}}});
     fixture.finish({pointerId: 7, clientX: 104, clientY: 110, preventDefault() {}});

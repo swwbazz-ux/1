@@ -2427,7 +2427,9 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
     });
 
     function bindExcavatorTruckCard(card) {
-        if (excavatorDashboardDrag) excavatorDashboardDrag.bind(card);
+        // Realtime can render a bucket on the next shell while its shift is still importing.
+        // Leave that card for the new dashboard, which owns the visible dump targets.
+        if (excavatorDashboardDrag && shell.contains(card)) excavatorDashboardDrag.bind(card);
     }
 
     freeBucketController = window.ExcavatorFreeBucket && typeof window.ExcavatorFreeBucket.attachShell === "function"

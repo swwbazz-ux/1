@@ -606,11 +606,12 @@ test("Driver maps confirmed actions to the required recorded voice announcements
         {filename: "templates/users/driver_shift.html#applied-action-voice"}
     );
     const openShell = {
+        dataset: {driverShiftOpen: "true"},
         querySelector(selector) {
             return selector === "[data-driver-shift-close-button]" ? {} : null;
         },
     };
-    const closedShell = {querySelector() { return null; }};
+    const closedShell = {dataset: {driverShiftOpen: "false"}, querySelector() { return null; }};
 
     assert.deepEqual(
         {...sandbox.context.map("shift-open", openShell)},
