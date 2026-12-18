@@ -7,7 +7,7 @@
         if (document.visibilityState !== "visible") return;
         document.removeEventListener("visibilitychange", start);
         document.getElementById("download-title").textContent = "Начинаем загрузку";
-        document.getElementById("download-hint").textContent = "Если загрузка не началась, нажмите кнопку ниже.";
+        document.getElementById("download-hint").textContent = "Нажмите, если загрузка не началась.";
         link.click();
     }
 

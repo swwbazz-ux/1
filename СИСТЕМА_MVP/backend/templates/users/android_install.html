@@ -8,48 +8,62 @@
     <meta name="referrer" content="no-referrer">
     <title>{{ app.name }} · Установка приложения</title>
     <link rel="icon" href="{{ app.icon_192_url }}">
-    <link rel="stylesheet" href="{% static 'css/android-install.css' %}?v=2">
-    {% if auto_download %}<script defer src="{% static 'js/android-install.js' %}?v=1"></script>{% endif %}
+    <link rel="stylesheet" href="{% static 'css/android-install.css' %}?v=3">
+    {% if auto_download %}<script defer src="{% static 'js/android-install.js' %}?v=2"></script>{% endif %}
 </head>
 <body>
     <main>
-        <header>
-            <img src="{{ app.icon_192_url }}" alt="" width="58" height="58">
+        <header class="cover">
+            {% if app.role_code == "driver" %}
+                <picture>
+                    <source media="(min-width: 900px)" srcset="{% static 'portal/img/showcase/mobile-hero-v1.webp' %}">
+                    <img class="machine" src="{% static 'portal/img/showcase/quarry-hero-v1.webp' %}" alt="">
+                </picture>
+            {% else %}
+                <img class="machine" src="{% static 'portal/img/showcase/loading-v1.webp' %}" alt="">
+            {% endif %}
+            <div class="brand">
+                <img src="{% static 'portal/img/kopper-mark-v1.svg' %}" width="33" height="33" alt="">
+                Коппер Рисорсез
+            </div>
             <div>
-                <span>Коппер Рисорсез</span>
                 <h1>{{ app.name }}</h1>
+                {% if apk %}<div class="version">Android <span>·</span> Версия {{ apk.version }}</div>{% endif %}
             </div>
         </header>
+        <section>
         {% if ios %}
-            <h2>На iPhone и iPad</h2>
-            <p>Установочный файл подходит только для Android. На этом устройстве можно войти через браузер.</p>
+            <h2>Вход на iPhone и iPad</h2>
+            <p>На этом устройстве можно работать в браузере. Скачивать приложение для Android не нужно.</p>
             <a href="{{ web_url }}">Открыть в браузере</a>
         {% elif apk %}
-            <h2 id="download-title">Установка на Android</h2>
-            <aside>
-                <strong>Почему телефон может показать предупреждение?</strong>
-                Вы скачиваете рабочее приложение напрямую с сайта компании <b>driverform.ru</b>. При установке вне магазина телефон может показать красный восклицательный знак.
-                <p>Слова «Файл может быть опасен» сами по себе не означают, что найден вирус. Если телефон предложит проверку, запустите её и дождитесь результата.</p>
-            </aside>
-            <p id="download-hint">Нажмите кнопку, чтобы скачать приложение.</p>
-            <a id="download" href="{{ apk.url }}" download>
+            <h2 id="download-title" aria-live="polite">Установка на Android</h2>
+            <p class="lead">При установке приложения телефон может показать красный восклицательный знак и надпись «Файл может быть опасен». <strong>Не пугайтесь.</strong></p>
+            <p>Такое предупреждение Android может появиться при загрузке вне магазина. Вы скачиваете приложение с сайта компании «Коппер Рисорсез» — <b>driverform.ru</b>.</p>
+            <a id="download" href="{{ apk.url }}" download aria-describedby="download-hint">
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
                 </svg>
-                Скачать приложение
+                <span>Скачать приложение</span>
             </a>
-            <small>Android · APK · Версия {{ apk.version }}</small>
+            <p id="download-hint">Установочный файл для Android · APK</p>
+            <h3>После загрузки</h3>
             <ol>
                 <li>Откройте <b>«Загрузки»</b> на телефоне.</li>
-                <li>Нажмите на файл <b>{{ filename }}</b> и выберите <b>«Установить»</b>.</li>
-                <li>Откройте приложение. Введите телефон и PIN из сообщения в MAX.</li>
+                <li>Выберите <b>{{ filename }}</b> и нажмите <b>«Установить»</b>. Если Android предложит проверку, дождитесь результата.</li>
+                <li>В приложении введите номер телефона и PIN из сообщения в MAX.</li>
             </ol>
-            <p>Если телефон заблокировал установку, покажите сообщение администратору. Он поможет разобраться.</p>
+            <details>
+                <summary>Помощь с установкой</summary>
+                <p>Если Android просит разрешение на установку из этого источника, убедитесь, что скачали файл с <b>driverform.ru</b>.</p>
+                <p>Если защита заблокировала файл или проверка выявила угрозу, оставьте защиту включённой. Покажите сообщение администратору, он поможет разобраться.</p>
+            </details>
         {% else %}
             <h2>Загрузка временно недоступна</h2>
             <p>Повторите попытку через минуту. Если загрузка не начнётся, обратитесь к администратору.</p>
             <a href="{{ request.path }}">Повторить попытку</a>
         {% endif %}
+        </section>
     </main>
 </body>
 </html>
