@@ -46,7 +46,7 @@
     {% if request.mining_master_tablet_control %}
         <link rel="stylesheet" href="{% static 'css/mining-master-tablet-auth-v1.css' %}?v=tablet-entry-cancel-1">
     {% endif %}
-    <link rel="stylesheet" href="{% static 'css/dispatcher-free-bucket-v1.css' %}?v=2">
+    <link rel="stylesheet" href="{% static 'css/dispatcher-free-bucket-v1.css' %}?v=2{% if not mining_master_mobile_enabled %}&amp;home=1{% endif %}">
     <script src="{% static 'js/dispatcher-free-bucket-v1.js' %}?v=1" defer></script>
     {% if mining_master_mobile_enabled %}
         <link rel="manifest" href="{% url 'mining_master_manifest' %}">
@@ -6989,7 +6989,7 @@ document.addEventListener("DOMContentLoaded", function () {
 <script src="{% static 'js/dispatcher-board-layout-v1.js' %}?v=dispatcher-desktop-shell-v171-phone-perf&amp;garage=2&amp;slots=4&amp;hint=1" defer></script>
 <script src="{% static 'js/dispatcher-complex-truck-racks-v1.js' %}?v=dispatcher-desktop-shell-v171-phone-perf&amp;garage=3" defer></script>
 <script src="{% static 'js/dispatcher-haul-assignment-state-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
-<script src="{% static 'js/dispatcher-board-dnd-v1.js' %}?v=dispatcher-desktop-shell-v171-phone-drag&amp;garage=1&amp;slots=3&amp;disband=1" defer></script>
+<script src="{% static 'js/dispatcher-board-dnd-v1.js' %}?v=dispatcher-desktop-shell-v171-phone-drag&amp;garage=1&amp;slots=3&amp;disband=1&amp;home=1" defer></script>
 <script src="{% static 'js/dispatcher-board-mutations-v1.js' %}?v=dispatcher-desktop-shell-v171-shift-output-2&amp;slots=2" defer></script>
 <script src="{% static 'js/dispatcher-board-actions-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/dispatcher-board-v1.js' %}?v=dispatcher-desktop-shell-v171&amp;placement=1&amp;slots=3&amp;disband=1" defer></script>

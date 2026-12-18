@@ -2551,6 +2551,160 @@ class FreeBucketServerIntegrationTests(TestCase):
         self.assertEqual(Trip.objects.get().loaded_at, deadline - timedelta(seconds=1))
         self.assertEqual(FreeBucketAcceptance.objects.get().status, FreeBucketAcceptanceStatus.USED)
 
+    def bucket_dispatcher(self):
+        from users.models import Employee, Role
+
+        actor = Employee.objects.create(full_name='Тест расстановки', status=Employee.Status.ACTIVE)
+        access = EmployeeAccess.objects.create(
+            employee=actor, role=Role.objects.create(code='dispatcher', name='Диспетчер'),
+            status=EmployeeAccess.Status.ACTIVATED, access_code='BUCKET-DISPATCH', is_active=True,
+        )
+        EmployeeShift.objects.create(employee=actor, opened_by=actor, workplace_code='dispatcher',
+                                     shift_type='day', opened_at=timezone.now())
+        client = Client()
+        session = client.session
+        session['employee_access_id'] = access.id
+        session.save()
+        return client
+
+    def bucket_drop(self, client, bucket, **overrides):
+        return client.post(reverse('dispatcher_assign_truck'), data=json.dumps({
+            'action': 'assign_from_bucket', 'client_action_id': 'bucket-drop',
+            'truck_id': self.truck.pk, 'excavator_id': self.other_excavator.pk,
+            'expected_assignment_state_id': self.assignment.pk, 'expected_free_bucket_id': bucket.pk,
+            **overrides,
+        }), content_type='application/json')
+
+    def check_promoted_bucket(self, receiver):
+        from core.models import OperationalStateEvent
+        from trips.models import DispatcherActionLog
+
+        dispatcher = self.bucket_dispatcher()
+        bucket = FreeBucketAcceptance.objects.get()
+        before = dispatcher.get(reverse('dispatcher_control'))
+        self.assertContains(before, 'data-dispatcher-drag="bucket-home"', count=1)
+        self.assertContains(before, f'data-free-bucket-id="{bucket.pk}"')
+        response = self.bucket_drop(dispatcher, bucket)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(self.bucket_drop(dispatcher, bucket).json()['deduplicated'])
+        self.assertEqual(DispatcherActionLog.objects.count(), 1)
+        bucket.refresh_from_db()
+        self.assignment.refresh_from_db()
+        self.assertEqual(self.assignment.status, AssignmentStatus.CANCELLED)
+        active = HaulAssignment.objects.get(truck=self.truck, ended_at__isnull=True)
+        self.assertEqual(active.pk, response.json()['assignment_state_id'])
+        self.assertEqual(active.excavator_id, self.other_excavator.pk)
+        self.assertEqual(active.status, AssignmentStatus.ACCEPTED)
+        self.assertEqual(active.assigned_at, active.accepted_at)
+        self.assertEqual(active.effective_at, active.accepted_at)
+        # Сигналы сохранения модели тоже помечены assignment_changed.
+        event = OperationalStateEvent.objects.get(
+            event_type='assignment_changed', object_type='HaulAssignment', object_id=str(active.pk),
+            payload__action__in=('assignment_applied', 'assignment_pending'),
+        )
+        self.assertEqual(event.payload['action'], 'assignment_applied')
+        self.assertCountEqual(event.payload['excavator_ids'], [self.excavator.pk, self.other_excavator.pk])
+        self.assertEqual(bucket.status, FreeBucketAcceptanceStatus.CANCELLED)
+        self.assertEqual(bucket.cancelled_at, active.accepted_at)
+        after = dispatcher.get(reverse('dispatcher_control'))
+        self.assertNotContains(after, 'data-dispatcher-drag="bucket-home"')
+        tiles = [(card['excavator'].pk, tile.get('free_bucket_temporary', False))
+                 for card in after.context['dispatcher_dashboard']['complex_cards']
+                 for tile in card['board_truck_tiles'] if tile['card_id'] == str(self.truck.pk)]
+        self.assertEqual(tiles, [(self.other_excavator.pk, False)])
+        driver = self.driver_client.get(reverse('driver_shift')).context
+        self.assertEqual(driver['current_assignment'].pk, active.pk)
+        self.assertIsNone(driver['pending_assignment_action'])
+        self.assertFalse(driver['driver_free_bucket_state'].get('selection'))
+        work = receiver.get(reverse('excavator_work')).context
+        self.assertEqual(work['free_bucket_cards'], [])
+        self.assertEqual([card['assignment'].pk for card in work['truck_cards']
+                          if card['assignment'].truck_id == self.truck.pk], [active.pk])
+        self.assertFalse(Trip.objects.exists())
+
+    def test_dispatcher_promotes_driver_request_immediately(self):
+        receiver, _ = self.other_excavator_identity()
+        self.assertEqual(self.sync_driver([self.select_event()]).json()['results'][0]['status'], 'accepted')
+        self.check_promoted_bucket(receiver)
+
+    def test_dispatcher_promotes_operator_bucket_and_preserves_prior_offline_load(self):
+        receiver, identity = self.other_excavator_identity()
+        accepted = self.accept_event(**identity)
+        args = {'client': receiver, 'actor': identity['actor'], 'access': identity['access']}
+        self.assertEqual(self.sync([accepted], **args).json()['results'][0]['status'], 'accepted')
+        loaded_at = timezone.now()
+        load = self.load_event(accepted, occurred_at=loaded_at, **identity)
+        self.check_promoted_bucket(receiver)
+        for expected in ('accepted', 'deduplicated'):
+            result = self.sync([load], **args).json()['results'][0]
+            self.assertEqual(result['status'], expected, result)
+        trip = Trip.objects.get()
+        self.assertEqual((trip.loaded_at, trip.excavator_id), (loaded_at, self.other_excavator.pk))
+
+    def test_dispatcher_stale_bucket_does_not_change_truck(self):
+        self.sync_driver([self.select_event()])
+        dispatcher = self.bucket_dispatcher()
+        bucket = FreeBucketAcceptance.objects.get()
+        for fields in ({'expected_free_bucket_id': bucket.pk + 1}, {'expected_free_bucket_id': None},
+                       {'expected_assignment_state_id': 0}, {'excavator_id': self.excavator.pk}):
+            self.assertEqual(self.bucket_drop(dispatcher, bucket, **fields).status_code, 409)
+        bucket.occurred_at -= timedelta(days=1)
+        bucket.save(update_fields=['occurred_at'])
+        self.assertEqual(self.bucket_drop(dispatcher, bucket).status_code, 409)
+        self.assertEqual(HaulAssignment.objects.get(truck=self.truck).status, AssignmentStatus.ACCEPTED)
+        self.assertFalse(Trip.objects.exists())
+
+    def test_stale_bucket_drop_after_another_dispatcher_command_keeps_pending_transfer(self):
+        from assignments.services import schedule_haul_release
+
+        self.sync_driver([self.select_event()])
+        bucket = FreeBucketAcceptance.objects.get()
+        dispatcher = self.bucket_dispatcher()
+        release, _ = schedule_haul_release(truck=self.truck)
+        self.assertEqual(self.bucket_drop(dispatcher, bucket).status_code, 409)
+        release.refresh_from_db()
+        bucket.refresh_from_db()
+        self.assertEqual(release.status, AssignmentStatus.PENDING)
+        self.assertEqual(bucket.status, FreeBucketAcceptanceStatus.REQUESTED)
+
+    def test_bucket_drop_after_load_does_not_change_loaded_trip_or_assignment(self):
+        receiver, identity = self.other_excavator_identity()
+        accepted = self.accept_event(**identity)
+        load = self.load_event(accepted, **identity)
+        args = {'client': receiver, 'actor': identity['actor'], 'access': identity['access']}
+        self.sync([accepted], **args)
+        bucket = FreeBucketAcceptance.objects.get()
+        dispatcher = self.bucket_dispatcher()
+        self.assertEqual(self.sync([load], **args).json()['results'][0]['status'], 'accepted')
+        original = Trip.objects.get()
+        self.assertEqual(self.bucket_drop(dispatcher, bucket).status_code, 409)
+        bucket.refresh_from_db()
+        self.assertEqual(bucket.status, FreeBucketAcceptanceStatus.USED)
+        self.assertEqual(bucket.used_trip_id, original.pk)
+        trip = Trip.objects.get()
+        self.assertEqual((trip.excavator_id, trip.loaded_at, trip.status),
+                         (self.other_excavator.pk, original.loaded_at, original.status))
+        self.assertEqual(HaulAssignment.objects.get(truck=self.truck).status, AssignmentStatus.ACCEPTED)
+
+    def test_bucket_drop_elsewhere_keeps_driver_delay_and_reservation(self):
+        self.sync_driver([self.select_event()])
+        dispatcher = self.bucket_dispatcher()
+        bucket = FreeBucketAcceptance.objects.get()
+        third = Equipment.objects.create(equipment_type=self.excavator_type, garage_number='14')
+        ExcavatorPlacement.objects.create(excavator=third, zone=ExcavatorPlacement.Zone.ACTIVE,
+                                          loading_horizon='135', loading_block='1',
+                                          work_rock_type=self.rock, work_dump_point=self.dump_point)
+        start = timezone.now()
+        response = self.bucket_drop(dispatcher, bucket, excavator_id=third.pk)
+        self.assertEqual(response.status_code, 200, response.content)
+        pending = HaulAssignment.objects.get(pk=response.json()['assignment_id'])
+        self.assertEqual(pending.status, AssignmentStatus.PENDING)
+        self.assertGreaterEqual(pending.effective_at, start + timedelta(minutes=5))
+        self.assertLessEqual(pending.effective_at, timezone.now() + timedelta(minutes=5))
+        bucket.refresh_from_db()
+        self.assertEqual(bucket.status, FreeBucketAcceptanceStatus.REQUESTED)
+        self.assertEqual(self.driver_client.get(reverse('driver_shift')).context['pending_assignment_action'], pending)
+
     def test_transfer_to_bucket_owner_ends_only_when_assignment_takes_effect(self):
         from assignments.services import accept_haul_assignment_now, schedule_haul_assignment
 

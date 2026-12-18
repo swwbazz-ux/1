@@ -21,7 +21,7 @@ from core.production_time import production_day_bounds, production_shift_bounds
 from core.production_time import production_work_date as contract_production_work_date
 from references.models import Equipment
 from shifts.models import EmployeeShift
-from trips.free_bucket import cancel_free_bucket_for_applied_assignment
+from trips.free_bucket import active_free_bucket_acceptance_for_truck, cancel_free_bucket_for_applied_assignment
 from users.models import AdminActionLog, Employee, EmployeeAccess, Role, TemporaryWorkTransfer
 from users.work_profiles import (
     active_specializations_for_positions, effective_specialization, effective_specializations_by_employee_id,
@@ -1720,8 +1720,8 @@ def _notify_driver_assignment_changed(truck_id, state_version):
 
 def _emit_assignment_changed(
         *, action, truck_id, excavator_ids, assignment_id=None,
-        target_excavator_id=None, source_excavator_id=None, effective_at=None):
-    if target_excavator_id and action in {'assignment_pending', 'pending_cancelled'}:
+        target_excavator_id=None, source_excavator_id=None, effective_at=None, from_free_bucket=False):
+    if target_excavator_id and (from_free_bucket or action in {'assignment_pending', 'pending_cancelled'}):
         invalidate_complex_transfer(target_excavator_id)
 
     related_equipment_ids = {
@@ -1760,7 +1760,7 @@ def _emit_assignment_changed(
     )
 
 
-    if action in {'assignment_pending', 'release_pending', 'pending_cancelled'}:
+    if from_free_bucket or action in {'assignment_pending', 'release_pending', 'pending_cancelled'}:
         transaction.on_commit(
             lambda: _notify_driver_assignment_changed(truck_id, state.version)
         )
@@ -1777,6 +1777,10 @@ def _cancel_assignments(assignments, now):
     if changed:
         HaulAssignment.objects.bulk_update(changed, ['status', 'ended_at'])
     return changed
+
+
+class FreeBucketStateConflict(ValidationError):
+    """Отпечаток больше не соответствует текущей расстановке."""
 
 
 class HaulAssignmentStateConflict(Exception):
@@ -2228,6 +2232,7 @@ def _check_device_assignment_history(truck, recorded_at):
 @transaction.atomic
 def schedule_haul_assignment(
     *, truck, excavator, assigned_by=None, now=None, expected_state_id=None, recorded_at=None,
+    expected_free_bucket_id=None,
 ):
     now = now or timezone.now()
     lock_production_state()
@@ -2240,6 +2245,19 @@ def schedule_haul_assignment(
     )
     _validate_haul_assignment_state(open_assignments, expected_state_id)
     _check_device_assignment_history(truck,recorded_at)
+    promote_free_bucket = False
+    if expected_free_bucket_id is not None:
+        # Версия назначения сама по себе не меняется при смене ковша или погрузке.
+        now = timezone.now()
+        bucket = active_free_bucket_acceptance_for_truck(truck, for_update=True, reservation_only=True, now=now)
+        source = open_assignments[0] if open_assignments else None
+        if (
+            not bucket or str(bucket.pk) != str(expected_free_bucket_id)
+            or not source or source.action != HaulAssignmentAction.ASSIGN
+            or source.excavator_id in (excavator.pk, bucket.excavator_id)
+        ):
+            raise FreeBucketStateConflict('Расстановка или свободный ковш изменились. Проверьте положение самосвала.')
+        promote_free_bucket = bucket.excavator_id == excavator.pk
     accepted = next((item for item in open_assignments if item.status == AssignmentStatus.ACCEPTED), None)
     current_pending = next((item for item in open_assignments if item.status == AssignmentStatus.PENDING), None)
     if (
@@ -2252,6 +2270,8 @@ def schedule_haul_assignment(
     _expire_handoffs_for_target_assignments(pending_to_cancel, now)
     cancelled = _cancel_assignments(pending_to_cancel, now)
     if accepted and accepted.excavator_id == excavator.id:
+        if promote_free_bucket:
+            cancel_free_bucket_for_applied_assignment(truck_id=truck.pk, excavator_id=excavator.pk, at=now)
         if cancelled:
             excavator_ids = [accepted.excavator_id, *(item.excavator_id for item in cancelled)]
             _emit_assignment_changed(
@@ -2267,9 +2287,13 @@ def schedule_haul_assignment(
         assigned_by=assigned_by,
         action=HaulAssignmentAction.ASSIGN,
         status=AssignmentStatus.PENDING,
-        effective_at=haul_assignment_effective_at(truck, now),
+        effective_at=now if promote_free_bucket else haul_assignment_effective_at(truck, now),
     )
-    _set_device_assignment_time(assignment,recorded_at)
+    _set_device_assignment_time(assignment, now if promote_free_bucket else recorded_at)
+    if promote_free_bucket:
+        # Временный и постоянный получатель совпали. Публикуем только итог,
+        # без промежуточного таймера и права на погрузку у прошлого экскаватора.
+        return apply_pending_haul_assignment(assignment.pk, now=now, from_free_bucket=True), True
     _preserve_previous_loading_authority(
         previous_assignment=accepted,
         target_assignment=assignment,
@@ -2386,7 +2410,7 @@ def notify_excavator_assignment_changed(assignment, *, released, previous_excava
         logger.exception('Не удалось отправить машинисту уведомление о назначении.')
 
 
-def apply_pending_haul_assignment(assignment_id, *, now=None):
+def apply_pending_haul_assignment(assignment_id, *, now=None, from_free_bucket=False):
     # select_for_update требует активную транзакцию — без неё Django отказывает
     # запросом, а не блокировкой. Раньше функция вызывалась без transaction.atomic,
     # и это молчало, пока не появилось первое просроченное назначение: тогда
@@ -2459,17 +2483,26 @@ def apply_pending_haul_assignment(assignment_id, *, now=None):
     _emit_assignment_changed(
         action=applied_action, truck_id=pending.truck_id,
         excavator_ids=excavator_ids, assignment_id=pending.id,
+        from_free_bucket=from_free_bucket,
         target_excavator_id=(
             pending.excavator_id
             if pending.action != HaulAssignmentAction.RELEASE
             else None
         ),
     )
-    notify_excavator_assignment_changed(
-        pending,
-        released=pending.action == HaulAssignmentAction.RELEASE,
-        previous_excavator_ids=excavator_ids,
-    )
+
+    def notify_excavator():
+        notify_excavator_assignment_changed(
+            pending,
+            released=pending.action == HaulAssignmentAction.RELEASE,
+            previous_excavator_ids=excavator_ids,
+        )
+
+    if from_free_bucket:
+        # Команда диспетчера ещё держит блокировки внешней транзакции.
+        transaction.on_commit(notify_excavator)
+    else:
+        notify_excavator()
     return pending
 
 

@@ -1,3 +1,7 @@
+.dispatcher-board .dispatcher-truck-tile.is-free-bucket-away[draggable="true"] {
+    cursor: grab;
+}
+
 .dispatcher-board .dispatcher-truck-tile.is-free-bucket-away,
 .mm-mobile-shell .mm-mobile-truck-mini.is-free-bucket-away {
     border: 1px dashed #586873;

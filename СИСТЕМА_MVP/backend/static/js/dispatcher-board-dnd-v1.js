@@ -56,7 +56,9 @@
                     }
                 }
             }
-            if (tile.dataset.complexTruck === "true") board.classList.add("is-truck-dragging");
+            if (tile.dataset.complexTruck === "true" && tile.dataset.dispatcherDrag !== "bucket-home") {
+                board.classList.add("is-truck-dragging");
+            }
         }
         function liftTouchTile(session) {
             var tile = session.tile;
@@ -262,7 +264,7 @@
                 resetSession();
             });
         }
-        function postComplexTransfer(payload) {
+        function postStructuralAssignment(payload) {
             return dispatcherPost(dispatcherAssignTruckUrl, payload, { queueOnNetworkFailure: false })
                 .then(function (response) { return refreshDesktopBoardAfterStructuralAction(response); })
                 .catch(handleDesktopOptimisticBoardError);
@@ -281,7 +283,7 @@
                 if (!dispatcherShiftIsOpen() || button.disabled) return;
                 button.disabled = true;
                 var source = button.closest("[data-dispatcher-drop='complex']");
-                postComplexTransfer({
+                postStructuralAssignment({
                     action: "restore_complex",
                     excavator_id: source.dataset.equipmentId,
                     transfer_id: button.dataset.truckTransferReturn
@@ -316,6 +318,7 @@
                 tile.classList.contains("is-assigned") || tile.classList.contains("is-placeholder")) return false;
             var kind = tile.dataset.dispatcherDrag;
             var destination = target.dataset.dispatcherDrop;
+            if (kind === "bucket-home" && destination !== "complex") return false;
             if (destination === "complex") {
                 if (kind === "excavator") {
                     return !tile.classList.contains("is-placing-excavator") &&
@@ -323,8 +326,9 @@
                 }
                 if (target.classList.contains("status-empty")) return false;
                 if (tile.dataset.complexTruck === "true" && target.contains && target.contains(tile)) return false;
-                if (target.dataset.loadingSettingsBlocked === "true" && (kind === "complex" || kind === "truck")) {
-                    return false;
+                if (target.dataset.loadingSettingsBlocked === "true") return false;
+                if (kind === "bucket-home") {
+                    return Boolean(tile.dataset.bucketTruckId && tile.dataset.freeBucketId && target.dataset.equipmentId);
                 }
                 if (kind === "complex") {
                     return Boolean(target.dataset.truckTransferStates && tile.dataset.equipmentId !== target.dataset.equipmentId &&
@@ -354,13 +358,22 @@
                         message: tile.dataset.zoneLabel + " → " + target.dataset.zoneLabel + " · машин: " + count,
                         acceptLabel: "Перевести самосвалы",
                         action: function () {
-                            postComplexTransfer({
+                            postStructuralAssignment({
                                 action: "transfer_complex",
                                 excavator_id: tile.dataset.equipmentId,
                                 target_excavator_id: target.dataset.equipmentId,
                                 expected_assignment_states: states
                             });
                         }
+                    });
+                } else if (kind === "bucket-home") {
+                    // Две плитки замещаются одним серверным фрагментом. Отпечаток не копируем.
+                    postStructuralAssignment({
+                        action: "assign_from_bucket",
+                        truck_id: tile.dataset.bucketTruckId,
+                        excavator_id: target.dataset.equipmentId,
+                        expected_assignment_state_id: getAssignmentStateId(tile),
+                        expected_free_bucket_id: tile.dataset.freeBucketId
                     });
                 } else if (kind === "excavator") {
                     // До ответа удерживаем ряд и исключаем повторный сброс в то же место.

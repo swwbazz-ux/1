@@ -21,6 +21,7 @@ from assignments.complex_transfer import (
 from assignments.models import AssignmentStatus, ExcavatorPlacement, HaulAssignment, HaulAssignmentAction
 from .dispatcher_dashboard_projection import dispatcher_complex_label
 from assignments.services import (
+    FreeBucketStateConflict,
     HaulAssignmentStateConflict,
     projected_haul_assignments,
     projected_haul_assignments_for_excavator,
@@ -89,12 +90,14 @@ def required_projected_assignment_states(payload):
     return payload.get('expected_assignment_states')
 
 
-def assignment_duty_detail(truck, previous_id, destination, created):
+def assignment_duty_detail(truck, previous_id, destination, created, *, promoted=False):
     # The optimistic guard verified this exact previous assignment inside the transaction.
     previous = HaulAssignment.objects.select_related('excavator').filter(pk=previous_id, truck=truck).first() if previous_id else None
     source = dispatcher_complex_label(previous.excavator) if previous and previous.action == HaulAssignmentAction.ASSIGN else 'Гараж'
     target = dispatcher_complex_label(destination) if destination else 'Гараж'
     result = 'Ожидает подтверждения' if created else 'Без изменений'
+    if promoted:
+        result = 'Свободный ковш заменён постоянным назначением'
     return f'Самосвал № {truck.garage_number} · {source} → {target} · {result}'
 
 
@@ -478,7 +481,7 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
         )
         return JsonResponse(response_payload)
 
-    if action != 'assign':
+    if action not in {'assign', 'assign_from_bucket'}:
         return JsonResponse({'ok': False, 'error': 'Некорректное действие с самосвалом.'}, status=400)
 
     excavator = get_object_or_404(
@@ -488,6 +491,16 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
         is_active=True,
     )
     placement = assignment_loading_placement(excavator)
+    bucket_id = None
+    if action == 'assign_from_bucket':
+        if access.role.code != 'dispatcher' or recorded_at is not None:
+            return JsonResponse({'ok': False, 'error': 'Действие доступно на пульте диспетчера.'}, status=403)
+        bucket_id = payload.get('expected_free_bucket_id')
+        if not bucket_id or not placement or placement.zone != ExcavatorPlacement.Zone.ACTIVE:
+            return dispatcher_client_action_error(
+                payload, 'Расстановка или свободный ковш изменились. Проверьте новое положение самосвала.',
+                code='state_conflict',
+            )
     if access.role.code in {'dispatcher', 'admin', 'manager'}:
         already_assigned = HaulAssignment.objects.filter(
             truck=truck, excavator=excavator, ended_at__isnull=True,
@@ -516,14 +529,16 @@ def apply_dispatcher_assign_truck(access, payload, *, shift, now, recorded_at, a
             now=now,
             recorded_at=recorded_at,
             expected_state_id=expected_state_id,
+            expected_free_bucket_id=bucket_id,
         )
-    except HaulAssignmentStateConflict as error:
+    except (HaulAssignmentStateConflict, FreeBucketStateConflict) as error:
         return dispatcher_client_action_error(payload, error, code='state_conflict')
+    promoted = bucket_id is not None and created and assignment.status == AssignmentStatus.ACCEPTED
     action_logger(
         actor=access.employee, access=access,
         action_type=DispatcherActionType.CANCEL_ASSIGNMENT,
         target_summary=f'{equipment_label(truck)} назначен под {equipment_label(excavator)}',
-        duty_detail=assignment_duty_detail(truck, expected_state_id, excavator, created),
+        duty_detail=assignment_duty_detail(truck, expected_state_id, excavator, created, promoted=promoted),
         haul_assignment=assignment,
     )
     response_payload = {

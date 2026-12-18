@@ -120,7 +120,15 @@
                         <div class="complex-assigned-trucks {{ complex.truck_scale_class }}" style="--complex-truck-cols: {{ complex.truck_column_count|default:1 }};" data-truck-need="{{ complex.need|default:0 }}" aria-label="Активные самосвалы комплекса">
                             {% for truck in complex.board_truck_tiles %}
                                 {% if truck.free_bucket_away_to %}
-                                <button type="button" class="dispatcher-truck-tile complex-truck-tile is-free-bucket-away" data-equipment-name="{{ truck.name }}" disabled draggable="false" title="Самосвал № {{ truck.name }} временно в {{ truck.free_bucket_away_to }}">
+                                <button type="button" class="dispatcher-truck-tile complex-truck-tile is-free-bucket-away" data-equipment-name="{{ truck.name }}"
+                                    {% if dispatcher_header.active_shift and not deputy_dispatcher_viewer and not observer_mode and not mining_master_mobile_enabled and access.role.code == 'dispatcher' and truck.assignment_state_id and truck.free_bucket_id %}
+                                    draggable="true" data-dispatcher-drag="bucket-home" data-complex-truck="true"
+                                    data-bucket-truck-id="{{ truck.card_id }}" data-free-bucket-id="{{ truck.free_bucket_id }}"
+                                    data-haul-assignment-state-id="{{ truck.assignment_state_id }}"
+                                    title="Перетащите самосвал № {{ truck.name }} в {{ truck.free_bucket_away_to }}, чтобы закрепить его сразу. В другой комплекс — с подтверждением водителя."
+                                    {% else %}
+                                    disabled draggable="false" title="Самосвал № {{ truck.name }} временно в {{ truck.free_bucket_away_to }}"
+                                    {% endif %}>
                                     <strong>{{ truck.name }}</strong>
                                     <img src="{% static 'img/equipment/truck-gray.png' %}" alt="" draggable="false">
                                     <span>В {{ truck.free_bucket_away_to }}</span>

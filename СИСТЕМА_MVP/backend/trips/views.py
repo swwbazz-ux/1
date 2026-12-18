@@ -1904,6 +1904,7 @@ def build_dispatcher_dashboard_context(
         free_bucket_marker_by_truck_id.setdefault(
             acceptance.truck_id,
             {
+                'acceptance_id': acceptance.pk,
                 'label': 'Свободный ковш · ' + equipment_short_name(acceptance.excavator),
                 'expires_at': free_bucket_acceptance_expires_at(acceptance),
                 'excavator_id': acceptance.excavator_id,
@@ -3217,6 +3218,7 @@ def build_dispatcher_dashboard_context(
                 primary['board_truck_tiles'][slot_index] = {
                     **original,
                     'free_bucket_away_to': marker['destination'],
+                    'free_bucket_id': marker['acceptance_id'],
                 }
             destination['board_truck_tiles'].append(temporary)
         displayed_bucket_truck_ids.add(card_id)

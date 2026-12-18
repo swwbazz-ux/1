@@ -381,6 +381,31 @@ test("rebind не дублирует обработчик и самосвал н
 });
 
 
+test("отпечаток передаёт обе версии и обновляет обе плитки только с сервера", async () => {
+    const tile = new ElementStub({dataset: {
+        dispatcherDrag: "bucket-home", complexTruck: "true", bucketTruckId: "54",
+        haulAssignmentStateId: "71", freeBucketId: "81",
+    }});
+    const target = new ElementStub({dataset: {dispatcherDrop: "complex", equipmentId: "8"}});
+    const harness = createHarness({postResult: {ok: true}});
+    bind(harness, {drags: [tile], complexDrops: [target]});
+    tile.dispatch("dragstart", {dataTransfer: dataTransfer()});
+    target.dispatch("drop");
+    await flush();
+    assert.deepEqual(plain(harness.posts), [{
+        url: "/dispatcher/assign-truck/",
+        payload: {action: "assign_from_bucket", truck_id: "54", excavator_id: "8",
+            expected_assignment_state_id: "71", expected_free_bucket_id: "81"},
+        options: {queueOnNetworkFailure: false},
+    }]);
+    assert.equal(harness.structuralCalls.length, 1);
+    assert.equal(harness.truckActions.length, 0);
+    target.dataset.loadingSettingsBlocked = "true";
+    assert.equal(harness.dnd.placeTile(tile, target), false);
+    assert.equal(harness.dnd.placeTile(tile, new ElementStub({dataset: {dispatcherDrop: "truck-garage"}})), false);
+    assert.equal(harness.posts.length, 1);
+});
+
 test("самосвал из комплекса возвращается в гараж с текущим токеном", async () => {
     const truck = new ElementStub({
         dataset: {
