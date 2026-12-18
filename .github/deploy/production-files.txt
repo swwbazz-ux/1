@@ -1,1 +1,4 @@
+СИСТЕМА_MVP/backend/static/css/android-install.css
+СИСТЕМА_MVP/backend/static/js/android-install.js
 СИСТЕМА_MVP/backend/templates/users/android_install.html
+СИСТЕМА_MVP/backend/users/start_views.py
