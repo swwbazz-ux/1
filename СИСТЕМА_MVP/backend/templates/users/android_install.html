@@ -8,7 +8,7 @@
     <meta name="referrer" content="no-referrer">
     <title>{{ app.name }} · Установка приложения</title>
     <link rel="icon" href="{{ app.icon_192_url }}">
-    <link rel="stylesheet" href="{% static 'css/android-install.css' %}?v=1">
+    <link rel="stylesheet" href="{% static 'css/android-install.css' %}?v=2">
     {% if auto_download %}<script defer src="{% static 'js/android-install.js' %}?v=1"></script>{% endif %}
 </head>
 <body>
@@ -26,6 +26,10 @@
             <a href="{{ web_url }}">Открыть в браузере</a>
         {% elif apk %}
             <h2 id="download-title">Установка на Android</h2>
+            <aside>
+                <strong>Запрос разрешения — это нормально</strong>
+                Вы скачиваете приложение с сайта компании <b>driverform.ru</b>. Если Android попросит разрешить установку из этого источника, можете подтвердить запрос.
+            </aside>
             <p id="download-hint">Нажмите кнопку, чтобы скачать приложение.</p>
             <a id="download" href="{{ apk.url }}" download>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -39,11 +43,6 @@
                 <li>Нажмите на файл <b>{{ filename }}</b> и выберите <b>«Установить»</b>.</li>
                 <li>Откройте приложение. Введите телефон и PIN из сообщения в MAX.</li>
             </ol>
-            <aside>
-                <p><strong>«Разрешить установку из этого источника?»</strong><br>
-                    Это обычный запрос Android при установке вне Google Play. Если вы скачали файл с сайта компании <b>driverform.ru</b>, можете подтвердить этот запрос и продолжить установку.</p>
-                Если проверка обнаружила угрозу, не устанавливайте файл и сообщите администратору.
-            </aside>
         {% else %}
             <h2>Загрузка временно недоступна</h2>
             <p>Повторите попытку через минуту. Если загрузка не начнётся, обратитесь к администратору.</p>

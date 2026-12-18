@@ -65,7 +65,19 @@ li::before {
     border-radius: 50%;
     font-weight: 700;
 }
-aside { color: var(--secondary); border-top: 1px solid var(--line); padding-top: 16px; font-size: 14px; }
+aside {
+    margin: 14px 0 18px;
+    padding: 14px 16px;
+    background: var(--soft);
+    border-radius: 12px;
+}
+aside strong {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 18px;
+    line-height: 1.25;
+    color: var(--accent);
+}
 @media (max-width: 510px) {
     body { background: var(--paper); }
     main { padding: 22px 20px; margin: 0 auto; border-radius: 0; box-shadow: none; }
