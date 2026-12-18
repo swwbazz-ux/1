@@ -946,6 +946,33 @@ def _checked_watch_end(slot, last, moment):
     return end
 
 
+def _prepare_partner_access(plan, role, actor):
+    """Publication holds the employee locks. Never reset credentials or lift a denial."""
+    if role.code not in ('driver', 'excavator_operator') or not role.is_active:
+        return
+    from users.work_profiles import app_role_matches_profile
+
+    pairs = published_pairs(role.code).filter(plan=plan).select_related(
+        'secondary_employee', 'secondary_employee__base_specialization',
+        'secondary_employee__contractor_organization',
+    )
+    existing = EmployeeAccess.objects.filter(role=role).values('employee_id')
+    for slot in pairs.exclude(secondary_employee_id__in=existing).order_by('secondary_employee_id'):
+        person = slot.secondary_employee
+        if person.is_protected or not app_role_matches_profile(person, role.code, allow_pending_access=True):
+            continue
+        access = EmployeeAccess.objects.create(
+            employee=person, role=role, access_code='',
+            status=EmployeeAccess.Status.NOT_ACTIVATED, is_active=True,
+        )
+        AdminActionLog.objects.create(
+            actor=actor, action='Подготовлен доступ напарника при публикации расстановки',
+            action_code='crew_partner_access_prepared', object_type='EmployeeAccess',
+            object_id=str(access.pk), object_repr=person.full_name,
+            new_value=f'{role.name} · ожидает активации', comment=f'План №{plan.pk}, место №{slot.pk}',
+        )
+
+
 @transaction.atomic
 def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=None, watch_scope=None):
     if actor_access is not None:
@@ -1293,6 +1320,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             work_date=work_date, employee_id__in=active_targets if occupied_ids else set(),
             status=OffEquipmentStatus.RESERVE,
         ).exists():
+            _prepare_partner_access(current_published_plan, role, actor)
             return current_published_plan
 
     # Replacing a legacy/manual row with an equivalent published-plan row changes
@@ -1371,6 +1399,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             slots=[slot for slot in slots if slot.pk in published_slots],
             actor_access=actor_access,
         )
+    _prepare_partner_access(locked_plan, role, actor)
     clear_assigned_reserves(work_date, active_targets if occupied_ids else set(), actor)
     bump_operational_state(
         'CrewPlan:published',

@@ -2231,6 +2231,84 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response
 
+    def _draft_with_trainee(self):
+        trainee = Employee.objects.create(
+            full_name='Стажёр Иван Иванович', phone='+79000000078', status=Employee.Status.ACTIVE,
+            rotation='График №12/1 Бригада 1', work_category='driver',
+            base_specialization=ProductionSpecialization.objects.get(code='haul_truck_driver'),
+        )
+        plan = self.create_draft()
+        plan.slots.filter(employee=self.driver).update(secondary_employee=trainee)
+        return plan, trainee
+
+    def test_partner_access_on_publication(self):
+        from users.models import AdminActionLog
+        plan, trainee = self._draft_with_trainee()
+        self.assertFalse(trainee.accesses.exists())
+        self.publish(plan)
+        access = trainee.accesses.get(role=self.driver_role)
+        self.assertEqual(access.status, EmployeeAccess.Status.NOT_ACTIVATED)
+        self.assertFalse(access.access_code)
+        self.assertIsNone(access.activated_at)
+        self.publish(self.create_draft())
+        self.assertEqual(trainee.accesses.get().pk, access.pk)
+        self.assertEqual(AdminActionLog.objects.filter(action_code='crew_partner_access_prepared').count(), 1)
+
+    def test_partner_access_rollback(self):
+        plan, trainee = self._draft_with_trainee()
+        with patch('assignments.services.clear_assigned_reserves', side_effect=RuntimeError('test rollback')):
+            with self.assertRaisesMessage(RuntimeError, 'test rollback'):
+                self.publish(plan)
+        plan.refresh_from_db()
+        self.assertEqual(plan.status, CrewPlanStatus.DRAFT)
+        self.assertFalse(trainee.accesses.exists())
+
+    def test_partner_access_republish_missing(self):
+        plan, trainee = self._draft_with_trainee()
+        with patch('assignments.services._prepare_partner_access'):
+            self.publish(plan)
+        self.assertFalse(trainee.accesses.exists())
+        self.publish(self.create_draft())
+        self.assertEqual(trainee.accesses.get().status, EmployeeAccess.Status.NOT_ACTIVATED)
+
+    def test_partner_access_personal_activation(self):
+        plan, trainee = self._draft_with_trainee()
+        self.publish(plan)
+        phone = Client()
+        phone.post('/', {'phone': trainee.phone}, HTTP_HOST='localhost')
+        self.assertEqual(phone.session.get('pending_activation_access_id'), trainee.accesses.get().pk)
+        phone.post('/activate-access/', {'new_access_code': '864286', 'confirm_access_code': '864286'},
+                   HTTP_HOST='localhost')
+        self.assertEqual(trainee.accesses.get().status, EmployeeAccess.Status.ACTIVATED)
+
+    def test_partner_access_existing_denials_and_pins_survive(self):
+        plan, trainee = self._draft_with_trainee()
+        access = EmployeeAccess.objects.create(employee=trainee, role=self.driver_role, access_code='123456')
+        for status in EmployeeAccess.Status.values:
+            enabled = status != EmployeeAccess.Status.DEACTIVATED
+            trainee.accesses.update(status=status, is_active=enabled)
+            self.publish(plan)
+            self.assertEqual(list(trainee.accesses.values_list('pk', 'status', 'is_active', 'access_code')),
+                             [(access.pk, status, enabled, '123456')])
+            plan = self.create_draft()
+
+    def test_partner_access_for_assistant(self):
+        excavator = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'),
+                                             garage_number='3')
+        operator, _ = self.create_employee_with_access(
+            'Машинист Иван Викторович', self.excavator_role, phone='+79000000014',
+            access_code='210014', position='Машинист экскаватора',
+        )
+        assistant = Employee.objects.create(
+            full_name='Помощник Иван Викторович', phone='+79000000078', rotation='График №12/1 Бригада 1',
+            status=Employee.Status.ACTIVE,
+            base_specialization=ProductionSpecialization.objects.get(code='assistant_excavator_operator'),
+        )
+        plan, _ = get_or_create_crew_draft(role=self.excavator_role, actor=self.deputy)
+        plan.slots.filter(equipment=excavator, shift_type='day').update(employee=operator, secondary_employee=assistant)
+        self.publish(plan)
+        self.assertEqual(assistant.accesses.get(role=self.excavator_role).status, EmployeeAccess.Status.NOT_ACTIVATED)
+
     def test_category_publication_statuses_are_independent_by_role(self):
         driver_plan = self.create_draft()
         self.publish(driver_plan)
