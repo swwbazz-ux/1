@@ -19,7 +19,7 @@ import time
 from urllib.parse import urlencode
 
 from django.core.cache import cache
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponseRedirect
 from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -27,7 +27,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from .access_auth import find_unactivated_accesses_by_phone, format_phone_for_display
 from .forms import normalize_phone
-from .app_catalog import APP_CATALOG_ROLE_CODES, android_apk_for_role, role_app_public_url
+from .app_catalog import APP_CATALOG_ROLE_CODES, android_apk_for_role, android_install_url, role_app_public_url
 from .role_apps import get_role_app
 from .models import EmployeeAccess
 from .work_profiles import app_role_matches_profile
@@ -42,16 +42,8 @@ logger = logging.getLogger(__name__)
 @never_cache
 @require_safe
 def android_apk_download_view(request, role_code):
-    """Печатный QR-код постоянный, а адрес APK берём из текущего выпуска."""
-    apk = android_apk_for_role(role_code)
-    if apk is None:
-        return HttpResponse(
-            'Приложение временно недоступно. Повторите попытку через минуту.',
-            content_type='text/plain; charset=utf-8',
-            status=503,
-            headers={'Retry-After': '60'},
-        )
-    return HttpResponseRedirect(apk['url'])
+    """Печатный QR-код открывает ту же страницу установки, что и ссылка в MAX."""
+    return HttpResponseRedirect(android_install_url(request, role_code))
 
 
 @never_cache
