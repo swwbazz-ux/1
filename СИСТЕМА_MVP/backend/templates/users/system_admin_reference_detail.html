@@ -19,10 +19,6 @@
     border-radius: 8px;
     background: var(--admin-panel-soft, #f3f8fa);
 }
-.reference-machine-pin[open] {
-    max-height: min(46vh, 24rem);
-    overflow: auto;
-}
 .reference-machine-pin summary {
     cursor: pointer;
     font-weight: 800;
@@ -116,20 +112,47 @@
     }
 }
 
+@media (max-width: 1040px) {
+    body.system-admin-reference-detail-screen .reference-record-list {
+        max-height: 40dvh;
+    }
+}
+
+@media (min-width: 1041px) and (max-width: 1180px) {
+    .admin-reference-detail-shell .admin-console-header {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .admin-reference-detail-shell .admin-console-actions {
+        grid-area: 1 / 2;
+    }
+
+    .admin-reference-detail-shell .admin-console-main {
+        grid-column: 1 / -1;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    }
+}
+
 @media (min-width: 1041px) {
     body.system-admin-reference-detail-screen .admin-reference-detail-shell {
         display: grid;
-        grid-template-rows: auto minmax(0, 1fr);
-        height: 100dvh;
-        max-height: 100dvh;
+        grid-template-rows: auto minmax(380px, 1fr);
+        /* The shared admin shell applies zoom to the entire workspace. */
+        height: calc(100dvh / var(--admin-interface-scale));
+        max-height: none;
         min-height: 0;
-        overflow: hidden;
+        overflow-y: auto;
     }
 
     body.system-admin-reference-detail-screen .admin-reference-detail-shell .admin-page {
         height: auto;
         min-height: 0;
         overflow: hidden;
+    }
+
+    /* Keep both panes side by side whenever the page itself cannot scroll. */
+    body.system-admin-reference-detail-screen .reference-detail-workspace {
+        grid-template-columns: minmax(0, 1fr) minmax(300px, 350px);
     }
 
     body.system-admin-reference-detail-screen .reference-detail-workspace,
@@ -155,26 +178,35 @@
 
     body.system-admin-reference-detail-screen .reference-editor-side > .reference-editor-card:not(.reference-editor-primary-card) {
         flex: 0 0 auto;
+        max-height: min(200px, 30dvh);
     }
 
-    body.system-admin-reference-detail-screen .reference-editor-primary-card .reference-editor-form {
-        display: flex;
-        flex: 1 1 auto;
-        flex-direction: column;
-        min-height: 0;
-        overflow: hidden;
+    .admin-reference-detail-shell .references-actions {
+        grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
     }
 
-    body.system-admin-reference-detail-screen .reference-editor-primary-card .reference-editor-fields {
+    .admin-reference-detail-shell .references-actions .button-link {
+        padding-inline: 6px;
+        white-space: normal;
+    }
+
+    body.system-admin-reference-detail-screen .reference-editor-scroll {
         flex: 1 1 auto;
         min-height: 0;
         overflow-y: auto;
+        scrollbar-gutter: stable;
+        padding-right: 4px;
+    }
+
+    body.system-admin-reference-detail-screen .reference-editor-primary-card .reference-editor-form,
+    body.system-admin-reference-detail-screen .reference-editor-primary-card .reference-editor-fields {
+        overflow: visible;
+        scrollbar-gutter: auto;
+        padding-right: 0;
     }
 
     body.system-admin-reference-detail-screen .reference-editor-form-actions {
-        position: sticky;
-        bottom: 0;
-        z-index: 2;
+        position: static;
         flex: 0 0 auto;
     }
 }
@@ -356,6 +388,7 @@
                     {% endif %}
                 </div>
 
+                <div class="reference-editor-scroll">
                 {% if messages %}
                     <div class="reference-messages">
                         {% for message in messages %}
@@ -416,7 +449,7 @@
                         </form>
                     </details>
                 {% endif %}
-                <form class="reference-editor-form" method="post" enctype="multipart/form-data">
+                <form id="reference-editor-form" class="reference-editor-form" method="post" enctype="multipart/form-data">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="save">
                     {% if selected_record %}
@@ -462,15 +495,16 @@
                         {% endfor %}
                         {% endif %}
                     </div>
-
-                    <div class="reference-editor-form-actions">
-                        {% if selected_archived %}
-                            <p class="muted">Карточка в архиве</p>
-                        {% else %}
-                            <button class="button-link reference-save-button" type="submit">Сохранить запись</button>
-                        {% endif %}
-                    </div>
                 </form>
+                </div>
+
+                <div class="reference-editor-form-actions">
+                    {% if selected_archived %}
+                        <p class="muted">Карточка в архиве</p>
+                    {% else %}
+                        <button class="button-link reference-save-button" type="submit" form="reference-editor-form">Сохранить запись</button>
+                    {% endif %}
+                </div>
             </section>
 
             {% if not reference_config.hide_actions_card %}
