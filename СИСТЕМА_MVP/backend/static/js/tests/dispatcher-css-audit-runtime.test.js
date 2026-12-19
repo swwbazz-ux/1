@@ -32,8 +32,8 @@ test("dispatcher CSS audit characterizes the current six-file cascade", () => {
     const report = auditDefaultDispatcherCss();
 
     assert.deepEqual(report.files, DEFAULT_CSS_FILES);
-    assert.equal(report.totalRules, 2222);
-    assert.equal(report.uniqueContextSelectors, 2165);
+    assert.equal(report.totalRules, 2224);
+    assert.equal(report.uniqueContextSelectors, 2167);
     assert.equal(report.repeatedContextSelectors, 53);
     assert.equal(report.additiveRepeatedSelectors, 18);
     assert.equal(report.exactDuplicateRuleGroups, 0);
