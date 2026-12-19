@@ -33,6 +33,7 @@
         var detailEmployeeName = document.querySelector("[data-gd-detail-employee-name]");
         var detailEmployeePhone = document.querySelector("[data-gd-detail-employee-phone]");
         var detailEmployeePresence = document.querySelector("[data-gd-detail-employee-presence]");
+        var detailBucket = document.querySelector("[data-gd-free-bucket]");
         var detailDowntime = document.querySelector("[data-gd-detail-downtime]");
         var detailDowntimeReason = document.querySelector("[data-gd-detail-downtime-reason]");
         var detailDowntimeStarted = document.querySelector("[data-gd-detail-downtime-started]");
@@ -556,6 +557,7 @@
         }
 
         function resetDetailContent() {
+            if (detailBucket) detailBucket.hidden = true;
             if (detailEmployee) detailEmployee.hidden = true;
             if (detailDowntime) detailDowntime.hidden = true;
             if (detailDowntimeTimer) detailDowntimeTimer.removeAttribute("data-started-at");
@@ -1213,12 +1215,66 @@
             });
         }
 
+        function renderBucketCancellation(card) {
+            if (!detailBucket) return;
+            var bucket = card.free_bucket;
+            detailBucket.hidden = !bucket || !bucket.cancel_url || dispatcherRoleIsReadonly() || !dispatcherShiftIsOpen();
+            if (detailBucket.hidden) return;
+            var button = detailBucket.querySelector("[data-gd-bucket-cancel]");
+            var result = detailBucket.querySelector("[data-gd-bucket-result]");
+            var token = detailRequestToken;
+            detailBucket.querySelector("[data-gd-bucket-target]").textContent = bucket.destination;
+            result.textContent = "";
+            button.disabled = false;
+            button.onclick = function () {
+                if (button.disabled || token !== detailRequestToken) return;
+                var message = "Снять самосвал №" + card.label + " со свободного ковша у " + bucket.destination +
+                    "? Основное назначение и начатые рейсы сохранятся.";
+                if (typeof global.openAppConfirmDialog !== "function") {
+                    result.textContent = "Подтверждение недоступно. Откройте карточку заново.";
+                    return;
+                }
+                global.openAppConfirmDialog(message, async function () {
+                    if (button.disabled || token !== detailRequestToken) return;
+                    button.disabled = true;
+                    result.textContent = "Отменяем…";
+                    var controller = new AbortController();
+                    var timeout = global.setTimeout(function () { controller.abort(); }, 12000);
+                    try {
+                        var response = await fetch(bucket.cancel_url, {
+                            signal: controller.signal,
+                            method: "POST", credentials: "same-origin", cache: "no-store",
+                            headers: {"Accept": "application/json", "X-CSRFToken": getCsrfToken(),
+                                      "X-Requested-With": "XMLHttpRequest"}
+                        });
+                        var payload = await response.json();
+                        if (token !== detailRequestToken) return;
+                        if (response.ok && payload.ok) {
+                            closeEquipmentCard();
+                        } else {
+                            result.textContent = payload.error || detailErrorMessage(response.status);
+                        }
+                    } catch (error) {
+                        if (token === detailRequestToken) {
+                            result.textContent = "Нет подтверждения. Проверьте связь и откройте карточку снова.";
+                        }
+                    } finally {
+                        global.clearTimeout(timeout);
+                        if (global.AppRealtime && typeof global.AppRealtime.wake === "function") {
+                            global.AppRealtime.wake("dispatcher_bucket_cancel");
+                        }
+                    }
+                }, 0, "Снять с ковша", {confirmTitle: "Отменить свободный ковш?", confirmDescription: message});
+            };
+        }
+
         function renderEquipmentCard(cardId, data) {
             if (!data || !detailLayer) return false;
             detailLayer.dataset.gdActiveCardId = String(cardId || "");
             detailLayer.removeAttribute("aria-busy");
             setDetailLoadState("", false);
             renderDetailGarageIcon(cardId, data);
+            renderBucketCancellation(data);
             if (detailType) detailType.textContent = data.type || "";
             if (detailTitle) detailTitle.textContent = data.label || "";
             if (detailStatus) detailStatus.textContent = data.status_label || "";

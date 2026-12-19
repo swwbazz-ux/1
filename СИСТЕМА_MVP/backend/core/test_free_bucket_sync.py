@@ -2567,6 +2567,132 @@ class FreeBucketServerIntegrationTests(TestCase):
         session.save()
         return client
 
+    def bucket_cancel_url(self, bucket):
+        return reverse('dispatcher_cancel_free_bucket', args=[self.truck.pk, bucket.pk])
+
+    def test_dispatcher_cancels_selection_once_and_refreshes_all_roles(self):
+        from core.models import OperationalStateEvent
+        from trips.models import DispatcherActionLog
+        from trips.views import get_operational_state_version
+        from users.models import Employee, Role
+
+        receiver, _ = self.other_excavator_identity()
+        self.sync_driver([self.select_event()])
+        bucket = FreeBucketAcceptance.objects.get()
+        dispatcher = self.bucket_dispatcher()
+        actor = Employee.objects.create(full_name='Тест мастер', status=Employee.Status.ACTIVE)
+        access = EmployeeAccess.objects.create(
+            employee=actor, role=Role.objects.create(code='mining_master', name='Мастер'),
+            status=EmployeeAccess.Status.ACTIVATED, access_code='BUCKET-MASTER', is_active=True,
+        )
+        master = Client()
+        session = master.session
+        session['employee_access_id'] = access.id
+        session.save()
+        url = self.bucket_cancel_url(bucket)
+        master_url = reverse('mining_master_assignments')
+        temporary_tile = f'data-mm-mobile-free-bucket-details="{self.truck.pk}"'
+        self.assertContains(master.get(master_url), temporary_tile)
+        card_url = reverse('dispatcher_equipment_detail', args=['equipment', self.truck.pk])
+
+        def card():
+            return dispatcher.get(card_url, {'state_version': get_operational_state_version()}).json()['card']
+
+        self.assertEqual(card()['free_bucket']['cancel_url'], url)
+        self.assertEqual(dispatcher.get(url).status_code, 405)
+        wrong_truck = reverse('dispatcher_cancel_free_bucket', args=[self.truck.pk + 1, bucket.pk])
+        self.assertEqual(dispatcher.post(wrong_truck).status_code, 409)
+        for client in (master, receiver, self.driver_client):
+            self.assertEqual(client.post(url).status_code, 403)
+        self.assertTrue(receiver.get(reverse('excavator_work')).context['free_bucket_cards'])
+        self.assertTrue(self.driver_client.get(reverse('driver_shift')).context['driver_free_bucket_state']['active'])
+        version = get_operational_state_version()
+        self.assertEqual(dispatcher.post(url).status_code, 200)
+        self.assertEqual(dispatcher.post(url).status_code, 409)
+        self.assertEqual(DispatcherActionLog.objects.filter(target_summary__contains='отменён свободный ковш').count(), 1)
+        event = OperationalStateEvent.objects.get(
+            version__gt=version, event_type='trip_changed', payload__action='free_bucket_cancelled',
+        )
+        self.assertCountEqual(event.payload['excavator_ids'], [self.excavator.pk, self.other_excavator.pk])
+        for role, client in [('dispatcher', dispatcher), ('master', master), ('driver', self.driver_client),
+                             ('receiver', receiver), ('primary', self.client)]:
+            with self.subTest(role=role):
+                update = client.get(reverse('operational_state_version'), {'after': version}).json()
+                self.assertIn(event.version, [row['version'] for row in update['events']], update)
+        # Повторить чтение с современной сменой. Исходная фикстура — старая смена
+        # самосвала с пустым workplace_code, которую экран водителя также признаёт.
+        EmployeeShift.objects.filter(pk=self.truck_shift.pk).update(workplace_code='driver')
+        update = self.driver_client.get(reverse('operational_state_version'), {'after': version}).json()
+        self.assertIn(event.version, [row['version'] for row in update['events']])
+        self.assertNotIn('free_bucket', card())
+        self.assertNotContains(master.get(master_url), temporary_tile)
+        self.assertNotContains(dispatcher.get(reverse('dispatcher_control')), 'data-dispatcher-drag="bucket-home"')
+        self.assertFalse(receiver.get(reverse('excavator_work')).context['free_bucket_cards'])
+        truck = self.client.get(reverse('excavator_work')).context['truck_cards'][0]
+        self.assertEqual(truck['assignment'].pk, self.assignment.pk)
+        self.assertNotEqual(truck['load_block_reason_code'], 'free_bucket_reserved_elsewhere')
+        state = self.driver_client.get(reverse('driver_shift')).context
+        self.assertFalse(state['driver_free_bucket_state']['active'])
+        self.assertEqual(state['current_assignment'].pk, self.assignment.pk)
+        self.assertFalse(Trip.objects.exists())
+        # Новое включение разрешено. Запоздалый повтор старой команды его не затронет.
+        new = self.select_event(event_id='select-again', sequence=2)
+        self.assertEqual(self.sync_driver([new]).json()['results'][0]['status'], 'accepted')
+        self.assertEqual(dispatcher.post(url).status_code, 409)
+        self.assertEqual(FreeBucketAcceptance.objects.exclude(pk=bucket.pk).get().status,
+                         FreeBucketAcceptanceStatus.REQUESTED)
+
+    def test_dispatcher_cancel_requires_own_open_shift(self):
+        self.sync_driver([self.select_event()])
+        bucket = FreeBucketAcceptance.objects.get()
+        dispatcher = self.bucket_dispatcher()
+        EmployeeShift.objects.filter(workplace_code='dispatcher').update(closed_at=timezone.now())
+        self.assertEqual(dispatcher.post(self.bucket_cancel_url(bucket)).status_code, 409)
+        bucket.refresh_from_db()
+        self.assertEqual(bucket.status, FreeBucketAcceptanceStatus.REQUESTED)
+
+    def test_dispatcher_cancel_keeps_earlier_offline_operator_load_and_started_trip(self):
+        receiver, identity = self.other_excavator_identity()
+        accepted = self.accept_event(**identity)
+        args = {'client': receiver, 'actor': identity['actor'], 'access': identity['access']}
+        self.assertEqual(self.sync([accepted], **args).json()['results'][0]['status'], 'accepted')
+        bucket = FreeBucketAcceptance.objects.get()
+        dispatcher = self.bucket_dispatcher()
+        when = timezone.now()
+        load = self.load_event(accepted, occurred_at=when, **identity)
+        url = self.bucket_cancel_url(bucket)
+        self.assertEqual(dispatcher.post(url).status_code, 200)
+        for expected in ('accepted', 'deduplicated'):
+            result = self.sync([load], **args).json()['results'][0]
+            self.assertEqual(result['status'], expected, result)
+        original = Trip.objects.values().get()
+        self.assertEqual((original['loaded_at'], original['excavator_id']), (when, self.other_excavator.pk))
+        self.assertEqual(dispatcher.post(url).status_code, 409)
+        self.assertEqual(Trip.objects.values().get(), original)
+        bucket.refresh_from_db()
+        self.assertEqual(bucket.status, FreeBucketAcceptanceStatus.USED)
+        self.assertEqual(bucket.used_trip_id, original['id'])
+
+    def test_dispatcher_cancel_preserves_offline_driver_load_and_unload(self):
+        select = self.select_event()
+        self.sync_driver([select])
+        dispatcher = self.bucket_dispatcher()
+        bucket = FreeBucketAcceptance.objects.get()
+        when = timezone.now()
+        load = self.driver_manual_load_under_bucket(select, event_id='before-cancel', sequence=2, occurred_at=when)
+        self.assertEqual(dispatcher.post(self.bucket_cancel_url(bucket)).status_code, 200)
+        for expected in ('accepted', 'deduplicated'):
+            result = self.sync_driver([load]).json()['results'][0]
+            self.assertEqual(result['status'], expected, result)
+        trip = Trip.objects.get()
+        self.assertEqual((trip.loaded_at, trip.excavator_id), (when, self.other_excavator.pk))
+        end = self.driver_manual_complete_under_bucket(load, event_id='finish-load', sequence=3, occurred_at=timezone.now())
+        for expected in ('accepted', 'deduplicated'):
+            result = self.sync_driver([end]).json()['results'][0]
+            self.assertEqual(result['status'], expected, result)
+        self.assertEqual(Trip.objects.get().status, TripStatus.COMPLETED)
+        self.assertFalse(self.driver_client.get(reverse('driver_shift')).context['driver_free_bucket_state']['active'])
+
     def bucket_drop(self, client, bucket, **overrides):
         return client.post(reverse('dispatcher_assign_truck'), data=json.dumps({
             'action': 'assign_from_bucket', 'client_action_id': 'bucket-drop',
@@ -2703,6 +2829,12 @@ class FreeBucketServerIntegrationTests(TestCase):
         self.assertLessEqual(pending.effective_at, timezone.now() + timedelta(minutes=5))
         bucket.refresh_from_db()
         self.assertEqual(bucket.status, FreeBucketAcceptanceStatus.REQUESTED)
+        self.assertEqual(self.driver_client.get(reverse('driver_shift')).context['pending_assignment_action'], pending)
+
+        self.assertEqual(dispatcher.post(self.bucket_cancel_url(bucket)).status_code, 200)
+        deadline = pending.effective_at
+        pending.refresh_from_db()
+        self.assertEqual((pending.status, pending.effective_at), (AssignmentStatus.PENDING, deadline))
         self.assertEqual(self.driver_client.get(reverse('driver_shift')).context['pending_assignment_action'], pending)
 
     def test_transfer_to_bucket_owner_ends_only_when_assignment_takes_effect(self):
@@ -3120,6 +3252,49 @@ class FreeBucketPostgreSQLConcurrencyTests(TransactionTestCase):
             return response.status_code, response.json()['results'][0]
         finally:
             close_old_connections()
+
+    event = FreeBucketServerIntegrationTests.event
+
+    def test_dispatcher_cancel_races_previously_recorded_load(self):
+        dispatcher = FreeBucketServerIntegrationTests.bucket_dispatcher(self)
+        ExcavatorPlacement.objects.filter(excavator=self.other_excavator).update(
+            loading_horizon='125', loading_block='4',
+        )
+        accepted = self.acceptance_event(
+            event_id='pg-cancel-accept', sequence=1, access=self.other_access, shift=self.other_shift,
+        )
+        identity = dict(actor=self.other_operator, access=self.other_access)
+        reply = FreeBucketServerIntegrationTests.sync(self, [accepted], client=self.other_client, **identity)
+        self.assertEqual(reply.json()['results'][0]['status'], 'accepted')
+        bucket = FreeBucketAcceptance.objects.get()
+        url = FreeBucketServerIntegrationTests.bucket_cancel_url(self, bucket)
+        when = timezone.now()
+        load = FreeBucketServerIntegrationTests.load_event(
+            self, accepted, occurred_at=when, shift=self.other_shift, excavator=self.other_excavator, **identity,
+        )
+        start = Barrier(2)
+
+        def cancel():
+            try:
+                start.wait(timeout=10)
+                return dispatcher.post(url).status_code
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            cancelled = pool.submit(cancel)
+            loaded = pool.submit(
+                self.post_from_thread, session_key=self.other_session_key, access=self.other_access,
+                device_id='free-bucket-device-001', event=load, start=start,
+            )
+            self.assertIn(cancelled.result(), (200, 409))
+            status, result = loaded.result()
+            self.assertEqual((status, result['status']), (200, 'accepted'), result)
+        trip = Trip.objects.get()
+        bucket.refresh_from_db()
+        self.assertEqual((trip.loaded_at, trip.excavator_id), (when, self.other_excavator.pk))
+        self.assertEqual((bucket.status, bucket.used_trip_id), (FreeBucketAcceptanceStatus.USED, trip.pk))
+        self.assertEqual(HaulAssignment.objects.get(truck=self.truck).pk, self.assignment.pk)
 
     def test_two_offline_excavators_accept_same_truck_once(self):
         start = Barrier(2)

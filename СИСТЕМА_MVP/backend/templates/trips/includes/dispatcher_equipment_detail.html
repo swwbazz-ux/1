@@ -26,6 +26,16 @@
 
             <div class="gd-detail-columns">
                 <div class="gd-detail-col gd-detail-col-people">
+                    {% if access.role.code == 'dispatcher' and not observer_mode %}
+                    <section class="gd-detail-downtime" data-gd-free-bucket hidden>
+                        <div class="gd-detail-downtime-copy">
+                            <span>Временная работа</span>
+                            <strong data-gd-bucket-target></strong>
+                        </div>
+                        <button type="button" data-gd-bucket-cancel>Отменить свободный ковш</button>
+                        <div class="gd-detail-downtime-result" role="status" data-gd-bucket-result></div>
+                    </section>
+                    {% endif %}
                     <section class="gd-detail-crew" data-gd-detail-employee hidden>
                         <div class="gd-detail-section-title"><span data-gd-detail-crew-title>Машинист</span> <span class="gd-detail-shift-verdict" data-gd-detail-shift-verdict hidden></span></div>
                         <div class="gd-detail-crew-person">

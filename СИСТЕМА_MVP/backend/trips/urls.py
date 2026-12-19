@@ -14,6 +14,7 @@ from .dispatcher_duty import background_presence_view
 from .dispatcher_duty_offline import observations_view
 from .views import (
     dispatcher_cancel_assignment_view,
+    dispatcher_cancel_free_bucket_view,
     dispatcher_cancel_trip_view,
     dispatcher_trip_history_view,
     dispatcher_assign_truck_view,
@@ -74,6 +75,8 @@ urlpatterns = [
         name='dispatcher_equipment_detail',
     ),
     path('dispatcher/control/excavator/move/', dispatcher_move_excavator_view, name='dispatcher_move_excavator'),
+    path('dispatcher/control/truck/<int:truck_id>/free-bucket/<int:bucket_id>/cancel/',
+         dispatcher_cancel_free_bucket_view, name='dispatcher_cancel_free_bucket'),
     path('dispatcher/control/truck/assign/', dispatcher_assign_truck_view, name='dispatcher_assign_truck'),
     path('dispatcher/shift/toggle/', dispatcher_toggle_shift_view, name='dispatcher_toggle_shift'),
     path('dispatcher/assignments/<int:assignment_id>/cancel/', dispatcher_cancel_assignment_view, name='dispatcher_cancel_assignment'),

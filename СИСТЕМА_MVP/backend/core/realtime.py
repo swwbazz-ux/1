@@ -98,14 +98,15 @@ def selected_equipment_ids_for_access(access):
     events, not a change of the authenticated cursor identity.
     """
     role_code = access.role.code
-    equipment_ids = set(
-        EmployeeShift.objects.filter(
-            employee_id=access.employee_id,
-            closed_at__isnull=True,
-            equipment_id__isnull=False,
-            workplace_code=role_code,
-        ).values_list('equipment_id', flat=True)
-    )
+    if role_code == 'driver':
+        # Как и экран водителя, учитываем прежние смены самосвала без кода роли.
+        from shifts.services import driver_open_shift_queryset
+        shifts = driver_open_shift_queryset(access.employee_id)
+    else:
+        shifts = EmployeeShift.objects.filter(
+            employee_id=access.employee_id, closed_at__isnull=True, workplace_code=role_code,
+        )
+    equipment_ids = set(shifts.exclude(equipment_id=None).values_list('equipment_id', flat=True))
     equipment_ids.update(
         EquipmentAssignment.objects.within_watch().filter(
             employee_id=access.employee_id,

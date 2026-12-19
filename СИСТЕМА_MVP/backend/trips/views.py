@@ -127,7 +127,7 @@ from users.role_apps import (
     role_app_service_worker_response,
 )
 from .excavator_hourly_report import build_excavator_hourly_report
-from .dispatcher_header import build_dispatcher_header_context, get_active_dispatcher_shift
+from .dispatcher_header import build_dispatcher_header_context, dispatcher_shift_queryset, get_active_dispatcher_shift
 from .tablet_control import (
     command_time,
     control_access_allowed,
@@ -3560,6 +3560,14 @@ def build_dispatcher_dashboard_context(
             )
         equipment_cards[str(tile['card_id'])] = card
 
+    for truck_id, marker in free_bucket_marker_by_truck_id.items():
+        card = equipment_cards.get(str(truck_id))
+        if card is not None:
+            card['free_bucket'] = {
+                'id': marker['acceptance_id'],
+                'destination': marker['destination'],
+            }
+
     action_items = []
     pending_complex = next((card for card in complex_cards if card['status_key'] == 'yellow'), None)
     if pending_complex:
@@ -3702,6 +3710,57 @@ def dispatcher_move_excavator_view(request):
         action_logger=log_dispatcher_action,
         equipment_label=equipment_short_name,
     )
+
+
+@require_POST
+@transaction.atomic
+def dispatcher_cancel_free_bucket_view(request, truck_id, bucket_id):
+    from .models import FreeBucketAcceptance, FreeBucketAcceptanceStatus
+
+    access = dispatcher_access_from_request(request)
+    if (not access or access.role.code != 'dispatcher' or is_tablet_control_request(request)
+            or getattr(request, 'observer_mode', False) or getattr(request, 'observer_control', False)):
+        return JsonResponse({'ok': False, 'error': 'Действие доступно только диспетчеру.'}, status=403)
+    access = lock_dispatcher_mutation_access(request, access)
+    if (not access or access.role.code != 'dispatcher'
+            or not dispatcher_shift_queryset().select_for_update(of=('self',)).filter(
+                employee_id=access.employee_id,
+            ).first()):
+        return JsonResponse({'ok': False, 'error': 'Нужна активная смена диспетчера.'}, status=409)
+
+    # Синхронизация погрузок и перенос отпечатка используют ту же блокировку.
+    # Не подменять приём из карточки следующим приёмом того же самосвала.
+    lock_production_state()
+    now = timezone.now()
+    bucket = (FreeBucketAcceptance.objects.select_for_update(of=('self',))
+              .select_related('truck', 'excavator')
+              .filter(free_bucket_reservation_filter(now=now), pk=bucket_id, truck_id=truck_id,
+                      used_trip__isnull=True).first())
+    if not bucket:
+        return JsonResponse({'ok': False, 'error': 'Свободный ковш уже закрыт или погрузка начата.'}, status=409)
+
+    bucket.status = FreeBucketAcceptanceStatus.CANCELLED
+    bucket.cancelled_at = now
+    bucket.save(update_fields=['status', 'cancelled_at'])
+    summary = (f'Самосвал № {bucket.truck.garage_number} · '
+               f'отменён свободный ковш у {dispatcher_complex_label(bucket.excavator)}')
+    log_dispatcher_action(
+        request=request, actor=access.employee, access=access,
+        action_type=DispatcherActionType.CANCEL_ASSIGNMENT, target_summary=summary,
+        duty_detail=summary, reason=f'Свободный ковш № {bucket.pk}',
+    )
+    excavators = set(HaulAssignment.objects.filter(
+        truck_id=truck_id, ended_at__isnull=True, status=AssignmentStatus.ACCEPTED,
+        action=HaulAssignmentAction.ASSIGN,
+    ).values_list('excavator_id', flat=True))
+    excavators.add(bucket.excavator_id)
+    bump_operational_state(
+        'Dispatcher:free_bucket_cancelled', event_type='trip_changed',
+        object_type='FreeBucketAcceptance', object_id=bucket.pk,
+        payload={'action': 'free_bucket_cancelled', 'truck_id': truck_id,
+                 'excavator_id': bucket.excavator_id, 'excavator_ids': sorted(excavators)},
+    )
+    return JsonResponse({'ok': True})
 
 
 @require_POST
@@ -7230,6 +7289,12 @@ def dispatcher_control_view(
         card = dispatcher_dashboard['equipment_cards'].get(equipment_detail['card_key'])
         if not card:
             return dispatcher_equipment_detail_error('card_not_found', status=404)
+        bucket = card.get('free_bucket')
+        if (bucket and access.role.code == 'dispatcher' and not is_tablet_control_request(request)
+                and not getattr(request, 'observer_mode', False) and dispatcher_header['shift_is_open']):
+            bucket['cancel_url'] = reverse('dispatcher_cancel_free_bucket', args=[
+                equipment_detail['card_key'], bucket['id'],
+            ])
         response = JsonResponse({
             'contract': 'dispatcher-equipment-detail-v1',
             'card_key': equipment_detail['card_key'],
