@@ -306,6 +306,29 @@
         var truckPane = "plan";
         var truckDestination = "";
 
+        function truckTripComparison(trips) {
+            // Compare the entire shift even when the table shows one destination.
+            var durations = new Map();
+            var total = 0;
+            trips.forEach(function (trip) {
+                if (trip.status_code !== "completed" || !Number.isFinite(trip.load_order)
+                    || !Number.isFinite(trip.unload_order) || trip.unload_order < trip.load_order) return;
+                var seconds = Math.floor(trip.unload_order - trip.load_order);
+                durations.set(trip, seconds);
+                total += seconds;
+            });
+            if (durations.size < 2) return null;
+            var mean = total / durations.size;
+            function label(seconds) {
+                return Math.floor(seconds / 60) + " мин " + seconds % 60 + " с";
+            }
+            return {
+                average: label(Math.round(mean)),
+                below: function (trip) { return durations.has(trip) && durations.get(trip) < mean; },
+                duration: function (trip) { return label(durations.get(trip)); }
+            };
+        }
+
         function renderTruckShiftReport(report, plan) {
             if (!truckShiftPanel) return false;
             truckShiftPanel.hidden = !report;
@@ -321,7 +344,7 @@
             function field(name) {
                 return truckShiftPanel.querySelector("[data-gd-truck-shift-" + name + "]");
             }
-            function renderRows(name, rows, statusClass, heading) {
+            function renderRows(name, rows, statusClass, heading, decorateRow) {
                 var body = field(name);
                 body.replaceChildren();
                 if (heading && rows.length) {
@@ -341,6 +364,7 @@
                         td.textContent = value || "—";
                         tr.appendChild(td);
                     });
+                    if (decorateRow) decorateRow(tr, index);
                     body.appendChild(tr);
                 });
                 var empty = field(name + "-empty");
@@ -429,6 +453,10 @@
                 }) : trips;
                 field("filter").textContent = truckDestination ? truckDestination + " · " + tripValue(selection.length) :
                     "Завершено " + report.completed_count + " · в пути " + inTransit.length;
+                var comparison = truckShiftPanel.hasAttribute("data-compare-trips") && truckTripComparison(trips);
+                if (comparison && selection.length) {
+                    field("filter").textContent += " · Среднее за смену " + comparison.average;
+                }
                 truckDialog.querySelector("[data-truck-reset]").hidden = !truckDestination;
                 function tripColumns(row) {
                     var route = row.excavator + " → " + row.destination;
@@ -446,7 +474,15 @@
                 }
                 renderRows("trips", selection.map(tripColumns), function (index) {
                     return isInTransit(selection[index]) ? "is-current" : "";
-                }, activeRows.length ? "Завершённые" : "");
+                }, activeRows.length ? "Завершённые" : "", function (tr, index) {
+                    var trip = selection[index];
+                    if (!comparison || !comparison.below(trip)) return;
+                    var cell = tr.cells[4];
+                    cell.className = "gd-trip-below-average";
+                    cell.title = "Короче среднего за смену · " + comparison.duration(trip) +
+                        " при среднем " + comparison.average;
+                    cell.setAttribute("aria-label", cell.title);
+                });
                 var hasRows = Boolean(selection.length || activeRows.length);
                 field("trips-empty").hidden = hasRows;
                 field("trip-table").hidden = !hasRows;

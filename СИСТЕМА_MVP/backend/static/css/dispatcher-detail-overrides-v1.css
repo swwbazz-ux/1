@@ -1630,6 +1630,15 @@ body.dispatcher-control-screen .has-truck-shift-report .gd-detail-hero-plan[hidd
     font-weight: 700;
 }
 
+.gd-truck-shift-scroll td.gd-trip-below-average {
+    color: var(--gd-red, #ff6666);
+    font-weight: 800;
+}
+
+.gd-truck-shift-scroll .gd-trip-below-average::before {
+    content: "↓\00a0";
+}
+
 .gd-truck-shift-scroll .is-current td:last-child {
     color: var(--gd-green, #a2dc55);
 }

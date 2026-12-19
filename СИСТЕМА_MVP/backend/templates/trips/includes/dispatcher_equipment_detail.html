@@ -123,7 +123,7 @@
                 </div>
 
                 <div class="gd-detail-col gd-detail-col-work">
-                    <section class="gd-truck-shift" data-gd-truck-shift hidden>
+                    <section class="gd-truck-shift" data-gd-truck-shift hidden{% if access.role.code == 'dispatcher' %} data-compare-trips{% endif %}>
                         <header class="gd-truck-shift-heading">
                             <h3>Текущая смена</h3>
                             <span data-gd-truck-shift-period></span>
