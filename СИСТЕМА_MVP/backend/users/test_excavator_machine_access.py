@@ -68,7 +68,7 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         self.assertIn('no-store', card['Cache-Control'])
         pins = self.visible_pins(card)
         for pin in pins.values():
-            self.assertRegex(pin, r'^[0-9]{10}$')
+            self.assertRegex(pin, r'^[0-9]{6}$')
             self.assertContains(card, pin)
         self.assertTrue({'day', 'night'}.issubset(pins) if shift == 'both' else shift in pins)
         return pins if shift == 'both' else pins[shift]
@@ -378,7 +378,7 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
 
     def test_pin_isolated_by_machine_and_reset_revokes_active_session(self):
         # The second random draw collides with another machine's PIN and is retried.
-        with patch('users.excavator_machine_access.secrets.randbelow', side_effect=[12983572, 12983572, 72549831, 83492516]):
+        with patch('users.excavator_machine_access.secrets.randbelow', side_effect=[129835, 129835, 725498, 834925]):
             first_pin = self.issue(self.machine, 'day')
             other_pin = self.issue(self.other_machine, 'day')
             self.assertNotEqual(first_pin, other_pin)
@@ -406,10 +406,33 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         self.assertNotContains(crew.get(issue, follow=True), pin)
         old_manage = reverse('machine_excavator_manage', args=[self.machine.pk])
         self.assertEqual(crew.post(old_manage, {'action': 'issue:both'}).status_code, 404)
-        wrong = '1234567890' if pin != '1234567890' else '9876543210'
+        wrong = '123456' if pin != '123456' else '987654'
         for _ in range(MAX_LOGIN_FAILURES):
             self.assertEqual(crew.post(self.login, {'pin': wrong}).status_code, 400)
         self.assertEqual(Client().post(self.login, {'pin': pin}).status_code, 429)
+
+    def test_short_pin_and_old_encrypted_pin_preserve_leading_zeroes(self):
+        from .excavator_machine_access import _protected_shift_pin, shift_actor_key
+
+        page = self.client.get(self.login)
+        self.assertContains(page, 'PIN смены · 6 цифр')
+        self.assertContains(page, 'Старый PIN из 10 цифр')
+        with patch('users.excavator_machine_access.secrets.randbelow', side_effect=[123, 456]):
+            pins = self.issue(self.machine)
+        self.assertEqual(set(pins.values()), {'000123', '000456'})
+        old = '0000000789'
+        machine_access_queryset(self.machine, 'night').update(
+            access_code=_protected_shift_pin(old, _pin_digest(old), shift_actor_key(self.machine, 'night')),
+        )
+        card = self.admin_client.get(self.machine_card_url(self.machine))
+        self.assertEqual(self.visible_pins(card), {'day': pins['day'], 'night': old})
+        self.assertContains(card, 'Заменить на 6 цифр')
+        for invalid in ('00078', '000789', '0000789', '000000789', old + '1'):
+            self.assertEqual(Client().post(self.login, {'pin': invalid}).status_code, 400)
+        for pin in (old, pins['day']):
+            self.assertRedirects(Client().post(self.login, {'pin': pin}), reverse('excavator_work'))
+        self.issue(self.machine, 'night')
+        self.assertEqual(Client().post(self.login, {'pin': old}).status_code, 400)
 
     def test_both_pins_stay_visible_and_only_selected_shift_changes(self):
         card = self.machine_card_url(self.machine)

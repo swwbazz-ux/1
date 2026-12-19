@@ -53,6 +53,10 @@
     font-size: 12px;
 }
 
+[data-machine-pin-value] {
+    font: 700 18px/1.2 ui-monospace, monospace;
+    letter-spacing: .06em;
+}
 .reference-machine-pin-copy-status:empty {
     display: none;
 }
@@ -374,7 +378,7 @@
                             <a href="{{ machine_pin.login_url }}">Единый вход для подрядчиков</a>
                             {% if machine_pin.no_pins_enabled %}
                                 <div class="reference-machine-pin-actions">
-                                    <button class="button-link" type="submit" name="machine_pin_action" value="issue:both">Выдать оба PIN</button>
+                                    <button class="button-link" type="submit" name="machine_pin_action" value="issue:both">Выдать оба PIN по 6 цифр</button>
                                 </div>
                             {% endif %}
                             {% for row in machine_pin.pin_rows %}
@@ -393,10 +397,10 @@
                                     {% endif %}
                                     <div class="reference-machine-pin-actions">
                                         {% if row.enabled %}
-                                            <button class="button-link button-secondary" type="submit" name="machine_pin_action" value="issue:{{ row.shift }}" aria-label="Сбросить PIN, {{ row.label|lower }}" data-confirm="{{ row.label }}. Сбросить PIN? Прежний код перестанет действовать.">Сбросить PIN</button>
+                                            <button class="button-link button-secondary" type="submit" name="machine_pin_action" value="issue:{{ row.shift }}" aria-label="{% if row.pin|length == 10 %}Заменить на 6 цифр{% else %}Сбросить PIN{% endif %}, {{ row.label|lower }}" data-confirm="{{ row.label }}. Сбросить PIN? Прежний код перестанет действовать.">{% if row.pin|length == 10 %}Заменить на 6 цифр{% else %}Сбросить PIN{% endif %}</button>
                                             <button class="button-link button-warning" type="submit" name="machine_pin_action" value="disable:{{ row.shift }}" data-confirm="Отключить вход по PIN для этой смены?">Отключить PIN</button>
                                         {% else %}
-                                            <button class="button-link" type="submit" name="machine_pin_action" value="issue:{{ row.shift }}">Выдать PIN</button>
+                                            <button class="button-link" type="submit" name="machine_pin_action" value="issue:{{ row.shift }}">Выдать PIN из 6 цифр</button>
                                         {% endif %}
                                     </div>
                                 </div>

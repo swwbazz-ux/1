@@ -30,8 +30,9 @@ MACHINE_SESSION_KEY = 'contractor_excavator_id'
 MACHINE_NUMBERS = {'528', '530'}
 MACHINE_ROLE = 'excavator_operator'
 PIN_PATTERN = re.compile(r'[0-9]{8}')
-SHIFT_PIN_LENGTH = 10
-SHIFT_PIN_PATTERN = re.compile(r'[0-9]{10}')
+SHIFT_PIN_LENGTH = 6
+OLD_SHIFT_PIN_LENGTH = 10
+SHIFT_PIN_PATTERN = re.compile(rf'(?:[0-9]{{{SHIFT_PIN_LENGTH}}}|[0-9]{{{OLD_SHIFT_PIN_LENGTH}}})')
 SHIFT_PIN_PREFIX = 'contractor-pin-v2$'
 SHIFT_ACTOR_PATTERN = re.compile(r'@excavator:([1-9][0-9]*):([1-9][0-9]*):(day|night)')
 MAX_LOGIN_FAILURES = 10
@@ -257,8 +258,13 @@ def _read_shift_pin(code, actor_key):
         value = _shift_pin_cipher().decrypt(packed[:12], packed[12:], actor_key.encode())
     except (ValueError, InvalidTag):
         return None
-    pin = f'{int.from_bytes(value, "big"):0{SHIFT_PIN_LENGTH}d}'
-    return pin if constant_time_compare(_pin_digest(pin), digest) else None
+    # Older records also store an integer. The digest identifies its original width.
+    number = int.from_bytes(value, 'big')
+    for width in (SHIFT_PIN_LENGTH, OLD_SHIFT_PIN_LENGTH):
+        pin = str(number).zfill(width)
+        if len(pin) == width and constant_time_compare(_pin_digest(pin), digest):
+            return pin
+    return None
 
 
 def shift_pin_state(equipment, shift_type):

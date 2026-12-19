@@ -11,6 +11,8 @@ from .app_catalog import android_apk_for_role
 from .excavator_machine_access import (
     MACHINE_ROLE,
     SHIFT_PIN_LENGTH,
+    SHIFT_PIN_PATTERN,
+    OLD_SHIFT_PIN_LENGTH,
     change_machine_pins,
     eligible_machine_queryset,
     machine_access_queryset,
@@ -56,7 +58,8 @@ def machine_excavator_login(request, slot=None):
         'equipment': equipment,
         'contractor_apk': android_apk_for_role(MACHINE_ROLE),
         'pin_length': pin_length,
-        'pin_pattern': rf'[0-9]{{{pin_length}}}',
+        'pin_pattern': r'[0-9]{8}' if equipment else SHIFT_PIN_PATTERN.pattern,
+        'pin_max_length': pin_length if equipment else OLD_SHIFT_PIN_LENGTH,
         'pin_placeholder': '•' * pin_length,
         'error': error,
         'login_role_app': get_role_app(MACHINE_ROLE),
