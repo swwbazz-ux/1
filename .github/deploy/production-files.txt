@@ -1,4 +1,4 @@
-СИСТЕМА_MVP/backend/static/css/dispatcher-detail-overrides-v1.css
-СИСТЕМА_MVP/backend/static/js/dispatcher-detail-v1.js
-СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
-СИСТЕМА_MVP/backend/templates/trips/includes/dispatcher_equipment_detail.html
+СИСТЕМА_MVP/backend/templates/users/excavator_machine_login.html
+СИСТЕМА_MVP/backend/templates/users/system_admin_reference_detail.html
+СИСТЕМА_MVP/backend/users/excavator_machine_access.py
+СИСТЕМА_MVP/backend/users/excavator_machine_views.py
