@@ -206,6 +206,10 @@
                 truck_number: payload.truck_number || "",
                 fleet_code: payload.local_fleet_code || "unknown",
                 dump_point_id: payload.dump_point_id || null,
+                rock_type_id: payload.rock_type_id,
+                loading_point: payload.loading_point,
+                loading_horizon: payload.loading_horizon,
+                loading_block: payload.loading_block,
                 dump_point: payload.dump_point_name || "Точка не определена",
                 volume_m3: volumeNumber(payload.local_volume_m3),
                 tonnage: volumeNumber(payload.local_tonnage),
@@ -477,7 +481,17 @@
         return payload;
     }
 
-    function mergeShiftSummary(serverProjection, shift) {
+    // Same scope as completed_face_queryset on the server. An empty coordinate
+    // imposes no filter, and named loading points do not use coordinates.
+    function matchesDumpFace(load, face) {
+        if (face.rockTypeId && String(load.rock_type_id) !== String(face.rockTypeId)) return false;
+        if ((load.loading_point || "") !== (face.loadingPoint || "")) return false;
+        if (face.loadingPoint) return true;
+        return (!face.loadingHorizon || String(load.loading_horizon) === face.loadingHorizon)
+            && (!face.loadingBlock || String(load.loading_block) === face.loadingBlock);
+    }
+
+    function mergeShiftSummary(serverProjection, shift, face) {
         var projection = serverProjection || {};
         var coveredTrips = {};
         var coveredEvents = {};
@@ -494,6 +508,20 @@
         var facts = shift ? loadFacts(shift) : [];
         var cancelledTrips = cancelledServerTrips(shift, facts);
         var removedTrips = new Set();
+        var counts = {};
+        function countAtDump(load, amount) {
+            if (!face || !load.dump_point_id || !matchesDumpFace(load, face)) return;
+            var id = String(load.dump_point_id);
+            counts[id] = (counts[id] || 0) + amount;
+        }
+        if (face) {
+            result.dump_counts = counts;
+            (projection.dump_groups || []).forEach(function (group) {
+                countAtDump(group, group.trip_ids.filter(function (id) {
+                    return !cancelledTrips.has(String(id));
+                }).length);
+            });
+        }
         Object.entries(projection.source_trip_volumes_m3 || {}).forEach(function (entry) {
             var tripId = entry[0];
             if (!cancelledTrips.has(tripId)) return;
@@ -514,6 +542,7 @@
             if (!isCovered && fact.confirmed_version > 0
                 && fact.confirmed_version <= Number(projection.version || 0)) return;
             var direction = cancelled ? -1 : 1;
+            countAtDump(fact, direction);
             result.trip_count = Math.max(0, result.trip_count + direction);
             var volume = volumeNumber(fact.volume_m3);
             if (volume === null) {
@@ -940,10 +969,10 @@
             });
         }
 
-        function shiftSummary(serverProjection, localShiftId) {
+        function shiftSummary(serverProjection, localShiftId, face) {
             return ready().then(function () {
                 var shift = findShift(state, localShiftId || state.current_local_shift_id);
-                return mergeShiftSummary(serverProjection, shift);
+                return mergeShiftSummary(serverProjection, shift, face);
             });
         }
 

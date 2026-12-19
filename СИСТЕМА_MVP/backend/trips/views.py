@@ -630,7 +630,7 @@ EXCAVATOR_SERVICE_WORKER_JS = r"""
 const APP_CONTRACT_VERSION = "pwa-contract-v1";
 const ROLE_CODE = "excavator_operator";
 const CACHE_PREFIX = "excavator-mobile-shell-";
-const CACHE_NAME = "excavator-mobile-shell-v302";
+const CACHE_NAME = "excavator-mobile-shell-v303";
 const APP_SHELL_URL = "/excavator/work/";
 const MANIFEST_URL = "/excavator.webmanifest";
 const PRIVACY_POLICY_PATH = "/company/privacy/";
@@ -640,37 +640,37 @@ const CORE_ASSETS = [
   PRIVACY_POLICY_URL,
   "/static/portal/css/portal-shell-v5.css?v=7",
   "/static/portal/js/portal-shell-v5.js",
-  "/static/js/realtime-client.js?v=__STATIC_ASSET_RELEASE__-excavator-mobile-shell-v302",
+  "/static/js/realtime-client.js?v=__STATIC_ASSET_RELEASE__-excavator-mobile-shell-v303",
   "/static/js/role-readonly.js",
   "/static/css/app.css?v=__STATIC_ASSET_RELEASE__",
   "/static/css/excavator-manual-loading-v1.css?v=4",
-  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v302",
-  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v302",
-  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v302",
-  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v302",
-  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v302",
-  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v302",
-  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v302",
+  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v303",
+  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v303",
+  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v303",
+  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v303",
+  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v303",
+  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v303",
+  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v303",
   "/static/css/mobile-role-login-v1.css",
-  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v302",
-  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v302",
-  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v302",
+  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v303",
+  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v303",
+  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v303",
   "/static/css/excavator-offline-v1.css?v=1",
   "/static/css/native-app-update-v1.css",
   "/static/favicon.ico",
@@ -6722,10 +6722,20 @@ def excavator_work_view(request):
             loading_shift=summary_shift,
         ).exclude(status=TripStatus.CANCELLED)
 
-    shift_trips = list(shift_trip_queryset.values_list('pk', 'volume_m3', 'tonnage'))
-    shift_trip_ids = [trip_id for trip_id, _, _ in shift_trips]
+    shift_trips = list(shift_trip_queryset.values_list(
+        'pk', 'volume_m3', 'tonnage', 'assigned_dump_point_id', 'dump_point_id',
+        'rock_type_id', 'loading_point', 'loading_horizon', 'loading_block', named=True,
+    ))
+    shift_trip_ids = [trip.pk for trip in shift_trips]
     completed_shift_count = len(shift_trips)
-    completed_shift_volume = sum((volume for _, volume, _ in shift_trips if volume is not None), Decimal('0'))
+    completed_shift_volume = sum((t.volume_m3 for t in shift_trips if t.volume_m3 is not None), Decimal('0'))
+    # A shift may return to a previous face offline. Keep the trip IDs for cancellations.
+    dump_groups = defaultdict(list)
+    for trip in shift_trips:
+        dump_groups[(
+            trip.assigned_dump_point_id or trip.dump_point_id, trip.rock_type_id, trip.loading_point,
+            trip.loading_horizon, trip.loading_block,
+        )].append(trip.pk)
     def projection_plan(plan, *, local):
         return {
             'mode': plan['calculation_mode'],
@@ -6746,10 +6756,17 @@ def excavator_work_view(request):
         'version': shift_projection_version,
         'trip_count': completed_shift_count,
         'volume_m3': str(completed_shift_volume),
-        'tonnage': str(sum((tonnage for _, _, tonnage in shift_trips if tonnage is not None), Decimal('0'))),
+        'tonnage': str(sum((t.tonnage for t in shift_trips if t.tonnage is not None), Decimal('0'))),
         'source_trip_ids': shift_trip_ids,
-        'source_trip_volumes_m3': {trip_id: str(volume) if volume is not None else None for trip_id, volume, _ in shift_trips},
-        'source_trip_tonnage': {trip_id: str(tonnage) if tonnage is not None else None for trip_id, _, tonnage in shift_trips},
+        'source_trip_volumes_m3': {t.pk: str(t.volume_m3) if t.volume_m3 is not None else None for t in shift_trips},
+        'source_trip_tonnage': {t.pk: str(t.tonnage) if t.tonnage is not None else None for t in shift_trips},
+        'dump_groups': [
+            {
+                'dump_point_id': dump_id, 'rock_type_id': rock_id, 'loading_point': point,
+                'loading_horizon': horizon, 'loading_block': block, 'trip_ids': ids,
+            }
+            for (dump_id, rock_id, point, horizon, block), ids in dump_groups.items()
+        ],
         'source_event_ids': list(TripClientAction.objects.filter(
             trip_id__in=shift_trip_ids, action_type__in=('truck_loaded', 'free_bucket_loaded'),
         ).values_list('client_action_id', flat=True)),

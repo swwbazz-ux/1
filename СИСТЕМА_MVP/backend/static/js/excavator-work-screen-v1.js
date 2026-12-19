@@ -771,16 +771,36 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         updateApplySettingsState();
     }
 
+    function renderDumpCounts(counts, legacyProjection) {
+        shell.querySelectorAll("[data-eo-dump-target]").forEach(function (target) {
+            var counter = target.querySelector(".eo-dashboard-unload-top small");
+            if (!counter) return;
+            // Keep the original value for an older cached page without dump_groups.
+            if (counter.dataset.serverCount === undefined) counter.dataset.serverCount = counter.textContent;
+            var base = legacyProjection ? Number(counter.dataset.serverCount) : 0;
+            var value = String(Math.max(0, base + (counts[target.dataset.eoDumpTarget] || 0)));
+            if (counter.textContent !== value) counter.textContent = value;
+            counter.setAttribute("aria-label", "Рейсов: " + value);
+        });
+    }
+
     function refreshLocalShiftFact() {
         var active = ledger && ledger.currentShift();
         var fact = shell.querySelector("[data-eo-local-shift-fact]");
         var meta = shell.querySelector("[data-eo-local-shift-fact-meta]");
-        if (!active || !fact) return;
+        if (!active) return;
         var sameShift = active.server_shift_id && shiftProjection
             && String(active.server_shift_id) === String(shiftProjection.shift_id || shell.dataset.eoServerShiftId);
         var basis = sameShift ? shiftProjection : null;
-        return ledger.shiftSummary(basis).then(function (summary) {
+        var faceSnapshot = appliedExcavatorSettingsSnapshot;
+        var face = JSON.parse(faceSnapshot || currentExcavatorSettingsSnapshot());
+        return ledger.shiftSummary(basis, active.local_shift_id, face).then(function (summary) {
             if (!shell.isConnected || summary.local_shift_id !== ledger.currentShift()?.local_shift_id) return;
+            if (faceSnapshot !== appliedExcavatorSettingsSnapshot) return;
+            if (active.status === "open" && summary.dump_counts) {
+                renderDumpCounts(summary.dump_counts, basis && !basis.dump_groups);
+            }
+            if (!fact) return;
             fact.textContent = Number(summary.volume_m3).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " м³";
             if (meta) meta.textContent = summary.trip_count + " маш." + (
                 summary.unknown_volume_trip_count ? " · объём " + summary.unknown_volume_trip_count + " не определён" : ""
@@ -1766,6 +1786,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         syncDumpPointInputs();
         appliedExcavatorSettingsSnapshot = currentExcavatorSettingsSnapshot();
         faceDraftTouched = false;
+        refreshLocalShiftFact();
     }
 
     var settingsApplyButton = shell.querySelector("[data-eo-apply-settings]");

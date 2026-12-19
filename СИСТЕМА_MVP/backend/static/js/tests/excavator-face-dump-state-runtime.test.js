@@ -214,7 +214,8 @@ function createRuntime({refreshResult = true} = {}) {
     const activatedTabs = [];
     const refreshCalls = [];
     const sandbox = {
-        context: {},
+        context: {localRecounts: []},
+        refreshLocalShiftFact() { sandbox.context.localRecounts.push(Array.from(sandbox.context.persistedIds())); },
         guidedStart: false,
         guidedSettingsSaved: null,
         needsFaceConfirmation: () => false,
@@ -334,6 +335,7 @@ test("Saving Face on the phone canonicalizes destination IDs into the persisted 
         active_downtime_reason: "",
     });
 
+    assert.deepEqual(runtime.localRecounts, [["2", "3"]]);
     assert.deepEqual(Array.from(runtime.persistedIds()), ["2", "3"]);
     assert.deepEqual(Array.from(runtime.selectedIds()), ["2", "3"]);
     assertState(runtime.points[0], {
@@ -373,4 +375,30 @@ test("Face state classes own the requested green, yellow and neutral visual cont
         FACE_CSS_SOURCE,
         /\.is-dump-pending-remove\s*\{[^}]*background:\s*rgba\(7,\s*18,\s*23,[^)]+\)[^}]*color:\s*#aab7bd[^}]*box-shadow:\s*none/s
     );
+});
+
+test("local recount replaces the badge once across cached and refreshed screens", () => {
+    const badge = {
+        dataset: {}, textContent: "7",
+        setAttribute(name, value) { this[name] = value; },
+    };
+    const target = {dataset: {eoDumpTarget: "4"}, querySelector(selector) {
+        assert.equal(selector, ".eo-dashboard-unload-top small");
+        return badge;
+    }};
+    const shell = {querySelectorAll(selector) {
+        assert.equal(selector, "[data-eo-dump-target]");
+        return [target];
+    }};
+    const render = vm.runInNewContext(
+        "(" + extractBraceBlock(TEMPLATE_SOURCE, "function renderDumpCounts(", "dump counter") + ")", {shell}
+    );
+    render({4: 1}, true);
+    render({4: 1}, true);
+    assert.equal(badge.textContent, "8");
+    render({4: 8}, false);
+    assert.equal(badge.textContent, "8");
+    assert.equal(badge["aria-label"], "Рейсов: 8");
+    render({7: 2}, false);
+    assert.equal(badge.textContent, "0");
 });

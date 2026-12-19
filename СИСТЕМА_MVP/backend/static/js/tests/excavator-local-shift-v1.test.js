@@ -724,3 +724,66 @@ test('a hard refusal does not block a fresh opening or attach its queued facts t
     assert.equal((await ledger.snapshot()).shifts.length, 2);
     assert.equal((await ledger.getEvent(oldAction.event_id)).local_shift_id, rejected.event_id);
 });
+
+test('dump counters survive offline restart, lost replies and replay for both load paths', async () => {
+    const adapter = memoryAdapter();
+    const ledger = create({adapter});
+    const open = opening();
+    const face = {rockTypeId: '5', loadingHorizon: '125', loadingBlock: '4'};
+    const payload = {rock_type_id: 5, loading_horizon: '125', loading_block: '4', dump_point_id: 4};
+    const normal = load(open, 'normal', 2, open.occurred_at, {payload});
+    const bucket = load(open, 'bucket', 3, open.occurred_at, {payload, event_type: 'excavator.free_bucket.loaded'});
+    const counts = async (storage, projection) => (await storage.shiftSummary(projection, null, face)).dump_counts;
+    await ledger.recordAndQueue(open);
+    await ledger.recordAndQueue(normal);
+    assert.deepEqual(await counts(ledger, null), {4: 1});
+    await ledger.recordAndQueue(bucket);
+    const restarted = create({adapter});
+    assert.deepEqual(await counts(restarted, null), {4: 2});
+    const server = {
+        version: 3, trip_count: 2, source_trip_ids: [71, 72], source_event_ids: ['normal', 'bucket'],
+        source_trip_volumes_m3: {71: '49.4', 72: '49.4'},
+        dump_groups: [{...payload, trip_ids: [71, 72]}],
+    };
+    // A snapshot can arrive before either receipt, or after both.
+    assert.deepEqual(await counts(restarted, server), {4: 2});
+    for (const [event, id] of [[normal, 71], [bucket, 72]]) {
+        const receipt = {status: 'accepted', server_ids: {trip_id: id}, version: 3};
+        await restarted.confirm(event, receipt);
+        await restarted.confirm(event, {...receipt, status: 'deduplicated'});
+        assert.deepEqual(await counts(restarted, server), {4: 2});
+        assert.deepEqual(await counts(restarted, {version: 2, dump_groups: []}), {4: 2});
+    }
+    assert.deepEqual(await counts(restarted, {...server, source_event_ids: []}), {4: 2});
+    const cancel = {...load(open, 'undo', 4, open.occurred_at), trip_id: 72,
+        event_type: 'excavator.trip.loaded.cancelled', payload: {source_load_event_id: 'bucket'}};
+    await restarted.recordAndQueue(cancel);
+    assert.deepEqual(await counts(restarted, server), {4: 1});
+    assert.deepEqual(await counts(restarted, null), {4: 1});
+    await restarted.refuse(cancel, {status: 'conflict'});
+    assert.deepEqual(await counts(restarted, server), {4: 2});
+});
+
+test('dump counts are scoped to applied face, rock, dump and shift, with rejected loads excluded', async () => {
+    const ledger = create({adapter: memoryAdapter()});
+    const open = opening();
+    const face = {rockTypeId: '5', loadingHorizon: '125', loadingBlock: '4'};
+    const payload = {rock_type_id: '5', loading_horizon: '125', loading_block: '4', dump_point_id: 4};
+    const snapshot = {trip_count: 2, source_trip_ids: [1, 2], dump_groups: [
+        {...payload, trip_ids: [1]}, {...payload, dump_point_id: 8, loading_point: 'P', trip_ids: [2]},
+    ]};
+    await ledger.recordAndQueue(open);
+    for (const [idx, changes] of [{}, {dump_point_id: 7}, {rock_type_id: '6'}, {loading_block: '8'},
+        {loading_horizon: '70'}, {loading_point: 'P'}, {loading_point: 'Q'}].entries()) {
+        await ledger.recordAndQueue(load(open, 'load-' + idx, idx + 2, open.occurred_at, {payload: {...payload, ...changes}}));
+    }
+    const rejected = load(open, 'invalid', 10, open.occurred_at, {payload});
+    await ledger.recordAndQueue(rejected);
+    await ledger.refuse(rejected, {status: 'invalid'});
+    const current = await ledger.shiftSummary(snapshot, null, face);
+    assert.equal(current.trip_count, 9);
+    assert.deepEqual(current.dump_counts, {4: 2, 7: 1});
+    assert.deepEqual((await ledger.shiftSummary(snapshot, null, {...face, loadingPoint: 'P'})).dump_counts, {4: 1, 8: 1});
+    assert.deepEqual((await ledger.shiftSummary(snapshot, null, {...face, rockTypeId: '6'})).dump_counts, {4: 1});
+    assert.deepEqual((await ledger.shiftSummary(null, 'another-shift', face)).dump_counts, {});
+});

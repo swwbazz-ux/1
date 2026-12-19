@@ -3990,6 +3990,18 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         self.assertEqual(response.context['shift_fact_meta'], '4 маш.')
         dump_card = next(card for card in response.context['dump_cards'] if card['point'] == self.dump_point)
         self.assertEqual(dump_card['completed_count'], 3)
+        projection = response.context['offline_shift_projection']
+        groups = projection['dump_groups']
+        self.assertCountEqual(
+            [pk for group in groups for pk in group['trip_ids']], projection['source_trip_ids'],
+        )
+        self.assertCountEqual([
+            (g['dump_point_id'], g['rock_type_id'], g['loading_point'], g['loading_horizon'],
+             g['loading_block'], len(g['trip_ids'])) for g in groups
+        ], [
+            (self.dump_point.pk, self.rock.pk, '', '75', '52', 3),
+            (self.dump_point.pk, self.rock.pk, '', '90', '60', 1),
+        ])
 
     def test_excavator_shift_action_opens_shift_when_none_is_open(self):
         EmployeeShift.objects.filter(employee=self.operator, closed_at__isnull=True).update(closed_at=timezone.now())
