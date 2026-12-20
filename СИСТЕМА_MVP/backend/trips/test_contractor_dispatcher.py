@@ -93,6 +93,25 @@ class ContractorBoardTests(TestCase):
     def preview_url(self, org):
         return reverse('system_admin_contractor_preview', args=[org.pk])
 
+    def test_preview_links_in_organization_list_without_edit_or_pin_lookup(self):
+        url = reverse('system_admin_reference_detail', args=['contractor-organizations'])
+        blocked = ContractorOrganization.objects.create(name='Без допуска', is_active=False)
+        with patch('users.contractor_board_access.board_pin_card') as pin_card:
+            page = self.admin_client.get(url)
+            pin_card.assert_not_called()
+        self.assertNotContains(page, 'id="contractor-board-pin"')
+        self.assertContains(page, 'Посмотреть глазами подрядчика', count=2)
+        self.assertNotContains(page, self.preview_url(blocked))
+        html = page.content.decode()
+        for org in (self.org, self.other):
+            row = html.split(f'id="reference-record-{org.pk}"', 1)[1].split('</article>', 1)[0]
+            self.assertIn(f'href="{self.preview_url(org)}"', row)
+            self.assertIn('target="_blank" rel="noopener noreferrer"', row)
+            self.assertIn(f'href="{self.card_url(org)}"', row)
+        filtered = self.admin_client.get(url, {'q': 'Запад'})
+        self.assertContains(filtered, self.preview_url(self.other))
+        self.assertNotContains(filtered, self.preview_url(self.org))
+
     def test_admin_preview_matches_pin_board_and_keeps_two_tabs_separate(self):
         session_key = self.admin_client.session.session_key
         url = self.preview_url(self.org)
@@ -158,7 +177,9 @@ class ContractorBoardTests(TestCase):
         self.assertEqual(self.admin_client.get(url).status_code, 200)
         self.org.contract_valid_until = self.today - timedelta(days=1)
         self.org.save()
-        self.assertNotContains(self.admin_client.get(self.card_url(self.org)), 'Посмотреть глазами подрядчика')
+        page = self.admin_client.get(self.card_url(self.org))
+        self.assertNotContains(page, url)
+        self.assertContains(page, self.preview_url(self.other))
         for headers in ({}, {'X-Contractor-Board': 'refresh'}):
             self.assertEqual(self.admin_client.get(url, headers=headers).status_code, 403)
         other_url = self.preview_url(self.other)

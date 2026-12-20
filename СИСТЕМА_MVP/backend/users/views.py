@@ -3188,15 +3188,14 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
     active_total = count_queryset.filter(is_active=True).count() if hasattr(model, 'is_active') else count_queryset.count()
     inactive_total = count_queryset.filter(is_active=False).count() if hasattr(model, 'is_active') else 0
 
-    board_card = None
-    if (
-        reference_code == 'contractor-organizations' and selected_record
+    can_preview_contractors = (
+        reference_code == 'contractor-organizations'
         and not getattr(request, 'observer_mode', False) and role_session_state(request, access)['is_active']
-    ):
+    )
+    board_card = None
+    if can_preview_contractors and selected_record:
         board_card = board_pin_card(request, selected_record, pin_error)
         board_card['action_url'] = reference_detail_redirect_url(selected_record.id) + '#contractor-board-pin'
-        if selected_record.is_valid_on():
-            board_card['preview_url'] = reverse('system_admin_contractor_preview', args=[selected_record.pk])
 
     pin_card = None
     if (
@@ -3228,6 +3227,7 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
             'selected_record': selected_record,
             'machine_pin': pin_card,
             'board_pin': board_card,
+            'can_preview_contractors': can_preview_contractors,
             'show_equipment_delete': show_equipment_delete,
             'equipment_archive': equipment_archive,
             'selected_archived': selected_archived,
