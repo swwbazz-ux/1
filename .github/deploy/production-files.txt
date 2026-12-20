@@ -1,14 +1,1 @@
-СИСТЕМА_MVP/backend/reports/asu_preview.py
-СИСТЕМА_MVP/backend/reports/hourly_max.py
-СИСТЕМА_MVP/backend/reports/urls.py
 СИСТЕМА_MVP/backend/reports/views.py
-СИСТЕМА_MVP/backend/static/css/dispatcher-hourly-max-v1.css
-СИСТЕМА_MVP/backend/static/css/dispatcher-report-slots-v1.css
-СИСТЕМА_MVP/backend/static/js/dispatcher-asu-preview-v1.js
-СИСТЕМА_MVP/backend/static/js/dispatcher-hourly-max-v1.js
-СИСТЕМА_MVP/backend/static/js/dispatcher-report-period-v1.js
-СИСТЕМА_MVP/backend/templates/includes/dispatcher_realtime.js
-СИСТЕМА_MVP/backend/templates/reports/dispatcher_asu_preview.html
-СИСТЕМА_MVP/backend/templates/reports/dispatcher_hourly_max.html
-СИСТЕМА_MVP/backend/templates/reports/dispatcher_reports.html
-СИСТЕМА_MVP/backend/templates/reports/dispatcher_shift_report.html

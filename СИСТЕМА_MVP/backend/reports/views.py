@@ -2,7 +2,7 @@ import json
 import mimetypes
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -89,12 +89,13 @@ from .driver_rating_scope_membership import (
 from .forms import PilotFeedbackForm
 from .management_shift_history import build_live_fleet, build_shift_history
 from .management_overview_hours import equipment_hour_breakdown
-from .hourly_grid import build_hourly_grid, hourly_grid_payload
+from .hourly_grid import GRID_STATUSES, build_hourly_grid, hourly_grid_payload
 from .hourly_max import build_hourly_max
 from .dispatcher_shift_forms import (
     build_dispatcher_shift_report,
     build_shift_report_workbook,
     load_shift_trips,
+    shift_trip_filter,
 )
 from .models import PilotFeedback, RatingPeriod, ReportTemplate, ReportType
 from .rating_tv import (
@@ -3475,17 +3476,37 @@ def _full_report_tiles(filters, trips, volume_total, active_templates, hourly_gr
     return report_tiles, missing_transport_count
 
 
+def _dispatcher_grid_totals(filters):
+    """Та же выборка, что в часовой сетке, без загрузки всех рейсов и построения таблицы."""
+    day, shift = filters['date'], filters['shift_type']
+    if shift:
+        period = shift_trip_filter(day, shift)
+    else:
+        period = shift_trip_filter(day, ShiftType.DAY) | shift_trip_filter(day, ShiftType.NIGHT)
+    totals = Trip.objects.filter(period, status__in=GRID_STATUSES).aggregate(
+        trips=Count('pk'), excavators=Count('excavator_id', distinct=True), volume=Sum('volume_m3'),
+    )
+    # В заголовке сетки Math.round округляет общий объём до целых м³.
+    volume = (totals['volume'] or Decimal('0')).to_integral_value(rounding=ROUND_HALF_UP)
+    return totals['trips'], totals['excavators'], volume
+
+
 def dispatcher_reports_context(request, access):
     filters = dispatcher_mining_filters(request)
-    trips = list(dispatcher_mining_trip_queryset(filters))
-    volume_total = decimal_total(trip.volume_m3 for trip in trips)
+    if access.role.code == 'dispatcher':
+        trip_count, excavator_count, volume_total = _dispatcher_grid_totals(filters)
+    else:
+        trips = list(dispatcher_mining_trip_queryset(filters))
+        trip_count = len(trips)
+        excavator_count = len({trip.excavator_id for trip in trips if trip.excavator_id})
+        volume_total = decimal_total(trip.volume_m3 for trip in trips)
     active_templates = list(ReportTemplate.objects.filter(is_active=True).order_by('name')[:8])
     hourly_grid_tile = {
         'title': 'Часовая сетка смены',
         'kind': 'shift-hourly-grid',
-        'status': 'ok' if trips else 'risk',
-        'primary': f'{len(trips)} рейс.',
-        'secondary': f'{len({trip.excavator_id for trip in trips if trip.excavator_id})} экск. / {format_volume(volume_total)} м³',
+        'status': 'ok' if trip_count else 'risk',
+        'primary': f'{trip_count} рейс.',
+        'secondary': f'{excavator_count} экск. / {format_volume(volume_total)} м³',
         'readiness': 'Вся смена на одном экране: часы, парки машин, точки разгрузки и простои',
         'view_url': reverse('dispatcher_shift_hourly_grid'),
         'export_url': reverse('dispatcher_shift_hourly_export'),
@@ -3536,7 +3557,7 @@ def dispatcher_reports_context(request, access):
             'danger': sum(1 for tile in report_tiles if tile['status'] == 'danger'),
             'templates': len(active_templates),
             'volume': format_volume(volume_total),
-            'trips': len(trips),
+            'trips': trip_count,
             'transport_missing': missing_transport_count,
         },
         'report_tiles': report_tiles,

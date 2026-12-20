@@ -19,6 +19,7 @@ from shifts.services import shift_plan_totals_for_dates
 from trips.models import Trip, TripClientAction, TripStatus
 from users.models import Employee, EmployeeAccess, Role
 
+from .hourly_grid import build_hourly_grid
 from .shift_analytics import (
     build_excavator_dynamics,
     build_shift_analytics,
@@ -378,6 +379,44 @@ class ReportSemanticsRegressionTests(TestCase):
         self.assertEqual(context['carryover_trip_count'], 1)
         self.assertEqual(context['daily_carryover_trip_count'], 1)
         self.assertEqual(context['open_mechanic_downtime_count'], 1)
+
+    def test_dispatcher_grid_tile_counts_the_same_trips_as_each_open_grid(self):
+        night = self.event_at + timedelta(hours=10)
+        shift = EmployeeShift.objects.create(
+            employee=self.employee, equipment=self.excavator, shift_type='night', opened_at=night,
+        )
+
+        def trip(status, at, volume, loading_shift=None):
+            item = Trip.objects.create(
+                truck=self.truck, excavator=self.excavator, rock_type=self.rock, dump_point=self.dump_point,
+                status=status, volume_m3=Decimal(volume), loading_shift=loading_shift,
+                completed_at=at if status == TripStatus.COMPLETED else None,
+            )
+            Trip.objects.filter(pk=item.pk).update(created_at=at)
+
+        trip(TripStatus.COMPLETED, self.event_at, '50')
+        trip(TripStatus.COMPLETED, night, '51')
+        trip(TripStatus.UNCONTROLLED, night + timedelta(hours=1), '52', shift)
+        trip(TripStatus.CANCELLED, night + timedelta(hours=2), '100', shift)
+        trip(TripStatus.LOADED_WAITING_UNLOAD, night + timedelta(hours=6), '53.50', shift)
+        trip(TripStatus.COMPLETED, self.event_at + timedelta(days=1), '100')
+        totals = {}
+        for kind in ('day', 'night'):
+            grid = build_hourly_grid(self.selected_date, kind)
+            totals[kind] = (grid['trips'], grid['volume'])
+        self.assertEqual(totals, {'day': (1, Decimal('50')), 'night': (3, Decimal('156.50'))})
+
+        for kind, count, value in (('day', 1, 50), ('night', 3, 157), ('', 4, 207)):
+            with self.subTest(shift=kind):
+                request = RequestFactory().get('/dispatcher/reports/', {
+                    'date': self.selected_date.isoformat(), 'shift_type': kind,
+                })
+                context = dispatcher_reports_context(request, self.access)
+                tile = context['report_tiles'][0]
+                self.assertEqual(tile['primary'], f'{count} рейс.')
+                self.assertEqual(tile['secondary'], f'1 экск. / {value} м³')
+                self.assertEqual(context['kpis']['trips'], count)
+                self.assertEqual(context['kpis']['volume'], str(value))
 
     def test_dispatcher_report_with_fact_and_no_plan_is_ready_not_critical(self):
         Trip.objects.create(
