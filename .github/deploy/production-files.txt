@@ -1,1 +1,1 @@
-СИСТЕМА_MVP/backend/core/offline_sync.py
+СИСТЕМА_MVP/backend/deploy/data_updates/repair_driver_load_credit_20261220.py
