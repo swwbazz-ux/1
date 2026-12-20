@@ -184,7 +184,7 @@ from .dispatcher_downtime_projection import (
 from .dispatcher_downtime_commands import (
     execute_dispatcher_close_downtime as _execute_dispatcher_close_downtime,
 )
-from .dispatcher_excavator_report import dispatcher_excavator_report
+from .dispatcher_excavator_report import dispatcher_excavator_report, truck_report_from_trips
 from .dispatcher_equipment_commands import (
     execute_dispatcher_equipment_settings as _execute_dispatcher_equipment_settings,
 )
@@ -2248,7 +2248,7 @@ def build_dispatcher_dashboard_context(
             return card_report_with_downtimes(complex_report, equipment)
         return dispatcher_card_shift_report(equipment, 'Экскаватор')
 
-    def dispatcher_card_shift_report(equipment, equipment_kind):
+    def dispatcher_card_shift_report(equipment, equipment_kind, *, plan=None):
         """Отчёт карточки: рейсы и простои текущей смены самой техники."""
         compact_truck = (
             equipment and equipment_kind == 'Самосвал'
@@ -2264,6 +2264,14 @@ def build_dispatcher_dashboard_context(
             else:
                 start = shift.opened_at if shift else production_shift_start
                 end = dashboard_now if shift else min(dashboard_now, production_shift_end)
+            if include_excavator_report and not tablet_master and not is_mining_master_reporting_period:
+                return {'truck_shift': truck_report_from_trips(
+                    equipment, trips, plan=plan, start=start, end=end, now=dashboard_now,
+                    has_driver_shift=bool(shift), format_number=format_dispatcher_plan_number,
+                    downtime_events=shifts_downtime_events[equipment.id]
+                    if shift and shifts_downtime_events is not None else None,
+                )}
+            # Вне общего пульта сохраняем компактный отчёт, в том числе офлайн на планшете мастера.
             destinations = {}
             rows = []
             completed_count = 0
@@ -2354,7 +2362,8 @@ def build_dispatcher_dashboard_context(
             Trip.objects
             .filter(scope)
             .exclude(status=TripStatus.CANCELLED)
-            .select_related('truck', 'excavator', 'rock_type', 'dump_point', 'actual_dump_point', 'assigned_dump_point')
+            .select_related('truck', 'excavator', 'rock_type', 'dump_point', 'actual_dump_point',
+                            'assigned_dump_point', 'driver_control_shift')
         )
         if full_timeline:
             return sorted(
@@ -3366,7 +3375,7 @@ def build_dispatcher_dashboard_context(
                 ) if equipment else None,
                 employee_presence_label=employee_presence_label,
                 details=details,
-                shift_report=dispatcher_card_shift_report(equipment, 'Самосвал'),
+                shift_report=dispatcher_card_shift_report(equipment, 'Самосвал', plan=tile.get('plan')),
                 plan=tile.get('plan'),
                 downtime=downtime,
             )
@@ -3441,7 +3450,7 @@ def build_dispatcher_dashboard_context(
                     excavator_options=manual_trip_excavators,
                 ),
                 details=details,
-                shift_report=dispatcher_card_shift_report(equipment, 'Самосвал'),
+                shift_report=dispatcher_card_shift_report(equipment, 'Самосвал', plan=tile.get('plan')),
                 plan=tile.get('plan'),
                 downtime=downtime,
             )

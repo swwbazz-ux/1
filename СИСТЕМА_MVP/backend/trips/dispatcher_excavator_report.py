@@ -1,11 +1,11 @@
-"""Отгрузки одного экскаватора за производственную смену диспетчерского пульта."""
+"""Общий сменный отчёт экскаватора и самосвала на диспетчерском пульте."""
 
 from collections import Counter, defaultdict
 from decimal import Decimal
 
 from django.db.models.functions import Coalesce
 
-from .dispatcher_dashboard_projection import dispatcher_equipment_sort_key
+from .dispatcher_dashboard_projection import dispatcher_complex_label, dispatcher_equipment_sort_key
 from .dispatcher_downtime_projection import (
     dispatcher_downtime_timeline, format_dispatcher_datetime, format_dispatcher_downtime_duration,
 )
@@ -13,13 +13,11 @@ from .manual_loading import dispatcher_dump_card_deadline
 from .models import OPEN_TRIP_STATUSES, TripStatus
 
 
-def _truck_totals(truck, trips, points, format_number):
+def _group_totals(trips, points, format_number):
     counts = Counter(row['destination'] for row in trips)
     durations = [row['travel_seconds'] for row in trips if row['travel_seconds'] is not None]
     volumes = [row['volume_m3'] for row in trips if row['volume_m3'] is not None]
     return {
-        'id': truck.pk,
-        'truck': truck.garage_number,
         'counts': [counts[name] for name, _ in points],
         'total': len(trips),
         'completed': sum(row['status_code'] == TripStatus.COMPLETED for row in trips),
@@ -53,7 +51,35 @@ def dispatcher_excavator_report(equipment, loads, *, plan, start, end, now, open
 def excavator_report_from_trips(equipment, trips, *, plan, start, end, now, open_shifts, format_number,
                                 downtime_events=None):
     """Общий отчёт по уже отобранным рейсам одного экскаватора, от новых к старым."""
-    by_truck = defaultdict(list)
+    return _equipment_report(
+        equipment, trips, plan=plan, start=start, end=end, now=now, format_number=format_number,
+        open_shifts=open_shifts, downtime_events=downtime_events, for_truck=False,
+    )
+
+
+def truck_report_from_trips(equipment, trips, *, plan, start, end, now, has_driver_shift, format_number,
+                            downtime_events=None, own_excavator_ids=None):
+    """На самосвале строки матрицы — комплексы, а факт плана считается по разгрузкам."""
+    report = _equipment_report(
+        equipment, trips, plan=plan, start=start, end=end, now=now, format_number=format_number,
+        open_shifts={equipment.pk} if has_driver_shift else set(), downtime_events=downtime_events,
+        for_truck=True, own_excavator_ids=own_excavator_ids,
+    )
+    # В разрезе точек отдельно доступны все рейсы и только фактические разгрузки.
+    completed = Counter(row['destination'] for row in report['trips'] if row['status_code'] == TripStatus.COMPLETED)
+    report.update(
+        has_driver_shift=has_driver_shift, master_period=False, completed_count=report['completed'],
+        route_points=report['destinations'],
+        destinations=[{'label': name, 'count': count}
+                      for name, count in sorted(completed.items(), key=lambda pair: (-pair[1], pair[0]))],
+    )
+    return report
+
+
+def _equipment_report(equipment, trips, *, plan, start, end, now, format_number, open_shifts, downtime_events,
+                      for_truck, own_excavator_ids=None):
+    groups = defaultdict(list)
+    aliases = {}
     destinations = Counter()
     rock_counts = Counter()
     rock_volumes = Counter()
@@ -77,8 +103,6 @@ def excavator_report_from_trips(equipment, trips, *, plan, start, end, now, open
             deadline = dispatcher_dump_card_deadline(trip, has_driver_shift=trip.truck_id in open_shifts)
             moving = deadline is None or deadline > now
         row = {
-            'truck_id': trip.truck_id,
-            'truck': trip.truck.garage_number,
             'loaded': format_dispatcher_datetime(trip.loaded_at or trip.created_at),
             'recorded_only': not trip.loaded_at,
             'unloaded': format_dispatcher_datetime(trip.completed_at) if done else '',
@@ -93,18 +117,39 @@ def excavator_report_from_trips(equipment, trips, *, plan, start, end, now, open
             'status': 'В пути' if moving else 'Разгружен' if done else 'Без подтверждения',
             'status_code': trip.status,
         }
-        by_truck[trip.truck].append(row)
+        if for_truck:
+            if own_excavator_ids is not None and trip.excavator_id not in own_excavator_ids:
+                label = aliases.setdefault(trip.excavator_id, f'Сторонний {len(aliases) + 1}')
+            else:
+                label = dispatcher_complex_label(trip.excavator)
+            row.update(
+                excavator=label, tonnage=trip.tonnage,
+                load_order=trip.loaded_at.timestamp() if trip.loaded_at else None,
+                unload_order=trip.completed_at.timestamp() if done and trip.completed_at else None,
+            )
+            groups[trip.excavator].append(row)
+        else:
+            row.update(truck_id=trip.truck_id, truck=trip.truck.garage_number)
+            groups[trip.truck].append(row)
         rows.append(row)
 
     points = destinations.most_common()
-    fleet = [
-        _truck_totals(truck, by_truck[truck], points, format_number)
-        for truck in sorted(by_truck, key=dispatcher_equipment_sort_key)
-    ]
+    fleet = []
+    for unit in sorted(groups, key=dispatcher_equipment_sort_key):
+        items = groups[unit]
+        group = _group_totals(items, points, format_number)
+        if for_truck:
+            # Локальный номер строки не раскрывает идентификатор сторонней техники.
+            group.update(id=len(fleet) + 1, excavator=items[0]['excavator'])
+            for item in items:
+                item['origin_id'] = group['id']
+        else:
+            group.update(id=unit.pk, truck=unit.garage_number)
+        fleet.append(group)
     for row in rows:
         row['volume'] = format_number(row.pop('volume_m3'))
         del row['travel_seconds']
-    # План привязан к смене машиниста. Её границы могут отличаться от смены на доске.
+    # Границы смены машиниста или водителя могут отличаться от смены на доске.
     gap = None
     if plan and plan['has_plan']:
         gap = plan['value'] - plan['fact_value']
@@ -114,7 +159,7 @@ def excavator_report_from_trips(equipment, trips, *, plan, start, end, now, open
         'started': format_dispatcher_datetime(start),
         'ended': format_dispatcher_datetime(end),
         'trips': rows,
-        'trucks': fleet,
+        ('origins' if for_truck else 'trucks'): fleet,
         'completed': sum(truck['completed'] for truck in fleet),
         'in_transit': sum(truck['in_transit'] for truck in fleet),
         'destinations': [{'label': name, 'count': count} for name, count in points],

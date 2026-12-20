@@ -519,6 +519,10 @@ class ContractorBoardTests(TestCase):
         self.assertFalse(DowntimeEvent.objects.filter(ended_at__isnull=False).exists())
         self.assertEqual(Trip.objects.count(), 3)
 
+    def embedded_cards(self, page):
+        payload = page.content.decode().split('id="gd-equipment-cards-data"', 1)[1]
+        return json.loads(payload.split('>', 1)[1].split('</script>', 1)[0])
+
     def test_excavator_report_matches_dispatcher_for_owned_trucks_and_preview(self):
         from .views import format_dispatcher_plan_number
 
@@ -541,8 +545,7 @@ class ContractorBoardTests(TestCase):
             for client, url in ((self.client, self.url), (self.admin_client, self.preview_url(self.org))):
                 for headers in ({}, {'X-Contractor-Board': 'refresh'}):
                     page = client.get(url, headers=headers)
-                    payload = page.content.decode().split('id="gd-equipment-cards-data"', 1)[1]
-                    cards = json.loads(payload.split('>', 1)[1].split('</script>', 1)[0])
+                    cards = self.embedded_cards(page)
                     report = cards[f'complex-equipment-{self.a.pk}']['shift_report']
                     self.assertEqual(report, {'excavator_shift': expected})
                     self.assertContains(page, 'С-183')
@@ -551,6 +554,149 @@ class ContractorBoardTests(TestCase):
                     self.assertNotIn('Скрытый комментарий', str(cards))
         self.assertEqual(expected['trucks'][0]['counts'], [1, 1])
         self.assertEqual(expected['volume'], '60')
+
+    def own_truck_shift(self):
+        self.truck.is_own = False
+        self.truck.contractor_organization = self.org
+        self.truck.garage_number = '117'
+        self.truck.save()
+        return EmployeeShift.objects.create(
+            employee=self.employee, equipment=self.truck, shift_type=self.period.shift_type,
+            workplace_code='driver', opened_at=self.start, plan_status='assigned',
+            plan_calculation_mode='trips', plan_value=4,
+        )
+
+    def test_truck_report_matches_dispatcher_for_pin_preview_and_refresh(self):
+        from .views import get_operational_state_version
+
+        shift = self.own_truck_shift()
+        HaulAssignment.objects.create(excavator=self.a, truck=self.truck, status='accepted')
+        done = self.load(self.shift, 24)
+        done.driver, done.unloading_shift = self.employee, shift
+        done.assigned_dump_point = done.dump_point
+        done.actual_dump_point = DumpPoint.objects.create(name='Склад 12')
+        done.completed_at = done.loaded_at + timedelta(minutes=14)
+        done.save()
+        moving = self.load(self.shift, 30, status=TripStatus.LOADED_WAITING_UNLOAD)
+        moving.driver_control_shift = shift
+        moving.driver_participation_recorded = True
+        moving.loaded_at = self.now - timedelta(minutes=2)
+        moving.save()
+        self.downtime(shift, 'Ожидание разгрузки')
+        key = str(self.truck.pk)
+        with patch('trips.contractor_dispatcher.timezone.now', return_value=self.now):
+            response = self.admin_client.get(
+                reverse('dispatcher_equipment_detail', args=['equipment', self.truck.pk]),
+                {'state_version': get_operational_state_version()},
+                HTTP_ACCEPT='application/json', HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            )
+            self.assertEqual(response.status_code, 200)
+            internal = response.json()['card']
+            for client, url in ((self.client, self.url), (self.admin_client, self.preview_url(self.org))):
+                for headers in ({}, {'X-Contractor-Board': 'refresh'}):
+                    page = client.get(url, headers=headers)
+                    card = self.embedded_cards(page)[key]
+                    self.assertEqual(card['shift_report'], internal['shift_report'])
+                    self.assertEqual(card['plan']['progress_percent'], 25)
+                    self.assertEqual(card['downtime']['reason'], 'Ожидание разгрузки')
+                    self.assertNotIn('event_id', card['downtime'])
+                    for field in ('employee', 'manual_trip', 'trip_history_url', 'shift', 'settings'):
+                        self.assertNotIn(field, card)
+                    self.assertNotContains(page, self.employee.phone)
+                    self.assertNotIn('Скрытый комментарий', str(card))
+        report = internal['shift_report']['truck_shift']
+        self.assertEqual((report['completed'], report['in_transit'], report['volume']), (1, 1, '54'))
+        self.assertEqual(report['origins'][0]['counts'], [1, 1])
+        self.assertEqual(report['origins'][0]['average'], '14 мин')
+        self.assertEqual(report['destinations'], [{'label': 'Склад 12', 'count': 1}])
+        self.assertEqual(report['trips'][1]['assigned'], done.dump_point.name)
+        self.assertEqual(report['downtimes']['total'], '27 мин')
+
+    def test_truck_garage_hides_foreign_complex_and_excludes_unrelated_shifts(self):
+        shift = self.own_truck_shift()
+        outsider = self.person(self.other, '+79990000906')
+        for amount, driver, status in (
+            (24, self.employee, TripStatus.COMPLETED), (60, outsider, TripStatus.COMPLETED),
+            (15, self.employee, TripStatus.CANCELLED),
+        ):
+            trip = self.load(self.other_shift, amount, status=status)
+            trip.rock_type = RockType.objects.get_or_create(name='Вскрыша')[0]
+            trip.unloading_shift, trip.driver = shift, driver
+            trip.completed_at = trip.loaded_at + timedelta(minutes=15)
+            trip.save()
+        self.downtime(shift, 'Ожидание погрузки')
+        shift.closed_at = self.now - timedelta(minutes=7)
+        shift.save()
+        cards = board_context(self.org, self.now)['dispatcher_dashboard']['equipment_cards']
+        key = str(self.truck.pk)
+        report = cards[key]['shift_report']['truck_shift']
+        self.assertEqual(report['volume'], '24')
+        self.assertEqual(report['origins'][0]['excavator'], 'Сторонний 1')
+        self.assertEqual(report['trips'][0]['excavator'], 'Сторонний 1')
+        self.assertNotIn('802', str(report['origins']))
+        self.assertNotIn('excavator_id', report['trips'][0])
+        self.assertEqual(report['downtimes']['total'], '20 мин')
+        self.assertFalse(cards[key]['downtime'])
+        self.truck.contractor_organization = self.other
+        self.truck.save()
+        self.assertNotIn(key, board_context(self.org, self.now)['dispatcher_dashboard']['equipment_cards'])
+        new_card = board_context(self.other, self.now)['dispatcher_dashboard']['equipment_cards'][key]
+        self.assertFalse(new_card['shift_report']['truck_shift']['has_driver_shift'])
+        self.assertEqual(new_card['shift_report']['truck_shift']['volume'], '99')  # Только собственная погрузка.
+        self.assertNotIn('Ожидание погрузки', str(new_card))
+        self.assertIsNone(new_card['plan']['progress_percent'])
+
+    def test_truck_transfer_does_not_move_previous_drivers_work_to_new_pin(self):
+        shift = self.own_truck_shift()
+        trip = self.load(self.shift, 24)
+        trip.driver, trip.unloading_shift = self.employee, shift
+        trip.actual_dump_point = DumpPoint.objects.create(name='Старый маршрут')
+        trip.completed_at = trip.loaded_at + timedelta(minutes=11)
+        trip.save()
+        self.downtime(shift, 'Старый простой')
+        second = Client()
+        self.sign_in(second, self.other_pin)
+        key = str(self.truck.pk)
+        with patch('trips.contractor_dispatcher.timezone.now', return_value=self.now):
+            page = self.client.get(self.url)
+            old_card = self.embedded_cards(page)[key]
+            self.assertIn('Старый маршрут', str(old_card))
+            self.assertIn('Старый простой', str(old_card))
+            self.truck.contractor_organization = self.other
+            self.truck.save()
+            headers = {'X-Contractor-Board': 'refresh'}
+            previous = self.client.get(self.url, headers=headers)
+            self.assertNotIn(key, self.embedded_cards(previous))
+            for client, url in ((second, self.url), (self.admin_client, self.preview_url(self.other))):
+                page = client.get(url, headers=headers)
+                cards = self.embedded_cards(page)
+                self.assertIn(key, cards)
+                self.assertNotIn('Старый маршрут', str(cards))
+                self.assertNotIn('Старый простой', str(cards))
+                self.assertNotContains(page, self.employee.phone)
+
+    def test_only_master_and_deputy_need_the_compact_truck_dialog(self):
+        from django.template.loader import render_to_string
+
+        for flags, compact in (
+            ({}, False), ({'contractor_dispatcher_viewer': True}, False), ({'mining_master_tablet': True}, True),
+            ({'deputy_dispatcher_viewer': True}, True), ({'mining_master_mobile_enabled': True}, True),
+        ):
+            html = render_to_string('trips/includes/dispatcher_equipment_detail.html', flags)
+            self.assertEqual('data-gd-truck-shift-dialog' in html, compact)
+            if not compact:
+                self.assertIn('data-gd-excavator-shift', html)
+
+    def test_parked_truck_without_driver_shows_only_own_excavator_loads(self):
+        self.truck.is_own = False
+        self.truck.contractor_organization = self.org
+        self.truck.save()
+        card = board_context(self.org, self.now)['dispatcher_dashboard']['equipment_cards'][str(self.truck.pk)]
+        report = card['shift_report']['truck_shift']
+        self.assertFalse(report['has_driver_shift'])
+        self.assertEqual(report['volume'], '36')
+        self.assertEqual([row['excavator'] for row in report['trips']], ['K-501'])
+        self.assertNotIn('Чужой ремонт', str(card))
 
     def test_excavator_report_groups_outside_trucks_without_revealing_their_identity(self):
         second = self.load(self.shift, 12)

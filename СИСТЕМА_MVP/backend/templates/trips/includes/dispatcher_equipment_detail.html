@@ -134,6 +134,7 @@
                 </div>
 
                 <div class="gd-detail-col gd-detail-col-work">
+{% if mining_master_mobile_enabled or mining_master_tablet or deputy_dispatcher_viewer %}
                     <section class="gd-truck-shift" data-gd-truck-shift hidden{% if access.role.code == 'dispatcher' %} data-compare-trips{% endif %}>
                         <header class="gd-truck-shift-heading">
                             <h3>Текущая смена</h3>
@@ -189,6 +190,7 @@
                             </section>
                         </dialog>
                     </section>
+{% endif %}
 {% if not deputy_dispatcher_viewer and not contractor_dispatcher_viewer %}
 {% if not mining_master_mobile_enabled %}
                     <button class="gd-face-toggle" type="button" data-gd-face-toggle aria-controls="gd-face-editor" aria-expanded="true" hidden>

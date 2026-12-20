@@ -500,7 +500,7 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-truc
     margin-top: 6px;
 }
 
-body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-truck-chips > span {
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-truck-chips > :is(span, button) {
     display: inline-grid;
     place-items: center;
     min-width: 40px;
@@ -513,6 +513,20 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-truc
     font-size: 14px;
     font-weight: 900;
     font-variant-numeric: tabular-nums;
+}
+
+body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-truck-chips > button {
+    color: var(--gd-cyan, #20aaca);
+    cursor: pointer;
+    min-height: 40px;
+    font-weight: 600;
+}
+.gd-detail-truck-chips > button:is(:hover, :focus-visible) { text-decoration: underline; }
+@media (pointer: coarse) {
+    body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-truck-chips > button {
+        min-height: 44px;
+        min-width: 44px;
+    }
 }
 
 body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-detail-truck-chips.is-removed > span {
@@ -1630,12 +1644,12 @@ body.dispatcher-control-screen .has-truck-shift-report .gd-detail-hero-plan[hidd
     font-weight: 700;
 }
 
-.gd-truck-shift-scroll td.gd-trip-below-average {
+:is(.gd-truck-shift-scroll, .gd-ex-truck) td.gd-trip-below-average {
     color: var(--gd-red, #ff6666);
     font-weight: 800;
 }
 
-.gd-truck-shift-scroll .gd-trip-below-average::before {
+:is(.gd-truck-shift-scroll, .gd-ex-truck) .gd-trip-below-average::before {
     content: "↓\00a0";
 }
 
@@ -1692,7 +1706,7 @@ body.dispatcher-control-screen .has-truck-shift-report .gd-detail-hero-plan[hidd
 .gd-truck-menu button small { font-size: 13px; color: var(--gd-detail-muted); }
 .gd-truck-shift progress { width: 100%; height: 6px; border: 0; accent-color: var(--tile-color, var(--gd-cyan, #20aaca)); }
 
-/* Dispatcher excavator card. The matrix shares the truck card's controls. */
+/* Общая карточка экскаватора и самосвала на пульте диспетчера. */
 .gd-ex-plan[hidden], .gd-ex-recent[hidden],
 .gd-detail-hero-plan:has(.gd-ex-plan:not([hidden])) > span,
 .has-ex-shift .gd-detail-shift-controls:has([data-gd-detail-shift][hidden]) { display: none; }
@@ -1822,6 +1836,35 @@ body.dispatcher-control-screen .has-truck-shift-report .gd-detail-hero-plan[hidd
 .gd-ex-truck table th { color: var(--gd-detail-muted); font-size: 12px; white-space: nowrap; }
 .gd-ex-truck td:is(:first-child, :nth-child(4), :last-child) { white-space: nowrap; }
 .gd-ex-truck .gd-ex-state[data-state="completed"] { white-space: nowrap; }
+.gd-ex-dialog .gd-ex-trips :is(td:nth-child(5), td:nth-child(6), td:last-child) { white-space: nowrap; }
+.gd-ex-truck table { min-width: 592px; }
+@media (max-width: 740px) {
+    .gd-ex-dialog .gd-ex-trips, .gd-ex-trips tbody { display: block; }
+    .gd-ex-trips thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    .gd-ex-trips tbody tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 12px;
+        padding: 12px;
+    }
+    .gd-ex-trips tbody tr + tr { border-top: 1px solid var(--gd-detail-line); }
+    .gd-ex-dialog .gd-ex-trips tbody tr td {
+        display: block;
+        white-space: normal;
+        border: 0;
+        padding: 0;
+    }
+    .gd-ex-trips td:nth-child(6) { grid-column: 2; grid-row: 1; }
+    .gd-ex-trips td:nth-child(7) { grid-column: 1 / -1; }
+    .gd-ex-dialog .gd-ex-trips td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 12px;
+        color: var(--gd-detail-muted);
+        font-weight: 400;
+    }
+    .gd-ex-trips td.gd-trip-below-average::after { content: " ↓"; }
+}
 .gd-ex-note { display: block; color: var(--gd-detail-muted); font-size: 12px; }
 .gd-ex-caption { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .gd-ex-caption p { margin: 0; }

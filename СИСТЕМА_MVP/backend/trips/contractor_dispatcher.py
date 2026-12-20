@@ -32,7 +32,7 @@ from .dispatcher_dashboard_projection import (
     dispatcher_downtime_reason_label, dispatcher_equipment_presence_fields, dispatcher_equipment_sort_key,
     dispatcher_tile_plan_fields, dispatcher_truck_rack_fields, dispatcher_truck_state_code,
 )
-from .dispatcher_excavator_report import excavator_report_from_trips
+from .dispatcher_excavator_report import excavator_report_from_trips, truck_report_from_trips
 from .models import OPEN_TRIP_STATUSES, Trip, TripStatus
 
 
@@ -157,10 +157,10 @@ def _hourly_loads(trips, start, now):
     return hours
 
 
-def _shift_data(fleet, start, now):
+def _fleet_shifts(fleet, start, now, workplace):
     shifts = {}
     for shift in EmployeeShift.objects.filter(
-        equipment_id__in=fleet, workplace_code__in=('', 'excavator_operator'), opened_at__lte=now,
+        equipment_id__in=fleet, workplace_code__in=('', workplace), opened_at__lte=now,
     ).filter(Q(closed_at__isnull=True) | Q(closed_at__gte=start)).select_related(
         'employee', 'equipment', 'plan_group',
     ).order_by('-opened_at', '-pk'):
@@ -180,6 +180,11 @@ def _shift_data(fleet, start, now):
             current[shift.equipment_id] = shift
         latest.setdefault(shift.equipment_id, shift)
 
+    return shifts, current, latest
+
+
+def _shift_data(fleet, start, now):
+    shifts, current, latest = _fleet_shifts(fleet, start, now, 'excavator_operator')
     # Как в пульте диспетчера: время фактической погрузки, для старых записей
     # время создания. План привязан к своей смене машиниста, в том числе ранней.
     loads = defaultdict(list)
@@ -200,10 +205,15 @@ def _shift_data(fleet, start, now):
         if trip.loading_shift_id == getattr(latest.get(trip.excavator_id), 'pk', None):
             plan_loads[trip.excavator_id].append(trip)
 
+    events, report_events = _fleet_downtimes(shifts.values(), start, now)
+    return current, latest, loads, plan_loads, events, report_events
+
+
+def _fleet_downtimes(shifts, start, now):
     events = defaultdict(list)
     report_events = defaultdict(list)
     windows = defaultdict(list)
-    for shift in shifts.values():
+    for shift in shifts:
         windows[shift.equipment_id].append(shift)
     for event in DowntimeEvent.objects.filter(
         equipment_id__in=windows, started_at__lte=now,
@@ -230,7 +240,7 @@ def _shift_data(fleet, start, now):
             'end': _time(end) if event.ended_at or owner.closed_at else '',
             'duration': _duration(elapsed), 'elapsed': elapsed,
         })
-    return current, latest, loads, plan_loads, events, report_events
+    return events, report_events
 
 
 def _scope_excavator_report(report, own_truck_ids):
@@ -345,7 +355,8 @@ def board_context(organization, now):
         'date': period.production_date.strftime('%d.%m.%Y'),
         'shift': production_shift_label(period.shift_type), 'start': _time(start), 'end': _time(end),
     }
-    context.update(_dispatcher_board(own_trucks, context, now, states))
+    truck_details, truck_tiles = _truck_details(own_trucks, fleet, loads, start, now)
+    context.update(_dispatcher_board(own_trucks, context, now, states, truck_details, truck_tiles))
     return context
 
 
@@ -391,40 +402,113 @@ def _organization_trucks(organization):
     ).select_related('model')
 
 
-def _own_trucks(trucks, states, details):
+def _truck_details(trucks, excavators, loads, start, now):
+    """Только смены своей организации. Не обращаемся к общей карточке или списку персонала."""
+    fleet = {truck.pk: truck for truck in trucks}
+    _, current, latest = _fleet_shifts(fleet, start, now, 'driver')
+    by_truck = defaultdict(list)
+    # Без входа водителя доступны только погрузки, уже видимые на своём экскаваторе.
+    for group in loads.values():
+        for trip in group:
+            if (trip.truck_id in fleet and trip.truck_id not in latest and not trip.driver_id
+                    and not trip.unloading_shift_id and not trip.driver_control_shift_id):
+                by_truck[trip.truck_id].append(trip)
+    trips = Trip.objects.filter(truck_id__in=latest).filter(
+        Q(unloading_shift_id__in=[s.pk for s in latest.values()]) | Q(status__in=OPEN_TRIP_STATUSES)
+    ).exclude(status=TripStatus.CANCELLED).select_related(
+        'excavator', 'rock_type', 'dump_point', 'actual_dump_point', 'assigned_dump_point', 'driver_control_shift',
+    )
+    for trip in trips:
+        shift = latest[trip.truck_id]
+        if (trip.driver_id not in (None, shift.employee_id)
+                or trip.driver_control_shift_id not in (None, shift.pk)
+                or trip.unloading_shift_id not in (None, shift.pk)):
+            continue
+        if trip.status in OPEN_TRIP_STATUSES:
+            if shift.closed_at or (trip.driver_participation_recorded and not trip.driver_control_shift_id):
+                continue
+        elif trip.unloading_shift_id != shift.pk:
+            continue
+        at = trip.loaded_at or trip.created_at
+        until = min(shift.closed_at or now, now)
+        if shift.opened_at <= at <= (trip.completed_at or at) <= until:
+            by_truck[trip.truck_id].append(trip)
+
+    since = min((s.opened_at for s in latest.values()), default=start)
+    events, report_events = _fleet_downtimes(latest.values(), since, now)
+    details = {}
+    tiles = {}
+    for key, truck in fleet.items():
+        shift = latest.get(key)
+        presence = current[key].application_presence if key in current else {}
+        rows = sorted(by_truck[key], key=lambda t: (t.completed_at or t.loaded_at or t.created_at, t.pk), reverse=True)
+        completed = [t for t in rows if t.status == TripStatus.COMPLETED]
+        progress = calculate_progress_from_snapshot_facts(shift, _facts(completed)) if shift else None
+        plan = dispatcher.plan_progress_display_context(progress)
+        report = truck_report_from_trips(
+            truck, rows, plan=plan, start=shift.opened_at if shift else start,
+            end=min(shift.closed_at or now, now) if shift else now, now=now,
+            has_driver_shift=bool(shift), format_number=dispatcher.format_dispatcher_plan_number,
+            downtime_events=report_events[key], own_excavator_ids=excavators,
+        )
+        active = next((e for e in events[key] if not e['end']), None) if key in current else None
+        tiles[str(key)] = {
+            **dispatcher_tile_plan_fields(plan), **dispatcher_equipment_presence_fields(key, current),
+        }
+        details[str(key)] = {
+            'type': 'Самосвал', 'label': truck.garage_number, 'number': truck.garage_number, 'category': 'equipment',
+            'details': _rows(
+                ('Гаражный номер', truck.garage_number), ('Модель', truck.model.name if truck.model else ''),
+                ('Связь', presence.get('status_label')), ('Последний сигнал', _time(presence.get('last_seen_at'))),
+                ('Открытие смены', _time(shift.opened_at) if shift else ''),
+                ('Закрытие смены', _time(shift.closed_at) if shift else ''),
+                ('Последняя разгрузка', _time(completed[0].completed_at) if completed else ''),
+            ),
+            'plan': dispatcher.dispatcher_plan_api_payload(plan),
+            'shift_report': {'truck_shift': report},
+            'downtime': _active_downtime(active, now),
+        }
+    return details, tiles
+
+
+def _active_downtime(active, now):
+    return {
+        'active': True, 'reason': active['reason'], 'started_at': (now - active['elapsed']).isoformat(),
+        'started_at_label': active['start'],
+        'elapsed_label': dispatcher.format_dispatcher_downtime_duration(active['elapsed'].total_seconds()),
+    } if active else {}
+
+
+def _own_trucks(trucks, states, details, tiles):
     assignments = {}
     for record in HaulAssignment.objects.filter(
         truck__in=trucks, ended_at__isnull=True, status__in=(AssignmentStatus.ACCEPTED, AssignmentStatus.PENDING),
     ).exclude(action=HaulAssignmentAction.RELEASE).order_by('-assigned_at', '-pk'):
         assignments.setdefault(record.truck_id, record)
-    loaded = set(Trip.objects.filter(truck__in=trucks, status__in=OPEN_TRIP_STATUSES).values_list('truck_id', flat=True))
     groups = defaultdict(list)
     for truck in sorted(trucks, key=dispatcher_equipment_sort_key):
         assignment = assignments.get(truck.pk)
         accepted = bool(assignment and assignment.status == AssignmentStatus.ACCEPTED)
+        key = str(truck.pk)
+        detail = details[key]
         code = dispatcher_truck_state_code(
-            is_active=True, has_open_trip=truck.pk in loaded, has_accepted_assignment=accepted,
+            is_active=True, has_open_trip=bool(detail['shift_report']['truck_shift']['in_transit']),
+            has_accepted_assignment=accepted,
             has_pending_assignment=bool(assignment and not accepted),
         )
         state = dispatcher.equipment_state_ui(states, code)
-        key = str(truck.pk)
+        detail.update(status_label=detail['downtime'].get('reason', state['label']), status_key=state['color_group'])
         groups[assignment.excavator_id if accepted else None].append({
             'card_id': key, 'name': truck.garage_number, 'equipment_state_code': code,
-            'label': state['label'], 'status': state['color_group'],
+            'label': detail['status_label'], 'status': detail['status_key'], **tiles[key],
         })
-        details[key] = {
-            'type': 'Самосвал', 'label': truck.garage_number, 'number': truck.garage_number, 'status_label': state['label'],
-            'status_key': state['color_group'], 'category': 'equipment',
-            'details': _rows(('Гаражный номер', truck.garage_number), ('Модель', truck.model.name if truck.model else '')),
-        }
     return groups
 
 
-def _dispatcher_board(trucks, context, now, states):
+def _dispatcher_board(trucks, context, now, states, details, truck_tiles):
     """Данные для штатных шаблонов пульта и карточки без общей сводки предприятия."""
     cards = context['cards']
-    details = {}
-    own_trucks = _own_trucks(trucks, states, details)
+    own_trucks = _own_trucks(trucks, states, details, truck_tiles)
     zones, garage = [], []
     for card in cards:
         key = str(card['id'])
@@ -443,12 +527,7 @@ def _dispatcher_board(trucks, context, now, states):
         trucks = own_trucks.pop(card['id'], [])
         # Количество принятых назначений видит машинист. Номера сторонних машин не передаём.
         trucks.extend({'label': 'Назначена', 'status': 'blue'} for _ in range(card['assigned'] - len(trucks)))
-        active = card['active']
-        downtime = {
-            'active': True, 'reason': active['reason'], 'started_at': (now - active['elapsed']).isoformat(),
-            'started_at_label': active['start'],
-            'elapsed_label': dispatcher.format_dispatcher_downtime_duration(active['elapsed'].total_seconds()),
-        } if active else {}
+        downtime = _active_downtime(card['active'], now)
         zone = dispatcher_complex_fields(
             equipment_id=card['id'], label=card['name'], name=display_name,
             status_key=card['color'], status_label=card['status'], state_code=card['equipment_state_code'],

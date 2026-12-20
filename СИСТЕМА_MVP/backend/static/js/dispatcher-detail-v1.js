@@ -300,7 +300,7 @@
         });
 
         var truckShiftPanel = document.querySelector("[data-gd-truck-shift]");
-        var excavatorPanel = global.createDispatcherExcavatorReport && global.createDispatcherExcavatorReport(detailLayer);
+        var shiftPanel = global.createDispatcherExcavatorReport && global.createDispatcherExcavatorReport(detailLayer, truckTripComparison);
         var detailShiftControls = document.querySelector("[data-gd-detail-shift-controls]");
 
         var truckDialog = truckShiftPanel && truckShiftPanel.querySelector("dialog");
@@ -563,12 +563,13 @@
         }
 
         function renderDetailShiftReport(report, plan) {
-            var truckVisible = renderTruckShiftReport(report.truck_shift, plan);
-            var excavatorVisible = excavatorPanel && excavatorPanel.render(report.excavator_shift, plan);
-            if (excavatorVisible && detailShiftControls) {
+            var sharedTruck = shiftPanel && report.truck_shift?.origins ? report.truck_shift : null;
+            var truckVisible = renderTruckShiftReport(sharedTruck ? null : report.truck_shift, plan);
+            var shiftVisible = shiftPanel && shiftPanel.render(report.excavator_shift || sharedTruck, plan);
+            if (shiftVisible && detailShiftControls) {
                 detailShiftControls.open = Boolean(detailShiftAlert && !detailShiftAlert.hidden);
             }
-            if (truckVisible || excavatorVisible) {
+            if (truckVisible || shiftVisible) {
                 if (detailShiftReport) detailShiftReport.hidden = true;
             } else {
                 detailCharts.renderShiftReport(report);
@@ -610,7 +611,7 @@
             if (detailList) detailList.innerHTML = "";
             if (detailShiftReport) detailShiftReport.hidden = true;
             renderTruckShiftReport(null);
-            if (excavatorPanel) excavatorPanel.render(null);
+            if (shiftPanel) shiftPanel.render(null);
             if (detailMeta) detailMeta.textContent = "";
             if (detailPlanBox) detailPlanBox.hidden = true;
             if (detailShiftBox) detailShiftBox.hidden = true;
@@ -1097,11 +1098,21 @@
             }
         }
 
-        function renderDetailTruckChips(container, numbers) {
+        function renderDetailTruckChips(container, numbers, tiles) {
             if (!container) return;
             container.innerHTML = "";
             (numbers || []).forEach(function (number) {
-                var chip = document.createElement("span");
+                var tile = tiles && tiles.get(String(number));
+                var chip = document.createElement(tile ? "button" : "span");
+                if (tile) {
+                    chip.type = "button";
+                    chip.setAttribute("aria-label", "Открыть самосвал № " + number);
+                    chip.onclick = function () {
+                        if (!openEquipmentCard(tile.dataset.equipmentCardId, tile)) return;
+                        detailLayer.querySelector(".mm-equipment-detail-panel").scrollTop = 0;
+                        detailLayer.querySelector("button[data-gd-detail-close]").focus({preventScroll: true});
+                    };
+                }
                 chip.textContent = String(number);
                 container.appendChild(chip);
             });
@@ -1112,11 +1123,22 @@
             var report = data.shift_report || {};
             var current = Array.isArray(report.current_trucks) ? report.current_trucks : [];
             var removed = Array.isArray(report.removed_trucks) ? report.removed_trucks : [];
+            var tiles = new Map();
+            if (data.category === "complex" && report.excavator_shift) {
+                // Включая свёрнутые под «+N» плитки. У сторонних машин нет номера и ключа карточки.
+                var source = document.querySelector('.dispatcher-complex-card[data-equipment-card-id="' +
+                    CSS.escape(detailLayer.dataset.gdActiveCardId) + '"]');
+                if (source) source.querySelectorAll("[data-truck-tile][data-equipment-card-id]").forEach(function (tile) {
+                    if (tile.dataset.equipmentName) tiles.set(tile.dataset.equipmentName, tile);
+                });
+                if (options.embeddedReadOnly === true) current = Array.from(tiles.keys());
+                else current = Array.from(new Set(current.map(String).concat(Array.from(tiles.keys()))));
+            }
             if (data.category !== "complex" || (!current.length && !removed.length)) {
                 detailTrucks.hidden = true;
                 return;
             }
-            renderDetailTruckChips(detailTrucksList, current);
+            renderDetailTruckChips(detailTrucksList, current, tiles);
             if (!current.length && detailTrucksList) {
                 var empty = document.createElement("em");
                 empty.textContent = "самосвалы не назначены";
@@ -1369,7 +1391,7 @@
                         if (!row || row.label !== label || !row.value) return;
                         if (label === "Гаражный N" && String(row.value) === String(data.label || "")) return;
                         metaParts.push(label === "ГП, т" ? "ГП " + row.value + " т"
-                            : label === "Кузов/ковш, м3" ? "ковш " + row.value + " м³"
+                            : label === "Кузов/ковш, м3" ? (data.type === "Самосвал" ? "кузов " : "ковш ") + row.value + " м³"
                             : label === "Гаражный N" ? "гаражный № " + row.value
                             : String(row.value));
                     });
@@ -1511,7 +1533,7 @@
         }
 
         function closeEquipmentCard() {
-            if (excavatorPanel) excavatorPanel.render(null);
+            if (shiftPanel) shiftPanel.render(null);
             if (truckDialog && truckDialog.open) truckDialog.close();
             closeCancelTripForm();
             detailRequestToken += 1;
@@ -1635,7 +1657,7 @@
 
         document.addEventListener("keydown", function (event) {
             if (event.key === "Escape" && !(truckDialog && truckDialog.open) &&
-                !(excavatorPanel && excavatorPanel.dialog.open)) closeEquipmentCard();
+                !(shiftPanel && shiftPanel.dialog.open)) closeEquipmentCard();
         });
 
 
