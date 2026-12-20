@@ -380,6 +380,16 @@ class OfflineEventSyncTests(TestCase):
         event['payload']['free_bucket_acceptance_id'] = acceptance.id
         return event, acceptance
 
+    def assert_one_load_in_plan(self, trip):
+        from shifts.services import aggregate_completed_trip_facts_by_shift
+
+        self.assertEqual(trip.loading_shift_id, self.shift.id)
+        self.assertEqual(trip.excavator_operator_id, self.operator.id)
+        facts = aggregate_completed_trip_facts_by_shift(loading_shift_ids=[self.shift.id])['loading'][self.shift.id]
+        self.assertEqual(facts['trip_count'], 1)
+        self.assertGreater(trip.volume_m3, 0)
+        self.assertEqual(facts['volume_m3'], trip.volume_m3)
+
     def test_driver_manual_load_is_durable_deduplicated_and_truthfully_attributed(self):
         event = self.driver_manual_event()
         first = self.sync([event], client=self.driver_client(), role_code='driver').json()['results'][0]
@@ -387,6 +397,7 @@ class OfflineEventSyncTests(TestCase):
         self.assertEqual(first['status'], 'accepted', first)
         self.assertEqual(first['trip_origin'], 'driver_manual')
         trip = Trip.objects.get()
+        self.assert_one_load_in_plan(trip)
         self.assertEqual(first['server_ids']['trip_id'], trip.id)
         self.assertEqual(trip.driver_id, self.driver.id)
         self.assertEqual(trip.driver_control_shift_id, self.truck_shift.id)
@@ -404,6 +415,77 @@ class OfflineEventSyncTests(TestCase):
         repeated = self.sync([event], client=self.driver_client(), role_code='driver').json()['results'][0]
         self.assertEqual(repeated['status'], 'deduplicated')
         self.assertEqual(Trip.objects.count(), 1)
+
+    def test_driver_manual_load_before_operator_start_is_not_credited_to_a_later_shift(self):
+        start = self._open_shift_context_earlier(timedelta(minutes=10))
+        self.shift.opened_at = start + timedelta(minutes=5)
+        self.shift.save(update_fields=['opened_at'])
+        manual = self.driver_manual_event(occurred_at=start + timedelta(minutes=1))
+        result = self.sync([manual], client=self.driver_client(), role_code='driver').json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        trip = Trip.objects.get()
+        self.assertIsNone(trip.loading_shift_id)
+        self.assertIsNone(trip.excavator_operator_id)
+        self.assertEqual(trip.driver_control_shift_id, self.truck_shift.id)
+
+    def test_driver_load_synced_after_handover_credits_the_shift_at_load_time(self):
+        from shifts.models import EmployeeShift
+
+        start = self._open_shift_context_earlier(timedelta(minutes=10))
+        manual = self.driver_manual_event(occurred_at=start + timedelta(minutes=1))
+        self.shift.closed_at = start + timedelta(minutes=5)
+        self.shift.save(update_fields=['closed_at'])
+        EmployeeShift.objects.create(
+            employee=self.operator, equipment=self.excavator, workplace_code='excavator_operator',
+            opened_at=self.shift.closed_at, shift_type='night',
+        )
+        result = self.sync([manual], client=self.driver_client(), role_code='driver').json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        self.assert_one_load_in_plan(Trip.objects.get())
+
+    def test_driver_manual_load_skips_expired_operator_shift_awaiting_auto_close(self):
+        manual = self.driver_manual_event()
+        self.shift.opened_at -= timedelta(days=2)
+        self.shift.save(update_fields=['opened_at'])
+        result = self.sync([manual], client=self.driver_client(), role_code='driver').json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        self.assertIsNone(Trip.objects.get().loading_shift_id)
+
+    def test_driver_load_without_operator_keeps_machine_but_no_shift_credit(self):
+        self.shift.closed_at = timezone.now()
+        self.shift.save(update_fields=['closed_at'])
+        manual = self.driver_manual_event(occurred_at=self.shift.closed_at)
+        result = self.sync([manual], client=self.driver_client(), role_code='driver').json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        trip = Trip.objects.get()
+        self.assertEqual(trip.excavator_id, self.excavator.id)
+        self.assertIsNone(trip.loading_shift_id)
+        self.assertIsNone(trip.excavator_operator_id)
+
+    def test_operator_sync_after_driver_unloaded_does_not_duplicate_a_finished_cycle(self):
+        start = self._open_shift_context_earlier(timedelta(minutes=20))
+        manual = self.driver_manual_event(occurred_at=start + timedelta(minutes=1))
+        end = self.driver_manual_complete_event(manual, occurred_at=start + timedelta(minutes=9))
+        results = self.sync([manual, end], client=self.driver_client(), role_code='driver').json()['results']
+        self.assertEqual([r['status'] for r in results], ['accepted', 'accepted'], results)
+        original = Trip.objects.get()
+        self.assertEqual(original.status, TripStatus.COMPLETED)
+        event = self.load_event(occurred_at=start + timedelta(minutes=2))
+        result = self.sync([event], device_id='late-excavator').json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        self.assertEqual(result['server_ids']['trip_id'], original.id)
+        trip = Trip.objects.get()
+        self.assertEqual(trip.completed_at, original.completed_at)
+        self.assertEqual(trip.actual_dump_point_id, original.actual_dump_point_id)
+        self.assertEqual(trip.load_time_source, 'driver_device')
+        self.assert_one_load_in_plan(trip)
+
+        next_load = self.load_event('next-cycle', 2, occurred_at=start + timedelta(minutes=14))
+        next_load['payload']['load_intent'] = 'standard'
+        fresh = self.sync([next_load], device_id='late-excavator').json()['results'][0]
+        self.assertEqual(fresh['status'], 'accepted', fresh)
+        self.assertNotEqual(fresh['server_ids']['trip_id'], original.id)
+        self.assertEqual(Trip.objects.filter(loading_shift=self.shift).count(), 2)
 
     def test_driver_then_excavator_loads_are_one_physical_trip(self):
         manual = self.driver_manual_event('driver-first', 1)
@@ -428,6 +510,7 @@ class OfflineEventSyncTests(TestCase):
         self.assertEqual(trip.excavator_operator_id, self.operator.id)
         self.assertEqual(trip.loading_shift_id, self.shift.id)
         self.assertEqual(trip.load_time_source, 'excavator_device')
+        self.assert_one_load_in_plan(trip)
         self.assertEqual(
             set(TripClientAction.objects.filter(trip=trip).values_list('action_type', flat=True)),
             {'driver_manual_loaded', 'truck_loaded'},
@@ -450,6 +533,7 @@ class OfflineEventSyncTests(TestCase):
         self.assertEqual(manual_result['trip_origin'], 'excavator')
         self.assertEqual(Trip.objects.count(), 1)
         trip = Trip.objects.get()
+        self.assert_one_load_in_plan(trip)
         self.assertEqual(automatic_result['server_ids']['trip_id'], trip.id)
         self.assertEqual(manual_result['server_ids']['trip_id'], trip.id)
         self.assertEqual(trip.driver_id, self.driver.id)
@@ -1975,6 +2059,7 @@ class OfflineEventSyncTests(TestCase):
         second_trip = Trip.objects.get(pk=second_result['server_ids']['trip_id'])
         self.assertEqual(first_trip.status, TripStatus.COMPLETED)
         self.assertEqual(first_trip.completed_at, timezone.datetime.fromisoformat(second['occurred_at']))
+        self.assertEqual(Trip.objects.filter(loading_shift=self.shift).count(), 2)
         self.assertIsNotNone(first_trip.volume_m3)
         self.assertIsNotNone(first_trip.tonnage)
         self.assertEqual(second_trip.status, TripStatus.LOADED_WAITING_UNLOAD)
@@ -2156,6 +2241,9 @@ class OfflineEventSyncTests(TestCase):
         trip = Trip.objects.get()
         self.assertEqual(trip.status, TripStatus.CANCELLED)
         self.assertEqual({item['server_ids']['trip_id'] for item in results}, {trip.id})
+        from shifts.services import aggregate_completed_trip_facts_by_shift
+        self.assertEqual(trip.loading_shift_id, self.shift.id)
+        self.assertFalse(aggregate_completed_trip_facts_by_shift(loading_shift_ids=[self.shift.id])['loading'])
         self.assertTrue(TripClientAction.objects.filter(
             trip=trip,
             action_type='driver_manual_loaded_cancel',
@@ -4697,6 +4785,8 @@ class OfflineEventPostgreSQLConcurrencyTests(TransactionTestCase):
             diagnostic,
         )
         self.assertEqual(Trip.objects.count(), 1)
+        self.assertEqual(trip.loading_shift_id, self.shift.id)
+        self.assertEqual(trip.excavator_operator_id, self.operator.id)
         self.assertEqual(
             {item[1]['server_ids']['trip_id'] for item in results},
             {trip.id},

@@ -1832,25 +1832,31 @@ def _revive_cancelled_free_bucket_by_driver_load(acceptance, *, access, truck, o
     return acceptance
 
 
+def _operator_shift_at_load(excavator, loaded_at):
+    """Use the loading instant, not the arrival of an offline driver's receipt."""
+    from shifts.models import EmployeeShift
+    from trips.views import shift_auto_close_at
+
+    shifts = (
+        EmployeeShift.objects.select_related('employee')
+        .filter(equipment=excavator, opened_at__lte=loaded_at, workplace_code__in=('excavator_operator', ''))
+        .filter(Q(closed_at__isnull=True) | Q(closed_at__gt=loaded_at))
+        .order_by('-opened_at', '-pk')
+    )
+    return next((s for s in shifts if s.closed_at or loaded_at < shift_auto_close_at(s)), None)
+
+
 def _accept_free_bucket_by_driver_action(acceptance, *, access, excavator, accepted_at):
     """Accept a still-REQUESTED free-bucket right by the driver's own manual load mark.
 
-    Машинист, если он сейчас на смене у экскаватора ковша (как считает пульт в
-    dispatcher_trip_commands), записывается принявшим — для отчётов это реальные
-    данные. Без открытой смены право принимается без машиниста: признак
+    Машинист, если он был на смене у экскаватора в момент погрузки, записывается
+    принявшим. Без открытой смены право принимается без машиниста: признак
     accepted_by_driver_action допускает это по ограничениям модели. accepted_at —
     ровно время погрузки, чтобы проверка «погрузка раньше приёма» не срабатывала.
     """
-    from shifts.models import EmployeeShift
     from trips.models import FreeBucketAcceptanceStatus
 
-    operator_shift = (
-        EmployeeShift.objects
-        .select_related('employee')
-        .filter(equipment=excavator, closed_at__isnull=True)
-        .order_by('-opened_at')
-        .first()
-    )
+    operator_shift = _operator_shift_at_load(excavator, accepted_at)
     acceptance.operator = operator_shift.employee if operator_shift else None
     acceptance.loading_shift = operator_shift
     acceptance.accepted_by_driver_action = True
@@ -2172,14 +2178,20 @@ def _process_driver_loaded(access, normalized):
         'code': 'driver_manual',
         'label': '',
     }
+    # Credit the machine's shift on the single shared trip. The driver remains
+    # the author of the load; no operator action or second trip is synthesized.
+    loading_shift = (
+        acceptance.loading_shift if acceptance
+        else _operator_shift_at_load(excavator, normalized['occurred_at'])
+    )
     try:
         trip = create_loaded_waiting_unload_trip(
             assignment=assignment,
             truck=truck if acceptance else None,
             excavator=excavator if acceptance else None,
             free_bucket_acceptance=acceptance,
-            excavator_operator=acceptance.operator if acceptance else None,
-            loading_shift=acceptance.loading_shift if acceptance else None,
+            excavator_operator=loading_shift.employee if loading_shift else None,
+            loading_shift=loading_shift,
             rock_type=rock_type,
             dump_point=dump_point,
             loading_horizon=load_context['loading_horizon'],
@@ -2463,6 +2475,29 @@ def _process_excavator_loaded_via_free_bucket(access, normalized, *, shift, exca
     }, {'trip': trip, 'shift': shift, 'equipment': truck}
 
 
+def _finished_driver_load(*, assignment, shift, occurred_at, payload):
+    """A queued operator swipe can arrive after the driver's entire trip."""
+    from trips.models import Trip, TripStatus
+
+    # Never infer a duplicate just from matching machine numbers or proximity.
+    # Require the same assignment, loading context and actual trip interval.
+    candidates = Trip.objects.select_for_update(of=('self',)).filter(
+        truck_id=assignment.truck_id, excavator_id=assignment.excavator_id,
+        loading_shift=shift, excavator_operator_id=shift.employee_id,
+        load_time_source='driver_device', status=TripStatus.COMPLETED,
+        loaded_at__lte=occurred_at, completed_at__gt=occurred_at,
+    )
+    for candidate in candidates:
+        if not _manual_load_matches_trip(candidate, payload):
+            continue
+        receipt = OfflineFieldEvent.objects.filter(
+            trip=candidate, event_type='driver.trip.loaded', status=OfflineFieldEventStatus.ACCEPTED,
+        ).first()
+        if receipt and str((receipt.payload or {}).get('assignment_id')) == str(assignment.pk):
+            return candidate
+    return None
+
+
 def _process_excavator_loaded(access, normalized):
     from assignments.models import AssignmentStatus, HaulAssignment, HaulAssignmentAction
     from downtimes.driver_workflow import close_truck_waiting_loading_downtimes
@@ -2567,6 +2602,19 @@ def _process_excavator_loaded(access, normalized):
             _retry('previous_trip_pending', 'Предыдущая offline-погрузка ещё не принята.')
         linked_previous = previous_event.trip
         expected_id = linked_previous.id
+    if (
+        not expected_id and payload.get('load_intent') in (None, 'standard')
+        and (not open_trip or (open_trip.loaded_at and normalized['occurred_at'] < open_trip.loaded_at))
+    ):
+        finished = _finished_driver_load(
+            assignment=assignment, shift=shift, occurred_at=normalized['occurred_at'], payload=payload,
+        )
+        if finished:
+            return {
+                'server_ids': {'trip_id': finished.id, 'shift_id': shift.id},
+                'load_already_recorded': True,
+                'version': _current_operational_version(),
+            }, {'trip': finished, 'shift': shift, 'equipment': truck}
     if open_trip:
         manual_receipt = (
             OfflineFieldEvent.objects.select_for_update(of=('self',))

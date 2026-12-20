@@ -812,6 +812,22 @@ class FreeBucketServerIntegrationTests(TestCase):
         })
         return event
 
+    def test_late_driver_bucket_load_does_not_credit_operator_who_started_later(self):
+        self.backdate_truck_shift()
+        start = timezone.now() - timedelta(minutes=9)
+        select = self.select_event(event_id='driver-before-operator', occurred_at=start)
+        self.assertEqual(self.sync_driver([select]).json()['results'][0]['status'], 'accepted')
+        self.other_excavator_identity()
+        load = self.driver_manual_load_under_bucket(
+            select, event_id='late-driver-load', sequence=2, occurred_at=start + timedelta(minutes=1),
+        )
+        result = self.sync_driver([load]).json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        trip = Trip.objects.get(pk=result['server_ids']['trip_id'])
+        self.assertIsNone(trip.loading_shift_id)
+        self.assertIsNone(trip.excavator_operator_id)
+        self.assertIsNone(FreeBucketAcceptance.objects.get().loading_shift_id)
+
     def test_manual_load_under_requested_bucket_is_accepted_by_the_driver_action(self):
         """Ручная погрузка под ещё не принятым ковшом — принята по факту действия водителя.
 
@@ -838,6 +854,8 @@ class FreeBucketServerIntegrationTests(TestCase):
         operator_shift = identity['shift']
 
         loaded_at = timezone.datetime.fromisoformat(select['occurred_at']) + timedelta(minutes=1)
+        operator_shift.opened_at = loaded_at - timedelta(minutes=2)
+        operator_shift.save(update_fields=['opened_at'])
         loaded = self.driver_manual_load_under_bucket(
             select, event_id='driver-manual-load-under-requested', sequence=2, occurred_at=loaded_at,
         )
