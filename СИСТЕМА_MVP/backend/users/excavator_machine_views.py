@@ -8,6 +8,7 @@ from django.views.decorators.http import require_http_methods
 from shifts.models import ShiftType
 
 from .app_catalog import android_apk_for_role
+from .auth_journal import login_denied
 from .excavator_machine_access import (
     MACHINE_ROLE,
     SHIFT_PIN_LENGTH,
@@ -37,6 +38,8 @@ def machine_excavator_login(request, slot=None):
     if slot and (
         not equipment or not machine_access_queryset(equipment).filter(is_active=True).exists()
     ):
+        if request.method == 'POST':
+            login_denied(request, 'machine', reason='machine_off')
         return redirect('machine_excavator_login')
     error = ''
     status = 200

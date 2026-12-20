@@ -13,6 +13,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_http_methods
 
 from .access_auth import find_employee_access_by_credentials
+from .auth_journal import login_denied, login_succeeded
 from .active_role import (
     ACTIVE_ROLE_GENERATION_SESSION_KEY,
     activate_role_session,
@@ -175,8 +176,10 @@ def login_view(request):
             phone = '+7 ' + phone
         code = request.POST.get('access_code', '').strip()
         access = None
-        if is_valid_russian_mobile_phone(phone) and len(code) == 6 and code.isascii() and code.isdigit():
+        valid_format = len(code) == 6 and code.isascii() and code.isdigit()
+        if is_valid_russian_mobile_phone(phone) and valid_format:
             access = find_employee_access_by_credentials(phone, code, role_code=ROLE)
+        rejection = None
         if _eligible(access, pending=True) and access.primary_code_issued_at:
             # Do not let a duplicate pending record reset an already activated role.
             if not EmployeeAccess.objects.filter(
@@ -206,9 +209,15 @@ def login_view(request):
                             or matched is None or matched.pk != access.pk):
                         raise ValidationError(LOGIN_ERROR)
                     access = activate_role_session(request, access)
-                    return _finish_login(request, access, start_shift=start_shift)
+                    response = _finish_login(request, access, start_shift=start_shift)
+                    login_succeeded(request, 'master_tablet', access)
+                    return response
             except (ValidationError, Employee.DoesNotExist, EmployeeAccess.DoesNotExist):
-                pass
+                rejection = 'changed'
+        elif access and access.status == EmployeeAccess.Status.ACTIVATED:
+            rejection = 'profile' if access.employee.status == Employee.Status.ACTIVE else 'pending'
+        login_denied(request, 'master_tablet', phone=phone, valid_format=valid_format,
+                     reason=rejection)
         error = LOGIN_ERROR
     return render(request, 'users/mining_master_tablet_login.html', {
         'phone': phone, 'error': error, 'shift_start_intent': start_shift,
@@ -230,12 +239,15 @@ def activate_view(request):
         return redirect('mining_master_tablet_login')
     access = _pending_access(request)
     if access is None:
+        if request.method == 'POST':
+            login_denied(request, 'master_tablet', stage='activation', reason='expired_session')
         request.session.pop(PENDING_KEY, None)
         return redirect('mining_master_tablet_login')
     start_shift = request.session[PENDING_KEY].get('start_shift') is True
     if request.method == 'POST' and start_shift and getattr(request, 'observer_mode', False):
         return HttpResponseForbidden(OBSERVER_START_ERROR)
     form = TabletAccessActivationForm(request.POST if request.method == 'POST' else None, access=access)
+    rejection = 'activation'
     if request.method == 'POST' and form.is_valid():
         try:
             with transaction.atomic():
@@ -260,12 +272,18 @@ def activate_view(request):
                         locked.employee.status = Employee.Status.ACTIVE
                         locked.employee.save(update_fields=['status', 'updated_at'])
                     access = activate_role_session(request, locked)
-                    return _finish_login(request, access, start_shift=start_shift)
+                    response = _finish_login(request, access, start_shift=start_shift)
+                    login_succeeded(request, 'master_tablet', access, stage='activation')
+                    return response
         except (Employee.DoesNotExist, EmployeeAccess.DoesNotExist):
+            login_denied(request, 'master_tablet', employee=access.employee, stage='activation', reason='changed')
             request.session.pop(PENDING_KEY, None)
             return redirect('mining_master_tablet_login')
         except ValidationError:
+            rejection = 'changed'
             form.add_error(None, 'Доступ изменился. Вернитесь ко входу и проверьте данные.')
+    if request.method == 'POST':
+        login_denied(request, 'master_tablet', employee=access.employee, stage='activation', reason=rejection)
     return render(request, 'users/mining_master_tablet_activate.html', {
         'access': access, 'form': form, 'shift_start_intent': start_shift,
     })

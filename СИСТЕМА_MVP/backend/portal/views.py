@@ -13,6 +13,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from users.access_auth import find_employee_access_by_credentials
+from users.auth_journal import login_denied, login_succeeded
 from users.active_role import activate_role_session
 from users.models import Employee, EmployeeAccess
 from users.privacy_consent import (
@@ -232,6 +233,7 @@ def portal_login(request):
         phone = form.cleaned_data['phone']
         allowance = check_login_allowed(request, phone)
         if not allowance.allowed:
+            login_denied(request, 'portal', phone=phone, reason='limit')
             log_portal_action(
                 None,
                 'Заблокирована повторная попытка входа в корпоративный портал',
@@ -254,6 +256,7 @@ def portal_login(request):
                 try:
                     access = activate_role_session(request, access)
                 except ValidationError as error:
+                    login_denied(request, 'portal', employee=access.employee, reason='session')
                     messages.error(request, '; '.join(error.messages))
                     return render(
                         request,
@@ -262,9 +265,12 @@ def portal_login(request):
                     )
                 clear_login_failures(request, phone)
                 start_portal_session(request, access)
+                login_succeeded(request, 'portal', access)
                 log_portal_action(access.employee, 'Вход в корпоративный портал')
                 return redirect(safe_next_url(request, reverse('portal:dashboard')))
             failure = record_login_failure(request, phone)
+            login_denied(request, 'portal', phone=phone,
+                         reason='portal_scope' if access and access.status == EmployeeAccess.Status.ACTIVATED else None)
             log_portal_action(
                 None,
                 'Неудачная попытка входа в корпоративный портал',
@@ -275,6 +281,8 @@ def portal_login(request):
                 messages.error(request, 'Слишком много неверных попыток. Вход заблокирован на 15 минут.')
             else:
                 messages.error(request, 'Не удалось войти. Проверьте номер телефона и рабочий PIN. Если PIN новый, сначала активируйте его в рабочем приложении.')
+    elif request.method == 'POST':
+        login_denied(request, 'portal', phone=request.POST.get('phone', ''), valid_format=False)
     return render(request, 'portal/portal_login.html', {'form': form, 'company': COMPANY_PROFILE})
 
 

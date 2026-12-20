@@ -12,6 +12,7 @@ from django.utils.crypto import constant_time_compare
 from django.views.decorators.debug import sensitive_variables
 
 from .access_auth import find_employee_access_by_credentials
+from .auth_journal import login_denied, login_succeeded
 from .active_role import activate_role_session
 from .forms import is_valid_russian_mobile_phone, normalize_phone
 from .mining_master_tablet_auth import (
@@ -73,9 +74,11 @@ An unsuccessful credential attempt does not switch the existing identity.
         if phone and not phone.startswith(('+', '7', '8')):
             phone = '+7 ' + phone
         if not (is_valid_russian_mobile_phone(phone) and len(code) == 6 and code.isascii() and code.isdigit()):
+            login_denied(request, 'master_tablet', stage='shift', phone=phone, valid_format=False)
             return None, SHIFT_LOGIN_ERROR
         candidate = find_employee_access_by_credentials(phone, code, role_code=ROLE)
         if candidate is None:
+            login_denied(request, 'master_tablet', stage='shift', phone=phone)
             return None, SHIFT_LOGIN_ERROR
         locked = _lock_access(candidate)
         if (
@@ -83,15 +86,20 @@ An unsuccessful credential attempt does not switch the existing identity.
             or normalize_phone(locked.employee.phone) != normalize_phone(phone)
             or not constant_time_compare(locked.access_code, code)
         ):
+            login_denied(request, 'master_tablet', stage='shift', phone=phone, reason='changed')
             return None, SHIFT_LOGIN_ERROR
         # Repeat the ambiguity check after locking: never pick an arbitrary row
         # when personnel data changed between the first lookup and the lock.
         matched = find_employee_access_by_credentials(phone, code, role_code=ROLE)
         if matched is None or matched.pk != locked.pk:
+            login_denied(request, 'master_tablet', stage='shift', phone=phone, reason='conflict')
             return None, SHIFT_LOGIN_ERROR
         verified = activate_role_session(request, locked)
         request.session.pop(SHIFT_AUTH_KEY, None)
         set_session_device_kind(request, 'shared')
+        login_succeeded(request, 'master_tablet', verified, stage='shift')
         return verified, ''
     except (Employee.DoesNotExist, EmployeeAccess.DoesNotExist, ValidationError):
+        if has_credentials:
+            login_denied(request, 'master_tablet', stage='shift', phone=phone, reason='changed')
         return None, SHIFT_LOGIN_ERROR

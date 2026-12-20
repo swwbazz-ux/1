@@ -21,6 +21,7 @@ from trips.models import Trip, TripStatus
 from trips.views import get_operational_state_version
 
 from .excavator_machine_access import MAX_LOGIN_FAILURES, _pin_digest, machine_access_queryset, machine_actor_key
+from .auth_journal import SUCCESS, admin_actions
 from .models import AdminActionLog, ContractorOrganization, Employee, EmployeeAccess, Role
 from .work_profiles import eligible_employee_ids_for_work_role
 
@@ -466,7 +467,9 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         issued = self.visible_pins(self.admin_client.get(url))
         self.assertNotEqual(issued['day'], initial['day'])
         self.assertEqual(issued['night'], initial['night'])
-        event_count = AdminActionLog.objects.count()
+        event_count = admin_actions().count()
+        logins = AdminActionLog.objects.filter(action_code=SUCCESS, object_type='machine')
+        previous_logins = logins.count()
 
         with self.subTest('repeated POST'):
             self.assertContains(self.admin_client.post(url, payload), 'Карточка доступа обновилась')
@@ -480,7 +483,8 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
                     Client().post(self.login, {'pin': issued['day']}), reverse('excavator_work'),
                 )
                 self.assertEqual(self.visible_pins(self.admin_client.get(url)), issued)
-        self.assertEqual(AdminActionLog.objects.count(), event_count)
+        self.assertEqual(admin_actions().count(), event_count)
+        self.assertEqual(logins.count(), previous_logins + 2)
 
     def test_new_contractor_machine_supports_both_shifts_without_a_new_route(self):
         company = ContractorOrganization.objects.create(name='Другой подрядчик')

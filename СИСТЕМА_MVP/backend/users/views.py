@@ -118,6 +118,7 @@ from shifts.services import (
 from trips.manual_loading import trip_driver_control_filter
 from trips.models import DispatcherActionLog, OPEN_TRIP_STATUSES, Trip, TripClientAction, TripStatus
 
+from .auth_journal import admin_actions, login_denied, login_succeeded
 from .access_auth import (
     format_phone_for_display,
     find_employee_access_by_credentials,
@@ -1053,6 +1054,10 @@ def _phone_access_conflict_response(
             return None
         if allow_same_employee_multiple_roles and len({access.employee_id for access in candidates}) == 1:
             return None
+    login_denied(
+        request, login_role_app.role_code if login_role_app else 'common', phone=phone,
+        stage='pin' if request.POST.get('access_code') else 'phone', reason='conflict',
+    )
     return render(
         request,
         'users/login_phone_not_found.html',
@@ -1281,6 +1286,7 @@ def login_view(
         return redirect('mining_master_tablet_login')
     role_app = get_role_app_for_request(request)
     login_role_app = target_role_app or role_app
+    journal_app = login_role_app.role_code if login_role_app else 'common'
     combined_mobile_login = bool(
         role_app
         and role_app.role_code in {'driver', 'excavator_operator'}
@@ -1433,6 +1439,8 @@ def login_view(
                 )
             )
             if not consent_ready:
+                if login_action == 'consent':
+                    login_denied(request, journal_app, phone=phone, stage='phone', reason='consent')
                 return _render_mobile_privacy_consent_step(
                     request,
                     selected_device_kind=selected_device_kind,
@@ -1496,6 +1504,9 @@ def login_view(
                     allow_pending_access=True,
                 )
             ]
+            login_denied(
+                request, journal_app, phone=phone, stage='phone', roles=allowed_role_codes,
+            )
             if elsewhere:
                 return render(
                     request,
@@ -1536,11 +1547,12 @@ def login_view(
             role_codes=allowed_role_codes,
             preferred_role_code='admin' if target_role_app and target_role_app.role_code == 'settlement_clerk' else None,
         )
-        if access and not app_role_matches_profile(
+        profile_rejected = bool(access and not app_role_matches_profile(
             access.employee,
             access.role.code,
             allow_pending_access=True,
-        ):
+        ))
+        if profile_rejected:
             access = None
         # Мобильный двухшаговый вход никогда не авторизует NOT_ACTIVATED по
         # старому временному коду. Состояние такого доступа определяется ниже
@@ -1634,6 +1646,7 @@ def login_view(
                             locked_employee.save(update_fields=['status', 'is_active', 'updated_at'])
                     activate_role_session(request, locked_access)
             except ValidationError as error:
+                login_denied(request, journal_app, employee=access.employee, reason='session')
                 messages.error(request, '; '.join(error.messages))
                 return render(
                     request,
@@ -1649,6 +1662,7 @@ def login_view(
                 )
             request.session.cycle_key()
             set_session_device_kind(request, selected_device_kind)
+            login_succeeded(request, journal_app, locked_access)
             landing_url = next_url or _role_landing_url(access)
             # Вход по телефону предлагает все рабочие места. Старый вход
             # только по коду сохраняет стартовый экран своей назначенной роли.
@@ -1740,6 +1754,11 @@ def login_view(
         other_access = None
         if allowed_role_codes:
             other_access = find_employee_access_by_credentials(phone, access_code)
+        login_denied(
+            request, journal_app, phone=phone, roles=allowed_role_codes,
+            valid_format=len(access_code) == 6 and access_code.isdigit(),
+            reason='profile' if profile_rejected else None,
+        )
         if other_access:
             messages.error(
                 request,
@@ -1831,14 +1850,19 @@ def reclaim_role_session_view(request):
 def activate_access_view(request):
     if request.session.get('mining_master_tablet_device'):
         return redirect('mining_master_tablet_activate')
+    host_role_app = get_role_app_for_request(request)
     access_id = request.session.get('pending_activation_access_id')
     if not access_id:
+        if request.method == 'POST':
+            login_denied(request, host_role_app.role_code if host_role_app else 'common',
+                         stage='activation', reason='expired_session')
         return redirect('login')
     pending_role_code = request.session.get('pending_activation_role_code')
     target_app = get_role_app(
         request.session.get('pending_activation_target_app_code', '')
     )
-    host_role_app = get_role_app_for_request(request)
+    activation_role_app = target_app or host_role_app
+    journal_app = activation_role_app.role_code if activation_role_app else 'common'
     if (
         host_role_app
         and target_app is None
@@ -1848,6 +1872,8 @@ def activate_access_view(request):
         # Предактивационная сессия одного приложения не переносится в другое.
         # Cookie сейчас host-only, но эта проверка оставляет изоляцию корректной
         # и при будущих изменениях домена cookie или прокси.
+        if request.method == 'POST':
+            login_denied(request, journal_app, stage='activation', reason='wrong_app')
         _clear_pending_activation_session(request)
         return redirect('login')
     access_queryset = (
@@ -1867,15 +1893,18 @@ def activate_access_view(request):
     ):
         access = None
     if not access:
+        if request.method == 'POST':
+            login_denied(request, journal_app, stage='activation', reason='changed')
         _clear_pending_activation_session(request)
         return redirect('login')
 
-    activation_role_app = target_app or host_role_app
     if (
         activation_role_app
         and activation_role_app.role_code in {'driver', 'excavator_operator'}
         and not _mobile_privacy_consent_matches(request, access)
     ):
+        if request.method == 'POST':
+            login_denied(request, journal_app, employee=access.employee, stage='activation', reason='consent')
         _clear_pending_activation_session(request)
         messages.error(request, PRIVACY_CONSENT_REQUIRED_MESSAGE)
         return redirect('login')
@@ -1906,6 +1935,7 @@ def activate_access_view(request):
                         locked_employee.save(update_fields=['status', 'is_active', 'updated_at'])
                     access = activate_role_session(request, locked_access)
             except (Employee.DoesNotExist, EmployeeAccess.DoesNotExist):
+                login_denied(request, journal_app, employee=access.employee, stage='activation', reason='changed')
                 _clear_pending_activation_session(request)
                 messages.error(
                     request,
@@ -1913,6 +1943,7 @@ def activate_access_view(request):
                 )
                 return redirect('login')
             except ValidationError as error:
+                login_denied(request, journal_app, employee=access.employee, stage='activation', reason='session')
                 form.add_error(None, '; '.join(error.messages))
                 return render(
                     request,
@@ -1934,7 +1965,9 @@ def activate_access_view(request):
                     'Постоянный пинкод создан. Первичный пинкод больше не действует.',
                 )
             next_url = _validated_next_url(request, request.session.pop('post_activation_next', ''))
+            login_succeeded(request, journal_app, access, stage='activation')
             return redirect(next_url or _role_landing_url(access))
+        login_denied(request, journal_app, employee=access.employee, stage='activation', reason='activation')
     else:
         form = AccessActivationForm(access=access)
 
@@ -2052,7 +2085,7 @@ def system_admin_dashboard_view(request):
             'deactivated_total': access_status_counts.get(EmployeeAccess.Status.DEACTIVATED, 0),
             'recent_employees': recent_employees,
             'recent_accesses': accesses.select_related('employee', 'role').order_by('-last_login_at', '-created_at')[:5],
-            'recent_logs': AdminActionLog.objects.select_related('actor')[:8],
+            'recent_logs': admin_actions().select_related('actor')[:8],
             'open_conflicts': AdminConflict.objects.select_related('employee', 'role').filter(status=AdminConflict.Status.OPEN)[:8],
             'reference_counts': reference_counts,
             'shift_fact_total': Trip.objects.count() + DowntimeEvent.objects.count(),
@@ -3270,7 +3303,8 @@ def system_admin_logs_view(request):
 
     query = request.GET.get('q', '').strip()
     log_type = request.GET.get('type', '').strip()
-    logs = AdminActionLog.objects.select_related('actor', 'reversal_of').order_by('-created_at')
+    actions = admin_actions()
+    logs = actions.select_related('actor', 'reversal_of').order_by('-created_at')
     if query:
         logs = logs.filter(
             Q(action__icontains=query)
@@ -3291,11 +3325,11 @@ def system_admin_logs_view(request):
         elif log_type == 'oup':
             logs = logs.filter(Q(action__startswith='ОУП:') | Q(action_code='admin_oup_action_reversed'))
 
-    total_logs = AdminActionLog.objects.count()
-    access_total = AdminActionLog.objects.filter(Q(action__icontains='доступ') | Q(action__icontains='пинкод') | Q(object_type__icontains='Access')).count()
-    employee_total = AdminActionLog.objects.filter(Q(action__icontains='сотрудник') | Q(object_type__icontains='Employee')).count()
-    conflict_total = AdminActionLog.objects.filter(Q(action__icontains='конфликт') | Q(object_type__icontains='AdminConflict')).count()
-    oup_total = AdminActionLog.objects.filter(action__startswith='ОУП:').count()
+    total_logs = actions.count()
+    access_total = actions.filter(Q(action__icontains='доступ') | Q(action__icontains='пинкод') | Q(object_type__icontains='Access')).count()
+    employee_total = actions.filter(Q(action__icontains='сотрудник') | Q(object_type__icontains='Employee')).count()
+    conflict_total = actions.filter(Q(action__icontains='конфликт') | Q(object_type__icontains='AdminConflict')).count()
+    oup_total = actions.filter(action__startswith='ОУП:').count()
     logs = list(logs[:200])
     for log in logs:
         redact_log_values(log)
@@ -3390,7 +3424,7 @@ def system_admin_exports_view(request):
                     'title': 'Журнал действий',
                     'description': 'История административных действий для сверки и аудита.',
                     'url_name': 'system_admin_log_export',
-                    'count': AdminActionLog.objects.count(),
+                    'count': admin_actions().count(),
                     'status_label': 'готово',
                     'status_class': 'ok',
                 },
@@ -4438,7 +4472,7 @@ def system_admin_log_export_view(request):
         'Дата', 'Кто', 'Действие', 'Код действия', 'Тип объекта', 'Объект',
         'Комментарий', 'Отменяет запись', 'Дата отмены', 'Кто отменил',
     ])
-    logs = AdminActionLog.objects.select_related('actor', 'reversal_of').order_by('-created_at')
+    logs = admin_actions().select_related('actor', 'reversal_of').order_by('-created_at')
     reversals = {
         item.reversal_of_id: item
         for item in logs

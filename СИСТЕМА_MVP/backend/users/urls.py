@@ -3,6 +3,7 @@ from django.urls import path
 from core.snapshot import operational_snapshot_view
 
 from .watch_rule_views import system_admin_watch_rules_view
+from .auth_journal_views import system_admin_auth_journal
 from .deputy_seat_views import system_admin_deputy_seat_view
 from .pwa_views import (
     management_manifest_view,
@@ -194,6 +195,7 @@ urlpatterns = [
     path('system-admin/conflicts/', system_admin_conflicts_view, name='system_admin_conflicts'),
     path('system-admin/conflicts/<int:conflict_id>/<str:action>/', system_admin_conflict_action_view, name='system_admin_conflict_action'),
     path('system-admin/logs/', system_admin_logs_view, name='system_admin_logs'),
+    path('system-admin/logs/auth/', system_admin_auth_journal, name='system_admin_auth_journal'),
     path('system-admin/logs/<int:log_id>/undo-oup/', system_admin_undo_oup_action_view, name='system_admin_undo_oup_action'),
     path('system-admin/exports/', system_admin_exports_view, name='system_admin_exports'),
     path('system-admin/employees/create/', system_admin_employee_create_view, name='system_admin_employee_create'),

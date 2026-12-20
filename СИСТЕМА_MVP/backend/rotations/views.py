@@ -39,6 +39,7 @@ from users.role_apps import (
 )
 from users.session_device import detect_session_device_kind
 from users.access_auth import can_review_watch_extensions, format_phone_for_display
+from users.auth_journal import login_denied, login_succeeded
 from users.views import get_current_access
 
 from .documents import build_extension_data_packet, document_bytes
@@ -128,6 +129,7 @@ from .services import (
     submit_response,
 )
 from .timekeeper_auth import (
+    TIMEKEEPER_APP_ROLE_CODES,
     authenticate_timekeeper_app_access,
     end_timekeeper_app_session,
     start_timekeeper_app_session,
@@ -194,15 +196,20 @@ def timekeeper_login_view(request):
         if is_valid_russian_mobile_phone(phone):
             login_step = 'pin'
         if request.POST.get('action') != 'continue':
+            code = request.POST.get('access_code', '').strip().replace('-', '')
             access = authenticate_timekeeper_app_access(
                 phone=phone,
-                access_code=request.POST.get('access_code', '').strip().replace('-', ''),
+                access_code=code,
             )
             if access:
                 start_timekeeper_app_session(request, access, device_kind=selected_device_kind)
+                login_succeeded(request, 'timekeeper', access)
                 return redirect('rotation_timekeeper_dashboard')
+            login_denied(request, 'timekeeper', phone=phone, roles=TIMEKEEPER_APP_ROLE_CODES,
+                         valid_format=len(code) == 6 and code.isdigit())
             messages.error(request, 'Телефон или пинкод указаны неверно для приложения «Табельщик».')
         elif login_step == 'phone':
+            login_denied(request, 'timekeeper', stage='phone', reason='bad_phone')
             messages.error(request, 'Введите мобильный номер телефона для входа в приложение «Табельщик».')
     return _private_no_store(render(
         request,

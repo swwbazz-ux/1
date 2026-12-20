@@ -2,6 +2,7 @@ from django import forms
 from django.contrib import admin
 from django.core.exceptions import ValidationError
 
+from .auth_journal import AUTH_CODES
 from .models import (
     ActiveApplicationSession,
     AdminActionLog,
@@ -225,6 +226,9 @@ class DriverPrimaryRegistrationAdmin(admin.ModelAdmin):
 
 @admin.register(AdminActionLog)
 class AdminActionLogAdmin(admin.ModelAdmin):
+    def get_queryset(self, request):
+        return super().get_queryset(request).exclude(action_code__in=AUTH_CODES)
+
     list_display = ('created_at', 'actor', 'action', 'action_code', 'object_type', 'object_repr', 'reversal_of')
     search_fields = ('actor__full_name', 'action', 'object_repr', 'comment')
     list_filter = ('action', 'action_code', 'object_type')

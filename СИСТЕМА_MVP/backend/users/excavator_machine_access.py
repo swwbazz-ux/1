@@ -23,6 +23,7 @@ from references.models import Equipment
 from shifts.models import EmployeeShift, ShiftType
 
 from .models import Employee, EmployeeAccess, Role
+from .auth_journal import login_denied, login_succeeded
 
 
 MACHINE_ACTOR_PREFIX = '@excavator:'
@@ -375,6 +376,7 @@ def _start_machine_session(request, access, equipment):
     activate_role_session(request, access)
     request.session[MACHINE_SESSION_KEY] = equipment.pk
     request.session.set_expiry(int(timedelta(hours=24).total_seconds()))
+    login_succeeded(request, 'machine', access)
 
 
 def _pin_access_is_active(access):
@@ -387,6 +389,7 @@ def _pin_access_is_active(access):
 @transaction.atomic
 def _authenticate_shift_pin(request, pin):
     if not SHIFT_PIN_PATTERN.fullmatch(pin):
+        login_denied(request, 'machine', reason='bad_format')
         return False
     digest = _pin_digest(pin)
     candidates = list(EmployeeAccess.objects.filter(
@@ -394,6 +397,7 @@ def _authenticate_shift_pin(request, pin):
         employee__personnel_number__startswith=MACHINE_ACTOR_PREFIX,
     ).values('pk', 'employee_id')[:2])
     if len(candidates) != 1:
+        login_denied(request, 'machine', reason='conflict' if candidates else 'machine')
         return False
     candidate = candidates[0]
     Employee.objects.select_for_update().get(pk=candidate['employee_id'])
@@ -401,9 +405,11 @@ def _authenticate_shift_pin(request, pin):
     actor = SHIFT_ACTOR_PATTERN.fullmatch(access.employee.personnel_number)
     matches_digest = access.access_code == digest or access.access_code.startswith(f'{digest}$')
     if not actor or not matches_digest or not _pin_access_is_active(access):
+        login_denied(request, 'machine', reason='machine_off', employee=access.employee)
         return False
     equipment = machine_available_to_actor(int(actor[1]), access.employee)
     if not equipment:
+        login_denied(request, 'machine', reason='machine_off', employee=access.employee)
         return False
     _start_machine_session(request, access, equipment)
     return True
@@ -413,6 +419,7 @@ def sign_in_by_shift_pin(request, pin):
     address = str(request.META.get('REMOTE_ADDR') or 'unknown')[:128]
     key = 'contractor-pin-failures:' + salted_hmac('contractor-pin-login-ip', address).hexdigest()
     if cache.get(key, 0) >= MAX_LOGIN_FAILURES:
+        login_denied(request, 'machine', reason='limit')
         return 'retry'
     if _authenticate_shift_pin(request, pin):
         return 'ok'
@@ -428,6 +435,7 @@ def sign_in_by_shift_pin(request, pin):
 def sign_in_to_legacy_machine(request, equipment, pin):
     candidates = list(machine_access_queryset(equipment).values('pk', 'employee_id')[:2])
     if len(candidates) != 1:
+        login_denied(request, 'machine', reason='conflict' if candidates else 'machine_off')
         return 'invalid'
     candidate = candidates[0]
     Employee.objects.select_for_update().get(pk=candidate['employee_id'])
@@ -437,12 +445,15 @@ def sign_in_to_legacy_machine(request, equipment, pin):
         .get(pk=candidate['pk'])
     )
     if not _pin_access_is_active(access):
+        login_denied(request, 'machine', reason='machine_off', employee=access.employee)
         return 'invalid'
     equipment = machine_available_to_actor(equipment.pk, access.employee)
     if not equipment:
+        login_denied(request, 'machine', reason='machine_off', employee=access.employee)
         return 'invalid'
     now = timezone.now()
     if access.blocked_at and now < access.blocked_at + timedelta(minutes=10):
+        login_denied(request, 'machine', reason='limit', employee=access.employee)
         return 'retry'
     if not PIN_PATTERN.fullmatch(pin) or not check_password(pin, access.access_code):
         # Store the cooldown in the database so parallel workers share one limit.
@@ -450,6 +461,8 @@ def sign_in_to_legacy_machine(request, equipment, pin):
         access.block_reason = str(failures + 1)
         access.blocked_at = now if failures >= 4 else None
         access.save(update_fields=['blocked_at', 'block_reason'])
+        login_denied(request, 'machine', reason='pin' if PIN_PATTERN.fullmatch(pin) else 'bad_format',
+                     employee=access.employee)
         return 'invalid'
     access.blocked_at = None
     access.block_reason = ''

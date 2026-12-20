@@ -1,0 +1,73 @@
+{% extends "users/system_admin_logs.html" %}
+{% load static %}
+{% block title %}Журнал авторизации{% endblock %}
+{% block extra_head %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'css/admin-auth-journal.css' %}?v=1">
+{% endblock %}
+{% block log_shell_extra %} auth-shell{% endblock %}
+{% block log_heading %}
+<h1>Журнал авторизации</h1>
+<p>Время Владивостока</p>
+{% endblock %}
+{% block log_page_class %}auth-page{% endblock %}
+{% block log_content %}
+<section class="auth-panel" aria-label="Попытки входа">
+    <div class="auth-top">
+        <nav class="auth-counts" aria-label="Результат проверки">
+            <a href="{% querystring result=None page=None %}" {% if not result %}aria-current="page"{% endif %}>Все <b>{{ counts.total }}</b></a>
+            <a class="auth-ok" href="{% querystring result='success' page=None %}" {% if result == 'success' %}aria-current="page"{% endif %}>Успешные <b>{{ counts.success }}</b></a>
+            <a class="auth-fail" href="{% querystring result='denied' page=None %}" {% if result == 'denied' %}aria-current="page"{% endif %}>Отказы <b>{{ counts.denied }}</b></a>
+        </nav>
+        <a class="auth-back" href="{% url 'system_admin_logs' %}">Журнал действий →</a>
+    </div>
+    <form method="get" class="auth-filters" role="search">
+        {% if result %}<input type="hidden" name="result" value="{{ result }}">{% endif %}
+        <label>Сотрудник<input type="search" name="q" value="{{ query }}" placeholder="Фамилия или ФИО" maxlength="150"></label>
+        <label>Приложение<select name="app">
+            <option value="">Все приложения</option>
+            {% for key, label in apps %}<option value="{{ key }}" {% if app == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select></label>
+        <label>Этап<select name="stage">
+            <option value="">Все этапы</option>
+            {% for key, label in stages %}<option value="{{ key }}" {% if stage == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select></label>
+        <label>Дата<input type="date" name="day" value="{{ day }}"></label>
+        <button type="submit" class="admin-button admin-button-primary">Найти</button>
+        <a class="admin-button admin-button-secondary" href="{% url 'system_admin_auth_journal' %}">Сбросить</a>
+    </form>
+    <p class="auth-note">При отказе ФИО указано по введённому номеру. Кто пытался войти, неизвестно.</p>
+    {% if page.object_list %}
+    <table class="auth-table" aria-label="Журнал авторизации">
+        <thead><tr><th>Время</th><th>Сотрудник</th><th>Приложение</th><th>Результат и причина</th><th>Устройство</th></tr></thead>
+        <tbody>
+        {% for event in page %}
+            <tr>
+                <td class="auth-time"><time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"H:i:s" }}<small>{{ event.created_at|date:"d.m.Y" }}</small></time></td>
+                <td class="auth-name">{{ event.object_repr|default:"Не определён" }}{% if not event.object_id and event.object_repr %}<small>Сотрудник не определён</small>{% endif %}</td>
+                <td class="auth-app">{{ event.app_label }}<small>{{ event.stage_label }}</small></td>
+                <td class="auth-result">
+                    {% if event.succeeded %}
+                        <span class="auth-ok"><span aria-hidden="true">✓</span> {{ event.action }}</span>
+                    {% else %}
+                        <span class="auth-fail"><span aria-hidden="true">×</span> Отказ</span>
+                        <div>{{ event.action }}</div>
+                    {% endif %}
+                </td>
+                <td class="auth-device">{{ event.comment }}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% if page.has_other_pages %}
+    <nav class="auth-pager" aria-label="Страницы журнала">
+        {% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">← Предыдущая</a>{% endif %}
+        <span>{{ page.number }} из {{ page.paginator.num_pages }}</span>
+        {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">Следующая →</a>{% endif %}
+    </nav>
+    {% endif %}
+    {% else %}
+    <p class="auth-empty">Нет записей{% if result or query or day or app or stage %} по выбранным фильтрам{% endif %}.</p>
+    {% endif %}
+</section>
+{% endblock %}

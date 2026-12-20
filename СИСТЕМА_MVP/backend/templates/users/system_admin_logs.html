@@ -9,7 +9,7 @@
 {% endblock %}
 
 {% block body %}
-<div class="admin-shell admin-exports-shell admin-logs-shell admin-day" data-admin-theme>
+<div class="admin-shell admin-exports-shell admin-logs-shell admin-day{% block log_shell_extra %}{% endblock %}" data-admin-theme>
     <header class="admin-console-header" aria-label="Административная шапка">
         <section class="admin-console-identity">
             {% include "users/includes/system_admin_avatar.html" %}
@@ -22,8 +22,10 @@
         <section class="admin-console-main">
             <div class="admin-console-title">
                 <span>Админка MVP</span>
+                {% block log_heading %}
                 <h1>Журнал</h1>
                 <p>История административных действий по сотрудникам, доступам, конфликтам и справочникам.</p>
+                {% endblock %}
             </div>
             {% include "users/includes/system_admin_nav.html" %}
         </section>
@@ -35,7 +37,7 @@
         </section>
     </header>
 
-    <main class="admin-console-page logs-page">
+    <main class="admin-console-page {% block log_page_class %}logs-page{% endblock %}">
         {% if messages %}
             <section class="log-action-messages" aria-live="polite">
                 {% for message in messages %}
@@ -44,6 +46,7 @@
             </section>
         {% endif %}
 
+        {% block log_content %}
         <section class="log-metrics">
             <a class="log-metric metric-neutral" href="{% url 'system_admin_logs' %}">
                 <span>Всего действий</span>
@@ -53,7 +56,7 @@
             <a class="log-metric metric-warning" href="{% url 'system_admin_logs' %}?type=access">
                 <span>Доступы</span>
                 <strong>{{ access_log_total }}</strong>
-                <small>пинкоды и входы</small>
+                <small>управление доступами</small>
             </a>
             <a class="log-metric metric-ok" href="{% url 'system_admin_logs' %}?type=employee">
                 <span>Сотрудники</span>
@@ -78,7 +81,7 @@
                     <h2>Поиск и фильтр</h2>
                     <p>Записи неизменяемы. Допустимая отмена создаёт отдельное компенсирующее событие.</p>
                 </div>
-                <span class="admin-chip admin-chip-info">{{ logs|length }} видно</span>
+                <a class="admin-button admin-button-secondary" href="{% url 'system_admin_auth_journal' %}">Журнал авторизации</a>
             </div>
             <form class="logs-filter-bar" method="get">
                 <div class="field">
@@ -203,6 +206,7 @@
                 </section>
             </aside>
         </section>
+        {% endblock %}
     </main>
 </div>
 

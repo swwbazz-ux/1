@@ -28,6 +28,7 @@ from trips.dispatcher_duty import log_dispatcher_action, workplace_actor_access
 from trips.models import DispatcherActionType
 from trips.views import dispatcher_control_view as render_dispatcher_control_view
 from users.access_auth import find_employee_access_by_credentials
+from users.auth_journal import login_denied, login_succeeded
 from users.active_role import activate_role_session
 from users.models import EmployeeAccess
 from users.role_apps import role_app_manifest_response, role_app_service_worker_response
@@ -574,19 +575,23 @@ def authenticate_shared_shift_start(request):
     access_code = re.sub(r'\D', '', request.POST.get('reauth_access_code', ''))
     device_kind = request.POST.get('device_kind', '').strip()
     if not phone or not access_code:
+        login_denied(request, 'mining_master', phone=phone, stage='shift', valid_format=False)
         return None, 'Для начала смены на общем компьютере введите телефон и код горного мастера.'
     if phone and not phone.startswith(('+', '7', '8')):
         phone = f'+7 {phone}'
 
     access = find_employee_access_by_credentials(phone, access_code, role_code='mining_master')
     if not access:
+        login_denied(request, 'mining_master', phone=phone, stage='shift', valid_format=len(access_code) == 6)
         return None, 'Телефон или код горного мастера указаны неверно.'
 
     try:
         access = activate_role_session(request, access)
     except ValidationError as error:
+        login_denied(request, 'mining_master', employee=access.employee, stage='shift', reason='session')
         return None, '; '.join(error.messages)
     set_session_device_kind(request, device_kind)
+    login_succeeded(request, 'mining_master', access, stage='shift')
     return access, ''
 
 
