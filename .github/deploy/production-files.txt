@@ -4,4 +4,4 @@
 СИСТЕМА_MVP/backend/static/js/driver-shift-close-v1.js
 СИСТЕМА_MVP/backend/users/views.py
 СИСТЕМА_MVP/backend/users/role_apps.py
-СИСТЕМА_MVP/backend/deploy/data_updates/prepare_crew_access_20261218.py
+СИСТЕМА_MVP/backend/deploy/data_updates/repair_driver_load_credit_20261220.py
