@@ -49,14 +49,24 @@ def _enabled(access):
     return bool(access and access.is_active and access.status == EmployeeAccess.Status.ACTIVATED)
 
 
-def organizations_with_board_pin(organization_ids):
-    """Для списка нужны только признаки доступа. Коды читаются по одному при копировании."""
-    owners = {_key(pk): pk for pk in organization_ids}
-    keys = EmployeeAccess.objects.filter(
-        employee__personnel_number__in=owners, role__code=CONTRACTOR_DISPATCHER, role__is_active=True,
-        is_active=True, status=EmployeeAccess.Status.ACTIVATED,
-    ).values_list('employee__personnel_number', flat=True)
-    return {owners[key] for key in keys}
+def board_pin_states(organizations):
+    """Версии и разрешённые действия для списка без расшифровки PIN."""
+    owners = {_key(org.pk): org for org in organizations}
+    accesses = EmployeeAccess.objects.filter(
+        employee__personnel_number__in=owners, role__code=CONTRACTOR_DISPATCHER,
+    ).select_related('role', 'employee').only(
+        'access_code', 'status', 'is_active', 'role__is_active', 'employee__personnel_number',
+    )
+    by_key = {access.employee.personnel_number: access for access in accesses}
+    role_disabled = Role.objects.filter(code=CONTRACTOR_DISPATCHER, is_active=False).exists()
+    return {
+        org.pk: {
+            'available': org.is_valid_on() and not role_disabled,
+            'enabled': _enabled(by_key.get(key)),
+            'revision': _revision(org.pk, by_key.get(key)),
+        }
+        for key, org in owners.items()
+    }
 
 
 def board_pin_card(request, organization, error=''):

@@ -1,2 +1,15 @@
-СИСТЕМА_MVP/backend/reports/views.py
-СИСТЕМА_MVP/backend/templates/reports/dispatcher_shift_report.html
+СИСТЕМА_MVP/backend/static/css/contractor-organizations-night-v1.css
+СИСТЕМА_MVP/backend/static/css/dispatcher-canvas-v1.css
+СИСТЕМА_MVP/backend/static/css/dispatcher-detail-overrides-v1.css
+СИСТЕМА_MVP/backend/static/css/onest-v6.css
+СИСТЕМА_MVP/backend/static/js/dispatcher-excavator-report-v1.js
+СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
+СИСТЕМА_MVP/backend/templates/trips/includes/dispatcher_equipment_detail.html
+СИСТЕМА_MVP/backend/templates/users/includes/contractor_board_actions.html
+СИСТЕМА_MVP/backend/templates/users/includes/contractor_board_pin_card.html
+СИСТЕМА_MVP/backend/templates/users/system_admin_reference_detail.html
+СИСТЕМА_MVP/backend/trips/contractor_dispatcher.py
+СИСТЕМА_MVP/backend/trips/dispatcher_excavator_report.py
+СИСТЕМА_MVP/backend/users/contractor_board_access.py
+СИСТЕМА_MVP/backend/users/urls.py
+СИСТЕМА_MVP/backend/users/views.py

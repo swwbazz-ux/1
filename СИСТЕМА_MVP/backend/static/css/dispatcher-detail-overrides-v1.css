@@ -1835,6 +1835,75 @@ body.dispatcher-control-screen .has-truck-shift-report .gd-detail-hero-plan[hidd
 .gd-ex-state { color: var(--gd-cyan, #20aaca); }
 .gd-ex-state[data-state="completed"] { color: var(--gd-green, #81bc44); }
 .gd-ex-state[data-state="unconfirmed"] { color: var(--gd-detail-muted); }
+
+/* Ночной отчёт один для штатного диспетчера и режима просмотра. */
+.dispatcher-night .gd-equipment-detail.has-ex-shift {
+    --gd-detail-panel: #181e23;
+    --gd-detail-ink: #edf2f4;
+    --gd-detail-muted: #aab9c1;
+    --gd-detail-line: #364149;
+    --gd-detail-employee: #202a30;
+    --gd-green: #84d6b2;
+    --gd-cyan: #86c9ed;
+    --gd-yellow: #efbc78;
+    --gd-red: #ffa39b;
+    --gd-ex-raised: #222b32;
+    font-variant-numeric: tabular-nums;
+}
+.dispatcher-night .gd-equipment-detail.has-ex-shift :is(.mm-equipment-detail-panel, .gd-ex-dialog) {
+    font-family: "Onest Variable", "Segoe UI", sans-serif;
+}
+.dispatcher-night .gd-equipment-detail.has-ex-shift :is(.gd-detail-hero-type, .gd-detail-hero-tags mark,
+        .gd-detail-hero-tags small, .gd-detail-hero-plan span, .gd-detail-section-title, .gd-detail-scroll-hint) {
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 12px;
+    font-weight: 500;
+}
+.dispatcher-night .gd-equipment-detail.has-ex-shift .gd-detail-hero-tags mark {
+    background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.dispatcher-night .gd-equipment-detail.has-ex-shift:has([data-gd-detail-downtime]:not([hidden])) .gd-detail-hero-tags mark {
+    color: var(--gd-yellow);
+}
+.dispatcher-night .gd-equipment-detail.has-ex-shift :is(.gd-detail-hero h2, .gd-detail-hero-plan strong,
+        .gd-ex-grid button, .gd-truck-menu strong, .gd-ex-shift h3, .gd-ex-shift h4, .gd-ex-recent h4) {
+    font-weight: 600;
+    letter-spacing: 0;
+}
+.dispatcher-night .gd-equipment-detail.has-ex-shift .mm-detail-close {
+    background: var(--gd-ex-raised);
+    color: var(--gd-detail-ink);
+    border-color: var(--gd-detail-line);
+}
+.dispatcher-night .gd-ex-shift .gd-truck-menu button {
+    background: var(--gd-ex-raised);
+    border: 1px solid var(--gd-detail-line);
+    gap: 4px;
+}
+.dispatcher-night .gd-ex-shift .gd-truck-menu button span { font-weight: 500; }
+.dispatcher-night .gd-ex-shift .gd-truck-menu button:first-child strong { color: var(--gd-green); }
+.dispatcher-night .gd-ex-shift .gd-truck-menu button::after { color: var(--gd-cyan); }
+.dispatcher-night .gd-ex-shift .gd-truck-menu button:is(:hover, :focus-visible) {
+    background: #2b3942;
+    outline-color: var(--gd-cyan);
+}
+.dispatcher-night .gd-ex-grid :is(thead, tfoot),
+.dispatcher-night .gd-ex-grid > table > :is(thead, tfoot) > tr > th:first-child {
+    background: var(--gd-ex-raised);
+}
+.dispatcher-night .gd-ex-grid .gd-ex-line td:nth-last-child(2) { color: var(--gd-green); }
+.dispatcher-night .gd-ex-grid > table > tfoot th:first-child { color: var(--gd-detail-ink); }
+.dispatcher-night .gd-ex-shift .gd-truck-menu small { text-wrap: pretty; }
+.dispatcher-night .gd-ex-grid .gd-ex-line th button { text-align: left; }
+.dispatcher-night .gd-ex-grid button { min-height: 36px; }
+.dispatcher-night .gd-ex-shift :is(.gd-ex-state, .gd-truck-shift-heading span) { font-size: 13px; }
+.dispatcher-night .gd-ex-shift .gd-ex-dialog header button { background: var(--gd-ex-raised); }
+.dispatcher-night .gd-ex-shift .gd-ex-dialog table button { color: var(--gd-cyan); }
+@container (max-width: 560px) {
+    .gd-ex-shift .gd-ex-grid button { min-height: 44px; }
+    .gd-ex-shift .gd-ex-grid { scrollbar-width: thin; }
+}
 @container (max-width: 420px) {
     .gd-ex-shift .gd-truck-menu strong { font-size: 19px; }
 }

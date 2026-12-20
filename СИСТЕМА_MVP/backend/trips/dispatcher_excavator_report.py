@@ -44,6 +44,15 @@ def dispatcher_excavator_report(equipment, loads, *, plan, start, end, now, open
         )
         .order_by(Coalesce('loaded_at', 'created_at').desc(), '-pk')
     )
+    return excavator_report_from_trips(
+        equipment, trips, plan=plan, start=start, end=end, now=now,
+        open_shifts=open_shifts, format_number=format_number,
+    )
+
+
+def excavator_report_from_trips(equipment, trips, *, plan, start, end, now, open_shifts, format_number,
+                                downtime_events=None):
+    """Общий отчёт по уже отобранным рейсам одного экскаватора, от новых к старым."""
     by_truck = defaultdict(list)
     destinations = Counter()
     rock_counts = Counter()
@@ -115,6 +124,6 @@ def dispatcher_excavator_report(equipment, loads, *, plan, start, end, now, open
             for name in sorted(rock_counts, key=lambda name: (-rock_volumes[name], name))
         ],
         'downtimes': dispatcher_downtime_timeline(
-            equipment, start=start, end=min(end, now), now=now,
+            equipment, start=start, end=min(end, now), now=now, events=downtime_events,
         ),
     }

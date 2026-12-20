@@ -1,0 +1,224 @@
+/* Ночной режим справочника подрядчиков. Остальные справочники используют общую тему. */
+#contractor-directory.admin-night,
+#app-confirm-modal.admin-night {
+    --admin-bg: #11161a;
+    --admin-top: #181e23;
+    --admin-panel: #181e23;
+    --admin-panel-soft: #20282e;
+    --admin-line: #364149;
+    --admin-line-soft: #2b353d;
+    --admin-ink: #edf2f4;
+    --admin-muted: #aab9c1;
+    --admin-green: #84d6b2;
+    --admin-green-soft: #213b34;
+    --admin-yellow: #efbc78;
+    --admin-red: #ffa39b;
+    --admin-red-soft: #3e282c;
+    --admin-shadow: none;
+    font-family: "Onest Variable", "Segoe UI", sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+
+#contractor-directory.admin-night {
+    --action-surface: #28333b;
+    --action-hover: #32414b;
+    --focus-ring: #86c9ed;
+    color-scheme: dark;
+}
+#contractor-directory.admin-night :is(h1, h2, label, .admin-console-identity strong, .admin-console-identity em,
+        .admin-console-title span, a, button, .badge, .reference-record-main strong, .reference-state) {
+    font-family: inherit;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+}
+#contractor-directory.admin-night :is(h1, h2, .reference-record-main strong) {
+    font-weight: 600;
+    line-height: 1.2;
+}
+#contractor-directory.admin-night h1 {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 22px;
+}
+#contractor-directory.admin-night h2 { font-size: 18px; }
+#contractor-directory.admin-night :is(.admin-console-title p, .reference-record-main span) { display: none; }
+#contractor-directory.admin-night :is(.admin-console-identity em, .admin-console-title span) { font-size: 12px; }
+#contractor-directory.admin-night .admin-console-identity em { white-space: normal; }
+#contractor-directory.admin-night :is(.admin-console-nav a, .admin-utility-link) {
+    border-color: transparent;
+    background: transparent;
+    color: var(--admin-muted);
+    border-radius: 8px;
+    box-shadow: none;
+    transform: none;
+}
+#contractor-directory.admin-night .admin-console-nav a.is-active {
+    background: var(--admin-green-soft);
+    color: var(--admin-green);
+}
+#contractor-directory.admin-night :is(.admin-console-nav a, .admin-utility-link, .admin-theme-button):hover {
+    color: var(--admin-ink);
+    background: var(--action-hover);
+    transform: none;
+}
+#contractor-directory.admin-night :is(.reference-detail-control-card, .reference-records-card, .reference-editor-card) {
+    border-radius: 12px;
+    padding: 16px;
+}
+#contractor-directory.admin-night .badge {
+    display: inline-flex;
+    gap: 4px;
+    font-size: 13px;
+    background: transparent;
+    border: 0;
+    color: var(--admin-muted);
+    border-radius: 0;
+}
+#contractor-directory.admin-night :is(.section-title-row p, .reference-editor-card p, .reference-machine-pin small) {
+    color: var(--admin-muted);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.4;
+}
+#contractor-directory.admin-night .reference-detail-filter-bar {
+    border: 0;
+    padding: 0;
+    gap: 12px;
+    background: transparent;
+}
+#contractor-directory.admin-night :is(input:not([type=checkbox]), select, textarea) {
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--admin-ink);
+    background-color: var(--admin-panel-soft);
+    border-color: #44535e;
+    border-radius: 8px;
+}
+#contractor-directory.admin-night input::placeholder { color: var(--admin-muted); opacity: 1; }
+#contractor-directory.admin-night label { font-size: 13px; }
+#contractor-directory.admin-night .reference-record-list { gap: 8px; padding: 0; }
+#contractor-directory.admin-night .reference-record-row {
+    grid-template-columns: minmax(0, 1fr) auto clamp(240px, 26vw, 360px) 96px;
+    grid-template-areas: "name status preview edit" "meta meta pin pin";
+    gap: 8px;
+    padding: 12px 16px;
+    border: 1px solid var(--admin-line);
+    border-radius: 12px;
+    background: var(--admin-panel-soft);
+    box-shadow: none;
+}
+#contractor-directory.admin-night .reference-record-row:hover { border-color: #52616b; }
+#contractor-directory.admin-night .reference-record-row.is-selected {
+    border-color: var(--admin-green);
+    background: #1c2a2a;
+}
+#contractor-directory.admin-night .reference-record-main { grid-area: name; }
+#contractor-directory.admin-night .reference-record-main strong { font-size: 17px; }
+#contractor-directory.admin-night .reference-record-preview {
+    grid-area: meta;
+    gap: 4px;
+    align-self: start;
+}
+#contractor-directory.admin-night .reference-record-preview :is(span, b) {
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--admin-muted);
+}
+#contractor-directory.admin-night .reference-record-actions { display: contents; }
+#contractor-directory.admin-night .reference-state {
+    grid-area: status;
+    justify-self: end;
+    background: transparent;
+    color: var(--admin-muted);
+    padding: 4px 8px;
+    font-size: 13px;
+    border: 0;
+}
+#contractor-directory.admin-night .reference-state-ok { color: var(--admin-green); }
+#contractor-directory.admin-night .reference-state::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: currentColor;
+}
+#contractor-directory.admin-night .reference-record-actions a:last-child { grid-area: edit; }
+#contractor-directory.admin-night .contractor-board-preview { grid-area: preview; }
+#contractor-directory.admin-night .contractor-pin-actions { grid-area: pin; gap: 8px; }
+#contractor-directory.admin-night .contractor-pin-changes { gap: 8px; }
+#contractor-directory.admin-night [data-pin-result] { font-weight: 500; font-size: 13px; }
+#contractor-directory.admin-night :is(.reference-open, .button-link, .filter-reset-link) {
+    background: var(--action-surface);
+    border: 1px solid #41505a;
+    color: var(--admin-ink);
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.25;
+    padding: 4px 8px;
+    text-align: center;
+    box-shadow: none;
+}
+#contractor-directory.admin-night :is(.contractor-board-preview, [data-board-change=issue]) {
+    background: var(--admin-green-soft);
+    color: var(--admin-green);
+    border-color: #36534a;
+}
+#contractor-directory.admin-night :is([data-board-change=disable], .button-warning) { color: var(--admin-red); }
+#contractor-directory.admin-night :is(.reference-open, .button-link, .filter-reset-link):hover {
+    background: var(--action-hover);
+    border-color: currentColor;
+    transform: none;
+}
+#contractor-directory.admin-night [data-board-change=disable]:hover { background: var(--admin-red-soft); }
+#contractor-directory.admin-night .reference-save-button {
+    background: var(--admin-green);
+    border-color: transparent;
+    color: #10251d;
+    font-weight: 600;
+}
+#contractor-directory.admin-night .reference-save-button:hover { background: #a3e6c8; }
+#contractor-directory.admin-night :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+#contractor-directory.admin-night .reference-machine-pin { padding: 12px; }
+#contractor-directory.admin-night [data-board-login-url] { color: var(--focus-ring); }
+#contractor-directory.admin-night .reference-machine-pin summary { font-weight: 600; }
+#app-confirm-modal.admin-night .app-confirm-dialog { font-family: inherit; }
+#app-confirm-modal.admin-night .app-confirm-content h2,
+#app-confirm-modal.admin-night .app-confirm-actions button { text-transform: none; font-weight: 600; }
+#app-confirm-modal.admin-night .app-confirm-content p { font-weight: 400; font-size: 14px; }
+#app-confirm-modal.admin-night .app-confirm-actions .danger { color: #2c1716; }
+
+@media (max-width: 760px) {
+    #contractor-directory.admin-night .reference-detail-control-card .section-title-row p { display: none; }
+    #contractor-directory.admin-night :is(.reference-detail-control-card, .reference-records-card, .reference-editor-card) {
+        padding: 12px;
+    }
+    #contractor-directory.admin-night .reference-record-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+            "name status"
+            "meta meta"
+            "preview edit"
+            "copy copy"
+            "changes changes"
+            "result result";
+        padding: 12px;
+    }
+    #contractor-directory.admin-night .contractor-board-copy { grid-area: copy; }
+    #contractor-directory.admin-night .contractor-pin-changes { grid-area: changes; }
+    #contractor-directory.admin-night [data-pin-result] { grid-area: result; }
+    #contractor-directory.admin-night .reference-record-list { max-height: 70dvh; }
+    #contractor-directory.admin-night .admin-console-nav {
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        padding-block: 4px;
+    }
+    #contractor-directory.admin-night .admin-console-nav a { flex: 0 0 auto; }
+}

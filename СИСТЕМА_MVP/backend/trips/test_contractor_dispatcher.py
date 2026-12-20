@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import timedelta
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from users.models import AdminActionLog, ContractorOrganization, Employee, Emplo
 from users.role_apps import CONTRACTOR_DISPATCHER
 
 from .contractor_dispatcher import board_context
+from .dispatcher_excavator_report import dispatcher_excavator_report
 from .models import Trip, TripStatus
 
 
@@ -95,6 +97,86 @@ class ContractorBoardTests(TestCase):
 
     def copy_url(self, org):
         return reverse('system_admin_contractor_copy', args=[org.pk])
+
+    def pin_url(self, org):
+        return reverse('system_admin_contractor_pin', args=[org.pk])
+
+    def test_list_can_reset_disable_and_reissue_only_selected_board_pin(self):
+        url = reverse('system_admin_reference_detail', args=['contractor-organizations'])
+        session_key = self.admin_client.session.session_key
+        page = self.admin_client.get(url)
+        self.assertIn('no-store', page['Cache-Control'])
+        row = page.content.decode().split(f'id="reference-record-{self.org.pk}"', 1)[1].split('</article>', 1)[0]
+        self.assertIn(f'data-board-pin-url="{self.pin_url(self.org)}"', row)
+        self.assertIn('Сбросить PIN', row)
+        self.assertIn('Отключить PIN', row)
+        revision = re.search(r'data-pin-revision="([^"]+)"', row).group(1)
+        reset = {'board_pin_action': 'reset', 'board_pin_revision': revision}
+        target = self.pin_url(self.org)
+        with patch('users.contractor_board_access.read_contractor_pin') as read_pin:
+            response = self.admin_client.post(target, reset)
+            read_pin.assert_not_called()
+        self.assertContains(response, self.copy_url(self.org))
+        self.assertIn('no-store', response['Cache-Control'])
+        self.assertNotContains(response, 'data-machine-pin-value')
+        new_pin = self.admin_client.post(self.copy_url(self.org)).json()['pin']
+        self.assertNotEqual(new_pin, self.pin)
+        self.assertEqual(self.client.get(self.url, headers={'X-Contractor-Board': 'refresh'}).status_code, 403)
+        self.assertEqual(Client().post(self.login_url, {'pin': self.pin}).status_code, 400)
+        self.sign_in(self.client, new_pin)
+        stale = self.admin_client.post(target, reset)
+        self.assertContains(stale, 'Доступ уже изменён', status_code=409)
+        self.assertEqual(stale.context['pin_state'], response.context['pin_state'])
+        self.assertEqual(self.admin_client.post(self.copy_url(self.org)).json()['pin'], new_pin)
+        disabled = self.admin_client.post(target, {
+            'board_pin_action': 'disable', 'board_pin_revision': stale.context['pin_state']['revision'],
+        })
+        self.assertContains(disabled, 'Выдать PIN')
+        self.assertNotContains(disabled, 'data-board-copy-url')
+        self.assertNotContains(disabled, 'Сбросить PIN')
+        self.assertEqual(self.client.get(self.url, headers={'X-Contractor-Board': 'refresh'}).status_code, 403)
+        self.assertEqual(self.admin_client.post(self.copy_url(self.org)).status_code, 409)
+        issued = self.admin_client.post(target, {
+            'board_pin_action': 'issue', 'board_pin_revision': disabled.context['pin_state']['revision'],
+        })
+        self.assertContains(issued, 'Скопировать ссылку и PIN')
+        self.sign_in(Client(), self.admin_client.post(self.copy_url(self.org)).json()['pin'])
+        self.assertEqual(self.admin_client.post(self.copy_url(self.other)).json()['pin'], self.other_pin)
+        self.assertEqual(self.admin_client.session.session_key, session_key)
+        audit = AdminActionLog.objects.filter(actor=self.admin.employee, object_type='ContractorOrganization',
+                                              object_id=self.org.pk)
+        self.assertEqual(audit.filter(action='Сброшен PIN пульта подрядчика').count(), 1)
+        self.assertEqual(audit.filter(action='Отключён PIN пульта подрядчика').count(), 1)
+
+    def test_list_pin_change_requires_active_admin_csrf_and_matching_revision(self):
+        url = self.pin_url(self.org)
+        revision = board_pin_card(RequestFactory().get('/'), self.org)['revision']
+        data = {'board_pin_action': 'reset', 'board_pin_revision': revision}
+        self.assertEqual(self.admin_client.get(url).status_code, 405)
+        protected = Client(enforce_csrf_checks=True)
+        protected.cookies = self.admin_client.cookies
+        for client in (Client(), self.client, protected):
+            self.assertEqual(client.post(url, data).status_code, 403)
+        self.assertEqual(self.admin_client.post(url, {**data, 'board_pin_action': 'delete'}).status_code, 400)
+        self.assertEqual(self.admin_client.post(url, {'board_pin_action': 'disable'}).status_code, 409)
+        self.assertEqual(self.admin_client.post(self.pin_url(self.other), data).status_code, 409)
+        self.assertEqual(self.admin_client.post(self.copy_url(self.other)).json()['pin'], self.other_pin)
+        self.admin.is_active = False
+        self.admin.save()
+        self.assertEqual(self.admin_client.post(url, data).status_code, 409)
+        self.assertEqual(board_pin_card(RequestFactory().get('/'), self.org)['pin'], self.pin)
+
+    def test_list_refreshes_pin_editor_only_for_same_organization(self):
+        url = self.pin_url(self.org)
+        revision = board_pin_card(RequestFactory().get('/'), self.org)['revision']
+        data = {'board_pin_action': 'reset', 'board_pin_revision': revision, 'edit': self.other.pk}
+        response = self.admin_client.post(url, data)
+        self.assertNotContains(response, 'id="contractor-board-pin"')
+        data.update(edit=self.org.pk, board_pin_revision=response.context['pin_state']['revision'])
+        refreshed = self.admin_client.post(url, data)
+        self.assertContains(refreshed, 'id="contractor-board-pin"')
+        self.assertEqual(refreshed.context['board_pin']['pin'], self.admin_client.post(self.copy_url(self.org)).json()['pin'])
+        self.assertEqual(refreshed.context['board_pin']['revision'], refreshed.context['pin_state']['revision'])
 
     def test_list_offers_copy_only_for_enabled_boards_without_reading_pins(self):
         url = reverse('system_admin_reference_detail', args=['contractor-organizations'])
@@ -186,8 +268,9 @@ class ContractorBoardTests(TestCase):
             self.assertContains(preview, 'data-close-contractor-preview')
             self.assertContains(ordinary, 'href="/logout/"')
             self.assertNotContains(ordinary, 'data-close-contractor-preview')
+            self.assertContains(preview, 'data-gd-excavator-shift')
             for marker in ('href="/logout/"', 'data-login=', 'data-worker=', 'rel="manifest"',
-                           'data-dispatcher-move-url', 'data-gd-excavator-shift', 'Э-802'):
+                           'data-dispatcher-move-url', 'data-gd-face-toggle', 'Э-802'):
                 self.assertNotContains(preview, marker)
             other = self.admin_client.get(self.preview_url(self.other))
             self.assertContains(other, 'Э-802')
@@ -325,8 +408,14 @@ class ContractorBoardTests(TestCase):
         self.org.save()
         card = self.admin_client.get(self.card_url(self.org))
         self.assertIsNone(card.context['board_pin']['pin'])
-        self.assertContains(card, 'Отключить PIN')
-        self.assertNotContains(card, 'Сбросить PIN')
+        html = card.content.decode()
+        row = html.split(f'id="reference-record-{self.org.pk}"', 1)[1].split('</article>', 1)[0]
+        editor = html.split('id="contractor-board-pin"', 1)[1].split('</details>', 1)[0]
+        for area in (row, editor):
+            self.assertIn('Отключить PIN', area)
+            self.assertNotIn('Сбросить PIN', area)
+        payload = {'board_pin_action': 'reset', 'board_pin_revision': card.context['board_pin']['revision']}
+        self.assertEqual(self.admin_client.post(self.pin_url(self.org), payload).status_code, 409)
         card = self.manage_pin(self.org, 'disable')
         self.assertNotContains(card, 'Выдать PIN из 6 цифр')
         response = self.admin_client.post(self.card_url(self.org), {
@@ -430,6 +519,76 @@ class ContractorBoardTests(TestCase):
         self.assertFalse(DowntimeEvent.objects.filter(ended_at__isnull=False).exists())
         self.assertEqual(Trip.objects.count(), 3)
 
+    def test_excavator_report_matches_dispatcher_for_owned_trucks_and_preview(self):
+        from .views import format_dispatcher_plan_number
+
+        self.truck.is_own = False
+        self.truck.contractor_organization = self.org
+        self.truck.garage_number = 'С-183'
+        self.truck.save()
+        second = self.load(self.shift, 24)
+        second.actual_dump_point = DumpPoint.objects.create(name='Отвал 8')
+        second.completed_at = second.loaded_at + timedelta(minutes=14)
+        second.save()
+        _, end = production_shift_bounds(self.period.production_date, self.period.shift_type)
+        with patch('trips.contractor_dispatcher.timezone.now', return_value=self.now):
+            context = board_context(self.org, self.now)
+            expected = dispatcher_excavator_report(
+                self.a, Trip.objects.exclude(status=TripStatus.CANCELLED),
+                plan=context['cards'][0]['plan'], start=self.start, end=end, now=self.now,
+                open_shifts={}, format_number=format_dispatcher_plan_number,
+            )
+            for client, url in ((self.client, self.url), (self.admin_client, self.preview_url(self.org))):
+                for headers in ({}, {'X-Contractor-Board': 'refresh'}):
+                    page = client.get(url, headers=headers)
+                    payload = page.content.decode().split('id="gd-equipment-cards-data"', 1)[1]
+                    cards = json.loads(payload.split('>', 1)[1].split('</script>', 1)[0])
+                    report = cards[f'complex-equipment-{self.a.pk}']['shift_report']
+                    self.assertEqual(report, {'excavator_shift': expected})
+                    self.assertContains(page, 'С-183')
+                    self.assertIn('Отвал 8', str(report))
+                    self.assertNotIn('Чужой ремонт', str(cards))
+                    self.assertNotIn('Скрытый комментарий', str(cards))
+        self.assertEqual(expected['trucks'][0]['counts'], [1, 1])
+        self.assertEqual(expected['volume'], '60')
+
+    def test_excavator_report_groups_outside_trucks_without_revealing_their_identity(self):
+        second = self.load(self.shift, 12)
+        second.truck = Equipment.objects.create(
+            equipment_type=self.truck.equipment_type, garage_number='С-859', is_own=False,
+            contractor_organization=self.other,
+        )
+        second.assigned_dump_point = DumpPoint.objects.create(name='Внутреннее направление')
+        second.save()
+        self.load(self.shift, 15)
+        report = board_context(self.org, self.now)['cards'][0]['excavator_shift']
+        self.assertEqual(len(report['trips']), 3)
+        self.assertCountEqual([row['total'] for row in report['trucks']], [1, 2])
+        self.assertCountEqual([row['count'] for row in report['destinations']], [1, 2])
+        for truck in report['trucks']:
+            self.assertTrue(truck['id'].startswith('external-'))
+            rows = [t for t in report['trips'] if t['truck_id'] == truck['id']]
+            self.assertEqual(len(rows), truck['total'])
+            self.assertEqual({r['truck_label'] for r in rows}, {truck['truck_label']})
+        for hidden in ('С-859', 'Чужой', 'Внутренн', 'Запад', 'Скрыт'):
+            self.assertNotIn(hidden, str(report))
+
+    def test_external_point_alias_cannot_merge_with_a_real_destination(self):
+        owned = Equipment.objects.create(
+            equipment_type=self.truck.equipment_type, garage_number='С-153', is_own=False,
+            contractor_organization=self.org,
+        )
+        trip = self.load(self.shift, 18)
+        trip.truck = owned
+        trip.actual_dump_point = DumpPoint.objects.create(name='Точка 1')
+        trip.assigned_dump_point = DumpPoint.objects.create(name='Склад 5')
+        trip.save()
+        report = board_context(self.org, self.now)['cards'][0]['excavator_shift']
+        self.assertEqual({d['label'] for d in report['destinations']}, {'Точка 1', 'Точка 2'})
+        self.assertEqual({row['destination'] for row in report['trips']}, {'Точка 1', 'Точка 2'})
+        self.assertIn('Склад 5', str(report))
+        self.assertNotIn('Внутренняя точка', str(report))
+
     def test_reuses_dispatcher_screen_without_commands_or_personnel(self):
         response = self.client.get(self.url)
         for template in ('trips/dispatcher_control.html', 'trips/includes/dispatcher_board.html', 'includes/dispatcher_header.html',
@@ -520,7 +679,11 @@ class ContractorBoardTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'trips/dispatcher_control.html')
         self.assertContains(response, 'data-dispatcher-move-url')
-        for marker in ('data-gd-excavator-shift', 'data-gd-face-toggle', 'dispatcher-excavator-report-v1.js'):
+        for marker in ('data-gd-excavator-shift', 'data-gd-ex-recent', 'data-gd-ex-plan',
+                       'dispatcher-excavator-report-v1.js'):
+            self.assertContains(response, marker)
+            self.assertContains(limited, marker)
+        for marker in ('data-gd-face-toggle', 'data-gd-detail-settings', 'data-gd-detail-manual-trip'):
             self.assertContains(response, marker)
             self.assertNotContains(limited, marker)
         self.assertContains(response, 'dispatcher-board-v1.js')
@@ -528,7 +691,7 @@ class ContractorBoardTests(TestCase):
         # Сравниваем и версии. Новые общие компоненты пульта должны доходить до обеих ролей.
         internal_only = {
             'dispatcher-duty-offline.js', 'dispatcher-free-bucket-v1.css', 'dispatcher-free-bucket-v1.js',
-            'dispatcher-sounds-v1.js', 'dispatcher-excavator-report-v1.js',
+            'dispatcher-sounds-v1.js',
             'dispatcher-transport-v1.js', 'dispatcher-haul-assignment-state-v1.js',
             'dispatcher-board-dnd-v1.js', 'dispatcher-board-mutations-v1.js', 'dispatcher-board-actions-v1.js',
             'dispatcher-fragment-reconciler-v1.js',
@@ -663,4 +826,8 @@ class ContractorBoardTests(TestCase):
         self.assertFalse(card['open'])
         self.assertEqual(card['volume'], '36')
         self.assertEqual(card['idle'], '22 мин')
+        report = card['excavator_shift']
+        self.assertEqual(len(report['trips']), 1)
+        self.assertEqual(report['downtimes']['rows'][0]['seconds'], 22 * 60)
+        self.assertTrue(report['downtimes']['rows'][0]['ended'])
         self.assertIsNone(card['active'])

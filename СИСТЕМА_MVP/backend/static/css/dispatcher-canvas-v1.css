@@ -737,8 +737,8 @@ body.dispatcher-scoped-view .dispatcher-board .dispatcher-command-actions .dispa
 .dispatcher-scoped-view .gd-detail-chart-log .gd-detail-chart-head span { white-space: normal; }
 .dispatcher-scoped-view .gd-detail-chart-log .gd-detail-chart-meta { overflow-wrap: anywhere; }
 .dispatcher-scoped-view .gd-detail-col-work { min-width: 0; }
-.dispatcher-scoped-view .gd-detail-columns:has(.gd-detail-shift-report[hidden]) { grid-template-columns: 1fr; }
-.dispatcher-scoped-view .gd-detail-col-work:has(.gd-detail-shift-report[hidden]) { display: none; }
+.dispatcher-scoped-view .gd-detail-columns:not(:has(:is(.gd-detail-shift-report, .gd-truck-shift):not([hidden]))) { grid-template-columns: 1fr; }
+.dispatcher-scoped-view .gd-detail-col-work:not(:has(:is(.gd-detail-shift-report, .gd-truck-shift):not([hidden]))) { display: none; }
 @media (max-width: 1180px) and (orientation: portrait) {
     body.dispatcher-scoped-view { overflow-y: auto; }
     [data-dispatcher-compact] > .dispatcher-shell {
@@ -794,6 +794,11 @@ body.dispatcher-scoped-view .dispatcher-board .dispatcher-command-actions .dispa
         row-gap: 12px;
     }
     body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-col { width: 100%; }
+    body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-scroll-hint {
+        margin-inline: -12px;
+        margin-bottom: -12px;
+        bottom: -12px;
+    }
     body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-tabs { flex-wrap: wrap; }
 }
 @media (max-width: 600px) and (orientation: portrait) {

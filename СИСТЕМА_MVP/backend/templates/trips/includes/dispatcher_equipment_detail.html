@@ -236,10 +236,11 @@
                             <button type="button" class="gd-detail-settings-save" data-gd-setting-save>Сохранить настройки</button>
                         </div>
                     </section>
-{% if not mining_master_mobile_enabled %}
+{% endif %}
+{% if not mining_master_mobile_enabled and not deputy_dispatcher_viewer %}
                     {% include "trips/includes/dispatcher_excavator_report.html" %}
 {% endif %}
-
+{% if not deputy_dispatcher_viewer and not contractor_dispatcher_viewer %}
                     <section class="gd-detail-manual-trip{% if dispatcher_can_cancel_trip %} gd-trip-workspace{% endif %}" data-gd-detail-manual-trip hidden>
                         {% if dispatcher_can_cancel_trip %}
                         <div class="gd-trip-toolbar">

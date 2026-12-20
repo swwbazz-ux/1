@@ -34,12 +34,16 @@
         return label;
     }
 
+    function truckLabel(row) {
+        return row.truck_label || "№ " + row.truck;
+    }
+
     function tripRow(trip, grouped) {
         const loaded = annotated(trip.loaded, trip.recorded_only ? "Время записи" : "");
         const point = annotated(trip.destination, trip.assigned && "Назначено · " + trip.assigned);
         return grouped ?
             [loaded, point, trip.rock, trip.volume, state(trip, trip.unloaded), trip.duration] :
-            [loaded, "№ " + trip.truck, point, trip.rock, trip.volume, trip.unloaded, state(trip)];
+            [loaded, truckLabel(trip), point, trip.rock, trip.volume, trip.unloaded, state(trip)];
     }
 
     function action(text, label, show) {
@@ -79,7 +83,7 @@
 
         function renderFace() {
             // Keep the existing editor and its required-field highlights visible when incomplete.
-            if (editor.hidden || editor.querySelector('[aria-invalid="true"]')) return;
+            if (!editor || !toggle || editor.hidden || editor.querySelector('[aria-invalid="true"]')) return;
             const source = editor.querySelector("[data-gd-loading-source]");
             const horizon = editor.querySelector("[data-gd-setting-horizon]").value;
             const block = editor.querySelector("[data-gd-setting-block]").value;
@@ -92,10 +96,12 @@
             foldFace(false);
         }
 
-        toggle.onclick = () => foldFace(toggle.getAttribute("aria-expanded") !== "true");
-        editor.addEventListener("input", () => {
-            if (!toggle.hidden) toggle.querySelector("span").textContent = "Изменения не сохранены";
-        });
+        if (toggle && editor) {
+            toggle.onclick = () => foldFace(toggle.getAttribute("aria-expanded") !== "true");
+            editor.addEventListener("input", () => {
+                if (!toggle.hidden) toggle.querySelector("span").textContent = "Изменения не сохранены";
+            });
+        }
         field("close").onclick = () => dialog.close();
 
         function openSheet(title, caption, labels, rows, filtered) {
@@ -157,7 +163,7 @@
         function renderRecent() {
             const list = recent.querySelector("div");
             report.trips.slice(0, 3).forEach(trip => {
-                const title = "№ " + trip.truck + " → " + trip.destination;
+                const title = truckLabel(trip) + " → " + trip.destination;
                 const button = action("", trip.loaded + " · " + title, () => showTrips(title, item =>
                     item.truck_id === trip.truck_id && item.destination === trip.destination));
                 const time = document.createElement("time");
@@ -174,7 +180,7 @@
             const section = document.createElement("section");
             section.className = "gd-ex-truck";
             const summary = document.createElement("div");
-            const facts = ["№ " + truck.truck + " · " + tripCount(truck.total), truck.volume && truck.volume + " м³",
+            const facts = [truckLabel(truck) + " · " + tripCount(truck.total), truck.volume && truck.volume + " м³",
                 "Разгружено " + truck.completed, truck.in_transit && "В пути " + truck.in_transit,
                 truck.average && "В среднем в пути " + truck.average];
             const unconfirmed = truck.total - truck.completed - truck.in_transit;
@@ -185,7 +191,7 @@
                 summary.append(item);
             });
             const table = document.createElement("table");
-            table.setAttribute("aria-label", "Рейсы самосвала № " + truck.truck);
+            table.setAttribute("aria-label", "Рейсы самосвала " + truckLabel(truck));
             table.createTHead();
             columns(table, ["Погрузка", "Куда", "Порода", "м³", "Разгрузка", "В пути"]);
             const body = table.createTBody();
@@ -204,7 +210,7 @@
             detailRow.id = "gd-ex-truck-" + truck.id;
             const content = detailRow.insertCell();
             content.colSpan = fleet.tHead.rows[0].cells.length;
-            const toggleTruck = action("№ " + truck.truck, "Рейсы самосвала № " + truck.truck, () => {
+            const toggleTruck = action(truckLabel(truck), "Рейсы самосвала " + truckLabel(truck), () => {
                 if (!content.firstChild) content.append(truckList(truck));
                 detailRow.hidden = !detailRow.hidden;
                 toggleTruck.setAttribute("aria-expanded", String(!detailRow.hidden));
@@ -231,7 +237,7 @@
             fleet.parentElement.scrollLeft = 0;
             columns(fleet, ["Самосвал", ...points.map(point => point.label), "Всего", "Из них в пути"]);
             function renderLine(row, truck) {
-                const name = truck ? "№ " + truck.truck : "Всего";
+                const name = truck ? truckLabel(truck) : "Всего";
                 const matches = trip => !truck || trip.truck_id === truck.id;
                 const title = truck ? "Самосвал " + name : "Рейсы за смену";
                 row.className = "gd-ex-line";
@@ -270,7 +276,7 @@
             report = data;
             panel.hidden = !report;
             layer.classList.toggle("has-ex-shift", Boolean(report));
-            toggle.hidden = true;
+            if (toggle) toggle.hidden = true;
             planLink.hidden = !report || !plan || plan.progress_percent == null;
             planLink.onclick = planLink.hidden ? null : () => showPlan(plan);
             recent.hidden = true;

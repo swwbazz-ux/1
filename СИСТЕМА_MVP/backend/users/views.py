@@ -2838,6 +2838,46 @@ def _active_contractor_admin(request, access):
 
 @never_cache
 @require_POST
+def system_admin_contractor_pin_view(request, organization_id):
+    from .contractor_board_access import BOARD_PIN_ACTIONS, board_pin_card, board_pin_states, change_board_pin
+
+    access = require_admin_access(request)
+    if not _active_contractor_admin(request, access):
+        return HttpResponse(status=403)
+    action = request.POST.get('board_pin_action')
+    if action not in BOARD_PIN_ACTIONS:
+        return HttpResponse(status=400)
+    organization = get_object_or_404(ContractorOrganization, pk=organization_id)
+    try:
+        change_board_pin(access, organization, action, request.POST.get('board_pin_revision', ''))
+    except ValidationError as error:
+        message = ' '.join(error.messages)
+        status = 409
+    else:
+        message = {
+            'issue': 'PIN выдан. Скопируйте ссылку и PIN.',
+            'reset': 'PIN сброшен. Скопируйте новый код.',
+            'disable': 'PIN отключён. Доступ к пульту закрыт.',
+        }[action]
+        status = 200
+    organization.refresh_from_db()
+    context = {
+        'organization': organization,
+        'pin_state': board_pin_states([organization])[organization.pk],
+        'pin_message': message,
+        'pin_error': status != 200,
+    }
+    # Обновляем также открытую карточку этой же организации, не затрагивая форму правки.
+    if request.POST.get('edit') == str(organization.pk):
+        card = board_pin_card(request, organization)
+        url = reverse('system_admin_reference_detail', args=['contractor-organizations'])
+        card['action_url'] = f'{url}?edit={organization.pk}#contractor-board-pin'
+        context.update(board_pin=card, selected_record=organization)
+    return render(request, 'users/includes/contractor_board_actions.html', context, status=status)
+
+
+@never_cache
+@require_POST
 def system_admin_contractor_copy_view(request, organization_id):
     from .contractor_board_access import board_pin_card
 
@@ -2881,7 +2921,7 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
 
 
 def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=None):
-    from .contractor_board_access import BOARD_PIN_ACTIONS, board_pin_card, change_board_pin, organizations_with_board_pin
+    from .contractor_board_access import BOARD_PIN_ACTIONS, board_pin_card, board_pin_states, change_board_pin
     from .excavator_machine_access import machine_is_eligible
     from .excavator_machine_views import apply_machine_pin_action, machine_pin_card_context
 
@@ -3207,7 +3247,10 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
     inactive_total = count_queryset.filter(is_active=False).count() if hasattr(model, 'is_active') else 0
 
     can_preview_contractors = reference_code == 'contractor-organizations' and _active_contractor_admin(request, access)
-    board_pin_ids = organizations_with_board_pin(row['object'].pk for row in records) if can_preview_contractors else set()
+    if can_preview_contractors:
+        states = board_pin_states(row['object'] for row in records)
+        for row in records:
+            row['pin_state'] = states[row['object'].pk]
     board_card = None
     if can_preview_contractors and selected_record:
         board_card = board_pin_card(request, selected_record, pin_error)
@@ -3244,7 +3287,6 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
             'machine_pin': pin_card,
             'board_pin': board_card,
             'can_preview_contractors': can_preview_contractors,
-            'board_pin_ids': board_pin_ids,
             'show_equipment_delete': show_equipment_delete,
             'equipment_archive': equipment_archive,
             'selected_archived': selected_archived,
@@ -3268,7 +3310,7 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
             ),
         },
     )
-    if pin_card or pin_action is not None or board_card or board_action is not None:
+    if can_preview_contractors or pin_card or pin_action is not None or board_action is not None:
         add_never_cache_headers(response)
     return response
 

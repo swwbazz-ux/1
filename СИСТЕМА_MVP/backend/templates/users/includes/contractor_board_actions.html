@@ -1,0 +1,24 @@
+<div class="contractor-pin-actions" data-board-pin-url="{% url 'system_admin_contractor_pin' organization.pk %}"
+     data-pin-revision="{{ pin_state.revision }}" data-pin-owner="{{ organization.pk }}">
+    {% if pin_state.enabled and pin_state.available %}
+        <button type="button" class="reference-open contractor-board-copy" aria-live="polite"
+                data-board-copy-url="{% url 'system_admin_contractor_copy' organization.pk %}">Скопировать ссылку и PIN</button>
+    {% endif %}
+    {% if pin_state.enabled or pin_state.available %}
+        <div class="contractor-pin-changes">
+            {% if pin_state.enabled %}
+                {% if pin_state.available %}
+                    <button type="button" class="reference-open" data-board-change="reset"
+                            data-pin-warning="Прежний код перестанет действовать. Всем диспетчерам этой организации потребуется новый PIN.">Сбросить PIN</button>
+                {% endif %}
+                <button type="button" class="reference-open" data-board-change="disable"
+                        data-pin-warning="Пульт закроется на всех устройствах этой организации. PIN машинистов продолжат действовать.">Отключить PIN</button>
+            {% else %}
+                <button type="button" class="reference-open" data-board-change="issue"
+                        data-pin-warning="Откроется доступ к пульту по новому шестизначному PIN.">Выдать PIN</button>
+            {% endif %}
+        </div>
+    {% endif %}
+    <small data-pin-result role="status"{% if pin_error %} class="pin-error"{% endif %}>{{ pin_message }}</small>
+</div>
+{% if board_pin %}{% include "users/includes/contractor_board_pin_card.html" %}{% endif %}
