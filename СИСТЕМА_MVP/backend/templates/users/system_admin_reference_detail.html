@@ -59,6 +59,8 @@
     overflow-wrap: anywhere;
 }
 [data-contractor-list] .reference-record-actions .reference-open {
+    grid-column: auto;
+    justify-self: stretch;
     align-self: stretch;
     width: auto;
     min-height: 40px;
@@ -69,6 +71,48 @@
 [data-contractor-list] .contractor-board-preview {
     max-width: clamp(185px, 16vw, 250px);
     white-space: normal;
+}
+[data-contractor-list] .reference-record-actions .contractor-board-copy {
+    width: 148px;
+    white-space: normal;
+    cursor: pointer;
+    background: var(--admin-panel-soft);
+    border-color: var(--admin-line);
+    color: var(--admin-ink);
+}
+[data-contractor-list] .reference-record-actions .contractor-board-copy:is(:hover, :focus-visible) {
+    border-color: var(--admin-green);
+    background: var(--admin-green-soft);
+    color: var(--admin-ink);
+}
+[data-contractor-list] .contractor-board-copy:disabled {
+    cursor: progress;
+}
+@media (max-width: 1220px) {
+    [data-contractor-list] .reference-record-actions:has(.contractor-board-copy) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 6px;
+    }
+    [data-contractor-list] .reference-record-actions:has(.contractor-board-copy) .reference-state {
+        grid-column: 1;
+    }
+    [data-contractor-list] .reference-record-actions .reference-open.contractor-board-copy {
+        grid-column: 2 / -1;
+        width: auto;
+    }
+    [data-contractor-list] .reference-record-actions:has(.contractor-board-copy) .contractor-board-preview {
+        grid-column: 1 / 3;
+        max-width: none;
+    }
+}
+@media (min-width: 761px) and (max-width: 1220px) {
+    [data-contractor-list] .reference-record-preview {
+        grid-column: auto;
+    }
+    [data-contractor-list] .reference-record-actions:has(.contractor-board-copy) {
+        width: 290px;
+    }
 }
 @media (max-width: 760px) {
     [data-contractor-list] .reference-record-row {
@@ -83,8 +127,6 @@
         grid-column: 1 / -1;
     }
     [data-contractor-list] .reference-record-actions .reference-open {
-        grid-column: auto;
-        justify-self: stretch;
         max-width: none;
     }
 }
@@ -404,6 +446,10 @@
                             {% endif %}
                             <strong class="reference-state reference-state-{{ record.status_class }}">{{ record.status_label }}</strong>
                             {% if can_preview_contractors and record.object.is_valid_on %}
+                                {% if record.object.pk in board_pin_ids %}
+                                    <button type="button" class="reference-open contractor-board-copy" aria-live="polite"
+                                            data-board-copy-url="{% url 'system_admin_contractor_copy' record.object.pk %}">Скопировать ссылку и PIN</button>
+                                {% endif %}
                                 <a class="reference-open contractor-board-preview" href="{% url 'system_admin_contractor_preview' record.object.pk %}"
                                    target="_blank" rel="noopener noreferrer" title="Открыть пульт в новой вкладке без ввода PIN">Посмотреть глазами подрядчика</a>
                             {% endif %}
@@ -656,6 +702,61 @@ document.addEventListener('DOMContentLoaded', function () {
     var reorderButtons = Array.from(document.querySelectorAll('[data-reorder-button]'));
     var reorderNote = document.querySelector('[data-reference-reorder-note]');
 
+    function boardAccessText(link, pin) {
+        return 'Пульт диспетчера подрядчика\n' + link + '\nPIN ' + pin;
+    }
+
+    var copyButtons = document.querySelectorAll('[data-board-copy-url]');
+    var clearCopyFeedback;
+    copyButtons.forEach(function (button) {
+        var label = button.textContent;
+        button.addEventListener('click', async function () {
+            if (clearCopyFeedback) clearCopyFeedback();
+            copyButtons.forEach(function (item) { item.disabled = true; });
+            button.textContent = 'Копирую…';
+            var failure = 'Не скопировано. Повторите';
+            var controller = new AbortController();
+            var timeout = setTimeout(function () { controller.abort(); }, 12000);
+            async function getText() {
+                var response = await fetch(button.dataset.boardCopyUrl, {
+                    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+                    signal: controller.signal,
+                    headers: {'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content}
+                });
+                if (!response.ok) {
+                    if (response.status === 409) failure = 'PIN недоступен. Проверьте доступ';
+                    if (response.status === 403) failure = 'Нет доступа. Обновите список';
+                    throw new Error('copy unavailable');
+                }
+                var data = await response.json();
+                if (!data.login_url || !/^[0-9]{6}$/.test(data.pin)) throw new Error('invalid response');
+                return boardAccessText(data.login_url, data.pin);
+            }
+            try {
+                if (!navigator.clipboard) throw new Error('clipboard unavailable');
+                if (window.ClipboardItem && navigator.clipboard.write) {
+                    // Начинаем запись в момент нажатия, пока браузер разрешает её.
+                    var content = getText().then(function (text) { return new Blob([text], {type: 'text/plain'}); });
+                    await navigator.clipboard.write([new ClipboardItem({'text/plain': content})]);
+                } else {
+                    await navigator.clipboard.writeText(await getText());
+                }
+                button.textContent = 'Ссылка и PIN скопированы';
+            } catch (error) {
+                if (!navigator.clipboard || error.name === 'NotAllowedError') failure = 'Скопируйте через «Править»';
+                button.textContent = failure;
+            } finally {
+                clearTimeout(timeout);
+                copyButtons.forEach(function (item) { item.disabled = false; });
+                var timer = setTimeout(function () { button.textContent = label; }, 3500);
+                clearCopyFeedback = function () {
+                    clearTimeout(timer);
+                    button.textContent = label;
+                };
+            }
+        });
+    });
+
     document.querySelectorAll('[data-machine-pin-copy]').forEach(function (button) {
         var row = button.closest('.reference-machine-pin-row');
         var code = row.querySelector('[data-machine-pin-value]');
@@ -665,7 +766,7 @@ document.addEventListener('DOMContentLoaded', function () {
         button.addEventListener('click', async function () {
             try {
                 var pin = code.textContent.trim();
-                await navigator.clipboard.writeText(link ? 'Пульт диспетчера подрядчика\n' + link.href + '\nPIN ' + pin : pin);
+                await navigator.clipboard.writeText(link ? boardAccessText(link.href, pin) : pin);
                 feedback.textContent = link ? 'Ссылка и PIN скопированы.' : 'PIN скопирован.';
             } catch (error) {
                 var range = document.createRange();

@@ -93,6 +93,64 @@ class ContractorBoardTests(TestCase):
     def preview_url(self, org):
         return reverse('system_admin_contractor_preview', args=[org.pk])
 
+    def copy_url(self, org):
+        return reverse('system_admin_contractor_copy', args=[org.pk])
+
+    def test_list_offers_copy_only_for_enabled_boards_without_reading_pins(self):
+        url = reverse('system_admin_reference_detail', args=['contractor-organizations'])
+        new = ContractorOrganization.objects.create(name='Без PIN')
+        self.manage_pin(self.other, 'disable')
+        with patch('users.contractor_board_access.read_contractor_pin') as read_pin:
+            page = self.admin_client.get(url)
+            read_pin.assert_not_called()
+        self.assertContains(page, f'data-board-copy-url="{self.copy_url(self.org)}"', count=1)
+        self.assertNotContains(page, self.copy_url(self.other))
+        self.assertNotContains(page, self.copy_url(new))
+        self.assertContains(page, self.preview_url(new))
+        self.assertEqual(self.admin_client.post(self.copy_url(new)).status_code, 409)
+        self.role.is_active = False
+        self.role.save()
+        self.assertNotContains(self.admin_client.get(url), self.copy_url(self.org))
+        self.assertEqual(self.admin_client.post(self.copy_url(self.org)).status_code, 409)
+
+    def test_copy_returns_current_pin_for_one_organization_and_keeps_sessions(self):
+        session_key = self.admin_client.session.session_key
+        for org, pin in ((self.org, self.pin), (self.other, self.other_pin)):
+            card = self.admin_client.get(self.card_url(org)).context['board_pin']
+            response = self.admin_client.post(self.copy_url(org))
+            self.assertEqual(response.json(), {'login_url': card['login_url'], 'pin': pin})
+            self.assertIn('no-store', response['Cache-Control'])
+            self.assertEqual(board_pin_card(RequestFactory().get('/'), org)['revision'], card['revision'])
+        self.assertEqual(self.admin_client.session.session_key, session_key)
+        self.assertContains(self.client.get(self.url), 'Э-501')
+        url = self.copy_url(self.org)
+        new_pin = self.manage_pin(self.org, 'reset').context['board_pin']['pin']
+        self.assertNotEqual(new_pin, self.pin)
+        self.assertEqual(self.admin_client.post(url).json()['pin'], new_pin)
+        self.manage_pin(self.org, 'disable')
+        denied = self.admin_client.post(url)
+        self.assertEqual(denied.status_code, 409)
+        self.assertEqual(denied.content, b'')
+        self.assertIn('no-store', denied['Cache-Control'])
+
+    def test_copy_requires_active_admin_csrf_and_current_contract(self):
+        url = self.copy_url(self.org)
+        self.assertEqual(self.admin_client.get(url).status_code, 405)
+        for client in (Client(), self.client):
+            self.assertEqual(client.post(url).status_code, 403)
+        protected = Client(enforce_csrf_checks=True)
+        protected.cookies = self.admin_client.cookies
+        self.assertEqual(protected.post(url).status_code, 403)
+        self.org.contract_valid_until = self.today - timedelta(days=1)
+        self.org.save()
+        self.assertEqual(self.admin_client.post(url).status_code, 409)
+        self.assertNotContains(self.admin_client.get(self.card_url(self.org)), url)
+        self.admin.is_active = False
+        self.admin.save()
+        # Неактивную сессию для POST блокирует middleware до вызова обработчика.
+        denied = self.admin_client.post(self.copy_url(self.other))
+        self.assertNotContains(denied, self.other_pin, status_code=409)
+
     def test_preview_links_in_organization_list_without_edit_or_pin_lookup(self):
         url = reverse('system_admin_reference_detail', args=['contractor-organizations'])
         blocked = ContractorOrganization.objects.create(name='Без допуска', is_active=False)
@@ -575,6 +633,7 @@ class ContractorBoardTests(TestCase):
         session['employee_access_id'] = access.id
         session.save()
         self.assertEqual(client.get(self.alias).status_code, 403)
+        self.assertEqual(client.post(self.copy_url(self.org)).status_code, 403)
         for headers in ({}, {'X-Contractor-Board': 'refresh'}):
             self.assertEqual(client.get(self.preview_url(self.org), headers=headers).status_code, 403)
         self.assertNotContains(client.get(self.url, follow=True), 'Э-501')

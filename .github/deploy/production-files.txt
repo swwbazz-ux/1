@@ -1,2 +1,4 @@
 СИСТЕМА_MVP/backend/templates/users/system_admin_reference_detail.html
+СИСТЕМА_MVP/backend/users/contractor_board_access.py
+СИСТЕМА_MVP/backend/users/urls.py
 СИСТЕМА_MVP/backend/users/views.py

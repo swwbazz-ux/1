@@ -49,6 +49,16 @@ def _enabled(access):
     return bool(access and access.is_active and access.status == EmployeeAccess.Status.ACTIVATED)
 
 
+def organizations_with_board_pin(organization_ids):
+    """Для списка нужны только признаки доступа. Коды читаются по одному при копировании."""
+    owners = {_key(pk): pk for pk in organization_ids}
+    keys = EmployeeAccess.objects.filter(
+        employee__personnel_number__in=owners, role__code=CONTRACTOR_DISPATCHER, role__is_active=True,
+        is_active=True, status=EmployeeAccess.Status.ACTIVATED,
+    ).values_list('employee__personnel_number', flat=True)
+    return {owners[key] for key in keys}
+
+
 def board_pin_card(request, organization, error=''):
     access = _credential(organization.pk)
     enabled = _enabled(access)

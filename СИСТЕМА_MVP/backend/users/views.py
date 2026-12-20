@@ -2831,6 +2831,25 @@ def set_excavator_archived(record_id, actor, *, archived):
     return record.garage_number
 
 
+def _active_contractor_admin(request, access):
+    return bool(access and access.role.code == 'admin' and not getattr(request, 'observer_mode', False)
+                and role_session_state(request, access)['is_active'])
+
+
+@never_cache
+@require_POST
+def system_admin_contractor_copy_view(request, organization_id):
+    from .contractor_board_access import board_pin_card
+
+    if not _active_contractor_admin(request, require_admin_access(request)):
+        return HttpResponse(status=403)
+    organization = get_object_or_404(ContractorOrganization, pk=organization_id)
+    card = board_pin_card(request, organization)
+    if not card['pin']:
+        return HttpResponse(status=409)
+    return JsonResponse({'login_url': card['login_url'], 'pin': card['pin']})
+
+
 @never_cache
 @require_GET
 def system_admin_contractor_preview_view(request, organization_id):
@@ -2838,8 +2857,7 @@ def system_admin_contractor_preview_view(request, organization_id):
 
     # Проверяем права заново при каждом обновлении. Выбор организации живёт
     # в адресе вкладки, поэтому параллельные просмотры не меняют сеанс.
-    access = require_admin_access(request)
-    if not access or getattr(request, 'observer_mode', False) or not role_session_state(request, access)['is_active']:
+    if not _active_contractor_admin(request, require_admin_access(request)):
         return HttpResponse('Нет доступа к просмотру пульта.', status=403)
     organization = ContractorOrganization.objects.filter(pk=organization_id).first()
     if not organization or not organization.is_valid_on():
@@ -2863,7 +2881,7 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
 
 
 def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=None):
-    from .contractor_board_access import BOARD_PIN_ACTIONS, board_pin_card, change_board_pin
+    from .contractor_board_access import BOARD_PIN_ACTIONS, board_pin_card, change_board_pin, organizations_with_board_pin
     from .excavator_machine_access import machine_is_eligible
     from .excavator_machine_views import apply_machine_pin_action, machine_pin_card_context
 
@@ -3188,10 +3206,8 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
     active_total = count_queryset.filter(is_active=True).count() if hasattr(model, 'is_active') else count_queryset.count()
     inactive_total = count_queryset.filter(is_active=False).count() if hasattr(model, 'is_active') else 0
 
-    can_preview_contractors = (
-        reference_code == 'contractor-organizations'
-        and not getattr(request, 'observer_mode', False) and role_session_state(request, access)['is_active']
-    )
+    can_preview_contractors = reference_code == 'contractor-organizations' and _active_contractor_admin(request, access)
+    board_pin_ids = organizations_with_board_pin(row['object'].pk for row in records) if can_preview_contractors else set()
     board_card = None
     if can_preview_contractors and selected_record:
         board_card = board_pin_card(request, selected_record, pin_error)
@@ -3228,6 +3244,7 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
             'machine_pin': pin_card,
             'board_pin': board_card,
             'can_preview_contractors': can_preview_contractors,
+            'board_pin_ids': board_pin_ids,
             'show_equipment_delete': show_equipment_delete,
             'equipment_archive': equipment_archive,
             'selected_archived': selected_archived,
