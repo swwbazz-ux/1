@@ -3327,9 +3327,7 @@ def dispatcher_shift_log_export_view(request):
     return response
 
 
-def dispatcher_reports_context(request, access):
-    filters = dispatcher_mining_filters(request)
-    trips = list(dispatcher_mining_trip_queryset(filters))
+def _full_report_tiles(filters, trips, volume_total, active_templates, hourly_grid_tile):
     transport_rows = dispatcher_transport_rows(
         list(dispatcher_transport_shift_queryset(filters)),
         dispatcher_transport_trip_stats(filters),
@@ -3340,10 +3338,8 @@ def dispatcher_reports_context(request, access):
         created_at__gte=production_start,
         created_at__lt=production_end,
     ).count()
-    active_templates = list(ReportTemplate.objects.filter(is_active=True).order_by('name')[:8])
 
     plan_total = decimal_total(trip.planned_volume_m3 for trip in trips)
-    volume_total = decimal_total(trip.volume_m3 for trip in trips)
     tonnage_total = decimal_total(trip.tonnage for trip in trips)
     completion = percent(volume_total, plan_total)
     missing_transport_count = sum(1 for row in transport_rows if row['missing_end'])
@@ -3377,12 +3373,6 @@ def dispatcher_reports_context(request, access):
             return 'ok' if active_templates else 'risk'
         return 'ok'
 
-    status_labels = {
-        'ok': 'готов',
-        'risk': 'проверить',
-        'danger': 'критично',
-    }
-
     report_tiles = [
         {
             'title': 'Итоги смены по самосвалам',
@@ -3414,16 +3404,7 @@ def dispatcher_reports_context(request, access):
             'view_url': reverse('dispatcher_shift_hourly'),
             'export_url': reverse('dispatcher_shift_hourly_export'),
         },
-        {
-            'title': 'Часовая сетка смены',
-            'kind': 'shift-hourly-grid',
-            'status': 'ok' if trips else 'risk',
-            'primary': f'{len(trips)} рейс.',
-            'secondary': f'{len({trip.excavator_id for trip in trips if trip.excavator_id})} экск. / {format_volume(volume_total)} м³',
-            'readiness': 'Вся смена на одном экране: часы, парки машин, точки разгрузки и простои',
-            'view_url': reverse('dispatcher_shift_hourly_grid'),
-            'export_url': reverse('dispatcher_shift_hourly_export'),
-        },
+        hourly_grid_tile,
         {
             'title': 'Сменные объемы',
             'kind': 'mining',
@@ -3489,6 +3470,37 @@ def dispatcher_reports_context(request, access):
             'export_url': '',
         },
     ]
+    return report_tiles, missing_transport_count
+
+
+def dispatcher_reports_context(request, access):
+    filters = dispatcher_mining_filters(request)
+    trips = list(dispatcher_mining_trip_queryset(filters))
+    volume_total = decimal_total(trip.volume_m3 for trip in trips)
+    active_templates = list(ReportTemplate.objects.filter(is_active=True).order_by('name')[:8])
+    hourly_grid_tile = {
+        'title': 'Часовая сетка смены',
+        'kind': 'shift-hourly-grid',
+        'status': 'ok' if trips else 'risk',
+        'primary': f'{len(trips)} рейс.',
+        'secondary': f'{len({trip.excavator_id for trip in trips if trip.excavator_id})} экск. / {format_volume(volume_total)} м³',
+        'readiness': 'Вся смена на одном экране: часы, парки машин, точки разгрузки и простои',
+        'view_url': reverse('dispatcher_shift_hourly_grid'),
+        'export_url': reverse('dispatcher_shift_hourly_export'),
+    }
+    if access.role.code == 'dispatcher':
+        report_tiles = [hourly_grid_tile]
+        missing_transport_count = None
+    else:
+        report_tiles, missing_transport_count = _full_report_tiles(
+            filters, trips, volume_total, active_templates, hourly_grid_tile,
+        )
+
+    status_labels = {
+        'ok': 'готов',
+        'risk': 'проверить',
+        'danger': 'критично',
+    }
     for tile in report_tiles:
         tile['status_label'] = status_labels[tile['status']]
 
@@ -3555,6 +3567,7 @@ def dispatcher_shift_report_url(report_kind, selected_date, shift_type):
     route_name = {
         'excavation': 'dispatcher_shift_excavation',
         'hourly': 'dispatcher_shift_hourly',
+        'hourly_grid': 'dispatcher_shift_hourly_grid',
     }.get(report_kind, 'dispatcher_shift_trucks')
     return f'{reverse(route_name)}?{urlencode({"date": selected_date.isoformat(), "shift_type": shift_type})}'
 

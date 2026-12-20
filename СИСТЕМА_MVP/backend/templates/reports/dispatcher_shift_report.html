@@ -24,9 +24,11 @@
             <div class="dispatcher-shift-report-switcher">
                 <a class="dispatcher-shift-report-back" href="{% url 'dispatcher_reports' %}?{{ query_string }}">← Все отчёты</a>
                 <nav class="dispatcher-shift-report-tabs" aria-label="Вид сменного отчёта">
-                    <a class="{% if report_kind == 'trucks' %}is-active{% endif %}" href="{% url 'dispatcher_shift_trucks' %}?{{ query_string }}">Самосвалы</a>
-                    <a class="{% if report_kind == 'excavation' %}is-active{% endif %}" href="{% url 'dispatcher_shift_excavation' %}?{{ query_string }}">Выемочное оборудование</a>
-                    <a class="{% if report_kind == 'hourly' %}is-active{% endif %}" href="{% url 'dispatcher_shift_hourly' %}?{{ query_string }}">Почасовая сводка</a>
+                    {% if access.role.code != 'dispatcher' %}
+                        <a class="{% if report_kind == 'trucks' %}is-active{% endif %}" href="{% url 'dispatcher_shift_trucks' %}?{{ query_string }}">Самосвалы</a>
+                        <a class="{% if report_kind == 'excavation' %}is-active{% endif %}" href="{% url 'dispatcher_shift_excavation' %}?{{ query_string }}">Выемочное оборудование</a>
+                        <a class="{% if report_kind == 'hourly' %}is-active{% endif %}" href="{% url 'dispatcher_shift_hourly' %}?{{ query_string }}">Почасовая сводка</a>
+                    {% endif %}
                     <a class="{% if report_kind == 'hourly_grid' %}is-active{% endif %}" href="{% url 'dispatcher_shift_hourly_grid' %}?{{ query_string }}">Часовая сетка</a>
                 </nav>
             </div>

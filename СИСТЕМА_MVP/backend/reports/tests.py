@@ -394,7 +394,15 @@ class ReportSemanticsRegressionTests(TestCase):
             f'/dispatcher/reports/?date={self.selected_date:%Y-%m-%d}',
         )
 
+        grid = dispatcher_reports_context(request, self.access)['report_tiles']
+        self.assertEqual([tile['kind'] for tile in grid], ['shift-hourly-grid'])
+        self.assertEqual(grid[0]['status'], 'ok')
+        self.assertEqual(grid[0]['primary'], '1 рейс.')
+
+        self.access.role = Role.objects.create(code='manager', name='Руководитель')
         context = dispatcher_reports_context(request, self.access)
+        self.assertEqual(len(context['report_tiles']), 10)
+        self.assertIn(grid[0], context['report_tiles'])
         mining_tile = next(tile for tile in context['report_tiles'] if tile['kind'] == 'mining')
         customer_tile = next(tile for tile in context['report_tiles'] if tile['kind'] == 'customer')
 

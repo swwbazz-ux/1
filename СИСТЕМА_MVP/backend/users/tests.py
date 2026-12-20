@@ -16,6 +16,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.html import escape
 from openpyxl import load_workbook
 from PIL import Image
 
@@ -5484,14 +5485,26 @@ class AccessLoginTests(TestCase):
         )
 
         self.client.post('/', {'access_code': '5040'}, follow=True, HTTP_HOST='localhost')
-        response = self.client.get('/dispatcher/reports/', HTTP_HOST='localhost')
-        export_response = self.client.get('/dispatcher/reports/export/', HTTP_HOST='localhost')
+        query = f'?date={selected_date.isoformat()}&shift_type=day'
+        response = self.client.get(reverse('dispatcher_reports') + query, HTTP_HOST='localhost')
+        export_response = self.client.get(reverse('dispatcher_reports_export') + query, HTTP_HOST='localhost')
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Отчеты диспетчера')
-        self.assertContains(response, 'Сменные объемы')
-        self.assertContains(response, 'Автотранспорт')
+        self.assertEqual([tile['kind'] for tile in response.context['report_tiles']], ['shift-hourly-grid'])
+        self.assertEqual(response.context['kpis']['reports'], 1)
+        self.assertContains(response, 'Часовая сетка смены')
+        self.assertNotContains(response, 'Почасовая сводка смены')
+        self.assertContains(response, 'Демо шаблон диспетчера')
         self.assertContains(response, 'Конструктор')
+        grid_url = reverse('dispatcher_shift_hourly_grid') + query
+        self.assertContains(response, f'href="{escape(grid_url)}"')
+        grid = self.client.get(grid_url, HTTP_HOST='localhost')
+        self.assertContains(grid, 'id="hourly-grid-table"')
+        self.assertContains(grid, reverse('dispatcher_shift_hourly_export'))
+        self.assertContains(grid, reverse('dispatcher_reports'))
+        for route in ('dispatcher_shift_trucks', 'dispatcher_shift_excavation', 'dispatcher_shift_hourly'):
+            self.assertNotContains(grid, f'href="{reverse(route)}?')
         self.assertEqual(
             export_response['Content-Type'],
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -5504,8 +5517,17 @@ class AccessLoginTests(TestCase):
             if cell not in {None, ''}
         ]
         self.assertIn('Отчеты диспетчерской', values)
-        self.assertIn('Сменные объемы', values)
+        first_column = [cell.value for cell in workbook.active['A'] if cell.value]
+        titles = first_column[first_column.index('Отчет') + 1:first_column.index('Активные шаблоны')]
+        self.assertEqual(titles, ['Часовая сетка смены'])
         self.assertIn('Демо шаблон диспетчера', values)
+
+        corrected = self.client.post(grid_url, {
+            'trip_id': trip.pk, 'correction_reason': 'Проверка замера', 'volume_m3': '57.50',
+        }, HTTP_HOST='localhost')
+        self.assertRedirects(corrected, grid_url, fetch_redirect_response=False)
+        trip.refresh_from_db()
+        self.assertEqual(trip.volume_m3, Decimal('57.50'))
 
     def test_dispatcher_can_open_management_showcase_and_export_it(self):
         truck_type = EquipmentType.objects.create(name='Самосвал')
