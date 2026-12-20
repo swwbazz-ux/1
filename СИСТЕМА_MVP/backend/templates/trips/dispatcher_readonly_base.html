@@ -1,0 +1,21 @@
+{% load static %}
+{# Внешние диспетчеры не получают служебные скрипты, уведомления и общую ленту из base.html. #}
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover{% block viewport_extra %}{% endblock %}">
+    <title>{% block title %}{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'css/app.css' %}?v={{ static_asset_release }}">
+    {% block app_stylesheets %}{% endblock %}
+    {% block extra_head %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %} dispatcher-scoped-view">
+{% block body %}{% endblock %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    {% include "includes/dispatcher_header_runtime.js" %}
+});
+</script>
+</body>
+</html>

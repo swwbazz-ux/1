@@ -9,6 +9,7 @@ from .achievement_views import (
     achievement_shown_view,
 )
 from .dispatcher_pwa import dispatcher_manifest_view, dispatcher_service_worker_view
+from . import contractor_dispatcher
 from .dispatcher_catalog import dispatcher_catalog_view
 from .dispatcher_duty import background_presence_view
 from .dispatcher_duty_offline import observations_view
@@ -42,6 +43,10 @@ from .views import (
 )
 
 urlpatterns = [
+    path('contractor/login/', contractor_dispatcher.login, name='contractor_dispatcher_login'),
+    path('contractor/control/', dispatcher_control_view, {'contractor_entry': True}, name='contractor_dispatcher_control'),
+    path('contractor/manifest.webmanifest', contractor_dispatcher.manifest, name='contractor_dispatcher_manifest'),
+    path('contractor/sw.js', contractor_dispatcher.worker, name='contractor_dispatcher_worker'),
     path('dispatcher.webmanifest', dispatcher_manifest_view, name='dispatcher_manifest'),
     path('dispatcher-sw.js', dispatcher_service_worker_view, name='dispatcher_service_worker'),
     path('excavator.webmanifest', excavator_manifest_view, name='excavator_manifest'),

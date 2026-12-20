@@ -4,10 +4,11 @@
 document.addEventListener("DOMContentLoaded", function () {
     // 1. Bootstrap and shift state.
     var shell = document.querySelector("[data-dispatcher-theme]");
-    var themeToggles = document.querySelectorAll("[data-dispatcher-theme-toggle]");
-    var saved = localStorage.getItem("dispatcher-theme") || "night";
+    var saved = "night";
+    try { saved = localStorage.getItem("dispatcher-theme") || "night"; } catch (error) {}
     var runtimeConfig = shell ? shell.dataset : {};
     var viewOnly = runtimeConfig.dispatcherViewOnly === "true";
+    var embeddedReadOnly = viewOnly && runtimeConfig.dispatcherEmbeddedCards === "true";
     var staticPrefix = runtimeConfig.staticPrefix || "/static/";
     var dispatcherMoveExcavatorUrl = runtimeConfig.dispatcherMoveUrl || "";
     var dispatcherAssignTruckUrl = runtimeConfig.dispatcherAssignUrl || "";
@@ -45,24 +46,29 @@ document.addEventListener("DOMContentLoaded", function () {
             desktopBoard.classList.toggle("is-realtime-stale", !currentState.realtimeConnected);
         }
     }
-    if (typeof window.createDispatcherTransport !== "function") {
-        throw new Error("Dispatcher transport module is not loaded");
+    var dispatcherTransport;
+    var dispatcherPost;
+    var dispatcherRoleIsReadonly = function () { return true; };
+    if (!embeddedReadOnly) {
+        if (typeof window.createDispatcherTransport !== "function") {
+            throw new Error("Dispatcher transport module is not loaded");
+        }
+        dispatcherTransport = window.createDispatcherTransport({
+            viewOnly: viewOnly,
+            getCsrfToken: getCsrfToken,
+            onServerError: showDispatcherDnDError,
+            onStateChange: updateDispatcherSyncIndicator
+        });
+        var dispatcherSyncQueueKey = dispatcherTransport.queueKey;
+        var scheduleDispatcherSyncFlush = dispatcherTransport.scheduleFlush;
+        dispatcherRoleIsReadonly = dispatcherTransport.roleIsReadonly;
+        dispatcherPost = dispatcherTransport.post;
+        window.addEventListener("focus", scheduleDispatcherSyncFlush);
+        window.addEventListener("pageshow", scheduleDispatcherSyncFlush);
+        document.addEventListener("visibilitychange", function () {
+            if (!document.hidden) scheduleDispatcherSyncFlush();
+        });
     }
-    var dispatcherTransport = window.createDispatcherTransport({
-        viewOnly: viewOnly,
-        getCsrfToken: getCsrfToken,
-        onServerError: showDispatcherDnDError,
-        onStateChange: updateDispatcherSyncIndicator
-    });
-    var dispatcherSyncQueueKey = dispatcherTransport.queueKey;
-    var scheduleDispatcherSyncFlush = dispatcherTransport.scheduleFlush;
-    var dispatcherRoleIsReadonly = dispatcherTransport.roleIsReadonly;
-    var dispatcherPost = dispatcherTransport.post;
-    window.addEventListener("focus", scheduleDispatcherSyncFlush);
-    window.addEventListener("pageshow", scheduleDispatcherSyncFlush);
-    document.addEventListener("visibilitychange", function () {
-        if (!document.hidden) scheduleDispatcherSyncFlush();
-    });
   // 3. Equipment detail and desktop-board module wiring.
     if (typeof window.createDispatcherDetail !== "function") {
         throw new Error("Dispatcher detail module is not loaded");
@@ -72,6 +78,8 @@ document.addEventListener("DOMContentLoaded", function () {
         staticPrefix: staticPrefix,
         getCsrfToken: getCsrfToken,
         roleIsReadonly: dispatcherRoleIsReadonly,
+        embeddedReadOnly: embeddedReadOnly,
+        now: function () { return window.dispatcherBoardTime ? window.dispatcherBoardTime() : Date.now(); },
         getShiftOpen: function () {
             return dispatcherShiftOpen;
         }
@@ -90,10 +98,10 @@ document.addEventListener("DOMContentLoaded", function () {
     if (typeof window.createDispatcherComplexTruckRacks !== "function") {
         throw new Error("Dispatcher complex truck racks module is not loaded");
     }
-    if (typeof window.createDispatcherHaulAssignmentState !== "function") {
+    if (!embeddedReadOnly && typeof window.createDispatcherHaulAssignmentState !== "function") {
         throw new Error("Dispatcher haul assignment state module is not loaded");
     }
-    if (typeof window.createDispatcherBoardDnD !== "function") {
+    if (!embeddedReadOnly && typeof window.createDispatcherBoardDnD !== "function") {
         throw new Error("Dispatcher board drag-and-drop module is not loaded");
     }
     if (typeof window.createDispatcherBoard !== "function") {
@@ -101,7 +109,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     var dispatcherRealtime = null;
     var dispatcherBoard = null;
-    var dispatcherHaulAssignmentState = window.createDispatcherHaulAssignmentState();
+    var dispatcherHaulAssignmentState = embeddedReadOnly ? null : window.createDispatcherHaulAssignmentState();
     var dispatcherEquipmentCardTrigger = window.createDispatcherEquipmentCardTrigger({
         openEquipmentCard: dispatcherDetail.openEquipmentCard
     });
@@ -112,6 +120,7 @@ document.addEventListener("DOMContentLoaded", function () {
         sortEquipmentList: dispatcherBoardLayout.sortEquipmentList
     });
     dispatcherBoard = window.createDispatcherBoard({
+        embeddedReadOnly: embeddedReadOnly,
         post: dispatcherPost,
         moveExcavatorUrl: dispatcherMoveExcavatorUrl,
         assignTruckUrl: dispatcherAssignTruckUrl,
@@ -134,6 +143,27 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     });
 
+    function setTheme(theme) {
+        if (!shell) return;
+        shell.classList.toggle("dispatcher-night", theme === "night");
+        shell.classList.toggle("dispatcher-day", theme !== "night");
+        try { localStorage.setItem("dispatcher-theme", theme); } catch (error) {}
+        if (window.initDispatcherThemeControls) window.initDispatcherThemeControls();
+    }
+    setTheme(saved);
+    shell.addEventListener("click", function (event) {
+        if (event.target.closest("[data-dispatcher-theme-toggle]")) {
+            setTheme(shell.classList.contains("dispatcher-night") ? "day" : "night");
+        } else if (embeddedReadOnly && event.target.closest('[href="#shift"]')) {
+            event.preventDefault();
+            dispatcherDetail.openEquipmentCard("shift");
+        }
+    });
+    window.addEventListener("resize", dispatcherBoard.refreshComplexTruckRacks);
+    if (embeddedReadOnly) {
+        window.startDispatcherReadonlyRefresh(shell, dispatcherBoard.bindInteractions, dispatcherDetail);
+        return;
+    }
     window.placeDispatcherEquipment = function (tile, target) {
         return dispatcherBoard.placeTile(tile, target);
     };
@@ -289,20 +319,6 @@ document.addEventListener("DOMContentLoaded", function () {
     document.addEventListener("visibilitychange", function () {
         if (!document.hidden) scheduleDispatcherConflictRefresh(0);
     });
-  // 5. Theme behavior.
-    function setTheme(theme) {
-        if (!shell) return;
-        shell.classList.toggle("dispatcher-night", theme === "night");
-        shell.classList.toggle("dispatcher-day", theme !== "night");
-        localStorage.setItem("dispatcher-theme", theme);
-    }
-    setTheme(saved);
-    themeToggles.forEach(function (toggle) {
-        toggle.addEventListener("click", function () {
-            setTheme(shell.classList.contains("dispatcher-night") ? "day" : "night");
-        });
-    });
-
     // 6. Dispatcher service worker and runtime diagnostics.
     if (!viewOnly && document.body.dataset.appRoleCode !== "manager" && "serviceWorker" in navigator) {
 
@@ -363,5 +379,4 @@ document.addEventListener("DOMContentLoaded", function () {
 
     seedDispatcherBoardFingerprints(document.querySelector(".dispatcher-board"));
     dispatcherBoard.bindInteractions();
-    window.addEventListener("resize", dispatcherBoard.refreshComplexTruckRacks);
 });

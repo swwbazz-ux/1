@@ -245,6 +245,132 @@ def dispatcher_complex_location_parts(card):
     )
 
 
+def dispatcher_tile_plan_fields(plan):
+    """Единый формат плана для комплекса и гаражей."""
+    return {
+        'percent': plan['css_percent'],
+        'plan_visual': plan['visual'],
+        'plan': plan,
+        'plan_status': plan['status'],
+        'plan_status_label': plan['status_label'],
+        'plan_group_name': plan['group_name'],
+        'plan_calculation_mode': plan['calculation_mode'],
+        'plan_value': plan['value_display'],
+        'plan_fact_value': plan['fact_display'],
+        'plan_fact_label': plan['fact_plan_label'],
+        'plan_percent_label': plan['percent_label'],
+        'plan_unit': plan['unit'],
+        'plan_has_plan': plan['has_plan'],
+    }
+
+
+def dispatcher_complex_fields(
+    *, equipment_id, label, name, status_key, status_label, state_code, plan, assigned, need,
+    shift_output, loading_point, horizon, block, rock, downtime, presence,
+):
+    """Одна карточка комплекса для всех ролей, на входе только доступные роли факты."""
+    return {
+        'id': label,
+        'zone_key': f'equipment-{equipment_id}',
+        'card_id': f'complex-equipment-{equipment_id}',
+        'equipment_card_id': str(equipment_id),
+        'excavator_slot': label[2:],
+        'excavator_name': name,
+        'status_key': status_key,
+        'status_label': status_label,
+        'equipment_state_code': state_code,
+        'loading_point': loading_point,
+        'current_horizon': horizon,
+        'current_block': block,
+        'current_rock': rock,
+        'material': rock,
+        'active_downtime': downtime,
+        'assigned': assigned,
+        'need': need,
+        'shift_output': shift_output,
+        **dispatcher_tile_plan_fields(plan),
+        **presence,
+    }
+
+
+def dispatcher_truck_rack_fields(tiles):
+    return {
+        'active_truck_tiles': tiles,
+        'truck_scale_class': 'truck-fill-' + str(max(1, min(4, (len(tiles) + 5) // 6))),
+        'truck_column_count': 6,
+    }
+
+
+def dispatcher_complex_zones(complex_cards, *, stable_complex_order, reserve_count):
+    """Порядок комплексов и резерв ячеек одинаковы для всех пользователей пульта."""
+    status_order = {
+        'red': 0,
+        'danger': 0,
+        'orange': 1,
+        'yellow': 2,
+        'risk': 2,
+        'blue': 3,
+        'green': 4,
+        'normal': 4,
+        'gray': 5,
+    }
+    def complex_number_order(card):
+        return (
+            dispatcher_complex_number_int(card),
+            card.get('id') or '',
+            card['equipment_card_id'],
+        )
+
+    def complex_priority_order(card):
+        return (status_order.get(card['status_key'], 3), *complex_number_order(card))
+
+    complex_zones = sorted(complex_cards, key=complex_number_order if stable_complex_order else complex_priority_order)
+    # Резерв по размеру парка позволяет добавлять машины до обновления фрагмента.
+    # Пульт показывает свободные места после последнего действующего комплекса.
+    grid_size = 9
+    if stable_complex_order:
+        fleet_size = len(complex_zones) + reserve_count
+        grid_size = max(grid_size, ((fleet_size + 2) // 3) * 3)
+    while len(complex_zones) < grid_size:
+        index = len(complex_zones) + 1
+        complex_zones.append({
+            'id': f'K-{index}',
+            'zone_key': f'empty-{index}',
+            'is_empty': True,
+            'status_key': 'empty',
+            'status_label': 'СВОБОДНАЯ ЗОНА',
+            'equipment_state_code': 'inactive',
+            'percent': 0,
+            'material': '',
+            'excavator_name': '',
+            'excavator_icon': 'img/equipment/excavator-gray.png',
+            'truck_icon': 'img/equipment/truck-gray.png',
+            'assigned': 0,
+            'need': 0,
+            'plan_tons': '0',
+            'fact_tons': '0',
+            'forecast_tons': '0',
+            'card_id': '',
+            'equipment_card_id': '',
+            'balance': 0,
+            'balance_label': '0',
+            'balance_status': 'zero',
+            'current_trucks': [],
+            'removed_trucks': [],
+            'active_truck_tiles': [],
+            'truck_scale_class': 'truck-fill-1',
+            'truck_column_count': 1,
+            'truck_preview': [],
+            'truck_overflow': 0,
+            'mobile_truck_overflow': 0,
+            'current_face': '',
+            'current_rock': '',
+            'unload_points': [],
+            'attention_label': '',
+        })
+    return complex_zones, sorted(complex_cards, key=complex_priority_order)
+
+
 def dispatcher_complex_shift_report(card, *, format_number, chart_percent):
     status_key = card.get('status_key') or 'green'
     assigned = int(card.get('assigned') or 0)

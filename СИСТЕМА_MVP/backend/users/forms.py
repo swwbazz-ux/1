@@ -24,6 +24,7 @@ from assignments.services import (
 from references.models import DormitorySection, Equipment
 from shifts.models import EmployeeShift
 
+from .role_apps import CONTRACTOR_DISPATCHER
 from .schedule_watches import WATCH_LABELS
 from .watch_rules import watch_rules_on
 from .models import (
@@ -399,12 +400,12 @@ class EmployeeCardForm(forms.ModelForm):
         return value
 
     def clean_personnel_number(self):
-        from .excavator_machine_access import MACHINE_ACTOR_PREFIX
+        from .excavator_machine_access import BOARD_ACTOR_PREFIX, MACHINE_ACTOR_PREFIX
 
         value = (self.cleaned_data.get('personnel_number') or '').strip()
         if not value:
             return ''
-        if value.casefold().startswith(MACHINE_ACTOR_PREFIX):
+        if value.casefold().startswith((MACHINE_ACTOR_PREFIX, BOARD_ACTOR_PREFIX)):
             raise ValidationError('Этот формат зарезервирован для доступа техники.')
         queryset = Employee.objects.filter(personnel_number__iexact=value)
         if self.instance and self.instance.pk:
@@ -621,7 +622,7 @@ class AdminEmployeeCardForm(EmployeeCardForm):
 class AdminEmployeeForm(AdminEmployeeCardForm):
     role = forms.ModelChoiceField(
         label='Доступ в приложение',
-        queryset=Role.objects.filter(is_active=True).order_by('name'),
+        queryset=Role.objects.filter(is_active=True).exclude(code=CONTRACTOR_DISPATCHER).order_by('name'),
         required=False,
         empty_label='Выберите доступ',
         widget=WorkAssignmentRoleSelect,
@@ -1111,7 +1112,7 @@ class PersonnelPositionReferenceForm(forms.ModelForm):
 class AdminAccessRoleForm(forms.Form):
     role = forms.ModelChoiceField(
         label='Роль',
-        queryset=Role.objects.filter(is_active=True).order_by('name'),
+        queryset=Role.objects.filter(is_active=True).exclude(code=CONTRACTOR_DISPATCHER).order_by('name'),
         required=True,
     )
 

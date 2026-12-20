@@ -36,7 +36,7 @@
     {% else %}
     <section class="dispatcher-command-actions" aria-label="{% if dispatcher_actions_label %}{{ dispatcher_actions_label }}{% else %}Действия смены{% endif %}">
         <span class="dispatcher-shift-slot">
-            {% include "includes/dispatcher_shift_action.html" %}
+            {% if contractor_dispatcher_viewer %}Только просмотр{% else %}{% include "includes/dispatcher_shift_action.html" %}{% endif %}
         </span>
         {% if not request.mining_master_tablet_control %}
         <div class="dispatcher-command-utility"{% if access.role.code == 'dispatcher' %} style="width: calc(100% + 88px); max-width: 388px; grid-template-columns: 38px 38px 38px repeat(2, minmax(0, 1fr)); column-gap: 8px;"{% endif %}>
@@ -70,7 +70,11 @@
                 </button>
             {% endif %}
             <button type="button" class="dispatcher-theme-button" data-dispatcher-theme-toggle title="День / Ночь">Д/Н</button>
+            {% if contractor_dispatcher_viewer %}
+            <button type="button" class="dispatcher-utility-link" data-refresh>Обновить</button>
+            {% else %}
             <a class="dispatcher-utility-link dispatcher-utility-back" href="{% url 'role_home' %}"><span aria-hidden="true"></span>Назад</a>
+            {% endif %}
             <a class="dispatcher-utility-link dispatcher-utility-exit" href="{% url 'logout' %}"><span aria-hidden="true"></span>Выйти</a>
         </div>
         {% endif %}

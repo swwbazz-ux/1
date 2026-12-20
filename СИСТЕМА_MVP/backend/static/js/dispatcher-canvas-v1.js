@@ -178,7 +178,9 @@
         var isPhoneLandscape = window.matchMedia(
             "(orientation: landscape) and (max-width: 1180px)"
         ).matches;
-        phoneBoard = canvas.hasAttribute("data-dispatcher-phone-fit") &&
+        var compact = canvas.hasAttribute("data-dispatcher-compact") &&
+            window.matchMedia("(max-width: 1180px) and (orientation: portrait)").matches;
+        phoneBoard = !compact && canvas.hasAttribute("data-dispatcher-phone-fit") &&
             !isMiningMasterMobile && (isPhoneLandscape || window.matchMedia(
                 "(pointer: coarse) and (max-width: 1180px) and (max-height: 600px), (pointer: coarse) and (max-width: 600px)"
             ).matches);
@@ -188,7 +190,7 @@
         var deputyNarrow = deputyViewer && window.matchMedia(
             "(max-width: 720px), (max-width: 1000px) and (max-height: 600px)"
         ).matches;
-        if (isMiningMasterMobile || deputyNarrow || (!deputyViewer && isPhoneLandscape && !phoneBoard)) {
+        if (compact || isMiningMasterMobile || deputyNarrow || (!deputyViewer && isPhoneLandscape && !phoneBoard)) {
             disableDispatcherCanvas(canvas);
             return;
         }

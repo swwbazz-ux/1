@@ -27,6 +27,7 @@ from .auth_journal import login_denied, login_succeeded
 
 
 MACHINE_ACTOR_PREFIX = '@excavator:'
+BOARD_ACTOR_PREFIX = '@contractor-board:'
 MACHINE_SESSION_KEY = 'contractor_excavator_id'
 MACHINE_NUMBERS = {'528', '530'}
 MACHINE_ROLE = 'excavator_operator'
@@ -53,11 +54,16 @@ def is_machine_actor(employee):
 
 
 def personnel_only(queryset):
-    return queryset.exclude(personnel_number__startswith=MACHINE_ACTOR_PREFIX)
+    return queryset.exclude(
+        Q(personnel_number__startswith=MACHINE_ACTOR_PREFIX) | Q(personnel_number__startswith=BOARD_ACTOR_PREFIX)
+    )
 
 
 def personnel_accesses_only(queryset):
-    return queryset.exclude(employee__personnel_number__startswith=MACHINE_ACTOR_PREFIX)
+    return queryset.exclude(
+        Q(employee__personnel_number__startswith=MACHINE_ACTOR_PREFIX)
+        | Q(employee__personnel_number__startswith=BOARD_ACTOR_PREFIX)
+    )
 
 
 def machine_is_eligible(equipment):
@@ -250,7 +256,7 @@ def _protected_shift_pin(pin, digest, actor_key):
     return f'{digest}${urlsafe_b64encode(nonce + encrypted).decode()}'
 
 
-def _read_shift_pin(code, actor_key):
+def read_contractor_pin(code, actor_key):
     digest, separator, encrypted = code.rpartition('$')
     if not separator or not digest.startswith(SHIFT_PIN_PREFIX):
         return None
@@ -272,7 +278,7 @@ def shift_pin_state(equipment, shift_type):
     access = machine_access_queryset(equipment, shift_type).filter(is_active=True).first()
     if not access:
         return False, None
-    return True, _read_shift_pin(access.access_code, shift_actor_key(equipment, shift_type))
+    return True, read_contractor_pin(access.access_code, shift_actor_key(equipment, shift_type))
 
 
 def _save_pin_state(access, *, code, enabled):
@@ -295,14 +301,27 @@ def _issue_shift_pin(role, equipment, shift_type, employee):
             status=Employee.Status.ACTIVE,
         )
     access, _ = EmployeeAccess.objects.select_for_update().get_or_create(employee=employee, role=role)
+    return issue_contractor_pin(access, employee.personnel_number)
+
+
+def issue_contractor_pin(access, actor_key):
+    """Caller holds lock_machine_pin_changes for both machine and board PINs."""
     for _ in range(20):
         pin = f'{secrets.randbelow(10 ** SHIFT_PIN_LENGTH):0{SHIFT_PIN_LENGTH}d}'
         digest = _pin_digest(pin)
         if not EmployeeAccess.objects.filter(_pin_match(digest)).exists():
-            code = _protected_shift_pin(pin, digest, employee.personnel_number)
+            code = _protected_shift_pin(pin, digest, actor_key)
             _save_pin_state(access, code=code, enabled=True)
             return pin
     raise ValidationError('Не удалось выдать уникальный PIN. Повторите операцию.')
+
+
+def disable_contractor_pin(access):
+    _save_pin_state(access, code=make_password(None), enabled=False)
+
+
+def matching_contractor_pins(pin):
+    return EmployeeAccess.objects.filter(_pin_match(_pin_digest(pin)))
 
 
 def lock_machine_pin_changes():
@@ -346,7 +365,7 @@ def change_machine_pins(equipment, *, action, shift_types=(), expected_revision=
         if employee and EmployeeShift.objects.filter(employee=employee, closed_at__isnull=True).exists():
             raise ValidationError('Сначала закройте смену, открытую по старому PIN.')
         for access in machine_access_queryset(equipment).select_for_update(of=('self',)):
-            _save_pin_state(access, code=make_password(None), enabled=False)
+            disable_contractor_pin(access)
         return {}
 
     if action == 'issue':
@@ -365,7 +384,7 @@ def change_machine_pins(equipment, *, action, shift_types=(), expected_revision=
         if employee and EmployeeShift.objects.filter(employee=employee, closed_at__isnull=True).exists():
             raise ValidationError('Сначала закройте смену, открытую с этим PIN.')
         for access in machine_access_queryset(equipment, shift).select_for_update(of=('self',)):
-            _save_pin_state(access, code=make_password(None), enabled=False)
+            disable_contractor_pin(access)
     return {}
 
 
@@ -416,12 +435,16 @@ def _authenticate_shift_pin(request, pin):
 
 
 def sign_in_by_shift_pin(request, pin):
+    return sign_in_by_contractor_pin(request, pin, _authenticate_shift_pin, app='machine')
+
+
+def sign_in_by_contractor_pin(request, pin, authenticate, *, app):
     address = str(request.META.get('REMOTE_ADDR') or 'unknown')[:128]
     key = 'contractor-pin-failures:' + salted_hmac('contractor-pin-login-ip', address).hexdigest()
     if cache.get(key, 0) >= MAX_LOGIN_FAILURES:
-        login_denied(request, 'machine', reason='limit')
+        login_denied(request, app, reason='limit')
         return 'retry'
-    if _authenticate_shift_pin(request, pin):
+    if authenticate(request, pin):
         return 'ok'
     if not cache.add(key, 1, timeout=LOGIN_WINDOW_SECONDS):
         try:

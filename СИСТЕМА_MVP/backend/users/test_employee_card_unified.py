@@ -227,7 +227,7 @@ class UnifiedEmployeeCardTests(TestCase):
         request = RequestFactory().get('/', HTTP_HOST='admin.driverform.ru', secure=True)
         for code, app in ROLE_APPS_BY_CODE.items():
             with self.subTest(code=code):
-                if code in {'settlement_clerk', 'timekeeper', 'site_manager', 'mechanic'}:
+                if code in {'settlement_clerk', 'timekeeper', 'site_manager', 'mechanic', 'contractor_dispatcher'}:
                     expected = 'https://www.driverform.ru' + app.start_url
                 else:
                     expected = f'https://{app.subdomain}.driverform.ru/'

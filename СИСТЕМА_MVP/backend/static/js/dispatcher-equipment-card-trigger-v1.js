@@ -36,6 +36,7 @@
                 if (event.key !== "Enter" && event.key !== " ") return;
                 if (openEquipmentCard(node.dataset.equipmentCardId, node)) {
                     event.preventDefault();
+                    if (node.dataset.complexTruck === "true") event.stopPropagation();
                 }
             });
         }

@@ -143,7 +143,7 @@
             }).join(":");
         }
         function updateDispatcherDowntimeTimers() {
-            var now = Date.now();
+            var now = options.now ? options.now() : Date.now();
             document.querySelectorAll("[data-gd-downtime-timer][data-started-at]").forEach(function (timer) {
                 var startedAt = Date.parse(timer.dataset.startedAt || "");
                 if (!Number.isFinite(startedAt)) return;
@@ -1419,6 +1419,11 @@
         function openEquipmentCard(cardId, trigger) {
             if (!detailLayer) return false;
             var cardKey = String(cardId || "");
+            if (options.embeddedReadOnly === true && dispatcherRoleIsReadonly()) {
+                if (!Object.prototype.hasOwnProperty.call(equipmentCards, cardKey)) return false;
+                resetDetailContent();
+                return renderEquipmentCard(cardKey, equipmentCards[cardKey]);
+            }
             trigger = trigger || document.querySelector(
                 "[data-equipment-card-id='" + CSS.escape(cardKey) + "'][data-equipment-id]"
             );
@@ -1514,6 +1519,14 @@
             detailRequestController = null;
             detailRetryAction = null;
             if (detailLayer) {
+                if (options.embeddedReadOnly === true) {
+                    resetDetailContent();
+                    [detailTitle, detailZone, detailType, detailStatus, detailIconSlot, detailMetrics,
+                        detailTabs, detailDashboard, detailDowntimeReason, detailDowntimeStarted,
+                        detailPlanPercent, detailPlanFact].forEach(function (node) {
+                        if (node) node.textContent = "";
+                    });
+                }
                 detailLayer.hidden = true;
                 detailLayer.removeAttribute("aria-busy");
                 delete detailLayer.dataset.gdActiveCardId;

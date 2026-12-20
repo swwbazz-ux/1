@@ -438,6 +438,28 @@ ROLE_APPS_BY_CODE = {app.role_code: app for app in ROLE_APPS}
 ROLE_APPS_BY_SUBDOMAIN = {app.subdomain: app for app in ROLE_APPS}
 ROLE_APPS_BY_SUBDOMAIN['settlement'] = ROLE_APPS_BY_CODE['settlement_clerk']
 
+# Вход по PIN организации на основном сайте. Нет собственного поддомена, публичной
+# карточки в каталоге и прав внутреннего диспетчера.
+CONTRACTOR_DISPATCHER = 'contractor_dispatcher'
+ROLE_APPS_BY_CODE[CONTRACTOR_DISPATCHER] = RoleApp(
+    role_code=CONTRACTOR_DISPATCHER,
+    subdomain='contractor',
+    name='Диспетчер подрядчика',
+    short_name='Пульт подрядчика',
+    description='Свои экскаваторы и показатели текущей смены. Только просмотр.',
+    start_url='/contractor/control/',
+    legacy_scope='/contractor/',
+    orientation='any',
+    theme_color='#1a2125',
+    background_color='#12191d',
+    accent_color='#2FBF71',
+    icon_slug='dispatcher',
+    manifest_url='/contractor/manifest.webmanifest',
+    service_worker_url='/contractor/sw.js',
+    shell_version='contractor-dispatcher-v3',
+    isolated_root_scope=False,
+)
+
 
 def _normalized_host(host):
     host = (host or '').strip().lower().rstrip('.')
@@ -485,7 +507,7 @@ def get_role_app_for_path(path):
     normalized_path = path or '/'
     matches = [
         app
-        for app in ROLE_APPS
+        for app in ROLE_APPS_BY_CODE.values()
         if normalized_path.startswith(app.legacy_scope)
     ]
     if not matches:

@@ -1,6 +1,6 @@
 {% extends "users/login.html" %}
 
-{% block title %}Вход подрядчиков{% if equipment %} · {{ equipment.garage_number }}{% endif %}{% endblock %}
+{% block title %}{% if board_pin_login %}Вход · Пульт подрядчика{% else %}Вход подрядчиков{% if equipment %} · {{ equipment.garage_number }}{% endif %}{% endif %}{% endblock %}
 
 {% block login_form %}
 <form method="post" data-machine-pin-login data-login-combined="true"
@@ -8,11 +8,11 @@
     {% csrf_token %}
     <div class="unified-login-role-identity">
         <img src="{{ login_role_app.icon_180_url }}" width="72" height="72" alt="">
-        <span>Подрядный экскаватор</span>
+        <span>{% if board_pin_login %}Диспетчер подрядчика{% else %}Подрядный экскаватор{% endif %}</span>
     </div>
-    <h1>{% if equipment %}{{ equipment.garage_number }}{% else %}Вход подрядчиков{% endif %}</h1>
+    <h1>{% if board_pin_login %}Пульт подрядчика{% elif equipment %}{{ equipment.garage_number }}{% else %}Вход подрядчиков{% endif %}</h1>
     <div class="shared-shift-login-field">
-        <span><label for="machine-pin">{% if equipment %}PIN машины{% else %}PIN смены{% endif %} · {{ pin_length }} цифр</label></span>
+        <span><label for="machine-pin">{% if board_pin_login %}PIN организации{% elif equipment %}PIN машины{% else %}PIN смены{% endif %} · {{ pin_length }} цифр</label></span>
         <span class="login-pin-shell credential-field">
             <input id="machine-pin" name="pin" type="password" inputmode="numeric"
                    autocomplete="off" enterkeyhint="go" minlength="{{ pin_length }}" maxlength="{{ pin_max_length }}" pattern="{{ pin_pattern }}"
@@ -20,7 +20,7 @@
                    {% if error %}aria-invalid="true"{% endif %} required>
             {% include "includes/credential_visibility_button.html" with field_id="machine-pin" login_style=True only %}
         </span>
-        <small id="machine-pin-hint" class="machine-pin-hint">{% if equipment %}Введите все {{ pin_length }} цифр{% else %}Старый PIN из {{ pin_max_length }} цифр вводите целиком{% endif %}</small>
+        <small id="machine-pin-hint" class="machine-pin-hint">{% if board_pin_login %}Введите код пульта, выданный администратором{% elif equipment %}Введите все {{ pin_length }} цифр{% else %}Старый PIN из {{ pin_max_length }} цифр вводите целиком{% endif %}</small>
     </div>
     {% if error %}
         <div id="machine-pin-error" class="mobile-role-login__feedback" role="alert">
@@ -34,6 +34,6 @@
     {% if contractor_apk and not is_native_app and not is_ios %}
     <a class="unified-login-change-phone" href="{{ contractor_apk.url }}" download>Скачать APK для Android</a>
     {% endif %}
-    <a class="unified-login-change-phone" href="{% url 'login' %}">Войти как сотрудник</a>
+    {% if not board_pin_login %}<a class="unified-login-change-phone" href="{% url 'login' %}">Войти как сотрудник</a>{% endif %}
 </form>
 {% endblock %}

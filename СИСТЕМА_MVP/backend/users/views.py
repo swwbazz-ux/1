@@ -198,6 +198,7 @@ from .oup_undo import (
 )
 from .role_apps import (
     APP_CONTRACT_VERSION,
+    CONTRACTOR_DISPATCHER,
     get_role_app,
     get_role_app_for_request,
     role_app_manifest_response,
@@ -1984,6 +1985,9 @@ def activate_access_view(request):
 
 
 def logout_view(request):
+    if getattr(request, 'contractor_dispatcher_viewer', False):
+        request.session.flush()
+        return redirect('contractor_dispatcher_login')
     from .excavator_machine_access import machine_login_path
     from trips.dispatcher_duty import record_dispatcher_logout
     record_dispatcher_logout(request)
@@ -2154,7 +2158,7 @@ def system_admin_references_view(request):
         {
             'title': 'Сотрудники и доступы',
             'items': [
-                {'name': 'Сотрудники', 'count': Employee.objects.count(), 'url': 'system_admin_employees', 'external_url': ''},
+                {'name': 'Сотрудники', 'count': personnel_only(Employee.objects.all()).count(), 'url': 'system_admin_employees', 'external_url': ''},
                 {'name': 'Организации подрядчиков', 'count': ContractorOrganization.objects.count(), 'url': '', 'external_url': '/admin/users/contractororganization/', 'detail_code': 'contractor-organizations'},
                 {'name': 'Подразделения', 'count': PersonnelDepartment.objects.count(), 'url': '', 'external_url': '/admin/users/personneldepartment/', 'detail_code': 'personnel-departments'},
                 {'name': 'Графики работы', 'count': WorkSchedule.objects.count(), 'url': '', 'external_url': '/admin/users/workschedule/', 'detail_code': 'work-schedules'},
@@ -2163,7 +2167,7 @@ def system_admin_references_view(request):
                 {'name': 'Кадровые должности', 'count': PersonnelPosition.objects.count(), 'url': '', 'external_url': '/admin/users/personnelposition/', 'detail_code': 'personnel-positions'},
                 {'name': 'Производственные специализации', 'count': ProductionSpecialization.objects.count(), 'url': '', 'external_url': '/admin/users/productionspecialization/', 'detail_code': 'production-specializations'},
                 {'name': 'Роли', 'count': Role.objects.count(), 'url': '', 'external_url': '/admin/users/role/'},
-                {'name': 'Доступы', 'count': EmployeeAccess.objects.count(), 'url': '', 'external_url': '/admin/users/employeeaccess/'},
+                {'name': 'Доступы', 'count': personnel_accesses_only(EmployeeAccess.objects.all()).count(), 'url': '', 'external_url': '/admin/users/employeeaccess/'},
             ],
         },
         {
@@ -2838,10 +2842,12 @@ def system_admin_reference_detail_view(request, reference_code, *, legacy_machin
 
 
 def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=None):
+    from .contractor_board_access import BOARD_PIN_ACTIONS, board_pin_card, change_board_pin
     from .excavator_machine_access import machine_is_eligible
     from .excavator_machine_views import apply_machine_pin_action, machine_pin_card_context
 
     pin_action = None
+    board_action = request.POST.get('board_pin_action') if request.method == 'POST' else None
     action = request.POST.get('action', 'save') if request.method == 'POST' else None
     archive_action = action in {'delete_equipment', 'restore_equipment'}
     if request.method == 'POST':
@@ -2850,7 +2856,7 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
             pin_action = request.POST.get('action', '')
 
     access = require_admin_access(request)
-    if (pin_action is not None or archive_action) and (
+    if (pin_action is not None or board_action is not None or archive_action) and (
         not access
         or getattr(request, 'observer_mode', False)
         or not role_session_state(request, access)['is_active']
@@ -2858,6 +2864,11 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
         raise Http404
     if not access:
         return redirect('role_home')
+    if board_action is not None and (
+        reference_code != 'contractor-organizations' or pin_action is not None
+        or board_action not in BOARD_PIN_ACTIONS or archive_action
+    ):
+        raise Http404
 
     configs = get_system_admin_reference_configs()
     config = configs.get(reference_code)
@@ -2907,7 +2918,21 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
         selected_record = get_object_or_404(build_reference_queryset(config), id=edit_id)
 
     pin_error = ''
-    if pin_action is not None:
+    if board_action is not None:
+        if not selected_record:
+            raise Http404
+        try:
+            change_board_pin(access, selected_record, board_action, request.POST.get('board_pin_revision', ''))
+        except ValidationError as error:
+            pin_error = ' '.join(error.messages)
+            selected_record.refresh_from_db()
+            form = form_class(instance=selected_record)
+        else:
+            messages.success(request, BOARD_PIN_ACTIONS[board_action] + '.')
+            response = redirect(reference_detail_redirect_url(selected_record.id) + '#contractor-board-pin')
+            add_never_cache_headers(response)
+            return response
+    elif pin_action is not None:
         if reference_code != 'equipment' or not selected_record or not machine_is_eligible(selected_record):
             raise Http404
         pins, pin_error = apply_machine_pin_action(
@@ -3142,6 +3167,14 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
     active_total = count_queryset.filter(is_active=True).count() if hasattr(model, 'is_active') else count_queryset.count()
     inactive_total = count_queryset.filter(is_active=False).count() if hasattr(model, 'is_active') else 0
 
+    board_card = None
+    if (
+        reference_code == 'contractor-organizations' and selected_record
+        and not getattr(request, 'observer_mode', False) and role_session_state(request, access)['is_active']
+    ):
+        board_card = board_pin_card(request, selected_record, pin_error)
+        board_card['action_url'] = reference_detail_redirect_url(selected_record.id) + '#contractor-board-pin'
+
     pin_card = None
     if (
         reference_code == 'equipment'
@@ -3171,6 +3204,7 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
             'form': form,
             'selected_record': selected_record,
             'machine_pin': pin_card,
+            'board_pin': board_card,
             'show_equipment_delete': show_equipment_delete,
             'equipment_archive': equipment_archive,
             'selected_archived': selected_archived,
@@ -3194,7 +3228,7 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
             ),
         },
     )
-    if pin_card or pin_action is not None:
+    if pin_card or pin_action is not None or board_card or board_action is not None:
         add_never_cache_headers(response)
     return response
 
@@ -3408,7 +3442,7 @@ def system_admin_exports_view(request):
                     'title': 'Сотрудники',
                     'description': 'Кадровая карточка, статус, телефон, вахта и проживание.',
                     'url_name': 'system_admin_employee_export',
-                    'count': Employee.objects.count(),
+                    'count': personnel_only(Employee.objects.all()).count(),
                     'status_label': 'готово',
                     'status_class': 'ok',
                 },
@@ -3416,7 +3450,7 @@ def system_admin_exports_view(request):
                     'title': 'Доступы',
                     'description': 'Роли, статусы входа, даты выдачи, активации и последнего входа.',
                     'url_name': 'system_admin_access_export',
-                    'count': EmployeeAccess.objects.count(),
+                    'count': personnel_accesses_only(EmployeeAccess.objects.all()).count(),
                     'status_label': 'готово',
                     'status_class': 'ok',
                 },
@@ -3575,7 +3609,7 @@ def system_admin_employees_view(request):
             'selected_watch': watch,
             'statuses': Employee.Status.choices,
             'access_statuses': EmployeeAccess.Status.choices,
-            'roles': Role.objects.filter(is_active=True).order_by('name'),
+            'roles': Role.objects.filter(is_active=True).exclude(code=CONTRACTOR_DISPATCHER).order_by('name'),
             'personnel_positions': (
                 PersonnelPosition.objects.filter(is_active=True)
                 .exclude(name=MINING_MASTER_POSITION)

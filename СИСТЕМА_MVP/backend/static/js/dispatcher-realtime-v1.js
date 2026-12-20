@@ -270,5 +270,115 @@
         };
     }
 
+    // У ограниченной роли нет общей ленты событий и очереди команд.
+    // Обновление приходит от того же обработчика уже отфильтрованным по организации.
+    function startDispatcherReadonlyRefresh(shell, bindInteractions, detail) {
+        const notice = document.querySelector('.dispatcher-refresh-notice');
+        const revision = shell.dataset.revision;
+        let board = shell.querySelector('.dispatcher-board');
+        let pending = null;
+        let verified = Date.now();
+        function bindBoard() {
+            bindInteractions();
+            if (global.initDispatcherThemeControls) global.initDispatcherThemeControls();
+            if (global.initDispatcherRadialClocks) global.initDispatcherRadialClocks();
+        }
+        bindBoard();
+
+        function updateBoard(next, cards) {
+            const focus = document.activeElement;
+            const layer = detail.getLayer();
+            const active = !layer.hidden && layer.dataset.gdActiveCardId;
+            const tab = layer.querySelector('.gd-detail-tab.is-active')?.textContent;
+            const panel = layer.querySelector('.mm-equipment-detail-panel');
+            const scroll = panel.scrollTop;
+            const previous = board;
+            previous.replaceWith(next);
+            board = next;
+            detail.setCards(cards);
+            verified = Date.now();
+            shell.hidden = false;
+            notice.hidden = true;
+            bindBoard();
+            for (const selector of ['.dispatcher-excavators', '.dispatcher-trucks', '.dispatcher-zone-grid']) {
+                const source = previous.querySelector(selector);
+                board.querySelector(selector).scrollTo(source.scrollLeft, source.scrollTop);
+            }
+            if (active) {
+                if (!detail.openEquipmentCard(active)) layer.querySelector('[data-gd-detail-close]').click();
+                else {
+                    const target = Array.from(layer.querySelectorAll('.gd-detail-tab')).find(el => el.textContent === tab);
+                    target?.click();
+                    if (focus.matches('.gd-detail-tab')) target?.focus({ preventScroll: true });
+                    panel.scrollTop = scroll;
+                }
+            } else if (previous.contains(focus)) {
+                const id = focus.dataset.equipmentCardId;
+                const selector = id ? '[data-equipment-card-id="' + CSS.escape(id) + '"]' :
+                    ['[data-dispatcher-equipment-search]', '[data-refresh]', '[data-dispatcher-theme-toggle]']
+                        .find(key => focus.matches(key));
+                if (selector) board.querySelector(selector)?.focus({ preventScroll: true });
+            }
+        }
+
+        if (!shell.dataset.url) return;
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register(shell.dataset.worker).catch(() => {});
+        }
+        function lock() {
+            shell.remove();
+            notice.hidden = false;
+            notice.textContent = 'Доступ изменился. Войдите заново.';
+            location.replace(shell.dataset.login);
+        }
+        function offline() {
+            notice.hidden = false;
+            notice.textContent = 'Данные не обновились. Проверьте подключение к сети.';
+            if (Date.now() - verified >= 60000) shell.hidden = true;
+        }
+        async function refresh() {
+            if (pending || document.hidden || !board.isConnected) return;
+            const controller = new AbortController();
+            pending = controller;
+            const timeout = setTimeout(() => controller.abort(), 12000);
+            try {
+                const response = await fetch(shell.dataset.url, {
+                    cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
+                    headers: { 'X-Contractor-Board': 'refresh', 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (response.redirected || [401, 403].includes(response.status)) return lock();
+                if (!response.ok || response.headers.get('X-Contractor-Board') !== 'v1') return offline();
+                const fragment = document.createElement('template');
+                fragment.innerHTML = await response.text();
+                if (document.hidden || controller !== pending) return;
+                const next = fragment.content.querySelector('.dispatcher-board');
+                const version = fragment.content.querySelector('[data-revision]');
+                const data = fragment.content.querySelector('#gd-equipment-cards-data');
+                if (!next || !data || !revision || version?.dataset.revision !== revision) return lock();
+                updateBoard(next, JSON.parse(data.textContent));
+            } catch {
+                if (controller === pending) offline();
+            } finally {
+                clearTimeout(timeout);
+                if (controller === pending) pending = null;
+            }
+        }
+        function pause() {
+            pending?.abort();
+            pending = null;
+            shell.hidden = true;
+        }
+        shell.addEventListener('click', event => {
+            if (event.target.closest('[data-refresh]')) refresh();
+        });
+        document.addEventListener('visibilitychange', () => document.hidden ? pause() : refresh());
+        window.addEventListener('pagehide', pause);
+        window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
+        window.addEventListener('online', refresh);
+        window.addEventListener('offline', offline);
+        setInterval(refresh, 20000);
+    }
+
+    global.startDispatcherReadonlyRefresh = startDispatcherReadonlyRefresh;
     global.createDispatcherRealtime = createDispatcherRealtime;
 })(window);

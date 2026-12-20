@@ -15,7 +15,6 @@ const CACHE_NAME = "dispatcher-desktop-shell-v171";
 const APP_SHELL_URL = "/dispatcher/control/";
 const MANIFEST_URL = "/dispatcher.webmanifest";
 const CORE_ASSETS = [
-  APP_SHELL_URL,
   MANIFEST_URL,
   "/static/js/dispatcher-duty-offline.js?v=1",
   "/static/js/realtime-client.js?v=__STATIC_ASSET_RELEASE__",
@@ -67,7 +66,14 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
   event.waitUntil(
-    caches.keys()
+    caches.open(CACHE_NAME)
+      .then(async cache => {
+        // Ранее в этом же кэше оставались страницы полного пульта.
+        const keys = await cache.keys();
+        await Promise.all(keys.filter(key => new URL(key.url).pathname.startsWith("/dispatcher/"))
+          .map(key => cache.delete(key)));
+      })
+      .then(() => caches.keys())
       .then(keys => Promise.all(
         keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
           .map(key => caches.delete(key))
@@ -140,7 +146,9 @@ self.addEventListener("fetch", event => {
     return;
   }
   if (request.mode === "navigate" || url.pathname === APP_SHELL_URL) {
-    event.respondWith(networkFirst(request, APP_SHELL_URL));
+    // У одного адреса разные данные для каждой организации. Права на просмотр
+    // проверяются сервером при каждом входе, в том числе после смены роли.
+    event.respondWith(networkOnly(request));
     return;
   }
   if (url.pathname === MANIFEST_URL) {
@@ -175,7 +183,7 @@ self.addEventListener("message", event => {
 });
 """
 
-# Десктопный Пульт имеет свою network-first оболочку, но push-обработчик
+# Десктопный пульт кэширует статику, но push-обработчик
 # берёт из общего ролевого контракта, чтобы отметка shown и click-to-focus
 # не расходились с другими PWA.
 DISPATCHER_SERVICE_WORKER_JS = (

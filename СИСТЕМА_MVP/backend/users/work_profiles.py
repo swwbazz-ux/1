@@ -6,6 +6,7 @@ from django.db.models import Exists, OuterRef, Prefetch, Q
 from django.utils import timezone
 
 from .protected_cards import protected_writes_allowed
+from .role_apps import CONTRACTOR_DISPATCHER
 from .models import Employee, EmployeeAccess, PersonnelPosition, ProductionSpecialization, TemporaryWorkTransfer
 
 
@@ -166,6 +167,9 @@ def employee_has_effective_access_role(
     """
     as_of = as_of or timezone.localdate()
     if not employee.contractor_access_is_valid(as_of):
+        return False
+    if role_code == CONTRACTOR_DISPATCHER:
+        # Организационный PIN не является личным приложением сотрудника.
         return False
     if role_code not in PRODUCTION_APP_ROLE_CODES:
         return True

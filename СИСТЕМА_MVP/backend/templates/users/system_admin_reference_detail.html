@@ -399,6 +399,47 @@
                     </div>
                 {% endif %}
 
+                {% if board_pin %}
+                    <details id="contractor-board-pin" class="reference-machine-pin" open>
+                        <summary>Пульт диспетчера подрядчика</summary>
+                        <form method="post" action="{{ board_pin.action_url }}">
+                            {% csrf_token %}
+                            <input type="hidden" name="board_pin_revision" value="{{ board_pin.revision }}">
+                            {% if board_pin.error %}
+                                <div class="reference-message reference-message-error" role="alert">{{ board_pin.error }}</div>
+                            {% endif %}
+                            <small>{{ selected_record }} · Только просмотр своей техники и отчёта смены</small>
+                            {% if not board_pin.available %}
+                                <small role="status">Вход закрыт. Проверьте допуск организации, срок договора и доступ к пульту.</small>
+                            {% elif board_pin.enabled %}
+                                <div class="reference-machine-pin-row">
+                                    <a href="{{ board_pin.login_url }}" data-board-login-url target="_blank" rel="noopener noreferrer">Открыть страницу входа</a>
+                                    {% if board_pin.pin %}
+                                        <div class="reference-machine-pin-actions">
+                                            <span>PIN <strong><code class="allow-text-selection" data-machine-pin-value>{{ board_pin.pin }}</code></strong></span>
+                                            <button class="button-link button-secondary" type="button" data-machine-pin-copy hidden>Скопировать ссылку и PIN</button>
+                                        </div>
+                                        <small class="muted reference-machine-pin-copy-status" data-machine-pin-copy-status role="status"></small>
+                                    {% else %}
+                                        <small>Сбросьте PIN, чтобы получить новый код.</small>
+                                    {% endif %}
+                                </div>
+                            {% endif %}
+                            <div class="reference-machine-pin-actions">
+                                {% if board_pin.enabled %}
+                                    {% if board_pin.available %}
+                                        <button class="button-link button-secondary" type="submit" name="board_pin_action" value="reset"
+                                                data-confirm="Сменить PIN пульта? Всем диспетчерам организации потребуется новый код.">Сбросить PIN</button>
+                                    {% endif %}
+                                    <button class="button-link button-warning" type="submit" name="board_pin_action" value="disable"
+                                            data-confirm="Закрыть пульт на всех устройствах организации? PIN машинистов продолжат действовать.">Отключить PIN</button>
+                                {% elif board_pin.available %}
+                                    <button class="button-link" type="submit" name="board_pin_action" value="issue">Выдать PIN из 6 цифр</button>
+                                {% endif %}
+                            </div>
+                        </form>
+                    </details>
+                {% endif %}
                 {% if machine_pin %}
                     <details id="contractor-machine-pin" class="reference-machine-pin" open>
                         <summary>PIN подрядной машины · {{ selected_record.garage_number }}</summary>
@@ -575,11 +616,13 @@ document.addEventListener('DOMContentLoaded', function () {
         var row = button.closest('.reference-machine-pin-row');
         var code = row.querySelector('[data-machine-pin-value]');
         var feedback = row.querySelector('[data-machine-pin-copy-status]');
+        var link = row.querySelector('[data-board-login-url]');
         button.hidden = false;
         button.addEventListener('click', async function () {
             try {
-                await navigator.clipboard.writeText(code.textContent.trim());
-                feedback.textContent = 'PIN скопирован.';
+                var pin = code.textContent.trim();
+                await navigator.clipboard.writeText(link ? 'Пульт диспетчера подрядчика\n' + link.href + '\nPIN ' + pin : pin);
+                feedback.textContent = link ? 'Ссылка и PIN скопированы.' : 'PIN скопирован.';
             } catch (error) {
                 var range = document.createRange();
                 range.selectNodeContents(code);

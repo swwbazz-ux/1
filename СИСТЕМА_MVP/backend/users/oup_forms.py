@@ -4,6 +4,7 @@ from django.utils import timezone
 
 from .forms import EmployeeCardForm
 from .models import Employee, Role
+from .role_apps import CONTRACTOR_DISPATCHER
 
 
 class OupAccessRoleForm(forms.Form):
@@ -17,7 +18,7 @@ class OupAccessRoleForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.fields['role'].queryset = (
             Role.objects.filter(is_active=True)
-            .exclude(code='admin')
+            .exclude(code__in=('admin', CONTRACTOR_DISPATCHER))
             .order_by('name')
         )
 
@@ -54,7 +55,7 @@ class OupEmployeeForm(EmployeeCardForm):
         })
         self.fields['access_role'].queryset = (
             Role.objects.filter(is_active=True)
-            .exclude(code='admin')
+            .exclude(code__in=('admin', CONTRACTOR_DISPATCHER))
             .order_by('name')
         )
         self.fields['dismissed_at'].disabled = True

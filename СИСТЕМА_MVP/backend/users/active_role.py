@@ -10,6 +10,7 @@ from shifts.models import EmployeeShift
 
 from .excavator_machine_access import is_machine_actor, machine_for_session
 from .models import Employee, EmployeeAccess
+from .role_apps import CONTRACTOR_DISPATCHER
 
 
 ACTIVE_ROLE_SESSION_KEY = 'active_role_access_id'
@@ -81,7 +82,8 @@ def role_session_state(request, access=None):
             'active_access': None,
         }
     if (
-        not access.is_active
+        access.role.code == CONTRACTOR_DISPATCHER
+        or not access.is_active
         or access.status != EmployeeAccess.Status.ACTIVATED
         or not access.role.is_active
         or not access.employee.is_active
@@ -272,6 +274,8 @@ def activate_role_session(request, access):
     target_access = next((item for item in accesses if item.id == access.id), None)
     if target_access is None:
         raise ValidationError('Активированный доступ сотрудника не найден.')
+    if target_access.role.code == CONTRACTOR_DISPATCHER:
+        raise ValidationError('Для пульта подрядчика требуется PIN организации.')
 
     activated_at = _next_role_timestamp(accesses)
     target_access.last_login_at = activated_at

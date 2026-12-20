@@ -6,11 +6,6 @@
 
     function createDispatcherBoard(options) {
         options = options || {};
-        if (typeof global.createDispatcherBoardDnD !== "function" ||
-            typeof global.createDispatcherBoardMutations !== "function" ||
-            typeof global.createDispatcherBoardActions !== "function") {
-            throw new Error("Dispatcher board interaction modules are not loaded");
-        }
         var dispatcherPost = options.post;
         var dispatcherMoveExcavatorUrl = options.moveExcavatorUrl || "";
         var dispatcherAssignTruckUrl = options.assignTruckUrl || "";
@@ -108,6 +103,26 @@
                 }
             );
         }
+        // Разметка, поиск, сортировка, гаражи и открытие карточек общие для всех ролей.
+        // Для просмотра без команд не создаём даже локальные обработчики перестановок.
+        function bindDispatcherDesktopInteractions() {
+            board = document.querySelector(".dispatcher-board");
+            rebindEquipmentSearch();
+            if (dispatcherDnD) dispatcherDnD.bind();
+            document.querySelectorAll("[data-equipment-card-id]").forEach(bindEquipmentCardTrigger);
+            normalizeComplexGrid();
+            refreshExcavatorGarage();
+            if (complexTruckRacks.watch) complexTruckRacks.watch();
+            refreshTruckLayout();
+        }
+        if (options.embeddedReadOnly === true) {
+            return {bindInteractions: bindDispatcherDesktopInteractions, refreshComplexTruckRacks: refreshAllComplexTruckRacks};
+        }
+        if (typeof global.createDispatcherBoardDnD !== "function" ||
+            typeof global.createDispatcherBoardMutations !== "function" ||
+            typeof global.createDispatcherBoardActions !== "function") {
+            throw new Error("Dispatcher board interaction modules are not loaded");
+        }
         dispatcherMutations = global.createDispatcherBoardMutations({
             document: document,
             window: global,
@@ -148,16 +163,6 @@
             showError: showDispatcherDnDError,
             confirmDanger: requestDispatcherDesktopDangerConfirmation
         });
-        function bindDispatcherDesktopInteractions() {
-            board = document.querySelector(".dispatcher-board");
-            rebindEquipmentSearch();
-            dispatcherDnD.bind();
-            document.querySelectorAll("[data-equipment-card-id]").forEach(bindEquipmentCardTrigger);
-            normalizeComplexGrid();
-            refreshExcavatorGarage();
-            refreshTruckLayout();
-        }
-
         return {
             bindInteractions: bindDispatcherDesktopInteractions,
             resetDragSession: dispatcherDnD.resetSession,

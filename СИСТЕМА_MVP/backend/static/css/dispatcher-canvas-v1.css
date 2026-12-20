@@ -713,3 +713,125 @@ html[data-dispatcher-phone-layout] body.dispatcher-control-screen .gd-equipment-
     /* max-height: calc(100vh - 280px) */
     max-height: calc(calc(100 * var(--gd-vh)) - 280px);
 }
+
+/* Просмотр ограниченного состава и вертикальная компоновка общего пульта. */
+.dispatcher-scoped-view .dispatcher-shell[hidden] { display: none !important; }
+body.dispatcher-scoped-view .dispatcher-board .dispatcher-command-actions .dispatcher-command-utility {
+    width: 100% !important;
+    grid-template-columns: 44px repeat(2, minmax(0, 1fr)) !important;
+}
+.dispatcher-scoped-view .dispatcher-shift-slot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: inherit;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+}
+.dispatcher-scoped-view [data-equipment-card-id] { cursor: pointer; }
+.dispatcher-scoped-view .gd-equipment-detail[data-gd-active-card-id="shift"] .gd-detail-garage-slot { display: none; }
+.dispatcher-scoped-view .gd-equipment-detail[data-gd-active-card-id="shift"] .gd-detail-hero-copy { grid-column: 1 / -1; }
+.dispatcher-scoped-view .gd-detail-hero-copy h2 { overflow-wrap: anywhere; }
+.dispatcher-scoped-view .gd-detail-chart-log :is(.gd-detail-gauge-strip, .gd-detail-chart-bar) { display: none; }
+.dispatcher-scoped-view .gd-detail-chart-log .gd-detail-chart-head span { white-space: normal; }
+.dispatcher-scoped-view .gd-detail-chart-log .gd-detail-chart-meta { overflow-wrap: anywhere; }
+.dispatcher-scoped-view .gd-detail-col-work { min-width: 0; }
+.dispatcher-scoped-view .gd-detail-columns:has(.gd-detail-shift-report[hidden]) { grid-template-columns: 1fr; }
+.dispatcher-scoped-view .gd-detail-col-work:has(.gd-detail-shift-report[hidden]) { display: none; }
+@media (max-width: 1180px) and (orientation: portrait) {
+    body.dispatcher-scoped-view { overflow-y: auto; }
+    [data-dispatcher-compact] > .dispatcher-shell {
+        width: 100%;
+        height: auto;
+        min-height: 100dvh;
+        transform: none;
+        overflow: visible;
+    }
+    [data-dispatcher-compact] .dispatcher-board {
+        height: auto;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: none;
+    }
+    [data-dispatcher-compact] .dispatcher-board > :is(header, aside, section) {
+        grid-column: 1;
+        grid-row: auto;
+        min-width: 0;
+    }
+    [data-dispatcher-compact] .dispatcher-complex-card.status-empty,
+    [data-dispatcher-compact] .dispatcher-board .is-placeholder { display: none; }
+    [data-dispatcher-compact] .dispatcher-board .dispatcher-command-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 6px 10px;
+    }
+    [data-dispatcher-compact] .dispatcher-command-actions .dispatcher-shift-slot {
+        min-height: 0;
+        font-size: 11px;
+        height: auto;
+    }
+    [data-dispatcher-compact] .dispatcher-command-utility > * { min-height: 40px; }
+    [data-dispatcher-compact] .dispatcher-board .dispatcher-zone-head > strong { display: none; }
+    [data-dispatcher-compact] .dispatcher-command-identity .dispatcher-active-text > strong {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        font-size: 15px;
+    }
+    body.dispatcher-scoped-view .dispatcher-shell .gd-equipment-detail .mm-equipment-detail-panel {
+        --gd-detail-zoom: 1;
+        width: min(760px, 100%);
+        max-height: 100dvh;
+        padding: 12px;
+        overscroll-behavior: contain;
+    }
+    body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-columns {
+        display: flex;
+        flex-direction: column-reverse;
+        align-items: stretch;
+        row-gap: 12px;
+    }
+    body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-col { width: 100%; }
+    body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-tabs { flex-wrap: wrap; }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+    body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-hero {
+        grid-template-columns: 104px minmax(0, 1fr);
+        gap: 8px;
+        padding-right: 38px;
+    }
+    body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-hero h2 { font-size: 22px; }
+    [data-dispatcher-compact] .dispatcher-active-role { font-size: 11px; }
+    body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-hero-plan {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 0;
+        border: 0;
+    }
+    body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-hero-plan[hidden] { display: none; }
+    body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-hero-plan strong { font-size: 20px; }
+    body.dispatcher-scoped-view .gd-equipment-detail .gd-detail-metrics {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    body.dispatcher-scoped-view .gd-detail-chart-head { flex-wrap: wrap; }
+}
+.dispatcher-scoped-view .dispatcher-scope-empty {
+    grid-column: 1 / -1;
+    text-align: center;
+    align-self: center;
+}
+.dispatcher-refresh-notice {
+    position: fixed;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9999;
+    background: #522500;
+    color: white;
+    padding: 10px 20px;
+}

@@ -139,6 +139,10 @@ from .dispatcher_assignment_commands import (
     execute_dispatcher_cancel_assignment as _execute_dispatcher_cancel_assignment,
 )
 from .dispatcher_dashboard_projection import (
+    dispatcher_complex_fields,
+    dispatcher_complex_zones,
+    dispatcher_tile_plan_fields,
+    dispatcher_truck_rack_fields,
     dispatcher_complex_label,
     dispatcher_complex_number_int,
     dispatcher_complex_state_code,
@@ -2574,7 +2578,6 @@ def build_dispatcher_dashboard_context(
         plan = Decimal('0')
         fact = row['volume']
         excavator_plan = dispatcher_plan_for_equipment(excavator)
-        percent = excavator_plan['css_percent']
         complex_state_code = dispatcher_complex_state_code(
             is_active=bool(excavator and getattr(excavator, 'is_active', True)),
             downtime_state_code=(
@@ -2714,50 +2717,25 @@ def build_dispatcher_dashboard_context(
         active_downtime = downtime_by_equipment_id.get(excavator.id)
         loading_settings_missing = missing_excavator_loading_fields(placement)
         complex_cards.append({
+            **dispatcher_complex_fields(
+                equipment_id=excavator.id, label=complex_label, name=equipment_short_name(excavator),
+                status_key=status_key, status_label=status_label, state_code=equipment_state_code,
+                plan=excavator_plan, assigned=assigned, need=need,
+                shift_output=complex_shift_output.get(excavator.id, empty_shift_output),
+                loading_point=placement.loading_point if placement else '',
+                horizon=current_horizon, block=current_block, rock=current_rock,
+                downtime=dispatcher_downtime_card_payload(active_downtime),
+                presence=dispatcher_equipment_presence_fields(excavator.id, open_shift_by_equipment_id),
+            ),
             'loading_settings_warning': loading_fields_label(loading_settings_missing),
-            'id': complex_label,
-            'zone_key': f'equipment-{excavator.id}',
-            'excavator_slot': complex_label[2:],
-            'material': current_rock,
-            'status_key': status_key,
-            'status_label': status_label,
-            'equipment_state_code': equipment_state_code,
-            'percent': percent,
-            'plan_visual': excavator_plan['visual'],
-            'plan': excavator_plan,
-            'plan_status': excavator_plan['status'],
-            'plan_status_label': excavator_plan['status_label'],
-            'plan_group_name': excavator_plan['group_name'],
-            'plan_calculation_mode': excavator_plan['calculation_mode'],
-            'plan_value': excavator_plan['value_display'],
-            'plan_fact_value': excavator_plan['fact_display'],
-            'plan_fact_label': excavator_plan['fact_plan_label'],
-            'plan_percent_label': excavator_plan['percent_label'],
-            'plan_unit': excavator_plan['unit'],
-            'plan_has_plan': excavator_plan['has_plan'],
             'excavator': excavator,
-            'excavator_name': equipment_short_name(excavator),
             'excavator_icon': equipment_icon_key(excavator, equipment_state_icon_color(status_key)),
             'truck_icon': f'img/equipment/truck-{equipment_state_icon_color(status_key)}.png',
-            'assigned': assigned,
-            'need': need,
             'plan_tons': format_dispatcher_number(plan),
             'fact_tons': format_dispatcher_number(fact),
             'forecast_tons': format_dispatcher_number(forecast),
-            'shift_output': complex_shift_output.get(excavator.id, empty_shift_output),
-            'card_id': f'complex-equipment-{excavator.id}',
-            'equipment_card_id': str(excavator.id) if excavator else '',
             'truck_rows': truck_rows,
-            'loading_point': placement.loading_point if placement else '',
-            'current_horizon': current_horizon,
-            'current_block': current_block,
-            'current_rock': current_rock,
-            'active_downtime': dispatcher_downtime_card_payload(active_downtime),
             'opening_unconfirmed': excavator.id in unconfirmed_opening_ids,
-            **dispatcher_equipment_presence_fields(
-                excavator.id,
-                open_shift_by_equipment_id,
-            ),
         })
 
     excavator_tiles = []
@@ -2765,7 +2743,6 @@ def build_dispatcher_dashboard_context(
         board_number = dispatcher_garage_number_int(excavator)
         status, label, equipment_state_code = excavator_state_by_id[excavator.id]
         excavator_plan = dispatcher_plan_for_equipment(excavator)
-        percent = excavator_plan['css_percent']
         excavator_tiles.append({
             'equipment': excavator,
             'name': equipment_short_name(excavator),
@@ -2774,19 +2751,7 @@ def build_dispatcher_dashboard_context(
             'status': status,
             'label': label,
             'equipment_state_code': equipment_state_code,
-            'percent': percent,
-            'plan_visual': excavator_plan['visual'],
-            'plan': excavator_plan,
-            'plan_status': excavator_plan['status'],
-            'plan_status_label': excavator_plan['status_label'],
-            'plan_group_name': excavator_plan['group_name'],
-            'plan_calculation_mode': excavator_plan['calculation_mode'],
-            'plan_value': excavator_plan['value_display'],
-            'plan_fact_value': excavator_plan['fact_display'],
-            'plan_fact_label': excavator_plan['fact_plan_label'],
-            'plan_percent_label': excavator_plan['percent_label'],
-            'plan_unit': excavator_plan['unit'],
-            'plan_has_plan': excavator_plan['has_plan'],
+            **dispatcher_tile_plan_fields(excavator_plan),
             'icon': equipment_icon_key(excavator, status),
             'card_id': str(excavator.id) if excavator else '',
             'board_number': board_number,
@@ -2928,9 +2893,7 @@ def build_dispatcher_dashboard_context(
             'balance_status': 'plus' if balance > 0 else 'minus' if balance < 0 else 'zero',
             'current_trucks': current_trucks,
             'removed_trucks': removed_trucks,
-            'active_truck_tiles': truck_tiles,
-            'truck_scale_class': 'truck-fill-1' if len(truck_tiles) <= 6 else 'truck-fill-2' if len(truck_tiles) <= 12 else 'truck-fill-3' if len(truck_tiles) <= 18 else 'truck-fill-4',
-            'truck_column_count': 6,
+            **dispatcher_truck_rack_fields(truck_tiles),
             'truck_preview': current_trucks[:6],
             'truck_overflow': max(len(current_trucks) - 6, 0),
             'mobile_truck_overflow': max(len(truck_tiles) - 3, 0),
@@ -2955,72 +2918,9 @@ def build_dispatcher_dashboard_context(
             'status': 'plus' if balance > 0 else 'minus' if balance < 0 else 'zero',
         })
 
-    status_order = {
-        'red': 0,
-        'danger': 0,
-        'orange': 1,
-        'yellow': 2,
-        'risk': 2,
-        'blue': 3,
-        'green': 4,
-        'normal': 4,
-        'gray': 5,
-    }
-    def complex_number_order(card):
-        return (
-            dispatcher_complex_number_int(card),
-            card.get('id') or '',
-            card['equipment_card_id'],
-        )
-
-    def complex_priority_order(card):
-        return (status_order.get(card['status_key'], 3), *complex_number_order(card))
-
-    complex_zones = sorted(complex_cards, key=complex_number_order if stable_complex_order else complex_priority_order)
-    # Резерв по размеру парка позволяет добавлять машины до обновления фрагмента.
-    # Пульт показывает свободные места после последнего действующего комплекса.
-    grid_size = 9
-    if stable_complex_order:
-        fleet_size = len(complex_zones) + len(inactive_excavator_tiles)
-        grid_size = max(grid_size, ((fleet_size + 2) // 3) * 3)
-    while len(complex_zones) < grid_size:
-        index = len(complex_zones) + 1
-        complex_zones.append({
-            'id': f'K-{index}',
-            'zone_key': f'empty-{index}',
-            'is_empty': True,
-            'status_key': 'empty',
-            'status_label': 'СВОБОДНАЯ ЗОНА',
-            'equipment_state_code': 'inactive',
-            'percent': 0,
-            'material': '',
-            'excavator_name': '',
-            'excavator_icon': 'img/equipment/excavator-gray.png',
-            'truck_icon': 'img/equipment/truck-gray.png',
-            'assigned': 0,
-            'need': 0,
-            'plan_tons': '0',
-            'fact_tons': '0',
-            'forecast_tons': '0',
-            'card_id': '',
-            'equipment_card_id': '',
-            'balance': 0,
-            'balance_label': '0',
-            'balance_status': 'zero',
-            'current_trucks': [],
-            'removed_trucks': [],
-            'active_truck_tiles': [],
-            'truck_scale_class': 'truck-fill-1',
-            'truck_column_count': 1,
-            'truck_preview': [],
-            'truck_overflow': 0,
-            'mobile_truck_overflow': 0,
-            'current_face': '',
-            'current_rock': '',
-            'unload_points': [],
-            'attention_label': '',
-        })
-    mobile_complex_zones = sorted(complex_cards, key=complex_priority_order)
+    complex_zones, mobile_complex_zones = dispatcher_complex_zones(
+        complex_cards, stable_complex_order=stable_complex_order, reserve_count=len(inactive_excavator_tiles),
+    )
     mobile_empty_complex_zones = [
         zone
         for zone in complex_zones
@@ -3092,19 +2992,7 @@ def build_dispatcher_dashboard_context(
             'label': label,
             'equipment_state_code': equipment_state_code,
             'icon': equipment_icon_key(truck, status),
-            'percent': truck_plan['css_percent'],
-            'plan_visual': truck_plan['visual'],
-            'plan': truck_plan,
-            'plan_status': truck_plan['status'],
-            'plan_status_label': truck_plan['status_label'],
-            'plan_group_name': truck_plan['group_name'],
-            'plan_calculation_mode': truck_plan['calculation_mode'],
-            'plan_value': truck_plan['value_display'],
-            'plan_fact_value': truck_plan['fact_display'],
-            'plan_fact_label': truck_plan['fact_plan_label'],
-            'plan_percent_label': truck_plan['percent_label'],
-            'plan_unit': truck_plan['unit'],
-            'plan_has_plan': truck_plan['has_plan'],
+            **dispatcher_tile_plan_fields(truck_plan),
             'plan_inactive_fill': bool(
                 truck_plan['has_plan']
                 and truck.id not in open_shift_by_equipment_id
@@ -3141,19 +3029,7 @@ def build_dispatcher_dashboard_context(
             'label': label,
             'equipment_state_code': equipment_state_code,
             'icon': equipment_icon_key(truck, status),
-            'percent': truck_plan['css_percent'],
-            'plan_visual': truck_plan['visual'],
-            'plan': truck_plan,
-            'plan_status': truck_plan['status'],
-            'plan_status_label': truck_plan['status_label'],
-            'plan_group_name': truck_plan['group_name'],
-            'plan_calculation_mode': truck_plan['calculation_mode'],
-            'plan_value': truck_plan['value_display'],
-            'plan_fact_value': truck_plan['fact_display'],
-            'plan_fact_label': truck_plan['fact_plan_label'],
-            'plan_percent_label': truck_plan['percent_label'],
-            'plan_unit': truck_plan['unit'],
-            'plan_has_plan': truck_plan['has_plan'],
+            **dispatcher_tile_plan_fields(truck_plan),
             'plan_inactive_fill': bool(
                 truck_plan['has_plan']
                 and truck.id not in open_shift_by_equipment_id
@@ -7242,6 +7118,7 @@ def deputy_dispatcher_control_view(request):
 def dispatcher_control_view(
     request,
     *,
+    contractor_entry=False,
     access_override=None,
     enforce_dispatcher_access=True,
     dispatcher_header_override=None,
@@ -7250,6 +7127,12 @@ def dispatcher_control_view(
     deputy_viewer=False,
     signed_board_read=False,
 ):
+    # Внешний просмотр не запускает пересчёт назначений и не строит общую
+    # сводку. Старая ссылка и обновление также требуют действующей внешней роли.
+    if (contractor_entry or getattr(request, 'contractor_dispatcher_viewer', False)
+            or request.headers.get('X-Contractor-Board') == 'refresh'):
+        from .contractor_dispatcher import control
+        return control(request)
     requested_fragment = request.GET.get('_operational_fragment', '').strip()
     if not (deputy_viewer or signed_board_read):
         reconcile_due_haul_assignments()

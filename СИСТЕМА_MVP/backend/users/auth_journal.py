@@ -5,7 +5,7 @@ from django.db import transaction
 
 from .forms import is_valid_russian_mobile_phone, normalize_phone
 from .models import AdminActionLog, Employee, EmployeeAccess
-from .role_apps import ROLE_APPS
+from .role_apps import CONTRACTOR_DISPATCHER, ROLE_APPS
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +17,7 @@ APPS = {
     **{app.role_code: app.name for app in ROLE_APPS},
     'master_tablet': 'Планшет горного мастера',
     'machine': 'Экскаватор подрядчика',
+    CONTRACTOR_DISPATCHER: 'Диспетчер подрядчика',
     'portal': 'Корпоративный портал',
 }
 STAGES = {

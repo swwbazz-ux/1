@@ -39,6 +39,7 @@
                         <div class="gd-detail-downtime-result" role="status" data-gd-bucket-result></div>
                     </section>
                     {% endif %}
+                    {% if not contractor_dispatcher_viewer %}
                     <section class="gd-detail-crew" data-gd-detail-employee hidden>
                         <div class="gd-detail-section-title"><span data-gd-detail-crew-title>Машинист</span> <span class="gd-detail-shift-verdict" data-gd-detail-shift-verdict hidden></span></div>
                         <div class="gd-detail-crew-person">
@@ -103,6 +104,7 @@
                         </details>
                     </section>
 
+                    {% endif %}
                     <section class="gd-detail-downtime" data-gd-detail-downtime hidden>
                         <div class="gd-detail-downtime-copy">
                             <span>Текущий простой</span>
@@ -110,7 +112,7 @@
                             <small data-gd-detail-downtime-started></small>
                         </div>
                         <time data-gd-detail-downtime-timer data-gd-downtime-timer>00:00:00</time>
-{% if not deputy_dispatcher_viewer %}
+{% if not deputy_dispatcher_viewer and not contractor_dispatcher_viewer %}
                         <button type="button" data-gd-detail-downtime-close>Завершить простой</button>
 {% endif %}
                         <span class="gd-detail-downtime-result" data-gd-detail-downtime-result role="status" aria-live="polite"></span>
@@ -187,7 +189,7 @@
                             </section>
                         </dialog>
                     </section>
-{% if not deputy_dispatcher_viewer %}
+{% if not deputy_dispatcher_viewer and not contractor_dispatcher_viewer %}
 {% if not mining_master_mobile_enabled %}
                     <button class="gd-face-toggle" type="button" data-gd-face-toggle aria-controls="gd-face-editor" aria-expanded="true" hidden>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>

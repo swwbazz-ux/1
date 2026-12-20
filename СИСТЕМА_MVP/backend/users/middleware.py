@@ -2,10 +2,13 @@ from urllib.parse import parse_qsl, urlencode
 
 from django.core.exceptions import ValidationError
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
+from django.shortcuts import redirect
 from django.utils import timezone
 
-from .active_role import SAFE_ROLE_SWITCH_METHODS, role_session_state
+from .active_role import ACTIVE_ROLE_CODE_SESSION_KEY, SAFE_ROLE_SWITCH_METHODS, role_session_state
 from .context_processors import NATIVE_APP_COOKIE, native_app_marker_in_user_agent
+from .contractor_board_access import BOARD_SESSION_KEY
+from .role_apps import CONTRACTOR_DISPATCHER
 from .session_device import (
     personal_session_age_seconds,
     personal_session_expiry,
@@ -222,8 +225,16 @@ class PersonalSessionRenewalMiddleware:
 
 
 class ActiveRoleSessionMiddleware:
+    # У общего пульта есть отдельная выборка по организации. Команды, общие
+    # отчёты, диагностика и realtime остаются закрыты.
+    contractor_paths = frozenset({
+        '/', '/start/', '/home/', '/logout/',
+        '/contractor/login/', '/contractor/control/', '/dispatcher/control/',
+        '/contractor/manifest.webmanifest', '/contractor/sw.js',
+    })
     allowed_unsafe_paths = {
         '/',
+        '/contractor/login/',
         '/activate-access/',
         # Shared tablet must accept the next employee after the old access expired.
         '/mining-master/tablet/login/',
@@ -263,6 +274,17 @@ class ActiveRoleSessionMiddleware:
         state = role_session_state(request)
         request.role_session_state = state
         request.role_access_is_active = state['is_active']
+        access = state.get('access')
+        contractor_session = (
+            BOARD_SESSION_KEY in request.session
+            or request.session.get(ACTIVE_ROLE_CODE_SESSION_KEY) == CONTRACTOR_DISPATCHER
+            or (access and access.role.code == CONTRACTOR_DISPATCHER)
+        )
+        request.contractor_dispatcher_viewer = contractor_session
+        if contractor_session and request.path_info not in self.contractor_paths:
+            return HttpResponseForbidden('Нет доступа к разделу.')
+        if contractor_session and request.path_info in {'/', '/start/', '/home/'}:
+            return redirect('dispatcher_control')
         if (
             request.method not in SAFE_ROLE_SWITCH_METHODS
             and request.path not in self.allowed_unsafe_paths
