@@ -322,12 +322,18 @@
         }
 
         if (!shell.dataset.url) return;
-        if ('serviceWorker' in navigator) {
+        if (shell.dataset.worker && 'serviceWorker' in navigator) {
             navigator.serviceWorker.register(shell.dataset.worker).catch(() => {});
         }
         function lock() {
             shell.remove();
             notice.hidden = false;
+            if (!shell.dataset.login) {
+                document.getElementById('gd-equipment-cards-data')?.remove();
+                document.title = 'Просмотр пульта недоступен';
+                notice.textContent = 'Просмотр недоступен. Вернитесь в админку и откройте пульт заново.';
+                return;
+            }
             notice.textContent = 'Доступ изменился. Войдите заново.';
             location.replace(shell.dataset.login);
         }
@@ -369,6 +375,14 @@
             shell.hidden = true;
         }
         shell.addEventListener('click', event => {
+            const close = event.target.closest('[data-close-contractor-preview]');
+            if (close) {
+                event.preventDefault();
+                window.close();
+                // Если браузер запретил закрыть вкладку, вернёмся в карточку.
+                setTimeout(() => location.replace(close.href), 150);
+                return;
+            }
             if (event.target.closest('[data-refresh]')) refresh();
         });
         document.addEventListener('visibilitychange', () => document.hidden ? pause() : refresh());

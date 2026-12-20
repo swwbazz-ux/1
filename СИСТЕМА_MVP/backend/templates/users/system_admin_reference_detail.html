@@ -48,6 +48,14 @@
     padding: 5px 9px;
     font-size: 12px;
 }
+.reference-machine-pin .reference-open.contractor-board-preview {
+    width: 100%;
+    min-height: 40px;
+    padding: 6px 8px;
+    font-size: 13px;
+    line-height: 1.25;
+    white-space: normal;
+}
 
 [data-machine-pin-value] {
     font: 700 18px/1.2 ui-monospace, monospace;
@@ -409,6 +417,10 @@
                                 <div class="reference-message reference-message-error" role="alert">{{ board_pin.error }}</div>
                             {% endif %}
                             <small>{{ selected_record }} · Только просмотр своей техники и отчёта смены</small>
+                            {% if board_pin.preview_url %}
+                                <a class="reference-open contractor-board-preview" href="{{ board_pin.preview_url }}"
+                                   target="_blank" rel="noopener noreferrer" title="Открыть пульт в новой вкладке без ввода PIN">Посмотреть глазами подрядчика</a>
+                            {% endif %}
                             {% if not board_pin.available %}
                                 <small role="status">Вход закрыт. Проверьте допуск организации, срок договора и доступ к пульту.</small>
                             {% elif board_pin.enabled %}

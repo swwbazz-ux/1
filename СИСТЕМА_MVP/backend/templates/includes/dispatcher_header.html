@@ -75,7 +75,11 @@
             {% else %}
             <a class="dispatcher-utility-link dispatcher-utility-back" href="{% url 'role_home' %}"><span aria-hidden="true"></span>Назад</a>
             {% endif %}
+            {% if contractor_preview_return_url %}
+            <a class="dispatcher-utility-link dispatcher-utility-exit" data-close-contractor-preview href="{{ contractor_preview_return_url }}" title="Закрыть просмотр пульта">Закрыть</a>
+            {% else %}
             <a class="dispatcher-utility-link dispatcher-utility-exit" href="{% url 'logout' %}"><span aria-hidden="true"></span>Выйти</a>
+            {% endif %}
         </div>
         {% endif %}
     </section>

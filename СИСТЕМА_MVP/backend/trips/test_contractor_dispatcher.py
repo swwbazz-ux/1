@@ -12,7 +12,7 @@ from core.production_time import production_shift_bounds, production_shift_conte
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.models import DumpPoint, Equipment, EquipmentType, RockType
 from shifts.models import EmployeeShift
-from users.contractor_board_access import board_pin_card, change_board_pin
+from users.contractor_board_access import BOARD_SESSION_KEY, board_pin_card, change_board_pin
 from users.excavator_machine_access import (
     MAX_LOGIN_FAILURES, change_machine_pins, personnel_only, shift_actor_key, shift_pin_state,
 )
@@ -89,6 +89,84 @@ class ContractorBoardTests(TestCase):
 
     def card_url(self, org):
         return reverse('system_admin_reference_detail', args=['contractor-organizations']) + f'?edit={org.pk}'
+
+    def preview_url(self, org):
+        return reverse('system_admin_contractor_preview', args=[org.pk])
+
+    def test_admin_preview_matches_pin_board_and_keeps_two_tabs_separate(self):
+        session_key = self.admin_client.session.session_key
+        url = self.preview_url(self.org)
+        card = self.admin_client.get(self.card_url(self.org))
+        self.assertContains(card, 'Посмотреть глазами подрядчика')
+        self.assertContains(card, f'href="{url}"')
+        reserve = self.excavator('Э-517', self.org)
+        other_reserve = self.excavator('Э-817', self.other)
+        with patch('trips.contractor_dispatcher.timezone.now', return_value=self.now):
+            ordinary = self.client.get(self.url)
+            preview = self.admin_client.get(url, {'organization': self.other.pk})
+            self.assertTemplateUsed(preview, 'trips/dispatcher_control.html')
+            self.assertContains(preview, f'data-url="{url}"')
+            self.assertContains(preview, 'data-close-contractor-preview')
+            self.assertContains(ordinary, 'href="/logout/"')
+            self.assertNotContains(ordinary, 'data-close-contractor-preview')
+            for marker in ('href="/logout/"', 'data-login=', 'data-worker=', 'rel="manifest"',
+                           'data-dispatcher-move-url', 'data-gd-excavator-shift', 'Э-802'):
+                self.assertNotContains(preview, marker)
+            other = self.admin_client.get(self.preview_url(self.other))
+            self.assertContains(other, 'Э-802')
+            self.assertNotContains(other, 'Э-501')
+            self.assertNotEqual(other.context['revision'], preview.context['revision'])
+            refreshed = self.admin_client.get(url, headers={'X-Contractor-Board': 'refresh'})
+            self.assertTemplateUsed(refreshed, 'trips/includes/dispatcher_board.html')
+            self.assertTemplateNotUsed(refreshed, 'trips/dispatcher_control.html')
+            for response in (preview, refreshed):
+                self.assertEqual(response['X-Contractor-Board'], 'v1')
+                self.assertIn('no-store', response['Cache-Control'])
+                self.assertIn('*', response['Vary'])
+                self.assertEqual(response.context['revision'], preview.context['revision'])
+                for key in ('totals', 'cards', 'dispatcher_dashboard'):
+                    self.assertEqual(response.context[key], ordinary.context[key])
+                garage = response.context['dispatcher_dashboard']['excavator_garage_tiles']
+                self.assertEqual([tile['card_id'] for tile in garage], [str(reserve.pk)])
+                self.assertNotIn(str(other_reserve.pk), response.context['dispatcher_dashboard']['equipment_cards'])
+        self.assertEqual(self.admin_client.session.session_key, session_key)
+        self.assertEqual(self.admin_client.session['employee_access_id'], self.admin.pk)
+        self.assertNotIn(BOARD_SESSION_KEY, self.admin_client.session)
+        card = self.admin_client.get(self.card_url(self.org))
+        self.assertEqual(card.context['board_pin']['pin'], self.pin)
+        self.assertContains(self.client.get(self.url), 'Э-501')
+
+    def test_preview_before_issue_or_after_disable_does_not_grant_access(self):
+        org = ContractorOrganization.objects.create(name='Без доступа')
+        machine = self.excavator('Э-603', org)
+        self.manage_pin(self.org, 'disable')
+        before = EmployeeAccess.objects.count()
+        for owner, equipment in ((org, machine), (self.org, self.a)):
+            self.assertContains(self.admin_client.get(self.card_url(owner)), self.preview_url(owner))
+            preview = self.admin_client.get(self.preview_url(owner))
+            self.assertEqual([card['id'] for card in preview.context['cards']], [equipment.pk])
+            self.assertFalse(board_pin_card(RequestFactory().get('/'), owner)['enabled'])
+        self.assertEqual(EmployeeAccess.objects.count(), before)
+        self.assertEqual(Client().post(self.login_url, {'pin': self.pin}).status_code, 400)
+
+    def test_preview_and_refresh_require_active_admin_and_valid_contract(self):
+        url = self.preview_url(self.org)
+        self.assertEqual(self.admin_client.post(url).status_code, 405)
+        for headers in ({}, {'X-Contractor-Board': 'refresh'}):
+            for client in (Client(), self.client):
+                self.assertEqual(client.get(url, headers=headers).status_code, 403)
+        self.assertEqual(self.admin_client.get(url).status_code, 200)
+        self.org.contract_valid_until = self.today - timedelta(days=1)
+        self.org.save()
+        self.assertNotContains(self.admin_client.get(self.card_url(self.org)), 'Посмотреть глазами подрядчика')
+        for headers in ({}, {'X-Contractor-Board': 'refresh'}):
+            self.assertEqual(self.admin_client.get(url, headers=headers).status_code, 403)
+        other_url = self.preview_url(self.other)
+        self.assertEqual(self.admin_client.get(other_url).status_code, 200)
+        self.admin.is_active = False
+        self.admin.save()
+        for headers in ({}, {'X-Contractor-Board': 'refresh'}):
+            self.assertEqual(self.admin_client.get(other_url, headers=headers).status_code, 403)
 
     def manage_pin(self, org, action):
         url = self.card_url(org)
@@ -476,6 +554,8 @@ class ContractorBoardTests(TestCase):
         session['employee_access_id'] = access.id
         session.save()
         self.assertEqual(client.get(self.alias).status_code, 403)
+        for headers in ({}, {'X-Contractor-Board': 'refresh'}):
+            self.assertEqual(client.get(self.preview_url(self.org), headers=headers).status_code, 403)
         self.assertNotContains(client.get(self.url, follow=True), 'Э-501')
 
     def test_organization_suspended_while_board_is_open(self):

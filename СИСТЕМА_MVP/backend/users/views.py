@@ -24,6 +24,7 @@ from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
 from django.utils.dateparse import parse_datetime
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 from openpyxl import Workbook
 
@@ -2830,6 +2831,26 @@ def set_excavator_archived(record_id, actor, *, archived):
     return record.garage_number
 
 
+@never_cache
+@require_GET
+def system_admin_contractor_preview_view(request, organization_id):
+    from trips.contractor_dispatcher import render_board
+
+    # Проверяем права заново при каждом обновлении. Выбор организации живёт
+    # в адресе вкладки, поэтому параллельные просмотры не меняют сеанс.
+    access = require_admin_access(request)
+    if not access or getattr(request, 'observer_mode', False) or not role_session_state(request, access)['is_active']:
+        return HttpResponse('Нет доступа к просмотру пульта.', status=403)
+    organization = ContractorOrganization.objects.filter(pk=organization_id).first()
+    if not organization or not organization.is_valid_on():
+        return HttpResponse('Просмотр пульта недоступен.', status=403)
+    card = reverse('system_admin_reference_detail', args=['contractor-organizations'])
+    return render_board(
+        request, organization, f'preview-{organization.pk}',
+        preview_return_url=f'{card}?edit={organization.pk}#contractor-board-pin',
+    )
+
+
 def system_admin_reference_detail_view(request, reference_code, *, legacy_machine_pin_id=None):
     if reference_code in ADMIN_DOWNTIME_SECTIONS and request.method == 'POST':
         access = require_admin_access(request)
@@ -3174,6 +3195,8 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
     ):
         board_card = board_pin_card(request, selected_record, pin_error)
         board_card['action_url'] = reference_detail_redirect_url(selected_record.id) + '#contractor-board-pin'
+        if selected_record.is_valid_on():
+            board_card['preview_url'] = reverse('system_admin_contractor_preview', args=[selected_record.pk])
 
     pin_card = None
     if (

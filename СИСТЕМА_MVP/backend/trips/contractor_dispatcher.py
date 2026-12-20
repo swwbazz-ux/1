@@ -1,4 +1,4 @@
-"""Пульт только для чтения. Организация определяется исключительно сессией."""
+"""Общий пульт только для чтения по PIN организации и для просмотра из админки."""
 
 from collections import Counter, defaultdict
 from datetime import timedelta
@@ -78,17 +78,25 @@ def worker(request):
 @never_cache
 @require_safe
 def control(request):
-    refresh = request.headers.get('X-Contractor-Board') == 'refresh'
     if request.session.get('employee_access_id') or getattr(request, 'observer_mode', False):
         return HttpResponse('Нет доступа к пульту подрядчика.', status=403)
     current = board_session(request)
     if not current:
-        if refresh:
+        if request.headers.get('X-Contractor-Board') == 'refresh':
             return HttpResponse(status=403 if BOARD_SESSION_KEY in request.session else 401)
         return redirect('contractor_dispatcher_login')
     organization, revision = current
+    return render_board(request, organization, revision)
+
+
+def render_board(request, organization, revision, *, preview_return_url=''):
+    """Обе точки входа проверяют доступ до построения одинаковой выборки."""
     context = board_context(organization, timezone.now())
     context['revision'] = revision
+    if preview_return_url:
+        context['contractor_preview_return_url'] = preview_return_url
+        context['dispatcher_page_title'] = f'Просмотр · {organization} · Пульт подрядчика'
+    refresh = request.headers.get('X-Contractor-Board') == 'refresh'
     context['dispatcher_scoped_refresh'] = refresh
     template = 'trips/includes/dispatcher_board.html' if refresh else 'trips/dispatcher_control.html'
     response = render(request, template, context)

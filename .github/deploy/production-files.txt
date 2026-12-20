@@ -1,1 +1,7 @@
-СИСТЕМА_MVP/backend/core/offline_sync.py
+СИСТЕМА_MVP/backend/static/js/dispatcher-realtime-v1.js
+СИСТЕМА_MVP/backend/templates/includes/dispatcher_header.html
+СИСТЕМА_MVP/backend/templates/trips/dispatcher_control.html
+СИСТЕМА_MVP/backend/templates/users/system_admin_reference_detail.html
+СИСТЕМА_MVP/backend/trips/contractor_dispatcher.py
+СИСТЕМА_MVP/backend/users/urls.py
+СИСТЕМА_MVP/backend/users/views.py

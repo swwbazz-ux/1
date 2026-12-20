@@ -18,7 +18,7 @@
 {% block extra_head %}
     {% if contractor_dispatcher_viewer %}
         <meta name="theme-color" content="#10191f">
-        <link rel="manifest" href="{% url 'contractor_dispatcher_manifest' %}">
+        {% if not contractor_preview_return_url %}<link rel="manifest" href="{% url 'contractor_dispatcher_manifest' %}">{% endif %}
         <link rel="apple-touch-icon" href="{% static 'img/pwa/dispatcher-180.png' %}">
     {% else %}
     {% if access.role.code == 'manager' %}
@@ -150,8 +150,12 @@
     data-static-prefix="{% static '' %}"
     {% if contractor_dispatcher_viewer %}
     id="board" data-dispatcher-view-only="true" data-dispatcher-embedded-cards="true" data-revision="{{ revision }}"
+    {% if contractor_preview_return_url %}
+    data-url="{{ request.path }}"
+    {% else %}
     data-url="{% url 'dispatcher_control' %}" data-login="{% url 'contractor_dispatcher_login' %}"
     data-worker="{% url 'contractor_dispatcher_worker' %}"
+    {% endif %}
     {% else %}
     {% if not mining_master_mobile_enabled and not deputy_dispatcher_viewer and access.role.code != 'manager' and not observer_mode %}data-excavator-slot-hints{% endif %}
     {% if deputy_dispatcher_viewer %}
@@ -7022,7 +7026,7 @@ document.addEventListener("DOMContentLoaded", function () {
 <script>{% include "includes/tablet-runtime/shared-shift-login.js" %}</script>
 {% endif %}
 {% endif %}
-<script src="{% static 'js/dispatcher-realtime-v1.js' %}?v=dispatcher-desktop-shell-v171&amp;sync=2&amp;shared=1" defer></script>
+<script src="{% static 'js/dispatcher-realtime-v1.js' %}?v=dispatcher-desktop-shell-v171&amp;sync=2&amp;shared=1{% if contractor_preview_return_url %}&amp;preview=1{% endif %}" defer></script>
 <script src="{% static 'js/dispatcher-control-v1.js' %}?v={% if app_role_code == 'manager' %}management1{% elif deputy_dispatcher_viewer %}20261125-deputy-view{% else %}dispatcher-desktop-shell-v171{% endif %}&amp;placement=1&amp;shared=1" defer></script>
 {% endif %}
 {% endblock %}
