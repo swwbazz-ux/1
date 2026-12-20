@@ -1,0 +1,46 @@
+<form class="gd-asu" method="post" enctype="multipart/form-data" action="{% url 'dispatcher_asu_preview' %}"
+      data-asu-drop data-max-bytes="{{ asu_preview_bytes }}" aria-label="Выгрузка АСУ ГТК">
+    {% csrf_token %}
+    <input type="file" name="workbook" accept=".xlsx" hidden>
+    <button class="gd-asu-pick" type="button" data-asu-pick>
+        <svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M12 30V7a3 3 0 0 1 3-3h14l9 9v14M29 4v10h9M6 34v6a3 3 0 0 0 3 3h30a3 3 0 0 0 3-3v-6"/>
+            <path d="M24 36V20m-7 7 7-7 7 7"/>
+        </svg>
+        <strong>Выгрузка АСУ ГТК</strong>
+        <span>Перетащите Excel сюда или <u>выберите файл</u></span>
+        <small>.xlsx · до 10 МБ</small>
+    </button>
+    <div class="gd-asu-result" data-asu-result hidden>
+        <h2>Выгрузка АСУ ГТК</h2>
+        <strong data-asu-name></strong>
+        <span data-asu-count></span>
+        <div class="gd-asu-actions">
+            <button type="button" data-asu-open>Просмотреть</button>
+            <button type="button" data-asu-replace>Заменить</button>
+            <button type="button" data-asu-clear>Убрать</button>
+        </div>
+    </div>
+    <span class="gd-asu-status" role="status" aria-live="polite" data-asu-status></span>
+    <span class="gd-asu-target" aria-hidden="true">Отпустите файл для проверки</span>
+</form>
+<dialog class="gd-asu-dialog" aria-labelledby="asu-preview-title" data-asu-dialog>
+    <header>
+        <div>
+            <h2 id="asu-preview-title">Выгрузка АСУ ГТК</h2>
+            <p data-asu-name></p>
+        </div>
+        <button type="button" data-asu-close autofocus>Закрыть</button>
+    </header>
+    <div class="gd-asu-tools">
+        <label>Лист <select data-asu-sheets></select></label>
+        <span data-asu-summary></span>
+    </div>
+    <div class="gd-asu-table" tabindex="0" role="region" aria-label="Первые строки выгрузки">
+        <table aria-label="Содержимое листа Excel">
+            <thead></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <p>Предпросмотр. Данные в отчётах не изменены.</p>
+</dialog>

@@ -8,6 +8,7 @@ from .master_tablet_usage import management_master_tablet_usage
 from .views import (
     customer_daily_report_export_view,
     customer_daily_report_view,
+    dispatcher_asu_preview_view,
     dispatcher_downtimes_export_view,
     dispatcher_downtimes_view,
     dispatcher_management_export_view,
@@ -164,6 +165,12 @@ urlpatterns = [
         name='dispatcher_shift_hourly',
     ),
     path(
+        'dispatcher/shift-reports/hourly-max/',
+        dispatcher_shift_report_view,
+        {'report_kind': 'hourly_max'},
+        name='dispatcher_shift_hourly_max',
+    ),
+    path(
         'dispatcher/shift-reports/hourly-grid/',
         dispatcher_shift_report_view,
         {'report_kind': 'hourly_grid'},
@@ -176,6 +183,7 @@ urlpatterns = [
         name='dispatcher_shift_hourly_export',
     ),
     path('dispatcher/reports/', dispatcher_reports_view, name='dispatcher_reports'),
+    path('dispatcher/reports/asu-preview/', dispatcher_asu_preview_view, name='dispatcher_asu_preview'),
     path('dispatcher/reports/export/', dispatcher_reports_export_view, name='dispatcher_reports_export'),
     path('dispatcher/management/', dispatcher_management_view, name='dispatcher_management'),
     path('dispatcher/management/export/', dispatcher_management_export_view, name='dispatcher_management_export'),

@@ -6,16 +6,67 @@
 
 {% block app_stylesheets %}
 <link rel="stylesheet" href="{% static 'css/dispatcher-canvas-v1.css' %}?v={{ static_asset_release }}">
+{% if access.role.code == 'dispatcher' %}
+<link rel="stylesheet" href="{% static 'css/dispatcher-report-slots-v1.css' %}?v={{ static_asset_release }}">
+<script defer src="{% static 'js/dispatcher-report-period-v1.js' %}?v={{ static_asset_release }}"></script>
+<script defer src="{% static 'js/dispatcher-asu-preview-v1.js' %}?v={{ static_asset_release }}"></script>
+{% endif %}
 {% endblock %}
 
 {% block body %}
 {# Холст: экран масштабируется под окно целиком, как пульт (static/js/dispatcher-canvas-v1.js). #}
-<div class="dispatcher-canvas" data-dispatcher-canvas="off">
-<main class="dispatcher-shell dispatcher-analytics-shell dispatcher-secondary-screen" data-dispatcher-theme>
+{% if access.role.code == 'dispatcher' %}<div class="dispatcher-phone-rotate" role="status">Поверните телефон горизонтально</div>{% endif %}
+<div class="dispatcher-canvas" data-dispatcher-canvas="off"{% if access.role.code == 'dispatcher' %} data-dispatcher-phone-fit{% endif %}>
+<main class="dispatcher-shell dispatcher-analytics-shell dispatcher-secondary-screen{% if access.role.code == 'dispatcher' %} gd-reports{% endif %}" data-dispatcher-theme>
     <section class="dispatcher-analytics-board dispatcher-reports-home-board" aria-label="Отчеты диспетчера">
         <header class="dispatcher-topbar dispatcher-unified-topbar">
             {% include "includes/dispatcher_header.html" with dispatcher_nav_active="reports" dispatcher_header_screen="Отчеты и шаблоны" %}
         </header>
+        {% if access.role.code == 'dispatcher' %}
+        <form class="gd-report-period" method="get" aria-label="Период отчётов" data-report-period>
+            <div class="gd-report-date">
+                <button type="button" data-day-step="-1" aria-label="Предыдущий день" title="Предыдущий день">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+                </button>
+                <label>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/>
+                    </svg>
+                    <input type="date" name="date" aria-label="Дата начала смены" value="{{ filters.date_value }}" required>
+                </label>
+                <button type="button" data-day-step="1" aria-label="Следующий день" title="Следующий день">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+                </button>
+            </div>
+            <div class="gd-report-shifts" role="group" aria-label="Смена">
+                <input type="hidden" name="shift_type" value="{{ filters.shift_type }}">
+                <button type="button" data-shift="" aria-pressed="{% if filters.shift_type %}false{% else %}true{% endif %}">Все смены</button>
+                <button type="button" data-shift="day" aria-pressed="{% if filters.shift_type == 'day' %}true{% else %}false{% endif %}">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+                    </svg>
+                    День <span>07:00–19:00</span>
+                </button>
+                <button type="button" data-shift="night" aria-pressed="{% if filters.shift_type == 'night' %}true{% else %}false{% endif %}">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z"/></svg>
+                    Ночь <span>19:00–07:00</span>
+                </button>
+            </div>
+            <div class="gd-report-output">
+                <a href="{% url 'dispatcher_reports_export' %}{{ query_suffix }}" data-summary-export>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+                    Сводка в Excel
+                </a>
+                <button type="button" onclick="window.print()">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M6 9V3h12v6M6 17H3V9h18v8h-3M17 12h1"/><path d="M6 14h12v7H6z"/>
+                    </svg>
+                    Печать
+                </button>
+            </div>
+            <span class="gd-report-period-error" role="alert"></span>
+        </form>
+        {% else %}
         <form class="dispatcher-report-filters" method="get" data-auto-filter-form>
             <label>
                 <span>Дата</span>
@@ -35,26 +86,43 @@
                 <button type="button" onclick="window.print()">Печать</button>
             </div>
         </form>
+        {% endif %}
 
         <section class="dispatcher-reports-layout">
             <div class="dispatcher-report-tile-grid">
                 {% for tile in report_tiles %}
                     <article class="dispatcher-report-tile is-{{ tile.status }}">
                         <div class="dispatcher-report-tile-head">
-                            <h2>{{ tile.title }}</h2>
+                            {% if access.role.code == 'dispatcher' %}
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                {% if tile.kind == 'shift-hourly-grid' %}
+                                <rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11m6-11v11"/>
+                                {% else %}
+                                <circle cx="12" cy="12" r="9.5"/><path d="M12 6.5V12l4 2"/>
+                                {% endif %}
+                            </svg>
+                            {% endif %}
+                            <h2 id="report-{{ tile.kind }}">{{ tile.title }}</h2>
                             <span>{{ tile.status_label }}</span>
                         </div>
                         <strong>{{ tile.primary }}</strong>
                         <p>{{ tile.secondary }}</p>
                         <em>{{ tile.readiness }}</em>
+                        {% if access.role.code == 'dispatcher' %}
+                        <a class="gd-report-link" href="{{ tile.view_url }}{{ query_suffix }}" aria-labelledby="report-{{ tile.kind }}">
+                            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M4 12h16m-7-7 7 7-7 7"/>
+                            </svg>
+                        </a>
+                        {% endif %}
                         <div class="dispatcher-report-actions-row">
                             {% if access.role.code == 'manager' and tile.kind == 'templates' %}
                                 <span>Настраивает диспетчер или администратор</span>
-                            {% else %}
+                            {% elif access.role.code != 'dispatcher' %}
                                 <a href="{{ tile.view_url }}{{ query_suffix }}">Открыть</a>
                             {% endif %}
                             {% if tile.export_url %}
-                                <a href="{{ tile.export_url }}{{ query_suffix }}">Excel</a>
+                                <a href="{{ tile.export_url }}{{ query_suffix }}">{% if access.role.code == 'dispatcher' %}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>{% endif %}Excel</a>
                             {% endif %}
                         </div>
                     </article>
@@ -63,6 +131,9 @@
 
             <aside class="dispatcher-report-card dispatcher-report-hub-card">
                 <div class="dispatcher-report-card-head">
+                    {% if access.role.code == 'dispatcher' %}
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="14" height="15" rx="2"/><path d="M7 8h6m-6 4h4m-3 9h11a2 2 0 0 0 2-2V7"/></svg>
+                    {% endif %}
                     <h2>Шаблоны</h2>
                     <span>конструктор</span>
                 </div>
@@ -83,6 +154,13 @@
                 </div>
             </aside>
         </section>
+        {% if access.role.code == 'dispatcher' %}
+        {# Фоновое обновление заменяет только .dispatcher-reports-layout. Выгрузка остаётся открытой. #}
+        {% include "reports/dispatcher_asu_preview.html" %}
+        {% for slot in empty_report_slots %}
+        <div class="gd-report-empty" aria-hidden="true"></div>
+        {% endfor %}
+        {% endif %}
     </section>
 </main>
 <script src="{% static 'js/dispatcher-canvas-v1.js' %}?v={{ static_asset_release }}"></script>

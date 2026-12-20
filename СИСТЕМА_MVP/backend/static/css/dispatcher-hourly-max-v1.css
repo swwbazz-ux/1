@@ -1,0 +1,223 @@
+/* Панели остаются в теме пульта. Белый бланк одинаков в обеих темах. */
+.gd-max .dispatcher-shift-report-controlbar,
+.gd-max .dispatcher-shift-report-switcher,
+.gd-max .dispatcher-shift-report-filters,
+.gd-max .dispatcher-shift-report-tabs {
+    flex-wrap: wrap;
+}
+.gd-max .dispatcher-shift-report-tabs { overflow: visible; }
+.gd-max .dispatcher-shift-report-filters label { min-width: 92px; margin: 0; font-size: 11px; }
+.gd-max .dispatcher-shift-report-filters :is(input, select) {
+    margin: 0;
+    height: 36px;
+    padding: 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+    text-transform: none;
+}
+.gd-max .dispatcher-shift-report-filters select { padding-right: 24px; }
+.gd-max .dispatcher-shift-report-filters p { font-size: 12px; }
+.gd-max .dispatcher-shift-report-filters p { white-space: normal; }
+.gd-max .dispatcher-report-actions button,
+.gd-max-editor button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 38px;
+    padding: 6px 12px;
+    border: 1px solid var(--gd-line);
+    border-radius: 5px;
+    background: var(--gd-panel-soft);
+    color: var(--gd-text);
+    width: auto;
+    line-height: 1.2;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    text-transform: none;
+    cursor: pointer;
+}
+.gd-max .dispatcher-report-actions [data-max-copy] {
+    border-color: var(--gd-green);
+    background: color-mix(in srgb, var(--gd-green) 14%, var(--gd-panel));
+    color: var(--gd-green);
+}
+.gd-max :is(.dispatcher-report-actions, .gd-max-editor) button:is(:hover, :focus-visible) {
+    animation: none;
+    border-color: var(--gd-green);
+}
+.gd-max .dispatcher-report-actions button:disabled { opacity: .55; cursor: default; }
+.gd-max-editor, .gd-max-info {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    color: var(--gd-muted);
+    font-size: 14px;
+}
+.gd-max-editor label, .gd-max-info strong { color: var(--gd-text); }
+.gd-max-editor input {
+    flex: 1 1 320px;
+    min-width: 0;
+    min-height: 38px;
+    padding: 6px 12px;
+    border: 1px solid var(--gd-line);
+    border-radius: 5px;
+    background: var(--gd-panel);
+    color: var(--gd-text);
+    font: inherit;
+}
+.gd-max-editor [data-max-status] { color: var(--gd-green); }
+.gd-max-editor [data-error], .gd-max-info .gd-max-warning { color: var(--gd-yellow); }
+.gd-max-editor [data-max-status]:empty { display: none; }
+.gd-max-info { margin: 0 0 8px; }
+.gd-max.dispatcher-shift-report-page {
+    display: flex;
+    flex-direction: column;
+    height: calc(100 * var(--gd-vh, 1vh));
+    min-height: 0;
+    overflow: hidden;
+}
+.gd-max.dispatcher-shift-report-page .dispatcher-analytics-board {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding-bottom: 0;
+}
+.gd-max .dispatcher-analytics-board > * { flex: 0 0 auto; }
+.gd-max [data-dispatcher-shift-report-live] {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 110px;
+    min-width: 0;
+}
+.gd-max-view {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+}
+.gd-max-size { position: relative; margin: auto; overflow: hidden; }
+.gd-max-sheet {
+    width: 1671px;
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    background: white;
+    color: #000;
+    color-scheme: light;
+    font: 10pt/17px Calibri, Arial, sans-serif;
+    letter-spacing: normal;
+    text-transform: none;
+    font-variant-numeric: tabular-nums;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+}
+.gd-max-sheet * { box-sizing: border-box; }
+.gd-max-sheet .first-line, .gd-max-sheet .ticks {
+    display: grid;
+    border-left: 1px solid #d4d4d4;
+    border-top: 1px solid #d4d4d4;
+}
+.gd-max-sheet .first-line {
+    grid-template-columns: 132px 173px 1fr;
+    min-height: 57px;
+    font: bold italic 18pt/29px Calibri, Arial, sans-serif;
+    color: #c00000;
+}
+.gd-max-sheet .first-line > * {
+    border-right: 1px solid #d4d4d4;
+    display: flex;
+    align-items: flex-end;
+    padding: 0 3px 1px;
+}
+.gd-max-sheet .first-line time { justify-content: flex-end; padding-right: 7px; }
+.gd-max-sheet .common {
+    font: bold 16pt/23px Calibri, Arial, sans-serif;
+    text-align: center;
+    align-items: center;
+    justify-content: center;
+    padding: 1px 5px 0 3px;
+    overflow-wrap: anywhere;
+}
+.gd-max-sheet .ticks {
+    height: 21px;
+    grid-template-columns: 132px 173px 65px repeat(6,68px) 70px 68px 83px repeat(5,63px) 103px 83px 83px 1fr;
+    color: #bfbfbf;
+    font: italic 8pt/14px Calibri, Arial, sans-serif;
+}
+.gd-max-sheet .ticks > * {
+    border-right: 1px solid #d4d4d4;
+    text-align: center;
+    align-content: end;
+    padding-bottom: 1px;
+}
+.gd-max-sheet .ticks strong {
+    font: bold italic 12pt/18px Calibri, Arial, sans-serif;
+    color: #000;
+    padding: 0 2px;
+    text-align: left;
+}
+.gd-max-sheet table {
+    width: 100%;
+    border-spacing: 0;
+    table-layout: fixed;
+    border-collapse: separate;
+    border: 0;
+    font: inherit;
+    color: inherit;
+    margin: 0;
+    padding: 0;
+    background: #fff;
+}
+.gd-max-sheet tr > :is(td, th) {
+    border: none;
+    border-right: 1px solid #000;
+    border-bottom: 1px solid #000;
+    font: inherit;
+    text-align: center;
+    vertical-align: middle;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: 0 2px;
+    color: inherit;
+    background: transparent;
+}
+.gd-max-sheet tr > :is(:nth-child(1), :nth-child(2), :nth-child(8), :nth-child(9), :nth-child(10), :nth-child(11), :nth-child(12), :last-child) {
+    border-right-width: 2px;
+}
+.gd-max-sheet thead tr, .gd-max-sheet tfoot tr { background: #ffd966; }
+.gd-max-sheet thead tr { height: 83px; font: bold italic 14pt/25px Calibri, Arial, sans-serif; }
+.gd-max-sheet :is(thead, tfoot) tr > * { border-block: 2px solid #000; }
+.gd-max-sheet thead th:nth-child(n+9):where(:not(:nth-child(12))) { font-size: 12pt; line-height: 21px; }
+.gd-max-sheet thead tr th { white-space: nowrap; padding: 0 1px; }
+.gd-max-sheet thead tr th:nth-child(10) { font-size: 11pt; line-height: 19px; }
+.gd-max-sheet tbody tr { height: 48px; background: #fff; }
+.gd-max-sheet tbody tr.contract { background: #fff2cc; }
+.gd-max-sheet tbody tr.repair { background: #a6a6a6; }
+.gd-max-sheet tbody tr th { font-size: 12pt; text-align: left; }
+.gd-max-sheet tbody tr:last-child > * { border-bottom: 0; }
+.gd-max-sheet tbody td:nth-child(2) { font-weight: 700; }
+.gd-max-sheet tbody td.notes { padding: 3px; }
+.gd-max-sheet .notes .bvr { color: #215967; }
+.gd-max-sheet .notes .repair,
+.gd-max-sheet tbody td:nth-child(14) { color: #c00000; font-weight: 700; }
+.gd-max-sheet tfoot tr { height: 36px; font-style: italic; font-weight: bold; }
+.gd-max-sheet tfoot tr th { font-size: 14pt; text-align: right; padding-right: 9px; }
+
+@media (max-width: 1180px) {
+    .gd-max .dispatcher-shift-report-controlbar > .dispatcher-report-actions,
+    .gd-max .dispatcher-shift-report-filters,
+    .gd-max .dispatcher-shift-report-switcher,
+    .gd-max .dispatcher-shift-report-tabs { width: auto; }
+    .gd-max .dispatcher-shift-report-controlbar > .dispatcher-report-actions button,
+    .gd-max .dispatcher-shift-report-filters label { flex: none; }
+    .gd-max .dispatcher-shift-report-filters { padding-top: 0; border-top: 0; }
+    .gd-max .dispatcher-shift-report-filters p { width: auto; }
+}

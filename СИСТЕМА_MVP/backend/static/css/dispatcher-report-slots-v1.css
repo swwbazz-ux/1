@@ -1,0 +1,438 @@
+/* На общем масштабируемом холсте пульта. Меняется только раздел диспетчера. */
+.gd-reports.dispatcher-analytics-shell {
+    overflow-y: auto;
+    scrollbar-gutter: auto;
+}
+.gd-reports .dispatcher-reports-home-board {
+    height: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: auto auto repeat(3, minmax(220px, 1fr));
+    gap: 12px;
+}
+.gd-reports .dispatcher-reports-home-board > :is(header, .gd-report-period) {
+    grid-column: 1 / -1;
+}
+.gd-report-period {
+    --period-accent: var(--gd-green);
+    --period-label: color-mix(in srgb, var(--gd-ink) 32%, var(--gd-muted));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    padding: 12px 20px;
+    margin: 0;
+    background: var(--gd-panel);
+    border: 1px solid var(--gd-line);
+    border-radius: 8px;
+    color: var(--gd-ink);
+    font-size: 18px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.dispatcher-day .gd-report-period { --period-accent: #096444; color-scheme: light; }
+.dispatcher-night .gd-report-period { color-scheme: dark; }
+.gd-report-period :is(.gd-report-date, .gd-report-output, .gd-report-shifts) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.gd-report-output { justify-content: flex-end; }
+.gd-report-period :is(button, a, label, input[type=date]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: auto;
+    min-width: 0;
+    height: 48px;
+    margin: 0;
+    padding: 0 16px;
+    gap: 8px;
+    border: 1px solid var(--gd-line);
+    border-radius: 8px;
+    background: var(--gd-panel-soft);
+    color: var(--gd-ink);
+    font: inherit;
+    line-height: 1;
+    letter-spacing: normal;
+    text-transform: none;
+    text-decoration: none;
+    white-space: nowrap;
+    box-shadow: none;
+    cursor: pointer;
+}
+.gd-report-period svg {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.gd-report-period button[data-day-step] { width: 48px; padding: 0; }
+.gd-report-period .gd-report-date label { position: relative; }
+.gd-report-period input[type=date] {
+    width: 132px;
+    height: 40px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+.gd-report-period input[type=date]::-webkit-calendar-picker-indicator {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+.gd-report-period .gd-report-shifts {
+    gap: 4px;
+    padding: 4px;
+    border-radius: 8px;
+    background: var(--gd-panel-soft);
+}
+.gd-report-shifts button[data-shift] {
+    height: 40px;
+    border-radius: 4px;
+    background: transparent;
+    border-color: transparent;
+}
+.gd-report-shifts button span {
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--period-label);
+    font-variant-numeric: tabular-nums;
+}
+.gd-report-shifts button[aria-pressed=true] {
+    color: var(--period-accent);
+    background: color-mix(in srgb, var(--gd-green) 12%, var(--gd-panel));
+    border-color: color-mix(in srgb, var(--gd-green) 48%, var(--gd-line));
+}
+.gd-report-shifts button[aria-pressed=true] span { color: inherit; }
+.gd-report-period :is(button, a, label):not([aria-pressed=true]):hover {
+    background: color-mix(in srgb, var(--gd-ink) 7%, var(--gd-panel-soft));
+    border-color: var(--gd-muted);
+}
+.gd-report-period :is(button, a):focus-visible,
+.gd-report-period label:focus-within {
+    outline: 2px solid var(--period-accent);
+    outline-offset: 2px;
+}
+.gd-report-period input[type=date]:focus { outline: none; }
+.gd-report-period-error:empty { display: none; }
+.gd-report-period-error { grid-column: 1 / -1; color: var(--gd-red); }
+.gd-report-period[aria-busy=true] { cursor: progress; }
+.gd-report-output[inert] { opacity: .6; }
+
+/* Обёртка нужна для фонового обновления результатов. Все слоты в одной сетке. */
+.gd-reports .dispatcher-reports-layout,
+.gd-reports .dispatcher-report-tile-grid { display: contents; }
+.gd-reports :is(.dispatcher-report-tile, .dispatcher-report-hub-card, .gd-asu, .gd-report-empty) {
+    min-height: 0;
+    min-width: 0;
+    margin: 0;
+    border-radius: 7px;
+}
+.gd-reports :is(.dispatcher-report-tile, .dispatcher-report-hub-card) {
+    padding: 19px 21px;
+    background: var(--gd-panel);
+    box-shadow: none;
+    display: grid;
+    gap: 10px;
+}
+.gd-reports .dispatcher-report-tile {
+    position: relative;
+    isolation: isolate;
+    border-left-width: 4px;
+    grid-template-rows: auto auto auto 1fr 38px;
+}
+/* Две самостоятельные ссылки. Excel выше ссылки на всю карточку. */
+.gd-reports .gd-report-link {
+    position: absolute;
+    inset: -1px -1px -1px -4px;
+    z-index: 1;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 23px;
+    border-radius: inherit;
+    color: var(--gd-muted);
+}
+.gd-reports .gd-report-link:is(:hover, :focus-visible) {
+    color: var(--gd-cyan);
+    background: color-mix(in srgb, currentColor 5%, transparent);
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+.gd-reports .dispatcher-report-tile .dispatcher-report-actions-row a {
+    position: relative;
+    z-index: 2;
+    gap: 8px;
+}
+.gd-reports .dispatcher-report-hub-card {
+    grid-area: 3 / 3;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    border-left: 4px solid var(--gd-cyan);
+}
+.gd-reports .dispatcher-report-template-list {
+    overflow: auto;
+    align-content: start;
+    margin: 0;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+}
+.gd-reports .dispatcher-report-template-list a { padding: 10px 12px; border-left-width: 1px; }
+.gd-reports .dispatcher-report-template-list a strong { font-size: 16px; color: var(--gd-ink); }
+.gd-reports .dispatcher-report-template-list span { font-size: 13px; font-weight: 500; text-transform: none; }
+.gd-reports :is(.dispatcher-report-tile-head, .dispatcher-report-card-head) {
+    margin: 0;
+    gap: 11px;
+    align-items: center;
+}
+.gd-reports :is(.dispatcher-report-tile-head, .dispatcher-report-card-head) svg,
+.gd-asu svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.gd-reports :is(.dispatcher-report-tile-head, .dispatcher-report-card-head) svg {
+    width: 26px;
+    height: 26px;
+    flex: none;
+    color: var(--gd-cyan);
+}
+.gd-reports .is-ok .dispatcher-report-tile-head svg { color: var(--gd-green); }
+.gd-reports .is-risk .dispatcher-report-tile-head svg { color: var(--gd-yellow); }
+.gd-reports .is-image { border-left-color: var(--gd-cyan); }
+.gd-reports .is-image .dispatcher-report-tile-head span { color: var(--gd-cyan); }
+.gd-reports :is(.dispatcher-report-tile-head, .dispatcher-report-card-head) h2 {
+    flex: 1;
+    font-size: 22px;
+    line-height: 1.15;
+    font-weight: 700;
+    text-transform: none;
+    margin: 0;
+}
+.gd-reports :is(.dispatcher-report-tile-head, .dispatcher-report-card-head) span { font-size: 12px; }
+.gd-reports .dispatcher-report-tile > strong { font-size: 36px; margin-top: 6px; }
+.gd-reports .dispatcher-report-tile :is(p, em) {
+    text-transform: none;
+    font-size: 17px;
+    font-weight: 500;
+    line-height: 1.25;
+}
+.gd-reports .dispatcher-report-tile p { font-weight: 700; color: var(--gd-ink); }
+.gd-reports .dispatcher-report-actions-row { gap: 9px; }
+.gd-reports :is(.dispatcher-report-actions-row a, .gd-asu-actions button, .gd-asu-dialog button, .gd-asu-dialog select) {
+    display: inline-flex;
+    width: auto;
+    margin: 0;
+    padding: 6px 16px;
+    min-height: 38px;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--gd-line);
+    border-radius: 5px;
+    line-height: 1.2;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    text-transform: none;
+    background: var(--gd-panel-soft);
+    color: var(--gd-ink);
+    cursor: pointer;
+}
+.gd-reports .gd-asu-actions [data-asu-open] {
+    color: var(--gd-green);
+    border-color: color-mix(in srgb, currentColor 50%, var(--gd-line));
+}
+.gd-reports :is(.dispatcher-report-actions-row a, .dispatcher-report-template-list a,
+    .gd-asu-actions button, .gd-asu-dialog button):hover {
+    color: var(--gd-cyan);
+    border-color: currentColor;
+}
+.gd-report-empty {
+    display: grid;
+    place-items: center;
+    border: 1px solid color-mix(in srgb, var(--gd-muted) 41%, transparent);
+    background: color-mix(in srgb, var(--gd-panel) 42%, transparent);
+}
+.gd-report-empty::before {
+    content: "";
+    width: 34px;
+    height: 34px;
+    color: var(--gd-muted);
+    opacity: .6;
+    background: linear-gradient(currentColor 0 0) 50% 50% / 2px 100% no-repeat,
+                linear-gradient(currentColor 0 0) 50% 50% / 100% 2px no-repeat;
+}
+
+/* Эта ячейка принимает выгрузку целиком, включая значок и подпись. */
+.gd-asu {
+    grid-area: 4 / 1;
+    position: relative;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    border: 2px dashed color-mix(in srgb, var(--gd-green) 62%, var(--gd-line));
+    background: color-mix(in srgb, var(--gd-green) 5%, var(--gd-bg));
+    color: var(--gd-ink);
+}
+.gd-reports .gd-asu [hidden] { display: none; }
+.gd-asu :is(.gd-asu-pick, .gd-asu-result) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    padding: 12px;
+    gap: 10px;
+    color: inherit;
+    font-family: inherit;
+    text-align: center;
+}
+.gd-reports button.gd-asu-pick {
+    width: 100%;
+    margin: 0;
+    background: transparent;
+    border: none;
+    text-transform: none;
+    cursor: pointer;
+}
+.gd-asu-pick svg { stroke-width: 2.5; color: var(--gd-green); }
+.gd-asu-pick :is(strong, u) { color: var(--gd-green); }
+.gd-asu-pick strong, .gd-asu-result strong { font-size: 24px; line-height: 1.2; }
+.gd-asu-pick span, .gd-asu-result span { font-size: 18px; font-weight: 500; }
+.gd-asu-pick small { color: var(--gd-muted); font-weight: 500; font-size: 15px; }
+.gd-asu-pick:hover, .gd-asu-pick:focus-visible { outline: 2px solid var(--gd-green); outline-offset: -2px; border-radius: inherit; }
+.gd-asu-result h2 { margin: 0 0 5px; font-size: 21px; line-height: 1.15; color: var(--gd-green); }
+.gd-asu-result strong { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gd-asu-actions { display: flex; gap: 8px; margin-top: 6px; }
+.gd-asu-status:not(:empty) {
+    text-align: center;
+    color: var(--gd-red);
+    font-size: 16px;
+    line-height: 1.2;
+    padding: 0 12px 12px;
+}
+.gd-asu[aria-busy=true] .gd-asu-status { color: var(--gd-ink); }
+.gd-asu-target { display: none; }
+.gd-asu.is-over .gd-asu-target {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    inset: 0;
+    background: var(--gd-panel);
+    color: var(--gd-green);
+    border-radius: 6px;
+    pointer-events: none;
+    font-size: 24px;
+    font-weight: 700;
+}
+.gd-asu.is-over { border-style: solid; border-color: var(--gd-green); }
+
+/* Нативный диалог открывается поверх масштабированного пульта. */
+.gd-asu-dialog {
+    width: min(1120px, 94vw);
+    max-width: 94vw;
+    max-height: 90dvh;
+    margin: auto;
+    padding: 20px;
+    border: 1px solid var(--gd-line);
+    border-radius: 9px;
+    background: var(--gd-panel);
+    color: var(--gd-ink);
+    font-size: 16px;
+}
+.gd-asu-dialog[open] {
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    gap: 16px;
+}
+.gd-asu-dialog::backdrop { background: rgb(0 8 12 / .66); }
+.gd-asu-dialog :is(header, .gd-asu-tools, label) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    margin: 0;
+}
+.gd-asu-dialog header div { min-width: 0; }
+.gd-asu-dialog h2 { font-size: 23px; margin: 0 0 4px; color: inherit; }
+.gd-asu-dialog p, .gd-asu-dialog .gd-asu-tools span {
+    color: var(--gd-muted);
+    font-size: 16px;
+    margin: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.gd-asu-dialog .gd-asu-tools { flex-wrap: wrap; }
+.gd-reports .gd-asu-dialog select { padding-right: 34px; max-width: 55vw; }
+.gd-asu-dialog > p { white-space: normal; }
+.gd-asu-table { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.gd-asu-table table { width: 100%; border-collapse: separate; border-spacing: 0; }
+.gd-asu-table :is(th, td) {
+    padding: 9px 13px;
+    border-right: 1px solid var(--gd-line);
+    border-bottom: 1px solid var(--gd-line);
+    font-size: 15px;
+    font-weight: 500;
+    text-align: left;
+    vertical-align: top;
+    white-space: pre;
+    color: var(--gd-ink);
+    background: var(--gd-panel-soft);
+}
+.gd-asu-table th { position: sticky; left: 0; background: var(--gd-line); font-weight: 700; }
+.gd-asu-table thead th { top: 0; left: auto; z-index: 1; text-align: center; }
+.gd-asu-table thead th:first-child { left: 0; z-index: 2; }
+@media print {
+    /* Экранный холст центрируется относительно окна и обрезает сводку на бумаге. */
+    .dispatcher-canvas[data-dispatcher-canvas]:has(> .gd-reports),
+    .dispatcher-canvas[data-dispatcher-canvas] > .gd-reports,
+    .gd-reports .dispatcher-reports-home-board {
+        position: static;
+        transform: none;
+        width: 100%;
+        height: auto;
+        overflow: visible;
+        padding: 0;
+        color-scheme: light;
+    }
+    .gd-reports .dispatcher-reports-home-board :is(.dispatcher-topbar, .gd-asu, .gd-report-empty,
+        .gd-asu-dialog, .gd-report-output, [data-day-step], [aria-pressed=false], .gd-report-period-error,
+        .gd-report-link, .dispatcher-report-actions-row, svg) { display: none; }
+    .gd-reports .dispatcher-reports-home-board,
+    .gd-reports .dispatcher-reports-home-board * {
+        background: white !important;
+        color: black !important;
+        border-color: #b8c5ca;
+        box-shadow: none;
+    }
+    .gd-reports .gd-report-period,
+    .gd-reports .gd-report-period :is(label, input[type=date], button[aria-pressed=true], .gd-report-shifts) {
+        display: flex;
+        padding: 0;
+        border: 0;
+        height: auto;
+        outline: none;
+    }
+    .gd-reports .gd-report-period { justify-content: space-between; }
+    .gd-reports .gd-report-period::before { content: "Отчёты и шаблоны"; }
+    .gd-reports :is(.dispatcher-report-tile, .dispatcher-report-hub-card) {
+        margin-top: 12px;
+        break-inside: avoid;
+        grid-template-rows: none;
+    }
+    .gd-reports .dispatcher-report-template-list { overflow: visible; max-height: none; }
+}

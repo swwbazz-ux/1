@@ -16,7 +16,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -65,6 +65,7 @@ from users.models import (
 
 from portal.services import active_employees
 
+from .asu_preview import MAX_BYTES as ASU_PREVIEW_BYTES, preview_asu_workbook
 from .driver_watch_observation import (
     build_driver_period_shadow_observation,
     build_driver_watch_linkage_audit,
@@ -89,6 +90,7 @@ from .forms import PilotFeedbackForm
 from .management_shift_history import build_live_fleet, build_shift_history
 from .management_overview_hours import equipment_hour_breakdown
 from .hourly_grid import build_hourly_grid, hourly_grid_payload
+from .hourly_max import build_hourly_max
 from .dispatcher_shift_forms import (
     build_dispatcher_shift_report,
     build_shift_report_workbook,
@@ -3489,7 +3491,16 @@ def dispatcher_reports_context(request, access):
         'export_url': reverse('dispatcher_shift_hourly_export'),
     }
     if access.role.code == 'dispatcher':
-        report_tiles = [hourly_grid_tile]
+        report_tiles = [hourly_grid_tile, {
+            'title': 'Почасовой для заказчика',
+            'kind': 'shift-hourly-max',
+            'status': 'image',
+            'primary': 'Экскавация',
+            'secondary': 'Объёмы по экскаваторам, план и простои',
+            'readiness': 'Выберите время отчёта и скопируйте всю таблицу одной картинкой для MAX',
+            'view_url': reverse('dispatcher_shift_hourly_max'),
+            'export_url': '',
+        }]
         missing_transport_count = None
     else:
         report_tiles, missing_transport_count = _full_report_tiles(
@@ -3497,6 +3508,7 @@ def dispatcher_reports_context(request, access):
         )
 
     status_labels = {
+        'image': 'MAX',
         'ok': 'готов',
         'risk': 'проверить',
         'danger': 'критично',
@@ -3504,7 +3516,10 @@ def dispatcher_reports_context(request, access):
     for tile in report_tiles:
         tile['status_label'] = status_labels[tile['status']]
 
-    query_suffix = f'?{request.GET.urlencode()}' if request.GET.urlencode() else ''
+    # Даже у открытого без параметров пульта ссылки должны сохранять показанный период.
+    query = request.GET.urlencode()
+    if access.role.code == 'dispatcher':
+        query = urlencode({'date': filters['date_value'], 'shift_type': filters['shift_type']})
     return {
         'access': access,
         'dispatcher_header': build_report_header_context(access, request, legacy_request=False),
@@ -3512,8 +3527,8 @@ def dispatcher_reports_context(request, access):
         'current_time': timezone.localtime(timezone.now()).strftime('%H:%M'),
         'current_date': timezone.localdate().strftime('%d.%m.%Y'),
         'shift_label': SHIFT_TYPE_LABELS.get(filters['shift_type'], 'Все смены'),
-        'query_string': request.GET.urlencode(),
-        'query_suffix': query_suffix,
+        'query_string': query,
+        'query_suffix': f'?{query}' if query else '',
         'kpis': {
             'reports': len(report_tiles),
             'ready': sum(1 for tile in report_tiles if tile['status'] == 'ok'),
@@ -3526,6 +3541,9 @@ def dispatcher_reports_context(request, access):
         },
         'report_tiles': report_tiles,
         'active_templates': active_templates,
+        'asu_preview_bytes': ASU_PREVIEW_BYTES,
+        # Девять мест, два из них заняты шаблонами и загрузкой Excel.
+        'empty_report_slots': range(7 - len(report_tiles)),
     }
 
 
@@ -3534,6 +3552,22 @@ def dispatcher_reports_view(request):
     if response:
         return response
     return render(request, 'reports/dispatcher_reports.html', dispatcher_reports_context(request, access))
+
+
+@never_cache
+@require_POST
+def dispatcher_asu_preview_view(request):
+    access = get_report_access(request)
+    if not access or access.role.code != 'dispatcher':
+        return JsonResponse({'error': 'Просмотр доступен только диспетчеру.'}, status=403)
+    uploads = request.FILES.getlist('workbook')
+    if len(uploads) != 1 or len(request.FILES) != 1:
+        return JsonResponse({'error': 'Выберите один файл Excel.'}, status=400)
+    try:
+        sheets = preview_asu_workbook(uploads[0])
+    except ValidationError as error:
+        return JsonResponse({'error': error.messages[0]}, status=400)
+    return JsonResponse({'sheets': sheets})
 
 
 def parse_dispatcher_shift_report_filters(request):
@@ -3696,13 +3730,21 @@ def dispatcher_shift_report_view(request, report_kind='trucks'):
     if response:
         return response
     selected_date, shift_type = parse_dispatcher_shift_report_filters(request)
+    if report_kind == 'hourly_max':
+        if access.role.code != 'dispatcher':
+            return HttpResponseForbidden()
+        if request.method not in ('GET', 'HEAD'):
+            return HttpResponse(status=405, headers={'Allow': 'GET, HEAD'})
     if request.method == 'POST':
         correction_response = update_shift_report_trip(
             request, access, selected_date, shift_type, report_kind,
         )
         if correction_response:
             return correction_response
-    report = build_dispatcher_shift_report(selected_date, shift_type)
+    if report_kind == 'hourly_max':
+        report = build_hourly_max(selected_date, shift_type, request.GET.get('cut'))
+    else:
+        report = build_dispatcher_shift_report(selected_date, shift_type)
     hourly_grid_json = ''
     if report_kind == 'hourly_grid':
         # Часовая сетка считает свой разрез из тех же рейсов и отдаёт его
@@ -3734,7 +3776,7 @@ def dispatcher_shift_report_view(request, report_kind='trucks'):
         'dump_points': DumpPoint.objects.filter(is_active=True).order_by('name'),
         'operational_state_version': operational_state_version,
         'hourly_grid_json': hourly_grid_json,
-        'source_trips': report['hourly_trips'] if report_kind in {'hourly', 'hourly_grid'} else report['trips'],
+        'source_trips': report['hourly_trips'] if report_kind in {'hourly', 'hourly_grid'} else report.get('trips', []),
     })
     if request.GET.get('_operational_fragment', '').strip() == 'dispatcher-shift-report':
         return operational_fragment_response(

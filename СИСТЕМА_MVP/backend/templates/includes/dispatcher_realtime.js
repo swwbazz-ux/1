@@ -38,11 +38,20 @@
         return Array.from(forms, form => new URLSearchParams(new FormData(form)).toString()).join("\n");
     }
 
-    const initialFilters = filterValues(document);
-    const reportUrl = new URL(location.href);
+    let initialFilters = filterValues(document);
+    let reportUrl = new URL(location.href);
     // У страницы без параметров дата по умолчанию может смениться, пока отчёт открыт.
     const date = document.querySelector(".dispatcher-analytics-board form[method='get'] input[name='date']");
     if (date?.value) reportUrl.searchParams.set("date", date.value);
+    // У панели отчётов период меняется без перехода на новую страницу.
+    // Переключаем фоновое чтение только после успешной замены карточек.
+    const periodForm = document.querySelector("[data-report-period]");
+    if (periodForm) {
+        periodForm.addEventListener("report-period:applied", () => {
+            initialFilters = filterValues(document);
+            reportUrl = new URL(location.href);
+        });
+    }
     const panels = ".dispatcher-transport-table-wrap, .table-wrap, .dispatcher-report-template-list";
     function inUse() {
         return document.hidden || window.getSelection()?.isCollapsed === false

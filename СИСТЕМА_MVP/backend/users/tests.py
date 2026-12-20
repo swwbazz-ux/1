@@ -5491,8 +5491,17 @@ class AccessLoginTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Отчеты диспетчера')
-        self.assertEqual([tile['kind'] for tile in response.context['report_tiles']], ['shift-hourly-grid'])
-        self.assertEqual(response.context['kpis']['reports'], 1)
+        self.assertEqual([tile['kind'] for tile in response.context['report_tiles']], ['shift-hourly-grid', 'shift-hourly-max'])
+        self.assertEqual(response.context['kpis']['reports'], 2)
+        self.assertContains(response, 'data-report-period>', count=1)
+        self.assertContains(response, 'data-shift="day" aria-pressed="true"')
+        self.assertContains(response, 'data-day-step=', count=2)
+        self.assertContains(response, f'href="{escape(reverse("dispatcher_reports_export") + query)}"')
+        initial = self.client.get(reverse('dispatcher_reports'), HTTP_HOST='localhost')
+        self.assertContains(initial, 'data-shift="" aria-pressed="true"')
+        initial_query = f'?date={initial.context["filters"]["date_value"]}&shift_type='
+        for route in ('dispatcher_reports_export', 'dispatcher_shift_hourly_grid', 'dispatcher_shift_hourly_max'):
+            self.assertContains(initial, f'href="{escape(reverse(route) + initial_query)}"')
         self.assertContains(response, 'Часовая сетка смены')
         self.assertNotContains(response, 'Почасовая сводка смены')
         self.assertContains(response, 'Демо шаблон диспетчера')
@@ -5501,6 +5510,14 @@ class AccessLoginTests(TestCase):
         self.assertContains(response, f'href="{escape(grid_url)}"')
         grid = self.client.get(grid_url, HTTP_HOST='localhost')
         self.assertContains(grid, 'id="hourly-grid-table"')
+        customer_url = reverse('dispatcher_shift_hourly_max') + query
+        self.assertContains(response, f'href="{escape(customer_url)}"')
+        self.assertContains(grid, f'href="{escape(customer_url)}"')
+        customer = self.client.get(customer_url, HTTP_HOST='localhost')
+        self.assertContains(customer, 'Скопировать для MAX')
+        self.assertContains(customer, 'ИТОГО')
+        self.assertNotContains(customer, 'name="correction_reason"')
+        self.assertEqual(self.client.post(customer_url, HTTP_HOST='localhost').status_code, 405)
         self.assertContains(grid, reverse('dispatcher_shift_hourly_export'))
         self.assertContains(grid, reverse('dispatcher_reports'))
         for route in ('dispatcher_shift_trucks', 'dispatcher_shift_excavation', 'dispatcher_shift_hourly'):
@@ -5519,7 +5536,7 @@ class AccessLoginTests(TestCase):
         self.assertIn('Отчеты диспетчерской', values)
         first_column = [cell.value for cell in workbook.active['A'] if cell.value]
         titles = first_column[first_column.index('Отчет') + 1:first_column.index('Активные шаблоны')]
-        self.assertEqual(titles, ['Часовая сетка смены'])
+        self.assertEqual(titles, ['Часовая сетка смены', 'Почасовой для заказчика'])
         self.assertIn('Демо шаблон диспетчера', values)
 
         corrected = self.client.post(grid_url, {

@@ -395,7 +395,7 @@ class ReportSemanticsRegressionTests(TestCase):
         )
 
         grid = dispatcher_reports_context(request, self.access)['report_tiles']
-        self.assertEqual([tile['kind'] for tile in grid], ['shift-hourly-grid'])
+        self.assertEqual([tile['kind'] for tile in grid], ['shift-hourly-grid', 'shift-hourly-max'])
         self.assertEqual(grid[0]['status'], 'ok')
         self.assertEqual(grid[0]['primary'], '1 рейс.')
 

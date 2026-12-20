@@ -1,0 +1,60 @@
+{% load tz %}
+<div class="gd-max-info no-print">
+    {% localtime off %}
+    <strong>{% if not report.has_data %}За этот период данных пока нет{% elif report.partial %}Предварительно на {{ report.as_of|date:"H:i" }}{% else %}Погрузки до {{ report.as_of|date:"H:i" }}{% endif %}</strong>
+    {% endlocaltime %}
+    <span>Владивосток · данные пульта</span>
+    {% if report.missing_volume %}<strong class="gd-max-warning">Погрузок без объёма — {{ report.missing_volume }}</strong>{% endif %}
+</div>
+<div class="gd-max-view" tabindex="0" role="region" aria-label="Почасовой отчёт по экскаваторам">
+    <div class="gd-max-size">
+        <div class="gd-max-sheet" data-cut="{{ report.cut }}" data-file="Экскавация-{{ report.date_value }}-{{ report.number }}см-{{ report.cut }}"{% if report.has_data %} data-ready{% endif %}>
+            <div class="first-line">
+                <time datetime="{{ report.date_value }}">{{ report.day|date:"d.m.Y" }}</time><span>{{ report.number }} см</span>
+                <div class="common"></div>
+            </div>
+            <div class="ticks" aria-hidden="true">
+                <strong>Экскавация</strong><span></span><span></span>
+                <span>2</span><span>4</span><span>6</span><span>8</span><span>10</span><span>11</span>
+                <span></span><span></span><span></span><span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <table aria-label="Экскавация за смену">
+                <colgroup>
+                    <col style="width:306px"><col style="width:65px"><col span="6" style="width:68px">
+                    <col style="width:70px"><col style="width:68px"><col style="width:83px">
+                    <col style="width:418px"><col span="2" style="width:83px"><col style="width:87px">
+                </colgroup>
+                <thead>
+                    <tr>
+                        <th>Номер экскаватора</th><th>План<br>на<br>смену</th>
+                        <th>10/22</th><th>12/00</th><th>14/02</th><th>16/04</th><th>18/06</th><th>20/08</th>
+                        <th>Итого<br>за смену</th><th aria-label="Отклонение от наряда">Отклоне<br>ние<br>от<br>наряда</th>
+                        <th>Разгр,<br>расст</th><th>Примечание по простоям</th>
+                        <th>Время в<br>работе,ч</th><th>Время в<br>ремонте<br>, ч</th><th>Время в<br>простое,ч</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in report.rows %}
+                    <tr class="{{ row.style }}">
+                        <th scope="row"><b>{{ row.name }}</b>{% if row.model %} {{ row.model }}{% endif %}</th>
+                        <td>{{ row.plan }}</td>
+                        {% for value in row.amounts %}<td>{{ value }}</td>{% endfor %}
+                        <td>{{ row.actual }}</td><td>{{ row.deviation }}</td><td>{{ row.points }}</td>
+                        <td class="notes">{% for note in row.notes %}<span class="{{ note.kind }}">{{ note.text }}{% if not forloop.last %}, {% endif %}</span>{% endfor %}</td>
+                        {% for value in row.times %}<td>{{ value }}</td>{% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <th scope="row">ИТОГО</th><td>{{ report.total.plan }}</td>
+                        {% for value in report.total.amounts %}<td>{{ value }}</td>{% endfor %}
+                        <td>{{ report.total.actual }}</td><td>{{ report.total.deviation }}</td><td></td><td></td>
+                        {% for value in report.total.times %}<td>{{ value }}</td>{% endfor %}
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+</div>

@@ -2,10 +2,16 @@
 {% load static %}
 {% load l10n static %}
 
-{% block title %}{% if report_kind == 'hourly' %}Почасовая сводка смены{% elif report_kind == 'hourly_grid' %}Часовая сетка смены{% elif report_kind == 'excavation' %}Выемочное оборудование{% else %}Итоги смены по самосвалам{% endif %}{% endblock %}
+{% block title %}{% if report_kind == 'hourly_max' %}Почасовой для заказчика{% elif report_kind == 'hourly' %}Почасовая сводка смены{% elif report_kind == 'hourly_grid' %}Часовая сетка смены{% elif report_kind == 'excavation' %}Выемочное оборудование{% else %}Итоги смены по самосвалам{% endif %}{% endblock %}
 {% block body_class %}dispatcher-control-screen dispatcher-shift-report-screen{% endblock %}
 
-{% block extra_head %}{% if report_kind == 'hourly_grid' %}<link rel="stylesheet" href="{% static 'css/dispatcher-hourly-grid-v1.css' %}?v={{ static_asset_release }}">{% endif %}{% endblock %}
+{% block extra_head %}
+{% if report_kind == 'hourly_grid' %}<link rel="stylesheet" href="{% static 'css/dispatcher-hourly-grid-v1.css' %}?v={{ static_asset_release }}">{% endif %}
+{% if report_kind == 'hourly_max' %}
+<link rel="stylesheet" href="{% static 'css/dispatcher-hourly-max-v1.css' %}?v={{ static_asset_release }}">
+<script defer src="{% static 'js/dispatcher-hourly-max-v1.js' %}?v={{ static_asset_release }}"></script>
+{% endif %}
+{% endblock %}
 
 {% block app_stylesheets %}
 <link rel="stylesheet" href="{% static 'css/dispatcher-canvas-v1.css' %}?v=dispatcher-desktop-shell-v171">
@@ -13,8 +19,9 @@
 
 {% block body %}
 {# Холст: экран масштабируется под окно целиком, как пульт (static/js/dispatcher-canvas-v1.js). #}
-<div class="dispatcher-canvas" data-dispatcher-canvas="off">
-<main class="dispatcher-shell dispatcher-analytics-shell dispatcher-shift-report-page" data-dispatcher-theme>
+{% if report_kind == 'hourly_max' %}<div class="dispatcher-phone-rotate" role="status">Поверните телефон горизонтально</div>{% endif %}
+<div class="dispatcher-canvas" data-dispatcher-canvas="off"{% if report_kind == 'hourly_max' %} data-dispatcher-phone-fit{% endif %}>
+<main class="dispatcher-shell dispatcher-analytics-shell dispatcher-shift-report-page{% if report_kind == 'hourly_max' %} gd-max{% endif %}" data-dispatcher-theme>
     <section class="dispatcher-analytics-board">
         <header class="dispatcher-topbar dispatcher-unified-topbar no-print">
             {% include "includes/dispatcher_header.html" with dispatcher_nav_active="reports" dispatcher_header_screen="Сменные отчёты" %}
@@ -30,6 +37,9 @@
                         <a class="{% if report_kind == 'hourly' %}is-active{% endif %}" href="{% url 'dispatcher_shift_hourly' %}?{{ query_string }}">Почасовая сводка</a>
                     {% endif %}
                     <a class="{% if report_kind == 'hourly_grid' %}is-active{% endif %}" href="{% url 'dispatcher_shift_hourly_grid' %}?{{ query_string }}">Часовая сетка</a>
+                    {% if access.role.code == 'dispatcher' %}
+                        <a class="{% if report_kind == 'hourly_max' %}is-active{% endif %}" href="{% url 'dispatcher_shift_hourly_max' %}?{{ query_string }}">Почасовой для заказчика</a>
+                    {% endif %}
                 </nav>
             </div>
 
@@ -45,6 +55,14 @@
                         <option value="night" {% if report.meta.shift_type == 'night' %}selected{% endif %}>Вторая смена</option>
                     </select>
                 </label>
+                {% if report_kind == 'hourly_max' %}
+                <label>
+                    <span>На время</span>
+                    <select name="cut" onchange="this.form.requestSubmit()">
+                        {% for value, label in report.choices %}<option value="{{ value }}"{% if value == report.cut %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select>
+                </label>
+                {% endif %}
                 <p class="dispatcher-shift-report-filter-summary">
                     <span class="dispatcher-shift-report-range-hint">Применяются сразу · <strong>{{ report.meta.time_range }}</strong></span>
                     <span class="dispatcher-shift-report-sync is-ok" data-dispatcher-shift-report-sync role="status" aria-live="polite">
@@ -55,6 +73,13 @@
             </form>
 
             <div class="dispatcher-report-actions">
+                {% if report_kind == 'hourly_max' %}
+                <button type="button" data-max-download disabled>Скачать PNG</button>
+                <button type="button" data-max-copy disabled>
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/></svg>
+                    Скопировать для MAX
+                </button>
+                {% else %}
                 {% if report_kind == 'hourly' or report_kind == 'hourly_grid' %}
                     <a href="{% url 'dispatcher_shift_hourly_export' %}?{{ query_string }}">Excel</a>
                 {% elif report_kind == 'excavation' %}
@@ -63,8 +88,18 @@
                     <a href="{% url 'dispatcher_shift_trucks_export' %}?{{ query_string }}">Excel</a>
                 {% endif %}
                 <button type="button" onclick="window.print()">Печать</button>
+                {% endif %}
             </div>
         </section>
+
+        {% if report_kind == 'hourly_max' %}
+        <div class="gd-max-editor no-print">
+            <label for="max-note">Примечание</label>
+            <input id="max-note" type="text" maxlength="400" autocomplete="off" placeholder="Общее примечание в шапке отчёта" data-note-key="{{ access.pk }}-{{ report.date_value }}-{{ report.number }}">
+            <span data-max-status role="status" aria-live="polite"></span>
+            <button type="button" data-max-zoom aria-pressed="false">Увеличить</button>
+        </div>
+        {% endif %}
 
         {% if messages %}
             <div class="dispatcher-shift-report-messages no-print" aria-live="polite">
@@ -73,6 +108,9 @@
         {% endif %}
 
         <div data-dispatcher-shift-report-live{% if report_kind == 'hourly_grid' %} tabindex="0"{% endif %}>
+        {% if report_kind == 'hourly_max' %}
+            {% include 'reports/dispatcher_hourly_max.html' %}
+        {% else %}
         {% if report.issues %}
             <section class="dispatcher-shift-report-issues no-print" aria-label="Замечания перед выгрузкой">
                 <strong>Проверить перед выгрузкой:</strong>
@@ -287,6 +325,7 @@
                 {% empty %}<p class="dispatcher-empty-note">В выбранной смене нет завершённых рейсов.</p>{% endfor %}
             </div>
         </section>
+        {% endif %}
         </div>
     </section>
 </main>
@@ -418,6 +457,9 @@ document.addEventListener("DOMContentLoaded", function () {
                 // уползает на строку за каждое обновление.
                 freshRoot.dataset.restoreScroll = String(liveScrollTop);
             }
+            {% if report_kind == 'hourly_max' %}
+            freshRoot.dispatchEvent(new CustomEvent("hourly-max:updated", {bubbles: true}));
+            {% endif %}
             if (gridBoxScroll && gridBoxScroll !== "0:0") {
                 freshRoot.dataset.restoreGridBoxScroll = gridBoxScroll;
             }

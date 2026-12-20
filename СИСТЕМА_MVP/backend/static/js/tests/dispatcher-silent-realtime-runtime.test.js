@@ -101,3 +101,34 @@ test("dispatcher reports keep the old results during input and stale responses, 
     assert.equal((await refresh(context)).applied, true);
     assert.equal(replacements, 1);
 });
+
+test("dispatcher background refresh follows the applied period and waits while filters are changing", async () => {
+    const location = new URL("https://dispatcher.localhost/dispatcher/reports/");
+    const form = new EventTarget();
+    form.fields = {date: "2026-12-14", shift_type: "day"};
+    const layout = {querySelector: () => null, isEqualNode: () => true};
+    const document = {
+        querySelector: selector => selector === "[data-report-period]" ? form
+            : selector.includes(".dispatcher-reports-layout") ? layout : null,
+        querySelectorAll: selector => selector.includes(".dispatcher-reports-layout") ? [layout] : [form],
+        body: {dataset: {}}
+    };
+    const requests = [];
+    const {refresh} = configure(location.pathname, {
+        document, location,
+        FormData: class { constructor(node) { return node.fields; } },
+        DOMParser: class { parseFromString() { return document; } },
+        fetch: async url => {
+            requests.push(url.search);
+            return {ok: true, headers: {get: () => "text/html"}, text: async () => "report"};
+        }
+    });
+    const context = {version: 0, isCurrentSnapshot: () => true};
+    form.fields = {date: "2026-12-15", shift_type: "night"};
+    assert.equal((await refresh(context)).deferred, true);
+    assert.equal(requests.length, 0);
+    location.search = "?date=2026-12-15&shift_type=night";
+    form.dispatchEvent(new Event("report-period:applied"));
+    assert.equal((await refresh(context)).applied, true);
+    assert.deepEqual(requests, [location.search]);
+});
