@@ -96,6 +96,16 @@ class DispatcherReadModelTests(TestCase):
             dashboard_builder.call_args.kwargs['equipment_card_ids'],
             {'complex-equipment-23'},
         )
+        self.assertTrue(dashboard_builder.call_args.kwargs['include_excavator_report'])
+
+    def test_excavator_report_only_runs_on_dispatcher_detail(self):
+        _, board = self.build_read_model()
+        self.assertFalse(board.call_args.kwargs['include_excavator_report'])
+        _, tablet = self.build_read_model(
+            context_overrides={'mining_master_mobile_enabled': True, 'mining_master_tablet': True},
+            equipment_detail={'card_key': 'complex-equipment-23'},
+        )
+        self.assertFalse(tablet.call_args.kwargs['include_excavator_report'])
 
     def test_mining_master_keeps_full_equipment_card_map(self):
         reporting_period = {'starts_at': '2026-09-25T07:00:00+10:00'}
@@ -108,6 +118,7 @@ class DispatcherReadModelTests(TestCase):
 
         kwargs = dashboard_builder.call_args.kwargs
         self.assertIsNone(kwargs['equipment_card_ids'])
+        self.assertFalse(kwargs['include_excavator_report'])
         self.assertEqual(kwargs['reporting_period'], reporting_period)
 
     def test_open_field_shifts_feed_the_board_after_the_shift_list_limit(self):

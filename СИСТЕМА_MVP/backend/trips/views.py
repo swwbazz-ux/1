@@ -94,7 +94,7 @@ from shifts.services import (
 from users.newcomers import newcomer_labels
 from users.models import Employee, EmployeeAccess
 from .manual_loading import (
-    MANUAL_DUMP_CARD_VISIBILITY,
+    dispatcher_dump_card_deadline,
     manual_dump_card_expires_at,
     manual_dump_card_is_visible,
     manual_dump_card_visibility_filter,
@@ -180,6 +180,7 @@ from .dispatcher_downtime_projection import (
 from .dispatcher_downtime_commands import (
     execute_dispatcher_close_downtime as _execute_dispatcher_close_downtime,
 )
+from .dispatcher_excavator_report import dispatcher_excavator_report
 from .dispatcher_equipment_commands import (
     execute_dispatcher_equipment_settings as _execute_dispatcher_equipment_settings,
 )
@@ -1841,6 +1842,7 @@ def build_dispatcher_dashboard_context(
     reporting_period=None,
     stable_complex_order=True,
     tablet_master=False,
+    include_excavator_report=False,
 ):
     active_trips_list = list(active_trips)
     pending_assignments_list = list(pending_assignments)
@@ -2048,13 +2050,7 @@ def build_dispatcher_dashboard_context(
     operational_trips = {trip.pk: trip for trip in active_trips_list}
     operational_trips.update((trip.pk, trip) for trip in free_bucket_trips.values())
     for trip in operational_trips.values():
-        deadline = manual_dump_card_expires_at(trip)
-        if deadline is None and trip.truck_id not in open_shift_by_equipment_id:
-            shift_closed_at = trip.driver_control_shift.closed_at if trip.driver_control_shift_id else None
-            anchor = trip.loaded_at or trip.created_at
-            if shift_closed_at:
-                anchor = max(anchor, shift_closed_at)
-            deadline = anchor + MANUAL_DUMP_CARD_VISIBILITY
+        deadline = dispatcher_dump_card_deadline(trip, has_driver_shift=trip.truck_id in open_shift_by_equipment_id)
         if deadline is None:
             continue
         if deadline <= dashboard_now:
@@ -2081,13 +2077,14 @@ def build_dispatcher_dashboard_context(
         | Q(loaded_at__isnull=True, created_at__gte=production_shift_start, created_at__lt=production_shift_end)
     )
     production_loads = Trip.objects.filter(loaded_in_production_shift)
+    counted_loads = production_loads.exclude(status=TripStatus.CANCELLED)
     complex_shift_output = {
         row['excavator_id']: {
             'volume_m3': format_dispatcher_plan_number(row['volume_m3'] or 0),
             'dispatched_count': row['dispatched_count'],
         }
-        for row in production_loads.filter(excavator_id__in=excavator_equipment_ids)
-        .exclude(status=TripStatus.CANCELLED).order_by().values('excavator_id').annotate(
+        for row in counted_loads.filter(excavator_id__in=excavator_equipment_ids)
+        .order_by().values('excavator_id').annotate(
             volume_m3=Sum('volume_m3'),
             dispatched_count=Count('pk'),
         )
@@ -2232,6 +2229,20 @@ def build_dispatcher_dashboard_context(
             now=dashboard_now,
             events=shifts_downtime_events[equipment_id] if shifts_downtime_events is not None else None,
         )
+
+    def excavator_card_report(equipment, plan, complex_report=None):
+        if include_excavator_report and requested_equipment_card_ids and not is_mining_master_reporting_period:
+            return {
+                **(complex_report or {}),
+                'excavator_shift': dispatcher_excavator_report(
+                    equipment, counted_loads, plan=plan, start=production_shift_start, end=production_shift_end,
+                    open_shifts=open_shift_by_equipment_id,
+                    now=dashboard_now, format_number=format_dispatcher_plan_number,
+                ),
+            }
+        if complex_report is not None:
+            return card_report_with_downtimes(complex_report, equipment)
+        return dispatcher_card_shift_report(equipment, 'Экскаватор')
 
     def dispatcher_card_shift_report(equipment, equipment_kind):
         """Отчёт карточки: рейсы и простои текущей смены самой техники."""
@@ -3335,7 +3346,7 @@ def build_dispatcher_dashboard_context(
             employee_presence_label=employee_presence_label,
             shift=open_shift_by_equipment_id.get(equipment.id),
             details=details,
-            shift_report=dispatcher_card_shift_report(equipment, 'Экскаватор'),
+            shift_report=excavator_card_report(equipment, tile.get('plan')),
             plan=tile.get('plan'),
             settings=dispatcher_excavator_settings(
                 equipment,
@@ -3388,7 +3399,7 @@ def build_dispatcher_dashboard_context(
             zone=card.get('material'),
             percent=card.get('percent', 0),
             details=details,
-            shift_report=card_report_with_downtimes(complex_report, complex_excavator),
+            shift_report=excavator_card_report(complex_excavator, card.get('plan'), complex_report),
             category='complex',
             plan=card.get('plan'),
             employee=equipment_employee,

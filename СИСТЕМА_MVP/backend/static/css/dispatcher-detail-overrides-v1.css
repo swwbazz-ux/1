@@ -1515,7 +1515,7 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) [data-gd-trip-h
     display: none;
 }
 
-.has-truck-shift-report .gd-detail-shift-controls > summary {
+:is(.has-truck-shift-report, .has-ex-shift) .gd-detail-shift-controls > summary {
     display: list-item;
     margin-top: 10px;
     color: var(--gd-detail-muted);
@@ -1691,6 +1691,153 @@ body.dispatcher-control-screen .has-truck-shift-report .gd-detail-hero-plan[hidd
 .gd-truck-menu button span { font-size: 14px; font-weight: 700; }
 .gd-truck-menu button small { font-size: 13px; color: var(--gd-detail-muted); }
 .gd-truck-shift progress { width: 100%; height: 6px; border: 0; accent-color: var(--tile-color, var(--gd-cyan, #20aaca)); }
+
+/* Dispatcher excavator card. The matrix shares the truck card's controls. */
+.gd-ex-plan[hidden], .gd-ex-recent[hidden],
+.gd-detail-hero-plan:has(.gd-ex-plan:not([hidden])) > span,
+.has-ex-shift .gd-detail-shift-controls:has([data-gd-detail-shift][hidden]) { display: none; }
+.gd-ex-plan:not([hidden]), .gd-ex-recent button {
+    background: none;
+    color: var(--gd-cyan, #20aaca);
+    padding: 0;
+    border: 0;
+    cursor: pointer;
+    font: inherit;
+}
+.gd-ex-plan:not([hidden]) { width: auto; font-size: 13px; font-weight: 700; }
+.gd-ex-plan:hover, .gd-ex-recent button:hover strong { text-decoration: underline; }
+.gd-ex-recent h4 { margin: 3px 0 6px; font-size: 15px; }
+.gd-ex-recent button {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    font-size: 13px;
+    color: var(--gd-detail-muted);
+    padding: 8px 0;
+    border-top: 1px solid var(--gd-detail-line);
+    border-radius: 0;
+}
+.gd-ex-recent strong { color: var(--gd-detail-ink); overflow-wrap: anywhere; }
+.gd-ex-recent .gd-ex-state { font-size: 12px; }
+.gd-face-toggle:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--gd-detail-line);
+    border-radius: 8px;
+    font: inherit;
+    font-size: 14px;
+    color: var(--gd-detail-ink);
+    background: var(--gd-detail-panel);
+    text-align: left;
+    cursor: pointer;
+}
+.gd-face-toggle[hidden],
+.gd-face-toggle:not([hidden])[aria-expanded="false"] + .gd-detail-settings { display: none; }
+.gd-face-toggle svg { width: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.gd-face-toggle span { min-width: 0; overflow-wrap: anywhere; color: var(--gd-detail-muted); }
+.gd-face-toggle b { margin-inline-start: auto; color: var(--gd-cyan, #20aaca); }
+.gd-face-toggle:is(:focus-visible, :hover) { border-color: var(--gd-cyan, #20aaca); }
+.gd-ex-shift { container-type: inline-size; grid-template-columns: minmax(0, 1fr); }
+.gd-ex-shift .gd-truck-menu button { min-width: 0; padding: 10px 21px 10px 11px; }
+.gd-ex-shift .gd-truck-menu strong { font-size: 24px; overflow-wrap: anywhere; }
+.gd-ex-shift .gd-truck-menu small { overflow-wrap: anywhere; font-size: 12px; }
+@container (min-width: 680px) {
+    .gd-ex-shift .gd-truck-menu { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.gd-ex-fleet { min-width: 0; }
+.gd-ex-fleet h4 { margin: 0; font-size: 16px; }
+.gd-ex-shift p { font-size: 13px; margin: 6px 0 0; color: var(--gd-detail-muted); }
+.gd-ex-grid {
+    overflow: auto;
+    margin-top: 8px;
+    border: 1px solid var(--gd-detail-line);
+    border-radius: 8px;
+    background: var(--gd-detail-panel);
+}
+.gd-ex-grid table { width: 100%; font-size: 15px; border-spacing: 0; border-collapse: separate; }
+.gd-ex-grid > table { table-layout: fixed; }
+.gd-ex-shift :is(td, th) { vertical-align: middle; border-bottom: 0; }
+.gd-ex-grid :is(td, th) { padding: 0; text-align: center; }
+.gd-ex-grid > table > thead th {
+    color: var(--gd-detail-muted);
+    font-size: 13px;
+    padding: 8px;
+    overflow-wrap: anywhere;
+}
+.gd-ex-grid > table > :is(thead, tbody, tfoot) > tr > th:first-child {
+    position: sticky;
+    left: 0;
+    background: var(--gd-detail-panel);
+    text-align: left;
+    padding-inline: 12px;
+    width: 112px;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+.gd-ex-grid :is(tbody, tfoot) :is(td, th) { border-top: 1px solid var(--gd-detail-line); }
+.gd-ex-grid button,
+.gd-ex-dialog table button {
+    display: block;
+    width: 100%;
+    padding: 7px 5px;
+    border: 0;
+    border-radius: 4px;
+    font: inherit;
+    text-align: inherit;
+    font-weight: 600;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+}
+.gd-ex-grid th button { display: flex; align-items: center; gap: 10px; padding-inline: 0; }
+.gd-ex-grid [aria-expanded]::before {
+    content: "";
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-left: 2px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+}
+.gd-ex-grid [aria-expanded="true"]::before { transform: rotate(45deg); }
+.gd-ex-grid :is(th button, td:last-child button), .gd-ex-dialog table button { color: var(--gd-cyan, #20aaca); }
+.gd-ex-grid :is(td:nth-last-child(2), tfoot td) button { font-weight: 800; }
+.gd-ex-grid :is(tfoot, .gd-ex-line:hover) { background: color-mix(in srgb, currentColor 5%, transparent); }
+.gd-ex-grid td.is-empty { color: var(--gd-detail-muted); font-weight: 400; }
+.gd-ex-line td:nth-last-child(2) { background: color-mix(in srgb, var(--gd-green, #81bc44) 10%, transparent); }
+.gd-ex-grid button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.gd-ex-line.is-expanded, .gd-ex-truck { background: color-mix(in srgb, var(--gd-cyan, #20aaca) 7%, transparent); }
+.gd-ex-truck { padding: 0 10px 6px; border-left: 3px solid var(--gd-cyan, #20aaca); }
+.gd-ex-truck > div { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 10px 5px; font-size: 13px; font-weight: 600; }
+.gd-ex-truck > div > span:first-child { color: var(--gd-cyan, #20aaca); }
+.gd-ex-truck table :is(td, th) { padding: 6px; font-size: 13px; text-align: left; overflow-wrap: anywhere; }
+.gd-ex-truck table th { color: var(--gd-detail-muted); font-size: 12px; white-space: nowrap; }
+.gd-ex-truck td:is(:first-child, :nth-child(4), :last-child) { white-space: nowrap; }
+.gd-ex-truck .gd-ex-state[data-state="completed"] { white-space: nowrap; }
+.gd-ex-note { display: block; color: var(--gd-detail-muted); font-size: 12px; }
+.gd-ex-caption { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.gd-ex-caption p { margin: 0; }
+.gd-ex-dialog .gd-ex-caption button { flex: none; width: auto; }
+.gd-ex-dialog h3 { overflow-wrap: anywhere; }
+.gd-ex-dialog .gd-truck-shift-scroll { scrollbar-gutter: auto; }
+.gd-ex-dialog .gd-truck-shift-scroll :is(td, th) { vertical-align: middle; font-size: 14px; padding: 9px; }
+.gd-ex-dialog .gd-truck-shift-scroll th { font-size: 12px; white-space: nowrap; }
+.gd-ex-dialog .gd-truck-shift-scroll td:first-child:not(:has(button)) { white-space: nowrap; }
+.gd-ex-dialog .gd-truck-shift-scroll td:has(progress) { width: 32%; }
+.gd-ex-state { color: var(--gd-cyan, #20aaca); }
+.gd-ex-state[data-state="completed"] { color: var(--gd-green, #81bc44); }
+.gd-ex-state[data-state="unconfirmed"] { color: var(--gd-detail-muted); }
+@container (max-width: 420px) {
+    .gd-ex-shift .gd-truck-menu strong { font-size: 19px; }
+}
 
 .gd-truck-recent h4 { margin: 2px 0 6px; }
 .gd-truck-recent ol { list-style: none; padding: 0; margin: 0; }

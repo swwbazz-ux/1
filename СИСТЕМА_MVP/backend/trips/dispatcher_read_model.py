@@ -295,6 +295,10 @@ def build_dispatcher_control_read_model(
         reporting_period=reporting_period,
         stable_complex_order=access.role.code != 'mining_master',
         tablet_master=bool(overrides.get('mining_master_tablet')),
+        include_excavator_report=bool(
+            equipment_detail and access.role.code in {'dispatcher', 'admin', 'manager'}
+            and not overrides.get('mining_master_mobile_enabled')
+        ),
     )
 
     return DispatcherControlReadModel(

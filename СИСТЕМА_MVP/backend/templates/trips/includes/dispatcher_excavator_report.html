@@ -1,0 +1,46 @@
+<section class="gd-truck-shift gd-ex-shift" data-gd-excavator-shift hidden>
+    <header class="gd-truck-shift-heading">
+        <h3>Отгрузки за смену</h3>
+        <span data-ex-period></span>
+    </header>
+    <div class="gd-truck-menu" aria-label="Показатели экскаватора">
+        <button type="button" data-ex-open="trips">
+            <span>Рейсы</span><strong data-ex-total></strong><small data-ex-status></small>
+        </button>
+        <button type="button" data-ex-open="rocks">
+            <span>Объём по породам</span><strong data-ex-volume></strong><small data-ex-rock></small>
+        </button>
+        <button type="button" data-ex-open="points">
+            <span>Точки разгрузки</span><strong data-ex-points></strong><small data-ex-top-point></small>
+        </button>
+        <button type="button" data-ex-open="stops">
+            <span>Простои</span><strong data-ex-duration></strong><small data-ex-stop></small>
+        </button>
+    </div>
+    <div class="gd-ex-fleet" data-ex-fleet>
+        <header class="gd-truck-shift-heading">
+            <h4>Куда отправляли самосвалы</h4>
+            <span data-ex-fleet-size></span>
+        </header>
+        <div class="gd-ex-grid" tabindex="0" role="region" aria-label="Рейсы по самосвалам и точкам разгрузки">
+            <table aria-label="Количество рейсов по направлениям">
+                <thead></thead><tbody></tbody><tfoot></tfoot>
+            </table>
+        </div>
+        <p>Нажмите номер самосвала, чтобы развернуть рейсы, или число под точкой, чтобы посмотреть маршрут.</p>
+    </div>
+    <p data-ex-empty hidden>За эту смену экскаватор ещё не отгружал самосвалы.</p>
+    <dialog class="gd-truck-dialog gd-ex-dialog" aria-labelledby="gd-ex-dialog-title">
+        <header>
+            <h3 id="gd-ex-dialog-title"></h3>
+            <button type="button" data-ex-close autofocus>Закрыть</button>
+        </header>
+        <div class="gd-ex-caption">
+            <p data-ex-caption></p>
+            <button type="button" data-ex-open="trips" hidden>Все рейсы</button>
+        </div>
+        <div class="gd-truck-shift-scroll" data-ex-list tabindex="0" role="region" aria-labelledby="gd-ex-dialog-title">
+            <table><thead></thead><tbody></tbody></table>
+        </div>
+    </dialog>
+</section>

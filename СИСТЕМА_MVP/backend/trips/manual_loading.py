@@ -51,6 +51,18 @@ def manual_dump_card_expires_at(trip):
     return manual_dump_card_deadline(trip) if passive_manual_trip(trip) else None
 
 
+def dispatcher_dump_card_deadline(trip, *, has_driver_shift):
+    """Единый срок показа «На разгрузку» на пульте и в списке рейсов."""
+    deadline = manual_dump_card_expires_at(trip)
+    if deadline is not None or has_driver_shift:
+        return deadline
+    shift_closed_at = trip.driver_control_shift.closed_at if trip.driver_control_shift_id else None
+    anchor = trip.loaded_at or trip.created_at
+    if shift_closed_at:
+        anchor = max(anchor, shift_closed_at)
+    return anchor + MANUAL_DUMP_CARD_VISIBILITY
+
+
 def manual_dump_card_is_visible(trip, *, now=None):
     expires_at = manual_dump_card_expires_at(trip)
     if expires_at is None:

@@ -19,6 +19,9 @@
                 </div>
                 <div class="gd-detail-hero-plan" data-gd-detail-plan hidden>
                     <span>План смены</span>
+{% if not mining_master_mobile_enabled and not deputy_dispatcher_viewer %}
+                    <button class="gd-ex-plan" type="button" data-gd-ex-plan hidden>План машиниста ›</button>
+{% endif %}
                     <strong data-gd-detail-plan-percent>—</strong>
                     <small data-gd-detail-plan-fact></small>
                 </div>
@@ -120,6 +123,12 @@
                     </section>
 
                     <dl class="mm-detail-list" data-gd-detail-list></dl>
+{% if not mining_master_mobile_enabled and not deputy_dispatcher_viewer %}
+                    <section class="gd-ex-recent" data-gd-ex-recent hidden>
+                        <h4>Последние погрузки</h4>
+                        <div></div>
+                    </section>
+{% endif %}
                 </div>
 
                 <div class="gd-detail-col gd-detail-col-work">
@@ -179,7 +188,13 @@
                         </dialog>
                     </section>
 {% if not deputy_dispatcher_viewer %}
-                    <section class="gd-detail-settings" data-gd-detail-settings{% if not mining_master_mobile_enabled %} data-gd-required-fields{% endif %} hidden>
+{% if not mining_master_mobile_enabled %}
+                    <button class="gd-face-toggle" type="button" data-gd-face-toggle aria-controls="gd-face-editor" aria-expanded="true" hidden>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
+                        <strong>Настройки забоя</strong><span></span><b>Изменить</b>
+                    </button>
+{% endif %}
+                    <section class="gd-detail-settings" id="gd-face-editor" data-gd-detail-settings{% if not mining_master_mobile_enabled %} data-gd-required-fields{% endif %} hidden>
                         <div class="gd-detail-settings-head">
                             <div>
                                 <strong data-gd-detail-settings-title>Настройки работы</strong>
@@ -219,6 +234,9 @@
                             <button type="button" class="gd-detail-settings-save" data-gd-setting-save>Сохранить настройки</button>
                         </div>
                     </section>
+{% if not mining_master_mobile_enabled %}
+                    {% include "trips/includes/dispatcher_excavator_report.html" %}
+{% endif %}
 
                     <section class="gd-detail-manual-trip{% if dispatcher_can_cancel_trip %} gd-trip-workspace{% endif %}" data-gd-detail-manual-trip hidden>
                         {% if dispatcher_can_cancel_trip %}

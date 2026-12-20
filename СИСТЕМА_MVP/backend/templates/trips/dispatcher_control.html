@@ -10,7 +10,7 @@
         <link rel="stylesheet" href="{% static 'css/dispatcher-workspace-v1.css' %}?v=dispatcher-desktop-shell-v171&amp;transfer=1&amp;garage=3&amp;slots=2&amp;hint=2">
         <link rel="stylesheet" href="{% static 'css/dispatcher-detail-v1.css' %}?v=dispatcher-desktop-shell-v171-loading-point">
         <link rel="stylesheet" href="{% static 'css/dispatcher-adaptive-v1.css' %}?v=dispatcher-desktop-shell-v171-phone-board&amp;tabs=1">
-        <link rel="stylesheet" href="{% static 'css/dispatcher-detail-overrides-v1.css' %}?v=dispatcher-desktop-shell-v171-phone-board&amp;garage=2&amp;avg=1">
+        <link rel="stylesheet" href="{% static 'css/dispatcher-detail-overrides-v1.css' %}?v=dispatcher-desktop-shell-v171-phone-board&amp;garage=2&amp;avg=1&amp;loads=1">
         <link rel="stylesheet" href="{% static 'css/dispatcher-canvas-v1.css' %}?v=dispatcher-desktop-shell-v171-garages-phone-drag">
     {% endif %}
 {% endblock %}
@@ -6982,7 +6982,10 @@ document.addEventListener("DOMContentLoaded", function () {
 <script src="{% static 'js/dispatcher-detail-settings-v1.js' %}?v=dispatcher-desktop-shell-v171-required-fields&amp;sync=2" defer></script>
 <script src="{% static 'js/dispatcher-detail-charts-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 <script src="{% static 'js/equipment-label-fit-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
-<script src="{% static 'js/dispatcher-detail-v1.js' %}?v=dispatcher-desktop-shell-v171-trip-list-newcomer&amp;sync=3&amp;avg=1" defer></script>
+{% if not mining_master_mobile_enabled and not deputy_dispatcher_viewer %}
+<script src="{% static 'js/dispatcher-excavator-report-v1.js' %}?v=dispatcher-desktop-shell-v171-loads-1" defer></script>
+{% endif %}
+<script src="{% static 'js/dispatcher-detail-v1.js' %}?v=dispatcher-desktop-shell-v171-trip-list-newcomer&amp;sync=3&amp;avg=1&amp;loads=1" defer></script>
 <script src="{% static 'js/dispatcher-equipment-card-trigger-v1.js' %}?v=dispatcher-desktop-shell-v171" defer></script>
 {% if access.role.code == 'manager' %}<script src="{% static 'js/management-search.js' %}?v=1" defer></script>{% endif %}
 <script src="{% static 'js/dispatcher-equipment-search-v1.js' %}?v=dispatcher-desktop-shell-v171-management1" defer></script>

@@ -68,11 +68,13 @@ from shifts.models import (
 )
 from shifts.services import assign_shift_plan_snapshot, progress_cycle_visual_context
 from trips.dispatcher_header import open_dispatcher_shift
+from trips.dispatcher_excavator_report import dispatcher_excavator_report
 from trips.models import DispatcherActionLog, DispatcherActionType, Trip, TripClientAction, TripStatus
 from trips.views import (
     build_dispatcher_dashboard_context,
     dispatcher_empty_snapshot_progress,
     excavator_assigned_truck_counts,
+    format_dispatcher_plan_number,
     reconcile_excavator_waiting_for_trucks,
     finalize_trip_unloaded,
     get_operational_state_version,
@@ -1811,6 +1813,132 @@ class DispatcherDowntimeControlTests(TestCase):
             HTTP_ACCEPT='application/json',
             HTTP_X_REQUESTED_WITH='XMLHttpRequest',
         )
+
+    def excavator_detail(self, equipment, category='complex'):
+        response = self.client.get(
+            reverse('dispatcher_equipment_detail', kwargs={'category': category, 'equipment_id': equipment.pk}),
+            {'state_version': get_operational_state_version()},
+            HTTP_ACCEPT='application/json', HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()['card']
+
+    def test_excavator_detail_counts_shipments_per_truck_and_point_in_board_period(self):
+        start = timezone.localtime().replace(hour=7, minute=0, second=0, microsecond=0)
+        self.dispatcher_shift.opened_at = start + timedelta(minutes=45)
+        self.dispatcher_shift.save(update_fields=['opened_at'])
+        other = Equipment.objects.create(equipment_type=self.excavator_type, garage_number='99')
+        moved = Equipment.objects.create(equipment_type=self.truck_type, garage_number='8')
+        HaulAssignment.objects.create(
+            truck=moved, excavator=other, status=AssignmentStatus.ACCEPTED, assigned_by=self.dispatcher,
+        )
+        rock = RockType.objects.create(name='Скальная порода')
+        dump = DumpPoint.objects.create(name='Отвал')
+        crusher = DumpPoint.objects.create(name='ККД')
+
+        def load(minute, status=TripStatus.COMPLETED, truck=self.truck, excavator=self.excavator, **kwargs):
+            at = start + timedelta(minutes=minute)
+            Trip.objects.create(
+                truck=truck, excavator=excavator, rock_type=rock, dump_point=dump, volume_m3='45.50',
+                status=status, loaded_at=at, completed_at=at + timedelta(minutes=10)
+                if status == TripStatus.COMPLETED else None, **kwargs,
+            )
+
+        load(-1)
+        load(0)
+        load(20, actual_dump_point=crusher, assigned_dump_point=dump)
+        load(40, truck=moved, status=TripStatus.UNCONTROLLED)
+        load(55, truck=moved, excavator=other)
+        load(60, TripStatus.CANCELLED)
+        load(118, TripStatus.LOADED_WAITING_UNLOAD, assigned_dump_point=crusher)
+        load(720, truck=moved)
+        stop = self.create_downtime(self.excavator, self.excavator_reason)
+        DowntimeEvent.objects.filter(pk=stop.pk).update(
+            started_at=start - timedelta(minutes=10), ended_at=start + timedelta(minutes=5),
+        )
+        self.create_downtime(self.truck, self.truck_reason)
+        with patch('django.utils.timezone.now', return_value=start + timedelta(hours=2)):
+            card = self.excavator_detail(self.excavator)
+        report = card['shift_report']['excavator_shift']
+        self.assertEqual(card['shift_output'], {'dispatched_count': 4, 'volume_m3': '182'})
+        self.assertEqual(report['volume'], card['shift_output']['volume_m3'])
+        self.assertEqual(len(report['trips']), 4)
+        self.assertEqual((report['completed'], report['in_transit']), (2, 1))
+        self.assertEqual(report['rocks'], [{'label': rock.name, 'count': 4, 'volume': '182'}])
+        self.assertEqual([row['truck'] for row in report['trucks']], ['8', '50'])
+        self.assertEqual([row['total'] for row in report['trucks']], [1, 3])
+        self.assertEqual([row['in_transit'] for row in report['trucks']], [0, 1])
+        self.assertEqual([row['completed'] for row in report['trucks']], [0, 2])
+        self.assertEqual([row['average'] for row in report['trucks']], ['', '10 мин'])
+        self.assertEqual(report['trucks'][1]['volume'], format_dispatcher_plan_number(Decimal('136.50')))
+        for column, point in enumerate(report['destinations']):
+            self.assertEqual(point['count'], sum(row['counts'][column] for row in report['trucks']))
+            self.assertEqual(report['trucks'][1]['counts'][column], {'Отвал': 1, 'ККД': 2}[point['label']])
+        self.assertEqual([row['destination'] for row in report['trips']], ['ККД', 'Отвал', 'ККД', 'Отвал'])
+        self.assertTrue(report['trips'][0]['loaded'].endswith('08:58'))
+        self.assertEqual(report['trips'][0]['unloaded'], '')
+        self.assertEqual(report['trips'][2]['assigned'], 'Отвал')
+        self.assertEqual(report['trips'][2]['duration'], '10 мин')
+        self.assertEqual([row['seconds'] for row in report['downtimes']['rows']], [300])
+
+    def test_excavator_group_details_are_complete_and_do_not_invent_manual_trip_durations(self):
+        night = timezone.localtime().replace(hour=19, minute=0, second=0, microsecond=0)
+        crusher = DumpPoint.objects.create(name='ККД')
+        rock = RockType.objects.create(name='Руда')
+        loads = [
+            Trip(
+                truck=self.truck, excavator=self.excavator, rock_type=rock, dump_point=crusher,
+                status=TripStatus.COMPLETED, volume_m3='20', loaded_at=night + timedelta(minutes=i),
+                completed_at=night + timedelta(minutes=i + 12),
+            )
+            for i in range(201)
+        ]
+        Trip.objects.bulk_create(loads)
+        manual = Trip.objects.create(
+            truck=self.truck, excavator=self.excavator, rock_type=rock, dump_point=crusher,
+            status=TripStatus.COMPLETED, volume_m3='20', completed_at=night + timedelta(hours=8),
+        )
+        Trip.objects.filter(pk=manual.pk).update(created_at=manual.completed_at)
+        with self.assertNumQueries(2):
+            report = dispatcher_excavator_report(
+                self.excavator, Trip.objects.all(), start=night, end=night + timedelta(hours=12),
+                now=night + timedelta(hours=9), open_shifts={}, format_number=format_dispatcher_plan_number,
+                plan={'has_plan': True, 'value': Decimal('4000'), 'fact_value': Decimal('4040')},
+            )
+        self.assertEqual((len(report['trips']), report['trucks'][0]['total']), (202, 202))
+        self.assertEqual(report['trucks'][0]['average'], '12 мин')
+        self.assertTrue(report['trips'][0]['recorded_only'])
+        self.assertTrue(report['trips'][0]['loaded'].endswith('03:00'))
+        self.assertEqual(report['trips'][0]['duration'], '')
+        self.assertEqual((report['over_plan'], report['plan_gap']), (True, '40'))
+
+    def test_unstaffed_load_remains_counted_after_the_in_transit_indicator_expires(self):
+        start = timezone.localtime().replace(hour=7, minute=0, second=0, microsecond=0)
+        trip = Trip.objects.create(
+            truck=self.truck, excavator=self.excavator, rock_type=RockType.objects.create(name='Руда'),
+            dump_point=DumpPoint.objects.create(name='Отвал'), loaded_at=start, status=TripStatus.LOADED_WAITING_UNLOAD,
+        )
+        for minutes, shifts, moving in [(4, {}, True), (5, {}, False), (10, {self.truck.pk: True}, True)]:
+            with self.subTest(minutes=minutes):
+                report = dispatcher_excavator_report(
+                    self.excavator, Trip.objects.filter(pk=trip.pk), start=start, end=start + timedelta(hours=12),
+                    now=start + timedelta(minutes=minutes), open_shifts=shifts, plan=None,
+                    format_number=format_dispatcher_plan_number,
+                )
+                self.assertEqual(report['trucks'][0]['total'], 1)
+                self.assertEqual(report['trips'][0]['moving'], moving)
+                self.assertEqual(report['in_transit'], int(moving))
+                self.assertEqual(report['completed'], 0)
+
+    def test_garage_excavator_has_empty_shift_without_changing_truck_report(self):
+        empty = Equipment.objects.create(equipment_type=self.excavator_type, garage_number='99')
+        card = self.excavator_detail(empty, 'equipment')
+        report = card['shift_report']['excavator_shift']
+        self.assertEqual((report['trucks'], report['destinations'], report['trips']), ([], [], []))
+        self.assertEqual(report['volume'], '0')
+        truck = self.excavator_detail(self.truck, 'equipment')
+        self.assertIn('truck_shift', truck['shift_report'])
+        self.assertNotIn('excavator_shift', truck['shift_report'])
 
     def test_dispatcher_closes_downtime_from_matching_excavator_and_truck_cards(self):
         for equipment, reason in (

@@ -300,6 +300,7 @@
         });
 
         var truckShiftPanel = document.querySelector("[data-gd-truck-shift]");
+        var excavatorPanel = global.createDispatcherExcavatorReport && global.createDispatcherExcavatorReport(detailLayer);
         var detailShiftControls = document.querySelector("[data-gd-detail-shift-controls]");
 
         var truckDialog = truckShiftPanel && truckShiftPanel.querySelector("dialog");
@@ -562,7 +563,12 @@
         }
 
         function renderDetailShiftReport(report, plan) {
-            if (renderTruckShiftReport(report.truck_shift, plan)) {
+            var truckVisible = renderTruckShiftReport(report.truck_shift, plan);
+            var excavatorVisible = excavatorPanel && excavatorPanel.render(report.excavator_shift, plan);
+            if (excavatorVisible && detailShiftControls) {
+                detailShiftControls.open = Boolean(detailShiftAlert && !detailShiftAlert.hidden);
+            }
+            if (truckVisible || excavatorVisible) {
                 if (detailShiftReport) detailShiftReport.hidden = true;
             } else {
                 detailCharts.renderShiftReport(report);
@@ -604,6 +610,7 @@
             if (detailList) detailList.innerHTML = "";
             if (detailShiftReport) detailShiftReport.hidden = true;
             renderTruckShiftReport(null);
+            if (excavatorPanel) excavatorPanel.render(null);
             if (detailMeta) detailMeta.textContent = "";
             if (detailPlanBox) detailPlanBox.hidden = true;
             if (detailShiftBox) detailShiftBox.hidden = true;
@@ -1499,6 +1506,7 @@
         }
 
         function closeEquipmentCard() {
+            if (excavatorPanel) excavatorPanel.render(null);
             if (truckDialog && truckDialog.open) truckDialog.close();
             closeCancelTripForm();
             detailRequestToken += 1;
@@ -1613,7 +1621,8 @@
         });
 
         document.addEventListener("keydown", function (event) {
-            if (event.key === "Escape" && !(truckDialog && truckDialog.open)) closeEquipmentCard();
+            if (event.key === "Escape" && !(truckDialog && truckDialog.open) &&
+                !(excavatorPanel && excavatorPanel.dialog.open)) closeEquipmentCard();
         });
 
 

@@ -26,6 +26,7 @@ const CORE_ASSETS = [
   "/static/js/dispatcher-transport-v1.js",
   "/static/js/dispatcher-detail-settings-v1.js",
   "/static/js/dispatcher-detail-charts-v1.js",
+  "/static/js/dispatcher-excavator-report-v1.js",
   "/static/js/dispatcher-detail-v1.js",
   "/static/js/dispatcher-equipment-card-trigger-v1.js",
   "/static/js/dispatcher-equipment-search-v1.js",
