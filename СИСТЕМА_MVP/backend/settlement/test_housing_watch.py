@@ -1482,7 +1482,9 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         book = load_workbook(BytesIO(b''.join(response.streaming_content)))
         self.addCleanup(book.close)
         self.assertEqual(book['КИС 5']['P5'].value.date().isoformat(), data['end'])
-        self.assertEqual(book['КИС 5']['R5'].value, 'На продлении')
+        self.assertEqual(book['КИС 5']['R5'].value, f"На продлении по {review['rows'][0]['ends_on']:%d.%m.%Y}")
+        self.assertEqual(book['КИС 5']['J5'].fill.fgColor.rgb, 'FFFFEB72')
+        self.assertEqual(book['КИС 5']['J5'].alignment.horizontal, 'left')
         self.assertIsNone(book['КИС 5']['P6'].value)
         self.assertEqual(self.client.post(url, data).status_code, 400)
         data['revision'] = review['revision']
@@ -1490,6 +1492,99 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual(self.client.get(reverse('settlement_map'), {'mode': 'next'}).context['listed_extension_ids'],
                          [employee.pk])
         self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)
+
+    def test_abk_extension_marks_only_the_extended_watch_even_when_both_rows_name_the_same_person(self):
+        from .current_housing_import import parse_current_housing_workbook
+
+        employee = self.stay.resident.employee
+        EmployeeBedOccupancy._base_manager.filter(pk=self.stay.pk).update(assignment_type='permanent')
+        board = self.create_board()
+        board.arrival_from = self.today - timedelta(days=1)
+        board.arrival_until = self.today
+        board.save()
+        through = self.today + timedelta(days=7)
+        self.extension_upload(board, [[employee.full_name, through, 'согласован', employee.personnel_number]])
+        board.refresh_from_db()
+        first, second = [bed.stable_id for bed in self.beds[:2]]
+        board.beds = {first: {'employee': employee.pk, 'shift': 'day'}}
+        board.save()
+        active = self._activate(board)
+
+        def check(mode, home_row):
+            with self.subTest(mode=mode, home_row=home_row):
+                result = self.client.get(reverse('settlement_current_housing_export'), {'mode': mode})
+                payload = b''.join(result.streaming_content)
+                book = load_workbook(BytesIO(payload))
+                self.addCleanup(book.close)
+                sheet = book['КИС 5']
+                extended, home = sheet['J3'], sheet[f'J{home_row}']
+                self.assertEqual((extended.value, home.value), (employee.full_name, employee.full_name))
+                self.assertEqual((extended.alignment.horizontal, home.alignment.horizontal), ('right', 'left'))
+                self.assertEqual(extended.fill.fgColor.rgb, 'FFFFEB72')
+                self.assertEqual(sheet['R3'].fill.fgColor.rgb, extended.fill.fgColor.rgb)
+                self.assertEqual(sheet['R3'].value, f'На продлении по {through:%d.%m.%Y}')
+                self.assertEqual(extended.comment.text, sheet['R3'].value)
+                self.assertEqual(home.fill.fgColor.rgb, 'FFF8CBAD')
+                self.assertIsNone(home.comment)
+                self.assertNotIn('продлении', sheet[f'R{home_row}'].value or '')
+                self.assertEqual(sheet['P3'].value is None, mode in ('return', 'next'))
+                self.assertIsNone(sheet[f'P{home_row}'].value)
+                rows = parse_current_housing_workbook(payload)
+                expected_bed = '01А-2' if mode == 'next' else '01А-1'
+                self.assertEqual([(r.name, r.bed_label, r.interwatch) for r in rows],
+                                 [(employee.full_name, expected_bed, False)])
+
+        check('current', 4)
+        check('return', 4)
+        self._reuse_layout(active)
+        draft = HousingPreparation.objects.get(state='draft')
+        draft.beds = {second: {'employee': employee.pk, 'shift': 'night'}}
+        draft.save()
+        stays = list(EmployeeBedOccupancy.objects.values())
+        for mode in ('current', 'watch', 'next'):
+            check(mode, 6)
+        self.assertEqual(list(EmployeeBedOccupancy.objects.values()), stays)
+        for plan in (active, draft):
+            self.assertEqual(HousingPreparation.objects.get(pk=plan.pk).beds, plan.beds)
+
+    def test_abk_compact_sheet_shows_draft_period_and_missing_date_from_either_tab(self):
+        board = self.create_board()
+        room = PhysicalRoom.objects.create(
+            dormitory=Dormitory.objects.create(number='6'), floor=1, number=1, capacity=6,
+            transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
+            corridor_side='left', side_position=1, sex_restriction='male_only',
+        )
+        original = self.stay.resident.employee
+        people = [self.person, self.unnumbered, original]
+        for index, person in enumerate(people, 1):
+            bed = PhysicalBed.objects.create(room=room, stable_id=f'KIS6-F1-R01-A{index}', block='A', position=index)
+            board.beds[bed.stable_id] = {'employee': person.pk, 'shift': 'day'}
+        board.save()
+        start = board.arrival_until
+        end = start + timedelta(days=8)
+        self.extension_upload(board, [
+            [self.person.full_name, f'{start:%d.%m.%Y} – {end:%d.%m.%Y}', 'согласован', self.person.personnel_number],
+            [self.unnumbered.full_name, '', 'согласован', self.unnumbered.personnel_number],
+            [original.full_name, end, 'не согласован', original.personnel_number],
+        ])
+        for mode in ('current', 'next'):
+            with self.subTest(mode=mode):
+                result = self.client.get(reverse('settlement_current_housing_export'), {'mode': mode})
+                book = load_workbook(BytesIO(b''.join(result.streaming_content)))
+                self.addCleanup(book.close)
+                sheet = book['КИС 6']
+                self.assertEqual(sheet['P3'].value, f'На продлении с {start:%d.%m.%Y} по {end:%d.%m.%Y}')
+                self.assertEqual(sheet['P5'].value, 'На продлении, дата окончания не указана')
+                self.assertIsNone(sheet['N5'].value)
+                self.assertIsNone(sheet['P7'].value)
+                self.assertEqual(sheet['H7'].fill.fgColor.rgb, 'FFF8CBAD')
+                for row in (3, 5):
+                    self.assertEqual(sheet[f'H{row}'].fill.fgColor.rgb, 'FFFFEB72')
+                    self.assertEqual(sheet[f'P{row}'].fill.fgColor.rgb, 'FFFFEB72')
+                    self.assertEqual(sheet[f'H{row}'].comment.text, sheet[f'P{row}'].value)
+                for col, expected in (('M', start), ('N', end)):
+                    value = sheet[f'{col}3'].value
+                    self.assertEqual(value and value.date(), expected if mode == 'next' else None)
 
     def test_add_extension_preserves_excel_and_blocks_duplicates_and_absences(self):
         board = self.create_board()

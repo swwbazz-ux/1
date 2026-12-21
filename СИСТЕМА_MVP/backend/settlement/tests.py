@@ -9694,6 +9694,9 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
             self.assertIsNone(unassigned.json()['employee']['stay_period'])
 
     def test_map_marks_only_occupied_beds_with_current_approved_extensions(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+
         work_date = timezone.localdate(self.moment)
         watch = WatchPeriod.objects.create(
             name='Вахта для проверки продления', starts_on=work_date,
@@ -9702,8 +9705,9 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
         cycle = RotationCollectionCycle.objects.create(
             name='Сбор для проверки продления', target_watch_period=watch, response_deadline=self.moment,
         )
+        checkout = self.moment + timedelta(days=3)
         occupancies = [
-            self.create_occupancy(index, starts_at=self.moment - timedelta(days=2))
+            self.create_occupancy(index, starts_at=self.moment - timedelta(days=2), ends_at=checkout)
             for index in range(3)
         ]
         for index, decision, offset in (
@@ -9730,6 +9734,13 @@ class ClerkMapEffectiveOccupancyTests(TestCase):
                 [_occupancy_response(occupancy)['occupancy']['on_extension'] for occupancy in occupancies],
                 [True, False, False],
             )
+            response = self.client.get(reverse('settlement_current_housing_export'))
+            book = load_workbook(BytesIO(b''.join(response.streaming_content)))
+            self.addCleanup(book.close)
+            sheet = book['КИС 5']
+            self.assertEqual([cell.coordinate for cell in sheet['J'] if cell.fill.fgColor.rgb == 'FFFFEB72'], ['J3'])
+            self.assertEqual(sheet['R3'].value, 'На продлении с 04.08.2026 по 05.08.2026')
+            self.assertEqual(sheet['P3'].value.date(), timezone.localdate(checkout))
 
         with mock.patch('settlement.views.timezone.now', return_value=self.moment + timedelta(days=1)):
             self.assertNotContains(self.client.get(reverse('settlement_map')), 'data-on-extension="true"')

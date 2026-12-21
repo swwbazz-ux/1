@@ -8,7 +8,7 @@ from core.production_time import business_localtime
 from references.models import Dormitory
 
 from .bed_availability import active_prepared_bed_ids, active_reserved_bed_ids
-from .housing_abk_excel import BedRow, build_abk_workbook
+from .housing_abk_excel import BedRow, ExtensionPeriod, build_abk_workbook
 from .intervals import occupancy_interval
 from .models import PhysicalBed, PhysicalRoom
 
@@ -169,45 +169,52 @@ def _bed_label(room, bed):
     return f'{room.number:02d}{block}-{bed.position}'
 
 
+def _extension_periods(listed, cases=None):
+    periods = {
+        employee: ExtensionPeriod(case.extension_start, case.extension_end)
+        for employee, case in (cases or {}).items()
+    }
+    for row in listed:
+        employee = row['person']['id']
+        if row['ends_on'] or employee not in periods:
+            periods[employee] = ExtensionPeriod(row['starts_on'], row['ends_on'])
+    return periods
+
+
 def _plan_row(place, extensions, *, carried=False, selected=False, unconfirmed=False):
     if not getattr(place, 'active_occupancy', None):
         return BedRow(status='Свободно')
     employee = place.active_occupancy.resident.employee_id
-    extension = extensions.get(employee) if selected else None
+    extension = extensions.get(employee)
     status = 'Прежнее место' if carried else 'Запланировано'
-    if extension:
-        status = 'На продлении'
     return BedRow(
         status=status, name=place.occupant_name, personnel=place.personnel_number,
         shift={'День': 'день', 'Ночь': 'ночь'}.get(place.shift_label, ''),
         equipment=place.tooltip_work_label.removeprefix('По плану: ') if employee else '',
         position=place.position_label, organization=place.organization or 'Копперс',
-        starts=extension['starts_on'] if extension else None, ends=extension['ends_on'] if extension else None,
-        comment=status if selected and (extension or carried or unconfirmed) else '',
+        starts=extension.starts if selected and extension else None,
+        ends=extension.ends if selected and extension else None,
+        comment=status if selected and (carried or unconfirmed) else '', extension=extension,
     )
 
 
-def _current_row(bed, extensions, cases, *, selected, prepared, reserved):
+def _current_row(bed, extensions, *, selected, prepared, reserved):
     if bed.active_occupancy:
         stay = bed.active_occupancy
         resident = stay.resident
-        extension = extensions.get(resident.employee_id) if selected else None
-        case = cases.get(resident.employee_id) if selected else None
+        extension = extensions.get(resident.employee_id)
         start, end = occupancy_interval(stay)
-        through = extension['ends_on'] if extension else None
-        if not through and case:
-            through = case.extension_end
+        through = extension.ends if extension else None
         ends = business_localtime(end).replace(tzinfo=None) if end else through
-        extended = bool(extension or case)
         return BedRow(
-            status='На продлении' if extended else 'Занято', name=bed.occupant_name,
+            status='Занято', name=bed.occupant_name,
             shift={'День': 'день', 'Ночь': 'ночь'}.get(bed.shift_label, ''),
             equipment=bed.work_label if bed.work_caption == 'Техника' and bed.work_label != 'Не указано' else '',
             position=bed.position_label if resident.employee_id else resident.position_title,
             organization=resident.organization or 'Копперс',
             starts=business_localtime(start).replace(tzinfo=None) if selected else None,
             ends=ends if selected else None, personnel=bed.personnel_number,
-            assignment=bed.assignment_type_label, comment='На продлении' if extended else '',
+            assignment=bed.assignment_type_label, extension=extension,
         )
     if plan := _planned_place(bed, None):
         return _plan_row(plan, extensions, selected=selected, unconfirmed=True)
@@ -218,7 +225,7 @@ def _current_row(bed, extensions, cases, *, selected, prepared, reserved):
     return BedRow(status='Свободно')
 
 
-def build_current_housing_export(rooms, moment, *, context, mode, listed, cases):
+def build_current_housing_export(rooms, moment, *, context, mode, active_listed, draft_listed, cases):
     future_selected = mode in ('next', 'return')
     active, draft = context['active'], context['draft']
     future = draft or context['returning']
@@ -234,7 +241,9 @@ def build_current_housing_export(rooms, moment, *, context, mode, listed, cases)
     bed_ids = [bed.pk for room in rooms for bed in room.beds.all()]
     prepared = active_prepared_bed_ids(bed_ids=bed_ids, moment=moment)
     reserved = active_reserved_bed_ids(bed_ids=bed_ids)
-    extensions = {row['person']['id']: row for row in listed}
+    # A person can also have a permanent place on the other watch. Never share its extension flag.
+    active_extensions = _extension_periods(active_listed, cases)
+    draft_extensions = _extension_periods(draft_listed)
     buildings = {}
     transferred = PhysicalRoom.TransferStatus.TRANSFERRED
     for room in sorted(rooms, key=lambda r: (r.dormitory.number, r.transfer_status != transferred, r.number)):
@@ -248,13 +257,13 @@ def build_current_housing_export(rooms, moment, *, context, mode, listed, cases)
                 current = incoming = BedRow(status='Недоступно', comment='Недоступно')
             else:
                 if mode == 'watch':
-                    current = _plan_row(bed.prepared_map_bed, extensions, selected=True)
+                    current = _plan_row(bed.prepared_map_bed, active_extensions, selected=True)
                 else:
-                    current = _current_row(bed, extensions, cases, selected=not future_selected,
+                    current = _current_row(bed, active_extensions, selected=not future_selected,
                                            prepared=prepared, reserved=reserved)
                 if future and (draft or future.beds):
                     place = bed.prepared_map_bed if future_selected else bed.other_watch_place
-                    incoming = _plan_row(place, extensions, selected=future_selected, carried=not draft)
+                    incoming = _plan_row(place, draft_extensions, selected=future_selected, carried=not draft)
                 else:
                     incoming = BedRow()
             rows.append((_bed_label(room, bed), (incoming, current) if future_first else (current, incoming)))

@@ -13,6 +13,18 @@ from openpyxl.worksheet.page import PageMargins
 
 
 @dataclass(frozen=True)
+class ExtensionPeriod:
+    starts: date | None
+    ends: date | None
+
+    @property
+    def label(self):
+        start = f' с {self.starts:%d.%m.%Y}' if self.starts else ''
+        end = f' по {self.ends:%d.%m.%Y}' if self.ends else ', дата окончания не указана'
+        return f'На продлении{start}{end}'
+
+
+@dataclass(frozen=True)
 class BedRow:
     status: str = ''
     name: str = ''
@@ -25,6 +37,7 @@ class BedRow:
     comment: str = ''
     personnel: str = ''
     assignment: str = ''
+    extension: ExtensionPeriod | None = None
 
 
 # Widths in Excel character units, starting at B. The two forms differ by H:I.
@@ -50,6 +63,7 @@ _LEFT = Alignment(horizontal='left', vertical='center', wrap_text=True)
 _RIGHT = Alignment(horizontal='right', vertical='center', wrap_text=True)
 # The sample uses Office 2013 accents. openpyxl's default Office theme uses different colors.
 _PEACH = PatternFill('solid', fgColor='FFF8CBAD')
+_YELLOW = PatternFill('solid', fgColor='FFFFEB72')
 _GREEN = PatternFill('solid', fgColor='FFC5E0B4')
 _WHITE = PatternFill('solid', fgColor='FFFFFFFF')
 _GREY = PatternFill('solid', fgColor='FFD9D9D9')
@@ -115,25 +129,33 @@ def _bed_line(sheet, row, name, bed, floor, entry, watch, name_alignment, select
     # D:G in the sample are an earlier period. Do not copy archived stays into this report.
     vacant = entry.status == 'Свободно'
     occupant = 'СВОБОДНО' if vacant else entry.name
+    note = entry.extension.label if entry.extension else entry.comment
     values = [bed, entry.organization, None, None, None]
     if name == 10:
         values.extend((None, None))
     values.extend((occupant, entry.shift, entry.equipment, entry.position, entry.organization,
-                   entry.starts, entry.ends, None, entry.comment))
+                   entry.starts, entry.ends, None, note))
     for col, value in enumerate(values, 3):
         fill = _WHITE if col == name + 8 else _GREEN if col >= name + 4 else _PEACH
+        if entry.extension and col in (name, name + 8):
+            fill = _YELLOW
         cell = _write(sheet, row, col, value, _GREY if unavailable else fill,
                       font=_BOLD if col == 3 or (col == name and vacant) else _NORMAL,
                       alignment=name_alignment if col == name else _CENTER)
+        if entry.extension and col == name:
+            # Keep the name usable for matching and show the period without horizontal scrolling.
+            cell.comment = Comment(note, 'Делопроизводитель', width=290, height=65)
         if col in (5, 6, name + 5, name + 6):
             cell.number_format = 'dd"."mm'
     _term(sheet, row, 7)
     _term(sheet, row, name + 7)
     # Keep the watch marker on the same row when a workbook is edited or filtered.
-    details = ('Основная' if selected else 'Справочная', watch, floor, entry.status, entry.assignment, entry.personnel)
+    status = 'На продлении' if entry.extension else entry.status
+    details = ('Основная' if selected else 'Справочная', watch, floor, status, entry.assignment, entry.personnel)
     for col, value in enumerate(details, name + 10):
         _write(sheet, row, col, value, _WHITE)
     sheet.row_dimensions[row].height = 90 if name == 8 else 85.5
+
 
 def _places(number):
     word = 'мест'

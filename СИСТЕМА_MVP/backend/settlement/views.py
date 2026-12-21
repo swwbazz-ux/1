@@ -1767,13 +1767,21 @@ def settlement_current_housing_export_view(request, *, export_format='xlsx'):
             as_attachment=True,
             filename=f'{filename}.docx',
         )
-    cases = _attach_occupancy_view(rooms, moment) if mode != 'watch' else {}
+    today = production_work_date(moment)
+    if mode == 'watch':
+        cases = approved_watch_extensions_on(
+            today, employee_ids={seat['employee'] for seat in draft.beds.values() if seat.get('employee')},
+        )
+    else:
+        cases = _attach_occupancy_view(rooms, moment)
     if mode in ('next', 'return') and context['saved']:
         attach_current_plan(rooms, context['saved'], place_attribute='other_watch_place')
-    selected = {'next': context['draft'], 'return': None}.get(mode, context['active'])
-    listed, _ = _watch_extension_people(selected, production_work_date(moment))
+    active_listed, _ = _watch_extension_people(context['active'], today)
+    draft_listed, _ = _watch_extension_people(context['draft'], today)
     return FileResponse(
-        build_current_housing_export(rooms, moment, context=context, mode=mode, listed=listed, cases=cases),
+        build_current_housing_export(
+            rooms, moment, context=context, mode=mode, active_listed=active_listed, draft_listed=draft_listed, cases=cases,
+        ),
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         as_attachment=True,
         filename=f'{filename}.xlsx',
