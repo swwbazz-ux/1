@@ -25,7 +25,7 @@ from shifts.models import WatchPeriod
 from users.models import DeputySeat, Employee, EmployeeAccess, PersonnelPosition, Role, WatchComposition, WorkSchedule
 from users.schedule_watches import SCHEDULE_DESIGNATIONS
 
-from .housing_preparation import activate_preparation, preparation_watch_people
+from .housing_preparation import _legacy_layout, activate_preparation, preparation_watch_people
 from .housing_watch import operator_plan, watch_slots, watch_title
 from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementWatchTemplate, WatchHousingPlan
 from .preparation_import import preparation_import_storage, preparation_queue
@@ -1990,6 +1990,61 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
             **form.initial, 'watch_revision': form.fields['watch_revision'].initial, 'previous_id': active.pk,
             'arrival_from': day, 'arrival_until': day + timedelta(days=1), **changes,
         }, follow=True)
+
+    def test_first_return_preserves_old_place_after_later_relocation(self):
+        board = self.create_board()
+        first, second, third = [bed.stable_id for bed in self.beds]
+        board.arrival_until = production_work_date()
+        board.arrival_from = board.arrival_until - timedelta(days=1)
+        board.beds = {second: {'employee': self.person.pk, 'shift': 'night'}}
+        board.save()
+        EmployeeBedOccupancy._base_manager.filter(pk=self.stay.pk).update(ends_at=self.moment + timedelta(days=3))
+        active = self._activate(board)
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        url = reverse('settlement_occupancy_create')
+        data = {
+            'action': 'relocate', 'occupancy_id': self.stay.pk, 'bed_stable_id': third,
+            'assignment_type': self.stay.assignment_type,
+        }
+        warning = self.client.post(url, data, content_type='application/json').json()
+        self.assertEqual(warning['code'], 'settlement.manual.shift_unconfirmed')
+        moved = self.client.post(url, {**data, 'category_exception': warning['category_exception']},
+                                 content_type='application/json')
+        self.assertEqual(moved.status_code, 201, moved.json())
+        self._reuse_layout(active)
+        draft = HousingPreparation.objects.get(state='draft')
+        self.assertEqual(draft.incoming_watch_seat, 'a')
+        self.assertEqual(draft.beds, {
+            first: {'employee': self.stay.resident.employee_id, 'shift': '', 'carried': True},
+        })
+        self.assertEqual(EmployeeBedOccupancy.objects.get(resident=self.stay.resident).physical_bed, self.beds[2])
+        active.refresh_from_db()
+        self.assertEqual(set(active.beds), {second})
+
+    def test_legacy_turnover_uses_only_the_interval_immediately_before_the_cut(self):
+        board = self.create_board()
+        board.activated_at = self.moment
+        first, second, third = [bed.stable_id for bed in self.beds]
+        prior = self.stay
+        for bed, at in zip(self.beds[1:], (self.moment - timedelta(hours=1), self.moment)):
+            successor = EmployeeBedOccupancy.objects.create(
+                resident=prior.resident, physical_bed=bed, assignment_type=prior.assignment_type,
+                settled_by=self.access.employee, starts_at=at,
+            )
+            EmployeeBedOccupancy._base_manager.filter(pk=prior.pk).update(
+                terminated_at=at, replaced_by_occupancy=successor,
+            )
+            prior = successor
+        self.assertEqual(set(_legacy_layout(board)), {second})
+        board.activated_at += timedelta(microseconds=1)
+        self.assertEqual(set(_legacy_layout(board)), {third})
+        board.activated_at -= timedelta(hours=2)
+        self.assertEqual(set(_legacy_layout(board)), {first})
+        EmployeeBedOccupancy._base_manager.filter(pk=self.stay.pk).update(
+            replaced_by_occupancy=None, terminated_at=None,
+            ends_at=board.activated_at - timedelta(microseconds=1),
+        )
+        self.assertEqual(_legacy_layout(board), {})
 
     def test_turnover_keeps_both_layouts_and_checks_in_each_watch_once(self):
         board = self.create_board()
