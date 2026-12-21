@@ -1275,7 +1275,8 @@ def _housing_work_by_resident(residents, occupancies, moment):
                 shift_source = f'до выезда {business_localtime(change.checkout_at):%d.%m.%Y %H:%M}'
             elif change.watch_period_id:
                 shift_source = 'назначение на вахту'
-            work.update(shift_label=shift, tooltip_shift_label=f'{shift} · {shift_source}')
+            work.update(shift_label=shift, tooltip_shift_label=f'{shift} · {shift_source}',
+                        shift_effective_on=change.effective_on.isoformat())
         if resident.employee_id:
             work.update(resident_profile_labels(resident.employee))
         else:
@@ -1712,6 +1713,7 @@ def settlement_map_assignments(request):
         'beds': {
             str(bed.active_occupancy.pk): {
                 'shiftLabel': bed.shift_label, 'tooltipShiftLabel': bed.tooltip_shift_label,
+                'shiftEffectiveOn': getattr(bed, 'shift_effective_on', ''),
                 'categoryLabel': bed.category_label, 'jobLabel': bed.position_label,
                 'workCaption': bed.work_caption, 'workLabel': bed.work_label, 'tooltipWorkLabel': bed.tooltip_work_label,
                 'assignmentWarning': bed.assignment_warning, 'categoryException': bed.category_exception,
@@ -2898,6 +2900,7 @@ def _resident_stay_fields(occupancy, *, editable=False):
             'end': business_localtime(occupancy.ends_at).isoformat(timespec='minutes')[:16] if occupancy.ends_at else '',
             'end_editable': occupancy.assignment_type != EmployeeBedOccupancy.AssignmentType.TEMPORARY_UNAPPROVED,
             'end_required': occupancy.assignment_type == EmployeeBedOccupancy.AssignmentType.TEMPORARY,
+            'checkout_reason_required': occupancy.assignment_type == EmployeeBedOccupancy.AssignmentType.TEMPORARY_UNAPPROVED,
         }
     return fields
 
@@ -2948,6 +2951,22 @@ def _resident_card_payload(resident):
     }
 
 
+def _record_completed_stay(board, occupancy):
+    # A manually settled resident may still have an unlinked plan seat. Retain
+    # the plan as history without offering that person for check-in again.
+    if not board:
+        return None
+    seat = board.beds.get(occupancy.physical_bed.stable_id)
+    if seat and not seat.get('watch_stay') and (
+        (occupancy.resident.employee_id and seat.get('employee') == occupancy.resident.employee_id)
+        or seat.get('external_resident') == occupancy.resident_id
+    ):
+        seat['watch_stay'] = occupancy.pk
+        board.revision += 1
+        board.save(update_fields=['beds', 'revision'])
+    return board.revision
+
+
 @require_http_methods(['GET', 'POST'])
 @never_cache
 def settlement_resident_detail_view(request, resident_id):
@@ -2958,11 +2977,19 @@ def settlement_resident_detail_view(request, resident_id):
     ).filter(pk=resident_id).first()
     if resident is None:
         return JsonResponse({'ok': False, 'error': 'Карточка жильца не найдена.'}, status=404)
+    checked_out = None
     if request.method == 'POST':
         try:
             payload = _external_resident_request_payload(request)
             revision = payload.pop('revision', None)
             stay = payload.pop('stay', None)
+            checkout = payload.pop('checkout', None)
+            if checkout is not None and (
+                not isinstance(stay, dict) or not isinstance(checkout, dict)
+                or set(checkout) != {'at', 'reason', 'confirmed'} or checkout['confirmed'] is not True
+                or not isinstance(checkout['at'], str) or not isinstance(checkout['reason'], str)
+            ):
+                raise ValidationError('Укажите время выезда и подтвердите освобождение койки.')
             watch_shift = payload.pop('watch_shift', None)
             if watch_shift is not None:
                 if (
@@ -2995,6 +3022,11 @@ def settlement_resident_detail_view(request, resident_id):
                     raise ValidationError(f'{fields[key].label}. {error.messages[0]}') from error
             control = _settlement_write_control_context(request)
             with transaction.atomic():
+                if checkout is not None:
+                    lock_settlement_write_lease(control_context=control, using='default')
+                    board = HousingPreparation.objects.select_for_update().filter(
+                        state=HousingPreparation.State.ACTIVE,
+                    ).first()
                 if stay is not None:
                     if (
                         not isinstance(stay, dict) or set(stay) != {'occupancy_id', 'version', 'start', 'end'}
@@ -3010,6 +3042,15 @@ def settlement_resident_detail_view(request, resident_id):
                 resident = update_resident_card(
                     resident_id=resident.pk, expected_revision=revision, control_context=control, watch_shift=watch_shift, **updates,
                 )
+                if checkout is not None:
+                    occupancy = release_resident_from_bed(
+                        occupancy_id=stay['occupancy_id'], control_context=control,
+                        actual_end=checkout['at'], reason=checkout['reason'],
+                    )
+                    checked_out = {
+                        'at': business_localtime(occupancy.terminated_at).strftime('%d.%m.%Y %H:%M'),
+                        'board_revision': _record_completed_stay(board, occupancy),
+                    }
         except ValidationError as error:
             _, code = _validation_error_details(error)
             code = code or ''
@@ -3021,7 +3062,10 @@ def settlement_resident_detail_view(request, resident_id):
                 'settlement.bed.interval_overlap', 'settlement.employee.interval_overlap',
             ) else 400
             return JsonResponse({'ok': False, 'error': ' '.join(error.messages)}, status=status)
-    return JsonResponse({'ok': True, 'resident': _resident_card_payload(resident)})
+    card = _resident_card_payload(resident)
+    if checked_out:
+        card['checked_out'] = checked_out
+    return JsonResponse({'ok': True, 'resident': card})
 
 
 def _validation_error_details(error):

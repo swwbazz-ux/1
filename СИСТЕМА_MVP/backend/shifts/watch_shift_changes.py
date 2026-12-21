@@ -68,6 +68,24 @@ def _checkout_last_day(checkout_at):
     return production_work_date(checkout_at - timedelta(microseconds=1))
 
 
+def _arrival_dates(occupancy, work_date):
+    from settlement.models import HousingPreparation
+
+    if occupancy is None:
+        return ()
+    arrival = HousingPreparation.objects.filter(
+        state=HousingPreparation.State.ACTIVE, arrival_from__lte=work_date,
+    ).values_list('arrival_from', 'arrival_until').first()
+    return tuple(dict.fromkeys(arrival or ()))
+
+
+def _shift_start_limit(period, occupancy, arrival_dates):
+    if period:
+        return period.starts_on
+    # Stays may be entered several days after the watch actually started.
+    return arrival_dates[0] if arrival_dates else production_work_date(occupancy.starts_at)
+
+
 def _active_changes(work_date, *, moment=None):
     from settlement.models import EmployeeBedOccupancy
     from settlement.services import effective_occupancy_at_q
@@ -103,8 +121,13 @@ def _active_changes(work_date, *, moment=None):
         & (Q(watch_period__watch_composition__is_active=True) | Q(watch_period__watch_composition__isnull=True))
         & (Q(watch_period__watch_composition_id=F('effective_composition')) | ~Exists(assigned_period))
     )
-    until_checkout = Q(watch_period__isnull=True, checkout_at__gt=as_of) & Exists(housed)
-    until_move_out = Q(watch_period__isnull=True, checkout_at__isnull=True) & Exists(housed) & ~Exists(departed)
+    # A retrospective assignment can start before its stay was entered. It supplies
+    # a shift for those earlier work days, never a bed or an attendance record.
+    has_stay = Q(Exists(housed))
+    if work_date < production_work_date(moment):
+        has_stay |= Q(changed_at__gte=production_day_bounds(work_date)[1], effective_on__lte=work_date)
+    until_checkout = Q(watch_period__isnull=True, checkout_at__gt=as_of) & has_stay
+    until_move_out = Q(watch_period__isnull=True, checkout_at__isnull=True) & has_stay & ~Exists(departed)
     return changes.filter(
         calendar | until_checkout | until_move_out,
         employee__is_active=True, employee__status__in=EMPLOYEE_SHIFT_STATUSES,
@@ -116,6 +139,16 @@ def watch_shifts_on(work_date, *, employee_ids, moment=None):
     for change in _active_changes(work_date, moment=moment).filter(effective_on__lte=work_date, employee_id__in=employee_ids):
         result.setdefault(change.employee_id, change)
     return result
+
+
+def end_residence_shifts(employee_id, checkout, moment):
+    # Called under the employee and stay locks, before closing the current stay.
+    # A backdated checkout can precede changed_at, so the usual departure check
+    # alone would reactivate this assignment at the next check-in.
+    changes = _active_changes(production_work_date(moment), moment=moment).filter(
+        employee_id=employee_id, watch_period__isnull=True,
+    )
+    changes.update(checkout_at=checkout)
 
 
 def watch_shift_changes_for_display(work_date, *, brigades=None):
@@ -176,10 +209,15 @@ def watch_shift_editor(employee, work_date, *, occupancy=None, moment=None):
         latest and latest.effective_on > work_date and latest.watch_period_id in valid_ids
         and _active_changes(work_date, moment=moment).filter(pk=latest.pk).exists()
     )
+    arrival_dates = _arrival_dates(occupancy, work_date)
+    first_day = (min(option.starts_on for option in candidates) if candidates else
+                 _shift_start_limit(None, occupancy, arrival_dates))
     return {
         'watch_id': period.pk if period else None,
         'revision': latest.pk if latest else 0,
-        'min_date': work_date.isoformat(),
+        'min_date': first_day.isoformat(),
+        'work_date': work_date.isoformat(),
+        'arrival_dates': [day.isoformat() for day in arrival_dates if first_day <= day <= work_date],
         'until_move_out': while_housed,
         'until_checkout': {
             'end_date': _checkout_last_day(checkout_at).isoformat(),
@@ -189,6 +227,7 @@ def watch_shift_editor(employee, work_date, *, occupancy=None, moment=None):
             {
                 'id': option.pk,
                 'label': f'{option.name} ({option.starts_on:%d.%m.%Y} – {option.ends_on:%d.%m.%Y})',
+                'start_date': option.starts_on.isoformat(),
                 'end_date': option.ends_on.isoformat(),
                 'end_label': option.ends_on.strftime('%d.%m.%Y'),
             }
@@ -213,17 +252,24 @@ def save_watch_shift(*, employee, actor_access, watch_id, expected_revision, eff
     while_housed = not candidates and watch_id is None and occupancy is not None and checkout_at is None
     if not period and not checkout_at and not while_housed:
         raise ValidationError('Вахта или плановый выезд изменились. Откройте карточку заново.', code='watch_shift_stale')
-    if effective_on < today:
-        raise ValidationError('Выберите текущую или будущую дату начала смены.')
+    first_day = _shift_start_limit(period, occupancy, _arrival_dates(occupancy, today))
+    if effective_on < first_day:
+        raise ValidationError(f'Выберите дату начала смены не раньше {first_day:%d.%m.%Y}.')
     last_day = period.ends_on if period else (_checkout_last_day(checkout_at) if checkout_at else None)
     if last_day and effective_on > last_day:
         bound = 'планового выезда' if checkout_at else 'конца вахты'
-        raise ValidationError(f'Выберите дату с текущих производственных суток до {bound}.')
+        raise ValidationError(f'Выберите дату не позднее {last_day:%d.%m.%Y} (до {bound}).')
     if shift_type not in WORK_SHIFT_LABELS:
         raise ValidationError('Выберите «День» или «Ночь».')
     latest = _latest_watch_change(employee)
     if (latest.pk if latest else 0) != expected_revision:
         raise ValidationError('Смена уже изменена в другом окне. Откройте карточку заново.', code='watch_shift_stale')
+    if (effective_on < today and latest and latest.effective_on > today
+            and _active_changes(today, moment=now).filter(pk=latest.pk).exists()):
+        raise ValidationError(
+            f'С {latest.effective_on:%d.%m.%Y} уже запланирована смена «{WORK_SHIFT_LABELS[latest.shift_type]}». '
+            'Изменение задним числом отменило бы это назначение.'
+        )
     if latest and (latest.watch_period_id, latest.checkout_at, latest.effective_on, latest.shift_type) == (
         watch_id, checkout_at, effective_on, shift_type,
     ) and (not while_housed or _active_changes(today, moment=now).filter(pk=latest.pk).exists()):

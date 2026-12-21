@@ -6901,6 +6901,85 @@ class SettlementOccupancyWorkflowTests(TestCase):
         stale = self.client.post(url, data=data, content_type='application/json')
         self.assertEqual(stale.status_code, 409, stale.json())
 
+    def test_backdate_same_shift_to_active_arrival_before_stay_was_entered(self):
+        from settlement.models import HousingPreparation
+        from shifts.models import EmployeeWatchShiftChange
+        from shifts.watch_shift_changes import watch_shift_changes_for_display, watch_shifts_on
+
+        self.authenticate(self.client, self.clerk_access)
+        self.assertEqual(self.post_settle().status_code, 201)
+        occupancy = EmployeeBedOccupancy.objects.get(resident=self.candidate_resident)
+        models.QuerySet.update(
+            EmployeeBedOccupancy.objects.filter(pk=occupancy.pk),
+            ends_at=None, watch_period=None, cohort_member=None,
+        )
+        WatchPeriod.objects.filter(is_active=True).update(is_active=False)
+        today = production_work_date()
+        first, second = today - timedelta(days=8), today - timedelta(days=7)
+        for state, day in [('active', first), ('draft', today + timedelta(days=23)),
+                           ('archived', first - timedelta(days=30))]:
+            HousingPreparation.objects.create(
+                state=state, created_by=self.clerk_access, incoming_watch_seat='b', outgoing_watch_seat='a',
+                arrival_from=day, arrival_until=day + timedelta(days=1),
+                beds={occupancy.physical_bed.stable_id: {'employee': self.candidate.pk, 'shift': 'day'}},
+            )
+        stays = EmployeeBedOccupancy.objects.filter(resident=self.candidate_resident).values()
+        facts = EmployeeShift.objects.filter(employee=self.candidate).values()
+        before = list(stays), list(facts)
+        url = reverse('settlement_resident_detail', args=[self.candidate_resident.pk])
+        card = self.client.get(url).json()['resident']
+        editor = card['watch_shift_edit']
+        self.assertEqual(editor['min_date'], first.isoformat())
+        self.assertEqual(editor['work_date'], today.isoformat())
+        self.assertEqual(editor['arrival_dates'], [first.isoformat(), second.isoformat()])
+        self.assertTrue(editor['until_move_out'])
+        payload = {'revision': card['revision'], 'watch_shift': {
+            'watch_id': None, 'expected_revision': editor['revision'], 'shift_type': 'day',
+            'effective_on': (first - timedelta(days=1)).isoformat(),
+        }}
+        self.assertEqual(self.client.post(url, data=payload, content_type='application/json').status_code, 400)
+        self.assertFalse(EmployeeWatchShiftChange.objects.filter(employee=self.candidate).exists())
+        for day in (second, first):
+            payload['watch_shift']['effective_on'] = day.isoformat()
+            saved = self.client.post(url, data=payload, content_type='application/json')
+            self.assertEqual(saved.status_code, 200, saved.json())
+            card = self.client.get(url).json()['resident']
+            self.assertEqual(card['work_assignment']['shift_label'], 'День')
+            self.assertEqual(card['work_assignment']['shift_effective_on'], day.isoformat())
+            self.assertEqual(self.client.post(url, data=payload, content_type='application/json').status_code, 409)
+            payload['revision'] = card['revision']
+            payload['watch_shift']['expected_revision'] = card['watch_shift_edit']['revision']
+            change = watch_shifts_on(day, employee_ids=[self.candidate.pk])[self.candidate.pk]
+            self.assertEqual((change.shift_type, change.effective_on), ('day', day))
+            display = next(row for row in watch_shift_changes_for_display(today)
+                           if row['employee_id'] == self.candidate.pk)
+            self.assertEqual(display['effective_on'], day.strftime('%d.%m.%Y'))
+        self.assertEqual(watch_shifts_on(first - timedelta(days=1), employee_ids=[self.candidate.pk]), {})
+        self.assertEqual((list(stays.all()), list(facts.all())), before)
+
+    def test_backdate_respects_selected_watch_and_keeps_future_change(self):
+        from shifts.watch_shift_changes import watch_shifts_on
+
+        self.authenticate(self.client, self.clerk_access)
+        self.client.post(reverse('settlement_control_acquire'))
+        url = reverse('settlement_resident_detail', args=[self.candidate_resident.pk])
+        card = self.client.get(url).json()['resident']
+        editor = card['watch_shift_edit']
+        start, end = self.watch_period.starts_on, self.watch_period.ends_on
+        self.assertEqual(editor['periods'][0]['start_date'], start.isoformat())
+        self.assertEqual(editor['arrival_dates'], [])
+        for day, shift, expected in ((start - timedelta(days=1), 'day', 400), (start, 'night', 200),
+                                     (end, 'day', 200), (start, 'day', 400)):
+            payload = {'revision': card['revision'], 'watch_shift': {
+                'watch_id': self.watch_period.pk, 'expected_revision': card['watch_shift_edit']['revision'],
+                'effective_on': day.isoformat(), 'shift_type': shift,
+            }}
+            response = self.client.post(url, data=payload, content_type='application/json')
+            self.assertEqual(response.status_code, expected, response.json())
+            card = self.client.get(url).json()['resident']
+        for day, shift in ((start, 'night'), (end, 'day')):
+            self.assertEqual(watch_shifts_on(day, employee_ids=[self.candidate.pk])[self.candidate.pk].shift_type, shift)
+
     def test_clerk_changes_shift_until_checkout_without_calendar_period(self):
         from shifts.models import EmployeeWatchShiftChange
         from shifts.watch_shift_changes import watch_shift_changes_for_display, watch_shifts_on
