@@ -19,7 +19,6 @@ from .preparation_people import preparation_employee_profiles, preparation_exclu
 from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementResident
 from .personnel_categories import resident_profile_labels
 from .preparation_extensions import preparation_extension_review, preparation_extension_storage
-from .services import effective_occupancy_at_q
 from .watch_activation import check_in_watch
 from .watch_turnover import confirm_turnover, turnover_review
 
@@ -118,8 +117,15 @@ def _legacy_layout(transition):
     end = production_day_bounds(transition.arrival_until)[0]
     if transition.activated_at:
         end = min(end, transition.activated_at)
-    rows = EmployeeBedOccupancy.objects.filter(
-        effective_occupancy_at_q(end - timedelta(microseconds=1)),
+    # The live manager hides predecessors as soon as a move or swap is recorded.
+    # A stay closed by a later move still belonged to this watch just before end.
+    rows = EmployeeBedOccupancy._base_manager.filter(
+        Q(ends_at__isnull=True) | Q(ends_at__gte=end),
+        Q(terminated_at__isnull=True) | Q(terminated_at__gte=end),
+        Q(replaced_by_occupancy__isnull=True)
+        | Q(terminated_at__gte=end, replaced_by_occupancy__starts_at__gte=end),
+        starts_at__lt=end,
+        replaced_by_application__isnull=True,
         physical_bed__room__dormitory__number__in=('5', '6'),
         physical_bed__room__dormitory__kind='own',
         physical_bed__room__dormitory__is_active=True,
