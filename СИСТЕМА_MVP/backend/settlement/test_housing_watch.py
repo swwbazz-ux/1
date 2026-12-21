@@ -2061,6 +2061,114 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board.refresh_from_db()
         self.assertEqual(board.beds[second]['arrival_key'], 'old-key')
 
+    def _checked_in_watch(self, *people):
+        board = self.create_board()
+        board.arrival_from = self.today - timedelta(days=1)
+        board.arrival_until = self.today
+        board.beds = {bed.stable_id: {'employee': person.pk, 'shift': 'day'}
+                      for bed, person in zip(self.beds, people)}
+        board.save()
+        EmployeeBedOccupancy._base_manager.filter(pk=self.stay.pk).update(ends_at=production_day_bounds(self.today)[0])
+        self.assertEqual(self.client.post(reverse('settlement_control_acquire')).status_code, 200)
+        active = self._activate(board)
+        self.assertEqual(active.checkin_stats['created'], len(people))
+        return active
+
+    def _intervening_watch(self, bed):
+        other = HousingPreparation.objects.create(
+            state='draft', created_by=self.access, incoming_watch_seat='a', outgoing_watch_seat='b',
+            arrival_from=self.today, arrival_until=self.today + timedelta(days=1),
+            beds={bed: {'employee': self.stay.resident.employee_id, 'shift': 'night'}},
+        )
+        return self._activate(other)
+
+    def test_return_after_two_manual_moves_checkout_and_reuse_by_other_watch(self):
+        first, second, third = [bed.stable_id for bed in self.beds]
+        original = self._checked_in_watch(self.person)
+        old_plan = original.beds
+        resident = EmployeeBedOccupancy.objects.get(pk=old_plan[first]['watch_stay']).resident
+        for target in (second, third):
+            stay = EmployeeBedOccupancy.objects.get(resident=resident)
+            moved = self.client.post(reverse('settlement_occupancy_create'), {
+                'action': 'relocate', 'occupancy_id': stay.pk, 'bed_stable_id': target,
+                'assignment_type': 'permanent',
+            }, content_type='application/json')
+            self.assertEqual(moved.status_code, 201, moved.content)
+        url = reverse('settlement_resident_detail', args=[resident.pk])
+        card = self.client.get(url).json()['resident']
+        saved = self.client.post(url, {
+            'revision': card['revision'],
+            'stay': {k: card['stay_edit'][k] for k in ('occupancy_id', 'version', 'start', 'end')},
+            'checkout': {'confirmed': True, 'reason': '',
+                         'at': business_localtime(timezone.now()).strftime('%Y-%m-%dT%H:%M')},
+        }, content_type='application/json')
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertFalse(EmployeeBedOccupancy.objects.filter(resident=resident, terminated_at=None).exists())
+        other = self._intervening_watch(third)
+        self.assertEqual(other.checkin_stats['created'], 1)
+        expected = {third: {'employee': self.person.pk, 'shift': '', 'carried': True}}
+        preview = self.client.get(reverse('settlement_map')).context['housing_preparation']['returning']
+        self.assertEqual(preview.beds, expected)
+        self._reuse_layout(other)
+        returning = HousingPreparation.objects.get(state='draft')
+        self.assertEqual(returning.beds, expected)
+        original.refresh_from_db()
+        self.assertEqual(original.beds, old_plan)
+        activated = activate_preparation(board_id=returning.pk, revision=returning.revision, access=self.access,
+                                        departure_board=f'{other.pk}:{other.revision}')
+        self.assertEqual(activated.checkin_stats['created'], 1)
+        latest = EmployeeBedOccupancy.objects.get(resident=resident, terminated_at=None)
+        self.assertEqual(latest.physical_bed, self.beds[2])
+
+    def test_return_gives_reused_bed_to_last_resident_only_while_room_is_available(self):
+        first, second, third = [bed.stable_id for bed in self.beds]
+        active = self._checked_in_watch(self.person, self.unnumbered)
+        url = reverse('settlement_occupancy_create')
+        released = self.client.post(url, {
+            'action': 'release', 'occupancy_id': active.beds[second]['watch_stay'],
+            'bed_stable_id': second, 'assignment_type': 'permanent',
+        }, content_type='application/json')
+        self.assertEqual(released.status_code, 200, released.content)
+        moved = self.client.post(url, {
+            'action': 'relocate', 'occupancy_id': active.beds[first]['watch_stay'],
+            'bed_stable_id': second, 'assignment_type': 'permanent',
+        }, content_type='application/json')
+        self.assertEqual(moved.status_code, 201, moved.content)
+        self._intervening_watch(third)
+
+        def preview():
+            return self.client.get(reverse('settlement_map')).context['housing_preparation']['returning'].beds
+
+        self.assertEqual(preview(), {second: {'employee': self.person.pk, 'shift': '', 'carried': True}})
+        PhysicalRoom.objects.filter(pk=self.beds[1].room_id).update(
+            transfer_status=PhysicalRoom.TransferStatus.NOT_TRANSFERRED,
+        )
+        self.assertEqual(preview(), {})
+
+    def test_return_keeps_both_sides_of_swap_and_ignores_later_watch_moves(self):
+        first, second, third = [bed.stable_id for bed in self.beds]
+        original = self._checked_in_watch(self.person, self.unnumbered)
+
+        def swap():
+            rows = {stay.physical_bed.stable_id: stay.pk
+                    for stay in EmployeeBedOccupancy.objects.filter(ends_at=None, terminated_at=None)}
+            response = self.client.post(reverse('settlement_occupancy_create'), {
+                'action': 'swap', 'first_occupancy_id': rows[first], 'first_bed_id': first,
+                'second_occupancy_id': rows[second], 'second_bed_id': second,
+            }, content_type='application/json')
+            self.assertEqual(response.status_code, 200, response.content)
+
+        swap()
+        other = self._intervening_watch(third)
+        swap()
+        self._reuse_layout(other)
+        self.assertEqual(HousingPreparation.objects.get(state='draft').beds, {
+            second: {'employee': self.person.pk, 'shift': '', 'carried': True},
+            first: {'employee': self.unnumbered.pk, 'shift': '', 'carried': True},
+        })
+        original.refresh_from_db()
+        self.assertEqual(original.beds[first]['employee'], self.person.pk)
+
     def test_dismissal_frees_draft_and_active_beds_but_keeps_archived_evidence(self):
         board = self.create_board()
         first, second, third = [bed.stable_id for bed in self.beds]
