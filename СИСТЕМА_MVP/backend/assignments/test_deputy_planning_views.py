@@ -2982,7 +2982,8 @@ class DeputyPlanningViewTests(TestCase):
             payload['endpoints']['export'],
             reverse('deputy_mining_manager_export', args=[payload['plan']['id']]),
         )
-        self.assertContains(response, 'data-export-excel', count=1)
+        self.assertContains(response, 'data-export-excel="own"', count=1)
+        self.assertContains(response, 'data-export-excel="contractors"', count=1)
 
     def test_board_and_excel_use_natural_equipment_number_order(self):
         self.truck_1.garage_number = '10'
@@ -3055,6 +3056,37 @@ class DeputyPlanningViewTests(TestCase):
         again = self.client.get(reverse('deputy_mining_manager_export', args=[excavators.pk]))
         self.assertNotIn('driver', read_crew_excel(again.content, allow_export=True)[0])
 
+    def test_excel_fleet_excludes_test_machines_and_only_adds_contractors_on_request(self):
+        excavator = EquipmentType.objects.create(name='Экскаватор')
+        for number in ('ЭКС-99', 'Экс 99', 'Экскаватор № 99', '99', '199'):
+            Equipment.objects.create(equipment_type=excavator, garage_number=number)
+        for number in ('ТЕСТ-1', 'тест 1', '99', '101'):
+            Equipment.objects.create(equipment_type=self.truck_type, garage_number=number)
+        organization = ContractorOrganization.objects.create(name='Подрядчик')
+        # Legacy imports can carry a contractor even when the ownership flag is stale.
+        Equipment.objects.create(
+            equipment_type=self.truck_type, garage_number='200', is_own=True, contractor_organization=organization,
+        )
+        Equipment.objects.create(equipment_type=excavator, garage_number='201', is_own=False)
+        plan = self.create_draft()
+        plan.slots.filter(equipment__garage_number='ТЕСТ-1', shift_type='night').update(secondary_employee=self.driver)
+        before = list(CrewPlanSlot.objects.order_by('pk').values())
+        url = reverse('deputy_mining_manager_export', args=[plan.pk])
+        expected = {('Т-01', 'Самосвалы'), ('Т-02', 'Самосвалы'), ('99', 'Самосвалы'),
+                    ('101', 'Самосвалы'), ('199', 'Экскаваторы')}
+        for query in ({}, {'contractors': '1'}, {'contractors': '0'}, {'contractors': 'unexpected'}):
+            with self.subTest(query=query):
+                response = self.client.get(url, query)
+                rows = list(load_workbook(BytesIO(response.content)).active.iter_rows(min_row=3, values_only=True))
+                extra = {('200', 'Самосвалы'), ('201', 'Экскаваторы')} if query.get('contractors') == '1' else set()
+                self.assertCountEqual([row[:2] for row in rows], expected | extra)
+                self.assertIn('crew_plan_with_contractors_' if extra else 'crew_plan_own_', response['Content-Disposition'])
+        secondary = reverse('deputy_secondary_crew', args=[plan.pk])
+        self.assertIn('ТЕСТ-1', [row['number'] for row in self.client.get(secondary).json()['rows']])
+        report = self.client.get(secondary, {'format': 'xlsx'})
+        self.assertEqual(list(load_workbook(BytesIO(report.content)).active.values)[2:], [])
+        self.assertEqual(list(CrewPlanSlot.objects.order_by('pk').values()), before)
+
     def test_excel_export_only_own_equipment_in_current_and_incoming_plans(self):
         contractor = ContractorOrganization.objects.create(name='Тестовый подрядчик')
         truck = Equipment.objects.create(
@@ -3079,6 +3111,10 @@ class DeputyPlanningViewTests(TestCase):
                 rows = list(sheet.iter_rows(min_row=3, values_only=True))
                 self.assertEqual([row[:2] for row in rows], [('Т-01', 'Самосвалы'), ('Т-02', 'Самосвалы')])
                 self.assertEqual(rows[1][2:], (None, None))
+                full = self.client.get(reverse('deputy_mining_manager_export', args=[plan.pk]), {'contractors': '1'})
+                all_rows = list(load_workbook(BytesIO(full.content)).active.iter_rows(min_row=3, values_only=True))
+                self.assertIn(('Т-03', 'Самосвалы'), [row[:2] for row in all_rows])
+                self.assertIn(('17', 'Экскаваторы'), [row[:2] for row in all_rows])
                 self.assertEqual(plan.slots.filter(equipment=truck).count(), 2)
         self.assertEqual(incoming.slots.get(equipment=truck, shift_type='night').reported_employee_id, person.pk)
         response = self.client.get(reverse('deputy_mining_manager_placement_data'), {'housing': board.pk, 'role': 'driver'})
@@ -3225,7 +3261,7 @@ class DeputyPlanningViewTests(TestCase):
             response['Content-Type'],
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         )
-        self.assertIn('attachment; filename="crew_plan_all_', response['Content-Disposition'])
+        self.assertIn('attachment; filename="crew_plan_own_', response['Content-Disposition'])
         self.assertIn("filename*=UTF-8''", response['Content-Disposition'])
         self.assertEqual(response['Cache-Control'], 'private, no-store, max-age=0')
         workbook = load_workbook(BytesIO(response.content))

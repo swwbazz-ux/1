@@ -101,7 +101,7 @@
     var summaryCounts = Array.prototype.slice.call(root.querySelectorAll("[data-summary-count]"));
     var autosaveState = root.querySelector("[data-autosave-state]");
     var autosaveText = root.querySelector("[data-autosave-text]");
-    var exportButton = root.querySelector("[data-export-excel]");
+    var exportButtons = root.querySelectorAll("[data-export-excel]");
     var publishButton = root.querySelector("[data-publish-button]");
     var publishTitle = document.getElementById("deputy-publish-title");
     var temporaryTransferOpenButton = root.querySelector("[data-temporary-transfer-open]");
@@ -2232,16 +2232,17 @@
             button.disabled = saving || Boolean(categoryRequest);
         });
         if (recordDialog && recordDialog.open && recordDutyForm && !recordDutyForm.hidden) updateRecordDutyFields();
-        if (exportButton) {
+        exportButtons.forEach(function (exportButton) {
             var canExport = Boolean(state.plan.id && state.endpoints.export && !saving);
-            exportButton.href = canExport ? state.endpoints.export : "#";
+            var withContractors = exportButton.getAttribute("data-export-excel") === "contractors";
+            exportButton.href = canExport ? state.endpoints.export + (withContractors ? "?contractors=1" : "") : "#";
             exportButton.classList.toggle("is-disabled", !canExport);
             exportButton.setAttribute("aria-disabled", canExport ? "false" : "true");
             exportButton.tabIndex = canExport ? 0 : -1;
             exportButton.title = canExport
-                ? "Скачать Excel для печати"
+                ? (withContractors ? "Своя и подрядная техника без тестовых машин" : "Только своя техника без тестовых машин")
                 : (saving ? "Дождитесь завершения сохранения" : "Экспорт недоступен");
-        }
+        });
         if (!publishButton) return;
         publishButton.hidden = Boolean(state.plan.housing_preparation || root.hasAttribute("data-deputy-snapshot"));
         if (publishButton.hidden) return;
@@ -3139,13 +3140,13 @@
     if (temporaryTransferForm) {
         temporaryTransferForm.addEventListener("submit", submitTemporaryTransferRequest);
     }
-    if (exportButton) {
+    exportButtons.forEach(function (exportButton) {
         exportButton.addEventListener("click", function (event) {
             if (!saving && state.plan.id && state.endpoints.export) return;
             event.preventDefault();
             if (saving) showToast("Дождитесь завершения сохранения.", false);
         });
-    }
+    });
     if (publishConfirm) publishConfirm.addEventListener("click", publishPlan);
     if (noticeClose) noticeClose.addEventListener("click", hideNotice);
     if (noticeAction) {

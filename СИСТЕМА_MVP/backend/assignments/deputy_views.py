@@ -644,7 +644,20 @@ def _crew_category_navigation(work_date, *, housing=None):
     return categories
 
 
-def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=None, watches=None):
+def _crew_excel_equipment(equipment, role_code, *, include_contractors=False):
+    if not include_contractors and (not equipment.is_own or equipment.contractor_organization_id):
+        return False
+    # Match the two test machines by category and complete number, never by a numeric suffix.
+    number = re.sub(r'[\s№.‐‑–—-]+', '', crew_equipment_number(equipment).upper())
+    if role_code == 'excavator_operator':
+        return number not in {'99', 'ЭКС99', 'ЭКСКАВАТОР99'}
+    if role_code == 'driver':
+        return number not in {'ТЕСТ1', 'TEST1', 'САМОСВАЛТЕСТ1'}
+    return True
+
+
+def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_contractors=False,
+                            saved_slots=None, watches=None):
     from settlement.watch_arrival_transfer import transferred_project, watch_publication_context
 
     housing = plan.housing_preparation if plan and plan.housing_preparation_id else None
@@ -709,7 +722,10 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
         # Project inherited crews without opening or synchronizing another watch's draft.
         slots = crew_export_slots(plan, slots)
     if for_export:
-        slots = [slot for slot in crew_export_slots(plan, slots) if slot.equipment.is_own]
+        slots = [
+            slot for slot in crew_export_slots(plan, slots)
+            if _crew_excel_equipment(slot.equipment, plan.role.code, include_contractors=include_contractors)
+        ]
         if not slots:
             return {'rows': [], 'summary': {}}
     assigned_employee_ids = {
@@ -1257,10 +1273,10 @@ def _crew_export_plans(plan):
             )
 
 
-def build_deputy_crew_plan_workbook(plan, *, actor):
+def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     rows = []
     for source in _crew_export_plans(plan):
-        payload = build_crew_plan_payload(source, for_export=True)
+        payload = build_crew_plan_payload(source, for_export=True, include_contractors=include_contractors)
         rows.extend((CATEGORY_LABELS[source.role.code], row) for row in payload['rows'])
     workbook = Workbook()
     workbook.properties.contentStatus = plan.get_status_display()
@@ -1339,7 +1355,7 @@ def _portrait_print_setup(sheet):
     sheet.page_margins = PageMargins(left=.25, right=.25, top=.35, bottom=.45, header=.15, footer=.2)
 
 
-def _secondary_crew_rows(plan, deputy, housing):
+def _secondary_crew_rows(plan, deputy, housing, *, for_export=False):
     """Same saved seats as the board, without creating drafts for unopened tabs."""
     occupied = []
     for source in _crew_export_plans(plan):
@@ -1348,6 +1364,8 @@ def _secondary_crew_rows(plan, deputy, housing):
             continue
         slots = list(source.slots.select_related('equipment__equipment_type', 'secondary_employee'))
         for seat in crew_export_slots(source, slots):
+            if for_export and not _crew_excel_equipment(seat.equipment, source.role.code):
+                continue
             if seat.secondary_employee_id and seat.equipment.is_own:
                 occupied.append((source.role.code, kind, seat))
     if not occupied:
@@ -1448,7 +1466,7 @@ def deputy_secondary_crew(request, plan_id):
     fmt = request.GET.get('format', 'json')
     if kind not in groups or shift not in shifts or fmt not in ('json', 'xlsx'):
         return JsonResponse({'error': 'Проверьте фильтры списка.'}, status=400)
-    rows = [row for row in _secondary_crew_rows(plan, access.employee, housing)
+    rows = [row for row in _secondary_crew_rows(plan, access.employee, housing, for_export=fmt == 'xlsx')
             if (kind == 'all' or row['kind'] == kind) and (shift == 'all' or row['shift'] == shift)]
     if fmt == 'json':
         return JsonResponse({'access_id': access.pk, 'rows': rows})
@@ -1459,15 +1477,17 @@ def deputy_secondary_crew(request, plan_id):
     )
 
 
-def _deputy_crew_plan_filename(plan):
+def _deputy_crew_plan_filename(plan, *, include_contractors=False):
     status = {
         CrewPlanStatus.DRAFT: 'черновик',
         CrewPlanStatus.PREPARATION: 'подготовка',
         CrewPlanStatus.PUBLISHED: 'опубликовано',
         CrewPlanStatus.SUPERSEDED: 'архив',
     }.get(plan.status, plan.status)
-    localized = f'Расстановка_вся_техника_{plan.work_date:%Y-%m-%d}_{status}.xlsx'
-    ascii_name = f'crew_plan_all_{plan.work_date:%Y-%m-%d}_{plan.status}.xlsx'
+    fleet = 'с_подрядчиками' if include_contractors else 'своя_техника'
+    localized = f'Расстановка_{fleet}_{plan.work_date:%Y-%m-%d}_{status}.xlsx'
+    scope = 'with_contractors' if include_contractors else 'own'
+    ascii_name = f'crew_plan_{scope}_{plan.work_date:%Y-%m-%d}_{plan.status}.xlsx'
     return ascii_name, localized
 
 
@@ -1623,8 +1643,11 @@ def deputy_mining_manager_export_view(request, plan_id):
     )
     if plan.housing_preparation_id:
         get_housing_workspace(access, str(plan.housing_preparation_id))
-    workbook = build_deputy_crew_plan_workbook(plan, actor=access.employee)
-    ascii_name, localized_name = _deputy_crew_plan_filename(plan)
+    include_contractors = request.GET.get('contractors') == '1'
+    workbook = build_deputy_crew_plan_workbook(
+        plan, actor=access.employee, include_contractors=include_contractors,
+    )
+    ascii_name, localized_name = _deputy_crew_plan_filename(plan, include_contractors=include_contractors)
     return _crew_excel_response(workbook, ascii_name, localized_name)
 
 

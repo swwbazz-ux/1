@@ -434,7 +434,8 @@ function createDeputyRuntime(options = {}) {
     const autosaveState = new ElementStub("span", {"data-autosave-state": ""});
     const autosaveText = new ElementStub("span", {"data-autosave-text": ""});
     const publishButton = new ElementStub("button", {"data-publish-button": ""});
-    const exportButton = new ElementStub("a", {"data-export-excel": ""});
+    const exportButton = new ElementStub("a", {"data-export-excel": "own"});
+    const withContractors = new ElementStub("a", {"data-export-excel": "contractors"});
 
     [
         searchInput,
@@ -448,6 +449,7 @@ function createDeputyRuntime(options = {}) {
         autosaveText,
         publishButton,
         exportButton,
+        withContractors,
     ].forEach((node) => root.appendChild(node));
 
     const fetchCalls = [];
@@ -682,6 +684,9 @@ test("Excel link keeps the plan URL when the machine list is filtered", () => {
     runtime.searchInput.value = "99999";
     runtime.searchInput.dispatchEvent({type: "input"});
     assert.equal(link.href, payload.endpoints.export);
+    const extra = runtime.root.querySelectorAll("[data-export-excel]")[1];
+    assert.equal(extra.href, payload.endpoints.export + "?contractors=1");
+    assert.equal(extra.getAttribute("aria-disabled"), "false");
     assert.equal(link.getAttribute("aria-disabled"), "false");
     assert.equal(runtime.fetchCalls.length, 0);
 });

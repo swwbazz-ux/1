@@ -98,9 +98,10 @@
                 <details class="deputy-aux-actions" data-deputy-aux-actions>
                     <summary class="admin-button admin-button-secondary">Действия</summary>
                     <div class="deputy-aux-options">
-                        <a class="deputy-export-button" href="#" data-export-excel
-                           aria-label="Скачать расстановку в Excel для печати"
-                           aria-disabled="true" title="Скачать Excel для печати">Скачать Excel</a>
+                        <a class="deputy-export-button" href="#" data-export-excel="own"
+                           aria-disabled="true">Excel · своя техника</a>
+                        <a class="deputy-export-button" href="#" data-export-excel="contractors"
+                           aria-disabled="true">Excel с подрядчиками</a>
                         {% if not housing and not placement_snapshot and selected_date == current_production_date %}
                         <a href="{% url 'deputy_mining_manager_import' %}">Импорт из Excel</a>
                         {% endif %}
@@ -557,6 +558,6 @@
 <script src="{% static 'js/deputy-placement-phone.js' %}?v=3" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
 <script src="{% static 'js/deputy-secondary-crew.js' %}?v=3" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261221-repair" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261222-fleet-export" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}
