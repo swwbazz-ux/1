@@ -154,7 +154,7 @@ def _watch_choice(board, incoming):
 
 
 def _last_watch_places(previous, staff):
-    """Last actual place per returning employee, newest claims first, including completed stays."""
+    """Last permanent place per returning employee, including completed stays."""
     if not previous or not previous.activated_at or not staff:
         return {}
     # Stop at the first turnover. A later move during another watch must not change this one.
@@ -167,11 +167,12 @@ def _last_watch_places(previous, staff):
     # A stay linked at activation may have begun earlier. Subsequent moves and swaps create
     # new rows. settled_at records the operation even when the clerk backdates starts_at.
     linked = [seat['watch_stay'] for seat in previous.beds.values() if seat.get('watch_stay')]
+    # Temporary stays count on the live map only. Exclude them before choosing each
+    # employee's last bed so they cannot displace either permanent assignment.
     stays = EmployeeBedOccupancy._base_manager.filter(
         Q(pk__in=linked) | Q(settled_at__gte=previous.activated_at),
         resident__employee_id__in=staff, settled_at__lt=until, replaced_by_application__isnull=True,
-        assignment_type__in=(EmployeeBedOccupancy.AssignmentType.PERMANENT,
-                             EmployeeBedOccupancy.AssignmentType.TEMPORARY),
+        assignment_type=EmployeeBedOccupancy.AssignmentType.PERMANENT,
     ).order_by('-settled_at', '-pk').values_list('resident__employee_id', 'physical_bed__stable_id')
     places = {}
     for employee, code in stays:
@@ -210,7 +211,7 @@ def _return_beds(active):
         room__dormitory__kind='own', room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
     ).values_list('stable_id', flat=True))
     # Resolve after all moves, so an exchange keeps both people. If two people used the
-    # same bed in succession, the last resident has priority over an earlier stay or plan.
+    # same bed in succession, the last permanent resident takes priority over an earlier stay or plan.
     result = {}
     for employee, code in places.items():
         if code in available:

@@ -2120,6 +2120,42 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         latest = EmployeeBedOccupancy.objects.get(resident=resident, terminated_at=None)
         self.assertEqual(latest.physical_bed, self.beds[2])
 
+    def test_temporary_reuse_preserves_both_employees_permanent_places_after_checkout(self):
+        first, second, third = [bed.stable_id for bed in self.beds]
+        active = self._checked_in_watch(self.person, self.unnumbered)
+        url = reverse('settlement_occupancy_create')
+        moved = self.client.post(url, {
+            'action': 'relocate', 'occupancy_id': active.beds[first]['watch_stay'], 'bed_stable_id': third,
+        }, content_type='application/json')
+        self.assertEqual(moved.status_code, 201, moved.content)
+        moved_stay = EmployeeBedOccupancy.objects.get(physical_bed=self.beds[2], terminated_at=None)
+        second_stay = EmployeeBedOccupancy.objects.get(pk=active.beds[second]['watch_stay'])
+        for stay in (moved_stay, second_stay):
+            released = self.client.post(url, {
+                'action': 'release', 'occupancy_id': stay.pk, 'bed_stable_id': stay.physical_bed.stable_id,
+            }, content_type='application/json')
+            self.assertEqual(released.status_code, 200, released.content)
+
+        start = timezone.now()
+        temporary = EmployeeBedOccupancy.objects.create(
+            resident=second_stay.resident, physical_bed=self.beds[2], assignment_type='temporary',
+            starts_at=start, settled_at=start, ends_at=start + timedelta(days=2), settled_by=self.access.employee,
+        )
+        other = self._intervening_watch(first)
+        expected = {
+            third: {'employee': self.person.pk, 'shift': '', 'carried': True},
+            second: {'employee': self.unnumbered.pk, 'shift': '', 'carried': True},
+        }
+        preview = self.client.get(reverse('settlement_map')).context['housing_preparation']['returning']
+        self.assertTrue(EmployeeBedOccupancy.objects.get(pk=temporary.pk).is_active_at(timezone.now()))
+        self.assertEqual(preview.beds, expected)
+        released = self.client.post(url, {
+            'action': 'release', 'occupancy_id': temporary.pk, 'bed_stable_id': third,
+        }, content_type='application/json')
+        self.assertEqual(released.status_code, 200, released.content)
+        self._reuse_layout(other)
+        self.assertEqual(HousingPreparation.objects.get(state='draft').beds, expected)
+
     def test_return_gives_reused_bed_to_last_resident_only_while_room_is_available(self):
         first, second, third = [bed.stable_id for bed in self.beds]
         active = self._checked_in_watch(self.person, self.unnumbered)
