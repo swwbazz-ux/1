@@ -937,6 +937,39 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         board.refresh_from_db()
         self.assertEqual(board.beds, {self.beds[0].stable_id: {'employee': self.person.pk, 'shift': 'night'}})
 
+    def test_abk_name_alignment_follows_activation_not_the_download_tab(self):
+        from .current_housing_import import parse_current_housing_workbook
+
+        old = self.stay.resident.employee
+        url = reverse('settlement_current_housing_export')
+
+        def check(mode, active, selected):
+            with self.subTest(mode=mode, active=active.pk):
+                result = self.client.get(url, {'mode': mode} if mode else {})
+                self.assertEqual(result.status_code, 200)
+                data = b''.join(result.streaming_content)
+                book = load_workbook(BytesIO(data))
+                self.addCleanup(book.close)
+                sheet = book['КИС 5']
+                for row, employee in ((3, self.person), (4, old)):
+                    self.assertEqual(sheet[f'C{row}'].value, '01А-1')
+                    cell = sheet[f'J{row}']
+                    self.assertEqual(cell.value, employee.full_name)
+                    self.assertEqual(cell.alignment.horizontal, 'right' if employee == active else 'left')
+                self.assertEqual([row.name for row in parse_current_housing_workbook(data)], [selected.full_name])
+
+        active = self._checked_in_watch(self.person)
+        check('', self.person, self.person)
+        check('return', self.person, old)
+        self._reuse_layout(active)
+        draft = HousingPreparation.objects.get(state='draft')
+        check('watch', self.person, self.person)
+        check('next', self.person, old)
+        activate_preparation(board_id=draft.pk, revision=draft.revision, access=self.access,
+                             departure_board=f'{active.pk}:{active.revision}')
+        check('', old, old)
+        check('return', old, self.person)
+
     def test_abk_keeps_names_as_text_even_if_excel_would_evaluate_them(self):
         board = self.create_board()
         board.beds = {self.beds[1].stable_id: {'employee': self.person.pk, 'shift': ''}}
@@ -1192,6 +1225,7 @@ class HousingPreparationTests(TestCase, HousingWatchScenario):
         self.assertEqual([row[1] for row in book['КИС 6'].iter_rows(min_row=3, values_only=True) if row[1]],
                          [1, 2, 10, 40])
         self.assertEqual(book['КИС 6']['H3'].value, 'Жилец комнаты 1')
+        self.assertEqual(book['КИС 6']['H3'].alignment.horizontal, 'left')
         self.assertEqual(book['КИС 6']['H5'].value, 'СВОБОДНО')
         self.assertEqual(book['КИС 6']['Q1'].value, '1 место')
         self.assertEqual(HousingPreparation.objects.get(pk=board.pk).beds, board.beds)

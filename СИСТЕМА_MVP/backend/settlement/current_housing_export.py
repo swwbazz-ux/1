@@ -222,14 +222,15 @@ def build_current_housing_export(rooms, moment, *, context, mode, listed, cases)
     future_selected = mode in ('next', 'return')
     active, draft = context['active'], context['draft']
     future = draft or context['returning']
-    # As in the clerk's workbook, permanent watch 2 is left-aligned above watch 1.
-    # Activation swaps the sources, never the order of the two lines.
+    # Watch 2 stays above watch 1. Activation changes which row is current,
+    # while choosing a download tab only selects the dates, counts and import rows.
     current_seat = active.incoming_watch_seat if active else draft.outgoing_watch_seat if draft else ''
     future_first = current_seat == 'a' or (not current_seat and future is not None and future.incoming_watch_seat == 'b')
     watches = (context['current_label'] or 'Текущее расселение', context['next_label'] or 'Нет второй вахты')
     if future_first:
         watches = watches[::-1]
-    selected = 0 if future_first == future_selected else 1
+    current_index = 1 if future_first else 0
+    selected = 1 - current_index if future_selected else current_index
     bed_ids = [bed.pk for room in rooms for bed in room.beds.all()]
     prepared = active_prepared_bed_ids(bed_ids=bed_ids, moment=moment)
     reserved = active_reserved_bed_ids(bed_ids=bed_ids)
@@ -263,5 +264,5 @@ def build_current_housing_export(rooms, moment, *, context, mode, listed, cases)
         buildings.setdefault(building, []).append((room.number, room.floor, unavailable, rows))
     return build_abk_workbook(
         buildings or {'В жилфонде нет комнат': []}, watches=watches, selected=selected,
-        title=housing_export_filename(context, mode, moment),
+        current_index=current_index, title=housing_export_filename(context, mode, moment),
     )
