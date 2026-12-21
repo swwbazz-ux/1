@@ -418,11 +418,25 @@ def resolve_observer_token(token):
 
 
 def apply_observer_mode(request, token):
+    from .excavator_machine_access import (
+        MACHINE_ACTOR_PREFIX, MACHINE_ROLE, MACHINE_SESSION_KEY, is_machine_actor, machine_available_to_actor,
+    )
+
     actor_access, target_access, mode = resolve_observer_token(token)
     request_app = get_role_app_for_request(request) or get_role_app_for_path(request.path)
     if not request_app or request_app.role_code != target_access.role.code:
         raise ValidationError('Ссылка наблюдения открыта не в том приложении.')
     target_revision = target_access.last_login_at.isoformat() if target_access.last_login_at else ''
+    overrides = {}
+    if is_machine_actor(target_access.employee):
+        suffix = target_access.employee.personnel_number.removeprefix(MACHINE_ACTOR_PREFIX)
+        machine_id = suffix.partition(':')[0]
+        if (mode != OBSERVER_MODE_WATCH or target_access.role.code != MACHINE_ROLE
+                or not machine_id.isascii() or not machine_id.isdecimal() or len(machine_id) > 19
+                or int(machine_id) > 2**63 - 1
+                or not machine_available_to_actor(int(machine_id), target_access.employee)):
+            raise ValidationError('Наблюдение за этой машиной недоступно.')
+        overrides[MACHINE_SESSION_KEY] = int(machine_id)
     request.observer_mode = True
     request.observer_control = mode == OBSERVER_MODE_CONTROL
     request.observer_token = token
@@ -432,6 +446,7 @@ def apply_observer_mode(request, token):
         request.session,
         {
             'employee_access_id': target_access.pk,
+            **overrides,
             ACTIVE_ROLE_SESSION_KEY: target_access.pk,
             ACTIVE_ROLE_GENERATION_SESSION_KEY: target_revision,
             ACTIVE_ROLE_CODE_SESSION_KEY: target_access.role.code,
@@ -813,6 +828,10 @@ def force_close_employee_shift(
 
 
 def build_observer_url(*, request, actor_access, target_access, path='', mode=OBSERVER_MODE_WATCH):
+    from .excavator_machine_access import is_machine_actor
+
+    if mode == OBSERVER_MODE_CONTROL and is_machine_actor(target_access.employee):
+        return ''
     app = get_role_app(target_access.role.code)
     if not app:
         return ''

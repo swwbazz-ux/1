@@ -74,6 +74,33 @@ class ExcavatorMachineAccessTests(WorkAssignmentFixtureMixin, TestCase):
         self.assertTrue({'day', 'night'}.issubset(pins) if shift == 'both' else shift in pins)
         return pins if shift == 'both' else pins[shift]
 
+    def test_watch_machine_from_live_monitor_without_taking_over(self):
+        from .excavator_machine_access import machine_workplace
+
+        for shift, pin in self.issue(self.machine).items():
+            crew = Client()
+            self.assertRedirects(crew.post(self.login, {'pin': pin}), reverse('excavator_work'))
+            access_id = crew.session['employee_access_id']
+            self.assertEqual(crew.post(reverse('application_session_heartbeat'), {
+                'path': reverse('excavator_work'),
+            }, HTTP_HOST='excavator.localhost').status_code, 204)
+            monitor = self.admin_client.get(reverse('system_admin_live_monitor'))
+            row = next(row for card in monitor.context['app_cards'] for row in card['rows']
+                       if row['access'] and row['access'].pk == access_id)
+            self.assertTrue(row['observe_url'])
+            self.assertFalse(row['control_url'])
+            response = self.admin_client.get(row['observe_url'], follow=True)
+            self.assertEqual(response.status_code, 200)
+            request = response.wsgi_request
+            self.assertTrue(request.observer_mode)
+            workplace = machine_workplace(request, request.observer_access)
+            self.assertEqual(workplace.equipment, self.machine)
+            self.assertEqual(workplace.shift_type, shift)
+            self.assertContains(response, self.machine.garage_number)
+            self.assertEqual(self.admin_client.post(row['observe_url']).status_code, 403)
+            self.assertNotIn('contractor_excavator_id', self.admin_client.session)
+            self.assertEqual(crew.get(reverse('excavator_work')).status_code, 200)
+
     def visible_pins(self, card):
         return {row['shift']: row['pin'] for row in card.context['machine_pin']['pin_rows'] if row['pin']}
 
