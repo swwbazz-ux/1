@@ -32,10 +32,7 @@ CATEGORY_LABELS = {
 SECONDARY_SEATS = {
     'driver': 'trainee',
     'excavator_operator': 'assistant',
-    'crew_bus': 'trainee',
-    'crew_kdm': 'trainee',
-    'crew_prm': 'trainee',
-    'crew_planner': 'trainee',
+    **{code: 'trainee' for code in AUXILIARY_CATEGORIES},
 }
 SECONDARY_LABELS = {'trainee': 'Стажёр', 'assistant': 'Помощник машиниста'}
 

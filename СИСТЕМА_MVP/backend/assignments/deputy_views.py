@@ -1366,11 +1366,14 @@ def _secondary_crew_rows(plan, deputy, housing):
         if person.pk not in members or not _in_deputy_roster(person, brigades, extensions, profiles):
             continue
         number = crew_equipment_number(seat.equipment)
+        machine = seat.equipment.equipment_type.name
+        if number and number != machine:
+            machine = f'{machine} № {number}'
         rows.append({
             'id': person.pk, 'full_name': person.full_name,
             'kind': kind, 'label': SECONDARY_LABELS[kind], 'position': 'secondary',
             'role': role, 'equipment': seat.equipment_id, 'number': number,
-            'machine': f'{seat.equipment.equipment_type.name} № {number}',
+            'machine': machine,
             'shift': seat.shift_type, 'shift_label': 'День' if seat.shift_type == WorkShiftType.SHIFT_1 else 'Ночь',
         })
     return sorted(rows, key=lambda row: (row['full_name'].casefold(), row['id'], row['shift']))

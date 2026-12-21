@@ -1318,9 +1318,9 @@ class DeputyPlanningViewTests(TestCase):
                 self.assertEqual(len(payload['categories']), 10)
                 self.assertEqual(len(payload['rows']), len(category.numbers))
                 self.assertTrue(all(len(row['slots']) == 2 for row in payload['rows']))
-                allowed = code in {'crew_bus', 'crew_prm', 'crew_kdm', 'crew_planner'}
-                self.assertEqual(payload['role']['supports_secondary'], allowed)
-                self.assertEqual(payload['secondary_employee_label'], 'Стажёр' if allowed else '')
+                self.assertTrue(payload['role']['supports_secondary'])
+                self.assertEqual(payload['role']['secondary_kind'], 'trainee')
+                self.assertEqual(payload['secondary_employee_label'], 'Стажёр')
                 self.assertNotIn(self.driver.id, {e['id'] for e in payload['employees']})
         self.driver.base_specialization = ProductionSpecialization.objects.get(code='bulldozer_operator')
         self.driver.save(update_fields=['base_specialization'])
@@ -2007,14 +2007,46 @@ class DeputyPlanningViewTests(TestCase):
                 response = self.client.post(reverse('deputy_mining_manager_slot'), body, content_type='application/json')
                 slot = CrewPlanSlot.objects.get(plan_id=body['plan_id'], equipment_id=body['equipment_id'], shift_type='night')
                 self.assertIsNone(slot.employee_id)
-                if code in {'crew_bus', 'crew_kdm', 'crew_prm', 'crew_planner'}:
-                    self.assertIn('secondary', candidate['eligible_positions'])
-                    self.assertEqual(response.status_code, 200, response.content[:200])
-                    self.assertEqual(slot.secondary_employee_id, person.pk)
-                else:
-                    self.assertNotIn('secondary', candidate['eligible_positions'])
-                    self.assertEqual(response.json()['code'], 'invalid_crew_position')
-                    self.assertIsNone(slot.secondary_employee_id)
+                self.assertIn('secondary', candidate['eligible_positions'])
+                self.assertEqual(response.status_code, 200, response.content[:200])
+                self.assertEqual(slot.secondary_employee_id, person.pk)
+                self.assertEqual(response.json()['payload']['role']['secondary_kind'], 'trainee')
+
+        url = reverse('deputy_secondary_crew', args=[body['plan_id']])
+        query = {'kind': 'trainee', 'shift': 'night'}
+        rows = self.client.get(url, query).json()['rows']
+        self.assertEqual({row['role'] for row in rows}, set(AUXILIARY_CATEGORIES))
+        self.assertEqual(next(row['machine'] for row in rows if row['role'] == 'crew_roller'), 'Каток')
+        book = load_workbook(BytesIO(self.client.get(url, {**query, 'format': 'xlsx'}).content))
+        self.assertEqual(list(book.active.values)[2:], [
+            (i, row['full_name'], 'Стажёр', row['machine'], 'Ночь') for i, row in enumerate(rows, 1)
+        ])
+
+    def test_day_crew_publication_preserves_operator_and_trainee_without_app_access(self):
+        from .crew_categories import AUXILIARY_CATEGORIES
+
+        call_command('prepare_deputy_fleet')
+        for code in ('crew_dozer', 'crew_wheel_dozer', 'crew_grader', 'crew_roller'):
+            with self.subTest(role=code):
+                plan, _ = get_or_create_crew_draft(role=code, actor=self.deputy)
+                slot = plan.slots.filter(shift_type=WorkShiftType.SHIFT_1).order_by('pk').first()
+                specialization = ProductionSpecialization.objects.get(code=AUXILIARY_CATEGORIES[code].specialization)
+                operator, trainee = [
+                    Employee.objects.create(
+                        full_name=f'{title} {code}', rotation='График №12/1 Бригада 1',
+                        status=Employee.Status.ACTIVE, base_specialization=specialization,
+                    )
+                    for title in ('Машинист', 'Стажёр')
+                ]
+                self.autosave_slot(plan, equipment=slot.equipment, shift_type=slot.shift_type, employee=operator)
+                self.autosave_slot(
+                    plan, equipment=slot.equipment, shift_type=slot.shift_type, employee=trainee, position='secondary',
+                )
+                self.publish(plan)
+                slot.refresh_from_db()
+                self.assertEqual(slot.employee, operator)
+                self.assertEqual(slot.secondary_employee, trainee)
+                self.assertFalse(trainee.accesses.exists())
 
     def test_secondary_list_and_print_cover_all_own_categories_and_only_selected_seats(self):
         call_command('prepare_deputy_fleet')

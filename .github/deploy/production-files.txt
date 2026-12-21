@@ -1,3 +1,2 @@
-СИСТЕМА_MVP/backend/settlement/current_housing_export.py
-СИСТЕМА_MVP/backend/settlement/housing_abk_excel.py
-СИСТЕМА_MVP/backend/settlement/views.py
+СИСТЕМА_MVP/backend/assignments/crew_categories.py
+СИСТЕМА_MVP/backend/assignments/deputy_views.py
