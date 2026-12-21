@@ -1936,6 +1936,92 @@ class BedReserveServiceTests(TemporaryPlacementBase):
 
 
 class TemporaryPlacementHttpTests(TemporaryPlacementBase):
+    def test_correct_late_arrival_then_record_actual_checkout_without_changing_the_plan(self):
+        from settlement.models import HousingPreparation
+        from shifts.models import EmployeeWatchShiftChange
+        from shifts.watch_shift_changes import watch_shifts_on
+
+        resident = self.candidate_resident
+        now = business_localtime(timezone.now()).replace(second=0, microsecond=0)
+        planned = now + timedelta(days=2)
+        bed = self.beds[0]
+        stay = self.create_occupancy(resident=resident, bed=bed, starts_at=now - timedelta(days=5), ends_at=planned)
+        board = HousingPreparation.objects.create(
+            state='active', created_by=self.clerk_access, incoming_watch_seat='b', outgoing_watch_seat='a',
+            arrival_from=now.date() - timedelta(days=8), arrival_until=now.date() - timedelta(days=7),
+            beds={bed.stable_id: {'employee': self.candidate.pk, 'shift': 'day'}},
+        )
+        self.authenticate()
+        self.acquire()
+        url = reverse('settlement_resident_detail', args=[resident.pk])
+        card = self.client.get(url).json()['resident']
+        arrival = now - timedelta(hours=2)
+        departure = now - timedelta(minutes=20)
+        payload = {'revision': card['revision'], 'stay': {
+            'occupancy_id': stay.pk, 'version': card['stay_edit']['version'],
+            'start': arrival.strftime('%Y-%m-%dT%H:%M'), 'end': card['stay_edit']['end'],
+        }}
+        result = self.client.post(url, data=payload, content_type='application/json')
+        self.assertEqual(result.status_code, 200, result.json())
+        stay.refresh_from_db()
+        self.assertEqual((stay.starts_at, stay.ends_at, stay.terminated_at), (arrival, planned, None))
+        change = EmployeeWatchShiftChange.objects.create(
+            employee=self.candidate, shift_type='night', effective_on=now.date() - timedelta(days=1),
+            changed_by_access=self.clerk_access, checkout_at=planned,
+        )
+        payload['checkout'] = {'at': departure.strftime('%Y-%m-%dT%H:%M'), 'confirmed': True, 'reason': ''}
+        self.assertEqual(self.client.post(url, data=payload, content_type='application/json').status_code, 409)
+        payload['stay']['version'] = result.json()['resident']['stay_edit']['version']
+        payload['revision'] = result.json()['resident']['revision']
+        saved = self.client.post(url, data=payload, content_type='application/json')
+        self.assertEqual(saved.status_code, 200, saved.json())
+        self.assertEqual(saved.json()['resident']['checked_out']['at'], departure.strftime('%d.%m.%Y %H:%M'))
+        self.assertNotIn('stay_edit', saved.json()['resident'])
+        stay.refresh_from_db()
+        board.refresh_from_db()
+        change.refresh_from_db()
+        self.assertEqual((stay.starts_at, stay.ends_at, stay.terminated_at), (arrival, planned, departure))
+        self.assertEqual(board.beds[bed.stable_id], {'employee': self.candidate.pk, 'shift': 'day', 'watch_stay': stay.pk})
+        self.assertEqual(change.checkout_at, departure)
+        self.assertTrue(AdminActionLog.objects.filter(action='Оформлен фактический выезд', object_id=str(stay.pk)).exists())
+        self.assertEqual(self.client.post(url, data=payload, content_type='application/json').status_code, 409)
+        self.create_occupancy(resident=resident, bed=self.beds[1], starts_at=now - timedelta(minutes=5))
+        self.assertEqual(watch_shifts_on(production_work_date(), employee_ids=[self.candidate.pk]), {})
+
+    def test_invalid_or_unconfirmed_departure_is_atomic_and_temporary_reason_is_required(self):
+        resident = self.candidate_resident
+        now = business_localtime(timezone.now()).replace(second=0, microsecond=0)
+        stay = self.create_occupancy(
+            resident=resident, bed=self.beds[0], starts_at=now - timedelta(hours=2),
+            assignment_type=EmployeeBedOccupancy.AssignmentType.TEMPORARY_UNAPPROVED,
+        )
+        self.authenticate()
+        self.acquire()
+        url = reverse('settlement_resident_detail', args=[resident.pk])
+        card = self.client.get(url).json()['resident']
+        self.assertTrue(card['stay_edit']['checkout_reason_required'])
+        payload = {'revision': card['revision'], 'housing_note': 'Выезд', 'stay': {
+            'occupancy_id': stay.pk, 'version': card['stay_edit']['version'],
+            'start': (now - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M'), 'end': '',
+        }}
+        for minutes, confirmed, reason in ((1, True, 'Домой'), (-60, True, 'Домой'), (-20, False, 'Домой'),
+                                           (-20, True, '')):
+            payload['checkout'] = {
+                'at': (now + timedelta(minutes=minutes)).strftime('%Y-%m-%dT%H:%M'),
+                'confirmed': confirmed, 'reason': reason,
+            }
+            response = self.client.post(url, data=payload, content_type='application/json')
+            self.assertEqual(response.status_code, 400, response.json())
+            stay.refresh_from_db()
+            resident.refresh_from_db()
+            self.assertEqual((stay.starts_at, stay.terminated_at), (now - timedelta(hours=2), None))
+            self.assertFalse(resident.housing_note)
+        payload['checkout']['reason'] = 'Домой'
+        response = self.client.post(url, data=payload, content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.json())
+        stay.refresh_from_db()
+        self.assertEqual(stay.terminated_at, now - timedelta(minutes=20))
+
     def test_resident_card_corrects_stay_and_saves_note_together(self):
         resident = self.candidate_resident
         original_end = timezone.now() + timedelta(days=2)

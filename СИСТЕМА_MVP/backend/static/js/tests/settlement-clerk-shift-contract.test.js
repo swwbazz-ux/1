@@ -17,6 +17,24 @@ const CSS = read("../../css/settlement-clerk.css");
 const JS = read("../settlement-clerk-shift.js");
 const MAP_JS = read("../settlement-clerk.js");
 
+test("the resident card submits an explicit date change even for the same shift, never an unrelated edit", () => {
+    const source = MAP_JS.slice(MAP_JS.indexOf("function residentWatchShiftChange("),
+        MAP_JS.indexOf("function renderResidentPanel("));
+    const change = require("node:vm").runInNewContext(source + "residentWatchShiftChange");
+    const watch = {watch_id: null, revision: 6, until_move_out: true};
+    const form = {watch_shift_type: "day", watch_shift_start: "2026-12-14", housing_note: "Тест"};
+    assert.equal(change(watch, form, "day", "2026-12-14"), null);
+    assert.equal(change(watch, {...form, watch_shift_start: ""}, "day", ""), null);
+    for (const previous of ["", "2026-12-21"]) {
+        assert.deepEqual({...change(watch, form, "day", previous)}, {
+            watch_id: null, expected_revision: 6, effective_on: "2026-12-14", shift_type: "day"
+        });
+    }
+    const calendar = {watch_id: 7, revision: 9};
+    assert.equal(change(calendar, form, "night", "2026-12-14").watch_id, 7);
+    assert.equal(change(calendar, {...form, watch_shift_period: "8"}, "day", "2026-12-14").watch_id, 8);
+});
+
 test("room warnings distinguish shared shifts and category exceptions from missing crew data", () => {
     const source = MAP_JS.slice(MAP_JS.indexOf("function assignmentIssue("), MAP_JS.indexOf("const issueSignatures"));
     const {assignmentIssue, placementIssues} = require("node:vm").runInNewContext(
@@ -425,7 +443,7 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.match(TEMPLATE, /settlement-turnover\.css[^\n]*-v1">/);
     assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v23-watch-controls/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v9-live-pick-newcomer/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v85-floor-fit/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v86-shift-start/);
     assert.match(TEMPLATE, /settlement-floor-fit\.css[^\n]*-floor-fit-v1">/);
     assert.ok(TEMPLATE.indexOf("settlement-floor-fit.css") > TEMPLATE.indexOf("newcomer_assets.html"));
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);

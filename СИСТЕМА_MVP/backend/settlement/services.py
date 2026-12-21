@@ -1475,7 +1475,7 @@ def update_resident_stay(*, resident_id, occupancy_id, version, starts_at, ends_
     if start > now:
         raise ValidationError('Дата фактического заселения не может быть в будущем.')
     if end is not None and end <= now:
-        raise ValidationError('Для завершения проживания используйте «Освободить койко-место».')
+        raise ValidationError('Плановый выезд должен быть в будущем. Если жилец уже уехал, укажите «Фактический выезд».')
     _validate_assignment_interval(assignment_type=occupancy.assignment_type, starts_at=start, ends_at=end)
     _validate_occupancy_conflicts(
         resident_id=resident_id, bed=bed, starts_at=start, ends_at=end,
@@ -2157,6 +2157,7 @@ def release_resident_from_bed(
     bed_stable_id=None,
     reason='',
     control_context=None,
+    actual_end=None,
 ):
     using = router.db_for_write(EmployeeBedOccupancy)
     with transaction.atomic(using=using):
@@ -2212,6 +2213,18 @@ def release_resident_from_bed(
                 'Размещение изменилось или уже закрыто.',
                 'settlement.manual.occupancy_stale',
             )
+        if actual_end is not None:
+            checkout = _stay_input(actual_end, None, required=True)
+            if checkout > moment:
+                raise ValidationError('Фактический выезд не может быть в будущем. Укажите плановый выезд.')
+            # The editor has minute precision. A checkout now must follow even a
+            # check-in recorded a few seconds ago in the same minute.
+            if checkout == moment.replace(second=0, microsecond=0):
+                checkout = moment
+            if checkout <= occupancy.starts_at:
+                raise ValidationError('Фактический выезд должен быть позже заезда на эту койку.')
+        else:
+            checkout = moment
         if occupancy.starts_at >= moment:
             raise _settlement_error(
                 'Освобождение невозможно в момент начала размещения.',
@@ -2229,7 +2242,19 @@ def release_resident_from_bed(
                 field_label='Причина освобождения временного размещения',
                 required=True,
             )
-        occupancy.terminated_at = moment
+        if actual_end is not None:
+            actor = locked_rows.access_by_id(control_context.owner_access_id)
+            if occupancy.resident.employee_id:
+                from shifts.watch_shift_changes import end_residence_shifts
+
+                end_residence_shifts(occupancy.resident.employee_id, checkout, moment)
+            AdminActionLog.objects.using(using).create(
+                actor_id=actor.employee_id, action='Оформлен фактический выезд',
+                object_type='EmployeeBedOccupancy', object_id=str(occupancy.pk),
+                old_value=resident_stay_version(occupancy), new_value=checkout.isoformat(),
+                comment=f'Доступ расселения №{actor.pk}, койка {bed.stable_id}',
+            )
+        occupancy.terminated_at = checkout
         occupancy.save(update_fields=['terminated_at'])
         if reason_text:
             from .temporary_placement import _placement_event

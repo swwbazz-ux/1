@@ -3385,6 +3385,49 @@ body.settlement-auto-preview-modal-open {
     font-weight: 800;
 }
 .settlement-resident-shift-choice:focus-within { outline: 2px solid var(--shift-accent); outline-offset: 2px; }
+.settlement-resident-card-form .settlement-shift-start:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.settlement-resident-card-form .settlement-shift-start input { flex: 3 1 148px; }
+.settlement-resident-card-form .settlement-shift-start button {
+    flex: 1 0 60px;
+    width: auto;
+    min-height: 36px;
+    padding: 5px 9px;
+    font: inherit;
+}
+.settlement-resident-card-form .settlement-shift-start button[aria-pressed="true"] {
+    border-color: var(--admin-green);
+    background: var(--admin-green-soft);
+    color: var(--admin-ink);
+}
+.settlement-resident-card-form .settlement-stay-time {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.settlement-resident-card-form .settlement-stay-time input[type="datetime-local"] { flex: 3 1 176px; }
+.settlement-resident-card-form .settlement-stay-time button {
+    flex: 1 0 70px;
+    width: auto;
+    padding: 4px 8px;
+}
+.settlement-resident-card-form .settlement-checkout-confirm:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--admin-yellow-soft);
+    color: var(--admin-ink);
+}
+.settlement-resident-card-form .settlement-checkout-confirm input {
+    width: 18px;
+    min-height: 18px;
+    flex: none;
+}
 
 .settlement-resident-card-feedback { margin: 0; }
 .settlement-resident-card-feedback.is-error { color: var(--admin-red); }

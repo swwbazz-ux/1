@@ -3115,6 +3115,60 @@
         });
     }
 
+    function addStayTimeControls(stay, start, checkout) {
+        const clock = new Intl.DateTimeFormat("sv-SE", {
+            timeZone: "Asia/Vladivostok", year: "numeric", month: "2-digit", day: "2-digit",
+            hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+        });
+        for (const field of [start, checkout]) {
+            const now = element("button", "settlement-bed-prep-secondary", "Сейчас");
+            now.type = "button";
+            now.title = "Подставить текущее время по Владивостоку";
+            now.addEventListener("click", function () {
+                field.value = clock.format(new Date()).replace(" ", "T");
+                field.dispatchEvent(new Event("input", {bubbles: true}));
+            });
+            field.after(now);
+        }
+        const submit = residentEditForm.querySelector("[type=submit]");
+        const confirmation = element("label", "settlement-checkout-confirm");
+        const confirmed = residentInput("checkout_confirmed", "yes", {type: "checkbox"});
+        confirmation.append(confirmed, "Подтверждаю выезд и освобождение койки");
+        const reason = stay.checkout_reason_required && residentInput("checkout_reason", "", {maxLength: 255});
+        if (reason) {
+            reason.placeholder = "Причина освобождения временного места";
+            reason.setAttribute("aria-label", reason.placeholder);
+            checkout.parentElement.append(reason);
+        }
+        checkout.parentElement.append(confirmation);
+        function syncCheckout() {
+            const leaving = Boolean(checkout.value);
+            confirmed.checked = false;
+            confirmed.required = leaving;
+            confirmation.hidden = confirmed.disabled = !leaving;
+            if (reason) {
+                reason.hidden = reason.disabled = !leaving;
+                reason.required = leaving;
+            }
+            submit.textContent = leaving ? "Оформить выезд" : "Сохранить";
+        }
+        checkout.addEventListener("input", syncCheckout);
+        start.addEventListener("input", syncCheckout);
+        syncCheckout();
+    }
+
+    function residentWatchShiftChange(watch, form, initialShift, initialDate) {
+        if (!watch || !form.watch_shift_type || !form.watch_shift_start) return null;
+        const periodId = watch.until_checkout || watch.until_move_out ? null :
+            Number(form.watch_shift_period || watch.watch_id);
+        if (form.watch_shift_type === initialShift && form.watch_shift_start === initialDate &&
+            periodId === watch.watch_id) return null;
+        return {
+            watch_id: periodId, expected_revision: watch.revision,
+            effective_on: form.watch_shift_start, shift_type: form.watch_shift_type
+        };
+    }
+
     function renderResidentPanel(resident, editing = false) {
         if (!employeePanelBody || !employeePanelTitle) return;
         employeePanelTitle.textContent = resident.full_name;
@@ -3123,6 +3177,7 @@
         var externalEdit = editing && resident.is_external;
         var fields = [];
         var afterRender;
+        if (editing) residentEditForm.querySelector("[type=submit]").textContent = "Сохранить";
         if (externalEdit) {
             fields.push(["ФИО", "", residentInput("full_name", resident.full_name, {maxLength: 255, required: true})]);
         }
@@ -3133,6 +3188,8 @@
             ["Техника", "", null, "", "equipment"]
         );
         var schedule = resident.watch_shift_edit;
+        var savedStart = resident.work_assignment?.shift_effective_on;
+        if (!editing && savedStart) fields.push(["Дата начала смены", autoDateLabel(savedStart)]);
         if (editing && schedule?.unavailable_reason) {
             fields.push(["Рабочая смена", schedule.unavailable_reason]);
         } else if (editing && (schedule?.periods?.length || schedule?.until_checkout || schedule?.until_move_out)) {
@@ -3156,32 +3213,63 @@
                 periodSelect.add(new Option(period.label, period.id));
             });
             periodSelect.value = schedule.watch_id || "";
-            var shiftDate = residentInput("watch_shift_start", schedule.min_date, {type: "date"});
-            shiftDate.min = schedule.min_date;
+            var initialDate = savedStart && savedStart >= schedule.min_date ? savedStart : "";
+            residentEditForm.dataset.initialWatchDate = initialDate;
+            var shiftDate = residentInput("watch_shift_start", initialDate, {type: "date"});
+            var datePicked = false;
+            var arrivalButtons = (schedule.arrival_dates || []).map(function (day) {
+                var button = element("button", "settlement-bed-prep-secondary", autoDateLabel(day).slice(0, 5));
+                button.type = "button";
+                button.title = "Начало смены " + autoDateLabel(day);
+                button.dataset.startDate = day;
+                button.addEventListener("click", function () {
+                    shiftDate.value = day;
+                    datePicked = true;
+                    syncWatchShiftFields();
+                });
+                return button;
+            });
             function syncWatchShiftFields() {
                 var shift = shiftChoices.querySelector(":checked")?.value;
-                var changed = Boolean(shift && shift !== initialShift);
                 var period = schedule.until_checkout ||
                     schedule.periods.find(function (item) { return String(item.id) === periodSelect.value; });
-                periodSelect.required = changed && schedule.periods.length > 1;
-                periodSelect.disabled = !periodSelect.required;
-                shiftDate.disabled = !changed || (!period && !schedule.until_move_out);
-                shiftDate.required = !shiftDate.disabled;
+                var changed = shift !== initialShift || periodSelect.value !== String(schedule.watch_id || "");
+                periodSelect.disabled = !shift || schedule.periods.length < 2;
+                periodSelect.required = !periodSelect.disabled && (changed || shiftDate.value !== initialDate);
+                shiftDate.disabled = !shift || (!period && !schedule.until_move_out);
+                shiftDate.required = !shiftDate.disabled && (changed || Boolean(initialDate));
+                shiftDate.min = period?.start_date || schedule.min_date;
                 shiftDate.max = period?.end_date || "";
+                arrivalButtons.forEach(function (button) {
+                    var day = button.dataset.startDate;
+                    button.hidden = day < shiftDate.min || (shiftDate.max && day > shiftDate.max);
+                    button.disabled = shiftDate.disabled;
+                    button.setAttribute("aria-pressed", String(shiftDate.value === day));
+                });
                 [periodSelect, shiftDate].forEach(function (field) {
                     var definition = field.parentElement;
-                    if (definition) definition.hidden = definition.previousElementSibling.hidden = !changed;
+                    if (definition) definition.hidden = definition.previousElementSibling.hidden = !shift;
                 });
             }
-            shiftChoices.addEventListener("change", syncWatchShiftFields);
+            shiftChoices.addEventListener("change", function (event) {
+                if (!datePicked) shiftDate.value = event.target.value === initialShift ? initialDate : schedule.work_date;
+                syncWatchShiftFields();
+            });
+            shiftDate.addEventListener("input", function () {
+                datePicked = true;
+                syncWatchShiftFields();
+            });
             periodSelect.addEventListener("change", syncWatchShiftFields);
             fields.push(["Рабочая смена", "", shiftChoices]);
             if (schedule.until_checkout) fields.push(["До планового выезда", schedule.until_checkout.end_label]);
             else if (schedule.until_move_out) fields.push(["Срок действия", "До фактического выселения"]);
             else if (schedule.periods.length > 1) fields.push(["До конца вахты", "", periodSelect]);
             else fields.push(["До конца вахты", schedule.periods[0].end_label]);
-            fields.push(["Дата начала смены", "", shiftDate]);
-            afterRender = syncWatchShiftFields;
+            fields.push(["Дата начала смены", "", shiftDate, "settlement-shift-start"]);
+            afterRender = function () {
+                shiftDate.after(...arrivalButtons);
+                syncWatchShiftFields();
+            };
         }
         if (schedule?.pending_label) {
             fields.push(["Запланированная смена", schedule.pending_label]);
@@ -3220,14 +3308,19 @@
         );
         if (resident.stay_period) {
             var stay = editing && resident.stay_edit;
+            var stayStart = stay && residentInput("stay_start", stay.start, {type: "datetime-local", required: true});
             fields.push(
-                [stay ? "Заселение по Владивостоку" : "Заселение на койку", resident.stay_period.start,
-                    stay && residentInput("stay_start", stay.start, {type: "datetime-local", required: true})],
-                [stay ? "Плановый выезд по Владивостоку" : "Выезд с койки", resident.stay_period.end || "Дата не указана",
+                [stay ? "Фактический заезд по Владивостоку" : "Заселение на койку", resident.stay_period.start,
+                    stayStart, stay ? "settlement-stay-time" : ""],
+                [stay ? "Плановый выезд по Владивостоку" : "Плановый выезд", resident.stay_period.end || "Дата не указана",
                     stay && stay.end_editable && residentInput("stay_end", stay.end, {
                         type: "datetime-local", required: stay.end_required
                     })]
             );
+            if (stay) {
+                var checkout = residentInput("checkout_at", "", {type: "datetime-local"});
+                fields.push(["Фактический выезд по Владивостоку", "", checkout, "settlement-stay-time"]);
+            }
         }
         var note;
         if (editing) {
@@ -3264,6 +3357,7 @@
         });
         employeePanelBody.appendChild(details);
         afterRender?.();
+        if (stay) addStayTimeControls(stay, stayStart, checkout);
         residentBedActions.hidden = editing || !residentSourceBed;
         updateResidentWorkFields(resident.work_assignment);
         residentCardActions.hidden = !editing;
@@ -3371,21 +3465,22 @@
             var request = residentCardRequest;
             var changes = Object.fromEntries(new FormData(residentEditForm));
             changes.revision = openedResident.revision;
-            var watch = openedResident.watch_shift_edit;
-            if (watch && changes.watch_shift_type && changes.watch_shift_type !== residentEditForm.dataset.initialWatchShift) {
-                changes.watch_shift = {
-                    watch_id: watch.until_checkout || watch.until_move_out ? null : Number(changes.watch_shift_period || watch.watch_id),
-                    expected_revision: watch.revision,
-                    effective_on: changes.watch_shift_start, shift_type: changes.watch_shift_type
-                };
-            }
+            var watchChange = residentWatchShiftChange(openedResident.watch_shift_edit, changes,
+                residentEditForm.dataset.initialWatchShift, residentEditForm.dataset.initialWatchDate);
+            if (watchChange) changes.watch_shift = watchChange;
             delete changes.watch_shift_type;
             delete changes.watch_shift_period;
             delete changes.watch_shift_start;
             var oldStay = openedResident.stay_edit;
             if (oldStay) {
                 var end = changes.stay_end ?? oldStay.end;
-                if (changes.stay_start !== oldStay.start || end !== oldStay.end) {
+                if (changes.checkout_at) {
+                    changes.checkout = {
+                        at: changes.checkout_at, reason: changes.checkout_reason || "",
+                        confirmed: changes.checkout_confirmed === "yes"
+                    };
+                }
+                if (changes.checkout || changes.stay_start !== oldStay.start || end !== oldStay.end) {
                     changes.stay = {
                         occupancy_id: oldStay.occupancy_id, version: oldStay.version,
                         start: changes.stay_start, end: end
@@ -3393,6 +3488,9 @@
                 }
                 delete changes.stay_start;
                 delete changes.stay_end;
+                delete changes.checkout_at;
+                delete changes.checkout_reason;
+                delete changes.checkout_confirmed;
             }
             residentCardSaving = true;
             syncResidentCardControls();
@@ -3403,6 +3501,23 @@
                     headers: {"Content-Type": "application/json", "X-CSRFToken": csrfToken()},
                     body: JSON.stringify(changes)
                 });
+                var feedback = "Данные сохранены";
+                if (resident.checked_out) {
+                    feedback = "Выезд оформлен " + resident.checked_out.at + " по Владивостоку. Койка освобождена.";
+                    const bed = mapList.querySelector('[data-bed][data-occupancy-id="' + oldStay.occupancy_id + '"]');
+                    if (bed) clearBedOccupancy(bed);
+                    if (activeTools && resident.checked_out.board_revision) {
+                        try {
+                            await refreshActivePlan(resident.checked_out.board_revision);
+                        } catch {
+                            feedback += " Обновите карту, чтобы сверить план вахты.";
+                        }
+                    }
+                    updateSelectionSummary();
+                    updateShiftConflicts();
+                    root.dispatchEvent(new Event("settlement:checked-in"));
+                    refreshWatchExtensions();
+                }
                 root.querySelectorAll('[data-bed][data-resident-id="' + resident.id + '"]').forEach(function (bed) {
                     bed.dataset.occupantName = resident.full_name;
                     bed.dataset.personnelNumber = resident.personnel_number || "";
@@ -3425,7 +3540,7 @@
                 if (request !== residentCardRequest) return;
                 openedResident = resident;
                 renderResidentPanel(resident);
-                showResidentCardFeedback("Данные сохранены");
+                showResidentCardFeedback(feedback);
                 residentEditButton.focus();
             } catch (error) {
                 if (request === residentCardRequest) showResidentCardFeedback(error.message, true);
@@ -4451,6 +4566,7 @@
     function canRefreshMap() {
         var focused = document.activeElement;
         return !showingPreparation && !document.hidden && !saving && !dragSourceBed && !moveSource && !livePick && !activeMove && !liveSaving
+            && !residentCardSaving && (!openedResident || residentCardActions.hidden)
             && (!relocationModal || relocationModal.hidden)
             && !document.querySelector("dialog[open], .app-confirm-modal:not([hidden])")
             && !(focused && root.contains(focused) && focused.matches("input:not([type=search]), textarea, select"));
@@ -4494,6 +4610,7 @@
                 if (openedResident && String(openedResident.id) === bed.dataset.residentId) {
                     openedResident.work_assignment = {
                         shift_label: fields.shiftLabel,
+                        shift_effective_on: fields.shiftEffectiveOn,
                         tooltip_shift_label: fields.tooltipShiftLabel,
                         work_caption: fields.workCaption,
                         work_label: fields.workLabel,
