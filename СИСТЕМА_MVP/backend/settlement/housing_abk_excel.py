@@ -46,7 +46,8 @@ _NORMAL = Font(name='Times New Roman', size=20)
 _BOLD = Font(name='Times New Roman', size=20, bold=True)
 _EXTRA = Font(name='Times New Roman', size=24, bold=True)
 _CENTER = Alignment(horizontal='center', vertical='center', wrap_text=True)
-_NAME = [Alignment(horizontal=direction, vertical='center', wrap_text=True) for direction in ('left', 'right')]
+_LEFT = Alignment(horizontal='left', vertical='center', wrap_text=True)
+_RIGHT = Alignment(horizontal='right', vertical='center', wrap_text=True)
 # The sample uses Office 2013 accents. openpyxl's default Office theme uses different colors.
 _PEACH = PatternFill('solid', fgColor='FFF8CBAD')
 _GREEN = PatternFill('solid', fgColor='FFC5E0B4')
@@ -110,7 +111,7 @@ def _term(sheet, row, col):
     sheet.cell(row, col).value = f'=IF(AND(COUNT({start}:{end})=2,{end}>={start}),INT({end})-INT({start}),"")'
 
 
-def _bed_line(sheet, row, name, bed, floor, entry, watch, index, selected, unavailable):
+def _bed_line(sheet, row, name, bed, floor, entry, watch, name_alignment, selected, unavailable):
     # D:G in the sample are an earlier period. Do not copy archived stays into this report.
     vacant = entry.status == 'Свободно'
     occupant = 'СВОБОДНО' if vacant else entry.name
@@ -123,7 +124,7 @@ def _bed_line(sheet, row, name, bed, floor, entry, watch, index, selected, unava
         fill = _WHITE if col == name + 8 else _GREEN if col >= name + 4 else _PEACH
         cell = _write(sheet, row, col, value, _GREY if unavailable else fill,
                       font=_BOLD if col == 3 or (col == name and vacant) else _NORMAL,
-                      alignment=_NAME[index] if col == name else _CENTER)
+                      alignment=name_alignment if col == name else _CENTER)
         if col in (5, 6, name + 5, name + 6):
             cell.number_format = 'dd"."mm'
     _term(sheet, row, 7)
@@ -144,7 +145,7 @@ def _places(number):
     return f'{number} {word}'
 
 
-def build_abk_workbook(buildings, *, watches, selected, title):
+def build_abk_workbook(buildings, *, watches, current_index, selected, title):
     book = Workbook()
     book.remove(book.active)
     book.properties.title = title
@@ -164,7 +165,10 @@ def build_abk_workbook(buildings, *, watches, selected, title):
                 if not unavailable and pair[selected].status == 'Свободно':
                     free += 1
                 for index, entry in enumerate(pair):
-                    _bed_line(sheet, row, name, bed, floor, entry, watches[index], index, index == selected, unavailable)
+                    # Names on duty go on the right. Empty and vacant cells keep the template layout.
+                    align_right = index == current_index if entry.name else index == 1
+                    _bed_line(sheet, row, name, bed, floor, entry, watches[index],
+                              _RIGHT if align_right else _LEFT, index == selected, unavailable)
                     row += 1
             _write(sheet, first, 2, number, _GREY if unavailable else _PEACH, font=_BOLD)
             sheet.merge_cells(start_row=first, start_column=2, end_row=row - 1, end_column=2)
