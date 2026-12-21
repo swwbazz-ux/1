@@ -153,6 +153,32 @@ def _watch_choice(board, incoming):
     return f'seat:{seat}' if seat else deputy
 
 
+def _last_watch_places(previous, staff):
+    """Last actual place per returning employee, newest claims first, including completed stays."""
+    if not previous or not previous.activated_at or not staff:
+        return {}
+    # Stop at the first turnover. A later move during another watch must not change this one.
+    until = HousingPreparation.objects.filter(
+        state__in=(HousingPreparation.State.ARCHIVED, HousingPreparation.State.ACTIVE),
+        activated_at__gt=previous.activated_at,
+    ).order_by('activated_at').values_list('activated_at', flat=True).first()
+    if not until:
+        return {}
+    # A stay linked at activation may have begun earlier. Subsequent moves and swaps create
+    # new rows. settled_at records the operation even when the clerk backdates starts_at.
+    linked = [seat['watch_stay'] for seat in previous.beds.values() if seat.get('watch_stay')]
+    stays = EmployeeBedOccupancy._base_manager.filter(
+        Q(pk__in=linked) | Q(settled_at__gte=previous.activated_at),
+        resident__employee_id__in=staff, settled_at__lt=until, replaced_by_application__isnull=True,
+        assignment_type__in=(EmployeeBedOccupancy.AssignmentType.PERMANENT,
+                             EmployeeBedOccupancy.AssignmentType.TEMPORARY),
+    ).order_by('-settled_at', '-pk').values_list('resident__employee_id', 'physical_bed__stable_id')
+    places = {}
+    for employee, code in stays:
+        places.setdefault(employee, code)
+    return places
+
+
 def _return_beds(active):
     # The permanent watch, not the current leader or the order of the tabs, owns its layout.
     previous = HousingPreparation.objects.filter(state=HousingPreparation.State.ARCHIVED)
@@ -174,14 +200,22 @@ def _return_beds(active):
     else:
         # Never borrow residents of a different watch when a manual pair was selected.
         return {}
+    staff = set(_staff_on_plan(beds).values_list('pk', flat=True)) - excluded
+    places = _last_watch_places(previous, staff)
+    for code, seat in beds.items():
+        if seat.get('employee') in staff:
+            places.setdefault(seat['employee'], code)
     available = set(PhysicalBed.objects.filter(
-        stable_id__in=beds, room__dormitory__number__in=('5', '6'), room__dormitory__is_active=True,
+        stable_id__in=places.values(), room__dormitory__number__in=('5', '6'), room__dormitory__is_active=True,
         room__dormitory__kind='own', room__transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
     ).values_list('stable_id', flat=True))
-    staff = set(_staff_on_plan(beds).values_list('pk', flat=True)) - excluded
-    # Guests, extension decisions, import row IDs and old day/night shifts belong to one visit.
-    return {code: {'employee': seat['employee'], 'shift': '', 'carried': True}
-            for code, seat in beds.items() if code in available and seat.get('employee') in staff}
+    # Resolve after all moves, so an exchange keeps both people. If two people used the
+    # same bed in succession, the last resident has priority over an earlier stay or plan.
+    result = {}
+    for employee, code in places.items():
+        if code in available:
+            result.setdefault(code, {'employee': employee, 'shift': '', 'carried': True})
+    return result
 
 
 def return_dates(active):
