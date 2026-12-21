@@ -161,8 +161,12 @@ function isExcavatorRefreshUnsafe(options) {
     if (active && shell.contains(active) && (active.isContentEditable || activeTag === "input" || activeTag === "textarea" || activeTag === "select")) {
         return true;
     }
+    // Only an in-place refresh of Work can carry drafts. The PWA update
+    // guard and shift/face submissions must still treat them as unsaved.
+    var carryDrafts = options.liveWork === true && shell.dataset.eoActiveTab === "trucks"
+        && shell.dataset.eoServerShiftId && typeof shell.captureWorkDrafts === "function";
     var shiftScreen = shell.querySelector('[data-eo-screen="shift"]');
-    if (shiftScreen && (
+    if (shiftScreen && !(carryDrafts && shiftScreen.hidden) && (
         shiftScreen.dataset.eoShiftDirty === "true" ||
         shiftScreen.querySelector("[data-eo-shift-form-error]:not([hidden])") ||
         shiftScreen.querySelector("[data-eo-shift-field].has-error")
@@ -171,7 +175,7 @@ function isExcavatorRefreshUnsafe(options) {
     }
     var faceScreen = shell.querySelector('[data-eo-screen="face"]');
     if (faceScreen && (
-        faceScreen.dataset.eoFaceDirty === "true"
+        (faceScreen.dataset.eoFaceDirty === "true" && !(carryDrafts && faceScreen.hidden))
         || (pendingOwner !== "face" && faceScreen.dataset.eoFacePending === "true")
     )) {
         return true;
@@ -322,7 +326,7 @@ function refreshExcavatorWorkFromServer(options) {
             snapshot: options.snapshot === true,
             snapshotUrl: options.snapshotUrl ? String(options.snapshotUrl) : ""
         }
-    ).then(function (payload) {
+    ).then(async function (payload) {
         if (mutationGeneration !== excavatorWorkMutationGeneration || isExcavatorRefreshUnsafe(options)) return false;
         var payloadVersion = Number(payload.version || 0);
         var appliedVersion = Number(document.body.dataset.operationalStateVersion || 0);
@@ -353,6 +357,11 @@ function refreshExcavatorWorkFromServer(options) {
             storeExcavatorRealtimeVersion(payloadVersion);
             return true;
         }
+        var drafts = options.liveWork && currentShell.captureWorkDrafts
+            ? currentShell.captureWorkDrafts() : null;
+        if (drafts && !["eoAccessId", "eoEmployeeId", "eoCurrentExcavatorId", "eoServerShiftId"].every(function (key) {
+            return currentShell.dataset[key] && currentShell.dataset[key] === newShell.dataset[key];
+        })) return false;
         var currentTruckDetailCards = document.getElementById("eo-truck-detail-cards-data");
         if (payload.equipment_cards && currentTruckDetailCards) {
             currentTruckDetailCards.textContent = JSON.stringify(payload.equipment_cards);
@@ -392,7 +401,8 @@ function refreshExcavatorWorkFromServer(options) {
             window.bindMobileShiftScreens();
         }
         if (typeof window.initExcavatorWorkShell === "function") {
-            window.initExcavatorWorkShell();
+            await window.initExcavatorWorkShell(drafts);
+            if (newShell.isConnected === false) return false;
         }
         /* Operational fragments can be fetched by the service worker without
            the native User-Agent suffix. In that case Django correctly keeps
@@ -525,7 +535,7 @@ function bindExcavatorTransferCountdowns(shell) {
             }
         }
         window.eoTransferDeadlineRefreshInFlight = true;
-        refreshExcavatorWorkFromServer({preserveTab: true}).then(function (applied) {
+        refreshExcavatorWorkFromServer({preserveTab: true, liveWork: true}).then(function (applied) {
             if (applied) {
                 window.eoTransferDeadlineRefreshFailures = 0;
                 window.eoTransferDeadlineRefreshRetryAt = Date.now() + 5000;
@@ -558,13 +568,14 @@ if (
     window.AppPwaContractGuard.registerUnsafeCheck(isExcavatorRefreshUnsafe);
 }
 window.applyOperationalStateRefresh = function (context) {
-    if (isExcavatorRefreshUnsafe()) {
+    if (isExcavatorRefreshUnsafe({liveWork: true})) {
         return Promise.resolve({deferred: true, reason: "excavator_busy"});
     }
     var targetVersion = Number(context && context.version || 0);
     // Даже пустая/усечённая дельта не доказывает, что текущий DOM отражает сервер.
     return refreshExcavatorWorkFromServer({
         preserveTab: true,
+        liveWork: true,
         version: targetVersion,
         achievementContext: context,
         snapshot: !!(context && context.snapshotRequired),

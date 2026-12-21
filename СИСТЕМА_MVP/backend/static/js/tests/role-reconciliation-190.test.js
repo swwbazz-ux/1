@@ -31,6 +31,8 @@ function roleRuntime(role) {
     let bindFailure = false;
     let modal = false;
     let dirty = false;
+    let serverShift = "528";
+    let carried = null;
     let now = 0;
     const pending = [];
     const requestedVersions = [];
@@ -38,12 +40,14 @@ function roleRuntime(role) {
     const marks = [], proofs = [];
     function shell(loaded = false) {
         return {
-            dataset: {activeTab: "manifest", eoActiveTab: "events", driverHasLoadedTrip: String(loaded), driverActiveTripId: loaded ? "810" : "", eoHasPendingFieldEvents: "false"},
+            dataset: {activeTab: "manifest", eoActiveTab: "events", driverHasLoadedTrip: String(loaded), driverActiveTripId: loaded ? "810" : "", eoHasPendingFieldEvents: "false",
+                eoServerShiftId: serverShift, eoCurrentExcavatorId: "5", eoAccessId: "6", eoEmployeeId: "7"},
+            captureWorkDrafts() { return dirty ? {face: {loadingBlock: "249"}} : null; },
             contains: () => false,
             querySelector(q) {
                 if (driverRole && q === "[data-driver-shift-close-form]" && dirty) return {dataset: {driverShiftDirty: "true"}};
                 if (driverRole && q.includes(".is-touch-armed") && modal) return {};
-                if (!driverRole && q === '[data-eo-screen="face"]' && dirty) return {dataset: {eoFaceDirty: "true"}};
+                if (!driverRole && q === '[data-eo-screen="face"]' && dirty) return {hidden: this.dataset.eoActiveTab !== "face", dataset: {eoFaceDirty: "true"}};
                 return null;
             },
             querySelectorAll: () => [],
@@ -79,7 +83,7 @@ function roleRuntime(role) {
         },
         bindDriverMobileShell() {if (bindFailure) throw new Error("DOM init failed");},
         bindMobileShiftScreens() {if (bindFailure) throw new Error("DOM init failed");},
-        initExcavatorWorkShell() {},
+        async initExcavatorWorkShell(drafts) { carried = drafts; },
     };
     const context = {
         window, document, Promise, Array,
@@ -106,6 +110,7 @@ function roleRuntime(role) {
         reject(index = pending.length - 1) {const error = new Error("first fragment interrupted"); error.name = "AbortError"; pending[index].reject(error);},
         setVersion(value) {version = value;}, setBadRoot(value) {badRoot = value;}, setBindFailure(value) {bindFailure = value;},
         setModal(value) {modal = value;}, setDirty(value) {dirty = value;},
+        setServerShift(value) {serverShift = value;}, draft: () => carried,
         setHidden(value) {document.hidden = value;},
         replaceExternally() {current = shell();},
         setTab(value) {current.dataset[driverRole ? "activeTab" : "eoActiveTab"] = value;},
@@ -116,6 +121,69 @@ function roleRuntime(role) {
         requestedVersions, marks, stored, proofs, window,
     };
 }
+
+test("excavator: two hidden drafts survive without reverting a dispatcher's unrelated settings", () => {
+    const inputs = {
+        "[data-eo-face-block]": {value: "4"},
+        "[data-eo-rock-select]": {value: "new-rock"},
+    };
+    const context = {
+        shell: {querySelector: selector => inputs[selector]},
+        faceScreen: {dataset: {eoFaceDirty: "true"}},
+        shiftScreen: {dataset: {eoShiftDirty: "true"}, querySelectorAll: () => []},
+        shiftFuelInput: {value: "65"}, shiftHoursInput: {value: "1824"}, shiftFormError: null,
+        appliedExcavatorSettingsSnapshot: JSON.stringify({loadingBlock: "4", rockTypeId: "old-rock", dumpPointIds: ["1"]}),
+        currentExcavatorSettingsSnapshot: () => JSON.stringify({loadingBlock: "249", rockTypeId: "old-rock", dumpPointIds: ["1"]}),
+        syncCoordinateControls() {}, updateApplySettingsState() {}, updateShiftActionState() {}, updateShiftFuelLiters() {},
+    };
+    vm.runInNewContext([
+        extract(excavator, "shell.captureWorkDrafts = function ()"),
+        extract(excavator, "function restoreFaceDraft(face)"),
+        extract(excavator, "function restoreShiftDraft(shift)"),
+    ].join(";\n"), context);
+    const drafts = context.shell.captureWorkDrafts();
+    assert.deepEqual(Object.keys(drafts.face), ["loadingBlock"]);
+    context.shiftFuelInput.value = context.shiftHoursInput.value = "";
+    context.restoreFaceDraft(drafts.face);
+    context.restoreShiftDraft(drafts.shift);
+    assert.equal(inputs["[data-eo-face-block]"].value, "249");
+    assert.equal(inputs["[data-eo-rock-select]"].value, "new-rock");
+    assert.equal(context.shiftFuelInput.value, "65");
+    assert.equal(context.shiftHoursInput.value, "1824");
+});
+
+test("excavator: Work receives successive assignments with a hidden draft, never across shifts", async () => {
+    const r = roleRuntime("excavator");
+    r.setTab("trucks");
+    r.setDirty(true);
+    for (const version of [101, 102]) {
+        r.setVersion(version);
+        const apply = r.apply(version);
+        r.resolve();
+        assert.equal((await apply).applied, true);
+        assert.equal(r.draft().face.loadingBlock, "249");
+        assert.equal(r.tab(), "trucks");
+    }
+    r.setServerShift("529");
+    r.setVersion(103);
+    const next = r.apply(103);
+    r.resolve();
+    assert.equal((await next).deferred, true);
+    assert.equal(r.replacements(), 2);
+    assert.equal(r.applied(), 102);
+});
+
+test("excavator: opening the draft during the fragment request protects active editing", async () => {
+    const r = roleRuntime("excavator");
+    r.setTab("trucks");
+    r.setDirty(true);
+    const apply = r.apply();
+    r.setTab("face");
+    r.resolve();
+    assert.equal((await apply).deferred, true);
+    assert.equal(r.replacements(), 0);
+    assert.equal(r.applied(), 100);
+});
 
 for (const role of ["driver", "excavator"]) {
     test(`${role}: interrupted first fragment retains applied version and next truth restores loaded state`, async () => {

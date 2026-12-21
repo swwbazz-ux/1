@@ -16,7 +16,7 @@ var ensureExcavatorFieldOutbox = window.ExcavatorWorkRuntime.ensureExcavatorFiel
 var lastBoundShift = "";
 var confirmedFaceOnPage = null;
 
-window.initExcavatorWorkShell = function () {
+window.initExcavatorWorkShell = function (drafts) {
     var shell = document.querySelector("[data-eo-shell]");
     if (!shell) return;
     bindExcavatorTransferCountdowns(shell);
@@ -60,13 +60,13 @@ window.initExcavatorWorkShell = function () {
     }) : Promise.resolve(null);
     return prepare.then(function (context) {
         if (shell.isConnected) {
-            bindExcavatorWorkShell(shell, fieldOutbox, ledger, context);
+            bindExcavatorWorkShell(shell, fieldOutbox, ledger, context, drafts);
             if (ledger) ledger.recoverDelivery().catch(function () {});
         }
     });
 };
 
-function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext) {
+function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext, drafts) {
     shell.dataset.eoInitialized = "1";
 
     var screens = shell.querySelectorAll("[data-eo-screen]");
@@ -2036,7 +2036,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
             truck_id: card.dataset.truckId || "",
             excavator_id: shell.dataset.eoCurrentExcavatorId || "",
             dump_point_id: dumpTarget.dataset.eoDumpTarget || "",
-            rock_type_id: shell.querySelector("select[name='rock_type']") ? shell.querySelector("select[name='rock_type']").value : "",
+            rock_type_id: appliedLocation.rockTypeId || "",
             loading_source: appliedLocation.loadingSource,
             loading_point_id: appliedLocation.loadingPointId || "",
             loading_point: appliedLocation.loadingPoint || "",
@@ -3393,6 +3393,69 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext)
         }
         updateApplySettingsState();
     }
+    // Copy only edited controls. The new server settings remain the baseline
+    // for loads until the operator explicitly applies the draft.
+    shell.captureWorkDrafts = function () {
+        var draft = {};
+        if (shiftScreen && (shiftScreen.dataset.eoShiftDirty === "true"
+                || (shiftFormError && !shiftFormError.hidden) || shiftScreen.querySelector(".has-error"))) {
+            draft.shift = {
+                fuel: shiftFuelInput.value, hours: shiftHoursInput.value,
+                error: shiftFormError && !shiftFormError.hidden ? shiftFormError.textContent : "",
+                fields: {}
+            };
+            shiftScreen.querySelectorAll("[data-eo-shift-field-error]").forEach(function (node) {
+                if (node.textContent) draft.shift.fields[node.dataset.eoShiftFieldError] = node.textContent;
+            });
+        }
+        if (faceScreen && faceScreen.dataset.eoFaceDirty === "true") {
+            var baseline = JSON.parse(appliedExcavatorSettingsSnapshot || "{}");
+            var edited = JSON.parse(currentExcavatorSettingsSnapshot());
+            draft.face = {};
+            Object.keys(edited).forEach(function (key) {
+                if (JSON.stringify(edited[key]) !== JSON.stringify(baseline[key])) draft.face[key] = edited[key];
+            });
+        }
+        return draft.shift || draft.face ? draft : null;
+    };
+    function restoreShiftDraft(shift) {
+        shiftFuelInput.value = shift.fuel;
+        shiftHoursInput.value = shift.hours;
+        shiftScreen.dataset.eoShiftDirty = "true";
+        if (shiftFormError && shift.error) {
+            shiftFormError.textContent = shift.error;
+            shiftFormError.hidden = false;
+        }
+        shiftScreen.querySelectorAll("[data-eo-shift-field-error]").forEach(function (node) {
+            var error = shift.fields[node.dataset.eoShiftFieldError];
+            if (!error) return;
+            node.textContent = error;
+            node.closest("[data-eo-shift-field]").classList.add("has-error");
+        });
+        updateShiftFuelLiters();
+        updateShiftActionState();
+    }
+    function restoreFaceDraft(face) {
+        function restoreField(selector, value) {
+            var input = shell.querySelector(selector);
+            if (!input || value === undefined) return;
+            if (input.options && !Array.from(input.options).some(function (option) { return option.value === value; })) return;
+            input.value = value;
+        }
+        restoreField("[data-eo-loading-source]", face.loadingPointId);
+        restoreField("[data-eo-face-horizon]", face.loadingHorizon);
+        restoreField("[data-eo-face-block]", face.loadingBlock);
+        restoreField("[data-eo-rock-select]", face.rockTypeId);
+        syncCoordinateControls();
+        if (face.dumpPointIds) {
+            replaceDraftDumpPointIds(face.dumpPointIds);
+            syncDumpPointInputs();
+        }
+        faceDraftTouched = true;
+        updateApplySettingsState();
+    }
+    if (drafts && drafts.shift) restoreShiftDraft(drafts.shift);
+    if (drafts && drafts.face) restoreFaceDraft(drafts.face);
     activateTab(restoredExcavatorTab(shell.dataset.eoActiveTab || "trucks"));
 }
 })();
