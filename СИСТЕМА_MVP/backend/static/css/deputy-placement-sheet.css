@@ -820,6 +820,33 @@ button.deputy-newcomer-line:is(:hover, :focus-visible),
 .deputy-equipment-cell :is(strong, small) { letter-spacing: 0; }
 .deputy-equipment-cell strong { font-size: 16px; font-weight: 600; }
 .deputy-equipment-cell small { font-size: 12px; }
+.deputy-equipment-row.is-in-repair .deputy-equipment-cell {
+    background: color-mix(in srgb, #d52537 12%, var(--admin-panel));
+    box-shadow: inset 4px 0 #d72c3d;
+    padding-inline: 8px 4px;
+}
+.deputy-equipment-row.is-in-repair .deputy-equipment-main strong {
+    color: #ff9399;
+    font-weight: 800;
+}
+.admin-day .deputy-equipment-row.is-in-repair .deputy-equipment-main strong { color: #a51424; }
+.deputy-equipment-row.is-in-repair .deputy-equipment-state:not(.is-visible) { display: none; }
+.deputy-equipment-main .deputy-repair-badge {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin-top: 3px;
+    border-radius: 5px;
+    background: #b11f30;
+    color: #fff;
+    padding: 3px 4px;
+    font-size: 12px;
+    font-weight: 750;
+    line-height: 1.2;
+    text-align: center;
+    white-space: normal;
+}
 .deputy-slot { min-height: 0; gap: 4px; }
 .deputy-crew-position,
 .deputy-crew-position.has-employee,

@@ -52,6 +52,7 @@ class Equipment(models.Model):
         blank=True,
     )
     is_active = models.BooleanField('Активна', default=True)
+    is_in_repair = models.BooleanField('В ремонте', default=False, db_default=False, editable=False)
     archived_at = models.DateTimeField('Дата архивации', null=True, blank=True, editable=False)
 
     class Meta:

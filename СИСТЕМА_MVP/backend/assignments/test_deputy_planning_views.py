@@ -2791,7 +2791,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
         self.assertIn('deputy-mining-manager-desktop-shell-', script)
         self.assertIn(
-            'const CACHE_NAME = "deputy-mining-manager-desktop-shell-v29";',
+            'const CACHE_NAME = "deputy-mining-manager-desktop-shell-v30";',
             script,
         )
         self.assertIn('/static/js/role-readonly.js', script)
@@ -2910,6 +2910,58 @@ class DeputyPlanningViewTests(TestCase):
             stylesheet,
             r'\.deputy-assignment-table th:not\(:first-child\)\s*\{\s*width:\s*38%;',
         )
+
+    def test_admin_repair_actions_reach_truck_and_excavator_boards(self):
+        admin_role = Role.objects.create(code='admin', name='Администратор')
+        _, access = self.create_employee_with_access(
+            'Администратор тестовый', admin_role, phone='+79000000099', access_code='110099',
+        )
+        admin = Client()
+        self.authenticate(admin, access)
+        excavator = Equipment.objects.create(
+            equipment_type=EquipmentType.objects.create(name='Экскаватор'), garage_number='Э-01',
+        )
+        catalog = reverse('system_admin_reference_detail', args=['equipment'])
+        board = reverse('deputy_mining_manager_placement')
+        for machine, role in ((self.truck_1, self.driver_role), (excavator, self.excavator_role)):
+            for action, marked in (('start_repair', True), ('finish_repair', False)):
+                with self.subTest(role=role.code, action=action):
+                    response = admin.post(f'{catalog}?edit={machine.pk}', {
+                        'action': action, 'record_id': machine.pk,
+                    }, HTTP_HOST='localhost')
+                    self.assertEqual(response.status_code, 302)
+                    response = self.client.get(board, {'role': role.code}, HTTP_HOST='localhost')
+                    self.assertEqual(response.status_code, 200)
+                    rows = response.context['planning_payload']['rows']
+                    flags = {row['equipment']['id']: row['equipment']['is_in_repair'] for row in rows}
+                    self.assertEqual(flags[machine.pk], marked)
+                    self.assertFalse(any(flag for pk, flag in flags.items() if pk != machine.pk))
+
+    def test_repair_marks_the_machine_without_losing_or_blocking_assignments(self):
+        from .deputy_views import build_crew_plan_payload
+
+        plan = self.create_draft()
+        original = build_crew_plan_payload(plan, deputy=self.deputy)
+        Equipment.objects.filter(pk=self.truck_1.pk).update(is_in_repair=True)
+        marked = build_crew_plan_payload(plan, deputy=self.deputy)
+        self.assertEqual(original['summary'], marked['summary'])
+        self.assertEqual(original['rows'][0]['slots'], marked['rows'][0]['slots'])
+        self.assertEqual(marked['rows'][0]['equipment']['status_label'], 'В ремонте')
+        self.assertTrue(marked['rows'][0]['equipment']['is_in_repair'])
+        self.assertFalse(marked['rows'][1]['equipment']['is_in_repair'])
+        other, _ = self.create_employee_with_access(
+            'Водитель ночной смены', self.driver_role, phone='+79000104101', access_code='620021',
+        )
+        _, plan = self.autosave_slot(plan, equipment=self.truck_1, shift_type=WorkShiftType.SHIFT_2, employee=other)
+        Equipment.objects.filter(pk=self.truck_1.pk).update(is_in_repair=False)
+        restored = build_crew_plan_payload(plan, deputy=self.deputy)
+        self.assertFalse(restored['rows'][0]['equipment']['is_in_repair'])
+        self.assertEqual(restored['rows'][0]['equipment']['status_label'], '')
+        self.assertEqual({s['employee']['id'] for s in restored['rows'][0]['slots']}, {self.driver.pk, other.pk})
+        self.original_assignment.refresh_from_db()
+        self.assertEqual(self.original_assignment.employee_id, self.driver.pk)
+        self.assertEqual(self.original_assignment.equipment_id, self.truck_1.pk)
+        self.assertIsNone(self.original_assignment.ended_at)
 
     def test_get_board_builds_driver_plan_with_day_and_night_slots(self):
         response = self.client.get(

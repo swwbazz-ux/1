@@ -1007,7 +1007,8 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
             })
         number = crew_equipment_number(equipment)
         is_robot = plan.role.code == 'driver' and number.lstrip('0') == '53'
-        status_label = '' if equipment.is_active else 'Недоступна'
+        in_repair = equipment.is_active and equipment.is_in_repair
+        status_label = 'В ремонте' if in_repair else ('' if equipment.is_active else 'Недоступна')
         rows.append({
             'equipment': {
                 'id': equipment.id,
@@ -1017,6 +1018,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
                 'model_label': equipment.model.name if equipment.model_id else '',
                 'icon_url': active_icon if equipment.is_active else inactive_icon,
                 'is_active': equipment.is_active,
+                'is_in_repair': in_repair,
                 'status_label': status_label,
                 'serial_number': equipment.vin or '',
                 'ownership_label': 'Собственная' if equipment.is_own else 'Подрядная',
@@ -1025,6 +1027,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, saved_slots=
             'conflict': row_conflict,
             'changed': row_changed,
             'search': ' '.join([
+                status_label,
                 'Робот' if is_robot else '',
                 equipment.garage_number or '',
                 equipment.model.name if equipment.model_id else '',

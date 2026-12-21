@@ -30,6 +30,42 @@ class ExcavatorDeletionTests(WorkAssignmentFixtureMixin, TestCase):
             follow=follow,
         )
 
+    def test_repair_is_independent_of_disabling_and_preserved_on_card_save(self):
+        for machine in (self.machine, self.truck_1):
+            with self.subTest(machine=machine):
+                self.assertContains(self.admin_client.get(self.card(machine)), 'value="start_repair"')
+                self.assertEqual(self.action(machine, 'start_repair', client=Client()).status_code, 404)
+                self.assertContains(self.action(machine, 'start_repair', follow=True), 'value="finish_repair"')
+                self.assertEqual(self.action(machine, 'start_repair').status_code, 302)
+                machine.refresh_from_db()
+                self.assertTrue(machine.is_active and machine.is_in_repair)
+                row = f'id="reference-record-{machine.pk}"'
+                for state in ('active', 'repair'):
+                    self.assertContains(self.admin_client.get(self.catalog + '?status=' + state), row)
+                self.assertNotContains(self.admin_client.get(self.catalog + '?status=inactive'), row)
+                result = self.admin_client.post(self.card(machine), {
+                    'record_id': machine.pk, 'garage_number': machine.garage_number,
+                    'equipment_type': machine.equipment_type_id, 'model': machine.model_id or '',
+                    'is_own': 'on', 'is_active': 'on',
+                })
+                self.assertEqual(result.status_code, 302)
+                machine.refresh_from_db()
+                self.assertTrue(machine.is_in_repair)
+                self.assertContains(self.action(machine, 'finish_repair', follow=True), 'value="start_repair"')
+                machine.refresh_from_db()
+                self.assertFalse(machine.is_in_repair)
+                self.assertTrue(machine.is_active)
+                self.assertNotContains(self.admin_client.get(self.catalog + '?status=repair'), row)
+        self.assertEqual(AdminActionLog.objects.filter(action='Техника · ремонт').count(), 4)
+
+    def test_repair_does_not_restore_disabled_or_archived_machines(self):
+        self.action(self.truck_1, 'disable')
+        self.action(self.machine)
+        for machine in (self.truck_1, self.machine):
+            self.assertEqual(self.action(machine, 'start_repair').status_code, 404)
+            machine.refresh_from_db()
+            self.assertFalse(machine.is_active or machine.is_in_repair)
+
     def test_machine_moves_to_archive_and_can_be_restored(self):
         machine = self.machine
         self.assertContains(self.admin_client.get(self.card(machine)), 'value="delete_equipment"')

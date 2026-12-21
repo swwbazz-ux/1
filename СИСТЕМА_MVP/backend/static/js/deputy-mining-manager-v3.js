@@ -1798,7 +1798,8 @@
         if (equipment.is_robot) wrapper.classList.add("is-robot");
         wrapper.tabIndex = 0;
         wrapper.setAttribute("role", "button");
-        wrapper.setAttribute("aria-label", "Открыть карточку техники " + textValue(equipment.label));
+        wrapper.setAttribute("aria-label", "Открыть карточку техники " + textValue(equipment.label)
+            + (equipment.is_in_repair ? ", в ремонте" : ""));
         wrapper.title = "Двойной клик — открыть карточку техники";
         if (equipment.icon_url) {
             var iconWrap = createElement("span", "deputy-equipment-icon");
@@ -1814,7 +1815,10 @@
         main.appendChild(stateBadge);
         var issue = attentionLabel(row);
         var status = textValue(equipment.status_label);
-        var note = issue || (!neutralStatus(status) ? status : "");
+        if (equipment.is_in_repair) {
+            main.appendChild(createElement("span", "deputy-repair-badge", "В ремонте"));
+        }
+        var note = issue || (!equipment.is_in_repair && !neutralStatus(status) ? status : "");
         if (note) {
             var noteNode = createElement("span", "deputy-equipment-note" + (rowHasConflict(row) ? " is-danger" : ""), note);
             main.appendChild(noteNode);
@@ -2200,6 +2204,7 @@
     function createEquipmentRow(row) {
         var tr = document.createElement("tr");
         tr.classList.add("deputy-equipment-row");
+        tr.classList.toggle("is-in-repair", Boolean(row.equipment.is_in_repair));
         tr.setAttribute("data-equipment-id", equipmentRowId(row));
         tr.classList.toggle("has-attention", Boolean(row.attention || row.issue));
         tr.classList.toggle("has-conflict", rowHasConflict(row));

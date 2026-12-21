@@ -14,6 +14,20 @@
 
 {% block body %}
 <style>
+.reference-repair {
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    flex-wrap:wrap; margin:0 0 12px; padding:10px; border:1px solid var(--admin-border);
+    border-radius:10px; background:var(--admin-panel);
+}
+.reference-repair button.button-link { width:auto; min-width:0; min-height:44px; padding-inline:10px; }
+.reference-repair .muted { width:100%; margin:0; }
+.reference-record-row-repair { border-inline-start:4px solid #c12a34; }
+.reference-repair .reference-state-repair,
+.reference-record-row .reference-state-repair {
+    display:inline-flex; align-items:center; justify-content:center;
+    border:0; border-radius:6px; background:#b11f30; color:white;
+    font-size:13px; font-weight:700; line-height:1.25; padding:5px 8px; white-space:nowrap;
+}
 .reference-reason-extra summary { cursor: pointer; font-weight: 700; padding-block: .5rem; }
 .reference-machine-pin {
     flex: 0 0 auto;
@@ -452,6 +466,9 @@
                             <select id="reference-detail-status" name="status" data-reference-detail-status>
                                 <option value="" {% if not status_filter %}selected{% endif %}>Все состояния</option>
                                 <option value="active" {% if status_filter == 'active' %}selected{% endif %}>Активные</option>
+                                {% if reference_code == 'equipment' %}
+                                    <option value="repair" {% if status_filter == 'repair' %}selected{% endif %}>В ремонте</option>
+                                {% endif %}
                                 <option value="inactive" {% if status_filter == 'inactive' %}selected{% endif %}>Отключенные</option>
                             </select>
                         </div>
@@ -472,6 +489,8 @@
                 </div>
                 {% if can_preview_contractors %}
                     <span class="badge" role="status">Найдено <span data-contractor-count>{{ records|length }}</span></span>
+                {% elif reference_code == 'equipment' %}
+                    <span class="badge" role="status">Найдено <span data-equipment-count>{{ records|length }}</span></span>
                 {% else %}
                     <span class="badge">{{ records|length }} видно</span>
                 {% endif %}
@@ -479,7 +498,7 @@
 
             <div class="reference-record-list"{% if can_preview_contractors %} data-contractor-list{% endif %}>
                 {% for record in records %}
-                    <article id="reference-record-{{ record.object.id }}" class="reference-record-row reference-record-row-{{ record.status_class }} {% if selected_record and selected_record.id == record.object.id %}is-selected{% endif %}" data-reference-record-url="{% url 'system_admin_reference_detail' reference_code %}?edit={{ record.object.id }}{% if equipment_archive %}&amp;status=archived{% endif %}" data-reference-record-id="{{ record.object.id }}" data-record-name="{{ record.title }}" data-record-status="{% if record.status_class == 'ok' %}active{% else %}inactive{% endif %}">
+                    <article id="reference-record-{{ record.object.id }}" class="reference-record-row reference-record-row-{{ record.status_class }} {% if selected_record and selected_record.id == record.object.id %}is-selected{% endif %}" data-reference-record-url="{% url 'system_admin_reference_detail' reference_code %}?edit={{ record.object.id }}{% if equipment_archive %}&amp;status=archived{% endif %}" data-reference-record-id="{{ record.object.id }}" data-record-name="{{ record.title }}" data-record-status="{% if record.status_class == 'ok' %}active{% elif record.status_class == 'repair' %}repair{% else %}inactive{% endif %}">
                         <div class="reference-record-main">
                             <strong>{{ record.title }}</strong>
                             <span>{{ reference_config.section }}</span>
@@ -556,6 +575,20 @@
                     </div>
                 {% endif %}
 
+                {% if reference_code == 'equipment' and selected_record.is_active and not selected_archived %}
+                    <form method="post" class="reference-repair">
+                        {% csrf_token %}
+                        <input type="hidden" name="record_id" value="{{ selected_record.pk }}">
+                        {% if selected_record.is_in_repair %}
+                            <strong class="reference-state reference-state-repair">В ремонте</strong>
+                            <button type="submit" class="button-link button-secondary" name="action" value="finish_repair">Завершить ремонт</button>
+                        {% else %}
+                            <strong>{{ selected_record.garage_number }}</strong>
+                            <button type="submit" class="button-link button-secondary" name="action" value="start_repair">В ремонт</button>
+                        {% endif %}
+                        <p class="muted">В ремонте машина останется в расстановке. Назначения доступны.</p>
+                    </form>
+                {% endif %}
                 {% include "users/includes/contractor_board_pin_card.html" %}
                 {% if machine_pin %}
                     <details id="contractor-machine-pin" class="reference-machine-pin" open>
@@ -909,11 +942,12 @@ document.addEventListener('DOMContentLoaded', function () {
         var state = status ? status.value : '';
         rows.forEach(function (row) {
             var matchesQuery = !query || normalize(row.dataset.recordName).indexOf(query) !== -1 || normalize(row.innerText).indexOf(query) !== -1;
-            var matchesState = !state || row.dataset.recordStatus === state;
+            var matchesState = !state || row.dataset.recordStatus === state ||
+                (state === 'active' && row.dataset.recordStatus === 'repair');
             row.hidden = !(matchesQuery && matchesState);
         });
-        var contractorCount = document.querySelector('[data-contractor-count]');
-        if (contractorCount) contractorCount.textContent = rows.filter(function (row) { return !row.hidden; }).length;
+        var visibleCount = document.querySelector('[data-contractor-count], [data-equipment-count]');
+        if (visibleCount) visibleCount.textContent = rows.filter(function (row) { return !row.hidden; }).length;
         var filtersActive = Boolean(query || state);
         reorderButtons.forEach(function (button) {
             var boundaryDisabled = button.dataset.reorderBoundaryDisabled === 'true';
@@ -969,7 +1003,21 @@ document.addEventListener('DOMContentLoaded', function () {
             window.location.href = row.dataset.referenceRecordUrl;
         });
     });
-    document.querySelectorAll('.reference-record-row .reference-open, .reference-reorder-form, .reference-editor-form, .references-actions form, .references-actions a').forEach(function (node) {
+    var repairForm = document.querySelector('.reference-repair');
+    var editorForm = document.getElementById('reference-editor-form');
+    if (repairForm && editorForm) {
+        function cardValues() {
+            return new URLSearchParams(new FormData(editorForm)).toString();
+        }
+        var savedValues = cardValues();
+        repairForm.addEventListener('submit', function (event) {
+            if ((cardValues() !== savedValues || editorForm.querySelector('.form-errors, .errorlist')) &&
+                !window.confirm('В карточке есть несохранённые изменения. Изменить статус ремонта и отменить остальные правки?')) {
+                event.preventDefault();
+            }
+        });
+    }
+    document.querySelectorAll('.reference-record-row .reference-open, .reference-reorder-form, .reference-editor-form, .reference-repair, .references-actions form, .references-actions a').forEach(function (node) {
         var eventName = node.tagName === 'FORM' ? 'submit' : 'click';
         node.addEventListener(eventName, saveCurrentScroll);
     });

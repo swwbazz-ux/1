@@ -2635,6 +2635,8 @@ def build_reference_search_filter(search_fields, query):
 def get_reference_status(record):
     if hasattr(record, 'is_active') and not record.is_active:
         return 'Отключен', 'neutral'
+    if isinstance(record, Equipment) and record.is_in_repair:
+        return 'В ремонте', 'repair'
     return 'Активен', 'ok'
 
 
@@ -2929,13 +2931,14 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
     board_action = request.POST.get('board_pin_action') if request.method == 'POST' else None
     action = request.POST.get('action', 'save') if request.method == 'POST' else None
     archive_action = action in {'delete_equipment', 'restore_equipment'}
+    repair_action = action in {'start_repair', 'finish_repair'}
     if request.method == 'POST':
         pin_action = request.POST.get('machine_pin_action')
         if legacy_machine_pin_id is not None:
             pin_action = request.POST.get('action', '')
 
     access = require_admin_access(request)
-    if (pin_action is not None or board_action is not None or archive_action) and (
+    if (pin_action is not None or board_action is not None or archive_action or repair_action) and (
         not access
         or getattr(request, 'observer_mode', False)
         or not role_session_state(request, access)['is_active']
@@ -2972,6 +2975,28 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
         query_string = urlencode(params)
         url = reverse('system_admin_reference_detail', kwargs={'reference_code': reference_code})
         return f'{url}?{query_string}' if query_string else url
+
+    if repair_action:
+        record_id = request.POST.get('record_id', '')
+        if (reference_code != 'equipment' or pin_action is not None or board_action is not None
+                or not record_id.isascii() or not record_id.isdecimal() or len(record_id) > 19
+                or int(record_id) > 2**63 - 1 or (edit_id and edit_id != record_id)):
+            raise Http404
+        in_repair = action == 'start_repair'
+        with transaction.atomic():
+            machine = get_object_or_404(
+                Equipment.objects.select_for_update(), pk=record_id, archived_at__isnull=True, is_active=True,
+            )
+            if machine.is_in_repair != in_repair:
+                machine.is_in_repair = in_repair
+                machine.save(update_fields=['is_in_repair'])
+                log_admin_action(
+                    access.employee, 'Техника · ремонт', machine,
+                    'Активна' if in_repair else 'В ремонте',
+                    'В ремонте' if in_repair else 'Активна',
+                )
+        messages.success(request, f'{machine} — в ремонте.' if in_repair else f'{machine} — ремонт завершён.')
+        return redirect(reference_detail_redirect_url(machine.pk))
 
     if archive_action:
         record_id = request.POST.get('record_id', '').strip()
@@ -3191,6 +3216,8 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
                             live_record = Equipment.objects.select_for_update().get(pk=saved_record.pk)
                             if live_record.archived_at:
                                 raise ValidationError('Сначала верните экскаватор из архива.')
+                            # A parallel repair action owns this flag, not the general edit form.
+                            saved_record.is_in_repair = live_record.is_in_repair
                         saved_record.save()
                         form.save_m2m()
                     log_admin_action(
@@ -3226,7 +3253,9 @@ def _admin_reference_detail(request, reference_code, *, legacy_machine_pin_id=No
     records_queryset = count_queryset
     if query:
         records_queryset = records_queryset.filter(build_reference_search_filter(config.get('search_fields', []), query)).distinct()
-    if status_filter and not equipment_archive and hasattr(model, 'is_active'):
+    if reference_code == 'equipment' and status_filter == 'repair':
+        records_queryset = records_queryset.filter(is_active=True, is_in_repair=True)
+    elif status_filter and not equipment_archive and hasattr(model, 'is_active'):
         records_queryset = records_queryset.filter(is_active=status_filter == 'active')
 
     records = []
