@@ -1837,7 +1837,7 @@ class ReleaseProtocolTests(unittest.TestCase):
         report = self.diagnostic_report()
         sections = report["sections"]
         sections["application_sessions"], sections["trips"] = sections["trips"], sections["application_sessions"]
-        row = {"client_version": "0.1.37"}
+        row = {"client_version": "0.1.37", "app_code": "excavator_operator", "role_code": "excavator_operator"}
         sections["application_sessions"]["rows"] = [row]
 
         def validate():
@@ -1851,6 +1851,33 @@ class ReleaseProtocolTests(unittest.TestCase):
             row["screen_version"] = value
             with self.assertRaises(receiver.ReleaseError):
                 validate()
+
+        row.update(app_code="driver", role_code="driver", screen_version="driver-mobile-shell-v405")
+        validate()
+        for change in ({"screen_version": "excavator-mobile-shell-v309"}, {"role_code": "excavator_operator"},
+                       {"app_code": "admin"}, {"screen_version": "driver-mobile-shell-v405 bad"}):
+            sections["application_sessions"]["rows"] = [{**row, **change}]
+            with self.assertRaises(receiver.ReleaseError):
+                validate()
+
+    def test_driver_waybill_results_are_bounded_and_do_not_contain_text(self):
+        report = self.diagnostic_report()
+        sections = report["sections"]
+        sections["driver_waybills"], sections["trips"] = sections["trips"], sections["driver_waybills"]
+        row = {"id": 13, "shift_id": 12, "app_version": "driver-mobile-shell-v405", "outcome": "copied",
+               "happened_at": "2026-12-23T00:00:00Z", "occurred_at_ms": 1797984000000}
+
+        def validate(**change):
+            sections["driver_waybills"]["rows"] = [{**row, **change}]
+            receiver.validate_diagnostic_report(json.dumps(report).encode(), self.diagnostic_metadata())
+
+        for result in ("copied", "selection", "manual", "build_failed", "copy_failed", "changed"):
+            validate(outcome=result, shift_id=None)
+        validate()
+        for change in ({"text": "unsafe"}, {"outcome": "sent"}, {"shift_id": True},
+                       {"app_version": "excavator-mobile-shell-v309"}, {"occurred_at_ms": 0}):
+            with self.assertRaises(receiver.ReleaseError):
+                validate(**change)
 
     def test_diagnostic_report_requires_read_only_proof_and_sanitized_fields(self):
         report = self.diagnostic_report()
