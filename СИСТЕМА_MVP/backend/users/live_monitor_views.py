@@ -58,6 +58,7 @@ def application_session_heartbeat_view(request):
         presence_kind=PRESENCE_FOREGROUND,
         client_kind=client_kind,
         client_version=client_version,
+        screen_version=request.POST.get('screen_version', ''),
     ):
         return HttpResponse(status=401)
     record_foreground_heartbeat(request)

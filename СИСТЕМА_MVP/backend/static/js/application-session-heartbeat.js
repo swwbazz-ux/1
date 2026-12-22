@@ -202,6 +202,11 @@
         body.set("client_version", document.body?.dataset.nativeClientVersion || "");
         body.set("installation_id", installationId);
         var dataset = document.body?.dataset || {};
+        // Re-read on each beat. Live swaps publish this only after finish().
+        if (dataset.appRoleCode === "excavator_operator" &&
+                /^excavator-mobile-shell-v[1-9][0-9]{0,7}$/.test(dataset.appShellVersion || "")) {
+            body.set("screen_version", dataset.appShellVersion);
+        }
         body.set("connection_state", dataset.connectionState || "unknown");
         var observedVersion = dataset.operationalObservedVersion;
         var appliedVersion = dataset.operationalAppliedVersion || dataset.operationalStateVersion;

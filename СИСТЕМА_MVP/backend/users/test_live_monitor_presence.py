@@ -362,6 +362,47 @@ class LiveMonitorPresenceTests(TestCase):
         self.assertEqual(presence[self.driver_access.pk]['status_code'], 'offline')
         self.assertEqual(presence[self.driver_access.pk]['status_label'], 'Нет связи')
 
+    def test_excavator_screen_version_follows_foreground_even_with_warm_cache(self):
+        def send(version):
+            data = {'path': '/excavator/work/', 'client_kind': 'android_apk', 'client_version': '0.1.37'}
+            if version is not None:
+                data['screen_version'] = version
+            response = self.excavator.post(
+                reverse('application_session_heartbeat'), data, HTTP_HOST='excavator.localhost',
+            )
+            self.assertEqual(response.status_code, 204)
+            return ActiveApplicationSession.objects.get(access=self.excavator_access)
+
+        for version in ('excavator-mobile-shell-v307', 'excavator-mobile-shell-v308'):
+            row = send(version)
+            self.assertEqual(row.screen_version, version)
+            self.assertEqual(row.client_version, '0.1.37')
+        seen = row.foreground_seen_at
+        request = RequestFactory().get('/excavator/work/', HTTP_HOST='excavator.localhost')
+        request.session = self.excavator.session
+        self.assertTrue(touch_application_session(
+            request, reported_path=request.path, presence_kind=PRESENCE_BACKGROUND,
+            client_version='0.1.37', screen_version='excavator-mobile-shell-v999',
+        ))
+        row.refresh_from_db()
+        self.assertEqual(row.foreground_seen_at, seen)
+        self.assertEqual(row.screen_version, version)
+        badge = application_presence_by_access_ids([row.access_id])[row.access_id]['client_badges'][0]
+        self.assertEqual(badge['screen_version'], version)
+        self.assertEqual(badge['screen_version_seen_at'], seen)
+        self.assertIsNone(send(None).screen_version)
+        send(version)
+        self.assertIsNone(send('excavator-mobile-shell-v308 bogus').screen_version)
+
+    def test_other_role_cannot_report_excavator_screen(self):
+        response = self.driver.post(
+            reverse('application_session_heartbeat'),
+            {'path': '/driver/', 'screen_version': 'excavator-mobile-shell-v307'},
+            HTTP_HOST='driver.localhost',
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertIsNone(ActiveApplicationSession.objects.get(access=self.driver_access).screen_version)
+
     def test_foreground_heartbeat_records_connection_evidence_for_monitor(self):
         response = self.excavator.post(
             reverse('application_session_heartbeat'),

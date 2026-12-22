@@ -22,7 +22,7 @@ def live_manifest():
         host = hashlib.sha256(re.sub(rb'excavator-mobile-shell-v\d+', b'BUILD', outside))
         host.update((root / 'templates/base.html').read_bytes())
         sources = set(re.findall(r"{% static '((?:js|css)/[^']+)' %}", template.decode()))
-        sources.update(('js/realtime-client.js', 'js/client-error-report.js', 'css/app.css'))
+        sources.update(('js/realtime-client.js', 'js/client-error-report.js', 'js/application-session-heartbeat.js', 'css/app.css'))
         integrity = {}
         for name in sorted(sources):
             data = (root / 'static' / name).read_bytes()

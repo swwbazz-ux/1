@@ -11,7 +11,7 @@ const source = fs.readFileSync(
 
 function runHeartbeat({
     userAgent = "Mozilla/5.0", nativeApp = false, nativeVersion = "", pathname = "/driver/",
-    standalone = false, iosStandalone = false, hidden = false, deferred = false,
+    appRoleCode = "driver", appShellVersion = "", standalone = false, iosStandalone = false, hidden = false, deferred = false,
     nativeInstallationId = "", nativeIdentityNeverResolves = false,
 } = {}) {
     const requests = [], events = [];
@@ -21,7 +21,7 @@ function runHeartbeat({
         hidden, cookie: "csrftoken=test-token",
         body: {dataset: {
             nativeApp: nativeApp ? "true" : "false",
-            nativeClientVersion: nativeVersion,
+            appRoleCode, appShellVersion, nativeClientVersion: nativeVersion,
             connectionState: "ok",
             operationalObservedVersion: "712",
             operationalAppliedVersion: "711",
@@ -93,6 +93,7 @@ test("native APK heartbeat waits for shared Android identity and reports canonic
     assert.equal(requests.length, 1);
     assert.equal(requests[0].body.get("client_kind"), "android_apk");
     assert.equal(requests[0].body.get("client_version"), "0.1.18");
+    assert.equal(requests[0].body.has("screen_version"), false);
     assert.equal(
         requests[0].body.get("installation_id"),
         "android-11111111-2222-3333-4444-555555555555"
@@ -281,4 +282,34 @@ test("the foreground tablet heartbeat reports one recent interaction without cli
     const mobile = runHeartbeat({pathname: "/mining-master/"});
     assert.equal(mobile.requests[0].body.has("tablet_usage"), false);
     assert.equal(mobile.listeners.has("pointerdown"), false);
+});
+
+test("excavator heartbeat follows the applied screen on the same page", async () => {
+    const r = runHeartbeat({
+        pathname: "/excavator/work/", appRoleCode: "excavator_operator",
+        appShellVersion: "excavator-mobile-shell-v307", nativeVersion: "0.1.37",
+    });
+    for (const [i, version] of ["v307", "v307", "v308"].entries()) {
+        if (i) {
+            r.success(i - 1);
+            await settle();
+            r.document.body.dataset.pendingVersion = "excavator-mobile-shell-v308";
+            if (i === 2) r.document.body.dataset.appShellVersion = "excavator-mobile-shell-v308";
+            r.advance(31000);
+            r.emit("focus");
+        }
+        const body = r.requests[i].body;
+        assert.equal(body.get("screen_version"), "excavator-mobile-shell-" + version);
+        assert.equal(body.get("client_version"), "0.1.37");
+    }
+});
+
+test("a missing or malformed screen version never falls back to APK or server version", () => {
+    for (const appShellVersion of ["", "0.1.37", "excavator-mobile-shell-v307-extra", "driver-mobile-shell-v400"]) {
+        const r = runHeartbeat({
+            pathname: "/excavator/work/", appRoleCode: "excavator_operator",
+            appShellVersion, nativeVersion: "0.1.37",
+        });
+        assert.equal(r.requests[0].body.has("screen_version"), false);
+    }
 });

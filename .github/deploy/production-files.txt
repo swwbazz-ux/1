@@ -1,1 +1,9 @@
-СИСТЕМА_MVP/backend/assignments/deputy_views.py
+СИСТЕМА_MVP/backend/static/js/application-session-heartbeat.js
+СИСТЕМА_MVP/backend/templates/trips/excavator_work.html
+СИСТЕМА_MVP/backend/trips/excavator_live.py
+СИСТЕМА_MVP/backend/trips/views.py
+СИСТЕМА_MVP/backend/users/live_monitor.py
+СИСТЕМА_MVP/backend/users/live_monitor_views.py
+СИСТЕМА_MVP/backend/users/migrations/0034_application_session_screen_version.py
+СИСТЕМА_MVP/backend/users/models.py
+СИСТЕМА_MVP/backend/users/role_apps.py

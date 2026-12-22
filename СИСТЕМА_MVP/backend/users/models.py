@@ -873,6 +873,8 @@ class ActiveApplicationSession(models.Model):
         blank=True,
     )
     client_version = models.CharField('Версия APK', max_length=32, blank=True)
+    # Timestamp is foreground_seen_at. Native background signals cannot observe the WebView.
+    screen_version = models.CharField('Версия рабочего экрана', max_length=32, null=True, blank=True)
     first_seen_at = models.DateTimeField('Первое обращение', auto_now_add=True)
     last_seen_at = models.DateTimeField('Последняя активность', db_index=True)
     foreground_seen_at = models.DateTimeField(

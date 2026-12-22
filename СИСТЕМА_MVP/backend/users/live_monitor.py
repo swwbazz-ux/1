@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import MutableMapping
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
@@ -136,6 +137,11 @@ def _summarize_application_sessions(
                 'app_label': app.short_name if app else session.app_code,
                 'last_seen_at': session.last_seen_at,
             }
+            if session.app_code == 'excavator_operator' and session.screen_version:
+                client_badges[badge_key].update(
+                    screen_version=session.screen_version,
+                    screen_version_seen_at=session.foreground_seen_at,
+                )
         elif not badge['version'] and session.client_version:
             # Старый фоновый heartbeat мог не передавать VERSION_NAME. Если
             # версия уже была зафиксирована экраном, не теряем её в карточке.
@@ -493,6 +499,7 @@ def touch_application_session(
     presence_kind=PRESENCE_FOREGROUND,
     client_kind='',
     client_version='',
+    screen_version='',
 ):
     if getattr(request, 'observer_mode', False):
         return False
@@ -510,6 +517,10 @@ def touch_application_session(
     if client_kind not in APPLICATION_CLIENT_KINDS:
         client_kind = ''
     client_version = str(client_version or '').strip()[:32]
+    if presence_kind != PRESENCE_FOREGROUND or not re.fullmatch(
+        r'excavator-mobile-shell-v[1-9][0-9]{0,7}', str(screen_version or '')
+    ):
+        screen_version = ''
     path = str(reported_path or '').strip()[:255]
     app_hint = get_role_app_for_request(request) or get_role_app_for_path(path)
     cache_key = _heartbeat_cache_key(session_key, presence_kind)
@@ -520,6 +531,7 @@ def touch_application_session(
             path or app_hint.start_url,
             client_kind,
             client_version,
+            screen_version,
         ))
         if cache.get(cache_key) == marker:
             record_application_connection_evidence(
@@ -563,6 +575,7 @@ def touch_application_session(
         path or app.start_url,
         client_kind,
         client_version,
+        screen_version,
     ))
     if cache.get(cache_key) == marker:
         record_application_connection_evidence(
@@ -588,6 +601,9 @@ def touch_application_session(
         defaults['background_seen_at'] = now
     else:
         defaults['foreground_seen_at'] = now
+        # A legacy page must not inherit another page's version on the same session.
+        if app.role_code == 'excavator_operator':
+            defaults['screen_version'] = screen_version or None
     defaults['path'] = path or app.start_url
     record_application_connection_evidence(
         session_key=session_key,
