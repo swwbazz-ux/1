@@ -258,21 +258,20 @@
     height: var(--copy-size);
     padding: 0;
     border-radius: 8px;
-    border: 1px solid #1857ca;
-    color: #fff;
-    background: #1862e4;
-    font: 800 12px/1 Arial, sans-serif;
-    letter-spacing: -.03em;
+    border: 1px solid #cdd7da;
+    background: #f7faf9;
+    color: var(--admin-ink);
     cursor: pointer;
 }
-.deputy-copy-image:hover:not(:disabled) { background: #124ec1; }
+.admin-night .deputy-copy-image { background: #10191f; border-color: #23333c; }
+.deputy-copy-image:hover:not(:disabled) { border-color: var(--admin-green); }
 .deputy-copy-image:focus-visible { outline: 2px solid var(--admin-ink); outline-offset: 2px; }
 .deputy-copy-image:disabled { opacity: .5; cursor: default; }
 .deputy-copy-image[aria-busy="true"] { opacity: 1; cursor: progress; }
-.deputy-copy-image[aria-busy="true"] span { display: none; }
+.deputy-copy-image[aria-busy="true"] svg { display: none; }
 .deputy-copy-image[aria-busy="true"]::after { content: "•••"; }
 @media (pointer: coarse), (max-width: 780px) {
-    .deputy-toolbar-actions .deputy-copy-image { --copy-size: 44px; font-size: 14px; }
+    .deputy-toolbar-actions .deputy-copy-image { --copy-size: 44px; }
 }
 .deputy-aux-actions { position: relative; }
 .deputy-aux-actions summary { display: flex; gap: 6px; cursor: pointer; list-style: none; }
@@ -595,8 +594,9 @@ button.deputy-newcomer-line:is(:hover, :focus-visible),
     opacity: .55;
     cursor: not-allowed;
 }
-.deputy-secondary [data-secondary-copy] svg {
+.deputy-max-icon {
     box-sizing: border-box;
+    stroke: none;
     padding: 3px;
     border-radius: 6px;
     background: linear-gradient(135deg, #00bfff, #471aff 48%, #9500ff);
