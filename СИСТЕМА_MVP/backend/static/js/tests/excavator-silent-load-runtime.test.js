@@ -123,6 +123,47 @@ function flushPromises() {
 }
 
 
+function bindDrop(f) {
+    const {context, card, dumpTarget} = f;
+    context.shell.isConnected = true;
+    context.shell.contains = node => node === card || node === dumpTarget;
+    context.selectDump = () => {};
+    vm.runInContext(extractBraceBlock(template, "    function dropTruck(", "dropTruck"), context);
+}
+
+test("only the dragged card supplies the truck and assignment, even after selection changes", async () => {
+    const f = fixture();
+    bindDrop(f);
+    assert.match(template, /onDrop: dropTruck,/);
+    assert.doesNotMatch(template, /addEventListener\(["']drop["']/);
+    const other = {dataset: {truckId: "12", assignmentId: "42"}};
+    Object.assign(f.card.dataset, {truckId: "11", assignmentId: "41", eoManualAvailable: "1"});
+    f.context.selectedTruck = other;
+    f.context.dropTruck(f.card, f.dumpTarget);
+    // The local ledger lookup is asynchronous. A later selection must not retarget this load.
+    f.context.selectedTruck = {dataset: {truckId: "26", assignmentId: "43"}};
+    await flushPromises();
+
+    assert.equal(f.queued.length, 1);
+    const {payload} = f.queued[0];
+    assert.equal(payload.truck_id, "11");
+    assert.equal(payload.assignment_id, "41");
+    assert.equal(payload.dump_point_id, "9");
+    assert.equal(payload.manual_control, true);
+});
+
+test("a background replacement cannot combine a stale card or target with the current screen", async () => {
+    const f = fixture();
+    bindDrop(f);
+    f.context.dropTruck({...f.card}, f.dumpTarget);
+    f.context.dropTruck(f.card, {...f.dumpTarget});
+    f.context.shell.isConnected = false;
+    f.context.dropTruck(f.card, f.dumpTarget);
+    await flushPromises();
+    assert.equal(f.queued.length, 0);
+    assert.equal(f.confirmed.length, 0);
+});
+
 test("a missing local outbox reports an error instead of silently dropping the load", async () => {
     const f = fixture({withOutbox: false});
     f.context.postTruckLoaded(f.card, f.dumpTarget);

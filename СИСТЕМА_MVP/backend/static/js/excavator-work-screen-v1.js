@@ -93,7 +93,6 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
     var closeEvent = shell.querySelector("[data-eo-close-event]");
     var downtimeActionPending = false;
     var closeEventLabel = closeEvent ? closeEvent.querySelector("[data-mobile-shift-label]") : null;
-    var selectedTruck = shell.querySelector("[data-eo-truck-card].is-selected");
     var csrfToken = shell.querySelector("input[name='csrfmiddlewaretoken']") ? shell.querySelector("input[name='csrfmiddlewaretoken']").value : "";
     var settingsUrl = shell.dataset.eoSettingsUrl || "";
     var shiftUrl = shell.dataset.eoShiftUrl || "";
@@ -999,7 +998,6 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
             item.classList.remove("is-selected");
         });
         card.classList.add("is-selected");
-        selectedTruck = card;
         if (assignmentInput) {
             assignmentInput.value = card.dataset.assignmentId || "";
         }
@@ -1797,7 +1795,6 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
                     if (choice.dataset.eoDumpStatus) target.classList.add("status-" + choice.dataset.eoDumpStatus);
                     target.querySelector("strong").textContent = choice.dataset.eoDumpName;
                     grid.appendChild(target);
-                    bindDumpTarget(target);
                 }
                 if (!target) return;
                 // Пока нет ответа сервера (в том числе офлайн), используем
@@ -1925,14 +1922,12 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
             card.appendChild(targetText);
         }
         targetText.textContent = label;
-        selectedTruck = null;
         if (assignmentInput) assignmentInput.value = "";
     }
 
     function confirmTruckLoaded(card, payload) {
         if (card.dataset.eoTransferDirection === "outgoing") {
             card.remove();
-            selectedTruck = null;
             if (assignmentInput) assignmentInput.value = "";
             pickFirstActiveTruck();
             return;
@@ -2136,7 +2131,8 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
                     window.openAppConfirmDialog(
                         "У самосвала №" + truckNumber + " уже записана погрузка. Если он вернулся и загружен снова, оформите новый рейс.",
                         function () {
-                            if (!card.isConnected || !dumpTarget.isConnected) {
+                            if (!shell.isConnected || !shell.contains(card) || !shell.contains(dumpTarget)
+                                || card.dataset.truckId !== truckId || Number(dumpTarget.dataset.eoDumpTarget) !== dumpPointId) {
                                 showExcavatorNotice("Карточка обновилась. Проверьте её и повторите погрузку.");
                                 return;
                             }
@@ -2485,6 +2481,13 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
         if (excavatorDashboardDrag) excavatorDashboardDrag.cancel(pointerId);
     });
 
+    // Only the pointer gesture owns the source card. Selection is just a visual cue.
+    function dropTruck(card, target) {
+        if (!shell.isConnected || !shell.contains(card) || !shell.contains(target)) return;
+        selectDump(target.dataset.eoDumpTarget);
+        postTruckLoaded(card, target);
+    }
+
     var excavatorDashboardDrag = window.ExcavatorDashboardDrag.attach({
         shell: shell,
         showComet: false,
@@ -2496,10 +2499,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
             return openTruckDetailCard(card.dataset.eoTruckDetailId || card.dataset.truckId);
         },
         onSelect: selectTruck,
-        onDrop: function (card, target) {
-            selectDump(target.dataset.eoDumpTarget);
-            postTruckLoaded(card, target);
-        },
+        onDrop: dropTruck,
         isSpecialCancel: isFreeBucketCancelSwipe,
         onSpecialCancel: function (card) {
             if (freeBucketController && typeof freeBucketController.cancelAccepted === "function") {
@@ -2557,6 +2557,11 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
 
     if (workScreen) {
         workScreen.addEventListener("click", function (event) {
+            var dumpTarget = event.target.closest("[data-eo-dump-target]");
+            if (dumpTarget && dumpTarget.dataset.eoSuppressClick === "1") {
+                event.preventDefault();
+                return;
+            }
             if (workScreen.dataset.eoWorkAvailable === "true") return;
             var lockedRegion = event.target.closest(".eo-dashboard-truck-grid, .eo-dashboard-unload-grid");
             if (!lockedRegion || !workScreen.contains(lockedRegion)) return;
@@ -2565,34 +2570,6 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
             showExcavatorNotice("Смена не активна. Сначала начните смену.", { variant: "shift-lock" });
         });
     }
-
-    function bindDumpTarget(target) {
-        if (target.dataset.eoDumpBound) return;
-        target.dataset.eoDumpBound = "true";
-        target.addEventListener("dragover", function (event) {
-            event.preventDefault();
-            target.classList.add("is-drop-ready");
-        });
-        target.addEventListener("dragleave", function () {
-            target.classList.remove("is-drop-ready");
-        });
-        target.addEventListener("drop", function (event) {
-            event.preventDefault();
-            target.classList.remove("is-drop-ready");
-            if (!selectedTruck || !canTruckLoad(selectedTruck)) {
-                return;
-            }
-            selectDump(target.dataset.eoDumpTarget);
-            postTruckLoaded(selectedTruck, target);
-        });
-        target.addEventListener("click", function (event) {
-            if (target.dataset.eoSuppressClick === "1") {
-                event.preventDefault();
-                return;
-            }
-        });
-    }
-    shell.querySelectorAll("[data-eo-dump-target]").forEach(bindDumpTarget);
 
     if (window.ExcavatorDumpReturnSwipe) {
         shell.__eoDumpReturnSwipeController = window.ExcavatorDumpReturnSwipe.attach({
@@ -3439,9 +3416,9 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
             }
         });
     }
-    if (selectedTruck && !canTruckLoad(selectedTruck)) {
-        selectedTruck.classList.remove("is-selected");
-        selectedTruck = null;
+    var initialSelection = shell.querySelector("[data-eo-truck-card].is-selected");
+    if (initialSelection && !canTruckLoad(initialSelection)) {
+        initialSelection.classList.remove("is-selected");
         if (assignmentInput) {
             assignmentInput.value = "";
         }

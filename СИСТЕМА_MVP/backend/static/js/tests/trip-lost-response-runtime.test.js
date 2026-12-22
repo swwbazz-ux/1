@@ -452,7 +452,7 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
             "function restoreTruckAfterLoadedCancel(", "function bindManualDumpCardExpiry(",
             "function cancelLoadedTripFromQueue(", "function queueExcavatorFieldEvent(",
             "function rememberTruckLoadProjection(card, eventId, snapshot)",
-            "function hasOpenShift()", "function needsFaceConfirmation()", "function postTruckLoaded(",
+            "function hasOpenShift()", "function needsFaceConfirmation()", "function postTruckLoaded(", "function dropTruck(",
         ].map(signature => extractBraceBlock(template, signature, signature)),
     ];
     vm.runInNewContext(declarations.join(";\n"), context);
@@ -461,13 +461,38 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         refresh: () => window.applyOperationalStateRefresh({version: 101}),
         failRefresh(value) {failFragment = value;},
         requests, reconcile, card, badge, document, notices, voiceCalls, activatedTabs,
-        context, ticks, cancel: () => context.cancelLoadedTripFromQueue(badge),
+        context, ticks, dumpTarget, cancel: () => context.cancelLoadedTripFromQueue(badge),
         loadProjection: () => truckLoadProjections.get(card),
         serverTripCount: () => serverTripCount, serverActionCount: () => serverActions.size,
         generated: () => idCount, restoredCards: () => restoredCards,
         fragmentCount: () => fragmentCount, terminal: () => currentShell.terminal,
     };
 }
+
+test("a refresh started before pickup cannot replace the dragged truck or retarget its queued load", async () => {
+    const r = createExcavatorLoadFixture();
+    const {shell} = r.context;
+    shell.isConnected = true;
+    shell.contains = node => node === r.card || node === r.dumpTarget;
+    r.context.selectDump = () => {};
+    Object.assign(r.card.dataset, {truckId: "11", assignmentId: "41", eoTruckNumber: "11"});
+    const pending = r.context.refreshExcavatorWorkFromServer({version: 101});
+    assert.equal(r.fragmentCount(), 1);
+    // The response resolves in a microtask, after the gesture has started.
+    const query = r.document.querySelector;
+    r.document.querySelector = selector => selector.includes(".eo-truck-card.is-dragging") ? r.card : query(selector);
+    assert.equal(await pending, false);
+    assert.equal(query("[data-eo-shell]"), shell);
+    r.document.querySelector = query;
+
+    r.context.dropTruck(r.card, r.dumpTarget);
+    await flushPromiseChain();
+    assert.equal(r.requests.length, 1);
+    assert.equal(r.requests[0][0].payload.truck_id, "11");
+    assert.equal(r.requests[0][0].payload.assignment_id, "41");
+    assert.equal(r.serverTripCount(), 1);
+    assert.deepEqual(await r.outbox.pending(), []);
+});
 
 test("manual return clears the cancelled trip even before HTML refresh, late ACK cannot resurrect it", async () => {
     const r = createExcavatorLoadFixture();
