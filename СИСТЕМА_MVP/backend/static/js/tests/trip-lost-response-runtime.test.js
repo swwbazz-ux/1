@@ -340,8 +340,9 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         className: "eo-truck-card", hidden: false,
         classList: {add: (...keys) => keys.forEach(key => classNames.add(key)), remove: (...keys) => keys.forEach(key => classNames.delete(key))},
         querySelector: () => null,
+        setAttribute() {}, removeAttribute() {},
     };
-    const badge = {dataset: {}};
+    const badge = {dataset: {truckId: "7"}, isConnected: true, remove() {this.isConnected = false;}};
     const dumpTarget = {dataset: {eoDumpTarget: "9", eoDumpName: "ККД"}, querySelector: () => null};
     const inputs = new Map([["select[name='rock_type']", "4"], ["input[name='loading_horizon']", "125"],
         ["input[name='loading_block']", "6"], ["input[name='planned_volume_m3']", "25"], ["input[name='note']", ""]]);
@@ -356,6 +357,8 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         };
     }
     const initialShell = makeShell();
+    const ticks = new Set();
+    initialShell.querySelectorAll = selector => selector.includes("[data-eo-manual-preview-expires-at]") && badge.isConnected ? [badge] : [];
     initialShell.dataset.eoConfirmFaceOnStart = "true";
     const activatedTabs = [];
     let currentShell = initialShell;
@@ -364,13 +367,20 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         body: {dataset: {operationalStateVersion: "100"}},
         querySelector(selector) {
             if (selector === "[data-eo-shell]") return currentShell;
-            if (selector.includes("[data-eo-offline-event-id=")) return currentShell === initialShell ? badge : null;
+            if (selector.includes("[data-eo-offline-event-id=")) {
+                if (currentShell !== initialShell) return null;
+                // The truck button precedes its dump badge in the actual work screen.
+                if (!selector.includes("[data-eo-queue-truck]") && card.dataset.eoOfflineEventId) return card;
+                return badge.isConnected ? badge : null;
+            }
             return null;
         },
         querySelectorAll: () => [], getElementById: () => null,
     };
     const window = {
         sessionStorage: new MemoryStorage(),
+        setInterval(fn) {ticks.add(fn); return fn;}, clearInterval(fn) {ticks.delete(fn);},
+        setTimeout() {},
         AppRealtime: {requestReconcile: (reason, version) => reconcile.push({reason, version})},
         AppOperationalFragment: {
             request(_role, version) {
@@ -388,6 +398,8 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         activateTab: name => activatedTabs.push(name),
         freeBucketController: null, downtimeCard: null, downtimeInput: {value: ""}, transportDistanceInput: {value: "3.5"},
         truckLoadProjections,
+        selectTruck() {}, markLatestPendingTruckBadge() {}, ensureMutedPendingBadge() {},
+        removePendingTruckBadge() {}, showLoadedCancelStatus() {},
         canTruckLoad: () => true, truckLoadBlockReason: () => "",
         snapshotTruckCard: () => ({className: card.className}),
         applyTruckPending(node) {node.dataset.eoEquipmentState = "loaded_waiting_unload";},
@@ -437,6 +449,8 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
             "function hasExcavatorRelevantEvents(events)",
             "window.applyOperationalStateRefresh = function (context)",
             "window.confirmExcavatorFieldEvent = function (event, result)",
+            "function restoreTruckAfterLoadedCancel(", "function bindManualDumpCardExpiry(",
+            "function cancelLoadedTripFromQueue(", "function queueExcavatorFieldEvent(",
             "function rememberTruckLoadProjection(card, eventId, snapshot)",
             "function hasOpenShift()", "function needsFaceConfirmation()", "function postTruckLoaded(",
         ].map(signature => extractBraceBlock(template, signature, signature)),
@@ -447,12 +461,86 @@ function createExcavatorLoadFixture({loseFirstResponse = false, completed = fals
         refresh: () => window.applyOperationalStateRefresh({version: 101}),
         failRefresh(value) {failFragment = value;},
         requests, reconcile, card, badge, document, notices, voiceCalls, activatedTabs,
+        context, ticks, cancel: () => context.cancelLoadedTripFromQueue(badge),
         loadProjection: () => truckLoadProjections.get(card),
         serverTripCount: () => serverTripCount, serverActionCount: () => serverActions.size,
         generated: () => idCount, restoredCards: () => restoredCards,
         fragmentCount: () => fragmentCount, terminal: () => currentShell.terminal,
     };
 }
+
+test("manual return clears the cancelled trip even before HTML refresh, late ACK cannot resurrect it", async () => {
+    const r = createExcavatorLoadFixture();
+    r.load(); await flushPromiseChain();
+    const first = r.requests[0][0];
+    assert.equal(r.card.dataset.eoOpenTripId, "501");
+    r.context.navigator.onLine = false;
+    assert.equal(await r.cancel(), true);
+    assert.ok(!r.card.dataset.eoOpenTripId);
+    await r.context.window.confirmExcavatorFieldEvent(first, {server_ids: {trip_id: 501}});
+    assert.ok(!r.card.dataset.eoOpenTripId);
+    r.load(); await flushPromiseChain();
+    const [cancel, next] = await r.outbox.pending();
+    assert.equal(next.payload.load_intent, "standard");
+    assert.equal(next.payload.expected_open_trip_id, "");
+    assert.deepEqual(next.depends_on, [cancel.event_id]);
+});
+
+test("offline load then return then load depends on the return, not a cancelled cycle", async () => {
+    const r = createExcavatorLoadFixture();
+    r.context.navigator.onLine = false;
+    r.context.ledger.getEvent = async () => null;
+    r.load(); await flushPromiseChain();
+    assert.equal(await r.cancel(), true);
+    r.load(); await flushPromiseChain();
+    const [first, cancel, next] = await r.outbox.pending();
+    assert.equal(cancel.payload.source_load_event_id, first.event_id);
+    assert.ok(next, r.notices.join(" "));
+    assert.equal(next.payload.load_intent, "standard");
+    assert.ok(!next.payload.expected_open_trip_local_id);
+    assert.deepEqual(next.depends_on, [cancel.event_id]);
+    assert.notEqual(first.local_trip_id, next.local_trip_id);
+});
+
+test("return targets only the original badge if a receipt arrives during the gesture", async () => {
+    const r = createExcavatorLoadFixture();
+    r.context.navigator.onLine = false;
+    r.load(); await flushPromiseChain();
+    const [first] = await r.outbox.pending();
+    const item = {dataset: {...r.badge.dataset}, eoSourceBadge: r.badge, remove() {}};
+    r.context.ledger.getEvent = async () => {
+        await r.context.window.confirmExcavatorFieldEvent(first, {server_ids: {trip_id: 501}});
+        return first;
+    };
+    assert.equal(await r.context.cancelLoadedTripFromQueue(item), true);
+    assert.ok(!r.card.dataset.eoOpenTripId);
+    const [, cancel] = await r.outbox.pending();
+    assert.equal(cancel.trip_id, 501);
+    r.card.dataset.eoOpenTripId = "502";
+    r.context.restoreTruckAfterLoadedCancel(r.card, {}, {tripId: "501"});
+    assert.equal(r.card.dataset.eoOpenTripId, "502");
+});
+
+test("receipt starts manual preview even when a hidden draft defers the server fragment", async () => {
+    const r = createExcavatorLoadFixture();
+    let now = Date.parse("2026-01-01T04:36:08Z");
+    r.context.Date = class extends Date {static now() {return now;}};
+    r.context.shell.dataset.eoServerNow = "2026-01-01T03:00:00Z";
+    r.card.dataset.eoOfflineEventId = r.badge.dataset.eoOfflineEventId = "load";
+    await r.context.window.confirmExcavatorFieldEvent(
+        {event_type: "excavator.trip.loaded", event_id: "load", payload: {truck_id: 7}},
+        {server_ids: {trip_id: 501}, manual_preview_expires_at: "2026-01-01T04:41:07Z",
+         manual_preview_server_now: "2026-01-01T04:36:08Z"});
+    assert.equal(r.ticks.size, 1);
+    now += 298000;
+    r.ticks.forEach(fn => fn());
+    assert.equal(r.badge.isConnected, true);
+    now += 1000;
+    r.ticks.forEach(fn => fn());
+    assert.equal(r.badge.isConnected, false);
+    assert.equal(r.ticks.size, 0);
+    assert.equal(r.requests.length, 0);
+});
 
 test("an unconfirmed excavator face redirects loading before allocating or sending an event", async () => {
     const r = createExcavatorLoadFixture({faceConfirmed: false});

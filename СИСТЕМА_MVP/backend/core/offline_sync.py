@@ -1079,6 +1079,10 @@ def _result(event_id, status, *, retryable=False, code='', message='', payload=N
 def _stored_result(event, *, deduplicated=False):
     status = 'deduplicated' if deduplicated and event.status == OfflineFieldEventStatus.ACCEPTED else event.status
     payload = dict(event.result_payload or {})
+    if payload.get('manual_preview_expires_at'):
+        # A duplicate may be received long after the original acknowledgement.
+        # Preserve its original deadline, but sample server time for this response.
+        payload['manual_preview_server_now'] = timezone.now().isoformat()
     payload.setdefault('server_received_at', event.received_at.isoformat())
     return _result(
         event.event_id, status, retryable=event.retryable,
@@ -4653,6 +4657,12 @@ def process_one_offline_event(access, normalized, *, request=None):
                     'reason': 'other_trip_rejected',
                     'ignored': list(normalized['ignored_rejected_dependencies']),
                 }
+            if normalized['event_type'] == 'excavator.trip.loaded' and links.get('trip'):
+                from trips.manual_loading import manual_dump_card_expires_at
+
+                deadline = manual_dump_card_expires_at(links['trip'])
+                if deadline is not None:
+                    result_payload['manual_preview_expires_at'] = deadline.isoformat()
             result_payload.setdefault('server_received_at', receipt.received_at.isoformat())
             if normalized.get('clock_adjusted'):
                 result_payload.update({

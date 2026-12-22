@@ -1118,12 +1118,19 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
         }
     }
 
-    function bindManualDumpCardExpiry(shellRoot) {
+    function bindManualDumpCardExpiry(shellRoot, receiptNow) {
+        if (shellRoot && shellRoot.isConnected === false) return;
         if (window.eoManualQueuePreviewTimer) {
             window.clearInterval(window.eoManualQueuePreviewTimer);
             window.eoManualQueuePreviewTimer = null;
         }
         if (!shellRoot) return;
+        // A rebind after another load must not restart the server clock.
+        var observed = Date.parse(receiptNow || "");
+        if (Number.isFinite(observed) || !Number.isFinite(shellRoot.manualClockOffset)) {
+            if (!Number.isFinite(observed)) observed = Date.parse(shellRoot.dataset.eoServerNow || "");
+            shellRoot.manualClockOffset = Number.isFinite(observed) ? observed - Date.now() : 0;
+        }
         var badges = Array.prototype.slice.call(
             shellRoot.querySelectorAll("[data-eo-queue-truck][data-eo-manual-preview-expires-at]")
         ).map(function (badge) {
@@ -1136,12 +1143,8 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
             return entry.tripId && Number.isFinite(entry.deadline);
         });
         if (!badges.length) return;
-        var serverEpoch = Date.parse(shellRoot.dataset.eoServerNow || "");
-        var clientEpoch = Date.now();
-        if (!Number.isFinite(serverEpoch)) serverEpoch = clientEpoch;
-
         function tick() {
-            var authoritativeNow = serverEpoch + (Date.now() - clientEpoch);
+            var authoritativeNow = Date.now() + shellRoot.manualClockOffset;
             badges.forEach(function (entry) {
                 var badge = entry.badge;
                 if (!badge.isConnected || entry.deadline > authoritativeNow) return;
@@ -1228,8 +1231,15 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
 
     bindFreeBucketDumpCardExpiry(shell);
 
-    function restoreTruckAfterLoadedCancel(card, data) {
+    function restoreTruckAfterLoadedCancel(card, data, identity) {
         if (!card) return;
+        if (identity) {
+            if (card.dataset.eoOfflineEventId && card.dataset.eoOfflineEventId !== identity.eoOfflineEventId
+                && !(identity.eoLocalTripId && card.dataset.eoLocalOpenTripId === identity.eoLocalTripId)) return;
+            if (card.dataset.eoOpenTripId && card.dataset.eoOpenTripId !== String(identity.tripId || "")) return;
+        }
+        delete card.dataset.eoOpenTripId;
+        truckLoadProjections.delete(card);
         card.hidden = false;
         card.classList.remove("status-green", "status-yellow", "status-gray", "status-red", "status-orange", "is-inactive", "is-pending", "is-saved-on-device", "is-load-blocked", "is-shift-pending", "is-no-driver");
         card.classList.add("status-" + (data.status_key || "blue"));
@@ -1290,6 +1300,9 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
 
     function queueItemFromBadge(badge, dumpTarget) {
         var item = document.createElement("button");
+        // The load can be acknowledged while the return gesture is being saved.
+        // Keep this badge, never look up a newer one by truck number.
+        item.eoSourceBadge = badge;
         item.className = "eo-dump-queue-item status-green";
         item.type = "button";
         item.dataset.truckId = badge.dataset.truckId || "";
@@ -1468,7 +1481,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
                 ]).then(function (stored) {
                     var source = stored[0] || stored[1].find(function (event) { return event.event_id === loadEventId; });
                     var localTripId = source && source.local_trip_id || item.dataset.eoLocalTripId;
-                    var tripId = Number(item.dataset.tripId || 0);
+                    var tripId = Number(item.dataset.tripId || (item.eoSourceBadge && item.eoSourceBadge.dataset.tripId) || 0);
                     if (!localTripId && !tripId) throw new Error("Не удалось определить сохранённую погрузку.");
                     return queueExcavatorFieldEvent("excavator.trip.loaded.cancelled", {
                         truck_id: Number(item.dataset.truckId || 0),
@@ -1493,15 +1506,20 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
                     noDependency: true
                 });
             }
-            return saveCancellation.then(function () {
+            return saveCancellation.then(function (cancelled) {
                 var truckId = item.dataset.truckId || "";
                 var dumpTarget = shell.querySelector('[data-eo-dump-target="' + item.dataset.dumpPointId + '"]');
-                removePendingTruckBadge(dumpTarget, truckId, "");
+                var target = {
+                    tripId: item.dataset.tripId || (item.eoSourceBadge && item.eoSourceBadge.dataset.tripId),
+                    eoOfflineEventId: loadEventId,
+                    eoLocalTripId: cancelled.local_trip_id || item.dataset.eoLocalTripId
+                };
+                removePendingTruckBadge(dumpTarget, truckId, target.tripId, target.eoLocalTripId);
                 restoreTruckAfterLoadedCancel(cardByTruckId(truckId), {
                     equipment_state: "assigned",
                     status_label: "Назначен",
                     status_key: "yellow"
-                });
+                }, target);
                 item.remove();
                 showLoadedCancelStatus(options, "Отмена сохранена на телефоне.", false);
                 if (navigator.onLine !== false) fieldOutbox.flush();
@@ -1547,7 +1565,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
             playExcavatorSound("action_ok");
             var dumpTarget = shell.querySelector('[data-eo-dump-target="' + (data.dump_point_id || item.dataset.dumpPointId) + '"]');
             removePendingTruckBadge(dumpTarget, data.truck_id || item.dataset.truckId, data.trip_id || item.dataset.tripId);
-            restoreTruckAfterLoadedCancel(cardByTruckId(data.truck_id || item.dataset.truckId), data);
+            restoreTruckAfterLoadedCancel(cardByTruckId(data.truck_id || item.dataset.truckId), data, item.dataset);
             item.remove();
             showLoadedCancelStatus(
                 options,
@@ -2076,6 +2094,25 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
                     && String(event.payload && event.payload.truck_id || "") === String(truckId)
                     && ["conflict", "invalid", "auth_required"].indexOf(event.sync_state) < 0;
             }).sort(function (left, right) { return Number(right.sequence || 0) - Number(left.sequence || 0); })[0];
+            // A return is an ordered fact, not an open trip. Keep the chain
+            // load -> return -> new load even when the device is still offline.
+            var returned = !isFreeBucketLoad && events.filter(function (event) {
+                var data = event.payload || {};
+                if (event.event_type !== "excavator.trip.loaded.cancelled"
+                    || !belongsToWorkingShift(event) || String(event.equipment_id) !== shell.dataset.eoCurrentExcavatorId
+                    || String(data.truck_id || "") !== String(truckId)
+                    || ["conflict", "invalid", "auth_required"].includes(event.sync_state)) return false;
+                if (previous) return Number(event.sequence) > Number(previous.sequence) && (
+                    data.source_load_event_id === previous.event_id
+                    || (previous.local_trip_id && previous.local_trip_id === (event.local_trip_id || data.local_trip_id))
+                );
+                return !payload.expected_open_trip_id
+                    || String(event.trip_id || data.trip_id || "") === payload.expected_open_trip_id;
+            }).sort(function (a, b) { return Number(b.sequence) - Number(a.sequence); })[0];
+            if (returned) {
+                previous = null;
+                payload.expected_open_trip_id = "";
+            }
             if (previous && previous.local_trip_id) {
                 payload.expected_open_trip_id = "";
                 payload.expected_open_trip_local_id = previous.local_trip_id;
@@ -2127,7 +2164,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
                     isFreeBucketLoad
                         ? (freeBucketAcceptanceId ? "" : freeBucketAcceptanceLocalId)
                         : (acceptanceEvent ? acceptanceEvent.event_id : ""),
-                    previous ? previous.event_id : ""
+                    returned ? returned.event_id : (previous ? previous.event_id : "")
                 ].filter(function (value, index, values) {
                     return value && values.indexOf(value) === index;
                 }),
@@ -2304,27 +2341,35 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
         }
         if (event.event_type === "excavator.trip.loaded" || event.event_type === "excavator.free_bucket.loaded") {
             var tripId = result && result.server_ids ? result.server_ids.trip_id : "";
-            var badge = document.querySelector('[data-eo-offline-event-id="' + event.event_id + '"]');
+            // Both the card and the dump badge carry the event ID. The card
+            // comes first in the DOM and must keep its marker until handled below.
+            var badge = document.querySelector('[data-eo-dump-target] [data-eo-queue-truck][data-eo-offline-event-id="' + event.event_id + '"]');
             if (badge && tripId) {
                 badge.dataset.tripId = String(tripId);
                 delete badge.dataset.eoOfflineEventId;
                 delete badge.dataset.eoLocalTripId;
                 if (event.event_type === "excavator.free_bucket.loaded") {
                     bindFreeBucketDumpCardExpiry(shell);
+                } else if (result.manual_preview_expires_at) {
+                    badge.dataset.eoManualPreviewExpiresAt = result.manual_preview_expires_at;
+                    bindManualDumpCardExpiry(shell, result.manual_preview_server_now);
                 }
             }
             var confirmedCard = cardByTruckId(event.payload && event.payload.truck_id);
             if (result && result.load_already_recorded) {
                 showExcavatorNotice("Эта погрузка уже сохранена.");
             }
-            if (confirmedCard && tripId && (
-                !confirmedCard.dataset.eoOfflineEventId || confirmedCard.dataset.eoOfflineEventId === event.event_id
-            )) {
+            // A late or replayed receipt must not reopen a returned load or
+            // replace the next trip on the same truck.
+            if (confirmedCard && tripId && confirmedCard.dataset.eoOfflineEventId === event.event_id) {
                 confirmedCard.dataset.eoOpenTripId = String(tripId);
-                if (confirmedCard.dataset.eoOfflineEventId === event.event_id) {
-                    truckLoadProjections.delete(confirmedCard);
-                    delete confirmedCard.dataset.eoOfflineEventId;
-                    delete confirmedCard.dataset.eoLocalOpenTripId;
+                truckLoadProjections.delete(confirmedCard);
+                delete confirmedCard.dataset.eoOfflineEventId;
+                delete confirmedCard.dataset.eoLocalOpenTripId;
+                if (confirmedCard.dataset.eoEquipmentState === "loaded_waiting_unload") {
+                    confirmedCard.classList.remove("is-saved-on-device");
+                    var status = confirmedCard.querySelector("span");
+                    if (status) status.textContent = "на разгрузку";
                 }
             }
         }

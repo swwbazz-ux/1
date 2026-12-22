@@ -398,7 +398,7 @@ test('successful outgoing load removes only the source card and keeps exact trip
 });
 
 test('manual dump preview expiry is trip-specific and independent from transfer countdown', () => {
-    const start = template.indexOf('    function bindManualDumpCardExpiry(shellRoot)');
+    const start = template.indexOf('    function bindManualDumpCardExpiry(shellRoot, receiptNow)');
     const end = template.indexOf('    function restoreTruckAfterLoadedCancel', start);
     const source = template.slice(start, end);
     assert.match(source, /window\.eoManualQueuePreviewTimer/);

@@ -2517,6 +2517,41 @@ class OfflineEventSyncTests(TestCase):
         self.assertEqual([item['status'] for item in accepted], ['accepted', 'accepted'])
         self.assertEqual(Trip.objects.count(), 2)
 
+    def test_manual_load_return_then_new_load_keeps_one_trip_and_original_time(self):
+        self._open_shift_two_hours_ago()
+        start = timezone.now() - timedelta(minutes=4)
+        self.truck_shift.closed_at = start - timedelta(minutes=1)
+        self.truck_shift.save(update_fields=['closed_at'])
+        first = self.load_event('first-load', 1, occurred_at=start)
+        first['payload']['load_intent'] = 'standard'
+        cancel = self._excavator_cancel_event(
+            event_id='return-first', sequence=2, occurred_at=start + timedelta(seconds=15),
+            local_trip_id=first['local_trip_id'], depends_on=[first['event_id']],
+        )
+        cancel['payload'].update(truck_id=self.truck.pk, source_load_event_id=first['event_id'])
+        next_time = start + timedelta(minutes=1)
+        second = self.load_event('next-load', 3, occurred_at=next_time)
+        second.update(depends_on=[cancel['event_id']])
+        second['payload'].update(load_intent='standard', expected_open_trip_id='')
+        batch = [first, cancel, second]
+        results = self.sync(batch).json()['results']
+        self.assertEqual([item['status'] for item in results], ['accepted'] * 3, results)
+        replay = self.sync(batch).json()['results']
+        self.assertEqual([item['status'] for item in replay], ['deduplicated'] * 3)
+        old, new = Trip.objects.order_by('loaded_at')
+        self.assertEqual(old.status, TripStatus.CANCELLED)
+        self.assertEqual(new.status, TripStatus.LOADED_WAITING_UNLOAD)
+        self.assertEqual(new.loaded_at, next_time)
+        self.assertEqual(new.pk, replay[-1]['server_ids']['trip_id'])
+
+    def test_controlled_load_does_not_get_a_manual_expiry(self):
+        event = self.load_event('driver-in-shift', 1)
+        event['payload'].update(manual_control=False, load_intent='standard')
+        result = self.sync([event]).json()['results'][0]
+        self.assertEqual(result['status'], 'accepted', result)
+        self.assertIsNotNone(Trip.objects.get().driver_control_shift_id)
+        self.assertNotIn('manual_preview_expires_at', result)
+
     def test_loaded_event_can_be_cancelled_by_dependent_local_reference(self):
         loaded = self.load_event('load-to-cancel', 1)
         cancelled = {
@@ -2735,6 +2770,11 @@ class OfflineEventSyncTests(TestCase):
         self.assertEqual(trip.truck_id, self.truck.id)
         self.assertTrue(trip.driver_participation_recorded)
         self.assertIsNone(trip.driver_control_shift_id)
+        from trips.manual_loading import manual_dump_card_expires_at
+        deadline = manual_dump_card_expires_at(trip).isoformat()
+        self.assertEqual(result['manual_preview_expires_at'], deadline)
+        self.assertEqual(replay['manual_preview_expires_at'], deadline)
+        self.assertIn('manual_preview_server_now', replay)
         self.truck_shift.refresh_from_db()
         self.assertIsNotNone(self.truck_shift.closed_at)
 
