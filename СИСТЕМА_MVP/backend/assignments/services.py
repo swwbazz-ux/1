@@ -1449,12 +1449,16 @@ def equipment_queryset_for_work_role(role_code):
         equipment_type_name = AUXILIARY_CATEGORIES[role_code].equipment_type
     if not equipment_type_name:
         return Equipment.objects.none()
+    kind = Q(equipment_type__name__iexact=equipment_type_name)
+    if role_code == 'crew_tractor':
+        # SQLite's case-insensitive lookup does not fold Cyrillic directory names.
+        kind |= Q(equipment_type__name__in=[equipment_type_name.lower(), equipment_type_name.upper()])
     return (
         Equipment.objects
         .filter(
+            kind,
             is_active=True,
             equipment_type__is_active=True,
-            equipment_type__name__iexact=equipment_type_name,
         )
         .select_related('equipment_type', 'model', 'contractor_organization')
         .distinct()

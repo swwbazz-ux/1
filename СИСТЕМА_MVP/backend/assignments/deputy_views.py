@@ -106,6 +106,7 @@ CREW_EQUIPMENT_ICONS = {
     'crew_bus': 'bus.svg',
     'crew_kdm': 'kdm.svg',
     'crew_prm': 'prm.svg',
+    'crew_tractor': 'tractor.svg',
     'crew_planner': 'planner.svg',
     'crew_dozer': 'dozer.svg',
     'crew_wheel_dozer': 'wheel-dozer.svg',
@@ -1037,14 +1038,12 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
                 'secondary_issue': secondary_issue,
             })
         number = crew_equipment_number(equipment)
-        is_robot = plan.role.code == 'driver' and number.lstrip('0') == '53'
         in_repair = equipment.is_active and equipment.is_in_repair
         status_label = 'В ремонте' if in_repair else ('' if equipment.is_active else 'Недоступна')
         rows.append({
             'equipment': {
                 'id': equipment.id,
-                'label': f'{number} · Робот' if is_robot else number,
-                'is_robot': is_robot,
+                'label': number,
                 'type_label': (_crew_excel_type(plan.role.code, equipment) if for_export
                                else equipment.equipment_type.name),
                 'model_label': equipment.model.name if equipment.model_id else '',
@@ -1060,7 +1059,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
             'changed': row_changed,
             'search': ' '.join([
                 status_label,
-                'Робот' if is_robot else '',
+                equipment.equipment_type.name,
                 equipment.garage_number or '',
                 equipment.model.name if equipment.model_id else '',
                 *[item['employee']['full_name'] for item in row_slots if item['employee']],
@@ -1121,7 +1120,9 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
             'category_label': TARGET_ROLE_LABELS.get(plan.role.code, plan.role.name),
             'supports_secondary': bool(secondary_kind),
             'secondary_kind': secondary_kind,
-            'primary_label': 'Водитель' if plan.role.code in {'driver', 'crew_kdm', 'crew_prm', 'crew_bus'} else 'Машинист',
+            'primary_label': 'Водитель' if plan.role.code in {
+                'driver', 'crew_kdm', 'crew_prm', 'crew_bus', 'crew_tractor',
+            } else 'Машинист',
         },
         'brigades': brigades,
         'brigade_filters': brigade_filters,
@@ -1258,7 +1259,7 @@ def _crew_slot_excel_value(slot):
 # Порядок общей расстановки для Excel и MAX. ПРМ остаются на экране и в списке стажёров.
 CREW_REPORT_ROLES = (
     'excavator_operator', 'crew_planner', 'crew_dozer', 'crew_wheel_dozer',
-    'crew_grader', 'crew_kdm', 'crew_bus', 'crew_roller', 'driver',
+    'crew_grader', 'crew_kdm', 'crew_bus', 'crew_roller', 'crew_tractor', 'driver',
 )
 
 
@@ -1299,6 +1300,9 @@ def _crew_export_plans(plan, *, role_codes=CATEGORY_LABELS):
 
 
 def _crew_export_rows(plan, *, include_contractors=False):
+    # A truck published before a type change may still be in today's snapshot.
+    # Prefer the tractor row for the same machine, never match on garage number.
+    tractor_ids = set()
     for source in _crew_export_plans(plan, role_codes=CREW_REPORT_ROLES):
         payload = build_crew_plan_payload(source, for_export=True, include_contractors=include_contractors)
         if source.role.code == 'driver':
@@ -1307,6 +1311,10 @@ def _crew_export_rows(plan, *, include_contractors=False):
             payload['rows'].sort(key=lambda row: order[row['equipment']['type_label']])
         for row in payload['rows']:
             equipment = row['equipment']
+            if source.role.code == 'crew_tractor':
+                tractor_ids.add(equipment['id'])
+            elif source.role.code == 'driver' and equipment['id'] in tractor_ids:
+                continue
             category = equipment['type_label']
             slots = {slot['shift_type']: slot for slot in row['slots']}
             in_repair = equipment['is_in_repair']

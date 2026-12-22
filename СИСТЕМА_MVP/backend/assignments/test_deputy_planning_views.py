@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.staticfiles import finders
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import models
 from django.test import Client, TestCase, override_settings
@@ -762,12 +762,12 @@ class DeputyPlanningViewTests(TestCase):
         self.assertFalse(CrewPlan.objects.filter(status='draft').exists())
         self.assertFalse(board.crew_plans.filter(preparation_transferred_at__isnull=False).exists())
 
-    def test_watch_swap_all_ten_categories_and_both_positions(self):
+    def test_watch_swap_all_categories_and_both_positions(self):
         board, _, _, _, _ = self._prepared_watch_with_two_crews()
         self._add_auxiliary_crews(board)
         url = self._swap_url(board)
         preview = self.client.get(url).json()['payload']
-        self.assertEqual((preview['category_count'], preview['assignment_count']), (10, 11))
+        self.assertEqual((preview['category_count'], preview['assignment_count']), (11, 12))
         result = self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
         self.assertEqual(result.status_code, 200, result.content)
         for plan in board.crew_plans.all():
@@ -777,11 +777,19 @@ class DeputyPlanningViewTests(TestCase):
             self.assertEqual(list(plan.slots.values_list(*values)), list(daily.slots.values_list(*values)))
         self.assertEqual(EquipmentAssignment.objects.count(), 1)
 
+    def _add_tractor(self):
+        kind, _ = EquipmentType.objects.get_or_create(name='Тягач')
+        return Equipment.objects.create(equipment_type=kind, garage_number='53')
+
     def _add_auxiliary_crews(self, board):
+        tractor = self._add_tractor()
+        call_command('prepare_deputy_fleet', tractor_only=True)
         for code, category in AUXILIARY_CATEGORIES.items():
             role, _ = Role.objects.get_or_create(code=code, defaults={'name': category.label})
             kind, _ = EquipmentType.objects.get_or_create(name=category.equipment_type)
-            equipment = Equipment.objects.create(equipment_type=kind, garage_number=f'{kind.name} № {category.numbers[0]}')
+            equipment = tractor if code == 'crew_tractor' else Equipment.objects.create(
+                equipment_type=kind, garage_number=f'{kind.name} № {category.numbers[0]}',
+            )
             person = Employee.objects.create(full_name=f'Тест {category.label}', rotation='График №12 Бригада 1', status=Employee.Status.ACTIVE,
                                              base_specialization=ProductionSpecialization.objects.get(code=category.specialization))
             board.beds[code] = {'employee': person.pk, 'shift': 'day'}
@@ -789,12 +797,12 @@ class DeputyPlanningViewTests(TestCase):
             self.assertEqual(prepared.slots.filter(equipment=equipment, shift_type='day').update(employee=person), 1)
         board.save(update_fields=['beds'])
 
-    def test_watch_transfer_copies_all_ten_categories_both_shifts_and_second_seats(self):
+    def test_watch_transfer_copies_all_categories_both_shifts_and_second_seats(self):
         board, plan, _, _, _ = self._prepared_watch_with_two_crews()
         self._add_auxiliary_crews(board)
         url = reverse('deputy_mining_manager_watch_transfer', args=[board.pk])
         preview = self.client.get(url).json()['payload']
-        self.assertEqual((preview['category_count'], preview['assignment_count']), (10, 11))
+        self.assertEqual((preview['category_count'], preview['assignment_count']), (11, 12))
         self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.DRAFT).exists())
         self.assertEqual(self.transfer_housing_plan(plan).status_code, 409)  # cached one-category client
         response = self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
@@ -806,7 +814,7 @@ class DeputyPlanningViewTests(TestCase):
             daily = CrewPlanSlot.objects.get(plan__status=CrewPlanStatus.DRAFT, plan__role_id=slot.plan.role_id,
                                              equipment_id=slot.equipment_id, shift_type=slot.shift_type)
             self.assertEqual((daily.employee_id, daily.secondary_employee_id), (slot.employee_id, slot.secondary_employee_id))
-        self.assertEqual(CrewPlan.objects.filter(housing_preparation=board, preparation_transferred_at__isnull=False).count(), 10)
+        self.assertEqual(CrewPlan.objects.filter(housing_preparation=board, preparation_transferred_at__isnull=False).count(), 11)
         self.assertEqual(self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json').status_code, 400)
         self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.PUBLISHED).exists())
         self.assertEqual(EquipmentAssignment.objects.count(), 1)
@@ -1310,11 +1318,13 @@ class DeputyPlanningViewTests(TestCase):
         from django.contrib.staticfiles import finders
         from django.templatetags.static import static
 
+        self._add_tractor()
         call_command('prepare_deputy_fleet')
         Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'), garage_number='6')
         icons = {
             'driver': 'truck-green.png', 'excavator_operator': 'excavator-green.png',
             'crew_bus': 'bus.svg', 'crew_kdm': 'kdm.svg', 'crew_prm': 'prm.svg',
+            'crew_tractor': 'tractor.svg',
             'crew_planner': 'planner.svg', 'crew_dozer': 'dozer.svg',
             'crew_wheel_dozer': 'wheel-dozer.svg', 'crew_grader': 'grader.svg', 'crew_roller': 'roller.svg',
         }
@@ -1330,17 +1340,111 @@ class DeputyPlanningViewTests(TestCase):
                 self.assertEqual(tabs[role], url)
                 self.assertEqual({row['equipment']['icon_url'] for row in data['rows']}, {url})
 
+    def test_tractor_setup_uses_existing_directory_without_changing_crews_or_access(self):
+        with self.assertRaisesMessage(CommandError, 'нет действующей техники'):
+            call_command('prepare_deputy_fleet', tractor_only=True)
+        machine = Equipment.objects.create(equipment_type=self.truck_type, garage_number='53')
+        self.create_draft()
+        machine.equipment_type = EquipmentType.objects.create(name='Тягач')
+        machine.save(update_fields=['equipment_type'])
+
+        def snapshot():
+            return [list(model.objects.order_by('pk').values()) for model in (
+                Equipment, EquipmentType, CrewPlan, CrewPlanSlot, EquipmentAssignment, Employee, EmployeeAccess,
+            )]
+
+        before = snapshot()
+        roles = set(Role.objects.values_list('code', flat=True))
+        call_command('prepare_deputy_fleet', tractor_only=True, dry_run=True)
+        self.assertFalse(Role.objects.filter(code='crew_tractor').exists())
+        self.assertFalse(ProductionSpecialization.objects.filter(code='cargo_tractor_driver').exists())
+        for _ in range(2):
+            call_command('prepare_deputy_fleet', tractor_only=True)
+        self.assertEqual(set(Role.objects.values_list('code', flat=True)) - roles, {'crew_tractor'})
+        spec = ProductionSpecialization.objects.get(code='cargo_tractor_driver')
+        self.assertIsNone(spec.access_role_id)
+        self.assertTrue(spec.personnel_positions.filter(code='position_003').exists())
+        self.assertEqual(snapshot(), before)
+        call_command('prepare_deputy_fleet')
+        self.assertEqual(list(Equipment.objects.filter(garage_number='53')), [machine])
+
+    def test_tractor_tab_for_both_watches_uses_type_not_garage_number(self):
+        tractor = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='тягач'), garage_number='53')
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        Equipment.objects.create(equipment_type=tractor.equipment_type, garage_number='7')
+        Equipment.objects.create(equipment_type=tractor.equipment_type, garage_number='54', is_active=False)
+        Equipment.objects.create(equipment_type=self.truck_type, garage_number='53')
+        _, board, *_ = self.housing_workspaces()
+        url = reverse('deputy_mining_manager_placement_data')
+        for query in ({}, {'housing': board.pk}):
+            trucks = self.client.get(url, query).json()['payload']
+            tab = next(c for c in trucks['categories'] if c['code'] == 'crew_tractor')
+            self.assertEqual(tab['label'], 'Тягачи')
+            self.assertNotIn(tractor.pk, [r['equipment']['id'] for r in trucks['rows']])
+            self.assertIn('53', [r['equipment']['label'] for r in trucks['rows']])
+            data = self.client.get(url, {**query, 'role': 'crew_tractor'}).json()['payload']
+            self.assertEqual(data['role']['primary_label'], 'Водитель')
+            self.assertEqual(data['secondary_employee_label'], 'Стажёр')
+            self.assertEqual([r['equipment']['label'] for r in data['rows']], ['7', '53'])
+            row = data['rows'][1]
+            self.assertEqual(row['equipment']['id'], tractor.pk)
+            self.assertEqual(row['equipment']['type_label'].casefold(), 'тягач')
+            self.assertEqual({s['shift_type'] for s in row['slots']}, {'day', 'night'})
+
+    def test_retyped_published_truck_appears_once_in_live_exports_without_opening_tractor_plan(self):
+        machine = Equipment.objects.create(equipment_type=self.truck_type, garage_number='53')
+        trucks = self.create_draft()
+        self.publish(trucks)
+        machine.equipment_type = EquipmentType.objects.create(name='Тягач')
+        machine.save(update_fields=['equipment_type'])
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        before = list(CrewPlanSlot.objects.order_by('pk').values())
+        url = reverse('deputy_mining_manager_export', args=[trucks.pk])
+        for params in ({}, {'contractors': '1'}, {'format': 'image'}):
+            result = self.client.get(url, params)
+            if 'format' in params:
+                pairs = [(r['type'], r['number']) for r in result.json()['rows']]
+            else:
+                pairs = [row[:2] for row in load_workbook(BytesIO(result.content)).active.iter_rows(
+                    min_row=3, values_only=True,
+                )]
+            self.assertEqual([kind for kind, number in pairs if number == '53'], ['Тягач'])
+        self.assertEqual(list(CrewPlanSlot.objects.order_by('pk').values()), before)
+        self.assertFalse(CrewPlan.objects.filter(role__code='crew_tractor').exists())
+
+    def test_tractor_export_keeps_both_shifts_and_distinguishes_same_number_truck(self):
+        from .crew_excel_import import read_crew_excel
+
+        tractor = self._add_tractor()
+        Equipment.objects.create(equipment_type=self.truck_type, garage_number='53')
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        plan, _ = get_or_create_crew_draft(role='crew_tractor', actor=self.deputy)
+        spec = ProductionSpecialization.objects.get(code='cargo_tractor_driver')
+        for shift, name in [('day', 'Дневной Иван Иванович'), ('night', 'Ночной Иван Иванович')]:
+            driver = Employee.objects.create(full_name=name, status=Employee.Status.ACTIVE, base_specialization=spec)
+            plan.slots.filter(equipment=tractor, shift_type=shift).update(employee=driver)
+        url = reverse('deputy_mining_manager_export', args=[plan.pk])
+        image = self.client.get(url, {'format': 'image'}).json()['rows']
+        self.assertEqual([(r['type'], r['day'], r['night']) for r in image if r['number'] == '53'], [
+            ('Тягач', 'Дневной И.И.', 'Ночной И.И.'), ('Самосвал', '', ''),
+        ])
+        grouped, _ = read_crew_excel(self.client.get(url).content, allow_export=True)
+        self.assertEqual([(r.number, r.shift, r.value) for r in grouped['crew_tractor']], [
+            ('53', 'day', 'Дневной И.И.'), ('53', 'night', 'Ночной И.И.'),
+        ])
+
     def test_auxiliary_fleet_tabs_and_publication(self):
         from .crew_categories import AUXILIARY_CATEGORIES
 
+        self._add_tractor()
         call_command('prepare_deputy_fleet')
         call_command('prepare_deputy_fleet')
         for code, category in AUXILIARY_CATEGORIES.items():
             with self.subTest(category=code):
                 response = self.client.get(reverse('deputy_mining_manager_placement'), {'role': code})
                 payload = response.context['planning_payload']
-                self.assertEqual(len(payload['categories']), 10)
-                self.assertEqual(len(payload['rows']), len(category.numbers))
+                self.assertEqual(len(payload['categories']), 11)
+                self.assertEqual(len(payload['rows']), 1 if code == 'crew_tractor' else len(category.numbers))
                 self.assertTrue(all(len(row['slots']) == 2 for row in payload['rows']))
                 self.assertTrue(payload['role']['supports_secondary'])
                 self.assertEqual(payload['role']['secondary_kind'], 'trainee')
@@ -1359,8 +1463,7 @@ class DeputyPlanningViewTests(TestCase):
         report = self.client.get(reverse('deputy_mining_manager_placement'), {'role': plan.role.code, 'plan': plan.id})
         self.assertFalse(report.context['planning_payload']['plan']['editable'])
         trucks = self.client.get(reverse('deputy_mining_manager_placement')).context['planning_payload']
-        robots = [row['equipment'] for row in trucks['rows'] if row['equipment']['is_robot']]
-        self.assertEqual([item['label'] for item in robots], ['53 · Робот'])
+        self.assertFalse(any(row['equipment']['label'].startswith('53') for row in trucks['rows']))
 
     def test_people_search_before_visiting_category_and_after_draft_change(self):
         url = reverse('deputy_placement_people')
@@ -2011,6 +2114,7 @@ class DeputyPlanningViewTests(TestCase):
     def test_secondary_seats_match_the_machine_even_on_direct_writes(self):
         from .crew_categories import AUXILIARY_CATEGORIES
 
+        self._add_tractor()
         call_command('prepare_deputy_fleet')
         for code, category in AUXILIARY_CATEGORIES.items():
             with self.subTest(role=code):
@@ -2049,8 +2153,9 @@ class DeputyPlanningViewTests(TestCase):
     def test_day_crew_publication_preserves_operator_and_trainee_without_app_access(self):
         from .crew_categories import AUXILIARY_CATEGORIES
 
+        self._add_tractor()
         call_command('prepare_deputy_fleet')
-        for code in ('crew_dozer', 'crew_wheel_dozer', 'crew_grader', 'crew_roller'):
+        for code in ('crew_dozer', 'crew_wheel_dozer', 'crew_grader', 'crew_roller', 'crew_tractor'):
             with self.subTest(role=code):
                 plan, _ = get_or_create_crew_draft(role=code, actor=self.deputy)
                 slot = plan.slots.filter(shift_type=WorkShiftType.SHIFT_1).order_by('pk').first()
@@ -3080,6 +3185,7 @@ class DeputyPlanningViewTests(TestCase):
     def test_excel_export_all_categories_from_any_tab_without_creating_plans(self):
         from .crew_excel_import import read_crew_excel
 
+        self._add_tractor()
         call_command('prepare_deputy_fleet')
         machine = Equipment.objects.create(equipment_type=EquipmentType.objects.create(name='Экскаватор'),
                                            garage_number='Экскаватор № 1')
@@ -3101,7 +3207,7 @@ class DeputyPlanningViewTests(TestCase):
         rows = list(sheet.iter_rows(min_row=3, values_only=True))
         self.assertEqual(list(dict.fromkeys(r[0] for r in rows)), [
             'Экскаватор', 'Планировщик', 'Бульдозер', 'Колёсный бульдозер', 'Автогрейдер',
-            'КДМ', 'Вахтовый автобус', 'Каток', 'Самосвал БелАЗ', 'Самосвал',
+            'КДМ', 'Вахтовый автобус', 'Каток', 'Тягач', 'Самосвал БелАЗ',
         ])
         url = reverse('deputy_mining_manager_export', args=[excavators.pk])
         full = self.client.get(url, {'contractors': '1'})
@@ -3118,7 +3224,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(sheet.auto_filter.ref, f'A2:D{len(rows) + 2}')
         self.assertEqual(sheet.max_column, 4)
         self.assertEqual(sum(bool(name) for row in rows for name in row[2:]), 2)
-        self.assertIn(('Самосвал', '53 · Робот'), [r[:2] for r in rows])
+        self.assertIn(('Тягач', '53'), [r[:2] for r in rows])
         self.assertIn(('Вахтовый автобус', '007'), [r[:2] for r in rows])
         grouped, _ = read_crew_excel(response.content, allow_export=True)
         self.assertEqual(set(grouped), {'driver', 'excavator_operator'})

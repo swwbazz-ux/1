@@ -50,7 +50,7 @@ EXCEL_CATEGORIES = {
     'самосвал': 'driver', 'экскаватор': 'excavator_operator', 'робот': 'driver',
     'вахтовый автобус': 'crew_bus', 'кдм': 'crew_kdm', 'прм': 'crew_prm',
     'планировщик': 'crew_planner', 'бульдозер': 'crew_dozer', 'колесник': 'crew_wheel_dozer',
-    'грейдер': 'crew_grader', 'каток': 'crew_roller',
+    'грейдер': 'crew_grader', 'каток': 'crew_roller', 'тягач': 'crew_tractor',
 }
 SHIFT_COLUMNS = (WorkShiftType.SHIFT_1, WorkShiftType.SHIFT_2)
 TRANSITION = re.compile(

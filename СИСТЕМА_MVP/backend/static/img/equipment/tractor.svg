@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80" fill="#76a27f">
+  <defs>
+    <path id="wheel" fill-rule="evenodd" d="M-11 0a11 11 0 1 0 22 0a11 11 0 1 0-22 0M-5 0a5 5 0 1 0 10 0a5 5 0 1 0-10 0M-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0"/>
+  </defs>
+  <path fill-rule="evenodd" d="M5 56V37l8-21q2-6 8-6h23q4 0 4 4v30H31a17 17 0 0 0-23 12ZM12 35h19V19H19Z"/>
+  <path d="M2 50h10l-4 9H2Zm24-7h25v-3h60l6 8v7h-3a14 14 0 0 0-26 0h-1a14 14 0 0 0-26 0H35a16 16 0 0 0-9-12Z"/>
+  <rect x="38" y="46" width="20" height="14" rx="3"/>
+  <path d="M52 39V13l7-4v30Zm21 0 6-7h20l8-4 3 5-9 6Z"/>
+  <use href="#wheel" x="21" y="61"/>
+  <use href="#wheel" x="74" y="61"/>
+  <use href="#wheel" x="101" y="61"/>
+</svg>

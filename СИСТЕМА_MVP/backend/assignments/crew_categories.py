@@ -14,6 +14,8 @@ AUXILIARY_CATEGORIES = {
     'crew_bus': CrewCategory('Вахтовые автобусы', 'Вахтовый автобус', 'watch_bus_driver', ('149', '103', '007')),
     'crew_kdm': CrewCategory('КДМ', 'КДМ', 'cargo_kdm_driver', ('055', '003', '207', '061')),
     'crew_prm': CrewCategory('ПРМ', 'ПРМ', 'cargo_prm_driver', ('035',)),
+    # Tractors come from the live directory, never from a fixed list of numbers.
+    'crew_tractor': CrewCategory('Тягачи', 'Тягач', 'cargo_tractor_driver', ()),
     'crew_planner': CrewCategory('Планировщики', 'Планировщик', 'excavator_operator', ('8803', '8804', '8805', '8806')),
     'crew_dozer': CrewCategory('Бульдозеры', 'Бульдозер', 'bulldozer_operator', ('1', '2', '3', '4')),
     'crew_wheel_dozer': CrewCategory('Колёсники', 'Колёсный бульдозер', 'bulldozer_operator', ('1', '2')),
