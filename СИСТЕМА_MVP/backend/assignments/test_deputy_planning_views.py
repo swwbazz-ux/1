@@ -404,7 +404,9 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(board['summary']['assigned_count'], 1)
         for link in (people_url, off_equipment_url):
             self.assertEqual(old_client.get(link, {'housing': future.pk}).status_code, 404)
-        self.assertEqual(old_client.get(reverse('deputy_mining_manager_export', args=[plan.pk])).status_code, 404)
+        export = reverse('deputy_mining_manager_export', args=[plan.pk])
+        self.assertEqual(old_client.get(export).status_code, 404)
+        self.assertEqual(old_client.get(export, {'format': 'image'}).status_code, 404)
         self.assertEqual(old_client.post(reverse('deputy_mining_manager_slot'), {
             'plan_id': plan.pk, 'expected_version': plan.version, 'equipment_id': self.truck_2.pk,
             'employee_id': incoming.pk, 'shift_type': 'night',
@@ -606,6 +608,8 @@ class DeputyPlanningViewTests(TestCase):
                 rejected = old.post(reverse(name), body, content_type='application/json')
                 self.assertEqual(rejected.status_code, 403)
                 self.assertEqual(rejected.json()['code'], 'watch_read_only')
+        image_url = reverse('deputy_mining_manager_export', args=[daily.pk])
+        self.assertEqual(old.get(image_url, {'format': 'image'}).status_code, 404)
         self.assertEqual(old.post(reverse('deputy_mining_manager_import')).status_code, 403)
         duty = reverse('deputy_off_equipment')
         self.assertContains(old.get(duty), 'Только просмотр')
@@ -2099,6 +2103,7 @@ class DeputyPlanningViewTests(TestCase):
             self.assertEqual(sheet.page_setup.orientation, 'portrait')
             self.assertEqual(str(sheet.page_setup.paperSize), sheet.PAPERSIZE_A4)
             self.assertEqual(sheet.page_setup.fitToWidth, 1)
+            self.assertEqual(sheet.page_setup.fitToHeight, 0)
             self.assertEqual(sheet.print_title_rows.replace('$', ''), '1:2')
             self.assertEqual(list(sheet.values)[2:], [
                 (i, row['full_name'], row['label'], row['machine'], row['shift_label'])
@@ -2811,7 +2816,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
         self.assertIn('deputy-mining-manager-desktop-shell-', script)
         self.assertIn(
-            'const CACHE_NAME = "deputy-mining-manager-desktop-shell-v30";',
+            'const CACHE_NAME = "deputy-mining-manager-desktop-shell-v31";',
             script,
         )
         self.assertIn('/static/js/role-readonly.js', script)
@@ -2837,6 +2842,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertIn('/static/css/deputy-placement-phone.css', core_assets)
         self.assertIn('/static/js/deputy-placement-phone.js', core_assets)
         self.assertIn('/static/js/deputy-secondary-crew.js', core_assets)
+        self.assertIn('/static/js/deputy-crew-image.js', core_assets)
         self.assertIn('/static/js/deputy-mining-manager-pwa-v1.js', core_assets)
         self.assertIn('/static/img/equipment/truck-green.png', core_assets)
         self.assertIn('/static/img/equipment/excavator-green.png', core_assets)
@@ -3002,6 +3008,7 @@ class DeputyPlanningViewTests(TestCase):
             payload['endpoints']['export'],
             reverse('deputy_mining_manager_export', args=[payload['plan']['id']]),
         )
+        self.assertContains(response, 'data-copy-crew-image', count=1)
         self.assertContains(response, 'data-export-excel="own"', count=1)
         self.assertContains(response, 'data-export-excel="contractors"', count=1)
 
@@ -3352,7 +3359,9 @@ class DeputyPlanningViewTests(TestCase):
                 self.assertTrue(sheet['B3'].font.bold)
                 self.assertTrue(sheet['B4'].font.bold)
                 self.assertFalse(sheet['A4'].font.bold)
-                self.assertGreaterEqual(sheet.row_dimensions[3].height, 38)
+                self.assertEqual(sheet.page_setup.fitToHeight, 2)
+                self.assertEqual(sheet.row_dimensions[3].height, 28.5)
+                self.assertEqual(sheet.row_dimensions[4].height, 14.25)
                 for cell in sheet[3]:
                     self.assertEqual(cell.fill.patternType, 'solid')
                     self.assertEqual(cell.fill.fgColor.rgb, 'FFFFE680')
@@ -3413,11 +3422,40 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(sheet.page_setup.orientation, 'portrait')
         self.assertEqual(sheet.page_setup.paperSize, 9)
         self.assertEqual(sheet.page_setup.fitToWidth, 1)
-        self.assertEqual(sheet.page_setup.fitToHeight, 0)
+        self.assertTrue(sheet.sheet_properties.pageSetUpPr.fitToPage)
+        self.assertEqual(sheet.page_setup.fitToHeight, 2)
         self.assertEqual(sheet.freeze_panes, 'C3')
         self.assertEqual(sheet.print_title_rows, '$1:$2')
         self.assertIn('$A$1:$D$', str(sheet.print_area))
         self.assertIsNone(sheet.oddFooter.center.text)
+
+    def test_excel_duplex_keeps_a_full_fleet_readable_without_dropping_seats(self):
+        from .deputy_views import build_deputy_crew_plan_workbook
+
+        # A typical two-sided A4 roster, including repairs and paired crews.
+        rows = [
+            dict(type='Самосвал БелАЗ' if n <= 54 else 'Экскаватор', number=str(n),
+                 day='Иванов И.И.', night='Петров П.П.', repair=n <= 11)
+            for n in range(1, 84)
+        ]
+        for row in rows[-4:]:
+            row['night'] += '\nПомощник машиниста:\nСидоров С.С.'
+        rows[11]['day'] = 'Александровский-Преображенский А.А.'
+        plan = self.create_draft()
+        with patch('assignments.deputy_views._crew_export_rows', return_value=rows):
+            sheet = build_deputy_crew_plan_workbook(plan, actor=self.deputy).active
+
+        self.assertEqual(sheet.max_row, len(rows) + 2)
+        self.assertEqual(sheet['D85'].value, rows[-1]['night'])
+        self.assertEqual(sheet['D85'].font.sz, 11)
+        self.assertEqual(sheet.row_dimensions[85].height, 42.75)
+        self.assertGreater(sheet.row_dimensions[14].height, sheet.row_dimensions[15].height)
+        # Both sets of titles must fit, without relying on shrinking the text.
+        margins = sheet.page_margins
+        page_height = (297 / 25.4 - margins.top - margins.bottom) * 72
+        titles = sheet.row_dimensions[1].height + sheet.row_dimensions[2].height
+        body = sum(sheet.row_dimensions[i].height for i in range(3, sheet.max_row + 1))
+        self.assertLessEqual(body + 2 * titles, 2 * page_height)
 
     def test_excel_export_never_turns_employee_text_into_formula(self):
         self.driver.full_name = '=HYPERLINK("https://example.invalid";"Открыть")'
@@ -3439,11 +3477,57 @@ class DeputyPlanningViewTests(TestCase):
         self.assertTrue(employee_cell.value.startswith("'="))
         self.assertEqual(employee_cell.data_type, 's')
 
+    def test_image_uses_only_excel_print_fields_across_the_whole_own_fleet(self):
+        plan = self.create_draft()
+        nhl = EquipmentModel.objects.create(equipment_type=self.truck_type, name='NHL NTE200')
+        self.truck_2.model = nhl
+        self.truck_2.is_in_repair = True
+        self.truck_2.save(update_fields=['model', 'is_in_repair'])
+        plan.slots.filter(equipment=self.truck_2, shift_type='night').update(
+            secondary_employee=self.deputy,
+        )
+        Equipment.objects.create(equipment_type=self.truck_type, garage_number='ТЕСТ-1')
+        excavator = EquipmentType.objects.create(name='Экскаватор')
+        for number, own in [('1', True), ('ЭКС-99', True), ('2', False)]:
+            Equipment.objects.create(equipment_type=excavator, garage_number=number, is_own=own)
+        url = reverse('deputy_mining_manager_export', args=[plan.pk])
+        before = list(CrewPlanSlot.objects.order_by('pk').values())
+        response = self.client.get(url, {'format': 'image', 'contractors': '1'})
+        self.assertIn('no-store', response['Cache-Control'])
+        data = response.json()
+        self.assertEqual(data['date'], plan.work_date.strftime('%d.%m.%Y'))
+        self.assertEqual(data['status'], 'Черновик')
+        self.assertEqual(data['access_id'], self.deputy_access.pk)
+        self.assertEqual(data['columns'], ['Вид техники', '№', 'День', 'Ночь'])
+        self.assertEqual(data['rows'], [
+            {'type': 'Самосвал БелАЗ', 'number': 'Т-01', 'day': 'Иванов С.П.', 'night': '', 'repair': False},
+            {'type': 'Самосвал NHL', 'number': 'Т-02', 'day': '',
+             'night': 'Стажёр:\nЗаместитель Н.У.', 'repair': True},
+            {'type': 'Экскаватор', 'number': '1', 'day': '', 'night': '', 'repair': False},
+        ])
+        self.assertEqual(list(CrewPlanSlot.objects.order_by('pk').values()), before)
+        self.assertEqual(CrewPlan.objects.count(), 1)
+
+    def test_image_uses_selected_incoming_watch_and_not_daily_assignments(self):
+        _, board, incoming, _, _, _ = self.housing_workspaces()
+        self.create_draft()
+        future = self.housing_plan(board)
+        future.slots.filter(equipment=self.truck_2, shift_type='night').update(employee=incoming)
+        url = reverse('deputy_mining_manager_export', args=[future.pk])
+        data = self.client.get(url, {'format': 'image'}).json()
+        self.assertEqual(data['plan_id'], future.pk)
+        self.assertEqual(data['status'], future.get_status_display())
+        self.assertEqual(data['rows'][0]['day'], '')
+        self.assertEqual(data['rows'][1]['night'], 'Входящий Т.В.')
+
     def test_excel_export_is_restricted_to_deputy_and_known_plan(self):
         plan = self.create_draft()
         driver_client = Client()
         self.authenticate(driver_client, self.driver_access)
 
+        self.assertRedirects(driver_client.get(
+            reverse('deputy_mining_manager_export', args=[plan.id]), {'format': 'image'},
+        ), reverse('role_home'), fetch_redirect_response=False)
         forbidden_response = driver_client.get(
             reverse('deputy_mining_manager_export', args=[plan.id]),
             HTTP_HOST='localhost',

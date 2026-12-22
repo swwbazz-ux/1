@@ -183,6 +183,7 @@ const CORE_ASSETS = [
   "/static/js/deputy-placement-phone.js",
   "/static/js/deputy-people-search.js",
   "/static/js/deputy-secondary-crew.js",
+  "/static/js/deputy-crew-image.js",
   "/static/js/deputy-mining-manager-pwa-v1.js",
   "/static/favicon.ico",
   "/static/img/pwa/deputy-mining-manager-180.png",
@@ -1290,15 +1291,30 @@ def _crew_export_plans(plan):
             )
 
 
-def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
-    rows = []
+def _crew_export_rows(plan, *, include_contractors=False):
     for source in _crew_export_plans(plan):
         payload = build_crew_plan_payload(source, for_export=True, include_contractors=include_contractors)
         if source.role.code == 'driver':
             # Stable sort keeps the board's natural garage-number order within each family.
             order = {label: rank for rank, label in enumerate(CREW_TRUCK_TYPES.values())}
             payload['rows'].sort(key=lambda row: order[row['equipment']['type_label']])
-        rows.extend(payload['rows'])
+        for row in payload['rows']:
+            equipment = row['equipment']
+            category = equipment['type_label']
+            slots = {slot['shift_type']: slot for slot in row['slots']}
+            in_repair = equipment['is_in_repair']
+            number = equipment.get('label')
+            if category == CREW_EXPORT_TYPES['crew_roller'] and number == category:
+                number = ''  # The unnumbered roller uses its type as the directory key.
+            yield {
+                'type': category, 'number': _excel_text(number), 'repair': in_repair,
+                'day': _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_1, {})),
+                'night': _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_2, {})),
+            }
+
+
+def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
+    rows = list(_crew_export_rows(plan, include_contractors=include_contractors))
     workbook = Workbook()
     workbook.properties.contentStatus = plan.get_status_display()
     workbook.properties.creator = actor.full_name or 'Пользователь'
@@ -1324,31 +1340,24 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     sheet['D1'].number_format = '"Выгружено "dd.mm.yyyy" в "hh:mm'
     sheet['D1'].font = Font(name=font_name, size=11, italic=True, color='404040')
     sheet['D1'].alignment = Alignment(horizontal='right', vertical='center')
-    sheet.row_dimensions[1].height = 24
+    sheet.row_dimensions[1].height = 20
 
     for column, header in enumerate(CREW_EXPORT_HEADERS, start=1):
         cell = sheet.cell(DEPUTY_XLSX_TABLE_HEADER_ROW, column, header)
         cell.font = bold
         cell.alignment = centered
         cell.border = table_border
-    sheet.row_dimensions[DEPUTY_XLSX_TABLE_HEADER_ROW].height = 24
+    sheet.row_dimensions[DEPUTY_XLSX_TABLE_HEADER_ROW].height = 18
 
     data_start_row = DEPUTY_XLSX_TABLE_HEADER_ROW + 1
-    widths = {'A': 20, 'B': 11, 'C': 37, 'D': 37}
+    widths = {'A': 22, 'B': 12, 'C': 36, 'D': 36}
     previous_category = None
     for row_index, row in enumerate(rows, start=data_start_row):
-        equipment = row['equipment']
-        category = equipment['type_label']
-        slots = {slot['shift_type']: slot for slot in row['slots']}
-        in_repair = equipment['is_in_repair']
-        number = equipment.get('label')
-        if category == CREW_EXPORT_TYPES['crew_roller'] and number == category:
-            number = ''  # The unnumbered roller uses its type as the directory key.
+        category = row['type']
+        in_repair = row['repair']
         values = (
             category + CREW_REPAIR_SUFFIX if in_repair else category,
-            _excel_text(number),
-            _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_1, {})),
-            _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_2, {})),
+            row['number'], row['day'], row['night'],
         )
         for column, value in enumerate(values, start=1):
             cell = sheet.cell(row_index, column, value)
@@ -1358,12 +1367,12 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
             cell.alignment = centered if column <= 2 else names
             cell.border = section_border if category != previous_category else table_border
         previous_category = category
-        # Leave room for long names and for a second crew member.
+        # Times New Roman 11 pt. Count wrapped lines and explicit breaks for repairs and crews.
         lines = max(
             sum(max(1, (len(line) + width - 3) // (width - 2)) for line in value.split('\n'))
             for value, width in zip(values, widths.values())
         )
-        sheet.row_dimensions[row_index].height = min(409, 6 + 16 * lines)
+        sheet.row_dimensions[row_index].height = min(409, 14.25 * lines)
 
     last_row = max(DEPUTY_XLSX_TABLE_HEADER_ROW, sheet.max_row)
     for column, width in widths.items():
@@ -1373,17 +1382,17 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     sheet.auto_filter.ref = f'A{DEPUTY_XLSX_TABLE_HEADER_ROW}:D{last_row}'
     sheet.print_area = f'A1:D{last_row}'
     sheet.print_title_rows = f'1:{DEPUTY_XLSX_TABLE_HEADER_ROW}'
-    _portrait_print_setup(sheet, color=any(row['equipment']['is_in_repair'] for row in rows))
+    _portrait_print_setup(sheet, color=any(row['repair'] for row in rows), pages_tall=2)
     return workbook
 
 
-def _portrait_print_setup(sheet, *, color=False):
+def _portrait_print_setup(sheet, *, color=False, pages_tall=0):
     sheet.page_setup.blackAndWhite = not color
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
     sheet.page_setup.orientation = sheet.ORIENTATION_PORTRAIT
     sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
     sheet.page_setup.fitToWidth = 1
-    sheet.page_setup.fitToHeight = 0
+    sheet.page_setup.fitToHeight = pages_tall
     sheet.print_options.horizontalCentered = True
     sheet.page_margins = PageMargins(left=.25, right=.25, top=.35, bottom=.45, header=.15, footer=.2)
 
@@ -1676,6 +1685,26 @@ def deputy_mining_manager_export_view(request, plan_id):
     )
     if plan.housing_preparation_id:
         get_housing_workspace(access, str(plan.housing_preparation_id))
+    if request.GET.get('format') == 'image':
+        from settlement.watch_arrival_transfer import transferred_project
+
+        if plan.status == CrewPlanStatus.DRAFT and not PlacementWatches.load().can_edit_draft(
+            access.employee, project=transferred_project(plan), work_date=plan.work_date,
+        ):
+            raise Http404
+        if plan.preparation_transferred_at:
+            raise Http404
+        # The image always uses the own-fleet export, even if a contractor flag was supplied.
+        response = JsonResponse({
+            'access_id': access.pk, 'plan_id': plan.pk, 'version': plan.version,
+            'date': plan.work_date.strftime('%d.%m.%Y'),
+            'status': plan.get_status_display(),
+            'generated': business_localtime().strftime('%d.%m.%Y в %H:%M'),
+            'columns': CREW_EXPORT_HEADERS,
+            'rows': list(_crew_export_rows(plan)),
+        })
+        response['Cache-Control'] = 'private, no-store, max-age=0'
+        return response
     include_contractors = request.GET.get('contractors') == '1'
     workbook = build_deputy_crew_plan_workbook(
         plan, actor=access.employee, include_contractors=include_contractors,

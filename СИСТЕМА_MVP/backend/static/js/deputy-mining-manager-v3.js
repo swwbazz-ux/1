@@ -102,6 +102,8 @@
     var autosaveState = root.querySelector("[data-autosave-state]");
     var autosaveText = root.querySelector("[data-autosave-text]");
     var exportButtons = root.querySelectorAll("[data-export-excel]");
+    var imageButton = root.querySelector("[data-copy-crew-image]");
+    var copyingImage = false;
     var publishButton = root.querySelector("[data-publish-button]");
     var publishTitle = document.getElementById("deputy-publish-title");
     var temporaryTransferOpenButton = root.querySelector("[data-temporary-transfer-open]");
@@ -2232,6 +2234,9 @@
             button.disabled = saving || Boolean(categoryRequest);
         });
         if (recordDialog && recordDialog.open && recordDutyForm && !recordDutyForm.hidden) updateRecordDutyFields();
+        if (imageButton) {
+            imageButton.disabled = copyingImage || !imageSource() || !window.deputyCrewImage;
+        }
         exportButtons.forEach(function (exportButton) {
             var canExport = Boolean(state.plan.id && state.endpoints.export && !saving);
             var withContractors = exportButton.getAttribute("data-export-excel") === "contractors";
@@ -3146,6 +3151,26 @@
             event.preventDefault();
             if (saving) showToast("Дождитесь завершения сохранения.", false);
         });
+    });
+    function imageSource() {
+        if (saving || categoryRequest || !state.plan.id || !state.endpoints.export) return null;
+        return {url: state.endpoints.export, id: state.plan.id, version: state.plan.version,
+            access: categoryNav?.dataset.accessId};
+    }
+
+    if (imageButton) imageButton.addEventListener("click", async function () {
+        var source = imageSource();
+        if (copyingImage || !source || !window.deputyCrewImage) return;
+        copyingImage = true;
+        imageButton.disabled = true;
+        imageButton.setAttribute("aria-busy", "true");
+        try {
+            await window.deputyCrewImage(source, imageSource, showToast, showNotice);
+        } finally {
+            copyingImage = false;
+            imageButton.removeAttribute("aria-busy");
+            updatePublishButton();
+        }
     });
     if (publishConfirm) publishConfirm.addEventListener("click", publishPlan);
     if (noticeClose) noticeClose.addEventListener("click", hideNotice);

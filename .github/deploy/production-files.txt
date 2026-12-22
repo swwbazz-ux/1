@@ -1,2 +1,6 @@
-СИСТЕМА_MVP/backend/assignments/crew_excel_import.py
 СИСТЕМА_MVP/backend/assignments/deputy_views.py
+СИСТЕМА_MVP/backend/static/css/deputy-placement-sheet.css
+СИСТЕМА_MVP/backend/static/js/deputy-crew-image.js
+СИСТЕМА_MVP/backend/static/js/deputy-mining-manager-v3.js
+СИСТЕМА_MVP/backend/templates/assignments/deputy_mining_manager_placement.html
+СИСТЕМА_MVP/backend/users/role_apps.py
