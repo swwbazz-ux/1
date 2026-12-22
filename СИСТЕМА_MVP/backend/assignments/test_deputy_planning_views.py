@@ -223,8 +223,10 @@ class DeputyPlanningViewTests(TestCase):
         _, board, incoming, trainee, _, _ = self.housing_workspaces()
         old = self.create_draft()
         old.slots.filter(equipment=self.truck_2, shift_type='night').update(employee=incoming, secondary_employee=trainee)
+        Equipment.objects.filter(pk=self.truck_2.pk).update(is_in_repair=True)
         data = BytesIO()
         build_deputy_crew_plan_workbook(old, actor=self.deputy).save(data)
+        Equipment.objects.filter(pk=self.truck_2.pk).update(is_in_repair=False)
         preview = self._upload_previous_watch(board, data.getvalue())
         self.assertEqual(preview.status_code, 200, preview.content)
         self.assertEqual([(seat.employee.pk, seat.position, seat.shift) for seat in preview.context['preview']['assignments']],
@@ -234,6 +236,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         new_slot = CrewPlanSlot.objects.get(plan__housing_preparation=board, equipment=self.truck_2, shift_type='night')
         self.assertEqual((new_slot.employee_id, new_slot.secondary_employee_id), (incoming.pk, trainee.pk))
+        self.assertFalse(new_slot.equipment.is_in_repair)
 
     def test_previous_watch_import_leaves_duplicates_and_occupied_seats_for_review(self):
         _, board, incoming, newcomer, _, _ = self.housing_workspaces()
@@ -3012,7 +3015,6 @@ class DeputyPlanningViewTests(TestCase):
         )
 
     def test_excel_export_all_categories_from_any_tab_without_creating_plans(self):
-        from .crew_categories import CATEGORY_LABELS
         from .crew_excel_import import read_crew_excel
 
         call_command('prepare_deputy_fleet')
@@ -3034,13 +3036,16 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(workbook.sheetnames, ['Расстановка'])
         sheet = workbook.active
         rows = list(sheet.iter_rows(min_row=3, values_only=True))
-        self.assertEqual(list(dict.fromkeys(r[1] for r in rows)), list(CATEGORY_LABELS.values()))
+        self.assertEqual(list(dict.fromkeys(r[1] for r in rows)), [
+            'Самосвал', 'Экскаватор', 'Вахтовый автобус', 'КДМ', 'ПРМ', 'Планировщик',
+            'Бульдозер', 'Колёсный бульдозер', 'Автогрейдер', 'Каток',
+        ])
         self.assertEqual(len(rows), len({r[:2] for r in rows}))
         self.assertEqual(len(rows), Equipment.objects.filter(is_active=True, is_own=True).count())
         self.assertEqual(sheet.auto_filter.ref, f'A2:D{len(rows) + 2}')
         self.assertEqual(sheet.max_column, 4)
         self.assertEqual(sum(bool(name) for row in rows for name in row[2:]), 2)
-        self.assertIn(('007', 'Вахтовые автобусы'), [r[:2] for r in rows])
+        self.assertIn(('007', 'Вахтовый автобус'), [r[:2] for r in rows])
         grouped, _ = read_crew_excel(response.content, allow_export=True)
         self.assertEqual(set(grouped), {'driver', 'excavator_operator'})
         self.assertIn(self.driver.full_name, grouped['driver'][0].value)
@@ -3072,13 +3077,13 @@ class DeputyPlanningViewTests(TestCase):
         plan.slots.filter(equipment__garage_number='ТЕСТ-1', shift_type='night').update(secondary_employee=self.driver)
         before = list(CrewPlanSlot.objects.order_by('pk').values())
         url = reverse('deputy_mining_manager_export', args=[plan.pk])
-        expected = {('Т-01', 'Самосвалы'), ('Т-02', 'Самосвалы'), ('99', 'Самосвалы'),
-                    ('101', 'Самосвалы'), ('199', 'Экскаваторы')}
+        expected = {('Т-01', 'Самосвал'), ('Т-02', 'Самосвал'), ('99', 'Самосвал'),
+                    ('101', 'Самосвал'), ('199', 'Экскаватор')}
         for query in ({}, {'contractors': '1'}, {'contractors': '0'}, {'contractors': 'unexpected'}):
             with self.subTest(query=query):
                 response = self.client.get(url, query)
                 rows = list(load_workbook(BytesIO(response.content)).active.iter_rows(min_row=3, values_only=True))
-                extra = {('200', 'Самосвалы'), ('201', 'Экскаваторы')} if query.get('contractors') == '1' else set()
+                extra = {('200', 'Самосвал'), ('201', 'Экскаватор')} if query.get('contractors') == '1' else set()
                 self.assertCountEqual([row[:2] for row in rows], expected | extra)
                 self.assertIn('crew_plan_with_contractors_' if extra else 'crew_plan_own_', response['Content-Disposition'])
         secondary = reverse('deputy_secondary_crew', args=[plan.pk])
@@ -3109,12 +3114,12 @@ class DeputyPlanningViewTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 sheet = load_workbook(BytesIO(response.content)).active
                 rows = list(sheet.iter_rows(min_row=3, values_only=True))
-                self.assertEqual([row[:2] for row in rows], [('Т-01', 'Самосвалы'), ('Т-02', 'Самосвалы')])
+                self.assertEqual([row[:2] for row in rows], [('Т-01', 'Самосвал'), ('Т-02', 'Самосвал')])
                 self.assertEqual(rows[1][2:], (None, None))
                 full = self.client.get(reverse('deputy_mining_manager_export', args=[plan.pk]), {'contractors': '1'})
                 all_rows = list(load_workbook(BytesIO(full.content)).active.iter_rows(min_row=3, values_only=True))
-                self.assertIn(('Т-03', 'Самосвалы'), [row[:2] for row in all_rows])
-                self.assertIn(('17', 'Экскаваторы'), [row[:2] for row in all_rows])
+                self.assertIn(('Т-03', 'Самосвал'), [row[:2] for row in all_rows])
+                self.assertIn(('17', 'Экскаватор'), [row[:2] for row in all_rows])
                 self.assertEqual(plan.slots.filter(equipment=truck).count(), 2)
         self.assertEqual(incoming.slots.get(equipment=truck, shift_type='night').reported_employee_id, person.pk)
         response = self.client.get(reverse('deputy_mining_manager_placement_data'), {'housing': board.pk, 'role': 'driver'})
@@ -3152,7 +3157,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(len(grouped['driver']), 1)
         self.assertIn(incoming.full_name, grouped['driver'][0].value)
         sheet = load_workbook(BytesIO(response.content)).active
-        self.assertEqual(sheet['B5'].value, 'Экскаваторы')
+        self.assertEqual(sheet['B5'].value, 'Экскаватор')
         self.assertIsNone(sheet['C5'].value)
         self.assertEqual(CrewPlan.objects.filter(housing_preparation=board).count(), 1)
         daily = self.client.get(reverse('deputy_mining_manager_export', args=[current.pk]))
@@ -3175,7 +3180,7 @@ class DeputyPlanningViewTests(TestCase):
         response = self.client.get(reverse('deputy_mining_manager_export', args=[published.pk]))
         sheet = load_workbook(BytesIO(response.content)).active
         self.assertEqual(sheet.max_row, 5)
-        self.assertEqual(sheet['B5'].value, 'Экскаваторы')
+        self.assertEqual(sheet['B5'].value, 'Экскаватор')
         self.assertIsNone(sheet['D5'].value)
 
     def test_excel_export_after_publication_keeps_unopened_fleet_and_excludes_other_drafts(self):
@@ -3188,8 +3193,8 @@ class DeputyPlanningViewTests(TestCase):
         sheet = load_workbook(BytesIO(response.content)).active
         rows = list(sheet.iter_rows(min_row=3, values_only=True))
         self.assertIn('Опубликован', sheet.parent.properties.contentStatus)
-        self.assertIn('Катки', {r[1] for r in rows})
-        self.assertEqual([r[2] for r in rows if r[1] == 'Вахтовые автобусы'], [None] * 3)
+        self.assertIn((None, 'Каток'), [r[:2] for r in rows])
+        self.assertEqual([r[2] for r in rows if r[1] == 'Вахтовый автобус'], [None] * 3)
         self.assertFalse(CrewPlan.objects.filter(role__code='crew_roller').exists())
 
     def test_excel_export_archive_uses_only_revisions_published_at_that_time(self):
@@ -3210,6 +3215,24 @@ class DeputyPlanningViewTests(TestCase):
         sheet = load_workbook(BytesIO(response.content)).active
         self.assertEqual(sheet.max_row, 3)
         self.assertIn(self.driver.full_name, sheet['D3'].value)
+
+    def test_previous_watch_import_recognizes_plural_tab_labels_in_compact_reports(self):
+        from .crew_excel_import import read_crew_excel
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = 'Расстановка'
+        sheet.append([production_work_date()])
+        sheet.append(['№', 'Вид техники', 'День', 'Ночь'])
+        sheet.append(['10', 'Самосвалы', self.driver.full_name, None])
+        sheet.append([None, 'Каток', None, None])
+        sheet.append(['01', 'Экскаваторы\nВ РЕМОНТЕ', None, 'Иванов Пётр Сергеевич'])
+        data = BytesIO()
+        workbook.save(data)
+        rows, _ = read_crew_excel(data.getvalue(), allow_export=True)
+        self.assertEqual([(k, v.number, v.shift) for k in rows for v in rows[k]], [
+            ('driver', '10', 'day'), ('excavator_operator', '01', 'night'),
+        ])
 
     def test_previous_watch_import_keeps_single_category_export_compatibility(self):
         from .crew_excel_import import read_crew_excel
@@ -3241,6 +3264,51 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual([(key, slot.address, slot.shift) for key in rows for slot in rows[key]], [
             ('driver', 'C8', 'day'), ('excavator_operator', 'D9', 'night'),
         ])
+
+    def test_repair_export_prints_status_and_fixed_local_time_without_changing_assignments(self):
+        from .crew_excel_import import read_crew_excel
+
+        contractor = Equipment.objects.create(
+            equipment_type=EquipmentType.objects.create(name='Экскаватор'), garage_number='17',
+            is_own=False, contractor_organization=ContractorOrganization.objects.create(name='Подрядчик'),
+            is_in_repair=True,
+        )
+        plan = self.create_draft()
+        url = reverse('deputy_mining_manager_export', args=[plan.pk])
+        before = list(plan.slots.order_by('pk').values())
+        Equipment.objects.filter(pk=self.truck_1.pk).update(is_in_repair=True)
+        generated = datetime(2027, 1, 13, 23, 58, 42, tzinfo=ZoneInfo('Asia/Vladivostok'))
+        for include in (False, True):
+            with self.subTest(contractors=include), patch('assignments.deputy_views.business_localtime', return_value=generated):
+                response = self.client.get(url, {'contractors': '1'} if include else {})
+                sheet = load_workbook(BytesIO(response.content)).active
+                self.assertEqual(sheet['A1'].value.date(), plan.work_date)
+                self.assertEqual(sheet['D1'].value, datetime(2027, 1, 13, 23, 58))
+                self.assertIn('Выгружено', sheet['D1'].number_format)
+                self.assertEqual(sheet['D1'].alignment.horizontal, 'right')
+                self.assertEqual(sheet.print_title_rows, '$1:$2')
+                self.assertFalse(sheet.page_setup.blackAndWhite)
+                self.assertEqual(sheet.max_row, 5 if include else 4)
+                self.assertEqual(sheet['B3'].value, 'Самосвал\nВ РЕМОНТЕ')
+                self.assertEqual(sheet['C3'].value, self.driver.full_name)
+                self.assertIsNone(sheet['D3'].value)
+                self.assertTrue(sheet['B3'].font.bold)
+                self.assertGreaterEqual(sheet.row_dimensions[3].height, 38)
+                for cell in sheet[3]:
+                    self.assertEqual(cell.fill.patternType, 'solid')
+                    self.assertEqual(cell.fill.fgColor.rgb, 'FFFFE680')
+                self.assertTrue(all(not cell.fill.patternType for cell in sheet[4]))
+                if include:
+                    self.assertEqual(sheet['A5'].value, contractor.garage_number)
+                    self.assertEqual(sheet['B5'].value, 'Экскаватор\nВ РЕМОНТЕ')
+                records, _ = read_crew_excel(response.content, allow_export=True)
+                self.assertEqual([(s.number, s.value, s.shift) for s in records['driver']],
+                                 [(self.truck_1.garage_number, self.driver.full_name, 'day')])
+        Equipment.objects.filter(pk=self.truck_1.pk).update(is_in_repair=False)
+        sheet = load_workbook(BytesIO(self.client.get(url).content)).active
+        self.assertEqual(sheet['B3'].value, 'Самосвал')
+        self.assertTrue(all(not cell.fill.patternType for cell in sheet[3]))
+        self.assertEqual(list(plan.slots.order_by('pk').values()), before)
 
     def test_excel_export_contains_current_draft_and_is_ready_for_print(self):
         plan = self.create_draft()

@@ -18,10 +18,10 @@ from django.views.decorators.gzip import gzip_page
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST, require_safe
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Border, Font, Side
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.page import PageMargins
 
-from core.production_time import production_day_bounds
+from core.production_time import business_localtime, production_day_bounds
 from references.models import Equipment
 from shifts.watch_shift_changes import watch_shift_changes_for_display
 from shifts.models import WatchPeriod
@@ -62,6 +62,8 @@ from .housing_crew import (
 from .deputy_scope import ALL_BRIGADES, _deputy_brigades, _deputy_extensions, _in_deputy_roster
 from .crew_excel_import import (
     CREW_EXPORT_HEADERS,
+    CREW_EXPORT_TYPES,
+    CREW_REPAIR_SUFFIX,
     CrewExcelSheetChoiceRequired,
     DraftConfirmationRequired,
     EmployeeChoiceRequired,
@@ -1277,7 +1279,7 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     rows = []
     for source in _crew_export_plans(plan):
         payload = build_crew_plan_payload(source, for_export=True, include_contractors=include_contractors)
-        rows.extend((CATEGORY_LABELS[source.role.code], row) for row in payload['rows'])
+        rows.extend((CREW_EXPORT_TYPES[source.role.code], row) for row in payload['rows'])
     workbook = Workbook()
     workbook.properties.contentStatus = plan.get_status_display()
     workbook.properties.creator = actor.full_name or 'Пользователь'
@@ -1293,11 +1295,16 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     medium = Side(style='medium', color='000000')
     table_border = Border(left=thin, right=thin, top=thin, bottom=thin)
     section_border = Border(left=thin, right=thin, top=medium, bottom=thin)
-    sheet.merge_cells('A1:D1')
+    repair_fill = PatternFill('solid', fgColor='FFFFE680')
+    sheet.merge_cells('A1:C1')
     sheet['A1'] = plan.work_date
     sheet['A1'].number_format = '"Расстановка на "dd.mm.yyyy'
     sheet['A1'].font = Font(name=font_name, size=13, bold=True)
-    sheet['A1'].alignment = centered
+    sheet['A1'].alignment = left
+    sheet['D1'] = business_localtime().replace(tzinfo=None, second=0, microsecond=0)
+    sheet['D1'].number_format = '"Выгружено "dd.mm.yyyy" в "hh:mm'
+    sheet['D1'].font = Font(name=font_name, size=11, italic=True, color='404040')
+    sheet['D1'].alignment = Alignment(horizontal='right', vertical='center')
     sheet.row_dimensions[1].height = 24
 
     for column, header in enumerate(CREW_EXPORT_HEADERS, start=1):
@@ -1313,15 +1320,21 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     for row_index, (category, row) in enumerate(rows, start=data_start_row):
         equipment = row['equipment']
         slots = {slot['shift_type']: slot for slot in row['slots']}
+        in_repair = equipment['is_in_repair']
+        number = equipment.get('label')
+        if category == CREW_EXPORT_TYPES['crew_roller'] and number == category:
+            number = ''  # The unnumbered roller uses its type as the directory key.
         values = (
-            _excel_text(equipment.get('label')),
-            category,
+            _excel_text(number),
+            category + CREW_REPAIR_SUFFIX if in_repair else category,
             _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_1, {})),
             _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_2, {})),
         )
         for column, value in enumerate(values, start=1):
             cell = sheet.cell(row_index, column, value)
-            cell.font = bold if column == 1 else regular
+            if in_repair:
+                cell.fill = repair_fill
+            cell.font = bold if column == 1 or (column == 2 and in_repair) else regular
             cell.alignment = centered if column <= 2 else left
             cell.border = section_border if category != previous_category else table_border
         previous_category = category
@@ -1340,12 +1353,12 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     sheet.auto_filter.ref = f'A{DEPUTY_XLSX_TABLE_HEADER_ROW}:D{last_row}'
     sheet.print_area = f'A1:D{last_row}'
     sheet.print_title_rows = f'1:{DEPUTY_XLSX_TABLE_HEADER_ROW}'
-    _portrait_print_setup(sheet)
+    _portrait_print_setup(sheet, color=any(row['equipment']['is_in_repair'] for _, row in rows))
     return workbook
 
 
-def _portrait_print_setup(sheet):
-    sheet.page_setup.blackAndWhite = True
+def _portrait_print_setup(sheet, *, color=False):
+    sheet.page_setup.blackAndWhite = not color
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
     sheet.page_setup.orientation = sheet.ORIENTATION_PORTRAIT
     sheet.page_setup.paperSize = sheet.PAPERSIZE_A4

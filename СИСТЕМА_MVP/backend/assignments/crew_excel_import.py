@@ -14,12 +14,13 @@ from rotations.arrival_roster_parser import validate_xlsx_archive
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
 from users.models import Employee, Role
 
-from .crew_categories import CATEGORY_LABELS, crew_equipment_number
+from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, crew_equipment_number
 from .deputy_scope import _deputy_brigades, _deputy_extensions, _in_deputy_roster
 from .models import CrewPlanSlot, WorkShiftType
 from .services import (
     CREW_SLOT_POSITION_PRIMARY,
     CREW_SLOT_POSITION_SECONDARY,
+    WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES,
     _locked_deputy_publish_access,
     _validate_crew_employee,
     get_or_create_crew_draft,
@@ -33,6 +34,11 @@ from .services import (
 MAX_FILE_SIZE = 2 * 1024 * 1024
 MAX_ROWS = 400
 CREW_EXPORT_HEADERS = ('№', 'Вид техники', 'День', 'Ночь')
+CREW_EXPORT_TYPES = {
+    **WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES,
+    **{code: category.equipment_type for code, category in AUXILIARY_CATEGORIES.items()},
+}
+CREW_REPAIR_SUFFIX = '\nВ РЕМОНТЕ'
 CONFIRMATION_SALT = 'deputy-crew-excel-replace'
 EXCEL_CATEGORIES = {
     'самосвал': 'driver', 'экскаватор': 'excavator_operator', 'робот': 'driver',
@@ -222,7 +228,10 @@ def _read_archived_crew_excel(sheet):
 def _read_exported_crew_excel(sheet, *, compact):
     start = 3 if compact else 8
     category = '' if compact else _text(sheet['A3'].value).removeprefix('Категория: ')
+    # Older reports used the plural tab labels instead of the individual machine type.
     roles = {label: code for code, label in CATEGORY_LABELS.items()}
+    if compact:
+        roles.update({label: code for code, label in CREW_EXPORT_TYPES.items()})
     multi = compact or (category == 'Все виды техники' and _text(sheet['B7'].value) == 'Вид техники')
     if not multi and category not in roles:
         raise ValidationError('Не удалось определить категорию в выгрузке расстановки.')
@@ -230,12 +239,14 @@ def _read_exported_crew_excel(sheet, *, compact):
     rows = sheet.iter_rows(min_row=start, max_row=MAX_ROWS + start, max_col=4)
     for row_number, cells in enumerate(rows, start=start):
         number, label, *assignments = [_text(cell.value) for cell in cells]
-        if not number and not any(assignments):
+        if not number and not any(assignments) and not (compact and label):
             break
         if row_number >= MAX_ROWS + start:
             raise ValidationError(f'Таблица расстановки должна занимать до {MAX_ROWS} строк.')
         if any(cell.data_type == 'f' for cell in cells):
             raise ValidationError(f'Строка {row_number}. Замени формулы готовыми значениями.')
+        if compact:
+            label = label.removesuffix(CREW_REPAIR_SUFFIX)
         role = roles.get(label if multi else category)
         if not role:
             raise ValidationError(f'B{row_number}. Неизвестный вид техники.')

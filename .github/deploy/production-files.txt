@@ -1,5 +1,2 @@
-СИСТЕМА_MVP/backend/static/js/excavator-work-runtime-v1.js
-СИСТЕМА_MVP/backend/static/js/excavator-work-screen-v1.js
-СИСТЕМА_MVP/backend/templates/trips/excavator_work.html
-СИСТЕМА_MVP/backend/trips/views.py
-СИСТЕМА_MVP/backend/users/role_apps.py
+СИСТЕМА_MVP/backend/assignments/crew_excel_import.py
+СИСТЕМА_MVP/backend/assignments/deputy_views.py
