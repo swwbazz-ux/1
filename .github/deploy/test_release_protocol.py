@@ -1833,6 +1833,25 @@ class ReleaseProtocolTests(unittest.TestCase):
             self.assertEqual(loaded_manifest["metadata"], self.diagnostic_metadata())
             self.assertEqual(payload, {})
 
+    def test_excavator_session_screen_version_is_optional_and_bounded(self):
+        report = self.diagnostic_report()
+        sections = report["sections"]
+        sections["application_sessions"], sections["trips"] = sections["trips"], sections["application_sessions"]
+        row = {"client_version": "0.1.37"}
+        sections["application_sessions"]["rows"] = [row]
+
+        def validate():
+            receiver.validate_diagnostic_report(json.dumps(report).encode(), self.diagnostic_metadata())
+
+        validate()
+        for value in (None, "excavator-mobile-shell-v308"):
+            row["screen_version"] = value
+            validate()
+        for value in (1, "unknown", "excavator-mobile-shell-v308 text", "excavator-mobile-shell-v123456789"):
+            row["screen_version"] = value
+            with self.assertRaises(receiver.ReleaseError):
+                validate()
+
     def test_diagnostic_report_requires_read_only_proof_and_sanitized_fields(self):
         report = self.diagnostic_report()
         raw = json.dumps(report, ensure_ascii=False).encode("utf-8")
