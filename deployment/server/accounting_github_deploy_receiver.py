@@ -856,14 +856,30 @@ def main():
             ), ("id", "access_id", "access__employee_id", "role_code", "app_code", "device_kind",
                 "client_kind", "client_version", "first_seen_at", "last_seen_at", "foreground_seen_at",
                 "background_seen_at", *screen_fields), ("last_seen_at", "id"), 60)
-            collect("client_errors", ClientErrorReport.objects.filter(
-                employee_id__in=employee_ids,
-                happened_at__gte=start,
-                happened_at__lt=end,
-            ), ("id", "employee_id", "role_code", "app_version", "screen", "message", "happened_at"),
+            reports = ClientErrorReport.objects.filter(
+                employee_id__in=employee_ids, happened_at__gte=start, happened_at__lt=end,
+            )
+            # Never attribute another truck's report to a driver who changed equipment.
+            waybill_source = "driver-waybill-v1:"
+            scope = Q(pk__in=[])
+            for shift in shift_rows:
+                scope |= Q(employee_id=shift["employee_id"], screen__regex=(
+                    r"^waybill[.](copied|selection|manual|build_failed|copy_failed|changed)[.](0|"
+                    + str(shift["id"]) + r")[.][1-9][0-9]{12}$"
+                ))
+            results = collect("driver_waybills", reports.filter(
+                scope, role_code="driver", source__startswith=waybill_source,
+                app_version__regex=r"^driver-mobile-shell-v[1-9][0-9]{0,7}$",
+            ), ("id", "app_version", "screen", "happened_at"), ("happened_at", "id"), 60)
+            for row in results:
+                _, outcome, shift_id, occurred = row.pop("screen").split(".")
+                row.update(outcome=outcome, shift_id=int(shift_id) or None, occurred_at_ms=int(occurred))
+            collect("client_errors", reports.exclude(source__startswith=waybill_source),
+                ("id", "employee_id", "role_code", "app_version", "screen", "message", "happened_at"),
                 ("happened_at", "id"), 60, ("message",))
         else:
             sections["application_sessions"] = {"total": 0, "returned": 0, "truncated": False, "rows": []}
+            sections["driver_waybills"] = {"total": 0, "returned": 0, "truncated": False, "rows": []}
             sections["client_errors"] = {"total": 0, "returned": 0, "truncated": False, "rows": []}
 
         returned = sum(section["returned"] for section in sections.values())
@@ -1485,6 +1501,7 @@ DIAGNOSTIC_ALLOWED_SECTION_FIELDS = {
         "client_kind", "client_version", "first_seen_at", "last_seen_at", "foreground_seen_at",
         "background_seen_at", "screen_version",
     },
+    "driver_waybills": {"id", "app_version", "outcome", "shift_id", "occurred_at_ms", "happened_at"},
     "client_errors": {
         "id", "employee_id", "role_code", "app_version", "screen", "happened_at", "message_sha256",
     },
@@ -1604,8 +1621,22 @@ def validate_trip_diagnostic_report(
                 raise ReleaseError("diagnostic row field is not allowlisted")
             if name == "application_sessions" and row.get("screen_version") is not None:
                 version = row["screen_version"]
-                if not isinstance(version, str) or not re.fullmatch(r"excavator-mobile-shell-v[1-9][0-9]{0,7}", version):
+                role = row.get("app_code")
+                prefix = {"driver": "driver", "excavator_operator": "excavator"}.get(role) if isinstance(role, str) else None
+                if (not prefix or row.get("role_code") != role or not isinstance(version, str)
+                        or not re.fullmatch(prefix + r"-mobile-shell-v[1-9][0-9]{0,7}", version)):
                     raise ReleaseError("invalid application screen version")
+            if name == "driver_waybills":
+                shift = row.get("shift_id")
+                if (set(row) != allowed_fields or not isinstance(row["app_version"], str)
+                        or not re.fullmatch(r"driver-mobile-shell-v[1-9][0-9]{0,7}", row["app_version"])
+                        or row["outcome"] not in ("copied", "selection", "manual", "build_failed", "copy_failed", "changed")
+                        or type(row["id"]) is not int or row["id"] <= 0
+                        or (shift is not None and (type(shift) is not int or shift <= 0))
+                        or type(row["occurred_at_ms"]) is not int or not 10**12 <= row["occurred_at_ms"] < 10**13
+                        or not isinstance(row["happened_at"], str)
+                        or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", row["happened_at"])):
+                    raise ReleaseError("invalid driver waybill result")
         section_rows += returned
     if resolved:
         if section_rows != row_count:
