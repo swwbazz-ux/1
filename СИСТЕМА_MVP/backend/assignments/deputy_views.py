@@ -1255,13 +1255,20 @@ def _crew_slot_excel_value(slot):
     return f"{primary}\n{label}:\n{secondary_name}".lstrip()
 
 
-def _crew_export_plans(plan):
-    """One source per category, ordered like the board. Never open a draft on download."""
-    roles = Role.objects.filter(is_active=True, code__in=CATEGORY_LABELS).in_bulk(field_name='code')
+# Порядок общей расстановки для Excel и MAX. ПРМ остаются на экране и в списке стажёров.
+CREW_REPORT_ROLES = (
+    'excavator_operator', 'crew_planner', 'crew_dozer', 'crew_wheel_dozer',
+    'crew_grader', 'crew_kdm', 'crew_bus', 'crew_roller', 'driver',
+)
+
+
+def _crew_export_plans(plan, *, role_codes=CATEGORY_LABELS):
+    """One source per requested category, in order. Never open a draft on download."""
+    roles = Role.objects.filter(is_active=True, code__in=role_codes).in_bulk(field_name='code')
     roles[plan.role.code] = plan.role
     plans = CrewPlan.objects.filter(
         work_date=plan.work_date, housing_preparation_id=plan.housing_preparation_id,
-        role__code__in=CATEGORY_LABELS,
+        role__code__in=role_codes,
     ).select_related('role', 'housing_preparation')
     if plan.housing_preparation_id:
         plans = plans.filter(status=CrewPlanStatus.PREPARATION)
@@ -1281,7 +1288,7 @@ def _crew_export_plans(plan):
     # Immediately after publishing, the button points to the approved revision.
     # Fill unopened tabs from active assignments only, never from unapproved edits.
     include_live = plan.status == CrewPlanStatus.PUBLISHED and plan.work_date == production_work_date()
-    for code in CATEGORY_LABELS:
+    for code in role_codes:
         if code in selected:
             yield selected[code]
         elif code in roles and (include_live or plan.status in (CrewPlanStatus.DRAFT, CrewPlanStatus.PREPARATION)):
@@ -1292,10 +1299,7 @@ def _crew_export_plans(plan):
 
 
 def _crew_export_rows(plan, *, include_contractors=False):
-    for source in _crew_export_plans(plan):
-        # На экране расстановки и в отдельном списке стажёров ПРМ остаются.
-        if source.role.code == 'crew_prm':
-            continue
+    for source in _crew_export_plans(plan, role_codes=CREW_REPORT_ROLES):
         payload = build_crew_plan_payload(source, for_export=True, include_contractors=include_contractors)
         if source.role.code == 'driver':
             # Stable sort keeps the board's natural garage-number order within each family.

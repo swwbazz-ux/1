@@ -3100,9 +3100,18 @@ class DeputyPlanningViewTests(TestCase):
         sheet = workbook.active
         rows = list(sheet.iter_rows(min_row=3, values_only=True))
         self.assertEqual(list(dict.fromkeys(r[0] for r in rows)), [
-            'Самосвал БелАЗ', 'Самосвал', 'Экскаватор', 'Вахтовый автобус', 'КДМ', 'Планировщик',
-            'Бульдозер', 'Колёсный бульдозер', 'Автогрейдер', 'Каток',
+            'Экскаватор', 'Планировщик', 'Бульдозер', 'Колёсный бульдозер', 'Автогрейдер',
+            'КДМ', 'Вахтовый автобус', 'Каток', 'Самосвал БелАЗ', 'Самосвал',
         ])
+        url = reverse('deputy_mining_manager_export', args=[excavators.pk])
+        full = self.client.get(url, {'contractors': '1'})
+        self.assertEqual(list(load_workbook(BytesIO(full.content)).active.iter_rows(
+            min_row=3, values_only=True)), rows)
+        image = self.client.get(url, {'format': 'image'}).json()
+        self.assertEqual(
+            [(r['type'], r['number'] or None, r['day'] or None, r['night'] or None) for r in image['rows']],
+            rows,
+        )
         self.assertEqual(len(rows), len({r[:2] for r in rows}))
         own = Equipment.objects.filter(is_active=True, is_own=True).exclude(equipment_type__name='ПРМ')
         self.assertEqual(len(rows), own.count())
@@ -3252,8 +3261,8 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(len(grouped['driver']), 1)
         self.assertEqual(grouped['driver'][0].value, 'Входящий Т.В.')
         sheet = load_workbook(BytesIO(response.content)).active
-        self.assertEqual(sheet['A5'].value, 'Экскаватор')
-        self.assertIsNone(sheet['C5'].value)
+        self.assertEqual(sheet['A3'].value, 'Экскаватор')
+        self.assertIsNone(sheet['C3'].value)
         self.assertEqual(CrewPlan.objects.filter(housing_preparation=board).count(), 1)
         daily = self.client.get(reverse('deputy_mining_manager_export', args=[current.pk]))
         grouped, _ = read_crew_excel(daily.content, allow_export=True)
@@ -3275,8 +3284,8 @@ class DeputyPlanningViewTests(TestCase):
         response = self.client.get(reverse('deputy_mining_manager_export', args=[published.pk]))
         sheet = load_workbook(BytesIO(response.content)).active
         self.assertEqual(sheet.max_row, 5)
-        self.assertEqual(sheet['A5'].value, 'Экскаватор')
-        self.assertIsNone(sheet['D5'].value)
+        self.assertEqual(sheet['A3'].value, 'Экскаватор')
+        self.assertIsNone(sheet['D3'].value)
 
     def test_excel_export_after_publication_keeps_unopened_fleet_and_excludes_other_drafts(self):
         plan = self.create_draft()
@@ -3384,23 +3393,24 @@ class DeputyPlanningViewTests(TestCase):
                 self.assertEqual(sheet.print_title_rows, '$1:$2')
                 self.assertFalse(sheet.page_setup.blackAndWhite)
                 self.assertEqual(sheet.max_row, 5 if include else 4)
-                self.assertEqual(sheet['A3'].value, 'Самосвал БелАЗ\nВ РЕМОНТЕ')
-                self.assertEqual(sheet['C3'].value, 'Иванов С.П.')
-                self.assertIsNone(sheet['D3'].value)
-                self.assertTrue(sheet['A3'].font.bold)
-                self.assertTrue(sheet['B3'].font.bold)
-                self.assertTrue(sheet['B4'].font.bold)
-                self.assertFalse(sheet['A4'].font.bold)
+                truck = 4 if include else 3
+                self.assertEqual(sheet[f'A{truck}'].value, 'Самосвал БелАЗ\nВ РЕМОНТЕ')
+                self.assertEqual(sheet[f'C{truck}'].value, 'Иванов С.П.')
+                self.assertIsNone(sheet[f'D{truck}'].value)
+                self.assertTrue(sheet[f'A{truck}'].font.bold)
+                self.assertTrue(sheet[f'B{truck}'].font.bold)
+                self.assertTrue(sheet[f'B{truck + 1}'].font.bold)
+                self.assertFalse(sheet[f'A{truck + 1}'].font.bold)
                 self.assertEqual(sheet.page_setup.fitToHeight, 2)
-                self.assertEqual(sheet.row_dimensions[3].height, 28.5)
-                self.assertEqual(sheet.row_dimensions[4].height, 14.25)
-                for cell in sheet[3]:
+                self.assertEqual(sheet.row_dimensions[truck].height, 28.5)
+                self.assertEqual(sheet.row_dimensions[truck + 1].height, 14.25)
+                for cell in sheet[truck]:
                     self.assertEqual(cell.fill.patternType, 'solid')
                     self.assertEqual(cell.fill.fgColor.rgb, 'FFFFE680')
-                self.assertTrue(all(not cell.fill.patternType for cell in sheet[4]))
+                self.assertTrue(all(not cell.fill.patternType for cell in sheet[truck + 1]))
                 if include:
-                    self.assertEqual(sheet['B5'].value, contractor.garage_number)
-                    self.assertEqual(sheet['A5'].value, 'Экскаватор\nВ РЕМОНТЕ')
+                    self.assertEqual(sheet['B3'].value, contractor.garage_number)
+                    self.assertEqual(sheet['A3'].value, 'Экскаватор\nВ РЕМОНТЕ')
                 records, _ = read_crew_excel(response.content, allow_export=True)
                 self.assertEqual([(s.number, s.value, s.shift) for s in records['driver']],
                                  [(self.truck_1.garage_number, 'Иванов С.П.', 'day')])
@@ -3532,10 +3542,10 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(data['access_id'], self.deputy_access.pk)
         self.assertEqual(data['columns'], ['Вид техники', '№', 'День', 'Ночь'])
         self.assertEqual(data['rows'], [
+            {'type': 'Экскаватор', 'number': '1', 'day': '', 'night': '', 'repair': False},
             {'type': 'Самосвал БелАЗ', 'number': 'Т-01', 'day': 'Иванов С.П.', 'night': '', 'repair': False},
             {'type': 'Самосвал NHL', 'number': 'Т-02', 'day': '',
              'night': 'Стажёр:\nЗаместитель Н.У.', 'repair': True},
-            {'type': 'Экскаватор', 'number': '1', 'day': '', 'night': '', 'repair': False},
         ])
         self.assertEqual(list(CrewPlanSlot.objects.order_by('pk').values()), before)
         self.assertEqual(CrewPlan.objects.count(), 1)
