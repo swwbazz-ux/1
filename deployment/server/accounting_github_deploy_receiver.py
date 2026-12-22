@@ -847,13 +847,15 @@ def main():
         }
 
         if employee_ids:
+            # Rolling upgrades and code rollback may use the previous Django model.
+            screen_fields = ("screen_version",) if hasattr(ActiveApplicationSession, "screen_version") else ()
             collect("application_sessions", ActiveApplicationSession.objects.filter(
                 access__employee_id__in=employee_ids,
                 first_seen_at__lt=end,
                 last_seen_at__gte=start,
             ), ("id", "access_id", "access__employee_id", "role_code", "app_code", "device_kind",
                 "client_kind", "client_version", "first_seen_at", "last_seen_at", "foreground_seen_at",
-                "background_seen_at"), ("last_seen_at", "id"), 60)
+                "background_seen_at", *screen_fields), ("last_seen_at", "id"), 60)
             collect("client_errors", ClientErrorReport.objects.filter(
                 employee_id__in=employee_ids,
                 happened_at__gte=start,
@@ -1481,7 +1483,7 @@ DIAGNOSTIC_ALLOWED_SECTION_FIELDS = {
     "application_sessions": {
         "id", "access_id", "access_employee_id", "role_code", "app_code", "device_kind",
         "client_kind", "client_version", "first_seen_at", "last_seen_at", "foreground_seen_at",
-        "background_seen_at",
+        "background_seen_at", "screen_version",
     },
     "client_errors": {
         "id", "employee_id", "role_code", "app_version", "screen", "happened_at", "message_sha256",
@@ -1600,6 +1602,10 @@ def validate_trip_diagnostic_report(
         for row in rows:
             if not isinstance(row, dict) or not set(row).issubset(allowed_fields):
                 raise ReleaseError("diagnostic row field is not allowlisted")
+            if name == "application_sessions" and row.get("screen_version") is not None:
+                version = row["screen_version"]
+                if not isinstance(version, str) or not re.fullmatch(r"excavator-mobile-shell-v[1-9][0-9]{0,7}", version):
+                    raise ReleaseError("invalid application screen version")
         section_rows += returned
     if resolved:
         if section_rows != row_count:
