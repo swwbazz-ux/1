@@ -52,7 +52,7 @@ function loadController() {
 }
 
 
-function createFixture({copyFails = false} = {}) {
+function createFixture({copyFails = false, showManualCopy} = {}) {
     const factory = loadController();
     const classList = createClassList();
     const button = {classList, dataset: {}, disabled: false};
@@ -75,6 +75,7 @@ function createFixture({copyFails = false} = {}) {
             copied.push(text);
             return copyFails ? Promise.reject(new Error("copy_failed")) : Promise.resolve();
         },
+        showManualCopy,
         openGroup(url) {
             opened.push(url);
         },
@@ -178,4 +179,82 @@ test("copy completion does not re-enable delivery after the screen becomes read-
     assert.equal(fixture.button.dataset.driverReportState, "max");
     assert.equal(fixture.button.disabled, true);
     assert.deepEqual(fixture.opened, []);
+});
+
+
+function copyFixture(clipboard, command = () => true) {
+    const source = extractBraceBlock(TEMPLATE_SOURCE, "function copyDriverReportText(text)", "Report clipboard");
+    const attempts = [];
+    let field;
+    const document = {
+        body: {appendChild(node) { field = node; }},
+        createElement(tag) {
+            assert.equal(tag, "textarea");
+            return {
+                setAttribute() {}, style: {}, focus() {}, select() {},
+                setSelectionRange(start, end) { this.range = [start, end]; },
+                remove() { field = null; }
+            };
+        },
+        execCommand(action) {
+            attempts.push({action, text: field.value, range: field.range});
+            return command();
+        },
+    };
+    const copy = vm.runInNewContext("(" + source + ")", {
+        document, navigator: {clipboard}, window: {isSecureContext: true}
+    });
+    return {copy, attempts, hasField: () => Boolean(field)};
+}
+
+
+test("successful clipboard write does not copy twice", async () => {
+    const writes = [];
+    const f = copyFixture({writeText: async text => writes.push(text)});
+    await f.copy("Путёвка");
+    assert.deepEqual(writes, ["Путёвка"]);
+    assert.deepEqual(f.attempts, []);
+});
+
+
+for (const [name, clipboard] of [
+    ["API missing", undefined],
+    ["asynchronous denial", {writeText: async () => { throw new Error("NotAllowedError"); }}],
+    ["synchronous denial", {writeText() { throw new Error("SecurityError"); }}]
+]) {
+    test("report copies all lines by selection on " + name, async () => {
+        const f = copyFixture(clipboard);
+        const text = "Б-12\nРЕЙСЫ\nИтого рейсов: 2.\nПРОСТОИ\nПростоев нет";
+        await f.copy(text);
+        assert.deepEqual(f.attempts, [{action: "copy", text, range: [0, text.length]}]);
+        assert.equal(f.hasField(), false);
+    });
+}
+
+
+test("double denial rejects and removes the temporary field", async () => {
+    for (const command of [() => false, () => { throw new Error("blocked"); }]) {
+        const f = copyFixture({writeText: async () => { throw new Error("blocked"); }}, command);
+        await assert.rejects(f.copy("Путёвка"));
+        assert.equal(f.attempts.length, 1);
+        assert.equal(f.hasField(), false);
+    }
+});
+
+
+test("double denial offers manual text once, without claiming success or opening MAX", async () => {
+    const manual = [];
+    const fixture = createFixture({copyFails: true, showManualCopy: text => manual.push(text)});
+    fixture.controller.handleClick();
+    fixture.controller.handleClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(manual, ["Путёвка №1"]);
+    assert.equal(fixture.button.dataset.driverReportState, "prepare");
+    assert.equal(fixture.button.disabled, false);
+    fixture.setReportText("Путёвка №2");
+    fixture.controller.handleClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(manual, ["Путёвка №1", "Путёвка №2"]);
+    assert.deepEqual(fixture.opened, []);
+    assert.deepEqual(fixture.notices, []);
 });

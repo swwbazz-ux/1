@@ -1177,25 +1177,46 @@ window.bindDriverMobileShell = function (preferredTab) {
         return lines.join("\n");
     }
     function copyDriverReportText(text) {
-        if (navigator.clipboard && window.isSecureContext && typeof navigator.clipboard.writeText === "function") {
-            return navigator.clipboard.writeText(text);
+        function copySelection() {
+            return new Promise(function (resolve, reject) {
+                var field = document.createElement("textarea");
+                field.value = text;
+                field.readOnly = true;
+                field.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+                document.body.appendChild(field);
+                try {
+                    field.focus({preventScroll: true});
+                    field.select();
+                    field.setSelectionRange(0, field.value.length);
+                    if (document.execCommand && document.execCommand("copy")) resolve();
+                    else reject(new Error("copy_failed"));
+                } finally {
+                    field.remove();
+                }
+            });
         }
-        return new Promise(function (resolve, reject) {
-            var field = document.createElement("textarea");
-            field.value = text;
-            field.setAttribute("readonly", "");
-            field.style.position = "fixed";
-            field.style.opacity = "0";
-            document.body.appendChild(field);
-            field.select();
-            var copied = false;
-            try {
-                copied = Boolean(document.execCommand && document.execCommand("copy"));
-            } catch (error) {}
-            field.remove();
-            if (copied) resolve();
-            else reject(new Error("copy_failed"));
-        });
+        // WebView может предоставить writeText и отклонить саму запись.
+        try {
+            var clipboard = window.isSecureContext && navigator.clipboard;
+            if (clipboard && typeof clipboard.writeText === "function") {
+                return Promise.resolve(clipboard.writeText(text)).catch(copySelection);
+            }
+        } catch (error) {
+            return copySelection();
+        }
+        return copySelection();
+    }
+    function showDriverReportCopy(text) {
+        var dialog = manifestPanel.querySelector("[data-driver-report-copy]");
+        if (!dialog || typeof dialog.showModal !== "function" || !dialog.isConnected) return false;
+        var field = dialog.querySelector("textarea");
+        field.value = text;
+        dialog.querySelector("button").onclick = function () { dialog.close(); };
+        dialog.onclose = function () { field.value = ""; };
+        dialog.showModal();
+        field.select();
+        field.scrollTop = 0;
+        return true;
     }
     function openDriverMaxGroup(url) {
         var link = document.createElement("a");
@@ -1240,6 +1261,7 @@ window.bindDriverMobileShell = function (preferredTab) {
                 options.notify("Путёвка скопирована. Теперь откройте MAX");
             }).catch(function () {
                 reset();
+                if (options.showManualCopy && options.showManualCopy(currentText)) return;
                 options.notify("Не удалось скопировать путёвку");
             }).finally(function () {
                 copyPending = false;
@@ -1273,6 +1295,7 @@ window.bindDriverMobileShell = function (preferredTab) {
                 groupUrl: reportDeliveryButton.dataset.driverMaxGroupUrl,
                 buildText: buildDriverShiftReportText,
                 copyText: copyDriverReportText,
+                showManualCopy: showDriverReportCopy,
                 openGroup: openDriverMaxGroup,
                 notify: showDriverToast,
                 isReadonly: driverRoleIsReadonly

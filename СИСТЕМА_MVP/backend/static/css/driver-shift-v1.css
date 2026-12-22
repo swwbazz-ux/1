@@ -2345,6 +2345,41 @@ body.driver-mobile-screen .driver-report-actions button {
     transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
 }
 
+body.driver-mobile-screen .driver-report-copy {
+    width: min(94vw, 440px);
+    padding: 16px;
+    color: inherit;
+    background: #030b0e;
+    border: 1px solid #39545d;
+    border-radius: 12px;
+}
+
+.driver-report-copy::backdrop {
+    background: rgba(0, 0, 0, .75);
+}
+
+body.driver-mobile-screen .driver-report-copy textarea {
+    width: 100%;
+    height: 40vh;
+    padding: 10px;
+    resize: none;
+    color: inherit;
+    background: #102127;
+    border: 1px solid #39545d;
+    border-radius: 7px;
+    -webkit-touch-callout: default;
+}
+
+body.driver-mobile-screen .driver-report-copy button {
+    margin-top: 12px;
+    width: 100%;
+    min-height: 48px;
+    color: #58df52;
+    background: #0c2616;
+    border: 1px solid currentColor;
+    border-radius: 7px;
+}
+
 body.driver-mobile-screen .driver-report-action-copy {
     display: grid;
     gap: 1px;
