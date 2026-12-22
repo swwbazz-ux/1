@@ -3009,6 +3009,7 @@ class DeputyPlanningViewTests(TestCase):
             reverse('deputy_mining_manager_export', args=[payload['plan']['id']]),
         )
         self.assertContains(response, 'data-copy-crew-image', count=1)
+        self.assertContains(response, 'Своя техника без ПРМ и тестовых машин')
         self.assertContains(response, 'data-export-excel="own"', count=1)
         self.assertContains(response, 'data-export-excel="contractors"', count=1)
 
@@ -3099,11 +3100,12 @@ class DeputyPlanningViewTests(TestCase):
         sheet = workbook.active
         rows = list(sheet.iter_rows(min_row=3, values_only=True))
         self.assertEqual(list(dict.fromkeys(r[0] for r in rows)), [
-            'Самосвал БелАЗ', 'Самосвал', 'Экскаватор', 'Вахтовый автобус', 'КДМ', 'ПРМ', 'Планировщик',
+            'Самосвал БелАЗ', 'Самосвал', 'Экскаватор', 'Вахтовый автобус', 'КДМ', 'Планировщик',
             'Бульдозер', 'Колёсный бульдозер', 'Автогрейдер', 'Каток',
         ])
         self.assertEqual(len(rows), len({r[:2] for r in rows}))
-        self.assertEqual(len(rows), Equipment.objects.filter(is_active=True, is_own=True).count())
+        own = Equipment.objects.filter(is_active=True, is_own=True).exclude(equipment_type__name='ПРМ')
+        self.assertEqual(len(rows), own.count())
         self.assertEqual(sheet.auto_filter.ref, f'A2:D{len(rows) + 2}')
         self.assertEqual(sheet.max_column, 4)
         self.assertEqual(sum(bool(name) for row in rows for name in row[2:]), 2)
@@ -3123,6 +3125,36 @@ class DeputyPlanningViewTests(TestCase):
         trucks.slots.filter(employee=self.driver).update(employee=None)
         again = self.client.get(reverse('deputy_mining_manager_export', args=[excavators.pk]))
         self.assertNotIn('driver', read_crew_excel(again.content, allow_export=True)[0])
+
+    def test_prm_tab_keeps_its_crew_but_both_excel_exports_and_max_skip_prm(self):
+        call_command('prepare_deputy_fleet')
+        Equipment.objects.create(equipment_type=self.truck_type, garage_number='035')
+        Equipment.objects.create(
+            equipment_type=EquipmentType.objects.get(name='ПРМ'), garage_number='036', is_own=False,
+        )
+        plan, _ = get_or_create_crew_draft(role='crew_prm', actor=self.deputy)
+        slot = plan.slots.get(equipment__garage_number='035', shift_type='day')
+        slot.employee = self.deputy
+        slot.save(update_fields=['employee'])
+        page = self.client.get(reverse('deputy_mining_manager_placement_data'), {'role': 'crew_prm'})
+        payload = page.json()['payload']
+        machine = next(row for row in payload['rows'] if row['equipment']['id'] == slot.equipment_id)
+        day = next(s for s in machine['slots'] if s['shift_type'] == 'day')
+        self.assertEqual(day['employee']['id'], self.deputy.pk)
+        before = list(CrewPlanSlot.objects.order_by('pk').values())
+        url = payload['endpoints']['export']
+        for query in ({}, {'contractors': '1'}, {'format': 'image'}):
+            with self.subTest(query=query):
+                response = self.client.get(url, query)
+                self.assertEqual(response.status_code, 200)
+                if query.get('format') == 'image':
+                    machines = [(r['type'], r['number']) for r in response.json()['rows']]
+                else:
+                    sheet = load_workbook(BytesIO(response.content)).active
+                    machines = [r[:2] for r in sheet.iter_rows(min_row=3, values_only=True)]
+                self.assertNotIn('ПРМ', {kind for kind, _ in machines})
+                self.assertIn(('Самосвал', '035'), machines)
+        self.assertEqual(list(CrewPlanSlot.objects.order_by('pk').values()), before)
 
     def test_excel_fleet_excludes_test_machines_and_only_adds_contractors_on_request(self):
         excavator = EquipmentType.objects.create(name='Экскаватор')

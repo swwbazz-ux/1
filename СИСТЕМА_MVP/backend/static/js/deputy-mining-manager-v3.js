@@ -2245,7 +2245,7 @@
             exportButton.setAttribute("aria-disabled", canExport ? "false" : "true");
             exportButton.tabIndex = canExport ? 0 : -1;
             exportButton.title = canExport
-                ? (withContractors ? "Своя и подрядная техника без тестовых машин" : "Только своя техника без тестовых машин")
+                ? (withContractors ? "Своя и подрядная техника" : "Только своя техника") + " без ПРМ и тестовых машин"
                 : (saving ? "Дождитесь завершения сохранения" : "Экспорт недоступен");
         });
         if (!publishButton) return;

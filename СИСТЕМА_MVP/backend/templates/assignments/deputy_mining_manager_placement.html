@@ -97,8 +97,8 @@
                 {% endif %}
                 {% if not returning %}
                 <button type="button" class="deputy-copy-image" data-copy-crew-image data-role-readonly-safe
-                        title="Скопировать расстановку картинкой для MAX · Вся своя техника"
-                        aria-label="Скопировать расстановку для MAX как картинку. Вся своя техника, обе смены" disabled>
+                        title="Скопировать расстановку картинкой для MAX · Своя техника без ПРМ и тестовых машин"
+                        aria-label="Скопировать расстановку для MAX как картинку. Обе смены, своя техника без ПРМ и тестовых машин" disabled>
                     {% include "assignments/includes/deputy_max_icon.html" with size=20 only %}
                 </button>
                 {% endif %}
@@ -564,6 +564,6 @@
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
 <script src="{% static 'js/deputy-secondary-crew.js' %}?v=3" defer></script>
 <script src="{% static 'js/deputy-crew-image.js' %}?v=1" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261222-copy-image" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261222-export-prm" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

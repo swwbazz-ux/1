@@ -1293,6 +1293,9 @@ def _crew_export_plans(plan):
 
 def _crew_export_rows(plan, *, include_contractors=False):
     for source in _crew_export_plans(plan):
+        # На экране расстановки и в отдельном списке стажёров ПРМ остаются.
+        if source.role.code == 'crew_prm':
+            continue
         payload = build_crew_plan_payload(source, for_export=True, include_contractors=include_contractors)
         if source.role.code == 'driver':
             # Stable sort keeps the board's natural garage-number order within each family.

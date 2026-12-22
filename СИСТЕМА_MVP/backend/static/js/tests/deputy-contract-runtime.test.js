@@ -686,6 +686,8 @@ test("Excel link keeps the plan URL when the machine list is filtered", () => {
     assert.equal(link.href, payload.endpoints.export);
     const extra = runtime.root.querySelectorAll("[data-export-excel]")[1];
     assert.equal(extra.href, payload.endpoints.export + "?contractors=1");
+    assert.match(link.title, /без ПРМ и тестовых машин/);
+    assert.match(extra.title, /без ПРМ и тестовых машин/);
     assert.equal(extra.getAttribute("aria-disabled"), "false");
     assert.equal(link.getAttribute("aria-disabled"), "false");
     assert.equal(runtime.fetchCalls.length, 0);
