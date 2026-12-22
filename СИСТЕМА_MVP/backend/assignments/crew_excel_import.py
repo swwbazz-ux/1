@@ -33,10 +33,16 @@ from .services import (
 
 MAX_FILE_SIZE = 2 * 1024 * 1024
 MAX_ROWS = 400
-CREW_EXPORT_HEADERS = ('№', 'Вид техники', 'День', 'Ночь')
+CREW_EXPORT_HEADERS = ('Вид техники', '№', 'День', 'Ночь')
+LEGACY_CREW_EXPORT_HEADERS = ('№', 'Вид техники', 'День', 'Ночь')
 CREW_EXPORT_TYPES = {
     **WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES,
     **{code: category.equipment_type for code, category in AUXILIARY_CATEGORIES.items()},
+}
+CREW_TRUCK_TYPES = {
+    'belaz': 'Самосвал БелАЗ',
+    'nhl': 'Самосвал NHL',
+    'other': CREW_EXPORT_TYPES['driver'],
 }
 CREW_REPAIR_SUFFIX = '\nВ РЕМОНТЕ'
 CONFIRMATION_SALT = 'deputy-crew-excel-replace'
@@ -176,7 +182,9 @@ def _previous_crew_sheet(workbook, requested):
             continue
         if [_key(_text(sheet[cell].value)) for cell in ('C1', 'D1')] == ['смена 1', 'смена 2']:
             recognized[sheet.title] = (sheet, 'standard')
-        elif tuple(_text(sheet[f'{column}2'].value) for column in 'ABCD') == CREW_EXPORT_HEADERS:
+        elif tuple(_text(sheet[f'{column}2'].value) for column in 'ABCD') in (
+            CREW_EXPORT_HEADERS, LEGACY_CREW_EXPORT_HEADERS,
+        ):
             recognized[sheet.title] = (sheet, 'compact')
         elif [_text(sheet[f'{column}7'].value) for column in 'ACD'] == ['Техника', 'Первая смена', 'Вторая смена']:
             recognized[sheet.title] = (sheet, 'export')
@@ -227,11 +235,13 @@ def _read_archived_crew_excel(sheet):
 
 def _read_exported_crew_excel(sheet, *, compact):
     start = 3 if compact else 8
+    type_column = 'A' if compact and _text(sheet['A2'].value) == 'Вид техники' else 'B'
     category = '' if compact else _text(sheet['A3'].value).removeprefix('Категория: ')
     # Older reports used the plural tab labels instead of the individual machine type.
     roles = {label: code for code, label in CATEGORY_LABELS.items()}
     if compact:
         roles.update({label: code for code, label in CREW_EXPORT_TYPES.items()})
+        roles.update(dict.fromkeys(CREW_TRUCK_TYPES.values(), 'driver'))
     multi = compact or (category == 'Все виды техники' and _text(sheet['B7'].value) == 'Вид техники')
     if not multi and category not in roles:
         raise ValidationError('Не удалось определить категорию в выгрузке расстановки.')
@@ -239,6 +249,8 @@ def _read_exported_crew_excel(sheet, *, compact):
     rows = sheet.iter_rows(min_row=start, max_row=MAX_ROWS + start, max_col=4)
     for row_number, cells in enumerate(rows, start=start):
         number, label, *assignments = [_text(cell.value) for cell in cells]
+        if type_column == 'A':
+            label, number = number, label
         if not number and not any(assignments) and not (compact and label):
             break
         if row_number >= MAX_ROWS + start:
@@ -249,7 +261,7 @@ def _read_exported_crew_excel(sheet, *, compact):
             label = label.removesuffix(CREW_REPAIR_SUFFIX)
         role = roles.get(label if multi else category)
         if not role:
-            raise ValidationError(f'B{row_number}. Неизвестный вид техники.')
+            raise ValidationError(f'{type_column}{row_number}. Неизвестный вид техники.')
         number = number.removesuffix(' · Робот')
         for field, shift, value in zip('CD', SHIFT_COLUMNS, assignments):
             if len(value) > 400:
