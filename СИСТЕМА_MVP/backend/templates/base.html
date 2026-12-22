@@ -612,6 +612,7 @@
         function normalizedServer(payload) {
             payload = payload || {};
             return {
+                liveHost: String(payload.excavator_live_host || ""),
                 appContractVersion: String(payload.app_contract_version || payload.appContractVersion || ""),
                 shellVersion: String(payload.role_shell_version || payload.shellVersion || ""),
                 roleCode: String(payload.role_app_code || payload.roleCode || "")
@@ -1223,8 +1224,11 @@
                но его короткая проверка не должна блокировать PIN, показывать
                плашку «Обновление» или перезагружать ввод. Рабочие экраны
                сохраняют строгую проверку контракта. */
+            var liveTransition = expected.roleCode === "excavator_operator" && javascriptMatches
+                && window.ExcavatorLive && window.ExcavatorLive.compatible(state.server, state.serviceWorker);
             state.locked = hasContract
                 && !state.ready
+                && !liveTransition
                 && !isEntryScreen()
                 && !isNativeApp();
             state.expected = expected;
@@ -1630,7 +1634,7 @@
         }
         if (window.navigator && window.navigator.serviceWorker) {
             window.navigator.serviceWorker.addEventListener("controllerchange", function () {
-                if (isNativeApp()) return;
+                if (isNativeApp() && !window.ExcavatorLive) return;
                 workerVersionGeneration += 1;
                 controllerReloadPending = true;
                 controllerVersionPending = true;

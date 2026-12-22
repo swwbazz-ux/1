@@ -4877,6 +4877,26 @@ class ExcavatorWorkServerIntegrationTests(TestCase):
         )
 
 
+    def test_excavator_live_release_matches_work_fragment_and_realtime_contract(self):
+        import base64
+        import hashlib
+
+        page = self.client.get(reverse('excavator_work'))
+        manifest = page.context['excavator_live']
+        self.assertRegex(manifest['host'], r'^[0-9a-f]{64}$')
+        self.assertContains(page, 'id="eo-live-manifest"')
+        fragment = self.client.get(reverse('excavator_work'), {'_operational_fragment': 'excavator'}).json()
+        self.assertEqual(fragment['excavator_live'], manifest)
+        state = self.client.get(reverse('operational_state_version'), {
+            'role_app_code': 'excavator_operator', 'include_events': '0',
+        }).json()
+        self.assertEqual(state['excavator_live_host'], manifest['host'])
+        self.assertEqual(state['role_shell_version'], EXCAVATOR_SHELL_VERSION)
+        for name in ('js/excavator-work-runtime-v1.js', 'js/excavator-work-screen-v1.js', 'css/excavator-work-v55.css'):
+            data = (Path(settings.BASE_DIR) / 'static' / name).read_bytes()
+            self.assertEqual(manifest['integrity'][name], 'sha384-' + base64.b64encode(hashlib.sha384(data).digest()).decode())
+        self.assertNotIn('js/excavator-field-outbox-v1.js', manifest['integrity'])
+
     def test_excavator_shell_and_precache_share_one_cache_key(self):
         """Одна версия оболочки во всех активных ресурсах экрана и precache.
 

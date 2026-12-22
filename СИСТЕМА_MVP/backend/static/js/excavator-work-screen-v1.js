@@ -1,4 +1,8 @@
-(function () {
+(function (install) {
+    var script = document.currentScript;
+    if (script && script.dataset.eoStage === "true") script.installWorkModule = install;
+    else install();
+})(function () {
 var staticPrefix = document.querySelector("[data-eo-shell]").dataset.eoStaticPrefix;
 var compactExcavatorNotice = window.ExcavatorWorkFeedback.compactExcavatorNotice;
 var showExcavatorNotice = window.ExcavatorWorkFeedback.showExcavatorNotice;
@@ -13,8 +17,10 @@ var newExcavatorFieldId = window.ExcavatorWorkRuntime.newExcavatorFieldId;
 var renderExcavatorOfflineStatus = window.ExcavatorWorkRuntime.renderExcavatorOfflineStatus;
 var hasFreshExcavatorFieldEvents = window.ExcavatorWorkRuntime.hasFreshExcavatorFieldEvents;
 var ensureExcavatorFieldOutbox = window.ExcavatorWorkRuntime.ensureExcavatorFieldOutbox;
-var lastBoundShift = "";
-var confirmedFaceOnPage = null;
+var previousState = window.initExcavatorWorkShell && window.initExcavatorWorkShell.bindingState
+    ? window.initExcavatorWorkShell.bindingState() : {};
+var lastBoundShift = previousState.lastBoundShift || "";
+var confirmedFaceOnPage = previousState.confirmedFaceOnPage || null;
 
 window.initExcavatorWorkShell = function (drafts) {
     var shell = document.querySelector("[data-eo-shell]");
@@ -64,6 +70,10 @@ window.initExcavatorWorkShell = function (drafts) {
             if (ledger) ledger.recoverDelivery().catch(function () {});
         }
     });
+};
+
+window.initExcavatorWorkShell.bindingState = function () {
+    return {lastBoundShift: lastBoundShift, confirmedFaceOnPage: confirmedFaceOnPage};
 };
 
 function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext, drafts) {
@@ -3458,4 +3468,4 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
     if (drafts && drafts.face) restoreFaceDraft(drafts.face);
     activateTab(restoredExcavatorTab(shell.dataset.eoActiveTab || "trucks"));
 }
-})();
+});

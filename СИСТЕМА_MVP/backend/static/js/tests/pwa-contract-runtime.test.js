@@ -1148,7 +1148,7 @@ test("role controller listeners only reconcile stale UI while base owns contract
     );
     assert.match(
         excavatorTemplate,
-        /registerUnsafeCheck\(isExcavatorRefreshUnsafe\)/
+        /registerUnsafeCheck\(function \(\) \{ return window\.excavatorHasPendingWork\(\); \}\)/
     );
     assert.match(
         miningMasterTemplate,

@@ -1,4 +1,8 @@
-(function () {
+(function (install) {
+    var script = document.currentScript;
+    if (script && script.dataset.eoStage === "true") script.installWorkModule = install;
+    else install();
+})(function () {
 var readExcavatorAssignmentSnapshot = window.ExcavatorWorkFeedback.readExcavatorAssignmentSnapshot;
 var storeExcavatorAssignments = window.ExcavatorWorkFeedback.storeExcavatorAssignments;
 var syncExcavatorAssignmentSnapshot = window.ExcavatorWorkFeedback.syncExcavatorAssignmentSnapshot;
@@ -24,7 +28,7 @@ function recheckRestoredWorker(event) {
     retriedRestoredWorker = true;
     window.AppPwaContractGuard.retryRecovery().catch(function () {});
 }
-if (window.addEventListener) window.addEventListener("app-pwa-contract-state", recheckRestoredWorker);
+if (!window.ExcavatorWorkRuntime && window.addEventListener) window.addEventListener("app-pwa-contract-state", recheckRestoredWorker);
 
 function readExcavatorViewportMetrics() {
     var viewport = window.visualViewport;
@@ -122,29 +126,34 @@ function scheduleExcavatorViewportHeightSync() {
 
 syncExcavatorViewportHeight();
 window.syncExcavatorViewportHeight = syncExcavatorViewportHeight;
-window.addEventListener("resize", scheduleExcavatorViewportHeightSync, { passive: true });
-window.addEventListener("orientationchange", scheduleExcavatorViewportHeightSync, { passive: true });
-window.addEventListener("pageshow", scheduleExcavatorViewportHeightSync);
-window.addEventListener("load", scheduleExcavatorViewportHeightSync);
-if (window.visualViewport) {
-    window.visualViewport.addEventListener("resize", scheduleExcavatorViewportHeightSync, { passive: true });
-    window.visualViewport.addEventListener("scroll", scheduleExcavatorViewportHeightSync, { passive: true });
+if (!window.ExcavatorWorkRuntime) {
+    var refreshViewport = function () {
+        window.ExcavatorWorkRuntime.scheduleExcavatorViewportHeightSync();
+    };
+    window.addEventListener("resize", refreshViewport, { passive: true });
+    window.addEventListener("orientationchange", refreshViewport, { passive: true });
+    window.addEventListener("pageshow", refreshViewport);
+    window.addEventListener("load", refreshViewport);
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", refreshViewport, { passive: true });
+        window.visualViewport.addEventListener("scroll", refreshViewport, { passive: true });
+    }
+    document.addEventListener("focusin", function (event) {
+        if (event.target && event.target.matches && event.target.matches("[data-eo-shift-fuel], [data-eo-shift-engine-hours], [data-eo-face-horizon], [data-eo-face-block]")) {
+            refreshViewport();
+        }
+    });
+    document.addEventListener("focusout", function (event) {
+        if (event.target && event.target.matches && event.target.matches("[data-eo-shift-fuel], [data-eo-shift-engine-hours], [data-eo-face-horizon], [data-eo-face-block]")) {
+            refreshViewport();
+        }
+    });
+    document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) {
+            refreshViewport();
+        }
+    });
 }
-document.addEventListener("focusin", function (event) {
-    if (event.target && event.target.matches && event.target.matches("[data-eo-shift-fuel], [data-eo-shift-engine-hours], [data-eo-face-horizon], [data-eo-face-block]")) {
-        scheduleExcavatorViewportHeightSync();
-    }
-});
-document.addEventListener("focusout", function (event) {
-    if (event.target && event.target.matches && event.target.matches("[data-eo-shift-fuel], [data-eo-shift-engine-hours], [data-eo-face-horizon], [data-eo-face-block]")) {
-        scheduleExcavatorViewportHeightSync();
-    }
-});
-document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) {
-        scheduleExcavatorViewportHeightSync();
-    }
-});
 
 function isExcavatorRefreshUnsafe(options) {
     options = options || {};
@@ -338,9 +347,11 @@ function refreshExcavatorWorkFromServer(options) {
         );
         var currentShell = document.querySelector("[data-eo-shell]");
         if (!newShell || !currentShell) return false;
+        var upgrade = window.ExcavatorLive && window.ExcavatorLive.take(currentShell, newShell, payload.excavator_live);
         var signature = typeof newShell.cloneNode === "function" ? excavatorTruthSignature(newShell, payload) : null;
-        var periodic = options.achievementContext && options.achievementContext.reconcileReason === "periodic_server_truth";
-        if (periodic && signature && excavatorAppliedTruth
+        var periodic = options.achievementContext && ["periodic_server_truth", "excavator_release", "excavator_release_ready"]
+            .includes(options.achievementContext.reconcileReason);
+        if (!upgrade && periodic && signature && excavatorAppliedTruth
             && excavatorAppliedTruth.signature === signature
             && excavatorAppliedTruth.shell === currentShell
             && excavatorAppliedTruth.generation === mutationGeneration && payloadVersion === appliedVersion) {
@@ -396,13 +407,26 @@ function refreshExcavatorWorkFromServer(options) {
             var nextReview = newShell.querySelector("[data-eo-unconfirmed-events]");
             if (nextReview) nextReview.open = true;
         }
-        currentShell.replaceWith(newShell);
-        if (typeof window.bindMobileShiftScreens === "function") {
-            window.bindMobileShiftScreens();
-        }
-        if (typeof window.initExcavatorWorkShell === "function") {
-            await window.initExcavatorWorkShell(drafts);
-            if (newShell.isConnected === false) return false;
+        try {
+            if (upgrade) upgrade.start();
+            currentShell.replaceWith(newShell);
+            if (typeof window.bindMobileShiftScreens === "function") {
+                window.bindMobileShiftScreens();
+            }
+            if (typeof window.initExcavatorWorkShell === "function") {
+                await window.initExcavatorWorkShell(drafts);
+                if (newShell.isConnected === false) throw new Error("Superseded work screen");
+            }
+            if (upgrade) upgrade.finish();
+        } catch (error) {
+            if (upgrade) {
+                upgrade.discard();
+                if (newShell.isConnected) {
+                    newShell.replaceWith(currentShell);
+                    bindExcavatorTransferCountdowns(currentShell);
+                }
+            }
+            throw error;
         }
         /* Operational fragments can be fetched by the service worker without
            the native User-Agent suffix. In that case Django correctly keeps
@@ -565,7 +589,9 @@ if (
     window.AppPwaContractGuard
     && typeof window.AppPwaContractGuard.registerUnsafeCheck === "function"
 ) {
-    window.AppPwaContractGuard.registerUnsafeCheck(isExcavatorRefreshUnsafe);
+    if (!window.ExcavatorWorkRuntime) {
+        window.AppPwaContractGuard.registerUnsafeCheck(function () { return window.excavatorHasPendingWork(); });
+    }
 }
 window.applyOperationalStateRefresh = function (context) {
     if (isExcavatorRefreshUnsafe({liveWork: true})) {
@@ -855,4 +881,4 @@ window.ExcavatorWorkRuntime = {
     hasFreshExcavatorFieldEvents: hasFreshExcavatorFieldEvents,
     ensureExcavatorFieldOutbox: ensureExcavatorFieldOutbox
 };
-})();
+});

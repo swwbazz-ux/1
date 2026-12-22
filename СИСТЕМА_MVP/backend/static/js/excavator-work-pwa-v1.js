@@ -185,6 +185,7 @@ function initExcavatorPwaUpdates() {
     }
 
     function inspectWaitingWorker(registration, worker) {
+        if (window.ExcavatorLive) return;
         if (
             !registration
             || !worker
@@ -222,6 +223,13 @@ function initExcavatorPwaUpdates() {
     }
 
     function syncContractState() {
+        if (window.ExcavatorLive) {
+            if (excavatorShellVersion !== document.body.dataset.appShellVersion) {
+                excavatorShellVersion = document.body.dataset.appShellVersion;
+                setIndicator(false);
+            }
+            return;
+        }
         var syncGeneration = ++contractSyncGeneration;
         if (
             waitingWorker

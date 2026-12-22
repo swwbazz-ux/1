@@ -127,6 +127,7 @@ from users.role_apps import (
     role_app_service_worker_response,
 )
 from .excavator_hourly_report import build_excavator_hourly_report
+from .excavator_live import live_manifest
 from .dispatcher_header import build_dispatcher_header_context, dispatcher_shift_queryset, get_active_dispatcher_shift
 from .tablet_control import (
     command_time,
@@ -635,7 +636,7 @@ EXCAVATOR_SERVICE_WORKER_JS = r"""
 const APP_CONTRACT_VERSION = "pwa-contract-v1";
 const ROLE_CODE = "excavator_operator";
 const CACHE_PREFIX = "excavator-mobile-shell-";
-const CACHE_NAME = "excavator-mobile-shell-v304";
+const CACHE_NAME = "excavator-mobile-shell-v305";
 const APP_SHELL_URL = "/excavator/work/";
 const MANIFEST_URL = "/excavator.webmanifest";
 const PRIVACY_POLICY_PATH = "/company/privacy/";
@@ -645,37 +646,38 @@ const CORE_ASSETS = [
   PRIVACY_POLICY_URL,
   "/static/portal/css/portal-shell-v5.css?v=7",
   "/static/portal/js/portal-shell-v5.js",
-  "/static/js/realtime-client.js?v=__STATIC_ASSET_RELEASE__-excavator-mobile-shell-v304",
+  "/static/js/realtime-client.js?v=__STATIC_ASSET_RELEASE__-excavator-mobile-shell-v305",
   "/static/js/role-readonly.js",
   "/static/css/app.css?v=__STATIC_ASSET_RELEASE__",
   "/static/css/excavator-manual-loading-v1.css?v=4",
-  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v304",
-  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v304",
-  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v304",
-  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v304",
-  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v304",
-  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v304",
-  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v304",
+  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v305",
+  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v305",
+  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v305",
+  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v305",
+  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v305",
+  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v305",
+  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v305",
   "/static/css/mobile-role-login-v1.css",
-  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v304",
-  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v304",
-  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v304",
+  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v305",
+  "/static/js/excavator-live-v1.js?v=excavator-mobile-shell-v305",
+  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v305",
   "/static/css/excavator-offline-v1.css?v=1",
   "/static/css/native-app-update-v1.css",
   "/static/favicon.ico",
@@ -6740,6 +6742,7 @@ def excavator_work_view(request):
             'form': form,
             'open_shift': open_shift,
             'confirm_face_on_start': confirm_face_on_start,
+            'excavator_live': live_manifest(),
             'current_excavator': current_excavator,
             'server_now': timezone.now(),
             'shift_start_excavator': shift_start_excavator,
@@ -6849,6 +6852,7 @@ def excavator_work_view(request):
                 'free_bucket_truck_directory': free_bucket_truck_directory,
                 'free_bucket_cards': free_bucket_cards,
                 'offline_shift_projection': offline_shift_projection,
+                'excavator_live': live_manifest(),
             },
         )
     return response

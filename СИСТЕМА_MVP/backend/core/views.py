@@ -296,6 +296,9 @@ def operational_state_version_view(request, *, deputy_dispatcher_viewer=False):
         'reset_reason': reset_reason,
         'reset_to_version': state_version if reset_required else None,
     }
+    if payload['role_app_code'] == 'excavator_operator':
+        from trips.excavator_live import live_manifest
+        payload['excavator_live_host'] = live_manifest()['host']
     if (
         reset_required
         and role_is_active_for_app
