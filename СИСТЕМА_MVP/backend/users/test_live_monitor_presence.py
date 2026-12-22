@@ -15,7 +15,7 @@ from .application_connection import (
     connection_probe_summary,
     record_application_connection_evidence,
 )
-from .models import ActiveApplicationSession, Employee, EmployeeAccess, NativePushDevice, Role
+from .models import ActiveApplicationSession, ClientErrorReport, Employee, EmployeeAccess, NativePushDevice, Role
 from .live_monitor import (
     PRESENCE_BACKGROUND,
     touch_application_session,
@@ -393,6 +393,74 @@ class LiveMonitorPresenceTests(TestCase):
         self.assertIsNone(send(None).screen_version)
         send(version)
         self.assertIsNone(send('excavator-mobile-shell-v308 bogus').screen_version)
+
+    def test_driver_version_tracks_each_applied_screen_only(self):
+        def send(version):
+            data = {'path': '/driver/', 'client_kind': 'android_apk', 'client_version': '0.1.36'}
+            if version is not None:
+                data['screen_version'] = version
+            response = self.driver.post(reverse('application_session_heartbeat'), data, HTTP_HOST='driver.localhost')
+            self.assertEqual(response.status_code, 204)
+            return ActiveApplicationSession.objects.get(access=self.driver_access)
+
+        for version in ('driver-mobile-shell-v404', 'driver-mobile-shell-v405'):
+            row = send(version)
+            self.assertEqual(row.screen_version, version)
+            self.assertEqual(row.client_version, '0.1.36')
+        seen = row.foreground_seen_at
+        request = RequestFactory().get('/driver/', HTTP_HOST='driver.localhost')
+        request.session = self.driver.session
+        self.assertTrue(touch_application_session(
+            request, reported_path=request.path, presence_kind=PRESENCE_BACKGROUND,
+            client_version='0.1.36', screen_version='driver-mobile-shell-v999',
+        ))
+        row.refresh_from_db()
+        self.assertEqual(row.foreground_seen_at, seen)
+        self.assertEqual(row.screen_version, version)
+        badge = application_presence_by_access_ids([row.access_id])[row.access_id]['client_badges'][0]
+        self.assertEqual(badge['screen_version'], version)
+        self.assertEqual(badge['screen_version_seen_at'], seen)
+        for invalid in (None, 'driver-mobile-shell-v0', 'driver-mobile-shell-v405 bad', '0.1.36'):
+            send(version)
+            self.assertIsNone(send(invalid).screen_version)
+
+    def test_waybill_receipts_are_scoped_and_idempotent(self):
+        url = reverse('driver_waybill_result')
+        data = {
+            'access': str(self.driver_access.pk), 'event': 'a' * 32,
+            'outcome': 'copied', 'version': 'driver-mobile-shell-v405',
+            'shift': '0', 'at': str(int(timezone.now().timestamp() * 1000)),
+        }
+
+        def send(**overrides):
+            return self.driver.post(url, {**data, **overrides}, HTTP_HOST='driver.localhost')
+
+        for _ in range(2):
+            response = send()
+            self.assertEqual(response.status_code, 204)
+            self.assertEqual(response['X-Driver-Waybill-Event'], data['event'])
+        row = ClientErrorReport.objects.get()
+        self.assertEqual(row.employee_id, self.driver_access.employee_id)
+        self.assertEqual(row.screen, 'waybill.copied.0.' + data['at'])
+        self.assertEqual((row.user_agent, row.stack), ('', ''))
+        self.assertEqual(send(outcome='manual').status_code, 409)
+        self.assertEqual(send(access=str(self.admin_access.pk)).status_code, 403)
+        self.assertEqual(self.excavator.post(
+            url, {**data, 'access': self.excavator_access.pk}, HTTP_HOST='excavator.localhost',
+        ).status_code, 403)
+        for invalid in ({'text': 'not permitted'}, {'shift': '9999999'}, {'event': 'invalid'},
+                        {'version': 'excavator-mobile-shell-v309'}, {'at': '1000000000000'},
+                        {'outcome': 'sent_to_max'}):
+            self.assertEqual(send(**invalid).status_code, 400)
+        self.assertEqual(ClientErrorReport.objects.count(), 1)
+        for i, outcome in enumerate(('selection', 'manual', 'copy_failed', 'build_failed', 'changed')):
+            self.assertEqual(send(event=str(i) * 32, outcome=outcome).status_code, 204)
+        self.assertEqual(ClientErrorReport.objects.count(), 6)
+        self.assertEqual(self.driver.post(
+            reverse('client_error_report'), {'source': row.source, 'message': 'spoof'},
+            content_type='application/json', HTTP_HOST='driver.localhost',
+        ).status_code, 400)
+        self.assertEqual(ClientErrorReport.objects.count(), 6)
 
     def test_other_role_cannot_report_excavator_screen(self):
         response = self.driver.post(

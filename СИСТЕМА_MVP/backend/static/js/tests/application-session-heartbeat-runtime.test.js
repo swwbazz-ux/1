@@ -313,3 +313,24 @@ test("a missing or malformed screen version never falls back to APK or server ve
         assert.equal(r.requests[0].body.has("screen_version"), false);
     }
 });
+
+
+test("driver foreground beats carry the active screen separately from APK and pending versions", async () => {
+    const r = runHeartbeat({nativeApp: true, nativeVersion: "0.1.36", appShellVersion: "driver-mobile-shell-v405"});
+    await settle();
+    for (const [i, version] of ["v405", "v405", "v406"].entries()) {
+        if (i) {
+            r.document.body.dataset.pendingVersion = "driver-mobile-shell-v406";
+            if (i === 2) r.document.body.dataset.appShellVersion = "driver-mobile-shell-v406";
+            r.advance(31000);
+            r.emit("focus");
+            await settle();
+        }
+        const body = r.requests[i].body;
+        assert.equal(body.get("screen_version"), "driver-mobile-shell-" + version);
+        assert.equal(body.get("client_version"), "0.1.36");
+    }
+    for (const appShellVersion of ["excavator-mobile-shell-v309", "driver-mobile-shell-v0", "0.1.36", "driver-mobile-shell-v405 extra"]) {
+        assert.equal(runHeartbeat({appShellVersion}).requests[0].body.has("screen_version"), false);
+    }
+});

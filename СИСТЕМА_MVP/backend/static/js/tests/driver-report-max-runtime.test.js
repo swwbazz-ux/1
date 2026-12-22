@@ -52,7 +52,7 @@ function loadController() {
 }
 
 
-function createFixture({copyFails = false, showManualCopy} = {}) {
+function createFixture({copyFails = false, showManualCopy, beginResult, buildFails, method} = {}) {
     const factory = loadController();
     const classList = createClassList();
     const button = {classList, dataset: {}, disabled: false};
@@ -68,12 +68,14 @@ function createFixture({copyFails = false, showManualCopy} = {}) {
         title,
         hint,
         groupUrl: "https://max.ru/join/test-group",
+        beginResult,
         buildText() {
+            if (buildFails) throw new Error("local view");
             return reportText;
         },
         copyText(text) {
             copied.push(text);
-            return copyFails ? Promise.reject(new Error("copy_failed")) : Promise.resolve();
+            return copyFails ? Promise.reject(new Error("copy_failed")) : Promise.resolve(method);
         },
         showManualCopy,
         openGroup(url) {
@@ -257,4 +259,85 @@ test("double denial offers manual text once, without claiming success or opening
     assert.deepEqual(manual, ["Путёвка №1", "Путёвка №2"]);
     assert.deepEqual(fixture.opened, []);
     assert.deepEqual(fixture.notices, []);
+});
+
+
+test("waybill outcomes differentiate copying, manual display, stale and failed preparation", async () => {
+    for (const [options, expected] of [
+        [{}, "copied"], [{method: "selection"}, "selection"],
+        [{copyFails: true, showManualCopy: () => true}, "manual"],
+        [{copyFails: true, showManualCopy: () => { throw new Error(); }}, "copy_failed"],
+        [{buildFails: true}, "build_failed"]
+    ]) {
+        const outcomes = [];
+        const fixture = createFixture({...options, beginResult: () => value => outcomes.push(value)});
+        fixture.controller.handleClick();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(outcomes, [expected]);
+        assert.equal(fixture.button.disabled, false);
+        assert.equal(fixture.opened.length, 0);
+        if (expected === "copied") {
+            fixture.controller.handleClick();
+            assert.deepEqual(outcomes, ["copied"]);
+            fixture.setReportText("Изменения");
+            fixture.controller.handleClick();
+            assert.deepEqual(outcomes, ["copied", "changed"]);
+        }
+    }
+});
+
+test("broken logging does not interrupt copy or MAX", async () => {
+    const f = createFixture({beginResult: () => () => { throw new Error("storage"); }});
+    f.controller.handleClick();
+    await new Promise(resolve => setImmediate(resolve));
+    f.controller.handleClick();
+    assert.equal(f.opened.length, 1);
+    assert.equal(f.copied.length, 1);
+});
+
+function waybillLog(storage, access, online = true, ack = "match") {
+    const listeners = {}, sent = [];
+    const win = {
+        localStorage: storage, navigator: {onLine: online}, crypto: require("node:crypto").webcrypto,
+        setTimeout, clearTimeout,
+        addEventListener(type, cb) { listeners[type] = cb; },
+        async fetch(url, opts) {
+            assert.equal(url, "/driver/waybill-result/");
+            const body = Object.fromEntries(opts.body);
+            sent.push(body);
+            if (ack === "lost") throw new Error("lost");
+            return {status: 204, headers: {get: () => ack === "match" ? body.event : ""}};
+        }
+    };
+    const doc = {body: {dataset: {}}, querySelector: sel => sel === "[data-driver-shell]"
+        ? {dataset: {driverAccessId: access}} : {content: "test"}};
+    const source = extractBraceBlock(TEMPLATE_SOURCE, "function createDriverWaybillLog(win, doc)", "waybill log");
+    const log = vm.runInNewContext("(" + source + ")", {AbortController, URLSearchParams})(win, doc);
+    return {log, sent, listeners, win};
+}
+
+test("disconnected result survives reload, stays with the same access and needs an exact receipt", async () => {
+    const storage = {};
+    Object.defineProperties(storage, {
+        getItem: {value(key) {return this[key];}},
+        removeItem: {value(key) {delete this[key];}},
+        setItem: {value(key, value) {this[key] = value;}}
+    });
+    const tick = () => new Promise(resolve => setImmediate(resolve));
+    const a = waybillLog(storage, "12", false);
+    a.log.record("12", "31", "driver-mobile-shell-v405", "manual");
+    assert.equal(a.sent.length, 0);
+    const saved = JSON.parse(Object.values(storage)[0]);
+    assert.deepEqual(Object.keys(saved).sort(), ["access", "at", "event", "outcome", "shift", "version"]);
+    const other = waybillLog(storage, "13");
+    await tick();
+    assert.equal(other.sent.length, 0);
+    for (const mode of ["lost", "missing", "match"]) {
+        const b = waybillLog(storage, "12", true, mode);
+        b.listeners["web-heartbeat-success"]();
+        await tick();
+        assert.equal(b.sent.length, 1);
+        assert.deepEqual(b.sent[0], {...saved, at: String(saved.at)});
+        assert.equal(Object.keys(storage).length, mode === "match" ? 0 : 1);
+    }
 });

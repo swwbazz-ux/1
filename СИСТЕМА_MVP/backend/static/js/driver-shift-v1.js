@@ -1,5 +1,93 @@
 /* Экран водителя: сборка и привязка обработчиков при открытии страницы.
    Остальные части лежат в соседних driver-shift-*.js и подключаются раньше. */
+// В журнал передаём только итог попытки. С текстом, буфером и очередью рейсов он не работает.
+function createDriverWaybillLog(win, doc) {
+    var prefix = "driver.waybill.v1.";
+    var pending = new Map();
+    var sending = new Set();
+
+    function accessId() {
+        var shell = doc.querySelector("[data-driver-shell]");
+        return shell && doc.body.dataset.observerMode !== "true" ? shell.dataset.driverAccessId : "";
+    }
+
+    function forget(id) {
+        pending.delete(id);
+        try { win.localStorage.removeItem(prefix + id); } catch (ignore) {}
+    }
+
+    function flush() {
+        if (!pending.size || win.navigator.onLine === false) return;
+        var access = accessId();
+        var csrf = doc.querySelector('meta[name="csrf-token"]');
+        if (!access || !csrf || !csrf.content) return;
+        pending.forEach(function (item, id) {
+            if (Date.now() - item.at > 86400000) return forget(id);
+            if (item.access !== access || sending.has(id)) return;
+            sending.add(id);
+            var controller = new AbortController();
+            var timer = win.setTimeout(function () { controller.abort(); }, 8000);
+            Promise.resolve().then(function () {
+                return win.fetch("/driver/waybill-result/", {
+                    method: "POST", credentials: "same-origin", cache: "no-store",
+                    redirect: "error", keepalive: true, signal: controller.signal,
+                    headers: {"X-CSRFToken": csrf.content},
+                    body: new URLSearchParams({
+                        event: id, access: access, version: item.version,
+                        outcome: item.outcome, at: item.at, shift: item.shift
+                    })
+                });
+            }).then(function (response) {
+                if (response.status === 204 && !response.redirected &&
+                        response.headers.get("X-Driver-Waybill-Event") === id) forget(id);
+            }).catch(function () {
+                // Следующий успешный сигнал связи повторит отправку с тем же номером.
+            }).finally(function () {
+                win.clearTimeout(timer);
+                sending.delete(id);
+            });
+        });
+    }
+
+    function remember(item) {
+        if (pending.size >= 24) forget(pending.keys().next().value);
+        pending.set(item.event, item);
+    }
+
+    function restore() {
+        var access = accessId();
+        if (!access) return;
+        try {
+            Object.keys(win.localStorage).filter(function (key) {
+                return key.indexOf(prefix) === 0;
+            }).forEach(function (key) {
+                var item;
+                try { item = JSON.parse(win.localStorage.getItem(key)); } catch (ignore) {}
+                if (!item || key !== prefix + item.event || !/^[a-f0-9]{32}$/.test(item.event) ||
+                        !Number.isSafeInteger(item.at) || Date.now() - item.at > 86400000) {
+                    win.localStorage.removeItem(key);
+                } else if (item.access === access) remember(item);
+            });
+        } catch (ignore) {}
+        flush();
+    }
+
+    function record(access, shift, version, outcome) {
+        if (!access || access !== accessId()) return;
+        var bytes = win.crypto.getRandomValues(new Uint8Array(16));
+        var event = Array.from(bytes, function (n) { return n.toString(16).padStart(2, "0"); }).join("");
+        var item = {event: event, access: access, shift: shift, at: Date.now(), version: version, outcome: outcome};
+        remember(item);
+        try { win.localStorage.setItem(prefix + event, JSON.stringify(item)); } catch (ignore) {}
+        flush();
+    }
+
+    win.addEventListener("web-heartbeat-success", flush);
+    win.addEventListener("online", flush);
+    restore();
+    return {record: record};
+}
+
 window.bindDriverMobileShell = function (preferredTab) {
     var shell = document.querySelector("[data-driver-shell]");
     if (!shell) {
@@ -1188,7 +1276,7 @@ window.bindDriverMobileShell = function (preferredTab) {
                     field.focus({preventScroll: true});
                     field.select();
                     field.setSelectionRange(0, field.value.length);
-                    if (document.execCommand && document.execCommand("copy")) resolve();
+                    if (document.execCommand && document.execCommand("copy")) resolve("selection");
                     else reject(new Error("copy_failed"));
                 } finally {
                     field.remove();
@@ -1243,10 +1331,23 @@ window.bindDriverMobileShell = function (preferredTab) {
         }
         function handleClick() {
             if (copyPending) return;
-            var currentText = options.buildText();
+            var record;
+            try { record = options.beginResult && options.beginResult(); } catch (ignore) {}
+            function finish(result) {
+                try { if (record) record(result); } catch (ignore) {}
+            }
+            var currentText;
+            try { currentText = options.buildText(); } catch (ignore) {}
+            if (!currentText) {
+                reset();
+                finish("build_failed");
+                options.notify("Не удалось подготовить путёвку");
+                return;
+            }
             if (preparedText) {
                 if (currentText !== preparedText) {
                     reset();
+                    finish("changed");
                     options.notify("Данные изменились. Подготовьте путёвку снова");
                     return;
                 }
@@ -1255,13 +1356,19 @@ window.bindDriverMobileShell = function (preferredTab) {
             }
             copyPending = true;
             options.button.disabled = true;
-            Promise.resolve(options.copyText(currentText)).then(function () {
+            new Promise(function (resolve) {
+                resolve(options.copyText(currentText));
+            }).then(function (method) {
                 preparedText = currentText;
                 render(true);
+                finish(method === "selection" ? "selection" : "copied");
                 options.notify("Путёвка скопирована. Теперь откройте MAX");
-            }).catch(function () {
+            }, function () {
                 reset();
-                if (options.showManualCopy && options.showManualCopy(currentText)) return;
+                var manual = false;
+                try { manual = options.showManualCopy && options.showManualCopy(currentText); } catch (ignore) {}
+                finish(manual ? "manual" : "copy_failed");
+                if (manual) return;
                 options.notify("Не удалось скопировать путёвку");
             }).finally(function () {
                 copyPending = false;
@@ -1288,11 +1395,22 @@ window.bindDriverMobileShell = function (preferredTab) {
         var reportDeliveryButton = manifestPanel.querySelector("[data-driver-report-delivery]");
         var reportDelivery = null;
         if (reportDeliveryButton) {
+            try {
+                if (!window.DriverWaybillLog) window.DriverWaybillLog = createDriverWaybillLog(window, document);
+            } catch (ignore) {}
             reportDelivery = createDriverReportDeliveryController({
                 button: reportDeliveryButton,
                 title: reportDeliveryButton.querySelector("[data-driver-report-action-title]"),
                 hint: reportDeliveryButton.querySelector("[data-driver-report-action-hint]"),
                 groupUrl: reportDeliveryButton.dataset.driverMaxGroupUrl,
+                beginResult: function () {
+                    var access = shell.dataset.driverAccessId;
+                    var version = document.body.dataset.appShellVersion;
+                    var shift = manifestPanel.dataset.driverReportShiftId || "0";
+                    return function (result) {
+                        window.DriverWaybillLog.record(access, shift, version, result);
+                    };
+                },
                 buildText: buildDriverShiftReportText,
                 copyText: copyDriverReportText,
                 showManualCopy: showDriverReportCopy,

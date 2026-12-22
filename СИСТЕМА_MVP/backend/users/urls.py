@@ -38,7 +38,7 @@ from .live_monitor_views import (
     system_admin_probe_connection_view,
 )
 from .start_views import android_apk_download_view, android_install_view, universal_start_view
-from .client_errors import client_error_report_view
+from .client_errors import client_error_report_view, driver_waybill_result_view
 from .excavator_machine_views import machine_excavator_login, machine_excavator_manage
 from .field_test_views import system_admin_field_test_view
 from .enter_employee_views import system_admin_enter_employee_view
@@ -111,6 +111,7 @@ urlpatterns = [
     path('push/test/', push_test_view, name='push_test'),
     path('driver/push/native/', native_push_register_view, name='driver_native_push_register'),
     path('excavator/push/native/', native_push_register_view, name='excavator_native_push_register'),
+    path('driver/waybill-result/', driver_waybill_result_view, name='driver_waybill_result'),
     path('client-error/', client_error_report_view, name='client_error_report'),
     path('', login_view, name='login'),
     path('activate-access/', activate_access_view, name='activate_access'),

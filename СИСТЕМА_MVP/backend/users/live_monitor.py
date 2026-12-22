@@ -60,6 +60,15 @@ APPLICATION_PRESENCE_NOT_REGISTERED = 'not_registered'
 APPLICATION_PRESENCE_RECENT = 'recent'
 APPLICATION_PRESENCE_BACKGROUND = 'background'
 APPLICATION_PRESENCE_ONLINE = 'online'
+SCREEN_VERSION_PATTERNS = {
+    'driver': re.compile(r'driver-mobile-shell-v[1-9][0-9]{0,7}'),
+    'excavator_operator': re.compile(r'excavator-mobile-shell-v[1-9][0-9]{0,7}'),
+}
+
+
+def validated_screen_version(role_code, value):
+    pattern = SCREEN_VERSION_PATTERNS.get(role_code)
+    return value if pattern and isinstance(value, str) and pattern.fullmatch(value) else ''
 
 
 def empty_application_presence(*, has_logged_in=False):
@@ -137,7 +146,7 @@ def _summarize_application_sessions(
                 'app_label': app.short_name if app else session.app_code,
                 'last_seen_at': session.last_seen_at,
             }
-            if session.app_code == 'excavator_operator' and session.screen_version:
+            if session.app_code in SCREEN_VERSION_PATTERNS and session.screen_version:
                 client_badges[badge_key].update(
                     screen_version=session.screen_version,
                     screen_version_seen_at=session.foreground_seen_at,
@@ -517,14 +526,13 @@ def touch_application_session(
     if client_kind not in APPLICATION_CLIENT_KINDS:
         client_kind = ''
     client_version = str(client_version or '').strip()[:32]
-    if presence_kind != PRESENCE_FOREGROUND or not re.fullmatch(
-        r'excavator-mobile-shell-v[1-9][0-9]{0,7}', str(screen_version or '')
-    ):
+    if presence_kind != PRESENCE_FOREGROUND:
         screen_version = ''
     path = str(reported_path or '').strip()[:255]
     app_hint = get_role_app_for_request(request) or get_role_app_for_path(path)
     cache_key = _heartbeat_cache_key(session_key, presence_kind)
     if app_hint:
+        screen_version = validated_screen_version(app_hint.role_code, screen_version)
         marker = ':'.join((
             str(access_id),
             app_hint.role_code,
@@ -566,6 +574,8 @@ def touch_application_session(
     )
     if app.role_code != access.role.code and not admin_workplace_visit:
         return False
+    if not app_hint:
+        screen_version = validated_screen_version(app.role_code, screen_version)
     path_app = get_role_app_for_path(path) if path else None
     if not path_app or path_app.role_code != app.role_code:
         path = app.start_url
@@ -602,7 +612,7 @@ def touch_application_session(
     else:
         defaults['foreground_seen_at'] = now
         # A legacy page must not inherit another page's version on the same session.
-        if app.role_code == 'excavator_operator':
+        if app.role_code in SCREEN_VERSION_PATTERNS:
             defaults['screen_version'] = screen_version or None
     defaults['path'] = path or app.start_url
     record_application_connection_evidence(

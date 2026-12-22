@@ -203,8 +203,9 @@
         body.set("installation_id", installationId);
         var dataset = document.body?.dataset || {};
         // Re-read on each beat. Live swaps publish this only after finish().
-        if (dataset.appRoleCode === "excavator_operator" &&
-                /^excavator-mobile-shell-v[1-9][0-9]{0,7}$/.test(dataset.appShellVersion || "")) {
+        var screen = dataset.appShellVersion || "";
+        if ((dataset.appRoleCode === "excavator_operator" && /^excavator-mobile-shell-v[1-9][0-9]{0,7}$/.test(screen)) ||
+                (dataset.appRoleCode === "driver" && /^driver-mobile-shell-v[1-9][0-9]{0,7}$/.test(screen))) {
             body.set("screen_version", dataset.appShellVersion);
         }
         body.set("connection_state", dataset.connectionState || "unknown");

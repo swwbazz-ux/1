@@ -1058,6 +1058,8 @@
             panel.dataset.driverReportDowntimeTotal = report.downtimeTotalLabel;
             var serverShift = current.server && current.server.shift;
             var isServerShift = !!serverShift && current.shift.aliases.indexOf(shiftAlias(serverShift.id)) >= 0;
+            var serverAlias = current.shift.aliases.find(function (alias) { return /^s:[1-9][0-9]*$/.test(alias); });
+            panel.dataset.driverReportShiftId = serverAlias ? serverAlias.slice(2) : "0";
             if (!isServerShift && current.window.opened_at) {
                 panel.dataset.driverReportDate = day(current.window.opened_at, current.offset);
                 var type = text(current.local && current.local.shift_type) || text(shell.dataset.driverShiftType);

@@ -16,6 +16,7 @@ from django.db.models import Count, Q
 from django.shortcuts import redirect, render
 from django.utils import timezone
 
+from .client_errors import WAYBILL_SOURCE
 from .models import (
     AdminActionLog,
     ClientErrorReport,
@@ -65,7 +66,7 @@ def system_admin_field_test_view(request):
     push_total = PushNotification.objects.filter(created_at__gte=since)
     push_shown = push_total.filter(shown_at__isnull=False)
 
-    errors = ClientErrorReport.objects.filter(happened_at__gte=since)
+    errors = ClientErrorReport.objects.filter(happened_at__gte=since).exclude(source__startswith=WAYBILL_SOURCE)
     top_errors = list(
         errors.values('message', 'role_code', 'app_version')
         .annotate(count=Count('id'))
