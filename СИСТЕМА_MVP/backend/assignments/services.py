@@ -28,7 +28,7 @@ from users.work_profiles import (
     eligible_employee_ids_for_work_role, employee_has_effective_access_role, legacy_work_category_for_specialization,
 )
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, SECONDARY_SEATS
-from .off_equipment import clear_assigned_reserves, validate_off_equipment_assignment
+from .off_equipment import blocked_off_equipment_ids, clear_assigned_reserves, validate_off_equipment_assignment
 
 from .complex_transfer import invalidate_complex_transfer
 from .models import (
@@ -491,15 +491,10 @@ def _sync_crew_draft_equipment_slots(plan, *, actor=None, bump_version=True):
     if not missing_equipment_ids and not removed_slot_count and not refreshed_count:
         return 0
 
-    used_employee_ids = set(
-        plan.slots.exclude(employee_id__isnull=True).values_list('employee_id', flat=True)
-    )
-    used_employee_ids.update(
-        plan.slots.exclude(secondary_employee_id__isnull=True).values_list(
-            'secondary_employee_id',
-            flat=True,
-        )
-    )
+    used_employee_ids = {
+        person for row in plan.slots.values_list('employee_id', 'secondary_employee_id', 'reported_employee_id')
+        for person in row if person
+    }
     slots = _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, used_employee_ids)
     CrewPlanSlot.objects.bulk_create(slots)
     if (slots or removed_slot_count or refreshed_count) and bump_version:
@@ -512,20 +507,63 @@ def _sync_crew_draft_equipment_slots(plan, *, actor=None, bump_version=True):
     return len(slots) + removed_slot_count + refreshed_count
 
 
-def _carried_secondary_seats(plan, primary_by_slot):
-    """First daily draft only. A newer publication, even an empty one, replaces the old crew."""
+def _previous_daily_crew(plan, *, include_draft=False):
+    """Only inherit from the current watch, never through an intervening empty plan."""
     if (plan.housing_preparation_id or plan.status != CrewPlanStatus.DRAFT
             or plan.work_date != production_work_date()):
-        return {}
+        return None
     from .crew_watch_swap import SWAP_ACTION
 
+    statuses = [CrewPlanStatus.PUBLISHED]
+    if include_draft:
+        statuses.append(CrewPlanStatus.DRAFT)
     last = CrewPlan.objects.filter(
-        role_id=plan.role_id, status=CrewPlanStatus.PUBLISHED,
+        role_id=plan.role_id, status__in=statuses,
         housing_preparation__isnull=True, work_date__lt=plan.work_date,
     ).order_by('-work_date', '-revision').first()
-    if not last or not last.published_at or AdminActionLog.objects.filter(
-        action_code=SWAP_ACTION, created_at__gte=last.published_at,
-    ).exists():
+    if not last:
+        return None
+    since = last.created_at if last.status == CrewPlanStatus.DRAFT else last.published_at
+    if not since or AdminActionLog.objects.filter(action_code=SWAP_ACTION, created_at__gte=since).exists():
+        return None
+    return last
+
+
+def _carried_reported_seats(plan, primary, secondary, used, *, include_draft):
+    """Keep factual seats visible in the new draft without granting operational assignments."""
+    last = _previous_daily_crew(plan, include_draft=include_draft)
+    if not last:
+        return {}
+    factual = Q(reported_employee__isnull=False)
+    if last.status == CrewPlanStatus.DRAFT:
+        # A previously reported worker can be confirmed in the draft before publication.
+        # Preserve only that same person on that same seat, never an unrelated draft edit.
+        factual |= Q(employee_id=F('baseline_reported_employee_id'))
+    candidates = {}
+    for seat in last.slots.filter(factual).select_related(
+        'equipment', 'reported_employee__contractor_organization', 'employee__contractor_organization',
+    ):
+        key = (seat.equipment_id, seat.shift_type)
+        person = seat.reported_employee or seat.employee
+        if key in primary or not person.is_active or person.status != Employee.Status.ACTIVE:
+            continue
+        try:
+            validate_employee_equipment_organization(person, seat.equipment)
+        except ValidationError:
+            continue
+        candidates[key] = person.pk
+    if not candidates:
+        return {}
+    busy = used | set(primary.values()) | set(secondary.values())
+    busy.update(crew_bookings_on_other_equipment(plan, candidates.values()))
+    busy.update(blocked_off_equipment_ids(plan.work_date))
+    return {key: person for key, person in candidates.items() if person not in busy}
+
+
+def _carried_secondary_seats(plan, primary_by_slot):
+    """First daily draft only. A newer publication, even an empty one, replaces the old crew."""
+    last = _previous_daily_crew(plan)
+    if not last:
         return {}
     # A reported operator has no live assignment. Keep the second seat without granting
     # the operator an assignment. A replacement primary or an expired primary breaks the pair.
@@ -541,7 +579,8 @@ def _carried_secondary_seats(plan, primary_by_slot):
     return {key: person for key, person in candidates.items() if person not in busy}
 
 
-def _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, used_employee_ids):
+def _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, used_employee_ids,
+                        *, include_draft_facts=True):
     # Both the board and its read-only export inherit the same people on first open.
     prepared = plan.housing_preparation_id is not None
     active_assignments = (
@@ -582,17 +621,17 @@ def _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, 
                 'secondary_employee_id',
             )
         }
-    else:
-        baseline_secondary_by_slot = _carried_secondary_seats(plan, baseline_by_slot)
-
-    reported_by_slot = {}
-    if published_plan:
         reported_by_slot = {
             (equipment_id, shift): employee_id
             for equipment_id, shift, employee_id in published_plan.slots.filter(
                 reported_employee__isnull=False,
             ).values_list('equipment_id', 'shift_type', 'reported_employee_id')
         }
+    else:
+        baseline_secondary_by_slot = _carried_secondary_seats(plan, baseline_by_slot)
+        reported_by_slot = _carried_reported_seats(
+            plan, baseline_by_slot, baseline_secondary_by_slot, used_employee_ids, include_draft=include_draft_facts,
+        )
     slots = []
     for item in equipment:
         if item.id not in missing_equipment_ids:
@@ -611,14 +650,19 @@ def _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, 
                 secondary_employee_id = None
             if secondary_employee_id:
                 used_employee_ids.add(secondary_employee_id)
+            reported_id = None if employee_id else reported_by_slot.get(slot_key)
+            if reported_id in used_employee_ids:
+                reported_id = None
+            if reported_id:
+                used_employee_ids.add(reported_id)
             slots.append(CrewPlanSlot(
                 plan=plan,
                 equipment=item,
                 shift_type=shift_type,
                 employee_id=employee_id,
                 secondary_employee_id=secondary_employee_id,
-                reported_employee_id=None if employee_id else reported_by_slot.get(slot_key),
-                baseline_reported_employee_id=None if employee_id else reported_by_slot.get(slot_key),
+                reported_employee_id=reported_id,
+                baseline_reported_employee_id=reported_id,
                 baseline_employee_id=employee_id,
                 baseline_secondary_employee_id=secondary_employee_id,
             ))
@@ -626,7 +670,7 @@ def _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, 
     return slots
 
 
-def crew_export_slots(plan, slots):
+def crew_export_slots(plan, slots, *, include_draft_facts=True):
     """Project the editable board without opening drafts or persisting slot changes."""
     if plan.status not in (CrewPlanStatus.DRAFT, CrewPlanStatus.PREPARATION) or plan.preparation_transferred_at:
         return slots
@@ -640,8 +684,11 @@ def crew_export_slots(plan, slots):
     existing = {(slot.equipment_id, slot.shift_type) for slot in slots}
     missing = {pk for pk in active if any((pk, shift) not in existing for shift in WorkShiftType.values)}
     if missing:
-        used = {pk for slot in slots for pk in (slot.employee_id, slot.secondary_employee_id) if pk}
-        added = _missing_crew_slots(plan, equipment, missing, existing, used)
+        used = {pk for slot in slots for pk in (slot.employee_id, slot.secondary_employee_id, slot.reported_employee_id)
+                if pk}
+        added = _missing_crew_slots(
+            plan, equipment, missing, existing, used, include_draft_facts=include_draft_facts,
+        )
         person_fields = ('employee', 'secondary_employee', 'reported_employee')
         people = Employee.objects.select_related(
             'personnel_position', 'contractor_organization', 'base_specialization', 'work_schedule',

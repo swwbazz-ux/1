@@ -675,7 +675,7 @@ def _crew_excel_type(role_code, equipment):
 
 
 def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_contractors=False,
-                            saved_slots=None, watches=None):
+                            saved_slots=None, watches=None, include_draft_facts=True):
     from settlement.watch_arrival_transfer import transferred_project, watch_publication_context
 
     housing = plan.housing_preparation if plan and plan.housing_preparation_id else None
@@ -741,7 +741,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
         slots = crew_export_slots(plan, slots)
     if for_export:
         slots = [
-            slot for slot in crew_export_slots(plan, slots)
+            slot for slot in crew_export_slots(plan, slots, include_draft_facts=include_draft_facts)
             if _crew_excel_equipment(slot.equipment, plan.role.code, include_contractors=include_contractors)
         ]
         if not slots:
@@ -1289,7 +1289,7 @@ def _crew_export_plans(plan, *, role_codes=CATEGORY_LABELS):
             selected[item.role.code] = item
     selected[plan.role.code] = plan
     # Immediately after publishing, the button points to the approved revision.
-    # Fill unopened tabs from active assignments only, never from unapproved edits.
+    # Fill unopened tabs from active assignments and published crews, never from unapproved edits.
     include_live = plan.status == CrewPlanStatus.PUBLISHED and plan.work_date == production_work_date()
     for code in role_codes:
         if code in selected:
@@ -1306,7 +1306,10 @@ def _crew_export_rows(plan, *, include_contractors=False):
     # Prefer the tractor row for the same machine, never match on garage number.
     tractor_ids = set()
     for source in _crew_export_plans(plan, role_codes=CREW_REPORT_ROLES):
-        payload = build_crew_plan_payload(source, for_export=True, include_contractors=include_contractors)
+        payload = build_crew_plan_payload(
+            source, for_export=True, include_contractors=include_contractors,
+            include_draft_facts=plan.status == CrewPlanStatus.DRAFT,
+        )
         if source.role.code == 'driver':
             # Stable sort keeps the board's natural garage-number order within each family.
             order = {label: rank for rank, label in enumerate(CREW_TRUCK_TYPES.values())}

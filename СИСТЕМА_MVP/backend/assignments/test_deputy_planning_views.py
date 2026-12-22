@@ -2444,10 +2444,142 @@ class DeputyPlanningViewTests(TestCase):
         EquipmentAssignment.objects.filter(employee=self.driver).update(ended_at=timezone.now())
         preview = CrewPlan(role=self.driver_role, work_date=production_work_date())
         self.assertFalse(any(s.secondary_employee_id for s in crew_export_slots(preview, [])))
-        previous.slots.filter(secondary_employee=trainee).update(employee=None, reported_employee=self.driver)
+        # The publish endpoint also opens a new draft based on that publication.
+        CrewPlanSlot.objects.filter(plan__work_date=previous.work_date, secondary_employee=trainee).update(
+            employee=None, baseline_employee=None, reported_employee=self.driver, baseline_reported_employee=self.driver,
+        )
         seat = self.create_draft().slots.get(secondary_employee=trainee)
         self.assertIsNone(seat.employee_id)
+        self.assertEqual((seat.reported_employee_id, seat.baseline_reported_employee_id),
+                         (self.driver.pk, self.driver.pk))
         self.assertFalse(EquipmentAssignment.objects.filter(employee=self.driver, ended_at=None).exists())
+
+    def _yesterday_fact(self, *, status=CrewPlanStatus.PUBLISHED):
+        person = Employee.objects.create(full_name='Смирнов Павел Игоревич', status=Employee.Status.ACTIVE)
+        plan = CrewPlan.objects.create(
+            role=self.driver_role, work_date=production_work_date() - timedelta(days=1),
+            status=status, published_at=timezone.now() if status == CrewPlanStatus.PUBLISHED else None,
+        )
+        return CrewPlanSlot.objects.create(
+            plan=plan, equipment=self.truck_2, shift_type='night', reported_employee=person,
+        )
+
+    def test_daily_fact_projection_draft_publish_and_clear(self):
+        from .deputy_views import _crew_slot_excel_value, build_crew_plan_payload
+        source = self._yesterday_fact()
+        person = source.reported_employee
+        preview = CrewPlan(role=self.driver_role, work_date=production_work_date())
+        payload = build_crew_plan_payload(preview, deputy=self.deputy, for_export=True)
+        facts = [s for row in payload['rows'] for s in row['slots'] if s.get('reported_name')]
+        self.assertEqual([s['reported_name'] for s in facts], [person.full_name])
+        self.assertIn('Смирнов', _crew_slot_excel_value(facts[0]))
+        self.assertFalse(CrewPlan.objects.filter(work_date=preview.work_date).exists())
+        draft = self.create_draft()
+        seat = draft.slots.get(equipment=self.truck_2, shift_type='night')
+        self.assertEqual((seat.reported_employee, seat.baseline_reported_employee), (person, person))
+        self.assertIsNone(seat.employee_id)
+        self.publish(draft)
+        self.assertFalse(EquipmentAssignment.objects.filter(employee=person).exists())
+        self.assertFalse(person.accesses.exists())
+        draft = self.create_draft()
+        draft.slots.filter(reported_employee=person).update(reported_employee=None)
+        self.assertFalse(self.create_draft().slots.filter(reported_employee=person).exists())
+        self.publish(draft)
+        self.assertFalse(self.create_draft().slots.filter(reported_employee=person).exists())
+
+    def test_daily_fact_latest_draft_only_and_pending_confirmation(self):
+        from .services import crew_export_slots
+        source = self._yesterday_fact(status=CrewPlanStatus.DRAFT)
+        preview = CrewPlan(role=self.driver_role, work_date=production_work_date())
+
+        def facts():
+            return [s.reported_employee_id for s in crew_export_slots(preview, []) if s.reported_employee_id]
+
+        person = source.reported_employee
+        self.assertEqual(facts(), [person.pk])
+        source.plan.slots.update(employee=person, baseline_reported_employee=person, reported_employee=None)
+        self.assertEqual(facts(), [person.pk])
+        source.plan.slots.update(employee=None)
+        self.assertFalse(facts())
+        source.plan.slots.update(employee=person, baseline_reported_employee=None)
+        self.assertFalse(facts())
+
+    def test_daily_fact_unpublished_edit_is_visible_only_in_working_export(self):
+        from .deputy_views import build_deputy_crew_plan_workbook
+        source = self._yesterday_fact(status=CrewPlanStatus.DRAFT)
+        other = CrewPlan.objects.create(
+            role=self.excavator_role, work_date=production_work_date(), status=CrewPlanStatus.PUBLISHED,
+            published_at=timezone.now(),
+        )
+        working = CrewPlan(role=self.excavator_role, work_date=other.work_date)
+
+        def night(plan):
+            sheet = build_deputy_crew_plan_workbook(plan, actor=self.deputy).active
+            return next(row[3] for row in sheet.values if row[1] == self.truck_2.garage_number)
+
+        self.assertEqual(night(working), 'Смирнов П.И.')
+        self.assertFalse(night(other))
+        source.plan.status = CrewPlanStatus.PUBLISHED
+        source.plan.published_at = timezone.now()
+        source.plan.save(update_fields=['status', 'published_at'])
+        self.assertEqual(night(other), 'Смирнов П.И.')
+
+    def test_daily_fact_respects_current_seats_and_roster(self):
+        from .services import crew_export_slots
+        source = self._yesterday_fact()
+        person = source.reported_employee
+        preview = CrewPlan(role=self.driver_role, work_date=production_work_date())
+
+        def facts():
+            return [s.reported_employee_id for s in crew_export_slots(preview, []) if s.reported_employee_id]
+
+        source.plan.slots.update(equipment=self.truck_1, shift_type='day')
+        self.assertFalse(facts())
+        source.plan.slots.update(equipment=self.truck_2, reported_employee=self.driver)
+        self.assertFalse(facts())
+        source.plan.slots.update(reported_employee=person)
+        other = CrewPlan.objects.create(work_date=preview.work_date, role=self.excavator_role)
+        excavator = Equipment.objects.create(
+            equipment_type=EquipmentType.objects.get_or_create(name='Экскаватор')[0], garage_number='Э-12',
+        )
+        other.slots.create(equipment=excavator, shift_type='day', secondary_employee=person)
+        self.assertFalse(facts())
+        other.delete()
+        CrewOffEquipment.objects.create(employee=person, work_date=preview.work_date, status=OffEquipmentStatus.SUSPENDED)
+        self.assertFalse(facts())
+        CrewOffEquipment.objects.filter(employee=person).delete()
+        Employee.objects.filter(pk=person.pk).update(is_active=False)
+        self.assertFalse(facts())
+
+    def test_daily_fact_saved_edit_and_new_equipment_do_not_duplicate_a_worker(self):
+        from .services import crew_export_slots
+        source = self._yesterday_fact()
+        person = source.reported_employee
+        tomorrow = CrewPlan(role=self.driver_role, work_date=production_work_date() + timedelta(days=1))
+        self.assertFalse(any(s.reported_employee_id for s in crew_export_slots(tomorrow, [])))
+        self.truck_2.is_active = False
+        self.truck_2.save(update_fields=['is_active'])
+        draft = self.create_draft()
+        draft.slots.filter(equipment=self.truck_1, shift_type='night').update(reported_employee=person)
+        self.truck_2.is_active = True
+        self.truck_2.save(update_fields=['is_active'])
+        seats = crew_export_slots(draft, list(draft.slots.all()))
+        self.assertEqual([s.equipment_id for s in seats if s.reported_employee_id], [self.truck_1.pk])
+        self.assertEqual(self.create_draft().slots.get(reported_employee=person).equipment_id, self.truck_1.pk)
+
+    def test_daily_fact_stops_at_handover_or_newer_empty_plan(self):
+        from .crew_watch_swap import SWAP_ACTION
+        from .services import crew_export_slots
+        from users.models import AdminActionLog
+        source = self._yesterday_fact()
+        preview = CrewPlan(role=self.driver_role, work_date=production_work_date())
+        newer = CrewPlan.objects.create(work_date=source.plan.work_date, role=self.driver_role, revision=2)
+        newer.slots.create(equipment=self.truck_2, shift_type='night')
+        self.assertFalse(any(s.reported_employee_id for s in crew_export_slots(preview, [])))
+        newer.delete()
+        self.assertTrue(any(s.reported_employee_id for s in crew_export_slots(preview, [])))
+        AdminActionLog.objects.create(action_code=SWAP_ACTION)
+        self.assertFalse(any(s.reported_employee_id for s in crew_export_slots(preview, [])))
 
     def test_partner_access_on_publication(self):
         from users.models import AdminActionLog
