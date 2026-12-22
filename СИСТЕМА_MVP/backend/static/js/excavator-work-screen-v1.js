@@ -1782,6 +1782,7 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
         if (rock && context.rock_type_id) rock.value = context.rock_type_id;
         var grid = shell.querySelector(".eo-dashboard-unload-grid");
         if (grid) {
+            var catalogIndex = 0;
             dumpChoiceButtons.forEach(function (choice) {
                 var id = choice.dataset.eoDumpSelect;
                 var target = grid.querySelector('[data-eo-dump-target="' + id + '"]');
@@ -1799,6 +1800,12 @@ function bindExcavatorWorkShell(shell, fieldOutbox, ledger, restoredFaceContext,
                     bindDumpTarget(target);
                 }
                 if (!target) return;
+                // Пока нет ответа сервера (в том числе офлайн), используем
+                // тот же порядок, что на «Погрузке». Не пересоздаём очереди.
+                if (shell.dataset.eoCatalogOrdered === "true") {
+                    var slot = grid.children[catalogIndex++];
+                    if (target !== slot) grid.insertBefore(target, slot || null);
+                }
                 target.dataset.eoDumpInactive = String(!enabled);
                 target.hidden = !enabled && !target.querySelector("[data-eo-queue-truck]");
             });

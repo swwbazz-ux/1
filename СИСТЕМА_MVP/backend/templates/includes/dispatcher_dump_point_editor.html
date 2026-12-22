@@ -1,0 +1,37 @@
+<section class="dispatcher-catalog-panel dispatcher-catalog-create" id="point-editor" tabindex="-1" aria-labelledby="catalog-create-title">
+    {% if point_id and not form.instance.is_active %}
+        <h2 id="catalog-create-title">Точка в архиве</h2>
+        <strong class="dispatcher-reason-name">{{ point_name }}</strong>
+        <form method="post" action="{{ form_url }}{{ form_query }}">
+            {% csrf_token %}
+            <input type="hidden" name="initial_name" value="{{ point_name }}">
+            <div class="dispatcher-catalog-form-actions">
+                <button class="dispatcher-catalog-button is-primary" type="submit" name="action" value="restore">Вернуть в выбор</button>
+                <a class="dispatcher-catalog-button" href="{{ return_url }}">Отмена</a>
+            </div>
+        </form>
+    {% else %}
+        <h2 id="catalog-create-title">{% if point_id %}Изменить точку{% else %}Добавить точку{% endif %}</h2>
+        <form method="post" action="{{ form_url }}{{ form_query }}" autocomplete="off" data-point-editor>
+            {% csrf_token %}
+            {% if point_id %}<input type="hidden" name="initial_name" value="{{ point_name }}">{% endif %}
+            {% if form.non_field_errors %}<div class="dispatcher-catalog-errors" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+            {% include 'includes/dispatcher_catalog_field.html' with field=form.name %}
+            {% if point_id %}
+                <p class="dispatcher-catalog-audience-note">Новое название появится и в отчётах за прошлые смены. Для другого места добавьте новую точку.</p>
+            {% endif %}
+            <div class="dispatcher-catalog-form-actions">
+                <button class="dispatcher-catalog-button is-primary" type="submit">{% if point_id %}Сохранить{% else %}Добавить точку{% endif %}</button>
+                {% if point_id %}<a class="dispatcher-catalog-button" href="{{ return_url }}">Отмена</a>{% endif %}
+            </div>
+        </form>
+        {% if point_id %}
+            <form class="dispatcher-reason-status" method="post" action="{{ form_url }}{{ form_query }}">
+                {% csrf_token %}
+                <input type="hidden" name="initial_name" value="{{ point_name }}">
+                <button class="dispatcher-catalog-button is-remove" type="submit" name="action" value="remove"
+                    data-confirm="Убрать «{{ point_name }}» из выбора у всех машинистов? Рейсы останутся в отчётах. Точку можно вернуть из архива.">Убрать из выбора</button>
+            </form>
+        {% endif %}
+    {% endif %}
+</section>

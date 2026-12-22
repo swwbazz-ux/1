@@ -235,7 +235,8 @@
 .dispatcher-reason-archive summary { padding: 12px 16px; cursor: pointer; color: var(--gd-ink); }
 .dispatcher-reason-archive summary:focus-visible { outline: 2px solid var(--gd-cyan); outline-offset: -2px; }
 .dispatcher-reason-status { justify-items: start; padding-top: 12px; border-top: 1px solid var(--gd-line); }
-.dispatcher-downtime-preview {
+.dispatcher-downtime-preview,
+.dispatcher-point-preview {
     display: grid;
     gap: 10px;
     padding: 16px;
@@ -314,8 +315,68 @@
 }
 .dispatcher-downtime-preview-draft { border-style: dashed; }
 .dispatcher-downtime-preview-draft small { margin-top: 4px; color: #a8b5bd; }
-[data-downtime-order-status] { margin: 0; color: var(--catalog-good-text); }
-[data-downtime-order-status].is-error { color: var(--catalog-error-text); }
+[data-catalog-order-status] { margin: 0; color: var(--catalog-good-text); }
+[data-catalog-order-status].is-error, .dispatcher-catalog-feedback.is-error { color: var(--catalog-error-text); }
+.dispatcher-point-preview-title, .dispatcher-point-archive {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.dispatcher-point-preview-title h3 { margin: 0; font-size: 17px; }
+.dispatcher-point-preview-title p { margin-left: auto; font-size: .94rem; }
+.dispatcher-point-archive { padding: 0 16px 16px; }
+.dispatcher-point-archive a { max-width: 100%; overflow-wrap: anywhere; }
+.dispatcher-point-archive a[aria-current] { border-color: var(--gd-cyan); }
+.dispatcher-point-screen {
+    container-type: inline-size;
+    --ms-gap: 6px;
+    --mobile-face-option-h: clamp(54px, calc((100dvh - 482px) / 6), 70px);
+    width: min(100%, 390px);
+    min-width: 0;
+    margin-inline: auto;
+    padding: 10px;
+    border: 1px solid var(--gd-line);
+    border-radius: 10px;
+    background: #080e11;
+    font-family: "Excavator Roboto", Roboto, Arial, sans-serif;
+}
+.dispatcher-point-screen .mobile-face__destinations {
+    max-height: max(198px, min(538px, 54vh));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    scrollbar-width: thin;
+    scrollbar-color: #44535c transparent;
+}
+.dispatcher-point-screen .dispatcher-catalog-empty { grid-column: 1 / -1; color: #aab7bd; text-align: center; }
+.dispatcher-point-screen.mobile-face .mobile-face__destination.eo-unload-card {
+    border: 1px solid;
+    padding: 6px !important;
+    border-radius: 8px !important;
+    text-decoration: none;
+    user-select: none;
+}
+.dispatcher-point-screen.mobile-face .mobile-face__destination.eo-unload-card strong {
+    /* В приложении это 4vw. Считаем от макета телефона, а не от монитора. */
+    font-size: clamp(14px, 4.24cqi, 15.6px) !important;
+}
+.dispatcher-point-screen .mobile-face__destination[draggable="true"] { cursor: grab; }
+.dispatcher-point-screen .mobile-face__destination.is-dragging-reason { opacity: .5; cursor: grabbing; }
+.dispatcher-point-screen .mobile-face__destination:is(:hover, :focus-visible, .is-drop-target, [aria-current]) {
+    outline: 2px solid #44c7ec;
+    outline-offset: -2px;
+}
+.dispatcher-point-screen .mobile-face__destination.is-drop-target { outline-style: dashed; }
+.dispatcher-catalog .dispatcher-point-screen .mobile-face__destination.eo-unload-card[hidden] { display: none !important; }
+.dispatcher-point-screen .mobile-face__destinations:has([data-catalog-draft]:not([hidden])) .dispatcher-catalog-empty { display: none; }
+#point-editor { scroll-margin-block: 12px; }
+#point-editor:focus { outline: 1px solid var(--gd-cyan); outline-offset: -1px; }
+@media (min-width: 701px) and (min-height: 640px) {
+    #point-editor { scroll-margin-block-start: 250px; }
+}
+@media (min-width: 701px) and (max-height: 840px) {
+    .dispatcher-catalog-content:has(.dispatcher-point-screen) { padding-block: 14px; }
+    .dispatcher-point-preview { padding-block: 10px; }
+}
 .dispatcher-reason-name { overflow-wrap: anywhere; }
 .dispatcher-reason-grid .dispatcher-catalog-create { scroll-margin-block: 12px; }
 .dispatcher-catalog-button.is-remove { color: var(--catalog-error-text); }

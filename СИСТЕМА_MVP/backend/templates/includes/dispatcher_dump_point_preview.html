@@ -1,0 +1,33 @@
+<div class="dispatcher-point-preview" data-point-preview>
+    <div class="dispatcher-point-preview-title">
+        {% include 'includes/dispatcher_catalog_icon.html' with icon='excavators' %}
+        <h3>Погрузка · Машинист</h3>
+        <p class="dispatcher-catalog-audience-note" id="point-hint">
+            {% if query %}Сбросьте поиск, чтобы менять порядок.
+            {% else %}Нажмите для правки или перетащите для смены порядка.{% endif %}
+        </p>
+    </div>
+    {% if not query %}
+        <form data-catalog-order-form action="{{ section_url }}" method="post" hidden>{% csrf_token %}</form>
+    {% endif %}
+    <div class="mobile-face dispatcher-point-screen">
+        <div class="mobile-face__destinations" data-catalog-order-list role="group" aria-label="Точки разгрузки у машиниста" aria-describedby="point-hint">
+            {% for row in rows %}
+                <a class="eo-unload-card mobile-face__destination" href="{{ row.edit_url }}{{ form_query }}#point-editor"
+                    title="{{ row.name }}" data-catalog-id="{{ row.point_id }}"
+                    {% if row.point_id == point_id %}aria-current="true" data-catalog-editing{% endif %}
+                    {% if query %}draggable="false"{% else %}draggable="true" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"{% endif %}>
+                    <strong data-catalog-label>{{ row.name }}</strong>
+                </a>
+            {% empty %}
+                <p class="dispatcher-catalog-empty">{% if query %}Активных точек по запросу нет.{% else %}Добавьте первую точку разгрузки.{% endif %}</p>
+            {% endfor %}
+            {% if not point_id %}
+                <div class="eo-unload-card mobile-face__destination is-dump-pending" data-catalog-draft hidden>
+                    <strong data-catalog-label></strong>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+    <p data-catalog-order-status role="status" hidden></p>
+</div>

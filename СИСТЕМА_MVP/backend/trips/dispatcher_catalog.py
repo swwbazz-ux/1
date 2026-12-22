@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from assignments.models import ExcavatorPlacement
 from core.models import OperationalStateVersion, bump_operational_state, lock_production_state
 from downtimes.catalog_forms import downtime_state_label, set_downtime_reason_active
 from downtimes.models import DowntimeReason
@@ -21,11 +22,14 @@ from references.dispatcher_forms import (
     RockCatalogForm,
     is_reserved_downtime_name,
 )
+from references.dump_point_order import dump_point_positions, order_dump_points, record_dump_point_order
 from references.models import DumpPoint, Equipment, EquipmentType, RockType
+from shifts.models import EmployeeShift
 from users.active_role import role_session_state
 from users.views import log_admin_action
 
 from .dispatcher_guards import lock_dispatcher_mutation_access
+from .models import OPEN_TRIP_STATUSES, Trip
 
 
 @dataclass(frozen=True)
@@ -47,6 +51,7 @@ class CatalogRow:
     edit_url: str = ''
     state_label: str = ''
     state_color: str = ''
+    point_id: int | None = None
 
 
 SECTIONS = {
@@ -122,8 +127,12 @@ def downtime_preview_rows(preview, query, edit_id):
     return rows
 
 
-def reorder_downtime_reasons(request, preview, employee):
-    visible_ids = list(preview_downtime_reasons(preview).values_list('pk', flat=True))
+def reorder_catalog_buttons(request, preview, employee):
+    if preview:
+        visible_ids = list(preview_downtime_reasons(preview).values_list('pk', flat=True))
+    else:
+        points = order_dump_points(DumpPoint.objects.select_for_update().order_by('name', 'pk'), dump_point_positions())
+        visible_ids = [point.pk for point in points if point.is_active]
     previous = request.POST.getlist('previous')
     ordered = request.POST.getlist('ordered')
     moved = request.POST.get('moved')
@@ -135,6 +144,14 @@ def reorder_downtime_reasons(request, preview, employee):
     ):
         return JsonResponse({'error': 'Не удалось сохранить порядок кнопок.'}, status=400)
     if ordered == previous:
+        return JsonResponse({'ok': True})
+
+    if not preview:
+        record_dump_point_order(employee, points, ordered)
+        bump_operational_state(
+            'DumpPoint:reorder', event_type='reference_changed',
+            object_type='DumpPoint', payload={'action': 'reorder'},
+        )
         return JsonResponse({'ok': True})
 
     # Move only the dragged item so another role's sequence stays intact when
@@ -160,6 +177,24 @@ def reorder_downtime_reasons(request, preview, employee):
     )
     log_admin_action(employee, 'Изменён порядок кнопок простоя', comment=PREVIEW_WORKPLACES[preview][0])
     return JsonResponse({'ok': True})
+
+
+def dump_point_blocker(point, *, removing):
+    trucks = Trip.objects.filter(
+        Q(dump_point=point) | Q(assigned_dump_point=point) | Q(actual_dump_point=point),
+        status__in=OPEN_TRIP_STATUSES,
+    ).order_by('truck__garage_number').values_list('truck__garage_number', flat=True).distinct()
+    if trucks:
+        return f'В пути самосвалы № {", ".join(trucks)}. Дождитесь завершения рейсов.'
+    if removing:
+        open_shifts = EmployeeShift.objects.filter(closed_at__isnull=True).values('equipment_id')
+        machines = ExcavatorPlacement.objects.filter(
+            Q(work_dump_point=point) | Q(dump_point_settings__dump_point=point),
+            Q(zone=ExcavatorPlacement.Zone.ACTIVE) | Q(excavator_id__in=open_shifts),
+        ).order_by('excavator__garage_number').values_list('excavator__garage_number', flat=True).distinct()
+        if machines:
+            return f'Сначала смените точку в настройках забоя. Экскаваторы № {", ".join(machines)}.'
+    return ''
 
 
 def catalog_rows(section, query, audience):
@@ -204,13 +239,19 @@ def catalog_rows(section, query, audience):
     if section.form_class is RockCatalogForm:
         rocks = RockType.objects.filter(name__icontains=query).order_by('-is_active', 'name')
         return [CatalogRow(rock.name, rock.density, rock.loosening_factor, rock.is_active) for rock in rocks]
-    points = DumpPoint.objects.filter(name__icontains=query).order_by('-is_active', 'name')
-    return [CatalogRow(point.name, active=point.is_active) for point in points]
+    points = order_dump_points(DumpPoint.objects.order_by('name', 'pk'), dump_point_positions())
+    return [
+        CatalogRow(
+            point.name, active=point.is_active, point_id=point.pk,
+            edit_url=reverse('dispatcher_catalog_dump_point_edit', args=[point.pk]),
+        )
+        for point in points if query.casefold() in point.name.casefold()
+    ]
 
 
 @never_cache
 @require_http_methods(['GET', 'HEAD', 'POST'])
-def dispatcher_catalog_view(request, section_key='downtimes', audience='common', reason_id=None):
+def dispatcher_catalog_view(request, section_key='downtimes', audience='common', reason_id=None, point_id=None):
     state = role_session_state(request)
     if not state['authenticated']:
         return redirect('login')
@@ -236,6 +277,9 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
             if preview not in PREVIEW_WORKPLACES:
                 preview = 'driver'
     form_url = section_url
+    point_name = ''
+    if point_id is not None:
+        form_url = reverse('dispatcher_catalog_dump_point_edit', args=[point_id])
     if reason_id is not None:
         form_class = DowntimeCatalogEditForm
         form_kwargs = {}
@@ -259,9 +303,31 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
                 return HttpResponseForbidden('Сеанс диспетчера завершён. Войдите снова.')
             lock_production_state()
             action = request.POST.get('action', 'save')
-            if action == 'reorder' and preview and reason_id is None and not query:
-                return reorder_downtime_reasons(request, preview, access.employee)
+            if action == 'reorder' and not query and reason_id is None and point_id is None:
+                if preview or section_key == 'dump-points':
+                    return reorder_catalog_buttons(request, preview, access.employee)
             previous_value = ''
+            if point_id is not None:
+                point = get_object_or_404(DumpPoint.objects.select_for_update(), pk=point_id)
+                point_name = point.name
+                if action not in {'save', 'remove', 'restore'}:
+                    return HttpResponseBadRequest('Неизвестное действие.')
+                if request.POST.get('initial_name') != point.name or point.is_active != (action != 'restore'):
+                    messages.error(request, 'Точка уже изменена. Проверьте текущее название и состояние.')
+                    return redirect(form_url + query_suffix)
+                if action in {'remove', 'restore'}:
+                    if action == 'remove':
+                        blocker = dump_point_blocker(point, removing=True)
+                        if blocker:
+                            messages.error(request, blocker)
+                            return redirect(form_url + query_suffix)
+                    point.is_active = action == 'restore'
+                    point.save(update_fields=['is_active'])
+                    label = 'Точка разгрузки возвращена' if point.is_active else 'Точка разгрузки убрана из выбора'
+                    log_admin_action(access.employee, label, point)
+                    messages.success(request, f'{label} «{point.name}».')
+                    return redirect(return_url)
+                form_kwargs['instance'] = point
             if reason_id is not None:
                 reason = get_object_or_404(reasons.select_for_update(), pk=reason_id)
                 if not can_manage_downtime_reason(reason):
@@ -278,6 +344,10 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
             if action != 'save':
                 return HttpResponseBadRequest('Неизвестное действие.')
             form = form_class(request.POST, **form_kwargs)
+            if point_id is not None and form.is_valid() and form.cleaned_data['name'] != point_name:
+                blocker = dump_point_blocker(point, removing=False)
+                if blocker:
+                    form.add_error('name', blocker)
             if form.is_valid():
                 try:
                     with transaction.atomic():
@@ -295,13 +365,22 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
                             'Изменена причина простоя' if reason_id else 'Добавлена причина простоя',
                             item, previous_value, downtime_audit_value(item), DOWNTIME_AUDIENCES[audience][1],
                         )
+                    if section_key == 'dump-points' and point_name != item.name:
+                        log_admin_action(
+                            access.employee, 'Переименована точка разгрузки' if point_id else 'Добавлена точка разгрузки',
+                            item, point_name, item.name,
+                        )
                     label = item.garage_number if section.equipment_type else item.name
-                    verb = 'Изменения сохранены' if reason_id is not None else 'Добавлено'
+                    verb = 'Изменения сохранены' if reason_id or point_id else 'Добавлено'
                     messages.success(request, f'{verb}: «{label}».')
                     if preview and reason_id is None and not query:
                         return redirect(f'{return_url}#downtime-preview-{item.pk}')
-                    return redirect(return_url)
+                    return redirect(section_url if section_key == 'dump-points' else return_url)
     else:
+        if point_id is not None:
+            point = get_object_or_404(DumpPoint, pk=point_id)
+            point_name = point.name
+            form_kwargs['instance'] = point
         if reason_id is not None:
             reason = get_object_or_404(reasons, pk=reason_id)
             if not can_manage_downtime_reason(reason):
@@ -315,7 +394,7 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
     volume_models = getattr(form, 'volume_models', {})
     rows = catalog_rows(section, query, audience)
     archived_rows = []
-    if section_key == 'downtimes':
+    if section_key in {'downtimes', 'dump-points'}:
         archived_rows = [row for row in rows if not row.active]
         rows = [row for row in rows if row.active]
     return render(request, 'trips/dispatcher_catalog.html', {
@@ -329,6 +408,8 @@ def dispatcher_catalog_view(request, section_key='downtimes', audience='common',
         'return_url': return_url,
         'clear_query_url': clear_query_url,
         'editing_reason': reason_id is not None,
+        'point_id': point_id,
+        'point_name': point_name,
         'rows': rows,
         'archived_rows': archived_rows,
         'query': query,

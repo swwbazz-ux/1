@@ -26,7 +26,7 @@
         ? ".management-linked-report-content > section:not(.dispatcher-linked-filter-card, .dispatcher-linked-actions-card)"
         : ".dispatcher-analytics-board > :is(.dispatcher-reports-layout, .dispatcher-analytics-grid, .dispatcher-management-layout)";
     if (catalog) {
-        results = ".dispatcher-catalog-title small, .dispatcher-catalog-list > :is(table, .dispatcher-catalog-empty), [data-downtime-order-list]";
+        results = ".dispatcher-catalog-title small, .dispatcher-catalog-list > :is(table, .dispatcher-catalog-empty), [data-catalog-order-list]";
     } else if (builder) {
         results = ".management-linked-report-content > .dashboard-grid > .card > .table-wrap";
     }
@@ -56,21 +56,21 @@
     function inUse() {
         return document.hidden || window.getSelection()?.isCollapsed === false
             || document.querySelector("body.modal-open, .is-dragging, .dispatcher-dragging, #app-confirm-modal:not([hidden])")
-            || document.querySelector(".is-dragging-reason, [data-downtime-order-list][aria-busy='true']")
+            || document.querySelector(".is-dragging-reason, [data-catalog-order-list][aria-busy='true']")
             || document.activeElement?.matches("input, select, textarea, [contenteditable]")
             || document.activeElement?.closest(results + ", .dispatcher-reason-archive")
             || filterValues(document) !== initialFilters;
     }
 
-    function reasonOrder() {
-        return Array.from(document.querySelectorAll("[data-downtime-id]"), el => el.dataset.downtimeId).join(",");
+    function catalogOrder() {
+        return Array.from(document.querySelectorAll("[data-catalog-id]"), el => el.dataset.catalogId).join(",");
     }
 
     // У сетки есть обработчики перетаскивания, у образца — связь с полями редактора.
-    function updateReasons(list, next, fresh) {
-        const sample = list.querySelector("[data-downtime-draft], [data-downtime-editing]");
-        const placeholder = next.querySelector("[data-downtime-draft], [data-downtime-editing]");
-        if (sample && placeholder && sample.dataset.downtimeId === placeholder.dataset.downtimeId) {
+    function updateCatalogGrid(list, next, fresh) {
+        const sample = list.querySelector("[data-catalog-draft], [data-catalog-editing]");
+        const placeholder = next.querySelector("[data-catalog-draft], [data-catalog-editing]");
+        if (sample && placeholder && sample.dataset.catalogId === placeholder.dataset.catalogId) {
             placeholder.replaceWith(sample);
         }
         list.replaceChildren(...next.childNodes);
@@ -105,7 +105,7 @@
         if (inUse()) return busy;
 
         const url = location.href;
-        const order = catalog && reasonOrder();
+        const order = catalog && catalogOrder();
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 15000);
         try {
@@ -116,7 +116,7 @@
             if (!response.ok || !response.headers.get("Content-Type")?.includes("text/html")) return failed;
             const html = await response.text();
             if (location.href !== url || !context.isCurrentSnapshot(context.version) || inUse()) return busy;
-            if (catalog && order !== reasonOrder()) return busy;
+            if (catalog && order !== catalogOrder()) return busy;
 
             const fresh = new DOMParser().parseFromString(html, "text/html");
             const version = Number(fresh.body.dataset.operationalStateVersion);
@@ -130,8 +130,8 @@
             before.forEach((node, i) => {
                 if (node.isEqualNode(after[i])) return;
                 const view = window.AppOperationalFragment.captureView(node);
-                if (catalog && node.matches("[data-downtime-order-list]")) {
-                    updateReasons(node, after[i], fresh);
+                if (catalog && node.matches("[data-catalog-order-list]")) {
+                    updateCatalogGrid(node, after[i], fresh);
                     window.AppOperationalFragment.restoreView(node, view);
                     return;
                 }

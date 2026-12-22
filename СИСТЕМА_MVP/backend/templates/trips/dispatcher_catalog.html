@@ -6,6 +6,7 @@
 {% block app_stylesheets %}
 <link rel="stylesheet" href="{% static 'css/dispatcher-catalog-v1.css' %}?v={{ static_asset_release }}">
 {% if downtime_audiences %}<link rel="stylesheet" href="{% static 'css/downtime-state-picker-v1.css' %}?v={{ static_asset_release }}">{% endif %}
+{% if section_key == 'dump-points' %}<link rel="stylesheet" href="{% static 'css/mobile-face-unified-v1.css' %}?v={{ static_asset_release }}">{% endif %}
 {% endblock %}
 
 {% block body %}
@@ -41,7 +42,7 @@
         {% endif %}
 
         {% for message in messages %}
-            <p class="dispatcher-catalog-feedback{% if message.level_tag == 'success' %} is-success{% endif %}" role="status">{{ message }}</p>
+            <p class="dispatcher-catalog-feedback{% if message.level_tag == 'success' %} is-success{% elif message.level_tag == 'error' %} is-error{% endif %}" role="status">{{ message }}</p>
         {% endfor %}
 
         <div class="dispatcher-catalog-grid{% if downtime_audiences %} dispatcher-reason-grid{% endif %}">
@@ -50,6 +51,7 @@
                     <div class="dispatcher-catalog-title">
                         <h2 id="catalog-list-title">{{ section.title }} <small>{% if downtime_audiences %}{{ preview_rows|length }}{% else %}{{ rows|length }}{% endif %}</small></h2>
                         {% if downtime_audiences %}<a class="dispatcher-catalog-button" href="{% if editing_reason %}{{ return_url }}{% endif %}#reason-editor">+ Добавить причину</a>{% endif %}
+                        {% if section_key == 'dump-points' %}<a class="dispatcher-catalog-button" href="{% if point_id or query %}{{ section_url }}{% endif %}#point-editor">+ Добавить точку</a>{% endif %}
                     </div>
                     <form class="dispatcher-catalog-search" method="get" action="{{ section_url }}" role="search" autocomplete="off">
                         {% if audience == 'common' and preview == 'excavator' %}<input type="hidden" name="preview" value="excavator">{% endif %}
@@ -60,6 +62,8 @@
                 </div>
                 {% if downtime_audiences %}
                     {% include 'includes/dispatcher_downtime_preview.html' %}
+                {% elif section_key == 'dump-points' %}
+                    {% include 'includes/dispatcher_dump_point_preview.html' %}
                 {% elif rows %}
                     <table>
                         <thead>
@@ -95,13 +99,24 @@
                     <p class="dispatcher-catalog-empty">Записей пока нет.</p>
                 {% endif %}
                 {% if archived_rows %}
-                    <details class="dispatcher-reason-archive" {% if query or editing_reason and not form.instance.is_active %}open{% endif %}>
+                    <details class="dispatcher-reason-archive" {% if query or not form.instance.is_active %}open{% endif %}>
                         <summary>Убраны из выбора ({{ archived_rows|length }})</summary>
-                        {% include 'includes/dispatcher_downtime_rows.html' with reason_rows=archived_rows %}
+                        {% if section_key == 'dump-points' %}
+                            <div class="dispatcher-point-archive">
+                                {% for row in archived_rows %}
+                                    <a class="dispatcher-catalog-button" href="{{ row.edit_url }}{{ form_query }}#point-editor"{% if row.point_id == point_id %} aria-current="true"{% endif %}>{{ row.name }}</a>
+                                {% endfor %}
+                            </div>
+                        {% else %}
+                            {% include 'includes/dispatcher_downtime_rows.html' with reason_rows=archived_rows %}
+                        {% endif %}
                     </details>
                 {% endif %}
             </section>
 
+            {% if section_key == 'dump-points' %}
+                {% include 'includes/dispatcher_dump_point_editor.html' %}
+            {% else %}
             <section class="dispatcher-catalog-panel dispatcher-catalog-create" {% if downtime_audiences %}id="reason-editor" tabindex="-1"{% endif %} aria-labelledby="catalog-create-title">
                 <h2 id="catalog-create-title">{% if editing_reason and not form.instance.is_active %}Архивная причина{% elif editing_reason %}Редактировать причину{% else %}{{ section.add_label }}{% endif %}</h2>
                 {% if audience_hint %}<p class="dispatcher-catalog-audience-note">{{ audience_hint }}</p>{% endif %}
@@ -147,6 +162,7 @@
                     </form>
                 {% endif %}
             </section>
+            {% endif %}
         </div>
     </div>
 </main>
@@ -167,5 +183,5 @@
         });
     })();
 </script>
-{% if downtime_audiences %}<script src="{% static 'js/dispatcher-downtime-preview-v1.js' %}?v={{ static_asset_release }}" defer></script>{% endif %}
+{% if downtime_audiences or section_key == 'dump-points' %}<script src="{% static 'js/dispatcher-downtime-preview-v1.js' %}?v={{ static_asset_release }}" defer></script>{% endif %}
 {% endblock %}

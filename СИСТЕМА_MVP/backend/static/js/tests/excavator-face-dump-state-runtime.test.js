@@ -326,6 +326,33 @@ test("Face dump choices distinguish applied, pending-add and pending-remove stat
 });
 
 
+test("Local work grid follows dispatch order immediately and retains pending truck queues", () => {
+    const runtime = createRuntime();
+    const card = id => ({dataset: {eoDumpTarget: id}, querySelector: () => null});
+    const queue = card("3");
+    const regular = card("1");
+    const added = card("2");
+    const grid = {
+        children: [regular, queue, added],
+        classList: new FakeClassList(),
+        querySelector(selector) {
+            return this.children.find(el => selector === '[data-eo-dump-target="' + el.dataset.eoDumpTarget + '"]');
+        },
+        querySelectorAll() { return this.children.filter(el => !el.hidden); },
+        insertBefore(el, before) {
+            this.children.splice(this.children.indexOf(el), 1);
+            this.children.splice(this.children.indexOf(before), 0, el);
+        },
+    };
+    const query = runtime.shell.querySelector.bind(runtime.shell);
+    runtime.shell.querySelector = selector => selector === ".eo-dashboard-unload-grid" ? grid : query(selector);
+    runtime.shell.dataset.eoCatalogOrdered = "true";
+    runtime.success({dump_point_ids: [1, 3, 2]});
+    assert.deepEqual(grid.children.map(el => el.dataset.eoDumpTarget), ["1", "2", "3"]);
+    assert.equal(grid.children[2], queue);
+    assert.equal(runtime.dumpInput.value, "1");
+});
+
 test("Saving Face on the phone canonicalizes destination IDs into the persisted green set", async () => {
     const runtime = createRuntime();
 

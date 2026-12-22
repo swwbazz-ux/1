@@ -85,6 +85,23 @@ class DumpPointCatalogForm(CatalogForm):
         fields = ('name',)
         labels = {'name': 'Название точки'}
 
+    def clean_name(self):
+        return ' '.join(self.cleaned_data['name'].split())
+
+    def report_duplicate(self):
+        name = self.cleaned_data.get('name')
+        if not name:
+            return False
+        # SQLite's iexact does not fold Cyrillic. Check the same way on both databases.
+        key = name.casefold()
+        others = DumpPoint.objects.exclude(pk=self.instance.pk).values_list('name', 'is_active')
+        for existing, active in others:
+            if ' '.join(existing.split()).casefold() == key:
+                self.add_error('name', 'Такая запись уже есть в справочнике.' if active else
+                               'Такая точка уже есть в архиве. Верните её в выбор.')
+                return True
+        return False
+
 
 class RockCatalogForm(CatalogForm):
     class Meta:

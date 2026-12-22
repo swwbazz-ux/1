@@ -66,6 +66,11 @@ urlpatterns = [
         dispatcher_catalog_view,
         name='dispatcher_catalog_downtime_edit',
     ),
+    path(
+        'dispatcher/catalog/dump-points/<int:point_id>/',
+        dispatcher_catalog_view, {'section_key': 'dump-points'},
+        name='dispatcher_catalog_dump_point_edit',
+    ),
     path('dispatcher/catalog/<slug:section_key>/', dispatcher_catalog_view, name='dispatcher_catalog_section'),
     path('dispatcher/duty-presence/', background_presence_view, name='dispatcher_duty_presence'),
     path('dispatcher/duty-observations/', observations_view, name='dispatcher_duty_observations'),

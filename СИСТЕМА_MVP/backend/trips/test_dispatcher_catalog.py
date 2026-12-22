@@ -1,13 +1,17 @@
+import json
 from decimal import Decimal
 
 from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from assignments.models import ExcavatorDumpPointSetting, ExcavatorPlacement
 from core.models import OperationalStateEvent
 from downtimes.models import DowntimeEvent, DowntimeReason
 from references.equipment_states import upsert_default_equipment_states
 from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentState, EquipmentType, RockType
+from shifts.models import EmployeeShift
+from trips.models import Trip, TripStatus
 from trips.trip_creation import calculate_trip_volume_and_tonnage
 from users.active_role import ACTIVE_ROLE_CODE_SESSION_KEY, ACTIVE_ROLE_GENERATION_SESSION_KEY
 from users.models import AdminActionLog, ContractorOrganization, Employee, EmployeeAccess, Role
@@ -126,6 +130,142 @@ class DispatcherCatalogTests(TestCase):
         duplicate = self.client.post(self.url('dump-points'), {'name': 'Северный отвал QA'})
         self.assertContains(duplicate, 'Такая запись уже есть в справочнике.')
         self.assertEqual(DumpPoint.objects.filter(name=point.name).count(), 1)
+
+    def test_point_editor_updates_the_shared_reference_and_archives_without_deleting_trips(self):
+        url = self.url('dump-points')
+        point = DumpPoint.objects.create(name='Отвал 1')
+        edit = reverse('dispatcher_catalog_dump_point_edit', args=[point.pk])
+        trip = Trip.objects.create(
+            dump_point=point, actual_dump_point=point, assigned_dump_point=point, status=TripStatus.COMPLETED,
+            rock_type=RockType.objects.create(name='Скала'),
+            truck=Equipment.objects.create(equipment_type=self.truck_type, garage_number='Т-12'),
+            excavator=Equipment.objects.create(equipment_type=self.excavator_type, garage_number='Э-7'),
+        )
+        listing = self.client.get(url, {'q': 'отвал'})
+        self.assertContains(listing, f'{edit}?q=')
+        self.assertNotContains(listing, 'data-catalog-order-form')
+        self.assertContains(self.client.get(edit), 'Убрать из выбора')
+        self.assertRedirects(self.client.post(edit, {'name': ' Отвал  2 ', 'initial_name': point.name}), url)
+        point.refresh_from_db()
+        self.assertEqual(point.name, 'Отвал 2')
+        self.assertContains(self.client.post(url, {'name': 'отвал 2'}), 'Такая запись уже есть')
+        self.assertRedirects(self.client.post(edit, {'initial_name': point.name, 'action': 'remove'}), url)
+        trip.refresh_from_db()
+        self.assertEqual((trip.dump_point_id, trip.actual_dump_point_id, trip.assigned_dump_point_id), (point.pk,) * 3)
+        self.assertFalse(trip.dump_point.is_active)
+        self.assertEqual(trip.status, TripStatus.COMPLETED)
+        archived = self.client.get(url)
+        self.assertNotContains(archived, f'data-catalog-id="{point.pk}"')
+        self.assertContains(archived, 'Убраны из выбора (1)')
+        self.assertContains(self.client.post(url, {'name': 'отвал  2'}), 'уже есть в архиве')
+        self.assertContains(self.client.get(edit), 'Вернуть в выбор')
+        self.assertRedirects(self.client.post(edit, {'initial_name': point.name, 'action': 'restore'}), url)
+        self.assertContains(self.client.get(url), f'data-catalog-id="{point.pk}"')
+        self.assertEqual(AdminActionLog.objects.filter(object_type='DumpPoint', object_id=point.pk).count(), 3)
+        self.assertEqual(OperationalStateEvent.objects.filter(
+            object_type='DumpPoint', object_id=point.pk, event_type='reference_changed',
+        ).count(), 4)
+
+    def test_cannot_change_an_in_flight_destination_or_remove_one_from_a_working_excavator(self):
+        point = DumpPoint.objects.create(name='Отвал')
+        edit = reverse('dispatcher_catalog_dump_point_edit', args=[point.pk])
+        remove = {'initial_name': point.name, 'action': 'remove'}
+        excavator = Equipment.objects.create(equipment_type=self.excavator_type, garage_number='Э-7')
+        placement = ExcavatorPlacement.objects.create(
+            excavator=excavator, zone=ExcavatorPlacement.Zone.ACTIVE, work_dump_point=point,
+        )
+        self.assertContains(self.client.post(edit, remove, follow=True), 'Экскаваторы № Э-7')
+        placement.work_dump_point = None
+        placement.zone = ExcavatorPlacement.Zone.INACTIVE
+        placement.save()
+        setting = ExcavatorDumpPointSetting.objects.create(placement=placement, dump_point=point)
+        EmployeeShift.objects.create(
+            employee=self.dispatcher.employee, shift_type='day', equipment=excavator, opened_at=timezone.now(),
+        )
+        self.assertContains(self.client.post(edit, remove, follow=True), 'Экскаваторы № Э-7')
+        setting.delete()
+        trip = Trip.objects.create(
+            excavator=excavator, truck=Equipment.objects.create(equipment_type=self.truck_type, garage_number='51'),
+            dump_point=point, rock_type=RockType.objects.create(name='Скала'), status=TripStatus.LOADED_WAITING_UNLOAD,
+        )
+        self.assertContains(self.client.post(edit, remove, follow=True), 'самосвалы № 51')
+        self.assertContains(self.client.post(edit, {'initial_name': point.name, 'name': 'ККД'}), 'самосвалы № 51')
+        point.refresh_from_db()
+        trip.refresh_from_db()
+        self.assertTrue(point.is_active)
+        self.assertEqual(point.name, 'Отвал')
+        self.assertEqual(trip.status, TripStatus.LOADED_WAITING_UNLOAD)
+        self.assertEqual(trip.dump_point_id, point.pk)
+
+    def test_point_changes_recheck_permissions_and_do_not_overwrite_newer_edits(self):
+        point = DumpPoint.objects.create(name='Север')
+        edit = reverse('dispatcher_catalog_dump_point_edit', args=[point.pk])
+        data = {'name': 'Юг', 'initial_name': point.name}
+        self.set_session(self.client, self.driver)
+        self.assertEqual(self.client.get(edit).status_code, 403)
+        self.assertEqual(self.client.post(edit, data).status_code, 403)
+        self.set_session(self.client, self.dispatcher)
+        self.assertEqual(self.client.post(edit, {**data, 'action': 'delete'}).status_code, 400)
+        point.name = 'Запад'
+        point.save()
+        self.assertContains(self.client.post(edit, data, follow=True), 'Точка уже изменена')
+        self.assertContains(self.client.post(edit, {**data, 'action': 'remove'}, follow=True), 'Точка уже изменена')
+        point.refresh_from_db()
+        self.assertEqual((point.name, point.is_active), ('Запад', True))
+
+    def test_point_order_is_shared_by_the_dispatcher_and_operator_without_rerouting_trips(self):
+        url = self.url('dump-points')
+        points = [DumpPoint.objects.create(name=label) for label in ('А', 'Б', 'В')]
+        a, b, c = points
+        operator = Employee.objects.create(full_name='Машинист QA', status=Employee.Status.ACTIVE)
+        operator_access = EmployeeAccess.objects.create(
+            employee=operator, role=Role.objects.create(code='excavator_operator', name='Машинист'),
+            status=EmployeeAccess.Status.ACTIVATED, last_login_at=timezone.now(),
+        )
+        cab = Client()
+        self.set_session(cab, operator_access)
+        excavator = Equipment.objects.create(equipment_type=self.excavator_type, model=self.excavator_model, garage_number='Э-7')
+        EmployeeShift.objects.create(employee=operator, shift_type='day', equipment=excavator, opened_at=timezone.now())
+        rock = RockType.objects.create(name='Скала', density='2.5', loosening_factor='1.5')
+        placement = ExcavatorPlacement.objects.create(
+            excavator=excavator, work_rock_type=rock, work_dump_point=a, transport_distance_km='2.50',
+        )
+        for n, point in enumerate((a, c)):
+            ExcavatorDumpPointSetting.objects.create(
+                placement=placement, dump_point=point, transport_distance_km=('2.50', '4.00')[n], position=n,
+            )
+        previous = [a.pk, b.pk, c.pk]
+        ordered = [c.pk, a.pk, b.pk]
+        data = {'action': 'reorder', 'moved': c.pk, 'previous': previous, 'ordered': ordered}
+        self.assertEqual(self.client.post(url + '?q=А', data).status_code, 400)
+        self.assertEqual(cab.post(url, data).status_code, 403)
+        self.assertEqual(self.client.post(url, {**data, 'ordered': [c.pk, b.pk, a.pk]}).status_code, 400)
+        self.assertEqual(self.client.post(url, data).json(), {'ok': True})
+        self.assertEqual(self.client.post(url, data).status_code, 409)
+        self.assertEqual(OperationalStateEvent.objects.filter(reason='DumpPoint:reorder').count(), 1)
+        self.assertEqual([row.point_id for row in self.client.get(url).context['rows']], ordered)
+        screen = cab.get(reverse('excavator_work'))
+        self.assertEqual([card['point'].pk for card in screen.context['dump_choice_cards']], ordered)
+        self.assertEqual([card['point'].pk for card in screen.context['dump_cards']], [c.pk, a.pk])
+        self.assertEqual(screen.context['default_dump_point'], a.pk)
+        response = cab.post(reverse('excavator_work_settings'), data=json.dumps({
+            'client_action_id': 'dump-button-order', 'rock_type_id': rock.pk,
+            'dump_point_ids': [c.pk, a.pk], 'loading_horizon': '135', 'loading_block': '253',
+        }), content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        placement.refresh_from_db()
+        self.assertEqual(placement.work_dump_point_id, a.pk)
+        self.assertEqual(placement.transport_distance_km, Decimal('2.50'))
+        self.assertEqual(list(placement.dump_point_settings.values_list('dump_point_id', 'transport_distance_km')),
+                         [(a.pk, Decimal('2.50')), (c.pk, Decimal('4.00'))])
+        edit = reverse('dispatcher_catalog_dump_point_edit', args=[b.pk])
+        self.client.post(edit, {'name': 'Б 2', 'initial_name': b.name})
+        self.client.post(edit, {'action': 'remove', 'initial_name': 'Б 2'})
+        self.assertEqual([row.point_id for row in self.client.get(url).context['rows']], [c.pk, a.pk])
+        self.client.post(edit, {'action': 'restore', 'initial_name': 'Б 2'})
+        self.client.post(url, {'name': 'А 2'})
+        screen = cab.get(reverse('excavator_work'))
+        self.assertEqual([card['name'] for card in screen.context['dump_choice_cards']], ['В', 'А', 'Б 2', 'А 2'])
 
     def test_edit_remove_and_restore_keep_recorded_downtime_and_notify_workplaces(self):
         reason = DowntimeReason.objects.create(name='Осмотр QA', show_for_truck_driver=True)

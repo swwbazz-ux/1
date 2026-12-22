@@ -1,12 +1,14 @@
 (() => {
-    const preview = document.querySelector("[data-downtime-preview]");
+    // У точек и простоев одна механика выбора, предпросмотра и перестановки.
+    const preview = document.querySelector("[data-downtime-preview], [data-point-preview]");
     if (!preview) return;
 
-    const editor = document.querySelector("[data-downtime-preview-editor]");
-    const draft = preview.querySelector("[data-downtime-draft]");
-    const edited = preview.querySelector("[data-downtime-editing]");
+    const points = preview.hasAttribute("data-point-preview");
+    const editor = document.querySelector("[data-downtime-preview-editor], [data-point-editor]");
+    const draft = preview.querySelector("[data-catalog-draft]");
+    const edited = preview.querySelector("[data-catalog-editing]");
     const sample = draft || edited;
-    const list = preview.querySelector("[data-downtime-order-list]");
+    const list = preview.querySelector("[data-catalog-order-list]");
     const switcher = preview.querySelector("[data-downtime-preview-switch]");
     if (editor && sample) {
         if (switcher) {
@@ -49,15 +51,20 @@
                 }
             });
         }
-        const label = sample.querySelector("[data-downtime-label]");
+        const label = sample.querySelector("[data-catalog-label]");
         const savedLabel = label.textContent;
         const savedTone = sample.dataset.tone || "gray";
         const updateSample = () => {
             const wasHidden = draft?.hidden;
             const text = editor.elements.short_label?.value.trim() || editor.elements.name.value.trim();
-            const color = editor.querySelector(".downtime-state-choice input:checked + span i")?.dataset.tone;
             label.textContent = text || savedLabel;
-            sample.dataset.tone = color || savedTone;
+            if (points) {
+                sample.classList.toggle("is-dump-pending", !!text && text !== savedLabel);
+                sample.title = label.textContent;
+            } else {
+                const color = editor.querySelector(".downtime-state-choice input:checked + span i")?.dataset.tone;
+                sample.dataset.tone = color || savedTone;
+            }
             if (draft) {
                 draft.hidden = !text;
                 if (wasHidden && !draft.hidden) list.scrollTop = list.scrollHeight;
@@ -67,12 +74,13 @@
         updateSample();
     }
 
-    const form = preview.querySelector("[data-downtime-order-form]");
+    const form = preview.querySelector("[data-catalog-order-form]");
     if (!form) return;
-    const notice = preview.querySelector("[data-downtime-order-status]");
-    const items = () => Array.from(list.querySelectorAll("[data-downtime-id]"));
+    const notice = preview.querySelector("[data-catalog-order-status]");
+    const items = () => Array.from(list.querySelectorAll("[data-catalog-id]"));
     let dragged = null;
     let saving = false;
+    const locked = () => document.body.dataset.appContractLocked === "true" || window.isAppRoleReadonly?.();
 
     function showStatus(message, failed = false) {
         notice.hidden = false;
@@ -85,15 +93,15 @@
     }
 
     async function move(source, target) {
-        if (saving || !source || !target || source === target) return;
+        if (saving || locked() || !source || !target || source === target) return;
         const previous = items();
         const next = previous.filter(item => item !== source);
         next.splice(previous.indexOf(target), 0, source);
         const data = new FormData(form);
         data.set("action", "reorder");
-        data.set("moved", source.dataset.downtimeId);
-        previous.forEach(item => data.append("previous", item.dataset.downtimeId));
-        next.forEach(item => data.append("ordered", item.dataset.downtimeId));
+        data.set("moved", source.dataset.catalogId);
+        previous.forEach(item => data.append("previous", item.dataset.catalogId));
+        next.forEach(item => data.append("ordered", item.dataset.catalogId));
 
         saving = true;
         list.setAttribute("aria-busy", "true");
@@ -107,7 +115,10 @@
             }
             const restoreFocus = document.activeElement === source;
             next.forEach(item => list.insertBefore(item, draft));
-            if (restoreFocus) source.focus({preventScroll: true});
+            if (restoreFocus) {
+                source.focus({preventScroll: true});
+                source.scrollIntoView({block: "nearest"});
+            }
             showStatus("Порядок кнопок сохранён.");
         } catch {
             showStatus("Не удалось подтвердить сохранение. Проверьте связь и откройте раздел заново.", true);
@@ -118,19 +129,22 @@
     }
 
     list.addEventListener("dragstart", event => {
-        dragged = event.target.closest("[data-downtime-id]");
-        if (!dragged || saving) {
+        dragged = event.target.closest("[data-catalog-id]");
+        if (!dragged || saving || locked()) {
             event.preventDefault();
             dragged = null;
             return;
         }
         dragged.classList.add("is-dragging-reason");
         event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("text/plain", dragged.dataset.downtimeId);
+        event.dataTransfer.setData("text/plain", dragged.dataset.catalogId);
     });
     list.addEventListener("dragover", event => {
-        const target = event.target.closest("[data-downtime-id]");
-        if (!dragged || !target || target === dragged) return;
+        const target = event.target.closest("[data-catalog-id]");
+        if (!dragged || !target || target === dragged) {
+            clearDropTarget();
+            return;
+        }
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
         clearDropTarget();
@@ -143,7 +157,7 @@
         if (!dragged) return;
         event.preventDefault();
         clearDropTarget();
-        move(dragged, event.target.closest("[data-downtime-id]"));
+        move(dragged, event.target.closest("[data-catalog-id]"));
     });
     list.addEventListener("dragend", () => {
         dragged?.classList.remove("is-dragging-reason");
@@ -151,10 +165,13 @@
         clearDropTarget();
     });
     list.addEventListener("keydown", event => {
-        if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-        const current = event.target.closest("[data-downtime-id]");
+        if (!event.altKey) return;
+        const shift = points
+            ? {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2}[event.key]
+            : {ArrowUp: -1, ArrowDown: 1}[event.key];
+        if (!shift) return;
+        const current = event.target.closest("[data-catalog-id]");
         if (!current) return;
-        const shift = event.key === "ArrowUp" ? -1 : 1;
         const buttons = items();
         event.preventDefault();
         move(current, buttons[buttons.indexOf(current) + shift]);

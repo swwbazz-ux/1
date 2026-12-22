@@ -45,7 +45,8 @@ test("dispatcher keeps live handlers and the connection indicator never tracks p
 test("dispatcher refreshes existing result lists without replacing the editor", () => {
     for (const [uri, marker] of [
         ["/dispatcher/catalog/excavators/", ".dispatcher-catalog-list"],
-        ["/dispatcher/catalog/downtimes/driver/", "[data-downtime-order-list]"],
+        ["/dispatcher/catalog/downtimes/driver/", "[data-catalog-order-list]"],
+        ["/dispatcher/catalog/dump-points/", "[data-catalog-order-list]"],
         ["/reports/templates/", ".table-wrap"],
         ["/reports/volume/", ".management-linked-report-content"],
         ["/dispatcher/shift-log/", ".dispatcher-analytics-grid"],

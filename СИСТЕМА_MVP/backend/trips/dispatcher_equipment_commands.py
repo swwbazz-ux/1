@@ -5,6 +5,7 @@ from django.http import JsonResponse
 
 from assignments.models import ExcavatorPlacement
 from core.models import bump_operational_state, lock_production_state
+from references.dump_point_order import dump_point_positions, order_dump_points
 from references.models import DumpPoint, Equipment, RockType
 from .loading_source import resolve_loading_point
 from .dispatcher_duty import log_dispatcher_action
@@ -103,8 +104,10 @@ def execute_dispatcher_equipment_settings(
             loading_point_ref=loading_point_ref,
             destination_settings=destinations,
         )
-        settings = build_settings(equipment, placement, rock_types=RockType.objects.filter(is_active=True).order_by('name'),
-                                  dump_points=DumpPoint.objects.filter(is_active=True).order_by('name'))
+        settings = build_settings(
+            equipment, placement, rock_types=RockType.objects.filter(is_active=True).order_by('name'),
+            dump_points=order_dump_points(DumpPoint.objects.filter(is_active=True), dump_point_positions()),
+        )
         if access.role.code == 'dispatcher':
             after = duty_settings_summary(settings, rock_type)
             log_dispatcher_action(

@@ -61,6 +61,7 @@ from downtimes.driver_workflow import (
     driver_downtime_flow,
 )
 from downtimes.models import DowntimeEvent, DowntimeReason
+from references.dump_point_order import dump_point_positions, order_dump_points
 from references.equipment_states import DEFAULT_EQUIPMENT_STATES
 from references.models import DumpPoint, Equipment, EquipmentState, RockType, TruckCapacityRule
 from references.rock_catalog import OBSOLETE_ROCK_NAMES
@@ -636,7 +637,7 @@ EXCAVATOR_SERVICE_WORKER_JS = r"""
 const APP_CONTRACT_VERSION = "pwa-contract-v1";
 const ROLE_CODE = "excavator_operator";
 const CACHE_PREFIX = "excavator-mobile-shell-";
-const CACHE_NAME = "excavator-mobile-shell-v306";
+const CACHE_NAME = "excavator-mobile-shell-v307";
 const APP_SHELL_URL = "/excavator/work/";
 const MANIFEST_URL = "/excavator.webmanifest";
 const PRIVACY_POLICY_PATH = "/company/privacy/";
@@ -646,38 +647,38 @@ const CORE_ASSETS = [
   PRIVACY_POLICY_URL,
   "/static/portal/css/portal-shell-v5.css?v=7",
   "/static/portal/js/portal-shell-v5.js",
-  "/static/js/realtime-client.js?v=__STATIC_ASSET_RELEASE__-excavator-mobile-shell-v306",
+  "/static/js/realtime-client.js?v=__STATIC_ASSET_RELEASE__-excavator-mobile-shell-v307",
   "/static/js/role-readonly.js",
   "/static/css/app.css?v=__STATIC_ASSET_RELEASE__",
   "/static/css/excavator-manual-loading-v1.css?v=4",
-  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v306",
-  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v306",
-  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v306",
-  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v306",
-  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v306",
-  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v306",
-  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v306",
+  "/static/css/excavator-work-v55.css?v=excavator-mobile-shell-v307",
+  "/static/css/excavator-work-v55-final.css?v=excavator-mobile-shell-v307",
+  "/static/css/excavator-work-v55-shift.css?v=excavator-mobile-shell-v307",
+  "/static/css/mobile-shift-unified-v1.css?v=excavator-mobile-shell-v307",
+  "/static/css/mobile-face-unified-v1.css?v=excavator-mobile-shell-v307",
+  "/static/css/mobile-downtime-unified-v1.css?v=excavator-mobile-shell-v307",
+  "/static/css/excavator-hourly-report-v1.css?v=excavator-mobile-shell-v307",
   "/static/css/mobile-role-login-v1.css",
-  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v306",
-  "/static/js/excavator-live-v1.js?v=excavator-mobile-shell-v306",
-  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v306",
+  "/static/js/mobile-shift-unified-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/mobile-operational-sounds-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-haptics-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-native-push-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-hourly-report-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-field-outbox-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-local-shift-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-free-bucket-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/equipment-label-fit-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-truck-number-fit-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-dashboard-drag-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-dump-return-swipe-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-downtime-edge-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-work-feedback-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-work-runtime-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-work-screen-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-work-pwa-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-work-boot-v1.js?v=excavator-mobile-shell-v307",
+  "/static/js/excavator-live-v1.js?v=excavator-mobile-shell-v307",
+  "/static/css/excavator-free-bucket-v1.css?v=excavator-mobile-shell-v307",
   "/static/css/excavator-offline-v1.css?v=1",
   "/static/css/native-app-update-v1.css",
   "/static/favicon.ico",
@@ -1121,7 +1122,7 @@ def dispatcher_excavator_settings(equipment, placement, *, rock_types, dump_poin
     if not equipment or equipment.equipment_type.name != 'Экскаватор':
         return None
     destination_rows = excavator_configured_destinations(placement)
-    if not destination_rows and placement and placement.work_dump_point_id:
+    if not destination_rows and placement and placement.work_dump_point_id and placement.work_dump_point.is_active:
         destination_rows = [{
             'dump_point': placement.work_dump_point,
             'transport_distance_km': placement.transport_distance_km,
@@ -2475,7 +2476,7 @@ def build_dispatcher_dashboard_context(
         )
     }
     dispatcher_rock_types = list(RockType.objects.filter(is_active=True).order_by('name'))
-    dispatcher_dump_points = list(DumpPoint.objects.filter(is_active=True).order_by('name'))
+    dispatcher_dump_points = order_dump_points(DumpPoint.objects.filter(is_active=True), dump_point_positions())
     manual_trip_excavators = None
     if requested_equipment_card_ids and not tablet_master and not is_mining_master_reporting_period:
         manual_trip_excavators = [
@@ -4214,6 +4215,12 @@ def parse_excavator_operator_destinations(payload, dump_point_queryset, placemen
             'transport_distance_km': distance_by_dump_id.get(dump_point.id),
         })
         seen_dump_ids.add(dump_id)
+    # Мобильный экран отправляет выбранные ID в порядке кнопок. После
+    # перестановки в справочнике обычная правка породы не должна менять
+    # основную точку и плечо. Явный список маршрутов сохраняет свой порядок.
+    if len(destinations) > 1 and not payload.get('destinations') and distance_by_dump_id and dump_point_positions():
+        existing = {pk: index for index, pk in enumerate(distance_by_dump_id)}
+        destinations.sort(key=lambda row: existing.get(row['dump_point'].pk, len(existing)))
     return destinations
 
 
@@ -6384,8 +6391,15 @@ def excavator_work_view(request):
         dump_points,
         distance_values=work_settings['destination_distance_values'],
     )
+    positions = dump_point_positions()
+    choices = order_dump_points(work_settings['dump_point_choices'], positions)
+    if positions:
+        # Меняем только показ. Признак основной точки, плечо, рейсы и
+        # очередь остаются у исходных карточек.
+        index_by_id = {point.pk: index for index, point in enumerate(choices)}
+        dump_cards.sort(key=lambda card: index_by_id[card['point'].pk])
     dump_choice_cards = build_excavator_dump_cards(
-        work_settings['dump_point_choices'],
+        choices,
         selected_ids=work_settings['selected_dump_point_ids'],
         persisted_ids=work_settings['persisted_dump_point_ids'],
         distance_values=work_settings['destination_distance_values'],
@@ -6761,6 +6775,7 @@ def excavator_work_view(request):
             'truck_detail_cards': truck_detail_cards,
             'dump_cards': dump_cards,
             'dump_choice_cards': dump_choice_cards,
+            'dump_catalog_ordered': bool(positions),
             'rock_choices': rock_choices,
             'has_applied_settings': work_settings['has_applied_settings'],
             'default_rock': default_rock,
