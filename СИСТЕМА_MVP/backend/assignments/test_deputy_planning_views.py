@@ -227,7 +227,7 @@ class DeputyPlanningViewTests(TestCase):
         data = BytesIO()
         build_deputy_crew_plan_workbook(old, actor=self.deputy).save(data)
         sheet = load_workbook(BytesIO(data.getvalue())).active
-        self.assertEqual(sheet['D4'].value, 'Входящий Т.В.\nСтажёр:\nСвободный Т.В.')
+        self.assertEqual(sheet['D4'].value, 'Входящий Т.В.\nСтажёр: Свободный Т.В.')
         Equipment.objects.filter(pk=self.truck_2.pk).update(is_in_repair=False)
         preview = self._upload_previous_watch(board, data.getvalue())
         self.assertEqual(preview.status_code, 200, preview.content)
@@ -3167,12 +3167,16 @@ class DeputyPlanningViewTests(TestCase):
                 rows = list(sheet.iter_rows(min_row=3, values_only=True))
                 self.assertEqual([row[:2] for row in rows], [
                     ('Самосвал БелАЗ', '2'), ('Самосвал БелАЗ', '3'), ('Самосвал БелАЗ', '10'),
-                    ('Самосвал NHL\nВ РЕМОНТЕ', '1'), ('Самосвал NHL', '11'),
+                    ('Самосвал NHL · ремонт', '1'), ('Самосвал NHL', '11'),
                     ('Самосвал', '4'), ('Самосвал', '5'), ('Самосвал', '6'),
                 ])
-                self.assertEqual(sheet['A6'].border.top.style, 'medium')
-                self.assertEqual(sheet['A7'].border.top.style, 'thin')
-                self.assertEqual(sheet['A6'].fill.fgColor.rgb, 'FFFFE680')
+                for i in range(3, 11):
+                    for cell in sheet[i]:
+                        self.assertEqual(cell.border.top.style, 'medium' if i in (3, 6, 7, 8) else 'thin')
+                        self.assertEqual(cell.border.bottom.style, 'medium' if i in (5, 6, 7, 10) else 'thin')
+                        self.assertEqual(cell.border.left.style, 'medium' if cell.column == 1 else 'thin')
+                        self.assertEqual(cell.border.right.style, 'medium' if cell.column == 4 else 'thin')
+                self.assertEqual(sheet['A6'].fill.fgColor.rgb, 'FFFFF1C4')
                 grouped, _ = read_crew_excel(content, allow_export=True)
                 self.assertEqual([(r.number, r.shift, r.value) for r in grouped['driver']], [
                     ('10', 'day', 'Иванов С.П.'), ('1', 'night', 'Заместитель Н.У.'),
@@ -3444,6 +3448,28 @@ class DeputyPlanningViewTests(TestCase):
             ('driver', '10', 'day'), ('excavator_operator', '01', 'night'),
         ])
 
+    def test_previous_watch_keeps_paired_and_secondary_only_seats_from_both_print_layouts(self):
+        from .crew_excel_import import read_crew_excel
+        from .housing_crew_excel import _exported_people
+
+        for repair, assistant, trainee in (
+            (' · ремонт', 'Помощник: ', 'Стажёр: '),
+            ('\nВ РЕМОНТЕ', 'Помощник машиниста:\n', 'Стажёр:\n'),
+        ):
+            with self.subTest(repair=repair):
+                workbook = Workbook()
+                sheet = workbook.active
+                sheet.title = 'Расстановка'
+                sheet.append([production_work_date()])
+                sheet.append(['Вид техники', '№', 'День', 'Ночь'])
+                sheet.append(['Экскаватор' + repair, '2', 'Иванов И.И.\n' + assistant + 'Петров П.П.', None])
+                sheet.append(['Тягач', '53', None, trainee + 'Сидоров С.С.'])
+                data = BytesIO()
+                workbook.save(data)
+                groups, _ = read_crew_excel(data.getvalue(), allow_export=True)
+                self.assertEqual(_exported_people(groups['excavator_operator'][0].value), ['Иванов И.И.', 'Петров П.П.'])
+                self.assertEqual(_exported_people(groups['crew_tractor'][0].value), ['', 'Сидоров С.С.'])
+
     def test_previous_watch_import_keeps_single_category_export_compatibility(self):
         from .crew_excel_import import read_crew_excel
 
@@ -3500,23 +3526,26 @@ class DeputyPlanningViewTests(TestCase):
                 self.assertFalse(sheet.page_setup.blackAndWhite)
                 self.assertEqual(sheet.max_row, 5 if include else 4)
                 truck = 4 if include else 3
-                self.assertEqual(sheet[f'A{truck}'].value, 'Самосвал БелАЗ\nВ РЕМОНТЕ')
+                self.assertEqual(sheet[f'A{truck}'].value, 'Самосвал БелАЗ · ремонт')
                 self.assertEqual(sheet[f'C{truck}'].value, 'Иванов С.П.')
                 self.assertIsNone(sheet[f'D{truck}'].value)
-                self.assertTrue(sheet[f'A{truck}'].font.bold)
+                self.assertFalse(sheet[f'A{truck}'].font.bold)
+                self.assertTrue(sheet[f'A{truck}'].alignment.shrinkToFit)
                 self.assertTrue(sheet[f'B{truck}'].font.bold)
                 self.assertTrue(sheet[f'B{truck + 1}'].font.bold)
                 self.assertFalse(sheet[f'A{truck + 1}'].font.bold)
-                self.assertEqual(sheet.page_setup.fitToHeight, 2)
-                self.assertEqual(sheet.row_dimensions[truck].height, 28.5)
-                self.assertEqual(sheet.row_dimensions[truck + 1].height, 14.25)
+                self.assertEqual(sheet.page_setup.fitToHeight, 1)
+                self.assertEqual(sheet.row_dimensions[truck].height, sheet.row_dimensions[truck + 1].height)
                 for cell in sheet[truck]:
                     self.assertEqual(cell.fill.patternType, 'solid')
-                    self.assertEqual(cell.fill.fgColor.rgb, 'FFFFE680')
+                    self.assertEqual(cell.fill.fgColor.rgb, 'FFFFF1C4')
                 self.assertTrue(all(not cell.fill.patternType for cell in sheet[truck + 1]))
                 if include:
                     self.assertEqual(sheet['B3'].value, contractor.garage_number)
-                    self.assertEqual(sheet['A3'].value, 'Экскаватор\nВ РЕМОНТЕ')
+                    self.assertEqual(sheet['A3'].value, 'Экскаватор · ремонт')
+                    for cell in sheet[3]:
+                        self.assertEqual(cell.border.top.style, 'medium')
+                        self.assertEqual(cell.border.bottom.style, 'medium')
                 records, _ = read_crew_excel(response.content, allow_export=True)
                 self.assertEqual([(s.number, s.value, s.shift) for s in records['driver']],
                                  [(self.truck_1.garage_number, 'Иванов С.П.', 'day')])
@@ -3558,7 +3587,7 @@ class DeputyPlanningViewTests(TestCase):
             for cell in row:
                 self.assertIsNone(cell.fill.patternType)
                 self.assertEqual(cell.font.name, 'Times New Roman')
-                self.assertEqual(cell.border.bottom.style, 'thin')
+                self.assertEqual(cell.border.bottom.style, 'medium' if cell.row >= 3 else 'thin')
         self.assertEqual(workbook.properties.contentStatus, 'Черновик')
         rows_by_equipment = {
             sheet.cell(row_index, 2).value: row_index
@@ -3571,10 +3600,10 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(sheet.page_setup.paperSize, 9)
         self.assertEqual(sheet.page_setup.fitToWidth, 1)
         self.assertTrue(sheet.sheet_properties.pageSetUpPr.fitToPage)
-        self.assertEqual(sheet.page_setup.fitToHeight, 2)
+        self.assertEqual(sheet.page_setup.fitToHeight, 1)
         self.assertEqual(sheet.freeze_panes, 'C3')
         self.assertEqual(sheet.print_title_rows, '$1:$2')
-        self.assertIn('$A$1:$D$', str(sheet.print_area))
+        self.assertEqual(sheet.print_area, "'Расстановка'!$A$3:$D$3,'Расстановка'!$A$4:$D$4")
         self.assertIsNone(sheet.oddFooter.center.text)
 
     def test_excel_duplex_keeps_a_full_fleet_readable_without_dropping_seats(self):
@@ -3594,16 +3623,80 @@ class DeputyPlanningViewTests(TestCase):
             sheet = build_deputy_crew_plan_workbook(plan, actor=self.deputy).active
 
         self.assertEqual(sheet.max_row, len(rows) + 2)
-        self.assertEqual(sheet['D85'].value, rows[-1]['night'])
-        self.assertEqual(sheet['D85'].font.sz, 11)
-        self.assertEqual(sheet.row_dimensions[85].height, 42.75)
+        self.assertEqual(sheet['D85'].value, 'Петров П.П.\nПомощник: Сидоров С.С.')
+        self.assertEqual(sheet['D85'].font.sz, 13)
+        self.assertAlmostEqual(sheet.row_dimensions[85].height, 2 * sheet.row_dimensions[15].height, delta=1.5)
         self.assertGreater(sheet.row_dimensions[14].height, sheet.row_dimensions[15].height)
-        # Both sets of titles must fit, without relying on shrinking the text.
+        self._assert_balanced_crew_pages(sheet)
+
+    def _assert_balanced_crew_pages(self, sheet):
+        from openpyxl.utils import range_boundaries
+
+        areas = [range_boundaries(area.split('!')[1]) for area in sheet.print_area.split(',')]
+        self.assertEqual(len(areas), 2)
+        split = areas[0][3]
+        self.assertEqual(areas, [(1, 3, 4, split), (1, split + 1, 4, sheet.max_row)])
+        self.assertEqual(sheet.print_title_rows, '$1:$2')
+        self.assertTrue(sheet.sheet_properties.pageSetUpPr.fitToPage)
+        self.assertEqual((sheet.page_setup.fitToWidth, sheet.page_setup.fitToHeight), (1, 1))
         margins = sheet.page_margins
         page_height = (297 / 25.4 - margins.top - margins.bottom) * 72
         titles = sheet.row_dimensions[1].height + sheet.row_dimensions[2].height
-        body = sum(sheet.row_dimensions[i].height for i in range(3, sheet.max_row + 1))
-        self.assertLessEqual(body + 2 * titles, 2 * page_height)
+        heights = []
+        for _, start, _, end in areas:
+            self.assertTrue(all(c.border.top.style == 'medium' for c in sheet[start]))
+            self.assertTrue(all(c.border.bottom.style == 'medium' for c in sheet[end]))
+            height = titles + sum(sheet.row_dimensions[i].height for i in range(start, end + 1))
+            self.assertAlmostEqual(height, page_height, delta=page_height * .012)
+            heights.append(height)
+        self.assertAlmostEqual(*heights, delta=.75)
+        return split
+
+    def test_duplex_print_balances_line_counts_instead_of_machine_counts(self):
+        from .deputy_views import build_deputy_crew_plan_workbook
+
+        rows = [dict(type='Самосвал БелАЗ', number=str(n), day='Иванов И.И.', night='', repair=n % 3 == 0)
+                for n in range(81)]
+        for row in rows[:27]:
+            row['day'] += '\nСтажёр:\nПетров П.П.'
+        with patch('assignments.deputy_views._crew_export_rows', return_value=rows):
+            sheet = build_deputy_crew_plan_workbook(self.create_draft(), actor=self.deputy).active
+        # 27 paired crews occupy as much space as 54 drivers on their own.
+        self.assertEqual(self._assert_balanced_crew_pages(sheet), 29)
+        self.assertEqual(sheet['B29'].value, '26')
+        self.assertEqual(sheet['B30'].value, '27')
+
+    def test_duplex_full_day_and_night_crews_round_trip_in_both_roles(self):
+        from .crew_excel_import import read_crew_excel
+        from .deputy_views import build_deputy_crew_plan_workbook
+        from .housing_crew_excel import _exported_people
+
+        rows = []
+        for n in range(81):
+            role = 'Помощник машиниста' if n < 8 else 'Стажёр'
+            rows.append(dict(
+                type='Экскаватор' if n < 8 else 'Самосвал БелАЗ', number=str(n + 1), repair=n % 4 == 0,
+                day=f'Иванов И.И.\n{role}:\nСидоров С.С.', night=f'Фомин Ф.Ф.\n{role}:\nОрлов О.О.',
+            ))
+        rows[-1]['day'] = 'Константиновский К.К.\nСтажёр:\nАлександровский-Преображенский А.А.'
+        data = BytesIO()
+        with patch('assignments.deputy_views._crew_export_rows', return_value=rows):
+            build_deputy_crew_plan_workbook(self.create_draft(), actor=self.deputy).save(data)
+        sheet = load_workbook(BytesIO(data.getvalue())).active
+        self._assert_balanced_crew_pages(sheet)
+        self.assertEqual(sheet['C3'].value, 'Иванов И.И. · Помощник: Сидоров С.С.')
+        self.assertIn(' · Стажёр: ', sheet['D11'].value)
+        self.assertTrue(sheet['C3'].alignment.shrinkToFit)
+        self.assertGreaterEqual(sheet['C3'].font.sz, 10)
+        self.assertTrue(sheet['C83'].alignment.wrap_text)
+        self.assertGreater(sheet.row_dimensions[83].height, sheet.row_dimensions[82].height)
+        groups, _ = read_crew_excel(data.getvalue(), allow_export=True)
+        self.assertEqual(set(groups), {'excavator_operator', 'driver'})
+        records = [record for group in groups.values() for record in group]
+        self.assertEqual(len(records), 162)
+        for record in records:
+            original = rows[int(record.number) - 1][record.shift]
+            self.assertEqual(_exported_people(record.value), _exported_people(original))
 
     def test_excel_export_never_turns_employee_text_into_formula(self):
         self.driver.full_name = '=HYPERLINK("https://example.invalid";"Открыть")'

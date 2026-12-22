@@ -65,6 +65,8 @@ class DraftSeat:
 def _exported_people(value):
     people = []
     person = ''
+    # A dense printed roster can place a labelled second seat alongside the primary.
+    value = re.sub(r' · (?=(?:Стажёр|Помощник): )', '\n', value)
     for line in value.splitlines():
         line = line.strip()
         if not line or line == 'Специализация отличается' or line.startswith('Бригада '):
@@ -76,6 +78,9 @@ def _exported_people(value):
         elif line in {'Стажёр:', 'Помощник машиниста:', 'Помощник или стажёр:', 'Дополнительный участник:'}:
             people.append(person)
             person = ''
+        elif line.startswith(('Стажёр: ', 'Помощник: ')):
+            people.append(person)
+            person = line.partition(': ')[2].strip()
         else:
             person = '' if line == 'Не назначен' else line
     people.append(person)

@@ -3,6 +3,8 @@ import re
 from datetime import date
 from functools import wraps
 from hashlib import sha256
+from itertools import accumulate
+from textwrap import wrap
 from urllib.parse import quote, urlencode
 
 from django.core import signing
@@ -1328,6 +1330,74 @@ def _crew_export_rows(plan, *, include_contractors=False):
             }
 
 
+def _crew_print_seat(value):
+    # MAX still consumes the original seat labels.
+    return value.replace('Помощник машиниста:\n', 'Помощник: ').replace('Стажёр:\n', 'Стажёр: ')
+
+
+def _crew_print_lines(value, width):
+    if ' · ' in value:  # Inline crews use shrink-to-fit instead of wrapping.
+        return 1
+    return sum(len(wrap(line, width)) or 1 for line in value.split('\n'))
+
+
+def _crew_print_layout(sheet, rows):
+    """Balance two A4 print ranges without splitting any machine or changing the data rows."""
+    header = DEPUTY_XLSX_TABLE_HEADER_ROW
+    margins = sheet.page_margins
+    titles = sum(sheet.row_dimensions[i].height for i in range(1, header + 1))
+    # Allow 1% for Excel's rounding of row heights to screen pixels. Each range fits one page.
+    budget = ((297 / 25.4 - margins.top - margins.bottom) * 72 - titles) * 1.01
+    seats = [(_crew_print_seat(row['day']), _crew_print_seat(row['night'])) for row in rows]
+    # If two-line crews would force the print below 10.5 pt, use the spare width first.
+    # Long pairs retain two lines, as do roles other than the two known inline labels.
+    line_spacing = 1.28
+    explicit_lines = sum(max(value.count('\n') + 1 for value in pair) for pair in seats)
+    compact = explicit_lines > len(rows) and explicit_lines * 10.5 * line_spacing > 2 * budget
+    if compact:
+        for i, pair in enumerate(seats):
+            inline = tuple(re.sub(r'\n(?=(?:Стажёр|Помощник): )', ' · ', value) for value in pair)
+            if all(len(value) <= 46 and '\n' not in value for value in inline):
+                seats[i] = inline
+    widths = (20, 6, 37, 37) if compact else (27, 7, 33, 33)
+    for column, width in zip('ABCD', widths):
+        sheet.column_dimensions[column].width = width
+    if not rows:
+        sheet.print_area = f'A1:D{header}'
+        return seats, 13, 0
+
+    # Try half-point sizes, largest first. Smaller Cyrillic text fits more letters per line.
+    for half_points in range(22 if compact else 27, 9, -1):
+        size = half_points / 2
+        width = int(23 * 13.5 / size * widths[2] / 33)
+        lines = [max(_crew_print_lines(value, width) for value in pair) for pair in seats]
+        totals = list(accumulate(lines, initial=0))
+        # Prefer an equipment boundary when two splits fill the pages equally well.
+        split = min(range(1, len(rows)), key=lambda i: (
+            abs(2 * totals[i] - totals[-1]), rows[i - 1]['type'] == rows[i]['type'], -i,
+        ), default=len(rows))
+        page_lines = totals[split], totals[-1] - totals[split]
+        if max(page_lines) * size * line_spacing <= budget:
+            break
+
+    # Repeating title rows are outside BOTH ranges, or Excel budgets for the title twice.
+    areas = []
+    for start, end, count in ((0, split, page_lines[0]), (split, len(rows), page_lines[1])):
+        if not count:
+            continue
+        areas.append(f'A{header + start + 1}:D{header + end}')
+        # Round cumulative positions to whole pixels (0.75 pt), not each row separately.
+        # This avoids losing up to one pixel per row when a print engine rounds down.
+        pixels_per_line = min(42, max(size * line_spacing, budget / count) / .75)
+        previous = 0
+        for i in range(start, end):
+            bottom = round((totals[i + 1] - totals[start]) * pixels_per_line)
+            sheet.row_dimensions[header + i + 1].height = min(409, (bottom - previous) * .75)
+            previous = bottom
+    sheet.print_area = areas
+    return seats, size, split
+
+
 def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     rows = list(_crew_export_rows(plan, include_contractors=include_contractors))
     workbook = Workbook()
@@ -1337,67 +1407,66 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     sheet.title = 'Расстановка'
     sheet.sheet_view.showGridLines = False
     font_name = 'Times New Roman'
-    regular = Font(name=font_name, size=11)
-    bold = Font(name=font_name, size=11, bold=True)
-    centered = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    heading = Font(name=font_name, size=13, bold=True)
+    centered = Alignment(horizontal='center', vertical='center', shrink_to_fit=True)
     names = Alignment(horizontal='left', vertical='center', wrap_text=True, indent=1)
-    thin = Side(style='thin', color='000000')
-    medium = Side(style='medium', color='000000')
+    inline_names = Alignment(horizontal='left', vertical='center', shrink_to_fit=True, indent=1)
+    thin = Side(style='thin', color='929292')
+    medium = Side(style='medium', color='202020')
     table_border = Border(left=thin, right=thin, top=thin, bottom=thin)
-    section_border = Border(left=thin, right=thin, top=medium, bottom=thin)
-    repair_fill = PatternFill('solid', fgColor='FFFFE680')
+    repair_fill = PatternFill('solid', fgColor='FFFFF1C4')
     sheet.merge_cells('A1:C1')
     sheet['A1'] = plan.work_date
     sheet['A1'].number_format = '"Расстановка на "dd.mm.yyyy'
-    sheet['A1'].font = Font(name=font_name, size=13, bold=True)
+    sheet['A1'].font = Font(name=font_name, size=15, bold=True)
     sheet['A1'].alignment = Alignment(horizontal='left', vertical='center')
     sheet['D1'] = business_localtime().replace(tzinfo=None, second=0, microsecond=0)
     sheet['D1'].number_format = '"Выгружено "dd.mm.yyyy" в "hh:mm'
     sheet['D1'].font = Font(name=font_name, size=11, italic=True, color='404040')
     sheet['D1'].alignment = Alignment(horizontal='right', vertical='center')
-    sheet.row_dimensions[1].height = 20
+    sheet.row_dimensions[1].height = 22
 
     for column, header in enumerate(CREW_EXPORT_HEADERS, start=1):
         cell = sheet.cell(DEPUTY_XLSX_TABLE_HEADER_ROW, column, header)
-        cell.font = bold
+        cell.font = heading
         cell.alignment = centered
         cell.border = table_border
-    sheet.row_dimensions[DEPUTY_XLSX_TABLE_HEADER_ROW].height = 18
+    sheet.row_dimensions[DEPUTY_XLSX_TABLE_HEADER_ROW].height = 20
 
     data_start_row = DEPUTY_XLSX_TABLE_HEADER_ROW + 1
-    widths = {'A': 22, 'B': 12, 'C': 36, 'D': 36}
-    previous_category = None
-    for row_index, row in enumerate(rows, start=data_start_row):
+    _portrait_print_setup(sheet, color=any(row['repair'] for row in rows), pages_tall=1)
+    seats, size, split = _crew_print_layout(sheet, rows)
+    regular = Font(name=font_name, size=size)
+    bold = Font(name=font_name, size=size, bold=True)
+    for index, row in enumerate(rows):
+        row_index = index + data_start_row
         category = row['type']
+        first = index in (0, split) or rows[index - 1]['type'] != category
+        last = index + 1 in (split, len(rows)) or rows[index + 1]['type'] != category
         in_repair = row['repair']
         values = (
             category + CREW_REPAIR_SUFFIX if in_repair else category,
-            row['number'], row['day'], row['night'],
+            row['number'], *seats[index],
         )
         for column, value in enumerate(values, start=1):
             cell = sheet.cell(row_index, column, value)
             if in_repair:
                 cell.fill = repair_fill
-            cell.font = bold if column == 2 or (column == 1 and in_repair) else regular
-            cell.alignment = centered if column <= 2 else names
-            cell.border = section_border if category != previous_category else table_border
-        previous_category = category
-        # Times New Roman 11 pt. Count wrapped lines and explicit breaks for repairs and crews.
-        lines = max(
-            sum(max(1, (len(line) + width - 3) // (width - 2)) for line in value.split('\n'))
-            for value, width in zip(values, widths.values())
-        )
-        sheet.row_dimensions[row_index].height = min(409, 14.25 * lines)
+            cell.font = bold if column == 2 else regular
+            if column <= 2:
+                cell.alignment = centered
+            else:
+                cell.alignment = inline_names if ' · ' in value else names
+            cell.border = Border(
+                left=medium if column == 1 else thin, right=medium if column == 4 else thin,
+                top=medium if first else thin, bottom=medium if last else thin,
+            )
 
     last_row = max(DEPUTY_XLSX_TABLE_HEADER_ROW, sheet.max_row)
-    for column, width in widths.items():
-        sheet.column_dimensions[column].width = width
 
     sheet.freeze_panes = f'C{data_start_row}'
     sheet.auto_filter.ref = f'A{DEPUTY_XLSX_TABLE_HEADER_ROW}:D{last_row}'
-    sheet.print_area = f'A1:D{last_row}'
     sheet.print_title_rows = f'1:{DEPUTY_XLSX_TABLE_HEADER_ROW}'
-    _portrait_print_setup(sheet, color=any(row['repair'] for row in rows), pages_tall=2)
     return workbook
 
 

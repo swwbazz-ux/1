@@ -44,7 +44,7 @@ CREW_TRUCK_TYPES = {
     'nhl': 'Самосвал NHL',
     'other': CREW_EXPORT_TYPES['driver'],
 }
-CREW_REPAIR_SUFFIX = '\nВ РЕМОНТЕ'
+CREW_REPAIR_SUFFIX = ' · ремонт'
 CONFIRMATION_SALT = 'deputy-crew-excel-replace'
 EXCEL_CATEGORIES = {
     'самосвал': 'driver', 'экскаватор': 'excavator_operator', 'робот': 'driver',
@@ -258,7 +258,7 @@ def _read_exported_crew_excel(sheet, *, compact):
         if any(cell.data_type == 'f' for cell in cells):
             raise ValidationError(f'Строка {row_number}. Замени формулы готовыми значениями.')
         if compact:
-            label = label.removesuffix(CREW_REPAIR_SUFFIX)
+            label = label.removesuffix(CREW_REPAIR_SUFFIX).removesuffix('\nВ РЕМОНТЕ')
         role = roles.get(label if multi else category)
         if not role:
             raise ValidationError(f'{type_column}{row_number}. Неизвестный вид техники.')
