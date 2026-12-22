@@ -1486,9 +1486,9 @@ def _secondary_crew_rows(plan, deputy, housing, *, for_export=False):
     occupied = []
     for source in _crew_export_plans(plan):
         kind = SECONDARY_SEATS.get(source.role.code)
-        if not kind or not source.pk:
+        if not kind:
             continue
-        slots = list(source.slots.select_related('equipment__equipment_type', 'secondary_employee'))
+        slots = list(source.slots.select_related('equipment__equipment_type', 'secondary_employee')) if source.pk else []
         for seat in crew_export_slots(source, slots):
             if for_export and not _crew_excel_equipment(seat.equipment, source.role.code):
                 continue

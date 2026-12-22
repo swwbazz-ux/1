@@ -512,6 +512,35 @@ def _sync_crew_draft_equipment_slots(plan, *, actor=None, bump_version=True):
     return len(slots) + removed_slot_count + refreshed_count
 
 
+def _carried_secondary_seats(plan, primary_by_slot):
+    """First daily draft only. A newer publication, even an empty one, replaces the old crew."""
+    if (plan.housing_preparation_id or plan.status != CrewPlanStatus.DRAFT
+            or plan.work_date != production_work_date()):
+        return {}
+    from .crew_watch_swap import SWAP_ACTION
+
+    last = CrewPlan.objects.filter(
+        role_id=plan.role_id, status=CrewPlanStatus.PUBLISHED,
+        housing_preparation__isnull=True, work_date__lt=plan.work_date,
+    ).order_by('-work_date', '-revision').first()
+    if not last or not last.published_at or AdminActionLog.objects.filter(
+        action_code=SWAP_ACTION, created_at__gte=last.published_at,
+    ).exists():
+        return {}
+    # A reported operator has no live assignment. Keep the second seat without granting
+    # the operator an assignment. A replacement primary or an expired primary breaks the pair.
+    candidates = {
+        (machine, shift): second
+        for machine, shift, primary, second in last.slots.filter(
+            secondary_employee__is_active=True, secondary_employee__status=Employee.Status.ACTIVE,
+        ).values_list('equipment_id', 'shift_type', 'employee_id', 'secondary_employee_id')
+        if primary_by_slot.get((machine, shift)) == primary
+    }
+    busy = set(primary_by_slot.values())
+    busy.update(crew_bookings_on_other_equipment(plan, candidates.values()))
+    return {key: person for key, person in candidates.items() if person not in busy}
+
+
 def _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, used_employee_ids):
     # Both the board and its read-only export inherit the same people on first open.
     prepared = plan.housing_preparation_id is not None
@@ -544,7 +573,6 @@ def _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, 
         .order_by('-revision')
         .first()
     )
-    baseline_secondary_by_slot = {}
     if published_plan:
         baseline_secondary_by_slot = {
             (equipment_id, shift_type): employee_id
@@ -554,6 +582,8 @@ def _missing_crew_slots(plan, equipment, missing_equipment_ids, existing_slots, 
                 'secondary_employee_id',
             )
         }
+    else:
+        baseline_secondary_by_slot = _carried_secondary_seats(plan, baseline_by_slot)
 
     reported_by_slot = {}
     if published_plan:
@@ -1122,6 +1152,17 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
                 .filter(plan=current_published_plan)
                 .values_list('equipment_id', 'shift_type', 'secondary_employee_id')
             )
+        }
+    elif any(slot.baseline_secondary_employee_id for slot in slots):
+        # Check only inherited seats. Never populate a blank or manually edited draft on publish.
+        primary = {(s.equipment_id, s.shift_type): s.baseline_employee_id for s in slots}
+        carried = _carried_secondary_seats(locked_plan, primary)
+        current_secondary_by_slot = {
+            (s.equipment_id, s.shift_type): (
+                carried.get((s.equipment_id, s.shift_type))
+                if s.secondary_employee_id == s.baseline_secondary_employee_id else s.baseline_secondary_employee_id
+            )
+            for s in slots if s.baseline_secondary_employee_id
         }
     if any(
         current_secondary_by_slot.get((slot.equipment_id, slot.shift_type))

@@ -2403,6 +2403,52 @@ class DeputyPlanningViewTests(TestCase):
         plan.slots.filter(employee=self.driver).update(secondary_employee=trainee)
         return plan, trainee
 
+    def _previous_daily_pair(self):
+        plan, trainee = self._draft_with_trainee()
+        self.publish(plan)
+        published = CrewPlan.objects.get(role=self.driver_role, status=CrewPlanStatus.PUBLISHED)
+        published.work_date -= timedelta(days=1)
+        CrewPlan.objects.filter(role=self.driver_role, work_date=production_work_date()).update(
+            work_date=published.work_date,
+        )
+        return published, trainee
+
+    def test_daily_pair_export_draft_publish_and_manual_removal(self):
+        from .services import crew_export_slots
+        previous, trainee = self._previous_daily_pair()
+        preview = CrewPlan(role=self.driver_role, work_date=production_work_date())
+        projected = crew_export_slots(preview, [])
+        self.assertEqual([s.employee_id for s in projected if s.secondary_employee_id == trainee.pk], [self.driver.pk])
+        from .deputy_views import _secondary_crew_rows
+        self.assertIn(trainee.pk, [r['id'] for r in _secondary_crew_rows(preview, self.deputy, None)])
+        draft = self.create_draft()
+        seat = draft.slots.get(secondary_employee=trainee)
+        self.assertEqual(seat.baseline_secondary_employee_id, trainee.pk)
+        self.publish(draft)
+        draft = self.create_draft()
+        draft.slots.filter(secondary_employee=trainee).update(secondary_employee=None)
+        self.assertFalse(self.create_draft().slots.filter(secondary_employee=trainee).exists())
+        self.publish(draft)
+        self.assertFalse(self.create_draft().slots.filter(secondary_employee=trainee).exists())
+
+    def test_daily_pair_does_not_cross_handover(self):
+        from users.models import AdminActionLog
+        from .crew_watch_swap import SWAP_ACTION
+        previous, trainee = self._previous_daily_pair()
+        AdminActionLog.objects.create(action_code=SWAP_ACTION, actor=self.deputy, action='Передача')
+        self.assertFalse(self.create_draft().slots.filter(secondary_employee=trainee).exists())
+
+    def test_daily_pair_expired_primary_and_reported_operator(self):
+        from .services import crew_export_slots
+        previous, trainee = self._previous_daily_pair()
+        EquipmentAssignment.objects.filter(employee=self.driver).update(ended_at=timezone.now())
+        preview = CrewPlan(role=self.driver_role, work_date=production_work_date())
+        self.assertFalse(any(s.secondary_employee_id for s in crew_export_slots(preview, [])))
+        previous.slots.filter(secondary_employee=trainee).update(employee=None, reported_employee=self.driver)
+        seat = self.create_draft().slots.get(secondary_employee=trainee)
+        self.assertIsNone(seat.employee_id)
+        self.assertFalse(EquipmentAssignment.objects.filter(employee=self.driver, ended_at=None).exists())
+
     def test_partner_access_on_publication(self):
         from users.models import AdminActionLog
         plan, trainee = self._draft_with_trainee()
