@@ -23,6 +23,7 @@ from openpyxl.worksheet.page import PageMargins
 
 from core.production_time import business_localtime, production_day_bounds
 from references.models import Equipment
+from shifts.equipment_plan_groups import equipment_is_belaz_truck, equipment_is_nhl_truck
 from shifts.watch_shift_changes import watch_shift_changes_for_display
 from shifts.models import WatchPeriod
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
@@ -64,6 +65,7 @@ from .crew_excel_import import (
     CREW_EXPORT_HEADERS,
     CREW_EXPORT_TYPES,
     CREW_REPAIR_SUFFIX,
+    CREW_TRUCK_TYPES,
     CrewExcelSheetChoiceRequired,
     DraftConfirmationRequired,
     EmployeeChoiceRequired,
@@ -412,8 +414,8 @@ def deputy_access_from_request(request, *, watch_required=True):
     return access
 
 
-def _employee_short_name(employee):
-    parts = (employee.full_name or '').split()
+def _employee_short_name(full_name):
+    parts = (full_name or '').split()
     if not parts:
         return ''
     initials = ''.join(f'{part[0].upper()}.' for part in parts[1:3] if part)
@@ -487,7 +489,7 @@ def _employee_payload(employee, *, brigades, profiles, newcomers=None, presence=
         **({'newcomer': newcomers[employee.pk]} if newcomers and newcomers.get(employee.pk) else {}),
         'id': employee.id,
         'full_name': employee.full_name or '',
-        'short_name': _employee_short_name(employee),
+        'short_name': _employee_short_name(employee.full_name),
         'position_label': (
             employee.personnel_position.name
             if getattr(employee, 'personnel_position_id', None)
@@ -656,6 +658,16 @@ def _crew_excel_equipment(equipment, role_code, *, include_contractors=False):
     if role_code == 'driver':
         return number not in {'ТЕСТ1', 'TEST1', 'САМОСВАЛТЕСТ1'}
     return True
+
+
+def _crew_excel_type(role_code, equipment):
+    if role_code != 'driver':
+        return CREW_EXPORT_TYPES[role_code]
+    belaz = equipment_is_belaz_truck(equipment)
+    nhl = equipment_is_nhl_truck(equipment)
+    if belaz == nhl:
+        return CREW_TRUCK_TYPES['other']
+    return CREW_TRUCK_TYPES['belaz' if belaz else 'nhl']
 
 
 def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_contractors=False,
@@ -1032,7 +1044,8 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
                 'id': equipment.id,
                 'label': f'{number} · Робот' if is_robot else number,
                 'is_robot': is_robot,
-                'type_label': equipment.equipment_type.name,
+                'type_label': (_crew_excel_type(plan.role.code, equipment) if for_export
+                               else equipment.equipment_type.name),
                 'model_label': equipment.model.name if equipment.model_id else '',
                 'icon_url': active_icon if equipment.is_active else inactive_icon,
                 'is_active': equipment.is_active,
@@ -1231,12 +1244,14 @@ def _excel_text(value):
 
 
 def _crew_slot_excel_value(slot):
-    primary = _excel_text(slot.get('reported_name') or (slot.get('employee') or {}).get('full_name'))
+    primary_name = slot.get('reported_name') or (slot.get('employee') or {}).get('full_name')
+    primary = _excel_text(_employee_short_name(primary_name))
     secondary = slot.get('secondary_employee')
     if not secondary:
         return primary
     label = _excel_text(slot.get('secondary_label') or 'Дополнительный участник')
-    return f"{primary}\n{label}:\n{_excel_text(secondary.get('full_name'))}".lstrip()
+    secondary_name = _excel_text(_employee_short_name(secondary.get('full_name')))
+    return f"{primary}\n{label}:\n{secondary_name}".lstrip()
 
 
 def _crew_export_plans(plan):
@@ -1279,7 +1294,11 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     rows = []
     for source in _crew_export_plans(plan):
         payload = build_crew_plan_payload(source, for_export=True, include_contractors=include_contractors)
-        rows.extend((CREW_EXPORT_TYPES[source.role.code], row) for row in payload['rows'])
+        if source.role.code == 'driver':
+            # Stable sort keeps the board's natural garage-number order within each family.
+            order = {label: rank for rank, label in enumerate(CREW_TRUCK_TYPES.values())}
+            payload['rows'].sort(key=lambda row: order[row['equipment']['type_label']])
+        rows.extend(payload['rows'])
     workbook = Workbook()
     workbook.properties.contentStatus = plan.get_status_display()
     workbook.properties.creator = actor.full_name or 'Пользователь'
@@ -1290,7 +1309,7 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     regular = Font(name=font_name, size=11)
     bold = Font(name=font_name, size=11, bold=True)
     centered = Alignment(horizontal='center', vertical='center', wrap_text=True)
-    left = Alignment(horizontal='left', vertical='center', wrap_text=True)
+    names = Alignment(horizontal='left', vertical='center', wrap_text=True, indent=1)
     thin = Side(style='thin', color='000000')
     medium = Side(style='medium', color='000000')
     table_border = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -1300,7 +1319,7 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     sheet['A1'] = plan.work_date
     sheet['A1'].number_format = '"Расстановка на "dd.mm.yyyy'
     sheet['A1'].font = Font(name=font_name, size=13, bold=True)
-    sheet['A1'].alignment = left
+    sheet['A1'].alignment = Alignment(horizontal='left', vertical='center')
     sheet['D1'] = business_localtime().replace(tzinfo=None, second=0, microsecond=0)
     sheet['D1'].number_format = '"Выгружено "dd.mm.yyyy" в "hh:mm'
     sheet['D1'].font = Font(name=font_name, size=11, italic=True, color='404040')
@@ -1315,18 +1334,19 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     sheet.row_dimensions[DEPUTY_XLSX_TABLE_HEADER_ROW].height = 24
 
     data_start_row = DEPUTY_XLSX_TABLE_HEADER_ROW + 1
-    widths = {'A': 11, 'B': 20, 'C': 37, 'D': 37}
+    widths = {'A': 20, 'B': 11, 'C': 37, 'D': 37}
     previous_category = None
-    for row_index, (category, row) in enumerate(rows, start=data_start_row):
+    for row_index, row in enumerate(rows, start=data_start_row):
         equipment = row['equipment']
+        category = equipment['type_label']
         slots = {slot['shift_type']: slot for slot in row['slots']}
         in_repair = equipment['is_in_repair']
         number = equipment.get('label')
         if category == CREW_EXPORT_TYPES['crew_roller'] and number == category:
             number = ''  # The unnumbered roller uses its type as the directory key.
         values = (
-            _excel_text(number),
             category + CREW_REPAIR_SUFFIX if in_repair else category,
+            _excel_text(number),
             _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_1, {})),
             _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_2, {})),
         )
@@ -1334,8 +1354,8 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
             cell = sheet.cell(row_index, column, value)
             if in_repair:
                 cell.fill = repair_fill
-            cell.font = bold if column == 1 or (column == 2 and in_repair) else regular
-            cell.alignment = centered if column <= 2 else left
+            cell.font = bold if column == 2 or (column == 1 and in_repair) else regular
+            cell.alignment = centered if column <= 2 else names
             cell.border = section_border if category != previous_category else table_border
         previous_category = category
         # Leave room for long names and for a second crew member.
@@ -1353,7 +1373,7 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     sheet.auto_filter.ref = f'A{DEPUTY_XLSX_TABLE_HEADER_ROW}:D{last_row}'
     sheet.print_area = f'A1:D{last_row}'
     sheet.print_title_rows = f'1:{DEPUTY_XLSX_TABLE_HEADER_ROW}'
-    _portrait_print_setup(sheet, color=any(row['equipment']['is_in_repair'] for _, row in rows))
+    _portrait_print_setup(sheet, color=any(row['equipment']['is_in_repair'] for row in rows))
     return workbook
 
 
