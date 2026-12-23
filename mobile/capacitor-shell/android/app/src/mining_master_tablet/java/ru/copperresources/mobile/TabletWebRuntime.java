@@ -23,6 +23,7 @@ final class TabletWebRuntime {
             .append("if(!workplace&&!").append(new JSONArray(TabletUrlPolicy.ENTRY_PATHS))
             .append(".includes(location.pathname))return;\n");
         appendScripts(script, assets,
+            "tablet/tablet-dispatcher-sounds.js",
             "tablet/field-ledger.js", "tablet/field-transport.js", "tablet/field-archive.js",
             "tablet/field-reports.js", "tablet/field-identity.js", "tablet/field-portrait.js",
             "tablet/field-live-actions.js", "tablet/tablet-planning-cache.js",

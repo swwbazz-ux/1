@@ -10,7 +10,7 @@
     const supersededSnapshot=Object.freeze({superseded:true});
     const status={connected:false,link:"unknown",protocol:null,message:"Ожидание обмена",last_ack_at:null,last_snapshot_at:null,sse:false};
     let pending=null,outgoing=null,timer=null,queuedStreamVersion=null,uiBusy=()=>false,reportedSource=null;
-    let lastReceiptEpoch=0,retryOnReconnect=false;
+    let lastReceiptEpoch=0,retryOnReconnect=false,lastRetriedCloseId=null;
     let recentRead=null,networkGeneration=0,refreshAgain=false;
     let stream=null,streamRetryAt=0,snapshotVersion=null,streamAuditAt=0;
     const fail=(code,message,serverResponded=false)=>Object.assign(new Error(message),{code,serverResponded});
@@ -326,6 +326,12 @@
         await ledger().resolveConflict(opening.id,{reuseOpenShift:true});
         return true;
     }
+    function previousClosing(state){
+        const [event]=state.outbox;
+        if(state.outbox.length!==1 || event.type!=="shift.close" ||
+            !Number.isSafeInteger(event.server_shift_id) || event.server_shift_id<=0)return null;
+        return event;
+    }
     function submitPending(cap){
         if(cap?.legacy)return Promise.resolve();
         if(outgoing)return outgoing;
@@ -345,7 +351,12 @@
             // even when the current WebView cookie has expired.
             if(await ledger().getTicket(head.actor_key,head.actor_generation)){
                 let sent=await ledger().flush(send);
-                if(sameActor && (retryOnReconnect || sent.outbox[0]?.status==="auth")){
+                const close=previousClosing(sent);
+                if(close?.status==="auth" && (retryOnReconnect || lastRetriedCloseId!==close.id)){
+                    lastRetriedCloseId=close.id;
+                    retryOnReconnect=false;
+                    sent=await ledger().retry(close.actor_key,close.actor_generation);
+                }else if(sameActor && (retryOnReconnect || sent.outbox[0]?.status==="auth")){
                     retryOnReconnect=false;
                     sent=await ledger().retry(cap.actor.key,cap.actor.generation);
                 }
@@ -449,7 +460,17 @@
         if(cap===supersededSnapshot)cap=await refresh();
         if(cap===supersededSnapshot)return null;
         await submitPending(cap);
-        if(cap && !cap.legacy)await ledger().retry(cap.actor.key,cap.actor.generation);
+        if(cap && !cap.legacy){
+            const state=await ledger().retry(cap.actor.key,cap.actor.generation);
+            const close=previousClosing(state);
+            if(close?.status==="auth" &&
+                (close.actor_key!==cap.actor.key || close.actor_generation!==cap.actor.generation) &&
+                await ledger().getTicket(close.actor_key,close.actor_generation)){
+                // Retry a bound closing with its original grant after the new
+                // login refreshed CSRF. Do not substitute the next master's grant.
+                await ledger().retry(close.actor_key,close.actor_generation);
+            }
+        }
         return refresh();
     }
     function streamScope(s){
@@ -594,7 +615,7 @@
     }
     function setBusy(fn){uiBusy=typeof fn==="function"?fn:()=>false;ledger().setBusy(uiBusy);}
     function idle(){if(!uiBusy())return ledger().reconcile();}
-    win.FieldTransport={identify,refresh,reconcileQueue,wake,setBusy,idle,status,wireFetch,readPortrait,readBoardFragment,readReport,readTruckReport,queueReceipts,archiveClosedQueue,personalRealtime,protocol:PROTOCOL};
+    win.FieldTransport={identify,refresh,reconcileQueue,previousClosing,wake,setBusy,idle,status,wireFetch,readPortrait,readBoardFragment,readReport,readTruckReport,queueReceipts,archiveClosedQueue,personalRealtime,protocol:PROTOCOL};
     win.addEventListener("online",()=>{
         networkGeneration++;recentRead=null;reportedSource=null;streamRetryAt=0;retryOnReconnect=true;wake();
     });

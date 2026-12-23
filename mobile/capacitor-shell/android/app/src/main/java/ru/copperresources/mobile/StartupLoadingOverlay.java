@@ -991,7 +991,13 @@ final class StartupLoadingOverlay {
         cancelWatchdogs();
         armStartupWatchdog(generation, STARTUP_WATCHDOG_MS);
         try {
-            webView.reload();
+            if ("mining_master_tablet".equals(BuildConfig.APP_PROFILE_ID)
+                    && "activate".equals(TabletLoadingDiagnostics.pageKind(webView.getUrl()))) {
+                // Reopen the ordinary entry route instead of retrying an old PIN POST.
+                webView.loadUrl(BuildConfig.APP_START_URL);
+            } else {
+                webView.reload();
+            }
         } catch (RuntimeException error) {
             enterRecovery(generation, DiagnosticReason.ERROR);
         }
