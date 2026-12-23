@@ -139,7 +139,7 @@ async function entry(browser,mode){
                     Object.defineProperty(response,"url",{value:location.origin+"/mining-master/tablet/"});
                 return response;
             };
-            window.FieldTransport={wake(){}};
+            window.FieldTransport={wake(){},reconcileQueue:async()=>{}};
             window.rendered=[];
             window.FieldArchive={prime:async()=>{},capture:async()=>{},has:async()=>true,
                 render:async route=>{window.rendered.push(route);return true;}};
@@ -322,7 +322,7 @@ async function entry(browser,mode){
                 assert.deepEqual(intents,["start_shift","login"]);
                 assert.deepEqual((await read()).outbox.map(e=>e.type),["shift.close"]);
             }else{
-                await page.evaluate(()=>FieldTransport.refresh=()=>FieldLedger.flush(async e=>({
+                await page.evaluate(()=>FieldTransport.reconcileQueue=()=>FieldLedger.flush(async e=>({
                     id:e.id,actor_key:e.actor_key,actor_id:e.actor_id,actor_access_id:e.actor_access_id,status:"applied"
                 })));
                 assert.equal(await signIn(),"");
@@ -353,7 +353,7 @@ async function entry(browser,mode){
                     throw Error("The usual shift finish action must stay visible on the readonly board");
                 await FieldIdentity.finish();
                 board.remove();
-                window.FieldTransport.refresh=()=>FieldLedger.flush(async e=>{
+                window.FieldTransport.reconcileQueue=()=>FieldLedger.flush(async e=>{
                     await window.recordArchiveDelivery(e.type);
                     const ack={id:e.id,actor_key:e.actor_key,actor_id:e.actor_id,actor_access_id:e.actor_access_id,status:"applied"};
                     if(e.type==="conflict.resolve"){
@@ -373,6 +373,179 @@ async function entry(browser,mode){
             assert(await page.evaluate(async ids=>(await Promise.all(ids.map(id=>FieldLedger.journal(id)))).every(Boolean),original));
         }
     } finally { await ctx.close(); }
+}
+
+async function firstPinWithPreviousShift(browser,mode){
+    const ctx=await browser.newContext({serviceWorkers:"block"}),page=await ctx.newPage();
+    page.setDefaultTimeout(6000);
+    const login=home+"login/",activate=home+"activate/",entryUrl=login+"?intent=start_shift";
+    const syncPath=new URL(home+"field-sync/").pathname;
+    const initialCode="374829",newPin="864286";
+    const oldActor={...a,key:"phone:"+"f".repeat(64),id:5,access_id:15,generation:"previous-master"};
+    const oldSnapshot={...snapshot(41),actor:oldActor};
+    const entryHtml='<!doctype html><meta charset="utf-8"><form method="post" action="'+login+'" data-tablet-shift-entry>'+
+        '<input name="phone"><input name="access_code" type="password"><button>Начать смену</button></form>';
+    const activateHtml='<!doctype html><meta charset="utf-8"><form method="post" action="'+activate+'" data-tablet-shift-entry>'+
+        '<input name="csrfmiddlewaretoken" type="hidden" value="activation-token">'+
+        '<input name="new_access_code" type="password"><input name="confirm_access_code" type="password">'+
+        '<button>Сохранить PIN</button></form>';
+    let active=false,serverShift=null,previousOpen=mode==="handover",confirmWithoutLogin=false;
+    const requests=[],sent=[],errors=[];
+    page.on("pageerror",error=>errors.push(error.message));
+    try{
+        await ctx.route("**/*",route=>{
+            const req=route.request(),url=req.url();
+            if(new URL(url).pathname===syncPath){
+                if(req.method()==="GET"){
+                    if(new URL(url).searchParams.has("challenge"))
+                        return json(route,200,{protocol:"master-field/2",challenge:"qa-pin-handoff",
+                            csrf_token:"active-token",server_time:new Date().toISOString()});
+                    if(!active)return json(route,403,{status:"auth"});
+                    return json(route,200,{protocol:"master-field/2",ticket:"current-grant",snapshot:{
+                        ...snapshot(serverShift,2),blocking_shift:mode==="occupied"?{server_id:42}:previousOpen?{server_id:41}:null,
+                    }});
+                }
+                const {event,ticket}=req.postDataJSON();
+                if(event.type==="shift.close" && !active && !confirmWithoutLogin)
+                    return json(route,403,{id:event.id,actor_id:event.actor_id,actor_key:event.actor_key,
+                        actor_access_id:event.actor_access_id,status:"auth",code:"access_revoked"});
+                if(event.type==="shift.close")previousOpen=false;
+                sent.push({type:event.type,ticket,shift:event.server_shift_id});
+                return json(route,200,{id:event.id,actor_id:event.actor_id,actor_key:event.actor_key,
+                    actor_access_id:event.actor_access_id,server_shift_id:event.server_shift_id,status:"applied",
+                    ...(event.type==="shift.close"?{reconciliation:mode==="handover"?"replayed_historical_close":"already_closed"}:{})});
+            }
+            if(req.method()==="GET"){
+                if(url===entryUrl)return html(route,entryHtml);
+                if(url===login+"?intent=login")return html(route,'<input name="csrfmiddlewaretoken" value="login-token">');
+                if(url===activate)return html(route,activateHtml);
+                if(url===home)return html(route,shell+'<input name="csrfmiddlewaretoken" value="active-token">'+(mode==="occupied"?occupied:""));
+                return route.abort();
+            }
+            const data=new URLSearchParams(req.postData());
+            if(url===login){
+                assert.equal(data.get("access_code"),initialCode);
+                assert.equal(data.get("intent"),"login");
+                requests.push("prepare");
+                return html(route,activateHtml);
+            }
+            if(url===activate){
+                assert.equal(data.get("new_access_code"),newPin);
+                assert.equal(data.get("confirm_access_code"),newPin);
+                requests.push("activate");
+                if(mode==="forbidden")return route.fulfill({status:403,body:"Forbidden"});
+                if(mode==="expired")return html(route,entryHtml);
+                active=true;
+                return html(route,shell+'<input name="csrfmiddlewaretoken" value="active-token">'+(mode==="occupied"?occupied:""));
+            }
+            if(url===home){
+                assert.equal(data.get("action"),"start_shift");
+                assert.equal(data.get("csrfmiddlewaretoken"),"active-token");
+                assert.equal(data.has("reauth_access_code"),false);
+                assert.equal(active,true);
+                assert(["free","handover"].includes(mode));
+                assert.equal(previousOpen,false);
+                requests.push("start");
+                serverShift=43;
+                return html(route,shell);
+            }
+            return route.abort();
+        });
+        await ctx.addInitScript({content:
+            readFileSync(path.join(assets,"field-ledger.js"),"utf8")+
+            `
+            window.rendered=[];
+            window.nativeEvents=[];
+            window.CopperFieldPage={postMessage:message=>window.nativeEvents.push(JSON.parse(message))};
+            const fetchOriginal=window.fetch.bind(window);
+            window.fetch=async(input,options)=>{
+                const response=await fetchOriginal(input,options);
+                if(response.ok && options?.method==="POST"){
+                    // Playwright routing cannot intercept each redirected request.
+                    const destinations=${JSON.stringify({[login]:activate,[activate]:mode==="expired"?login:home})};
+                    const destination=destinations[response.url];
+                    if(destination)Object.defineProperty(response,"url",{value:destination});
+                }
+                return response;
+            };
+            window.FieldArchive={prime:async()=>{},has:async()=>true,
+                render:async route=>{window.rendered.push(route);return true;}};
+            `+
+            readFileSync(path.join(assets,"field-transport.js"),"utf8")+
+            readFileSync(path.join(assets,"field-identity.js"),"utf8")
+        });
+        await page.goto(entryUrl);
+        const previous=await page.evaluate(async({snapshot,grant})=>{
+            await FieldLedger.selectActor(snapshot.actor);
+            await FieldLedger.ingest(snapshot);
+            await FieldLedger.closeShift();
+            await FieldLedger.flush(async event=>({id:event.id,actor_id:event.actor_id,actor_key:event.actor_key,
+                actor_access_id:event.actor_access_id,status:"auth"}));
+            if(grant)await FieldLedger.putTicket(snapshot.actor.key,snapshot.actor.generation,"original-grant");
+            const state=await FieldLedger.read();
+            return {outbox:state.outbox,shift:state.shift};
+        },{snapshot:oldSnapshot,grant:["free","handover","background"].includes(mode)});
+        assert.equal(previous.outbox.length,1);
+        assert.equal(previous.outbox[0].status,"auth");
+        assert.equal(previous.shift.is_open,false);
+
+        if(mode==="background"){
+            confirmWithoutLogin=true;
+            await page.reload();
+            await page.evaluate(()=>FieldTransport.reconcileQueue());
+            const state=await page.evaluate(()=>FieldLedger.read());
+            assert.deepEqual(state.outbox,[]);
+            assert.equal(state.locked,true);
+            assert.deepEqual(requests,[]);
+            assert.deepEqual(sent,[{type:"shift.close",ticket:"original-grant",shift:41}]);
+            assert.equal((await page.evaluate(id=>FieldLedger.confirmation(id),previous.outbox[0].id)).status,"applied");
+            assert.deepEqual(await page.evaluate(()=>window.nativeEvents.filter(event=>event.op==="shift_close_ack")),
+                [{op:"shift_close_ack",sequence:previous.outbox[0].sequence,shift:41,reconciliation:"already_closed",pending:0}]);
+            return;
+        }
+
+        await page.locator('[name=phone]').fill(phone);
+        await page.locator('[name=access_code]').fill(initialCode);
+        await page.getByRole("button",{name:"Начать смену"}).click();
+        await page.waitForURL(activate);
+        await page.locator('[name=new_access_code]').fill(newPin);
+        await page.locator('[name=confirm_access_code]').fill(newPin);
+        await page.getByRole("button",{name:"Сохранить PIN"}).click();
+        if(mode==="free" || mode==="handover"){
+            await page.waitForFunction(()=>window.rendered.length===1,null,{timeout:5000});
+            const state=await page.evaluate(()=>FieldLedger.read());
+            assert.equal(state.actor.key,a.key);
+            assert.equal(state.shift.server_id,43);
+            assert.equal(state.shift.is_open,true);
+            assert.deepEqual(state.outbox,[]);
+            assert.deepEqual(requests,["prepare","activate","start"]);
+            const receipt=await page.evaluate(id=>FieldLedger.confirmation(id),previous.outbox[0].id);
+            assert.equal(receipt.status,"applied");
+            const original=await page.evaluate(id=>FieldLedger.journal(id),previous.outbox[0].id);
+            assert.equal(original.signature,previous.outbox[0].signature);
+            assert.equal(original.signed_bytes,previous.outbox[0].signed_bytes);
+            const placementReceipt=await page.evaluate(async()=>{
+                const state=await FieldLedger.command("live.assign",{truck_id:11,excavator_id:21});
+                await FieldTransport.reconcileQueue();
+                return FieldLedger.confirmation(state.last_event_id);
+            });
+            assert.equal(placementReceipt?.status,"applied");
+            assert.equal(placementReceipt.server_shift_id,43);
+            assert.deepEqual(sent,[{type:"shift.close",ticket:"original-grant",shift:41},
+                {type:"live.assign",ticket:"current-grant",shift:43}]);
+        }else{
+            await page.waitForURL(entryUrl,{timeout:5000});
+            const notice=await page.locator("[data-field-notice]").textContent();
+            const expected={occupied:/Личный PIN сохранён.*не закрыл смену/su,
+                blocked:/Личный PIN сохранён.*сверки/su,forbidden:/Не удалось подтвердить сохранение PIN/u,expired:/Не удалось подтвердить сохранение PIN/u};
+            assert.match(notice,expected[mode]);
+            assert.deepEqual(await page.evaluate(()=>FieldLedger.read().then(state=>state.outbox)),previous.outbox);
+            assert.deepEqual(requests,["prepare","activate"]);
+            assert.deepEqual(sent,[]);
+            assert.equal(active,mode==="occupied" || mode==="blocked");
+        }
+        assert.deepEqual(errors,[]);
+    }finally{await ctx.close();}
 }
 
 async function reconnect(browser,mode){
@@ -550,6 +723,10 @@ async function offlineVersionedBoot(browser,closed=false){
 (async()=>{
     const browser=await chromium.launch({headless:true,channel:process.env.COPPER_CHROMIUM_CHANNEL});
     try{
+        for(const mode of ["free","handover","background","blocked","occupied","forbidden","expired"]){
+            await firstPinWithPreviousShift(browser,mode);console.log("first PIN with previous shift "+mode+" OK");
+        }
+        if(process.argv.includes("--first-pin"))return;
         for(const width of [1280,390]){
             await pendingEntry(browser,width);
             console.log("entry "+width+" immediate feedback, duplicate guard and retry OK");

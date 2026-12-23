@@ -406,12 +406,17 @@ public final class MiningMasterTabletActivity extends MainActivity {
                     if ("field_queue_status".equals(obj.optString("op"))) {
                         String head = obj.optString("head"), status = obj.optString("status"), code = obj.optString("code");
                         String tail = obj.optString("tail");
+                        if ("empty".equals(status) && obj.optInt("pending", -1) == 0) {
+                            android.util.Log.i("MiningMasterTablet", "field_queue pending=0 blocked=0 status=empty");
+                            return;
+                        }
                         if (head.matches("[a-z_]+\\.[a-z_]{1,32}") &&
                                 status.matches("pending|sending|retry|auth|conflict") && code.matches("[a-z0-9_]{0,48}")) {
                             android.util.Log.i("MiningMasterTablet", "field_queue pending=" + obj.optInt("pending")
                                 + " blocked=" + obj.optInt("blocked") + " head=" + head
                                 + (tail.matches("[a-z_]+\\.[a-z_]{1,32}") ? " tail=" + tail : "")
-                                + " status=" + status + " code=" + code);
+                                + " status=" + status + " code=" + code
+                                + " head_shift=" + obj.optLong("head_shift") + " sequence=" + obj.optLong("sequence"));
                         }
                         return;
                     }
@@ -441,6 +446,17 @@ public final class MiningMasterTabletActivity extends MainActivity {
                         long sequence = obj.optLong("sequence");
                         if (type.matches("live\\.(assign|move)") && sequence > 0) {
                             android.util.Log.i("MiningMasterTablet", "placement_ack type=" + type + " sequence=" + sequence);
+                        }
+                        return;
+                    }
+                    if ("shift_close_ack".equals(obj.optString("op"))) {
+                        long shift = obj.optLong("shift"), sequence = obj.optLong("sequence");
+                        int pending = obj.optInt("pending", -1);
+                        String reconciliation = obj.optString("reconciliation");
+                        if (shift > 0 && sequence > 0 && pending >= 0
+                                && reconciliation.matches("applied|already_closed|replayed_historical_close")) {
+                            android.util.Log.i("MiningMasterTablet", "shift_close_ack shift=" + shift
+                                + " sequence=" + sequence + " reconciliation=" + reconciliation + " pending=" + pending);
                         }
                         return;
                     }

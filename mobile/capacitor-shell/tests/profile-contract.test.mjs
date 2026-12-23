@@ -43,8 +43,8 @@ const expectedProfiles = {
     startUrl: "https://excavator.driverform.ru/excavator/work/",
     applicationId: "ru.copperresources.excavator",
     appName: "Экскаваторщик",
-    versionCode: "46",
-    versionName: "0.1.29",
+    versionCode: "66",
+    versionName: "0.1.38",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#FFD200",
     splashIconResource: "app_icon",
@@ -54,8 +54,8 @@ const expectedProfiles = {
     startUrl: "https://driver.driverform.ru/driver/",
     applicationId: "ru.copperresources.driver",
     appName: "Водитель",
-    versionCode: "53",
-    versionName: "0.1.32",
+    versionCode: "60",
+    versionName: "0.1.37",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#8CFF2E",
     splashIconResource: "app_icon",
@@ -76,7 +76,7 @@ const expectedProfiles = {
     startUrl: "https://driver.driverform.ru/driver/",
     applicationId: "ru.copperresources.driver",
     appName: "Водитель",
-    versionCode: "55",
+    versionCode: "62",
     versionName: "0.1.32",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#8CFF2E",
@@ -87,7 +87,7 @@ const expectedProfiles = {
     startUrl: "https://qa-driver.driverform.ru/driver/",
     applicationId: "ru.copperresources.driver",
     appName: "Водитель",
-    versionCode: "54",
+    versionCode: "61",
     versionName: "0.1.32-rc",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#8CFF2E",
@@ -109,7 +109,7 @@ const expectedProfiles = {
     startUrl: "https://excavator.driverform.ru/excavator/work/",
     applicationId: "ru.copperresources.excavator",
     appName: "Экскаваторщик",
-    versionCode: "48",
+    versionCode: "68",
     versionName: "0.1.29",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#FFD200",
@@ -120,7 +120,7 @@ const expectedProfiles = {
     startUrl: "https://qa-excavator.driverform.ru/excavator/work/",
     applicationId: "ru.copperresources.excavator",
     appName: "Экскаваторщик",
-    versionCode: "47",
+    versionCode: "67",
     versionName: "0.1.29-rc",
     splashBackgroundColor: "#02080b",
     splashAccentColor: "#FFD200",
@@ -596,8 +596,10 @@ test("foreground driver screen uses the same deduplicated recorded voice bridge"
   const announcer = readFileSync(resolve(javaRoot, "DriverDumpPointAnnouncer.java"), "utf8");
   assert.match(plugin, /DriverDumpPointAnnouncer\.announce/);
   assert.match(announcer, /private static DriverVoicePlayer sharedPlayer/);
-  assert.match(announcer, /lastScheduledTripId/);
-  assert.match(announcer, /last_driver_dump_point_alert_trip_id[\s\S]*?tripId == persistedTripId[\s\S]*?tripId == lastScheduledTripId/);
+  assert.match(announcer, /OperationalVoiceAnnouncer\.claimOperation/);
+  assert.match(announcer, /"driver-dump:" \+ tripId \+ ":"/);
+  assert.match(announcer, /dumpPointId > 0L[\s\S]*?displayName\.toLowerCase/);
+  assert.match(announcer, /OperationalVoiceAnnouncer\.commitOperation/);
   assert.match(announcer, /sharedPlayer\.announce\([\s\S]*?0L,[\s\S]*?playCue/);
   assert.match(announcer, /sharedPlayer\.announce\([\s\S]*?preferences\.edit\(\)/);
   assert.match(plugin, /result\.announced[\s\S]*?cuePlayed/);
@@ -860,6 +862,8 @@ test("native updater is profile-driven, deferrable and verifies the APK", () => 
   assert.match(updater, /data-native-app-version/);
   assert.match(updater, /Update checksum mismatch/);
   assert.match(updater, /Update signing certificate mismatch/);
+  assert.match(updater, /archiveFlags = flags \| PackageManager\.GET_SIGNATURES;/);
+  assert.match(updater, /getPackageArchiveInfo\(apk\.getAbsolutePath\(\), archiveFlags\)/);
   assert.match(updater, /activity\.getPackageName\(\)\.equals\(archive\.packageName\)/);
   assert.match(updater, /!hostResumed \|\| !pageLoaded/);
   assert.match(activity, /onPageStarted\(loadingWebView\)[\s\S]*?appUpdateManager\.onPageStarted\(loadingWebView\)/);

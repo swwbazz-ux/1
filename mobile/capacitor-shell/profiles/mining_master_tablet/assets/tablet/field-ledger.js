@@ -774,6 +774,15 @@
                     op:"placement_ack",type:item.type,sequence:item.sequence,
                 }));}catch{/* A committed receipt does not depend on diagnostics. */}
             }
+            if(more && ack.status==="applied" && item.type==="shift.close" && win.CopperFieldPage){
+                try{
+                    const {pending_count:pending}=await read();
+                    win.CopperFieldPage.postMessage(JSON.stringify({
+                        op:"shift_close_ack",sequence:item.sequence,shift:ack.server_shift_id||item.server_shift_id,
+                        reconciliation:ack.reconciliation||"applied",pending,
+                    }));
+                }catch{/* A committed receipt does not depend on diagnostics. */}
+            }
             if(!more)break;
         }
         return read();

@@ -4,6 +4,7 @@
     "use strict";
     if(win.FieldIdentity)return;
     const ROOT="/mining-master/tablet/",LOGIN=ROOT+"login/", ACTIVATE=ROOT+"activate/", ROLE="mining_master";
+    const ENTRY_NOTICE="cr-first-pin-notice";
     const encoder=new TextEncoder(),GRANT_TTL=30*86400000,AGAIN="Телефон или личный PIN не подошли.";
     const OCCUPIED="Смену на сервере уже занял другой мастер. Сохранённые действия ждут сверки.";
     const rawFetch=win.fetch.bind(win),ledger=()=>win.FieldLedger;
@@ -140,13 +141,25 @@
         const snap=projected(page,v,a);
         return {actor:a,snap,occupied:snap.occupied};
     }
-    function notice(message){
+    function notice(message,kind="error"){
         const form=doc.querySelector("form[data-tablet-shift-entry]"),slot=form?.parentNode||doc.querySelector(".dispatcher-shell")||doc.body;
         if(!slot)return;
         let box=doc.querySelector("[data-field-notice]");
         if(!box){box=doc.createElement("div");box.dataset.fieldNotice="";box.setAttribute("role","status");
-            box.className=form?"tablet-auth-error":"dispatcher-messages";slot.prepend(box);}
+            slot.prepend(box);}
+        box.className=form?(kind==="info"?"tablet-auth-help":"tablet-auth-error"):"dispatcher-messages";
         box.textContent=String(message);
+    }
+    function returnToEntry(message){
+        sessionStorage.removeItem("cr-first-phone-key");
+        sessionStorage.setItem(ENTRY_NOTICE,message);
+        location.replace(LOGIN+"?intent=start_shift");
+    }
+    async function readWorkPage(result){
+        const raw=await result.text(),page=docOf(raw);
+        if(new URL(result.url).pathname!==ROOT||!result.ok)
+            throw fail(page.querySelector(".tablet-auth-error")?.textContent.trim()||AGAIN);
+        return {raw,page};
     }
     async function onlineLogin(phone,pin,activationForm,startShift){
         const gate=activationForm?null:await request(LOGIN+"?intent=login");
@@ -171,14 +184,25 @@
             sessionStorage.setItem("cr-first-phone-key",await hash("7"+phone));location.assign(ACTIVATE);
             throw fail("Создайте личный PIN на планшете.","activation");
         }
-        const raw=await result.text(),page=docOf(raw);
-        if(route!==ROOT||!result.ok)throw fail(page.querySelector(".tablet-auth-error")?.textContent.trim()||AGAIN);
-        return {raw,page};
+        if(activationForm && (result.status===403 || route===LOGIN)){
+            returnToEntry("Не удалось подтвердить сохранение PIN. Попробуйте войти с новым PIN. Если он не подошёл, воспользуйтесь выданным кодом.");
+            throw fail("Форма создания PIN закрыта.","activation");
+        }
+        return readWorkPage(result);
+    }
+    async function startVerifiedShift(page){
+        // The server issued a one-use proof when the PIN was verified. The
+        // normal shift action checks it and acquires the workplace lock again.
+        const token=csrf(page);
+        if(!token)throw fail("Обновите форму входа и повторите попытку.");
+        const body=new URLSearchParams({action:"start_shift",csrfmiddlewaretoken:token});
+        return readWorkPage(await request(ROOT,{method:"POST",body,headers:{"X-CSRFToken":token}}));
     }
     async function signIn(phoneValue,pin,activationForm=null){
         if(updateReservation)throw fail("Устанавливается обновление. Планшет вернётся к входу автоматически.");
         if(authBusy)throw fail("Вход уже выполняется.");
         authBusy=true;
+        let activationSaved=false;
         try{
             const phone=digits(phoneValue), phoneKey=activationForm?sessionStorage.getItem("cr-first-phone-key"):await hash("7"+phone);
             if(!phoneKey||(!activationForm&&!/^\d{10}$/.test(phone))||!/^\d{6}$/.test(pin))throw fail(AGAIN);
@@ -194,6 +218,7 @@
             try{
                 if(navigator.onLine===false)throw fail("Нет сети.","network");
                 let result=await onlineLogin(phone,pin,activationForm,!before.outbox.length);raw=result.raw;
+                activationSaved=!!activationForm;
                 let v=await verifiedState(result.page,phoneKey);
                 const [opening,closing]=before.outbox;
                 if(v.snap.can_archive_duplicate_shift===true && v.actor.key===key &&
@@ -211,14 +236,19 @@
                         v=await verifiedState(result.page,phoneKey);
                     }
                 }
-                if(before.outbox.length && !activationForm && !v.occupied && !v.snap.shift?.is_open &&
+                const activeShift=v.snap.blocking_shift?.server_id || (v.snap.shift?.is_open?v.snap.shift.server_id:null);
+                const sameClosing=pos(activeShift) && win.FieldTransport.previousClosing?.(before)?.server_shift_id===activeShift;
+                if(before.outbox.length && (!v.occupied && !v.snap.shift?.is_open || sameClosing) &&
                     v.actor.key===key && v.actor.role===ROLE && v.actor.verified){
-                    // Personal login can restore access and let the existing queue finish.
-                    // Submit a start only after the entire queue has been acknowledged.
+                    // Finish sending originals before creating another server shift.
                     await win.FieldTransport.reconcileQueue();
                     if(!(await ledger().read()).outbox.length){
-                        result=await onlineLogin(phone,pin,null,true);raw=result.raw;
-                        v=await verifiedState(result.page,phoneKey);
+                        if(sameClosing)v=await verifiedState(result.page,phoneKey);
+                        if(!v.occupied && !v.snap.shift?.is_open){
+                            result=activationForm?await startVerifiedShift(result.page):await onlineLogin(phone,pin,null,true);
+                            raw=result.raw;
+                            v=await verifiedState(result.page,phoneKey);
+                        }
                     }
                 }
                 actor=v.actor;snap=v.snap;
@@ -260,6 +290,10 @@
             }
             win.FieldTransport.wake();
             if(!await win.FieldArchive.render(ROOT,{actor}))throw fail("Пульт недоступен.");
+        }catch(error){
+            if(!activationSaved)throw error;
+            const next=error.kind?error.message:"Для начала смены снова войдите с новым PIN.";
+            returnToEntry("Личный PIN сохранён. "+next);
         }finally{authBusy=false;}
     }
     async function showEntry(actor){
@@ -515,12 +549,38 @@
     }
     async function reportQueuedAction(state){
         const head=state.outbox?.[0];
-        if(!head || !win.CopperFieldPage)return;
+        if(!win.CopperFieldPage)return;
         try{
+            if(!head){
+                if(lastQueue!==state || lastQueueDiagnostic==="empty")return;
+                lastQueueDiagnostic="empty";
+                win.CopperFieldPage.postMessage(JSON.stringify({op:"field_queue_status",pending:0,blocked:0,status:"empty"}));
+                return;
+            }
             const confirmation=["auth","conflict"].includes(head.status)?await ledger().confirmation(head.id):null;
-            const code=confirmation?.code||"";
+            const previousAuthCodes={
+                "Подтвердите личный вход мастера при наличии связи.":"ticket_invalid",
+                "Допуск должен соответствовать зарегистрированному ключу планшета.":"signed_device_required",
+                "Время действия выходит за срок проверенного доступа.":"grant_expired",
+                "Допуск выдан другому планшету.":"device_mismatch",
+                "Доступ сотрудника недоступен.":"access_revoked",
+                "Доступ сотрудника изменён. Нужна проверка входа.":"access_revoked",
+                "Допуск не подтверждает автора этого действия.":"actor_mismatch",
+                "Действие относится к другому подтверждённому входу.":"generation_mismatch",
+                "Номера сотрудника и допуска не совпадают.":"actor_mismatch",
+                "Формат номера сотрудника не подтверждён.":"actor_mismatch",
+                "Проверка подписи устройства не пройдена.":"invalid_signature",
+                "Подпись устройства не подтверждена.":"invalid_signature",
+                "Планшет ещё не зарегистрирован.":"enrollment_required",
+                "Система не подтвердила защитный код запроса. Очередь сохранена.":"csrf_unavailable",
+                "Не удалось подтвердить запрос планшета.":"csrf_unavailable",
+                "Сервер не поддерживает проверку подписанного запроса.":"csrf_unavailable",
+                "Для обмена нужен подтверждённый личный допуск автора этого действия.":"ticket_missing",
+            };
+            const code=confirmation?.code||(head.status==="auth"?previousAuthCodes[head.last_error]||"unknown_auth":"");
             const detail={op:"field_queue_status",pending:state.pending_count,blocked:state.blocked_count,
                     head:head.type,tail:state.outbox.length===2?state.outbox[1].type:"",status:head.status,
+                    head_shift:pos(head.server_shift_id)||0,sequence:pos(head.sequence)||0,
                     code:/^[a-z0-9_]{0,48}$/.test(code)?code:""};
             const stamp=JSON.stringify(detail);
             if(lastQueue!==state || lastQueueDiagnostic===stamp)return;
@@ -609,7 +669,14 @@
     else paint().catch(()=>{});
     function start(){
         void attach();
-        if(location.pathname===LOGIN)win.FieldTransport?.wake?.();
+        if(location.pathname===LOGIN){
+            const entryNotice=sessionStorage.getItem(ENTRY_NOTICE);
+            if(entryNotice){
+                sessionStorage.removeItem(ENTRY_NOTICE);
+                notice(entryNotice,"info");
+            }
+            win.FieldTransport?.wake?.();
+        }
         void resumeFromLogin().catch(()=>reportRecovery("archive_error","login"));
     }
     if(doc.readyState==="loading")doc.addEventListener("DOMContentLoaded",start,{once:true});else start();
