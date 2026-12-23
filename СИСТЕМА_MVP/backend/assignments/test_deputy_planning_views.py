@@ -2212,7 +2212,10 @@ class DeputyPlanningViewTests(TestCase):
         }, content_type='application/json')
         self.assertEqual(published.status_code, 200, published.content)
         self.assertTrue(EquipmentAssignment.objects.filter(employee=person, equipment=self.truck_2).exists())
-        self.assertFalse(EmployeeAccess.objects.filter(employee=person).exists())
+        person.refresh_from_db()
+        self.assertEqual(person.base_specialization, specialization)
+        self.assertTrue(employee_has_effective_access_role(person, 'driver'))
+        self.assertEqual(person.accesses.get(role=self.driver_role).status, EmployeeAccess.Status.NOT_ACTIVATED)
 
     def test_confirmed_arrival_enters_daily_list_only_when_watch_is_active(self):
         from settlement.housing_preparation import activate_preparation
@@ -2914,6 +2917,145 @@ class DeputyPlanningViewTests(TestCase):
         AdminActionLog.objects.create(action_code=SWAP_ACTION)
         self.assertFalse(any(s.reported_employee_id for s in crew_export_slots(preview, [])))
 
+    def _new_haul_driver(self, *, saved=False):
+        spec = ProductionSpecialization.objects.get(code='haul_truck_driver')
+        spec.access_role = self.driver_role
+        spec.save(update_fields=['access_role'])
+        return Employee.objects.create(
+            full_name='Новый Тестовый Водитель', phone='+79000000079', status=Employee.Status.ACTIVE,
+            rotation='График №12/1 Бригада 1', personnel_position=PersonnelPosition.objects.get(default_specialization=spec),
+            base_specialization=spec if saved else None,
+        )
+
+    def test_primary_access_activated_by_employee_and_republication_keeps_pin(self):
+        from users.models import AdminActionLog
+        from .services import get_field_assignment
+        person = self._new_haul_driver(saved=True)
+        plan = self.create_draft()
+        self.autosave_slot(plan, equipment=self.truck_2, shift_type='night', employee=person)
+        self.assertFalse(person.accesses.exists())
+        self.publish(plan)
+        assignment = get_field_assignment(person, 'driver')
+        self.assertEqual((assignment.equipment_id, assignment.shift_type), (self.truck_2.pk, 'night'))
+        access = person.accesses.get(role=self.driver_role)
+        self.assertEqual(access.status, EmployeeAccess.Status.NOT_ACTIVATED)
+        self.assertFalse(access.access_code)
+        phone = Client()
+        phone.post('/', {'phone': person.phone}, HTTP_HOST='localhost')
+        self.assertEqual(phone.session.get('pending_activation_access_id'), access.pk)
+        phone.post('/activate-access/', {'new_access_code': '864286', 'confirm_access_code': '864286'},
+                   HTTP_HOST='localhost')
+        access.refresh_from_db()
+        self.assertEqual(access.status, EmployeeAccess.Status.ACTIVATED)
+        self.publish(self.create_draft())
+        after = person.accesses.get()
+        self.assertEqual((after.pk, after.access_code, after.status), (access.pk, access.access_code, access.status))
+        self.assertEqual(AdminActionLog.objects.filter(action_code='crew_primary_access_prepared').count(), 1)
+
+    def test_primary_access_denials_survive_publication(self):
+        person = self._new_haul_driver()
+        plan = self.create_draft()
+        self.autosave_slot(plan, equipment=self.truck_2, shift_type='night', employee=person)
+        person.accesses.create(role=self.driver_role, access_code='123456')
+        for status, enabled in ((EmployeeAccess.Status.BLOCKED, True),
+                                (EmployeeAccess.Status.DEACTIVATED, False),
+                                (EmployeeAccess.Status.ACTIVATED, False)):
+            person.accesses.update(status=status, is_active=enabled)
+            before = person.accesses.values().get()
+            self.publish(plan)
+            person.refresh_from_db()
+            self.assertEqual(person.accesses.values().get(), before)
+            self.assertIsNone(person.base_specialization_id)
+            plan = self.create_draft()
+
+    def test_primary_access_existing_pin_needs_only_missing_profile(self):
+        person = self._new_haul_driver()
+        person.accesses.create(role=self.driver_role, status=EmployeeAccess.Status.ACTIVATED, access_code='123456')
+        before = person.accesses.values().get()
+        plan = self.create_draft()
+        self.autosave_slot(plan, equipment=self.truck_2, shift_type='night', employee=person)
+        self.publish(plan)
+        person.refresh_from_db()
+        self.assertTrue(employee_has_effective_access_role(person, 'driver'))
+        self.assertEqual(person.accesses.values().get(), before)
+
+    def test_primary_access_does_not_bypass_other_field_app_block(self):
+        person = self._new_haul_driver(saved=True)
+        person.accesses.create(role=self.excavator_role, status=EmployeeAccess.Status.BLOCKED, access_code='123456')
+        before = person.accesses.values().get()
+        plan = self.create_draft()
+        self.autosave_slot(plan, equipment=self.truck_2, shift_type='night', employee=person)
+        self.publish(plan)
+        self.assertEqual(person.accesses.values().get(), before)
+
+    def test_primary_access_does_not_rewrite_open_shift_or_infer_its_profile(self):
+        person = self._new_haul_driver()
+        shift = EmployeeShift.objects.create(
+            employee=person, equipment=self.truck_2, shift_type='night', opened_at=timezone.now(), opened_by=person,
+        )
+        before = EmployeeShift.objects.values().get(pk=shift.pk)
+        plan = self.create_draft()
+        self.autosave_slot(plan, equipment=self.truck_2, shift_type='night', employee=person)
+        self.publish(plan)
+        person.refresh_from_db()
+        self.assertEqual(EmployeeShift.objects.values().get(pk=shift.pk), before)
+        self.assertIsNone(person.base_specialization_id)
+        self.assertFalse(person.accesses.exists())
+
+    def test_primary_access_approved_transfer_is_not_permanent(self):
+        person = self._new_haul_driver()
+        today = timezone.localdate()
+        period = WatchPeriod.objects.create(name='Перевод', starts_on=today, ends_on=today, is_active=True)
+        TemporaryWorkTransfer.objects.create(
+            employee=person, target_specialization=ProductionSpecialization.objects.get(code='haul_truck_driver'),
+            watch_period=period, effective_from=today, effective_to=today, status=TemporaryWorkTransfer.Status.APPROVED,
+        )
+        plan = self.create_draft()
+        self.autosave_slot(plan, equipment=self.truck_2, shift_type='night', employee=person)
+        self.publish(plan)
+        person.refresh_from_db()
+        self.assertIsNone(person.base_specialization_id)
+        self.assertEqual(person.accesses.get(role=self.driver_role).status, EmployeeAccess.Status.NOT_ACTIVATED)
+
+    def test_primary_access_rollback_includes_inferred_profile(self):
+        person = self._new_haul_driver()
+        plan = self.create_draft()
+        self.autosave_slot(plan, equipment=self.truck_2, shift_type='night', employee=person)
+        with patch('assignments.services.clear_assigned_reserves', side_effect=RuntimeError('test rollback')):
+            with self.assertRaisesMessage(RuntimeError, 'test rollback'):
+                self.publish(plan)
+        person.refresh_from_db()
+        self.assertIsNone(person.base_specialization_id)
+        self.assertFalse(person.accesses.exists())
+        self.assertFalse(EquipmentAssignment.objects.filter(employee=person).exists())
+
+    def test_primary_access_tractor_uses_driver_app(self):
+        from .services import get_field_assignment
+        tractor = self._add_tractor()
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        person = self._new_haul_driver()
+        plan, _ = get_or_create_crew_draft(role='crew_tractor', actor=self.deputy)
+        self.autosave_slot(plan, equipment=tractor, shift_type='day', employee=person)
+        self.publish(plan)
+        person.refresh_from_db()
+        self.assertEqual(person.base_specialization.code, 'haul_truck_driver')
+        self.assertEqual(person.accesses.get().role, self.driver_role)
+        self.assertEqual(get_field_assignment(person, 'driver').equipment_id, tractor.pk)
+
+    def test_primary_access_watch_swap_prepares_both_apps_only_after_confirmation(self):
+        board, plan, _, _, operator = self._prepared_watch_with_two_crews()
+        driver = plan.slots.get(employee__isnull=False).employee
+        for person, role in ((driver, self.driver_role), (operator, self.excavator_role)):
+            person.work_category = role.code
+            person.save(update_fields=['work_category'])
+            person.accesses.all().delete()
+        self.assertEqual(self.client.get(self._swap_url(board)).status_code, 200)
+        self.assertFalse(driver.accesses.exists() or operator.accesses.exists())
+        response = self._confirm_watch(board)
+        self.assertEqual(response.status_code, 200, response.content)
+        for person, role in ((driver, self.driver_role), (operator, self.excavator_role)):
+            self.assertEqual(person.accesses.get(role=role).status, EmployeeAccess.Status.NOT_ACTIVATED)
+
     def test_partner_access_on_publication(self):
         from users.models import AdminActionLog
         plan, trainee = self._draft_with_trainee()
@@ -2938,7 +3080,7 @@ class DeputyPlanningViewTests(TestCase):
 
     def test_partner_access_republish_missing(self):
         plan, trainee = self._draft_with_trainee()
-        with patch('assignments.services._prepare_partner_access'):
+        with patch('assignments.services._prepare_crew_access'):
             self.publish(plan)
         self.assertFalse(trainee.accesses.exists())
         self.publish(self.create_draft())

@@ -25,6 +25,7 @@ from shifts.models import EmployeeShift
 from trips.free_bucket import active_free_bucket_acceptance_for_truck, cancel_free_bucket_for_applied_assignment
 from users.models import AdminActionLog, Employee, EmployeeAccess, Role, TemporaryWorkTransfer
 from users.work_profiles import (
+    PRODUCTION_APP_ROLE_CODES, app_role_matches_profile,
     active_specializations_for_positions, effective_specialization, effective_specializations_by_employee_id,
     eligible_employee_ids_for_work_role, employee_has_effective_access_role, legacy_work_category_for_specialization,
 )
@@ -267,7 +268,7 @@ def crew_specialization_choices(employee, role, choices_by_position):
 
 
 def _save_crew_specialization(employee, role, position, specialization_id, actor):
-    from users.oup_services import emit_employee_changed, employee_work_category_blockers
+    from users.oup_services import employee_work_category_blockers
 
     choices_by_position = active_specializations_for_positions({employee.personnel_position_id})
     offered = crew_specialization_choices(employee, role, choices_by_position)
@@ -284,6 +285,12 @@ def _save_crew_specialization(employee, role, position, specialization_id, actor
         raise ValidationError('Нельзя сохранить специализацию: ' + ', '.join(blockers) + '.')
 
     specialization = next(spec for spec in choices_by_position[employee.personnel_position_id] if spec.pk == specialization_id)
+    _record_crew_specialization(employee, specialization, actor)
+
+
+def _record_crew_specialization(employee, specialization, actor):
+    from users.oup_services import emit_employee_changed
+
     employee.base_specialization = specialization
     employee.work_category = legacy_work_category_for_specialization(specialization)
     employee.save(update_fields=['base_specialization', 'work_category', 'updated_at'])
@@ -1048,30 +1055,74 @@ def _checked_watch_end(slot, last, moment):
     return end
 
 
-def _prepare_partner_access(plan, role, actor):
-    """Publication holds the employee locks. Never reset credentials or lift a denial."""
-    if role.code not in ('driver', 'excavator_operator') or not role.is_active:
-        return
-    from users.work_profiles import app_role_matches_profile
+def _unique_crew_profiles(people):
+    """A temporary transfer or open shift must never become a permanent profile edit."""
+    missing = {p.pk: p.personnel_position_id for p in people if p.personnel_position_id and not p.base_specialization_id}
+    if not missing:
+        return {}
+    choices = active_specializations_for_positions(set(missing.values()))
+    frozen = set(TemporaryWorkTransfer.objects.filter(
+        employee_id__in=missing, effective_to__gte=timezone.localdate(),
+        status__in=[TemporaryWorkTransfer.Status.REQUESTED, TemporaryWorkTransfer.Status.APPROVED],
+    ).values_list('employee_id', flat=True))
+    frozen.update(EmployeeShift.objects.filter(
+        employee_id__in=missing, closed_at__isnull=True,
+    ).values_list('employee_id', flat=True))
+    return {
+        pk: choices[position][0] for pk, position in missing.items()
+        if pk not in frozen and len(choices.get(position, ())) == 1
+    }
 
-    pairs = published_pairs(role.code).filter(plan=plan).select_related(
-        'secondary_employee', 'secondary_employee__base_specialization',
-        'secondary_employee__contractor_organization',
+
+def _prepare_crew_access(plan, role, actor, *, inherited=()):
+    """Only verified live seats. Publication already holds the employees' row locks."""
+    if not role.is_active:
+        return
+    app = Role.objects.filter(code='driver', is_active=True).first() if role.code == 'crew_tractor' else role
+    if not app or app.code not in PRODUCTION_APP_ROLE_CODES:
+        return
+    slots = _published_primary_seats(role.code).filter(plan=plan).exclude(pk__in=inherited)
+    seats = {}
+    for pk, primary, partner in slots.values_list('pk', 'employee_id', 'secondary_employee_id'):
+        seats[primary] = (pk, False)
+        if partner:
+            seats[partner] = (pk, True)
+
+    # Never bypass a denial by adding a second field login. Keep all existing PINs.
+    accesses = EmployeeAccess.objects.filter(employee_id__in=seats, role__code__in=PRODUCTION_APP_ROLE_CODES)
+    denied = accesses.filter(
+        Q(is_active=False) | Q(status__in=[EmployeeAccess.Status.BLOCKED, EmployeeAccess.Status.DEACTIVATED])
     )
-    existing = EmployeeAccess.objects.filter(role=role).values('employee_id')
-    for slot in pairs.exclude(secondary_employee_id__in=existing).order_by('secondary_employee_id'):
-        person = slot.secondary_employee
-        if person.is_protected or not app_role_matches_profile(person, role.code, allow_pending_access=True):
+    existing = set(accesses.filter(role=app).values_list('employee_id', flat=True))
+    people = list(Employee.objects.filter(
+        pk__in=seats, is_active=True, status=Employee.Status.ACTIVE, is_protected=False,
+    ).exclude(pk__in=denied.values('employee_id')).exclude(
+        Q(pk__in=existing) & (Q(base_specialization__isnull=False) | Q(personnel_position__isnull=True))
+    ).select_related('base_specialization__access_role', 'contractor_organization').order_by('pk'))
+    inferred = _unique_crew_profiles(people)
+    for person in people:
+        # Planning can infer a unique profile. Sign-in requires it to be saved.
+        specialization = inferred.get(person.pk)
+        if specialization:
+            person.base_specialization = specialization
+        if not app_role_matches_profile(person, app.code, allow_pending_access=True):
             continue
+        if specialization:
+            _record_crew_specialization(person, specialization, actor)
+        if person.pk in existing:
+            continue
+        slot_id, partner = seats[person.pk]
         access = EmployeeAccess.objects.create(
-            employee=person, role=role, access_code='',
+            employee=person, role=app, access_code='',
             status=EmployeeAccess.Status.NOT_ACTIVATED, is_active=True,
         )
         AdminActionLog.objects.create(
-            actor=actor, action='Подготовлен доступ напарника при публикации расстановки',
-            action_code='crew_partner_access_prepared', object_type='EmployeeAccess',
+            actor=actor, action=('Подготовлен доступ напарника при публикации расстановки' if partner
+                                 else 'Подготовлен доступ основного сотрудника при публикации расстановки'),
+            action_code='crew_partner_access_prepared' if partner else 'crew_primary_access_prepared',
+            object_type='EmployeeAccess',
             object_id=str(access.pk), object_repr=person.full_name,
-            new_value=f'{role.name} · ожидает активации', comment=f'План №{plan.pk}, место №{slot.pk}',
+            new_value=f'{app.name} · ожидает активации', comment=f'План №{plan.pk}, место №{slot_id}',
         )
 
 
@@ -1504,7 +1555,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             work_date=work_date, employee_id__in=active_targets if occupied_ids else set(),
             status=OffEquipmentStatus.RESERVE,
         ).exists():
-            _prepare_partner_access(current_published_plan, role, actor)
+            _prepare_crew_access(current_published_plan, role, actor)
             return current_published_plan
 
     # Replacing a legacy/manual row with an equivalent published-plan row changes
@@ -1583,7 +1634,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             slots=[slot for slot in slots if slot.pk in published_slots],
             actor_access=actor_access,
         )
-    _prepare_partner_access(locked_plan, role, actor)
+    _prepare_crew_access(locked_plan, role, actor, inherited=inherited)
     clear_assigned_reserves(work_date, active_targets if occupied_ids else set(), actor)
     bump_operational_state(
         'CrewPlan:published',
@@ -1669,7 +1720,7 @@ def get_active_equipment_assignment(employee, role_code=None):
     return assignments.first()
 
 
-def published_pairs(role_code):
+def _published_primary_seats(role_code):
     # A new revision may replace only the second seat, retaining the primary assignment.
     latest = CrewPlan.objects.filter(
         role__code=role_code, status=CrewPlanStatus.PUBLISHED,
@@ -1682,8 +1733,12 @@ def published_pairs(role_code):
         source_crew_plan_slot__plan__work_date__lte=OuterRef('plan__work_date'),
         status=AssignmentStatus.ACCEPTED, ended_at__isnull=True, shift__isnull=True,
     )
-    return CrewPlanSlot.objects.filter(
-        Exists(live), plan_id__in=latest, employee_id__isnull=False, secondary_employee__is_active=True,
+    return CrewPlanSlot.objects.filter(Exists(live), plan_id__in=latest, employee_id__isnull=False)
+
+
+def published_pairs(role_code):
+    return _published_primary_seats(role_code).filter(
+        secondary_employee__is_active=True,
         secondary_employee__status=Employee.Status.ACTIVE,
     )
 

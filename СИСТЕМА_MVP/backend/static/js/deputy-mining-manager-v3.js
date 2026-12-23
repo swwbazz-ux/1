@@ -2549,7 +2549,8 @@
                             "Останутся без экипажей: " + candidate.emptied.join(", ") + "."));
                     }
                     status.append("Сразу опубликуем обе смены по всей технике (" + candidate.equipment_count
-                        + " ед.). Пустые места останутся свободными. Открытые смены продолжатся без изменений.");
+                        + " ед.). Пустые места останутся свободными. Открытые смены продолжатся без изменений."
+                        + crewAccessNotice());
                     transfer = candidate.snapshot;
                     confirm.hidden = false;
                 }
@@ -2609,6 +2610,10 @@
         });
     }
 
+    function crewAccessNotice() {
+        return " Проверим специализации и подготовим недостающие доступы к приложениям водителя и машиниста. Блокировки сохранятся.";
+    }
+
     function openPublishConfirmation() {
         if (
             !publishDialog
@@ -2629,6 +2634,9 @@
             publishSummary.textContent = publishObject + (unfilled > 0
                 ? "Останутся незаполненные слоты: " + unfilled + ". Карточки сотрудников будут обновлены по текущей расстановке."
                 : "После публикации назначения и карточки сотрудников будут обновлены.");
+        }
+        if (publishSummary && (watch || ["driver", "crew_tractor", "excavator_operator"].includes(state.role.code))) {
+            publishSummary.textContent += crewAccessNotice();
         }
         openDialog(publishDialog);
     }
