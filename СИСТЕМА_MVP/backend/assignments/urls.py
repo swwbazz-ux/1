@@ -31,6 +31,9 @@ from .deputy_views import (
 urlpatterns = [
     path('', include('assignments.tablet_urls')),
     path('crew/', crew_viewer_views.crew_viewer, name='crew_viewer'),
+    path('crew/login/', crew_viewer_views.crew_login, name='crew_viewer_login'),
+    path('crew/activate/', crew_viewer_views.crew_activate, name='crew_viewer_activate'),
+    path('crew/logout/', crew_viewer_views.crew_logout, name='crew_viewer_logout'),
     path('crew/history/', crew_viewer_views.crew_viewer, {'history': True}, name='crew_viewer_history'),
     path('crew/app.webmanifest', crew_viewer_views.manifest, name='crew_viewer_manifest'),
     path('crew/sw.js', crew_viewer_views.worker, name='crew_viewer_worker'),

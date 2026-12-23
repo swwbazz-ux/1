@@ -4,22 +4,80 @@
     const board = document.querySelector('[data-board]');
     const notice = document.querySelector('[data-notice]');
     const install = document.querySelector('[data-install]');
+    const entry = page.hasAttribute('data-crew-entry');
+    const login = page.querySelector('[data-crew-login]');
+    const help = page.querySelector('[data-install-help]');
+    const status = page.querySelector('[data-install-status]');
+    const standalone = navigator.standalone || window.matchMedia(
+        '(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)'
+    ).matches;
     const live = page.hasAttribute('data-live');
     let running = false;
     let lastUpdated = Date.now();
 
-    window.addEventListener('beforeinstallprompt', event => {
-        event.preventDefault();
-        install.hidden = false;
-        install.onclick = async () => {
-            install.hidden = true;
-            await event.prompt();
-        };
-    });
     if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register(page.dataset.worker, {scope: page.dataset.scope}).catch(() => {
-            install.hidden = true;
+        navigator.serviceWorker.register(page.dataset.worker, {scope: page.dataset.scope}).catch(() => {});
+    }
+
+    if (entry && standalone) {
+        page.querySelector('[data-install-options]').hidden = true;
+        login.textContent = 'Войти в приложение';
+        window.location.replace(login.href);
+        return;
+    }
+
+    if (!standalone) {
+        let prompt;
+        let installed = false;
+        if (entry) {
+            install.hidden = false;
+            const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+                || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            if (ios) help.querySelector('[data-android]').hidden = true;
+            if (/Android/.test(navigator.userAgent)) help.querySelector('[data-ios]').hidden = true;
+        }
+        window.addEventListener('beforeinstallprompt', event => {
+            event.preventDefault();
+            if (installed) return;
+            prompt = event;
+            install.hidden = false;
         });
+        window.addEventListener('appinstalled', () => {
+            installed = true;
+            prompt = null;
+            install.hidden = true;
+            if (entry) {
+                help.open = false;
+                status.textContent = 'Когда значок появится на главном экране, откройте «Расстановку» и войдите в приложение.';
+            }
+        });
+        install.addEventListener('click', async () => {
+            const current = prompt;
+            if (!current) {
+                if (help) help.open = true;
+                return;
+            }
+            prompt = null;
+            install.disabled = true;
+            try {
+                await current.prompt();
+                const choice = await current.userChoice;
+                if (entry && !installed && choice.outcome === 'accepted') {
+                    status.textContent = 'Дождитесь появления значка «Расстановка» и откройте приложение.';
+                }
+            } catch {
+                if (help) help.open = true;
+            } finally {
+                install.disabled = false;
+                install.hidden = installed || (!entry && !prompt);
+            }
+        });
+    }
+    if (entry) {
+        window.addEventListener('pageshow', event => {
+            if (event.persisted) window.location.reload();
+        });
+        return;
     }
 
     function normalize(value) {
@@ -111,6 +169,11 @@
             }
             if (!result.ok) throw new Error('board unavailable');
             const update = new DOMParser().parseFromString(await result.text(), 'text/html');
+            if (update.querySelector('[data-crew-entry]')) {
+                page.replaceChildren();
+                window.location.replace(update.querySelector('[data-crew-login]').href);
+                return;
+            }
             const next = update.querySelector('[data-board]');
             if (!next) throw new Error('unexpected document');
             if (update.querySelector('.account span')?.textContent !== page.querySelector('.account span')?.textContent) {

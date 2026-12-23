@@ -1280,6 +1280,7 @@ def login_view(
     allowed_role_codes=None,
     target_role_app=None,
     forced_next_url='',
+    activation_route='activate_access',
     allow_same_employee_multiple_active_roles=False,
 ):
     if request.session.get('mining_master_tablet_device'):
@@ -1461,7 +1462,7 @@ def login_view(
             if next_url:
                 request.session['post_activation_next'] = next_url
             set_session_device_kind(request, selected_device_kind)
-            response = _login_redirect_response(request, reverse('activate_access'))
+            response = _login_redirect_response(request, reverse(activation_route))
             return _attach_mobile_privacy_consent_cookie(
                 response,
                 request,
@@ -1626,7 +1627,7 @@ def login_view(
                     if next_url:
                         request.session['post_activation_next'] = next_url
                     set_session_device_kind(request, selected_device_kind)
-                    return _login_redirect_response(request, reverse('activate_access'))
+                    return _login_redirect_response(request, reverse(activation_route))
             try:
                 with transaction.atomic():
                     locked_employee = Employee.objects.select_for_update().get(pk=access.employee_id)
@@ -1743,7 +1744,7 @@ def login_view(
             if next_url:
                 request.session['post_activation_next'] = next_url
             set_session_device_kind(request, selected_device_kind)
-            response = _login_redirect_response(request, reverse('activate_access'))
+            response = _login_redirect_response(request, reverse(activation_route))
             return _attach_mobile_privacy_consent_cookie(
                 response,
                 request,

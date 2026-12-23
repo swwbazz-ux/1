@@ -11,7 +11,7 @@
 <main class="wrap empty">
     <h1>Расстановка</h1>
     <p>{{ message }}</p>
-    {% if reauthenticate %}<a href="{% url 'logout' %}">Выйти из этой учётной записи</a>
+    {% if reauthenticate %}<a href="{% url 'crew_viewer_logout' %}">Выйти из этой учётной записи</a>
     {% else %}<a href="{% url 'crew_viewer_history' %}">Вернуться к истории</a>{% endif %}
 </main>
 </body>

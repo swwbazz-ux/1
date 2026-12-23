@@ -7,6 +7,7 @@ from django.db import connection
 from django.test import Client, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from core.production_time import production_day_bounds
 from references.models import Equipment, EquipmentModel, EquipmentType
@@ -59,6 +60,74 @@ class CrewViewerTests(TestCase):
             status=AssignmentStatus.ACCEPTED, **kwargs,
         )
         EquipmentAssignment.objects.filter(pk=row.pk).update(assigned_at=at)
+
+    def test_guest_can_install_without_reading_any_schedule(self):
+        guest = Client()
+        self.publish(self.first)
+        with patch('assignments.crew_viewer_views.editions_for_day') as editions:
+            response = guest.get(self.home)
+            editions.assert_not_called()
+        self.assertTemplateUsed(response, 'assignments/crew_viewer_install.html')
+        self.assertContains(response, 'Установить приложение')
+        self.assertContains(response, 'Войти в браузере')
+        self.assertContains(response, f'rel="manifest" href="{reverse("crew_viewer_manifest")}"')
+        self.assertContains(response, f'data-worker="{reverse("crew_viewer_worker")}"')
+        self.assertEqual(urlsplit(response.context['login_url']).path, reverse('crew_viewer_login'))
+        self.assertIn('no-store', response['Cache-Control'])
+        for token in ('data-board', 'data-entry=', 'data-machine', 'Иванов', 'Петров', 'name="phone"'):
+            self.assertNotContains(response, token)
+        self.assertIsNone(guest.session.get('employee_access_id'))
+        self.assertEqual(guest.post(self.home).status_code, 405)
+
+    def test_installed_login_keeps_date_and_event_and_logout_hides_data(self):
+        guest = Client()
+        day = self.history + '?date=2026-12-20&at=published'
+        entry = guest.get(day, follow=True)
+        self.assertTemplateUsed(entry, 'assignments/crew_viewer_install.html')
+        login = entry.context['login_url']
+        self.assertEqual(urlsplit(login).path, reverse('crew_viewer_login'))
+        self.assertEqual(parse_qs(urlsplit(login).query)['next'], [day])
+        self.assertContains(guest.get(login), 'data-validated-login')
+        number = guest.post(login, {'phone': self.viewer.phone, 'action': 'continue'})
+        self.assertContains(number, 'Введите PIN')
+        self.assertIn('no-store', number['Cache-Control'])
+        wrong = guest.post(login, {'phone': self.viewer.phone, 'access_code': '987013'})
+        self.assertNotContains(wrong, 'data-board')
+        self.assertIsNone(guest.session.get('employee_access_id'))
+        ok = guest.post(login, {
+            'phone': self.viewer.phone, 'access_code': self.access.access_code, 'device_kind': 'personal',
+        }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(ok.json()['redirect_url'], day)
+        self.assertEqual(guest.session['employee_access_id'], self.access.pk)
+        self.assertContains(guest.get(self.home), 'data-board')
+        self.assertRedirects(guest.get(reverse('crew_viewer_logout')), self.home)
+        self.assertNotContains(guest.get(self.home), 'data-board')
+
+    def test_crew_login_has_no_external_or_cross_app_return_url(self):
+        guest = Client()
+        for url in ('https://example.org/', '//example.org/crew/', '/home/', '/crew/login/', '/crew/logout/'):
+            login = guest.get(self.home, {'next': url}).context['login_url']
+            self.assertEqual(parse_qs(urlsplit(login).query)['next'], [self.home])
+        self.assertEqual(guest.post(reverse('crew_viewer_login'), {
+            'phone': self.viewer.phone, 'access_code': self.access.access_code, 'next': '//example.org/',
+        }).url, self.home)
+        self.assertEqual(Client(enforce_csrf_checks=True).post(reverse('crew_viewer_login')).status_code, 403)
+
+    def test_first_activation_stays_in_crew_and_does_not_change_common_login(self):
+        self.access.status = EmployeeAccess.Status.NOT_ACTIVATED
+        self.access.primary_code_issued_at = timezone.now()
+        self.access.save()
+        data = {'phone': self.viewer.phone, 'access_code': self.access.access_code}
+        self.assertEqual(Client().post(reverse('login'), data).url, reverse('activate_access'))
+        guest = Client()
+        login = guest.post(reverse('crew_viewer_login'), data, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(login.json()['redirect_url'], reverse('crew_viewer_activate'))
+        self.assertContains(guest.get(reverse('crew_viewer_activate')), 'name="new_access_code"')
+        done = guest.post(reverse('crew_viewer_activate'), {
+            'new_access_code': '864286', 'confirm_access_code': '864286',
+        })
+        self.assertRedirects(done, self.home)
+        self.assertEqual(guest.session['employee_access_id'], self.access.pk)
 
     def test_guest_login_returns_to_chosen_date_and_expired_access_stays_closed(self):
         self.publish(self.first)

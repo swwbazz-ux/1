@@ -1,0 +1,42 @@
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="theme-color" content="#f5faf9">
+    <meta name="color-scheme" content="only light">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Расстановка">
+    <meta name="description" content="Установите «Расстановку» и войдите в приложение, чтобы увидеть смены и историю пересадок.">
+    <title>Расстановка · Коппер Рисорсез</title>
+    <link rel="manifest" href="{% url 'crew_viewer_manifest' %}">
+    <link rel="icon" type="image/png" sizes="192x192" href="{% static 'img/pwa/crew-192.png' %}?v={{ role_icon_version }}">
+    <link rel="apple-touch-icon" href="{% static 'img/pwa/crew-180.png' %}?v={{ role_icon_version }}">
+    <link rel="stylesheet" href="{% static 'css/crew-viewer.css' %}?v={{ shell_version }}">
+    <script defer src="{% static 'js/crew-viewer.js' %}?v={{ shell_version }}"></script>
+</head>
+<body class="crew-entry" data-crew-entry data-worker="{% url 'crew_viewer_worker' %}" data-scope="{% url 'crew_viewer' %}">
+<main>
+    <img class="entry-icon" alt="" width="90" height="90" src="{% static 'img/pwa/crew-192.png' %}?v={{ role_icon_version }}">
+    <p class="entry-company">Коппер Рисорсез</p>
+    <h1>Расстановка</h1>
+    <p class="entry-about">Дневная и ночная смены, история назначений и пересадок.</p>
+    <div data-install-options>
+        <button type="button" class="entry-install" data-install hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+            Установить приложение
+        </button>
+        <p class="entry-status" data-install-status role="status">После установки откройте приложение по значку и войдите по номеру телефона.</p>
+        <details data-install-help>
+            <summary>Как установить вручную</summary>
+            <p data-android><b>Android.</b> В Chrome откройте меню ⋮ и выберите «Добавить на главный экран», затем «Установить».</p>
+            <p data-ios><b>iPhone.</b> Откройте ссылку в Safari, нажмите «Поделиться» и выберите «На экран Домой».</p>
+            <p>Если приложение уже установлено, откройте «Расстановку» с главного экрана.</p>
+        </details>
+    </div>
+    <a class="entry-login" data-crew-login href="{{ login_url }}">Войти в браузере</a>
+</main>
+</body>
+</html>

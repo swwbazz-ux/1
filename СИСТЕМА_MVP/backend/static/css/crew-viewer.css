@@ -55,6 +55,51 @@ select {
 :focus-visible { outline: 2px solid #309e96; outline-offset: 2px; }
 [hidden] { display: none !important; }
 [aria-disabled=true] { opacity: .35; pointer-events: none; }
+.crew-entry {
+    display: grid;
+    place-items: center;
+    min-height: 100vh;
+    min-height: 100svh;
+    padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+    background: #f5faf9;
+    text-align: center;
+}
+.crew-entry main {
+    width: min(100%, 430px);
+    padding: clamp(30px, 6vw, 46px) clamp(18px, 6vw, 40px) 20px;
+    border: 1px solid var(--line);
+    border-radius: 28px;
+    background: white;
+    box-shadow: 0 14px 50px #173a3909;
+}
+.entry-icon { display: block; margin-inline: auto; border-radius: 23%; }
+.entry-company { color: var(--muted); font-size: 14px; margin: 20px 0 4px; }
+.crew-entry h1 { font-size: clamp(28px, 7vw, 36px); letter-spacing: -.035em; line-height: 1.15; }
+.entry-about { margin: 12px auto 28px; max-width: 32ch; color: var(--muted); text-wrap: balance; }
+.entry-install, .entry-login, .crew-entry summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 48px;
+    font-weight: 550;
+    gap: 9px;
+}
+.entry-install { width: 100%; color: white; background: var(--accent); min-height: 54px; }
+.entry-status, .crew-entry details { font-size: 14px; color: var(--muted); }
+.entry-status { margin-top: 15px; text-wrap: balance; }
+.crew-entry summary { cursor: pointer; color: var(--accent); list-style: none; }
+.crew-entry summary::-webkit-details-marker { display: none; }
+.crew-entry summary::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+}
+.crew-entry details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+.crew-entry details p { margin: 0 0 12px; text-align: left; }
+.entry-login { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
 .wrap { width: min(1200px, 100% - 64px); margin-inline: auto; }
 .topbar { padding-top: env(safe-area-inset-top); border-bottom: 1px solid var(--line); }
 .topbar-inner, .brand, nav, nav a, .account {

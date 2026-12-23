@@ -1,6 +1,6 @@
 """Employee access to the crew board is independent of permission to edit plans."""
 from datetime import date, timedelta
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
@@ -8,9 +8,10 @@ from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_safe
+from django.views.decorators.http import require_GET, require_http_methods, require_safe
 
 from core.production_time import business_localtime, production_shift_context
+from users import views as user_views
 from users.active_role import role_session_state
 from users.excavator_machine_access import BOARD_ACTOR_PREFIX, MACHINE_ACTOR_PREFIX
 from users.role_apps import ROLE_ICON_VERSION
@@ -22,8 +23,44 @@ from .crew_viewer import crew_groups
 from .deputy_views import CREW_REPORT_ROLES, _crew_excel_equipment, _employee_short_name
 
 
-SHELL_VERSION = 'crew-viewer-v4'
+SHELL_VERSION = 'crew-viewer-v5'
 MIN_DAY = date(1900, 1, 1)
+
+
+def _crew_destination(value):
+    """Only the board and its dated history can be login destinations."""
+    path, _, query = value.partition('?')
+    if path != reverse('crew_viewer_history'):
+        return reverse('crew_viewer')
+    params = {k: v for k, v in parse_qsl(query) if k in ('date', 'at')}
+    return path + ('?' + urlencode(params) if params else '')
+
+
+@never_cache
+@require_http_methods(['GET', 'HEAD', 'POST'])
+def crew_login(request):
+    destination = _crew_destination(request.GET.get('next', request.POST.get('next', '')))
+    return user_views.login_view(
+        request, forced_next_url=destination, activation_route='crew_viewer_activate',
+    )
+
+
+@never_cache
+@require_http_methods(['GET', 'HEAD', 'POST'])
+def crew_activate(request):
+    response = user_views.activate_access_view(request)
+    if response.get('Location') == reverse('login'):
+        return redirect('crew_viewer')
+    return response
+
+
+@never_cache
+@require_GET
+def crew_logout(request):
+    response = user_views.logout_view(request)
+    if response.get('Location') == reverse('login'):
+        return redirect('crew_viewer')
+    return response
 
 
 @never_cache
@@ -32,8 +69,14 @@ def crew_viewer(request, *, history=False):
     state = getattr(request, 'role_session_state', None) or role_session_state(request)
     access = state.get('access')
     if not access:
-        query = urlencode({'form': '1', 'next': request.get_full_path()})
-        return redirect(f"{reverse('login')}?{query}")
+        if history:
+            query = urlencode({'next': _crew_destination(request.get_full_path())})
+            return redirect(f"{reverse('crew_viewer')}?{query}")
+        query = urlencode({'form': '1', 'next': _crew_destination(request.GET.get('next', ''))})
+        return render(request, 'assignments/crew_viewer_install.html', {
+            'shell_version': SHELL_VERSION,
+            'login_url': f"{reverse('crew_viewer_login')}?{query}",
+        })
     if (
         not state['authenticated'] or not state['is_active'] or state.get('observer_mode')
         or access.employee.personnel_number.startswith((MACHINE_ACTOR_PREFIX, BOARD_ACTOR_PREFIX))
