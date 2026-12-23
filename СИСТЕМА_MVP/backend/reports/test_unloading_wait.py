@@ -41,10 +41,11 @@ class UnloadingWaitFormTests(SimpleTestCase):
         self.assertEqual((kkd['count'], kkd['minutes'], kkd['hours']), (2, 75, '1,3'))
         self.assertEqual((kkd['avg_minutes'], kkd['avg_hours']), ('37,50', '0,63'))
         self.assertEqual((skdr['count'], skdr['minutes']), (1, 20))
-        self.assertEqual(night['lists'], [[('№12', [15, None])]])
-        self.assertIsNone(night['totals'][1]['count'])
+        self.assertEqual(night['lists'], [[('№12', [15])]])
+        self.assertEqual([row['point'] for row in night['totals']], ['ККД'])
         sheet = render_to_string('reports/unloading_wait_sheet.html', {'report': report})
-        self.assertIn('Ожидание разгрузки СКДР', sheet)
+        self.assertEqual(sheet.count('Ожидание разгрузки СКДР'), 1)
+        self.assertEqual(sheet.count('СКДР, мин'), 1)
         self.assertIn('37,50', sheet)
         self.assertNotIn('None', sheet)
 
@@ -64,12 +65,14 @@ class UnloadingWaitFormTests(SimpleTestCase):
             UnloadingWait(DAY, 'day', 'ККД', '№30', 70),
             UnloadingWait(DAY, 'night', 'СКДР', '№30', 0),
         ])
-        missing, zero = report['shifts'][0]['totals']
-        self.assertIsNone(missing['minutes'])
+        zero, = report['shifts'][0]['totals']
+        self.assertEqual(zero['point'], 'СКДР')
         self.assertEqual(zero['minutes'], 0)
         self.assertIsNone(zero['avg_minutes'])
         sheet = render_to_string('reports/unloading_wait_sheet.html', {'report': report})
-        self.assertIn('Нет данных по ККД', sheet)
+        self.assertNotIn('ККД', sheet)
+        self.assertIn('Ожидание разгрузки СКДР', sheet)
+        self.assertNotIn('wait-trucks', sheet)
         self.assertIn('<td>0</td>', sheet)
         self.assertNotIn('№30', sheet)
 
@@ -91,8 +94,8 @@ class ApplicationWaitTests(TestCase):
         register_wait(self.second, kkd, END, END + timedelta(minutes=30))
         with self.assertNumQueries(1):
             day, night = build_unloading_wait_report(DAY, now=END)['shifts']
-        self.assertEqual(day['lists'], [[('№10', [13, None])]])
-        self.assertEqual(night['lists'], [[('№10', [32, None])]])
+        self.assertEqual(day['lists'], [[('№10', [13])]])
+        self.assertEqual(night['lists'], [[('№10', [32])]])
         for shift in (day, night):
             self.assertEqual(build_unloading_wait_report(DAY, shift['kind'], now=END)['shifts'], [shift])
 
@@ -105,10 +108,11 @@ class ApplicationWaitTests(TestCase):
             register_wait(self.second, skdr, first, first + timedelta(seconds=20))
         now = START + timedelta(minutes=16, seconds=30)
         day, night = build_unloading_wait_report(DAY, now=now)['shifts']
-        self.assertEqual(day['lists'], [[('№10', [None, 16.5]), ('№30', [None, 1])]])
-        self.assertEqual(day['totals'][1]['avg_minutes'], '8,75')
-        self.assertIsNone(night['totals'][1]['minutes'])
-        self.assertEqual(build_unloading_wait_report(DAY, 'day', now=END)['shifts'][0]['totals'][1]['minutes'], 721)
+        self.assertEqual(day['lists'], [[('№10', [16.5]), ('№30', [1])]])
+        self.assertEqual(day['totals'][0]['point'], 'СКДР')
+        self.assertEqual(day['totals'][0]['avg_minutes'], '8,75')
+        self.assertEqual(night['totals'], [])
+        self.assertEqual(build_unloading_wait_report(DAY, 'day', now=END)['shifts'][0]['totals'][0]['minutes'], 721)
         opened.refresh_from_db()
         self.assertIsNone(opened.ended_at)
         with self.assertNumQueries(0):
@@ -149,17 +153,45 @@ class UnloadingWaitPageTests(TestCase):
                 self.assertEqual([s['kind'] for s in page.context['report']['shifts']], expected)
                 self.assertContains(page, f'{reverse("dispatcher_reports")}?date={DAY}&amp;shift_type={value}')
                 self.assertContains(page, 'Из приложения')
-                self.assertContains(page, 'За выбранный период нет записей')
+                self.assertContains(page, 'За выбранный период нет записей', count=1)
                 self.assertNotContains(page, 'Шаблон')
                 release = page.context['static_asset_release']
                 self.assertContains(page, f'dispatcher-report-period-v1.js?v={release}-wait-1')
-                self.assertContains(page, 'class="wait-totals"', count=len(expected))
-                self.assertContains(page, 'class="wait-trucks"', count=len(expected))
-                self.assertContains(page, '17.12.2026')
+                self.assertNotContains(page, 'class="wait-shift"')
+                self.assertNotContains(page, 'class="wait-totals"')
+                self.assertNotContains(page, 'class="wait-trucks"')
+                self.assertContains(page, f'value="{DAY}"')
                 self.assertNotContains(page, 'data-asu-drop')
                 self.assertNotContains(page, 'data-app-realtime-update')
                 self.assertNotContains(page, '#DIV/0!')
                 self.assertNotContains(page, '<td>0</td>')
+
+    @patch('reports.unloading_wait.timezone.now', return_value=END)
+    def test_points_follow_each_shift_when_waits_arrive(self, _now):
+        truck = Equipment.objects.create(
+            equipment_type=EquipmentType.objects.create(name='Самосвал'), garage_number='12',
+        )
+        night = START + timedelta(hours=12)
+        register_wait(truck, 'Ожидание разгрузки ККД', night, night + timedelta(minutes=15))
+        page = self.client.get(self.url, {'date': DAY}, HTTP_HOST='localhost')
+        self.assertNotContains(page, 'data-shift-kind="day"')
+        self.assertContains(page, 'data-shift-kind="night"')
+        self.assertContains(page, 'Ожидание разгрузки ККД')
+        self.assertContains(page, 'ККД, мин')
+        self.assertNotContains(page, 'Ожидание разгрузки СКДР')
+        self.assertNotContains(page, 'СКДР, мин')
+        self.assertNotContains(page, 'Нет данных по')
+
+        register_wait(truck, 'Ожидание разгрузки СКДР', START, START + timedelta(minutes=8))
+        page = self.client.get(self.url, {'date': DAY}, HTTP_HOST='localhost')
+        day_html, night_html = page.content.decode().split('data-shift-kind="night"')
+        self.assertIn('Ожидание разгрузки СКДР', day_html)
+        self.assertIn('СКДР, мин', day_html)
+        self.assertNotIn('ККД, мин', day_html)
+        self.assertIn('<td>8</td>', day_html)
+        self.assertIn('ККД, мин', night_html)
+        self.assertNotIn('СКДР, мин', night_html)
+        self.assertIn('<td>15</td>', night_html)
 
     def test_page_reads_registered_waits_without_an_upload(self):
         truck = Equipment.objects.create(
@@ -172,6 +204,8 @@ class UnloadingWaitPageTests(TestCase):
             page = self.client.get(self.url, {'date': DAY, 'shift_type': 'day'}, HTTP_HOST='localhost')
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'Из приложения')
+        self.assertContains(page, 'ККД, мин')
+        self.assertContains(page, 'СКДР, мин')
         self.assertContains(page, '№52', count=1)
         self.assertContains(page, '<td>40</td>', count=2)
         self.assertContains(page, '<td>8</td>', count=2)

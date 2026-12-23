@@ -1,5 +1,2 @@
 СИСТЕМА_MVP/backend/reports/unloading_wait.py
-СИСТЕМА_MVP/backend/reports/views.py
-СИСТЕМА_MVP/backend/static/css/dispatcher-report-slots-v1.css
-СИСТЕМА_MVP/backend/templates/reports/dispatcher_reports.html
 СИСТЕМА_MVP/backend/templates/reports/unloading_wait_sheet.html

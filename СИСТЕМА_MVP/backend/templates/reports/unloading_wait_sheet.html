@@ -1,11 +1,12 @@
 <div class="wait-sheet">
-    {% if report.from_app %}
+    {% if report.from_app or not report.has_data %}
     <p class="wait-notice" role="status">
-        <strong>Из приложения</strong>
-        {% if report.has_data %}По состоянию на {{ report.as_of|date:"d.m.Y H:i" }}{% else %}За выбранный период нет записей об ожидании разгрузки на ККД и СКДР.{% endif %}
+        {% if report.from_app %}<strong>Из приложения</strong>{% endif %}
+        {% if report.has_data %}По состоянию на {{ report.as_of|date:"d.m.Y H:i" }}{% else %}За выбранный период нет записей об ожидании разгрузки.{% endif %}
     </p>
     {% endif %}
     {% for shift in report.shifts %}
+    {% if shift.totals %}
     <section class="wait-shift" data-shift-kind="{{ shift.kind }}" aria-labelledby="wait-{{ shift.kind }}">
         <h2 id="wait-{{ shift.kind }}">
             <time datetime="{{ report.day|date:'Y-m-d' }}">{{ report.day|date:"d.m.Y" }}</time>
@@ -26,17 +27,14 @@
                 {% for point in shift.totals %}
                 <tr>
                     <th scope="row">Ожидание разгрузки {{ point.point }}</th>
-                    {% if point.count == None %}
-                    <td class="wait-none" colspan="5">Нет данных по {{ point.point }}</td>
-                    {% else %}
                     <td>{{ point.count }}</td>
                     <td>{{ point.minutes|floatformat:"-2" }}</td><td>{{ point.hours }}</td>
                     <td>{{ point.avg_minutes|default_if_none:"—" }}</td><td>{{ point.avg_hours|default_if_none:"—" }}</td>
-                    {% endif %}
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
+        {% if shift.lists %}
         <div class="wait-lists">
             {% for group in shift.lists %}
             <table class="wait-trucks" aria-label="Ожидание по самосвалам{% if not forloop.first or not forloop.last %}, часть {{ forloop.counter }}{% endif %}">
@@ -52,13 +50,13 @@
                         <th scope="row">{{ truck }}</th>
                         {% for value in cells %}<td>{% if value == None %}—{% else %}{{ value|floatformat:"-2" }}{% endif %}</td>{% endfor %}
                     </tr>
-                    {% empty %}
-                    <tr><td class="wait-none" colspan="3">—</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
             {% endfor %}
         </div>
+        {% endif %}
     </section>
+    {% endif %}
     {% endfor %}
 </div>

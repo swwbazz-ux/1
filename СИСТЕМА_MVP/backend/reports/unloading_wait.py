@@ -71,32 +71,33 @@ def _ratio(minutes, divisor, precision='0.01'):
 
 
 def _point_totals(point, trucks):
-    # Пустая выборка отличается от подтверждённого нулевого ожидания.
     count = sum(value > 0 for value in trucks.values())
     total = sum(trucks.values())
     return {
         'point': point,
-        'count': count if trucks else None,
-        'minutes': total if trucks else None,
-        'hours': _ratio(total, 60, '0.1') if trucks else None,
+        'count': count,
+        'minutes': total,
+        'hours': _ratio(total, 60, '0.1'),
         'avg_minutes': _ratio(total, count),
         'avg_hours': _ratio(total, 60 * count),
     }
 
 
 def _shift_sheet(day, shift, by_point):
+    # Итоги и колонки машин строим по одним точкам. Запись с нулём тоже считается данными.
+    points = [point for point in POINTS if by_point[point]]
     # В итогах машина учитывается отдельно на каждой точке, в списке за смену — один раз.
     trucks = {truck for times in by_point.values() for truck, minutes in times.items() if minutes}
     ordered = sorted(trucks, key=lambda truck: (natural_key(truck.rpartition('№')[2]), truck))
-    rows = [(truck, [by_point[point].get(truck) for point in POINTS]) for truck in ordered]
+    rows = [(truck, [by_point[point].get(truck) for point in points]) for truck in ordered]
     # Разбиваем длинный список по вертикали, чтобы глаз шёл по номерам сверху вниз.
     columns = min(3, (len(rows) + 15) // 16) or 1
     size = (len(rows) + columns - 1) // columns
     return {
         'kind': shift,
         'meta': shift_meta(day, shift),
-        'totals': [_point_totals(point, by_point[point]) for point in POINTS],
-        'lists': [rows[i:i + size] for i in range(0, len(rows), size)] if rows else [[]],
+        'totals': [_point_totals(point, by_point[point]) for point in points],
+        'lists': [rows[i:i + size] for i in range(0, len(rows), size)] if rows else [],
     }
 
 
@@ -115,10 +116,11 @@ def build_unloading_wait_report(day, shift_type='', entries=None, *, now=None):
         if entry.point not in POINTS or not truck or entry.minutes < 0:
             raise ValueError('Проверьте точку разгрузки, самосвал и минуты ожидания.')
         groups[entry.shift][entry.point][truck] += entry.minutes
+    sheets = [_shift_sheet(day, shift, groups[shift]) for shift in shifts]
     return {
         'day': day,
         'from_app': from_app,
         'as_of': now if from_app else None,
-        'has_data': any(times for points in groups.values() for times in points.values()),
-        'shifts': [_shift_sheet(day, shift, groups[shift]) for shift in shifts],
+        'has_data': any(sheet['totals'] for sheet in sheets),
+        'shifts': sheets,
     }
