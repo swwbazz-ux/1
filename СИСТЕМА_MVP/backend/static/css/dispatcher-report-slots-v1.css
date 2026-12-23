@@ -214,6 +214,9 @@
 .gd-reports .is-risk .dispatcher-report-tile-head svg { color: var(--gd-yellow); }
 .gd-reports .is-image { border-left-color: var(--gd-cyan); }
 .gd-reports .is-image .dispatcher-report-tile-head span { color: var(--gd-cyan); }
+.gd-reports .is-template { border-left-color: var(--gd-muted); }
+.gd-reports .is-template .dispatcher-report-tile-head :is(span, svg),
+.gd-reports .is-template > strong { color: var(--gd-ink); }
 .gd-reports :is(.dispatcher-report-tile-head, .dispatcher-report-card-head) h2 {
     flex: 1;
     font-size: 22px;

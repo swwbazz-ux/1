@@ -396,6 +396,7 @@ class DispatcherSharedShiftStartTests(TestCase):
             'dispatcher_downtimes', 'dispatcher_transport', 'dispatcher_management',
             'dispatcher_shift_trucks', 'dispatcher_shift_excavation',
             'dispatcher_shift_hourly', 'dispatcher_shift_hourly_grid', 'dispatcher_shift_hourly_max',
+            'dispatcher_unloading_wait',
             'customer_daily_report', 'volume_report', 'downtime_report', 'report_template_builder',
         ):
             with self.subTest(route=route):

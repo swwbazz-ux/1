@@ -1,0 +1,20 @@
+{% extends "reports/dispatcher_reports.html" %}
+{% load static %}
+
+{% block title %}{{ report_title }}{% endblock %}
+{% block report_assets %}
+<link rel="stylesheet" href="{% static 'css/dispatcher-unloading-wait-v1.css' %}?v={{ static_asset_release }}">
+{% endblock %}
+
+{% block report_actions %}
+<a href="{% url 'dispatcher_reports' %}{{ query_suffix }}" data-reports-back>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+    Все отчёты
+</a>
+{% endblock %}
+
+{% block report_content %}
+<section class="dispatcher-reports-layout" aria-label="{{ report_title }}">
+    {% include "reports/unloading_wait_sheet.html" %}
+</section>
+{% endblock %}

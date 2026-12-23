@@ -6,6 +6,7 @@
     const date = form.elements.date;
     const shift = form.elements.shift_type;
     const output = form.querySelector(".gd-report-output");
+    const linkSelector = output.querySelector("[data-reports-back]") ? "[data-reports-back]" : "[data-summary-export]";
     const error = form.querySelector("[role=alert]");
     const buttons = form.querySelectorAll("[data-shift]");
     const results = () => document.querySelector(".gd-reports .dispatcher-reports-layout");
@@ -50,14 +51,14 @@
             if (pending !== request) return;
             const doc = new DOMParser().parseFromString(html, "text/html");
             const fresh = doc.querySelector("[data-report-period]");
-            const cards = doc.querySelector(".gd-reports .dispatcher-reports-layout");
-            if (!fresh || !cards || new URLSearchParams(new FormData(fresh)).toString() !== query.toString()) {
+            const content = doc.querySelector(".gd-reports .dispatcher-reports-layout");
+            const link = fresh?.querySelector(linkSelector);
+            if (!link || !content || new URLSearchParams(new FormData(fresh)).toString() !== query.toString()) {
                 throw new Error("report-period-mismatch");
             }
-            const exportUrl = fresh.querySelector("[data-summary-export]").href;
             history.replaceState(history.state, "", url);
-            results().replaceWith(cards);
-            form.querySelector("[data-summary-export]").href = exportUrl;
+            results().replaceWith(content);
+            output.querySelector(linkSelector).href = link.href;
             applied = query;
             form.dispatchEvent(new Event("report-period:applied"));
         } catch (_) {

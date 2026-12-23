@@ -7,9 +7,11 @@
 {% block app_stylesheets %}
 <link rel="stylesheet" href="{% static 'css/dispatcher-canvas-v1.css' %}?v={{ static_asset_release }}">
 {% if access.role.code == 'dispatcher' %}
-<link rel="stylesheet" href="{% static 'css/dispatcher-report-slots-v1.css' %}?v={{ static_asset_release }}">
-<script defer src="{% static 'js/dispatcher-report-period-v1.js' %}?v={{ static_asset_release }}"></script>
+<link rel="stylesheet" href="{% static 'css/dispatcher-report-slots-v1.css' %}?v={{ static_asset_release }}-wait-1">
+<script defer src="{% static 'js/dispatcher-report-period-v1.js' %}?v={{ static_asset_release }}-wait-1"></script>
+{% block report_assets %}
 <script defer src="{% static 'js/dispatcher-asu-preview-v1.js' %}?v={{ static_asset_release }}"></script>
+{% endblock %}
 {% endif %}
 {% endblock %}
 
@@ -20,7 +22,7 @@
 <main class="dispatcher-shell dispatcher-analytics-shell dispatcher-secondary-screen{% if access.role.code == 'dispatcher' %} gd-reports{% endif %}" data-dispatcher-theme>
     <section class="dispatcher-analytics-board dispatcher-reports-home-board" aria-label="Отчеты диспетчера">
         <header class="dispatcher-topbar dispatcher-unified-topbar">
-            {% include "includes/dispatcher_header.html" with dispatcher_nav_active="reports" dispatcher_header_screen="Отчеты и шаблоны" %}
+            {% include "includes/dispatcher_header.html" with dispatcher_nav_active="reports" dispatcher_header_screen=report_title|default:"Отчеты и шаблоны" %}
         </header>
         {% if access.role.code == 'dispatcher' %}
         <form class="gd-report-period" method="get" aria-label="Период отчётов" data-report-period>
@@ -53,6 +55,7 @@
                 </button>
             </div>
             <div class="gd-report-output">
+                {% block report_actions %}
                 <a href="{% url 'dispatcher_reports_export' %}{{ query_suffix }}" data-summary-export>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
                     Сводка в Excel
@@ -63,6 +66,7 @@
                     </svg>
                     Печать
                 </button>
+                {% endblock %}
             </div>
             <span class="gd-report-period-error" role="alert"></span>
         </form>
@@ -88,6 +92,7 @@
         </form>
         {% endif %}
 
+        {% block report_content %}
         <section class="dispatcher-reports-layout">
             <div class="dispatcher-report-tile-grid">
                 {% for tile in report_tiles %}
@@ -97,6 +102,8 @@
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 {% if tile.kind == 'shift-hourly-grid' %}
                                 <rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11m6-11v11"/>
+                                {% elif tile.kind == 'unloading-wait' %}
+                                <path d="M5 3h14M5 21h14M7 3v3c0 3 3.5 4 5 6-1.5 2-5 3-5 6v3m10-18v3c0 3-3.5 4-5 6 1.5 2 5 3 5 6v3M8 18h8"/>
                                 {% else %}
                                 <circle cx="12" cy="12" r="9.5"/><path d="M12 6.5V12l4 2"/>
                                 {% endif %}
@@ -161,6 +168,7 @@
         <div class="gd-report-empty" aria-hidden="true"></div>
         {% endfor %}
         {% endif %}
+        {% endblock %}
     </section>
 </main>
 <script src="{% static 'js/dispatcher-canvas-v1.js' %}?v={{ static_asset_release }}"></script>

@@ -1,0 +1,112 @@
+/* Шапка и выбор периода остаются в теме пульта, бланк — в цветах формы заказчика. */
+.gd-reports .dispatcher-reports-home-board {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    align-content: start;
+    height: auto;
+}
+.wait-sheet {
+    width: min(100%, 1440px);
+    min-width: 0;
+    margin: 0 auto;
+    padding-bottom: 16px;
+    color: #141a16;
+    font: 11pt/1.2 Calibri, Arial, sans-serif;
+    letter-spacing: normal;
+    text-transform: none;
+    font-variant-numeric: tabular-nums;
+    color-scheme: light;
+}
+.wait-sheet .wait-notice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 2px 0 12px;
+    color: var(--gd-ink);
+    font-size: 17px;
+}
+.wait-notice strong {
+    padding: 3px 9px;
+    border: 1px solid var(--gd-line);
+    border-radius: 4px;
+    background: var(--gd-panel);
+}
+.wait-shift {
+    padding: 18px 24px 24px;
+    background: #fff;
+    border: 1px solid #c6d0ca;
+    border-radius: 5px;
+}
+.wait-shift:not([hidden]) + .wait-shift { margin-top: 16px; }
+.wait-shift h2 {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin: 0 0 12px;
+    color: inherit;
+    font: bold 15pt/1.25 Calibri, Arial, sans-serif;
+    letter-spacing: normal;
+    text-transform: none;
+}
+.wait-shift time { padding: 2px 10px; background: #e2efda; }
+.wait-shift h2 span { color: #48554e; font-size: 12pt; font-weight: normal; }
+.gd-reports .wait-sheet { font-size: 13pt; }
+.wait-lists {
+    margin-top: 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+    gap: 16px;
+    align-items: start;
+}
+.wait-sheet table {
+    width: 100%;
+    min-width: 0;
+    border-collapse: collapse;
+    table-layout: fixed;
+    color: inherit;
+    font: inherit;
+    background: #fff;
+}
+.wait-sheet :is(td, th) {
+    padding: 4px 10px;
+    border: 1px solid #77847c;
+    text-align: center;
+    vertical-align: middle;
+    font: inherit;
+    letter-spacing: normal;
+    color: inherit;
+    text-transform: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    background: #fff;
+}
+.wait-sheet thead th {
+    font-weight: bold;
+    background: #e2efda;
+    border-color: #46564a;
+}
+.wait-sheet tbody th { text-align: left; }
+.wait-totals thead th[rowspan]:first-child { width: 32%; }
+.wait-totals thead th[rowspan]:nth-child(2) { width: 16%; }
+.wait-totals tbody > tr > * { font-weight: bold; padding-block: 6px; }
+.wait-sheet .wait-none { background: #f5f7f5; color: #536057; font-weight: normal; }
+.wait-trucks tbody tr:nth-child(even) > * { background: #f6f9f5; }
+@media screen and (max-width: 920px) {
+    .wait-shift { padding: 12px; }
+    .wait-sheet :is(td, th) { padding: 4px 5px; }
+}
+@media screen and (max-width: 560px) {
+    .wait-shift { padding: 8px; }
+    .wait-shift h2 { font-size: 13pt; gap: 6px; }
+    .wait-shift h2 span { font-size: 11pt; }
+    .wait-totals :is(td, th) { padding: 4px 2px; font-size: 9pt; }
+    .wait-totals thead th[rowspan]:first-child { width: 24%; }
+    .wait-totals thead th[rowspan]:nth-child(2) { width: 20%; }
+}
+@media print {
+    .gd-reports .gd-report-period::before { content: "Простои ККД и СКДР"; }
+    .wait-shift { border: 0; padding: 0; }
+    .wait-shift:not([hidden]) + .wait-shift { break-before: page; }
+    .wait-sheet tr { break-inside: avoid; }
+}

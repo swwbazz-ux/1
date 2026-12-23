@@ -5492,8 +5492,11 @@ class AccessLoginTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Отчеты диспетчера')
-        self.assertEqual([tile['kind'] for tile in response.context['report_tiles']], ['shift-hourly-grid', 'shift-hourly-max'])
-        self.assertEqual(response.context['kpis']['reports'], 2)
+        self.assertEqual(
+            [tile['kind'] for tile in response.context['report_tiles']],
+            ['shift-hourly-grid', 'shift-hourly-max', 'unloading-wait'],
+        )
+        self.assertEqual(response.context['kpis']['reports'], 3)
         self.assertContains(response, 'data-report-period>', count=1)
         self.assertContains(response, 'data-shift="day" aria-pressed="true"')
         self.assertContains(response, 'data-day-step=', count=2)
@@ -5501,7 +5504,10 @@ class AccessLoginTests(TestCase):
         initial = self.client.get(reverse('dispatcher_reports'), HTTP_HOST='localhost')
         self.assertContains(initial, 'data-shift="" aria-pressed="true"')
         initial_query = f'?date={initial.context["filters"]["date_value"]}&shift_type='
-        for route in ('dispatcher_reports_export', 'dispatcher_shift_hourly_grid', 'dispatcher_shift_hourly_max'):
+        for route in (
+            'dispatcher_reports_export', 'dispatcher_shift_hourly_grid', 'dispatcher_shift_hourly_max',
+            'dispatcher_unloading_wait',
+        ):
             self.assertContains(initial, f'href="{escape(reverse(route) + initial_query)}"')
         self.assertContains(response, 'Часовая сетка смены')
         self.assertNotContains(response, 'Почасовая сводка смены')
@@ -5537,7 +5543,7 @@ class AccessLoginTests(TestCase):
         self.assertIn('Отчеты диспетчерской', values)
         first_column = [cell.value for cell in workbook.active['A'] if cell.value]
         titles = first_column[first_column.index('Отчет') + 1:first_column.index('Активные шаблоны')]
-        self.assertEqual(titles, ['Часовая сетка смены', 'Почасовой для заказчика'])
+        self.assertEqual(titles, ['Часовая сетка смены', 'Почасовой для заказчика', 'Простои ККД и СКДР'])
         self.assertIn('Демо шаблон диспетчера', values)
 
         corrected = self.client.post(grid_url, {

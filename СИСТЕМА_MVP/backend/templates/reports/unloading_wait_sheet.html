@@ -1,0 +1,61 @@
+<div class="wait-sheet">
+    {% if not report.has_data %}
+    <p class="wait-notice" role="status"><strong>Шаблон</strong> Данные за выбранный период не загружены</p>
+    {% endif %}
+    {% for shift in report.shifts %}
+    <section class="wait-shift" data-shift-kind="{{ shift.kind }}" aria-labelledby="wait-{{ shift.kind }}">
+        <h2 id="wait-{{ shift.kind }}">
+            <time datetime="{{ report.day|date:'Y-m-d' }}">{{ report.day|date:"d.m.Y" }}</time>
+            {{ shift.meta.label }}
+            <span>{{ shift.meta.time_range }}</span>
+        </h2>
+        <table class="wait-totals" aria-label="Итоги по точкам разгрузки">
+            <thead>
+                <tr>
+                    <th scope="col" rowspan="2">Причина простоя</th>
+                    <th scope="col" rowspan="2">Самосвалов</th>
+                    <th scope="colgroup" colspan="2">Общее время</th>
+                    <th scope="colgroup" colspan="2">В среднем на самосвал</th>
+                </tr>
+                <tr><th scope="col">мин</th><th scope="col">ч</th><th scope="col">мин</th><th scope="col">ч</th></tr>
+            </thead>
+            <tbody>
+                {% for point in shift.totals %}
+                <tr>
+                    <th scope="row">Ожидание разгрузки {{ point.point }}</th>
+                    {% if point.count == None %}
+                    <td class="wait-none" colspan="5">Нет данных по {{ point.point }}</td>
+                    {% else %}
+                    <td>{{ point.count }}</td>
+                    <td>{{ point.minutes }}</td><td>{{ point.hours }}</td>
+                    <td>{{ point.avg_minutes|default_if_none:"—" }}</td><td>{{ point.avg_hours|default_if_none:"—" }}</td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        <div class="wait-lists">
+            {% for group in shift.lists %}
+            <table class="wait-trucks" aria-label="Ожидание по самосвалам{% if not forloop.first or not forloop.last %}, часть {{ forloop.counter }}{% endif %}">
+                <thead>
+                    <tr>
+                        <th scope="col">Самосвал</th>
+                        {% for point in shift.totals %}<th scope="col">{{ point.point }}, мин</th>{% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for truck, cells in group %}
+                    <tr>
+                        <th scope="row">{{ truck }}</th>
+                        {% for value in cells %}<td>{{ value|default_if_none:"—" }}</td>{% endfor %}
+                    </tr>
+                    {% empty %}
+                    <tr><td class="wait-none" colspan="3">—</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% endfor %}
+        </div>
+    </section>
+    {% endfor %}
+</div>

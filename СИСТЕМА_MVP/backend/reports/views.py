@@ -91,6 +91,7 @@ from .management_shift_history import build_live_fleet, build_shift_history
 from .management_overview_hours import equipment_hour_breakdown
 from .hourly_grid import GRID_STATUSES, build_hourly_grid, hourly_grid_payload
 from .hourly_max import build_hourly_max
+from .unloading_wait import build_unloading_wait_report
 from .dispatcher_shift_forms import (
     build_dispatcher_shift_report,
     build_shift_report_workbook,
@@ -3521,6 +3522,15 @@ def dispatcher_reports_context(request, access):
             'readiness': 'Выберите время отчёта и скопируйте всю таблицу одной картинкой для MAX',
             'view_url': reverse('dispatcher_shift_hourly_max'),
             'export_url': '',
+        }, {
+            'title': 'Простои ККД и СКДР',
+            'kind': 'unloading-wait',
+            'status': 'template',
+            'primary': 'Самосвалы',
+            'secondary': 'Ожидание разгрузки за смену',
+            'readiness': 'Минуты по каждой машине, общее и среднее время по каждой точке',
+            'view_url': reverse('dispatcher_unloading_wait'),
+            'export_url': '',
         }]
         missing_transport_count = None
     else:
@@ -3530,6 +3540,7 @@ def dispatcher_reports_context(request, access):
 
     status_labels = {
         'image': 'MAX',
+        'template': 'Шаблон',
         'ok': 'готов',
         'risk': 'проверить',
         'danger': 'критично',
@@ -3573,6 +3584,26 @@ def dispatcher_reports_view(request):
     if response:
         return response
     return render(request, 'reports/dispatcher_reports.html', dispatcher_reports_context(request, access))
+
+
+@require_GET
+def dispatcher_unloading_wait_view(request):
+    access, response = require_dispatcher_report_access(request)
+    if response:
+        return response
+    if access.role.code != 'dispatcher':
+        return HttpResponseForbidden()
+    filters = dispatcher_mining_filters(request)
+    query = urlencode({'date': filters['date_value'], 'shift_type': filters['shift_type']})
+    # До подключения общего источника форма не подставляет рейсы и простои пульта.
+    return render(request, 'reports/dispatcher_unloading_wait.html', {
+        'access': access,
+        'dispatcher_header': build_report_header_context(access, request, legacy_request=False),
+        'filters': filters,
+        'query_suffix': f'?{query}',
+        'report_title': 'Простои ККД и СКДР',
+        'report': build_unloading_wait_report(filters['date'], filters['shift_type']),
+    })
 
 
 @never_cache

@@ -90,10 +90,10 @@ class AsuPreviewAccessTests(TestCase):
 
     def test_dispatcher_grid_and_read_only_preview(self):
         page = self.client.get(reverse('dispatcher_reports'), HTTP_HOST='localhost')
-        self.assertContains(page, 'class="gd-report-empty"', count=5)
+        self.assertContains(page, 'class="gd-report-empty"', count=4)
         self.assertContains(page, 'data-asu-drop', count=1)
-        self.assertContains(page, 'class="dispatcher-report-tile ', count=2)
-        self.assertContains(page, 'class="gd-report-link"', count=2)
+        self.assertContains(page, 'class="dispatcher-report-tile ', count=3)
+        self.assertContains(page, 'class="gd-report-link"', count=3)
         self.assertNotContains(page, '>Открыть</a>')
         period = f'?date={page.context["filters"]["date_value"]}&amp;shift_type='
         self.assertContains(page, f'href="{reverse("dispatcher_shift_hourly_export")}{period}"')
