@@ -44,6 +44,7 @@ from users.models import (
     Role,
     TemporaryWorkTransfer,
     WatchComposition,
+    WatchRuleState,
     WorkSchedule,
 )
 from users.work_profiles import employee_has_effective_access_role
@@ -5266,6 +5267,8 @@ class DeputyDriverStartTransactionTests(TransactionTestCase):
     publish = DeputyPlanningViewTests.publish
 
     def test_retyped_truck_with_same_specialization_replaces_only_own_assignment_on_publication(self):
+        # TransactionTestCase flushes the row seeded by users.0033 between tests.
+        WatchRuleState.objects.get_or_create(key=1)
         trucks, plan = self._retype_assigned_truck()
         self.driver.base_specialization, _ = ProductionSpecialization.objects.get_or_create(
             code='haul_truck_driver', defaults={'name': 'Водитель самосвала'},
