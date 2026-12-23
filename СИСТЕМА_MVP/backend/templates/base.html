@@ -6,8 +6,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1{% block viewport_extra %}{% endblock %}">
     {% if role_session_authenticated and not observer_mode or observer_control %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}
     <title>{% block title %}MVP учетной системы{% endblock %}</title>
-    {% if app_role_code == 'timekeeper' %}
-    <link rel="icon" type="image/png" sizes="192x192" href="{% static 'img/pwa/timekeeper-192.png' %}">
+    {% firstof login_role_app.icon_192_url activation_role_app.icon_192_url app_icon_192_url as page_icon %}
+    {% if page_icon %}
+    <link rel="icon" type="image/png" sizes="192x192" href="{{ page_icon }}">
     {% else %}
     <link rel="icon" href="{% static 'favicon.ico' %}">
     {% endif %}

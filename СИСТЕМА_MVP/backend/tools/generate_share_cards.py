@@ -12,9 +12,10 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ICON_DIR = BASE_DIR / 'static' / 'img' / 'pwa'
@@ -35,32 +36,26 @@ FONT_CANDIDATES_REGULAR = [
     Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'),
 ]
 
-CARDS = [
-    {
-        'slug': 'driver',
-        'icon': 'driver-512.png',
-        'title': 'Водитель самосвала',
-        'accent': (140, 255, 46),
-    },
-    {
-        'slug': 'excavator',
-        'icon': 'excavator-512.png',
-        'title': 'Машинист экскаватора',
-        'accent': (255, 210, 0),
-    },
-    {
-        'slug': 'mining-master',
-        'icon': 'mining-master-512.png',
-        'title': 'Горный мастер',
-        'accent': (74, 163, 255),
-    },
-    {
+
+def share_cards():
+    if not __package__:
+        sys.path.insert(0, str(BASE_DIR))
+    from users.role_apps import ROLE_APPS_BY_CODE, ROLE_ICON_ACCENT
+
+    for app in ROLE_APPS_BY_CODE.values():
+        yield {
+            'slug': app.icon_slug,
+            'icon': f'{app.icon_slug}-512.png',
+            'title': app.name,
+            'accent': ImageColor.getrgb(ROLE_ICON_ACCENT),
+        }
+    yield {
         'slug': 'apps',
         'icon': 'admin-512.png',
         'title': 'Рабочие приложения',
-        'accent': (47, 191, 113),
-    },
-]
+        'accent': ImageColor.getrgb(ROLE_ICON_ACCENT),
+    }
+
 
 LEAD = 'Установите приложение на телефон — вход будет уже в нём.'
 
@@ -71,7 +66,7 @@ START_CARD = {
     'icons': ['driver-512.png', 'excavator-512.png', 'mining-master-512.png'],
     'title': 'Рабочее приложение',
     'lead': 'Введите номер телефона — система подскажет, какое приложение вам нужно.',
-    'accent': (47, 191, 113),
+    'accent': (255, 161, 93),
 }
 
 
@@ -220,12 +215,32 @@ def build_start_card(card: dict) -> Path:
     return out_path
 
 
+def build_entry_card() -> Path:
+    """Превью /start/ с фирменной шапкой входа и актуальными значками из сборки."""
+    card = Image.new('RGB', (WIDTH, HEIGHT), '#141E28')
+    with Image.open(BASE_DIR / 'static' / 'img' / 'start' / 'login-hero-wide-v2.jpg') as hero:
+        height = round(WIDTH * hero.height / hero.width)
+        card.paste(hero.resize((WIDTH, height), Image.Resampling.LANCZOS))
+    draw = ImageDraw.Draw(card)
+    draw.rectangle((0, 444, WIDTH, HEIGHT), fill='#141E28')
+    draw.rectangle((58, 444, 158, 450), fill='#FFA15D')
+    draw.text((56, 467), 'Рабочие приложения', font=pick_font(FONT_CANDIDATES_BOLD, 54), fill='#F2F6FB')
+    draw.text((58, 546), 'Вход по номеру телефона', font=pick_font(FONT_CANDIDATES_REGULAR, 32), fill='#BACBD6')
+    for index, name in enumerate(START_CARD['icons']):
+        with Image.open(ICON_DIR / name) as source:
+            icon = rounded(source.convert('RGBA').resize((116, 116), Image.Resampling.LANCZOS))
+        card.paste(icon, (752 + 136 * index, 479), icon)
+    path = OUT_DIR / 'og-start-v5.jpg'
+    card.save(path, quality=92, optimize=True, subsampling=0)
+    return path
+
+
 def main() -> int:
-    for card in CARDS:
+    for card in share_cards():
         path = build_card(card)
         print(f'готово: {path.relative_to(BASE_DIR)}  ({path.stat().st_size // 1024} КБ)')
-    path = build_start_card(START_CARD)
-    print(f'готово: {path.relative_to(BASE_DIR)}  ({path.stat().st_size // 1024} КБ)')
+    for path in (build_start_card(START_CARD), build_entry_card()):
+        print(f'готово: {path.relative_to(BASE_DIR)}  ({path.stat().st_size // 1024} КБ)')
     return 0
 
 

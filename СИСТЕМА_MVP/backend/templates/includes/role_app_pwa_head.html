@@ -5,7 +5,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="{{ apple_title }}">
-<link rel="apple-touch-icon" sizes="180x180" href="{% static icon_180 %}">
+<link rel="apple-touch-icon" sizes="180x180" href="{% static icon_180 %}?v={{ role_icon_version }}">
 <meta name="role-app-service-worker" content="{{ service_worker_url }}">
 <meta name="role-app-scope" content="{{ app_service_worker_scope|default:legacy_scope }}">
 <script src="{% static 'js/role-app-pwa-v1.js' %}" defer></script>

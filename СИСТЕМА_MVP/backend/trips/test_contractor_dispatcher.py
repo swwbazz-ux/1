@@ -18,7 +18,7 @@ from users.excavator_machine_access import (
     MAX_LOGIN_FAILURES, change_machine_pins, personnel_only, shift_actor_key, shift_pin_state,
 )
 from users.models import AdminActionLog, ContractorOrganization, Employee, EmployeeAccess, Role
-from users.role_apps import CONTRACTOR_DISPATCHER
+from users.role_apps import CONTRACTOR_DISPATCHER, get_role_app
 
 from .contractor_dispatcher import board_context
 from .dispatcher_excavator_report import dispatcher_excavator_report
@@ -919,6 +919,12 @@ class ContractorBoardTests(TestCase):
         self.assertEqual(manifest['scope'], '/contractor/')
         self.assertEqual(manifest['start_url'], self.alias)
         self.assertEqual(self.client.get('/contractor/sw.js').status_code, 200)
+        app = get_role_app(CONTRACTOR_DISPATCHER)
+        self.assertNotEqual(app.icon_slug, get_role_app('dispatcher').icon_slug)
+        self.assertIn(app.icon_192_url, {icon['src'] for icon in manifest['icons']})
+        for page in (response, self.client.get(self.alias), self.client.get(self.url)):
+            self.assertContains(page, f'href="{app.icon_180_url}"')
+            self.assertContains(page, f'href="{app.icon_192_url}"')
 
     def test_staff_or_ordinary_excavator_session_has_no_right_to_board(self):
         employee = Employee.objects.create(

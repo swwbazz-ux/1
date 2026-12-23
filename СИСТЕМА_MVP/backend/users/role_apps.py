@@ -8,6 +8,8 @@ from django.http import HttpResponse, JsonResponse
 
 
 APP_CONTRACT_VERSION = 'pwa-contract-v1'
+ROLE_ICON_VERSION = 'graphite-1'
+ROLE_ICON_ACCENT = '#FFA15D'
 STATIC_ASSET_RELEASE = 'field-delivery-v186'
 READY_TRAFFIC_ROLE_CODES = frozenset({
     'admin',
@@ -92,8 +94,8 @@ async function showPendingNotifications() {
   if (!payload || !payload.ok || !Array.isArray(payload.notifications) || !payload.notifications.length) {
     await self.registration.showNotification("Новое событие в смене", {
       body: "Откройте приложение, чтобы посмотреть.",
-      icon: "/static/img/pwa/" + ROLE_ICON_SLUG + "-192.png",
-      badge: "/static/img/pwa/" + ROLE_ICON_SLUG + "-192.png",
+      icon: ROLE_ICON_URL,
+      badge: ROLE_ICON_URL,
       tag: "app-event",
       renotify: true,
       data: { url: START_URL }
@@ -114,8 +116,8 @@ async function showPendingNotifications() {
     shownIds.push(item.id);
     await self.registration.showNotification(item.title || "Событие в смене", {
       body: item.body || "",
-      icon: "/static/img/pwa/" + ROLE_ICON_SLUG + "-192.png",
-      badge: "/static/img/pwa/" + ROLE_ICON_SLUG + "-192.png",
+      icon: ROLE_ICON_URL,
+      badge: ROLE_ICON_URL,
       tag: item.tag || ("app-event-" + item.id),
       renotify: true,
       // Висит в шторке, пока человек сам не откроет. Иначе уведомление могло
@@ -204,21 +206,24 @@ class RoleApp:
     manifest_id: str | None = None
     isolated_root_scope: bool = True
 
+    def _icon_url(self, variant):
+        return f'/static/img/pwa/{self.icon_slug}-{variant}.png?v={ROLE_ICON_VERSION}'
+
     @property
     def icon_180_url(self):
-        return f'/static/img/pwa/{self.icon_slug}-180.png'
+        return self._icon_url('180')
 
     @property
     def icon_192_url(self):
-        return f'/static/img/pwa/{self.icon_slug}-192.png'
+        return self._icon_url('192')
 
     @property
     def icon_512_url(self):
-        return f'/static/img/pwa/{self.icon_slug}-512.png'
+        return self._icon_url('512')
 
     @property
     def icon_maskable_url(self):
-        return f'/static/img/pwa/{self.icon_slug}-maskable-512.png'
+        return self._icon_url('maskable-512')
 
 
 ROLE_APPS = (
@@ -453,7 +458,7 @@ ROLE_APPS_BY_CODE[CONTRACTOR_DISPATCHER] = RoleApp(
     theme_color='#1a2125',
     background_color='#12191d',
     accent_color='#2FBF71',
-    icon_slug='dispatcher',
+    icon_slug='contractor-dispatcher',
     manifest_url='/contractor/manifest.webmanifest',
     service_worker_url='/contractor/sw.js',
     shell_version='contractor-dispatcher-v3',
@@ -601,10 +606,7 @@ def build_basic_role_service_worker(role_code):
     assets = [
         app.manifest_url,
         '/static/js/role-readonly.js',
-        app.icon_180_url,
-        app.icon_192_url,
-        app.icon_512_url,
-        app.icon_maskable_url,
+        *(icon['src'] for icon in role_app_icons(app)),
     ]
     if role_code not in READY_TRAFFIC_ROLE_CODES:
         assets.insert(1, '/static/css/app.css')
@@ -615,8 +617,6 @@ const CACHE_PREFIX = {json.dumps(app.shell_version.rsplit("-v", 1)[0] + "-")};
 const CACHE_NAME = {json.dumps(app.shell_version)};
 const MANIFEST_URL = {json.dumps(app.manifest_url)};
 const CORE_ASSETS = {json.dumps(assets)};
-const ROLE_ICON_SLUG = {json.dumps(app.icon_slug)};
-const START_URL = {json.dumps(app.start_url)};
 
 self.addEventListener("install", event => {{
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(
@@ -624,8 +624,6 @@ self.addEventListener("install", event => {{
   )));
   self.skipWaiting();
 }});
-
-{PUSH_SERVICE_WORKER_JS}
 
 self.addEventListener("activate", event => {{
   event.waitUntil(
@@ -743,10 +741,8 @@ def add_push_support(worker_script, role_code):
         return worker_script
     app = ROLE_APPS_BY_CODE[role_code]
     prelude = (
-        f'const ROLE_ICON_SLUG = {json.dumps(app.icon_slug)};\n'
+        f'const ROLE_ICON_URL = {json.dumps(app.icon_192_url)};\n'
         f'const START_URL = {json.dumps(app.start_url)};\n'
-        if 'ROLE_ICON_SLUG' not in worker_script
-        else ''
     )
     return f'{worker_script}\n\n{prelude}{PUSH_SERVICE_WORKER_JS}\n'
 
@@ -754,6 +750,10 @@ def add_push_support(worker_script, role_code):
 def role_app_service_worker_response(request, role_code, script=None):
     app = ROLE_APPS_BY_CODE[role_code]
     worker_script = script or build_basic_role_service_worker(role_code)
+    if script:
+        # У пяти отдельных оболочек тот же набор и те же ключи кэша, что в манифесте.
+        icons = ', '.join(json.dumps(icon['src']) for icon in role_app_icons(app))
+        worker_script = worker_script.replace('"__ROLE_APP_ICONS__"', icons)
     if role_code in READY_TRAFFIC_ROLE_CODES:
         worker_script = add_release_static_cache(worker_script, role_code)
     worker_script = add_push_support(worker_script, role_code)

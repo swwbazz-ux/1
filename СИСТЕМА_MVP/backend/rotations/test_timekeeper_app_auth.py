@@ -15,6 +15,7 @@ from users.active_role import (
 )
 from shifts.models import WatchPeriod
 from users.models import Employee, EmployeeAccess, Role, WatchComposition
+from users.role_apps import get_role_app
 
 from .models import RotationCollectionCycle, RotationResponse
 from .timekeeper_auth import (
@@ -624,7 +625,8 @@ class TimekeeperAppAuthTests(TestCase):
 
     def _assert_timekeeper_pwa_head(self, response):
         self.assertContains(response, '<link rel="manifest" href="/timekeeper.webmanifest">', count=1)
-        self.assertContains(response, 'href="/static/img/pwa/timekeeper-192.png"')
+        timekeeper_icon = get_role_app('timekeeper').icon_192_url
+        self.assertContains(response, f'href="{timekeeper_icon}"')
         self.assertContains(response, '<meta name="role-app-service-worker" content="/timekeeper-sw.js">')
         self.assertNotContains(response, '<link rel="icon" href="/static/favicon.ico">')
 

@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 from datetime import datetime, timedelta
@@ -25,7 +24,7 @@ from .privacy_consent import (
     PRIVACY_CONSENT_SESSION_KEY,
     PRIVACY_POLICY_VERSION,
 )
-from .role_apps import ROLE_APPS, ROLE_APPS_BY_CODE, get_role_app_for_host
+from .role_apps import ROLE_APPS, ROLE_APPS_BY_CODE, ROLE_ICON_VERSION, get_role_app_for_host
 from .session_device import personal_session_age_seconds
 
 
@@ -118,9 +117,10 @@ class RoleAppRegistryTests(SimpleTestCase):
 
     def test_role_icons_have_expected_sizes_and_unique_visuals(self):
         icon_dir = Path(settings.BASE_DIR) / 'static' / 'img' / 'pwa'
-        role_digests = set()
+        silhouettes = {}
 
-        for app in ROLE_APPS:
+        # У диспетчера подрядчика нет своего поддомена и карточки в общем каталоге.
+        for app in ROLE_APPS_BY_CODE.values():
             expected = {
                 f'{app.icon_slug}-180.png': (180, 180),
                 f'{app.icon_slug}-192.png': (192, 192),
@@ -135,13 +135,44 @@ class RoleAppRegistryTests(SimpleTestCase):
                         self.assertEqual(image.size, expected_size)
                         self.assertEqual(image.mode, 'RGB')
 
-            role_digests.add(hashlib.sha256((icon_dir / f'{app.icon_slug}-512.png').read_bytes()).hexdigest())
+            with self.subTest(role=app.role_code):
+                normal = (icon_dir / f'{app.icon_slug}-512.png').read_bytes()
+                masked = (icon_dir / f'{app.icon_slug}-maskable-512.png').read_bytes()
+                self.assertNotEqual(normal, masked)
+                # Убираем цвет и мелкие детали. Перекраска одного рисунка
+                # не должна проходить проверку как два разных знака.
+                with Image.open(icon_dir / f'{app.icon_slug}-192.png') as image:
+                    small = image.convert('L').resize((32, 32), Image.Resampling.LANCZOS)
+                    mask = small.point(lambda level: 255 if level >= 116 else 0).tobytes()
+                for other_role, other_mask in silhouettes.items():
+                    difference = sum(a != b for a, b in zip(mask, other_mask))
+                    self.assertGreater(difference, 64, f'{other_role} и {app.role_code}')
+                silhouettes[app.role_code] = mask
+                cover = icon_dir.parent / 'share' / f'{app.icon_slug}-share.png'
+                with Image.open(cover) as image:
+                    self.assertEqual(image.size, (1200, 630))
 
-        self.assertEqual(len(role_digests), len(ROLE_APPS))
+        self.assertEqual(len(silhouettes), len(ROLE_APPS_BY_CODE))
 
 
 @ROLE_HOST_SETTINGS
 class RoleAppManifestTests(SimpleTestCase):
+    def test_worker_precaches_each_manifest_icon_and_uses_its_own_notification_icon(self):
+        client = Client(HTTP_HOST='localhost')
+        for app in ROLE_APPS_BY_CODE.values():
+            with self.subTest(role=app.role_code):
+                manifest = client.get(app.manifest_url).json()
+                worker = client.get(app.service_worker_url).content.decode()
+                assets = worker.split('const CORE_ASSETS = [', 1)[1].split('];', 1)[0]
+                self.assertNotIn('__ROLE_APP_ICONS__', worker)
+                self.assertEqual(worker.count('addEventListener("push"'), 1)
+                self.assertIn(f'const ROLE_ICON_URL = "{app.icon_192_url}";', worker)
+                self.assertIn(f'const START_URL = "{app.start_url}";', worker)
+                self.assertEqual(len(manifest['icons']), 4)
+                for icon in manifest['icons']:
+                    self.assertTrue(icon['src'].endswith(f'?v={ROLE_ICON_VERSION}'))
+                    self.assertIn(f'"{icon["src"]}"', assets)
+
     def test_manifest_and_worker_scopes_follow_the_current_origin(self):
         client = Client()
         icon_sources = set()

@@ -120,10 +120,11 @@ class UniversalStartTests(TestCase):
     def test_start_has_canonical_social_metadata_and_new_og_image(self):
         response = self.client.get(reverse('universal_start'))
         html = response.content.decode('utf-8')
-        image_url = 'https://driverform.ru/static/img/share/og-start-v4.jpg'
+        image_url = 'https://driverform.ru/static/img/share/og-start-v5.jpg'
 
         expected_tags = (
-            '<meta property="og:image" content="https://driverform.ru/static/img/share/og-start-v4.jpg">',
+            f'<meta property="og:image" content="{image_url}">',
+            f'<meta property="og:image:secure_url" content="{image_url}">',
             '<meta property="og:image:type" content="image/jpeg">',
             '<meta property="og:image:width" content="1200">',
             '<meta property="og:image:height" content="630">',
@@ -138,7 +139,7 @@ class UniversalStartTests(TestCase):
             / 'static'
             / 'img'
             / 'share'
-            / 'og-start-v4.jpg'
+            / 'og-start-v5.jpg'
         )
         with Image.open(image_path) as image:
             self.assertEqual(image.format, 'JPEG')

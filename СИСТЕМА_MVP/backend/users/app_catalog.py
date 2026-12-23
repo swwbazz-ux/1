@@ -9,7 +9,7 @@ from django.conf import settings
 from django.templatetags.static import static
 from django.urls import reverse
 
-from .role_apps import READY_TRAFFIC_ROLE_CODES, get_role_app
+from .role_apps import READY_TRAFFIC_ROLE_CODES, ROLE_ICON_ACCENT, get_role_app
 
 
 APP_CATALOG_ROLES = (
@@ -181,7 +181,7 @@ def app_catalog_items(request):
                 'label': label,
                 'description': app.description,
                 'icon_url': app.icon_192_url,
-                'theme_color': app.theme_color,
+                'theme_color': ROLE_ICON_ACCENT,
                 'target_url': role_app_public_url(request, role_code),
                 'qr_target_url': role_app_qr_target_url(role_code),
                 'qr_asset_url': static(role_app_qr_asset_path(role_code)),

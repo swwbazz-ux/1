@@ -200,6 +200,7 @@ from .oup_undo import (
 from .role_apps import (
     APP_CONTRACT_VERSION,
     CONTRACTOR_DISPATCHER,
+    ROLE_ICON_ACCENT,
     get_role_app,
     get_role_app_for_request,
     role_app_manifest_response,
@@ -393,10 +394,7 @@ const CORE_ASSETS = [
   "/static/js/realtime-client.js?v={DRIVER_SHELL_VERSION}",
   "/static/js/role-readonly.js",
     "/static/favicon.ico",
-    "/static/img/pwa/driver-180.png",
-    "/static/img/pwa/driver-192.png",
-    "/static/img/pwa/driver-512.png",
-    "/static/img/pwa/driver-maskable-512.png",
+    "__ROLE_APP_ICONS__",
     "/static/img/start/start-hero-v1.webp",
     "/static/img/start/start-hero-v1.jpg",
     // Иконки техники окна свободного ковша и ручного режима: без них окно
@@ -1145,7 +1143,7 @@ def app_choose_view(request):
                     'label': dict(PUBLIC_APP_CATALOG_ROLES).get(app.role_code, app.short_name),
                     'description': app.description,
                     'icon_url': app.icon_192_url,
-                    'theme_color': app.theme_color,
+                    'theme_color': ROLE_ICON_ACCENT,
                 }
                 for app, _item_access in own_apps
             ],

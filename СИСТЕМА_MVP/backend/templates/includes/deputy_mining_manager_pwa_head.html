@@ -7,5 +7,5 @@
 <meta name="apple-mobile-web-app-title" content="Расстановка">
 <link rel="apple-touch-icon"
       sizes="180x180"
-      href="{% static 'img/pwa/deputy-mining-manager-180.png' %}">
+      href="{% static 'img/pwa/deputy-mining-manager-180.png' %}?v={{ role_icon_version }}">
 <meta name="role-app-scope" content="{% if role_app.role_code == 'deputy_mining_manager' %}/{% else %}/deputy-mining-manager/{% endif %}">

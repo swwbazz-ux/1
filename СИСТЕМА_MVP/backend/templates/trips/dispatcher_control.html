@@ -20,7 +20,8 @@
     {% if contractor_dispatcher_viewer %}
         <meta name="theme-color" content="#10191f">
         {% if not contractor_preview_return_url %}<link rel="manifest" href="{% url 'contractor_dispatcher_manifest' %}">{% endif %}
-        <link rel="apple-touch-icon" href="{% static 'img/pwa/dispatcher-180.png' %}">
+        <link rel="icon" type="image/png" sizes="192x192" href="{% static 'img/pwa/contractor-dispatcher-192.png' %}?v={{ role_icon_version }}">
+        <link rel="apple-touch-icon" href="{% static 'img/pwa/contractor-dispatcher-180.png' %}?v={{ role_icon_version }}">
     {% else %}
     {% if access.role.code == 'manager' %}
     <style>
@@ -61,7 +62,7 @@
         <meta name="apple-mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
         <meta name="apple-mobile-web-app-title" content="Горный мастер">
-        <link rel="apple-touch-icon" href="{% static 'img/pwa/mining-master-180.png' %}">
+        <link rel="apple-touch-icon" href="{% static 'img/pwa/mining-master-180.png' %}?v={{ role_icon_version }}">
         <script src="{% static 'js/role-app-install-v1.js' %}?v=4" defer></script>
         <script src="{% static 'js/mobile-shift-unified-v1.js' %}?v=mining-master-mobile-shell-v167" defer></script>
     {% elif deputy_dispatcher_viewer %}
@@ -129,7 +130,7 @@
         <meta name="apple-mobile-web-app-capable" content="yes">
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
         <meta name="apple-mobile-web-app-title" content="Горный диспетчер">
-        <link rel="apple-touch-icon" href="{% static 'img/pwa/dispatcher-180.png' %}">
+        <link rel="apple-touch-icon" href="{% static 'img/pwa/dispatcher-180.png' %}?v={{ role_icon_version }}">
     {% endif %}
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
     {% endif %}

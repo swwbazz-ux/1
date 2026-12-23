@@ -6,6 +6,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from django.contrib.staticfiles import finders
 from django.core.exceptions import ValidationError
@@ -3439,7 +3440,7 @@ class DeputyPlanningViewTests(TestCase):
         manifest = json.loads(manifest_response.content.decode('utf-8'))
         for icon in manifest['icons']:
             with self.subTest(manifest_icon=icon['src']):
-                static_path = icon['src'].removeprefix('/static/')
+                static_path = urlsplit(icon['src']).path.removeprefix('/static/')
                 resolved_path = finders.find(static_path)
                 self.assertIsNotNone(resolved_path)
                 declared_size = tuple(int(value) for value in icon['sizes'].split('x'))

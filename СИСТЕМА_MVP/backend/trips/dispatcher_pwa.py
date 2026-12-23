@@ -1,7 +1,6 @@
 """PWA-контракт и HTTP-обработчики диспетчерского пульта."""
 
 from users.role_apps import (
-    PUSH_SERVICE_WORKER_JS,
     role_app_manifest_response,
     role_app_service_worker_response,
 )
@@ -48,10 +47,7 @@ const CORE_ASSETS = [
   "/static/css/dispatcher-free-bucket-v1.css?v=2",
   "/static/css/dispatcher-canvas-v1.css",
   "/static/favicon.ico",
-  "/static/img/pwa/dispatcher-180.png",
-  "/static/img/pwa/dispatcher-192.png",
-  "/static/img/pwa/dispatcher-512.png",
-  "/static/img/pwa/dispatcher-maskable-512.png",
+  "__ROLE_APP_ICONS__",
   "/static/img/equipment/excavator-gray.png",
   "/static/img/equipment/truck-gray.png"
 ];
@@ -182,16 +178,6 @@ self.addEventListener("message", event => {
   }
 });
 """
-
-# Десктопный пульт кэширует статику, но push-обработчик
-# берёт из общего ролевого контракта, чтобы отметка shown и click-to-focus
-# не расходились с другими PWA.
-DISPATCHER_SERVICE_WORKER_JS = (
-    DISPATCHER_SERVICE_WORKER_JS.rstrip()
-    + '\n\n'
-    + PUSH_SERVICE_WORKER_JS
-    + '\n'
-)
 
 
 def dispatcher_manifest_view(request):

@@ -76,7 +76,7 @@ function createRuntime(options = {}) {
         self,
         fetch,
         ROLE_CODE: "dispatcher",
-        ROLE_ICON_SLUG: "dispatcher",
+        ROLE_ICON_URL: "/static/img/pwa/dispatcher-192.png?v=test",
         START_URL: "/dispatcher/control/",
         JSON,
         Array,
@@ -111,6 +111,8 @@ test("closed or hidden Dispatcher window shows one persistent system notificatio
 
     assert.equal(runtime.notifications.length, 1);
     assert.equal(runtime.notifications[0].title, "Самосвал загружен");
+    assert.equal(runtime.notifications[0].config.icon, "/static/img/pwa/dispatcher-192.png?v=test");
+    assert.equal(runtime.notifications[0].config.badge, runtime.notifications[0].config.icon);
     assert.equal(runtime.notifications[0].config.requireInteraction, true);
     assert.equal(runtime.notifications[0].config.renotify, true);
     assert.equal(runtime.notifications[0].config.data.url, "/dispatcher/control/");

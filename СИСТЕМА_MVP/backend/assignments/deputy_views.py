@@ -191,17 +191,14 @@ const CORE_ASSETS = [
   "/static/js/deputy-crew-image.js",
   "/static/js/deputy-mining-manager-pwa-v1.js",
   "/static/favicon.ico",
-  "/static/img/pwa/deputy-mining-manager-180.png",
-  "/static/img/pwa/deputy-mining-manager-192.png",
-  "/static/img/pwa/deputy-mining-manager-512.png",
-  "/static/img/pwa/deputy-mining-manager-maskable-512.png",
+  "__ROLE_APP_ICONS__",
   "/static/img/equipment/truck-green.png",
   "/static/img/equipment/truck-gray.png",
   "/static/img/equipment/excavator-green.png",
   "/static/img/equipment/excavator-gray.png"
 ];
 const STATIC_ASSET_PATHS = new Set(
-  CORE_ASSETS.filter(url => url.startsWith("/static/"))
+  CORE_ASSETS.filter(url => url.startsWith("/static/")).map(url => url.split("?")[0])
 );
 
 async function removeCachedPlanningDocuments() {

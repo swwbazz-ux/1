@@ -119,10 +119,7 @@ const CORE_ASSETS = [
   "/static/css/dispatcher-free-bucket-v1.css?v=2",
   "/static/css/app.css",
   "/static/favicon.ico",
-  "/static/img/pwa/mining-master-180.png",
-  "/static/img/pwa/mining-master-192.png",
-  "/static/img/pwa/mining-master-512.png",
-  "/static/img/pwa/mining-master-maskable-512.png",
+  "__ROLE_APP_ICONS__",
   "/static/img/equipment/excavator-gray.png",
   "/static/img/equipment/truck-gray.png"
 ];

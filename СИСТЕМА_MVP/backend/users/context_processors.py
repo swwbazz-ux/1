@@ -13,6 +13,7 @@ from .privacy_consent import (
 from .role_apps import (
     APP_CONTRACT_VERSION,
     ENTRY_SCREEN_BROWSER_BAR,
+    ROLE_ICON_VERSION,
     STATIC_ASSET_RELEASE,
     get_role_app,
     get_role_app_for_path,
@@ -167,6 +168,8 @@ def role_app(request):
         'timekeeper_install_url': timekeeper_install_url,
         'entry_screen_browser_bar': ENTRY_SCREEN_BROWSER_BAR,
         'static_asset_release': STATIC_ASSET_RELEASE,
+        'role_icon_version': ROLE_ICON_VERSION,
+        'app_icon_192_url': metadata_app.icon_192_url if metadata_app else '',
         'app_shell_version': metadata_app.shell_version if metadata_app else '',
         'app_role_code': metadata_app.role_code if metadata_app else '',
         'app_service_worker_url': (
