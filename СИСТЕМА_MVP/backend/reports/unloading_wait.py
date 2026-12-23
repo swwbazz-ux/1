@@ -1,12 +1,19 @@
 """Форма заказчика по ожиданию разгрузки. Вход — минуты по смене и месту."""
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+from django.db.models import Q
+from django.utils import timezone
+
+from core.production_time import production_shift_bounds
+from downtimes.driver_workflow import driver_downtime_required_dump_point_key
+from downtimes.models import DowntimeEvent
+from shifts.equipment_plan_groups import equipment_is_truck
 from shifts.models import ShiftType
 
-from .dispatcher_shift_forms import natural_key, shift_meta
+from .dispatcher_shift_forms import equipment_label, natural_key, shift_meta
 
 
 POINTS = ('ККД', 'СКДР')
@@ -19,7 +26,41 @@ class UnloadingWait:
     shift: str
     point: str
     truck: str
-    minutes: int
+    minutes: int | Decimal
+
+
+def _application_waits(day, shifts, now):
+    """Ожидания из журнала простоев, в том числе начатые в предыдущую смену."""
+    windows = {shift: production_shift_bounds(day, shift) for shift in shifts}
+    start = windows[shifts[0]][0]
+    until = min(now, windows[shifts[-1]][1])
+    if start >= until:
+        return
+    events = DowntimeEvent.objects.filter(
+        Q(ended_at__isnull=True) | Q(ended_at__gt=start), started_at__lt=until,
+    ).select_related('equipment__equipment_type', 'equipment__model', 'reason').order_by('started_at', 'pk')
+
+    durations = defaultdict(timedelta)
+    last_end = {}
+    labels = {}
+    for event in events:
+        # У общего «Ожидания разгрузки» точка неизвестна. Маршрут мог уже измениться.
+        point = driver_downtime_required_dump_point_key(event.reason).upper()
+        if point not in POINTS or not equipment_is_truck(event.equipment):
+            continue
+        labels[event.equipment_id] = equipment_label(event.equipment)
+        for shift, (left, right) in windows.items():
+            key = shift, point, event.equipment_id
+            # События упорядочены по началу. Перекрывающиеся минуты учитываем один раз.
+            first = max(event.started_at, last_end.get(key, left))
+            last = min(event.ended_at or now, now, right)
+            if first < last:
+                durations[key] += last - first
+                last_end[key] = last
+    for (shift, point, equipment_id), duration in durations.items():
+        seconds = int(duration.total_seconds())
+        if seconds:
+            yield UnloadingWait(day, shift, point, labels[equipment_id], Decimal(seconds) / 60)
 
 
 def _ratio(minutes, divisor, precision='0.01'):
@@ -59,9 +100,13 @@ def _shift_sheet(day, shift, by_point):
     }
 
 
-def build_unloading_wait_report(day, shift_type='', entries=()):
-    """По одной строке на машину за смену, по одному столбцу на точку."""
+def build_unloading_wait_report(day, shift_type='', entries=None, *, now=None):
+    """Без отдельного набора данных используем журнал приложения. Источники не складываем."""
     shifts = (shift_type,) if shift_type else SHIFTS
+    from_app = entries is None
+    if from_app:
+        now = now or timezone.now()
+        entries = _application_waits(day, shifts, now)
     groups = {shift: {point: Counter() for point in POINTS} for shift in shifts}
     for entry in entries:
         if entry.production_date != day or entry.shift not in shifts:
@@ -72,6 +117,8 @@ def build_unloading_wait_report(day, shift_type='', entries=()):
         groups[entry.shift][entry.point][truck] += entry.minutes
     return {
         'day': day,
+        'from_app': from_app,
+        'as_of': now if from_app else None,
         'has_data': any(times for points in groups.values() for times in points.values()),
         'shifts': [_shift_sheet(day, shift, groups[shift]) for shift in shifts],
     }

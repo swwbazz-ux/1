@@ -1,6 +1,9 @@
 <div class="wait-sheet">
-    {% if not report.has_data %}
-    <p class="wait-notice" role="status"><strong>Шаблон</strong> Данные за выбранный период не загружены</p>
+    {% if report.from_app %}
+    <p class="wait-notice" role="status">
+        <strong>Из приложения</strong>
+        {% if report.has_data %}По состоянию на {{ report.as_of|date:"d.m.Y H:i" }}{% else %}За выбранный период нет записей об ожидании разгрузки на ККД и СКДР.{% endif %}
+    </p>
     {% endif %}
     {% for shift in report.shifts %}
     <section class="wait-shift" data-shift-kind="{{ shift.kind }}" aria-labelledby="wait-{{ shift.kind }}">
@@ -27,7 +30,7 @@
                     <td class="wait-none" colspan="5">Нет данных по {{ point.point }}</td>
                     {% else %}
                     <td>{{ point.count }}</td>
-                    <td>{{ point.minutes }}</td><td>{{ point.hours }}</td>
+                    <td>{{ point.minutes|floatformat:"-2" }}</td><td>{{ point.hours }}</td>
                     <td>{{ point.avg_minutes|default_if_none:"—" }}</td><td>{{ point.avg_hours|default_if_none:"—" }}</td>
                     {% endif %}
                 </tr>
@@ -47,7 +50,7 @@
                     {% for truck, cells in group %}
                     <tr>
                         <th scope="row">{{ truck }}</th>
-                        {% for value in cells %}<td>{{ value|default_if_none:"—" }}</td>{% endfor %}
+                        {% for value in cells %}<td>{% if value == None %}—{% else %}{{ value|floatformat:"-2" }}{% endif %}</td>{% endfor %}
                     </tr>
                     {% empty %}
                     <tr><td class="wait-none" colspan="3">—</td></tr>

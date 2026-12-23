@@ -7,7 +7,7 @@
 {% block app_stylesheets %}
 <link rel="stylesheet" href="{% static 'css/dispatcher-canvas-v1.css' %}?v={{ static_asset_release }}">
 {% if access.role.code == 'dispatcher' %}
-<link rel="stylesheet" href="{% static 'css/dispatcher-report-slots-v1.css' %}?v={{ static_asset_release }}-wait-1">
+<link rel="stylesheet" href="{% static 'css/dispatcher-report-slots-v1.css' %}?v={{ static_asset_release }}-wait-2">
 <script defer src="{% static 'js/dispatcher-report-period-v1.js' %}?v={{ static_asset_release }}-wait-1"></script>
 {% block report_assets %}
 <script defer src="{% static 'js/dispatcher-asu-preview-v1.js' %}?v={{ static_asset_release }}"></script>

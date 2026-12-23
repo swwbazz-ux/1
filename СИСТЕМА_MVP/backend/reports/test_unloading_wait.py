@@ -1,15 +1,27 @@
-from datetime import date
+from datetime import date, timedelta
+from unittest.mock import patch
 
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
+from core.production_time import production_day_bounds
+from downtimes.models import DowntimeEvent, DowntimeReason
+from references.models import Equipment, EquipmentType
 from users.models import Employee, EmployeeAccess, Role
 
 from .unloading_wait import UnloadingWait, build_unloading_wait_report
 
 
 DAY = date(2026, 12, 17)
+START, END = production_day_bounds(DAY)
+
+
+def register_wait(truck, reason, start, end=None):
+    return DowntimeEvent.objects.create(
+        equipment=truck, reason=DowntimeReason.objects.get(name=reason),
+        started_at=start, ended_at=end,
+    )
 
 
 class UnloadingWaitFormTests(SimpleTestCase):
@@ -62,6 +74,62 @@ class UnloadingWaitFormTests(SimpleTestCase):
         self.assertNotIn('№30', sheet)
 
 
+class ApplicationWaitTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        trucks = EquipmentType.objects.create(name='Самосвал')
+        cls.first = Equipment.objects.create(equipment_type=trucks, garage_number='10')
+        cls.second = Equipment.objects.create(equipment_type=trucks, garage_number='30')
+
+    def test_split_at_07_and_19_including_previous_shift_and_after_midnight(self):
+        kkd = 'Ожидание разгрузки ККД'
+        boundary = START + timedelta(hours=12)
+        register_wait(self.first, kkd, START - timedelta(minutes=5), START + timedelta(minutes=10))
+        register_wait(self.first, kkd, boundary - timedelta(minutes=3), boundary + timedelta(minutes=7))
+        register_wait(self.first, kkd, END - timedelta(minutes=25), END + timedelta(minutes=20))
+        register_wait(self.second, kkd, START - timedelta(minutes=30), START)
+        register_wait(self.second, kkd, END, END + timedelta(minutes=30))
+        with self.assertNumQueries(1):
+            day, night = build_unloading_wait_report(DAY, now=END)['shifts']
+        self.assertEqual(day['lists'], [[('№10', [13, None])]])
+        self.assertEqual(night['lists'], [[('№10', [32, None])]])
+        for shift in (day, night):
+            self.assertEqual(build_unloading_wait_report(DAY, shift['kind'], now=END)['shifts'], [shift])
+
+    def test_overlap_open_interval_short_events_and_future_shifts(self):
+        skdr = 'Ожидание разгрузки СКДР'
+        register_wait(self.first, skdr, START, START + timedelta(minutes=12))
+        opened = register_wait(self.first, skdr, START + timedelta(minutes=10))
+        for minute in (1, 2, 3):
+            first = START + timedelta(minutes=minute)
+            register_wait(self.second, skdr, first, first + timedelta(seconds=20))
+        now = START + timedelta(minutes=16, seconds=30)
+        day, night = build_unloading_wait_report(DAY, now=now)['shifts']
+        self.assertEqual(day['lists'], [[('№10', [None, 16.5]), ('№30', [None, 1])]])
+        self.assertEqual(day['totals'][1]['avg_minutes'], '8,75')
+        self.assertIsNone(night['totals'][1]['minutes'])
+        self.assertEqual(build_unloading_wait_report(DAY, 'day', now=END)['shifts'][0]['totals'][1]['minutes'], 721)
+        opened.refresh_from_db()
+        self.assertIsNone(opened.ended_at)
+        with self.assertNumQueries(0):
+            self.assertFalse(build_unloading_wait_report(DAY, 'night', now=now)['has_data'])
+
+    def test_unrelated_waits_and_non_trucks_are_excluded(self):
+        excavator = Equipment.objects.create(
+            equipment_type=EquipmentType.objects.create(name='Экскаватор'), garage_number='5',
+        )
+        register_wait(excavator, 'Ожидание разгрузки ККД', START, END)
+        register_wait(self.first, 'Ожидание разгрузки', START, END)
+        register_wait(self.second, 'Ожидание погрузки', START, END)
+        self.assertFalse(build_unloading_wait_report(DAY, now=END)['has_data'])
+
+    def test_prepared_entries_do_not_mix_with_app_events(self):
+        register_wait(self.first, 'Ожидание разгрузки ККД', START, START + timedelta(minutes=18))
+        report = build_unloading_wait_report(DAY, 'day', [UnloadingWait(DAY, 'day', 'ККД', '№10', 40)])
+        self.assertFalse(report['from_app'])
+        self.assertEqual(report['shifts'][0]['totals'][0]['minutes'], 40)
+
+
 class UnloadingWaitPageTests(TestCase):
     def setUp(self):
         self.url = reverse('dispatcher_unloading_wait')
@@ -80,7 +148,9 @@ class UnloadingWaitPageTests(TestCase):
                 page = self.client.get(self.url, {'date': DAY, 'shift_type': value}, HTTP_HOST='localhost')
                 self.assertEqual([s['kind'] for s in page.context['report']['shifts']], expected)
                 self.assertContains(page, f'{reverse("dispatcher_reports")}?date={DAY}&amp;shift_type={value}')
-                self.assertContains(page, 'Данные за выбранный период не загружены')
+                self.assertContains(page, 'Из приложения')
+                self.assertContains(page, 'За выбранный период нет записей')
+                self.assertNotContains(page, 'Шаблон')
                 release = page.context['static_asset_release']
                 self.assertContains(page, f'dispatcher-report-period-v1.js?v={release}-wait-1')
                 self.assertContains(page, 'class="wait-totals"', count=len(expected))
@@ -90,6 +160,22 @@ class UnloadingWaitPageTests(TestCase):
                 self.assertNotContains(page, 'data-app-realtime-update')
                 self.assertNotContains(page, '#DIV/0!')
                 self.assertNotContains(page, '<td>0</td>')
+
+    def test_page_reads_registered_waits_without_an_upload(self):
+        truck = Equipment.objects.create(
+            equipment_type=EquipmentType.objects.create(name='Самосвал'), garage_number='52',
+        )
+        for point, minute, duration in (('ККД', 5, 15), ('ККД', 30, 25), ('СКДР', 90, 8)):
+            start = START + timedelta(minutes=minute)
+            register_wait(truck, f'Ожидание разгрузки {point}', start, start + timedelta(minutes=duration))
+        with patch('reports.unloading_wait.timezone.now', return_value=END):
+            page = self.client.get(self.url, {'date': DAY, 'shift_type': 'day'}, HTTP_HOST='localhost')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Из приложения')
+        self.assertContains(page, '№52', count=1)
+        self.assertContains(page, '<td>40</td>', count=2)
+        self.assertContains(page, '<td>8</td>', count=2)
+        self.assertNotContains(page, 'нет записей')
 
     def test_read_only_and_dispatcher_only(self):
         self.assertEqual(self.client.post(self.url, HTTP_HOST='localhost').status_code, 405)

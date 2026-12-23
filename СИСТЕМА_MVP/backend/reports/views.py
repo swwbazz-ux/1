@@ -3525,7 +3525,7 @@ def dispatcher_reports_context(request, access):
         }, {
             'title': 'Простои ККД и СКДР',
             'kind': 'unloading-wait',
-            'status': 'template',
+            'status': 'application',
             'primary': 'Самосвалы',
             'secondary': 'Ожидание разгрузки за смену',
             'readiness': 'Минуты по каждой машине, общее и среднее время по каждой точке',
@@ -3540,7 +3540,7 @@ def dispatcher_reports_context(request, access):
 
     status_labels = {
         'image': 'MAX',
-        'template': 'Шаблон',
+        'application': 'Из приложения',
         'ok': 'готов',
         'risk': 'проверить',
         'danger': 'критично',
@@ -3595,7 +3595,7 @@ def dispatcher_unloading_wait_view(request):
         return HttpResponseForbidden()
     filters = dispatcher_mining_filters(request)
     query = urlencode({'date': filters['date_value'], 'shift_type': filters['shift_type']})
-    # До подключения общего источника форма не подставляет рейсы и простои пульта.
+    # Предпросмотр Excel не сохраняет выгрузку и не подменяет журнал простоев.
     return render(request, 'reports/dispatcher_unloading_wait.html', {
         'access': access,
         'dispatcher_header': build_report_header_context(access, request, legacy_request=False),
