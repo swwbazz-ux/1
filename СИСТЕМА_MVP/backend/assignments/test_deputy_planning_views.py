@@ -13,7 +13,7 @@ from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import models
-from django.test import Client, TestCase, override_settings
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
@@ -1692,37 +1692,6 @@ class DeputyPlanningViewTests(TestCase):
         self.assertTrue(EquipmentAssignment.objects.filter(
             employee=self.driver, equipment=self.truck_1, ended_at__isnull=True,
         ).exists())
-
-    def test_retyped_truck_with_same_specialization_replaces_only_own_assignment_on_publication(self):
-        trucks, plan = self._retype_assigned_truck()
-        self.driver.base_specialization = ProductionSpecialization.objects.get(code='haul_truck_driver')
-        self.driver.save(update_fields=['base_specialization'])
-        shift = EmployeeShift.objects.create(employee=self.driver, equipment=self.truck_1, shift_type='day',
-                                             opened_at=timezone.now(), opened_by=self.driver)
-        previous = EquipmentAssignment.objects.get(employee=self.driver, ended_at__isnull=True)
-        data = self._tractor_picker()
-        self.assertIn(self.driver.pk, {p['id'] for p in data['employees']})
-        people = self.client.get(reverse('deputy_placement_people')).json()['people']
-        person = next(p for p in people if p['id'] == self.driver.pk)
-        self.assertIn('crew_tractor', person['roles'])
-        self.assertEqual(person['places'], [])
-        _, plan = self.autosave_slot(plan, equipment=self.truck_1, shift_type='day', employee=self.driver)
-        previous.refresh_from_db()
-        self.assertIsNone(previous.ended_at)
-        self.publish(plan)
-        previous.refresh_from_db()
-        self.assertIsNotNone(previous.ended_at)
-        current = EquipmentAssignment.objects.get(employee=self.driver, ended_at__isnull=True)
-        self.assertEqual((current.equipment_id, current.role_id, current.shift_type),
-                         (self.truck_1.pk, plan.role_id, 'day'))
-        self.assertEqual(current.source_crew_plan_slot.plan_id, plan.pk)
-        self.assertTrue(trucks.slots.filter(employee=self.driver, equipment=self.truck_1).exists())
-        self.authenticate(self.client, self.driver_access)
-        state = self.client.get(reverse('driver_start_assignment')).json()
-        self.assertEqual((state['truck_id'], state['truck_number'], state['shift_type'], state['state']),
-                         (self.truck_1.pk, '53', 'day', 'assigned'))
-        shift.refresh_from_db()
-        self.assertEqual((shift.closed_at, shift.equipment_id, shift.shift_type), (None, self.truck_1.pk, 'day'))
 
     def test_retyped_truck_releases_old_factual_seat_but_preserves_a_real_reservation(self):
         trucks, plan = self._retype_assigned_truck()
@@ -5282,3 +5251,49 @@ class DeputyPlanningViewTests(TestCase):
             reverse('role_home'),
             fetch_redirect_response=False,
         )
+
+
+class DeputyDriverStartTransactionTests(TransactionTestCase):
+    # The driver's preflight starts a real REPEATABLE READ transaction. A TestCase
+    # savepoint cannot change its isolation level after publishing assignments.
+    setUp = DeputyPlanningViewTests.setUp
+    create_employee_with_access = DeputyPlanningViewTests.create_employee_with_access
+    authenticate = DeputyPlanningViewTests.authenticate
+    create_draft = DeputyPlanningViewTests.create_draft
+    _retype_assigned_truck = DeputyPlanningViewTests._retype_assigned_truck
+    _tractor_picker = DeputyPlanningViewTests._tractor_picker
+    autosave_slot = DeputyPlanningViewTests.autosave_slot
+    publish = DeputyPlanningViewTests.publish
+
+    def test_retyped_truck_with_same_specialization_replaces_only_own_assignment_on_publication(self):
+        trucks, plan = self._retype_assigned_truck()
+        self.driver.base_specialization, _ = ProductionSpecialization.objects.get_or_create(
+            code='haul_truck_driver', defaults={'name': 'Водитель самосвала'},
+        )
+        self.driver.save(update_fields=['base_specialization'])
+        shift = EmployeeShift.objects.create(employee=self.driver, equipment=self.truck_1, shift_type='day',
+                                             opened_at=timezone.now(), opened_by=self.driver)
+        previous = EquipmentAssignment.objects.get(employee=self.driver, ended_at__isnull=True)
+        data = self._tractor_picker()
+        self.assertIn(self.driver.pk, {p['id'] for p in data['employees']})
+        people = self.client.get(reverse('deputy_placement_people')).json()['people']
+        person = next(p for p in people if p['id'] == self.driver.pk)
+        self.assertIn('crew_tractor', person['roles'])
+        self.assertEqual(person['places'], [])
+        _, plan = self.autosave_slot(plan, equipment=self.truck_1, shift_type='day', employee=self.driver)
+        previous.refresh_from_db()
+        self.assertIsNone(previous.ended_at)
+        self.publish(plan)
+        previous.refresh_from_db()
+        self.assertIsNotNone(previous.ended_at)
+        current = EquipmentAssignment.objects.get(employee=self.driver, ended_at__isnull=True)
+        self.assertEqual((current.equipment_id, current.role_id, current.shift_type),
+                         (self.truck_1.pk, plan.role_id, 'day'))
+        self.assertEqual(current.source_crew_plan_slot.plan_id, plan.pk)
+        self.assertTrue(trucks.slots.filter(employee=self.driver, equipment=self.truck_1).exists())
+        self.authenticate(self.client, self.driver_access)
+        state = self.client.get(reverse('driver_start_assignment')).json()
+        self.assertEqual((state['truck_id'], state['truck_number'], state['shift_type'], state['state']),
+                         (self.truck_1.pk, '53', 'day', 'assigned'))
+        shift.refresh_from_db()
+        self.assertEqual((shift.closed_at, shift.equipment_id, shift.shift_type), (None, self.truck_1.pk, 'day'))
