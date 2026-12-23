@@ -443,7 +443,7 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.match(TEMPLATE, /settlement-turnover\.css[^\n]*-v1">/);
     assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v23-watch-controls/);
     assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v9-live-pick-newcomer/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v86-shift-start/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v87-bed-handover/);
     assert.match(TEMPLATE, /settlement-floor-fit\.css[^\n]*-floor-fit-v1">/);
     assert.ok(TEMPLATE.indexOf("settlement-floor-fit.css") > TEMPLATE.indexOf("newcomer_assets.html"));
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);

@@ -14,6 +14,7 @@ from users.models import AdminActionLog, Employee, PersonnelPosition
 from assignments.models import AssignmentStatus, EquipmentAssignment, WorkShiftType
 
 from .intervals import intervals_overlap, occupancy_interval
+from .stay_dates import carry_arrival, record_arrival, recorded_arrivals, resolve_stay_overlap
 from .models import (
     AccommodationAnchor,
     AccommodationAnchorBedAssignment,
@@ -1412,13 +1413,14 @@ def _validate_occupancy_conflicts(
     )
     if conflict_result.blocks:
         raise ValidationError([
-            ValidationError(block.message, code=block.code)
+            ValidationError(block.message, code=block.code, params=dict(block.technical_details))
             for block in conflict_result.blocks
         ])
 
 
-def resident_stay_version(occupancy):
-    return f'{occupancy.starts_at.isoformat()}/{occupancy.ends_at.isoformat() if occupancy.ends_at else ""}'
+def resident_stay_version(occupancy, arrival=None):
+    version = f'{occupancy.starts_at.isoformat()}/{occupancy.ends_at.isoformat() if occupancy.ends_at else ""}'
+    return f'{version}/{arrival.isoformat()}' if arrival else version
 
 
 def can_edit_stay(occupancy):
@@ -1443,7 +1445,7 @@ def _stay_input(value, previous, *, required):
 
 
 @transaction.atomic
-def update_resident_stay(*, resident_id, occupancy_id, version, starts_at, ends_at, control_context):
+def update_resident_stay(*, resident_id, occupancy_id, version, starts_at, ends_at, control_context, handover=None):
     using = router.db_for_write(EmployeeBedOccupancy)
     lease = lock_settlement_write_lease(control_context=control_context, using=using)
     snapshot = _occupancy_snapshot_by_id(occupancy_id=occupancy_id, using=using)
@@ -1463,24 +1465,55 @@ def update_resident_stay(*, resident_id, occupancy_id, version, starts_at, ends_
     related = _locked_related_occupancies(resident_id=resident_id, bed_ids=(bed.pk,), using=using)
     occupancy = next((row for row in related if row.pk == occupancy_id), None)
     now = timezone.now()
+    previous_arrival = recorded_arrivals([occupancy], using=using).get(occupancy_id)
     if (
-        occupancy is None or occupancy.physical_bed_id != bed.pk or not occupancy.is_active_at(now)
-        or not can_edit_stay(occupancy) or resident_stay_version(occupancy) != version
+        occupancy is None or occupancy.resident_id != resident_id or occupancy.physical_bed_id != bed.pk
+        or not occupancy.is_active_at(now) or not can_edit_stay(occupancy)
+        or resident_stay_version(occupancy, previous_arrival) != version
     ):
         raise _settlement_error('Размещение изменилось. Откройте карточку заново.', 'settlement.manual.occupancy_stale')
-    start = _stay_input(starts_at, occupancy.starts_at, required=True)
+    arrival = _stay_input(starts_at, previous_arrival or occupancy.starts_at, required=True)
     end = _stay_input(ends_at, occupancy.ends_at, required=False)
-    if (start, end) == occupancy_interval(occupancy):
+    if arrival > now:
+        raise ValidationError('Заезд на вахту не может быть в будущем.')
+    # Once the bed has been handed over or the resident has moved, a correction
+    # to the site arrival must never move that physical boundary backwards.
+    start = occupancy.starts_at if previous_arrival else arrival
+    if arrival > start:
+        raise ValidationError('Заезд на вахту не может быть позже заселения на койку. Проверьте дату заезда.')
+    if handover is None and (start, end) == occupancy_interval(occupancy) and arrival == (previous_arrival or start):
         return
-    if start > now:
-        raise ValidationError('Дата фактического заселения не может быть в будущем.')
     if end is not None and end <= now:
         raise ValidationError('Плановый выезд должен быть в будущем. Если жилец уже уехал, укажите «Фактический выезд».')
     _validate_assignment_interval(assignment_type=occupancy.assignment_type, starts_at=start, ends_at=end)
-    _validate_occupancy_conflicts(
-        resident_id=resident_id, bed=bed, starts_at=start, ends_at=end,
-        persisted_occupancies=related, current_occupancy_id=occupancy.pk,
-    )
+
+    def validate_bed_interval(bed_start):
+        _validate_occupancy_conflicts(
+            resident_id=resident_id, bed=bed, starts_at=bed_start, ends_at=end,
+            persisted_occupancies=related, current_occupancy_id=occupancy.pk,
+        )
+
+    try:
+        validate_bed_interval(start)
+    except ValidationError as error:
+        transfer = None
+        if handover is not None:
+            if (
+                not isinstance(handover, dict) or set(handover) != {'at', 'token', 'confirmed'}
+                or handover['confirmed'] is not True or not isinstance(handover['at'], str)
+                or not isinstance(handover['token'], str) or not handover['token']
+            ):
+                raise ValidationError('Укажите точное время и подтвердите передачу койки.') from error
+            transfer = _stay_input(handover['at'], None, required=True)
+        start = resolve_stay_overlap(
+            error, related=related, current=occupancy, actor=actor, version=version, arrival=arrival,
+            end=end, handover=handover, transfer=transfer, using=using,
+        )
+        validate_bed_interval(start)
+    else:
+        if handover is not None:
+            raise ValidationError('Состояние койки изменилось. Откройте карточку заново.',
+                                  code='settlement.manual.occupancy_stale')
 
     added_intervals = []
     if start < occupancy.starts_at:
@@ -1507,14 +1540,17 @@ def update_resident_stay(*, resident_id, occupancy_id, version, starts_at, ends_
             confirm_itr=True, placement_reason=occupancy.placement_reason,
             exclude_occupancy_ids=(occupancy.pk,), using=using,
         )
-    original = resident_stay_version(occupancy)
+    original = resident_stay_version(occupancy, previous_arrival)
     occupancy.starts_at = start
     occupancy.ends_at = end
     occupancy.save(using=using, update_fields=['starts_at', 'ends_at'])
+    if handover or (previous_arrival and arrival != previous_arrival):
+        record_arrival(occupancy, arrival, actor=actor, using=using)
+        previous_arrival = arrival
     AdminActionLog.objects.using(using).create(
         actor_id=actor.employee_id, action='Изменён срок проживания',
         object_type='EmployeeBedOccupancy', object_id=str(occupancy.pk),
-        old_value=original, new_value=resident_stay_version(occupancy),
+        old_value=original, new_value=resident_stay_version(occupancy, previous_arrival),
         comment=f'Доступ расселения №{actor.pk}',
     )
 
@@ -1952,6 +1988,7 @@ def relocate_resident_to_bed(
         )
         current_occupancy.replaced_by_occupancy = occupancy
         current_occupancy.save(update_fields=['replaced_by_occupancy'])
+        carry_arrival(current_occupancy, occupancy, actor=owner_access, using=using)
         record_manual_category_exception(
             occupancy, actor_access=owner_access, conflict=accepted_conflict, using=using,
             previous_occupancy=current_occupancy if existing_room_id == target_room.pk else None,
@@ -2124,6 +2161,7 @@ def swap_resident_beds(
             )
             original.replaced_by_occupancy = replacement
             original.save(update_fields=['replaced_by_occupancy'])
+            carry_arrival(original, replacement, actor=actor, using=using)
             if original.pk in imports:
                 SettlementPlacementEvent.objects.using(using).create(
                     event_type=SettlementPlacementEvent.EventType.TEMPORARY_RELOCATED,

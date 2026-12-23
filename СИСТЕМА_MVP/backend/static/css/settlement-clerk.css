@@ -3430,6 +3430,22 @@ body.settlement-auto-preview-modal-open {
 }
 
 .settlement-resident-card-feedback { margin: 0; }
+.settlement-resident-card-form .settlement-stay-conflict {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+    margin-top: 12px;
+    padding: 12px;
+    border-left: 3px solid var(--admin-red);
+    border-radius: 6px;
+    background: var(--admin-yellow-soft);
+    color: var(--admin-ink);
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    line-height: 1.4;
+}
+.settlement-resident-card-form .settlement-stay-conflict label { font-weight: 700; }
+.settlement-resident-card-form .settlement-stay-conflict .settlement-checkout-confirm { padding: 0; }
 .settlement-resident-card-feedback.is-error { color: var(--admin-red); }
 
 @media (max-width: 480px) {

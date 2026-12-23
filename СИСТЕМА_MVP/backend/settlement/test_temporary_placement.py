@@ -1936,6 +1936,170 @@ class BedReserveServiceTests(TemporaryPlacementBase):
 
 
 class TemporaryPlacementHttpTests(TemporaryPlacementBase):
+    def _night_handover(self, *, same_resident=False):
+        morning = business_localtime(timezone.now()).replace(hour=8, minute=0, second=0, microsecond=0) - timedelta(days=2)
+        arrival = (morning - timedelta(days=1)).replace(hour=14, minute=39)
+        self.transfer = arrival.replace(hour=19, minute=45)
+        self.departure = morning
+        self.arrival = arrival
+        resident = self.candidate_resident
+        self.previous = self.create_occupancy(
+            resident=resident if same_resident else self.second_candidate_resident, bed=self.beds[0],
+            starts_at=morning - timedelta(days=30),
+        )
+        self.previous.terminated_at = morning
+        self.previous.save(update_fields=['terminated_at'])
+        self.current = self.create_occupancy(
+            resident=resident, bed=self.beds[0], starts_at=morning + timedelta(hours=4),
+        )
+        self.initial_start = self.current.starts_at
+        self.authenticate()
+        self.acquire()
+        self.url = reverse('settlement_resident_detail', args=[resident.pk])
+        card = self.client.get(self.url).json()['resident']
+        self.changes = {
+            'revision': card['revision'], 'housing_note': 'Сверено',
+            'stay': {'occupancy_id': self.current.pk, 'version': card['stay_edit']['version'],
+                     'start': arrival.strftime('%Y-%m-%dT%H:%M'), 'end': ''},
+        }
+        response = self._send_stay()
+        self.assertEqual(response.status_code, 409, response.json())
+        return response.json()['stay_conflict']
+
+    def _send_stay(self):
+        return self.client.post(self.url, data=self.changes, content_type='application/json')
+
+    def _assert_stays_untouched(self):
+        self.previous.refresh_from_db()
+        self.current.refresh_from_db()
+        self.candidate_resident.refresh_from_db()
+        self.assertEqual(self.previous.terminated_at, self.departure)
+        self.assertEqual(self.current.starts_at, self.initial_start)
+        self.assertFalse(self.candidate_resident.housing_note)
+        self.assertFalse(SettlementPlacementEvent.objects.filter(payload__watch_action='bed_handover').exists())
+
+    def test_night_handover_preserves_departure_site_arrival_and_one_bed_at_a_time(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+
+        conflict = self._night_handover()
+        self._assert_stays_untouched()
+        self.assertIn(self.second_candidate.full_name, conflict['rows'][0])
+        self.assertEqual(conflict['min'], self.changes['stay']['start'])
+        self.assertEqual(conflict['max'], self.departure.strftime('%Y-%m-%dT%H:%M'))
+        self.changes['stay']['handover'] = {
+            'at': self.transfer.strftime('%Y-%m-%dT%H:%M'), 'confirmed': True, 'token': conflict['token'],
+        }
+        result = self._send_stay()
+        self.assertEqual(result.status_code, 200, result.json())
+        self.previous.refresh_from_db()
+        self.current.refresh_from_db()
+        self.assertEqual(self.previous.terminated_at, self.current.starts_at)
+        self.assertEqual(self.current.starts_at, self.transfer)
+        self.assertTrue(self.previous.is_active_at(self.transfer - timedelta(seconds=1)))
+        self.assertFalse(self.previous.is_active_at(self.transfer))
+        self.assertTrue(self.current.is_active_at(self.transfer))
+        event = SettlementPlacementEvent.objects.get(resident=self.previous.resident, payload__watch_action='bed_handover')
+        self.assertEqual(datetime.fromisoformat(event.payload['departure_at']), self.departure)
+        self.assertEqual(event.actor_access, self.clerk_access)
+        card = self.client.get(self.url).json()['resident']
+        self.assertEqual(card['housing_note'], 'Сверено')
+        self.assertEqual(card['stay_edit']['start'], self.changes['stay']['start'])
+        self.assertEqual(card['stay_period']['start'], self.transfer.strftime('%d.%m.%Y %H:%M'))
+        self.assertEqual(card['bed_handover']['departure'], self.departure.strftime('%d.%m.%Y %H:%M'))
+        self.assertEqual(self._send_stay().status_code, 409)
+
+        self.changes['revision'] = card['revision']
+        self.changes['stay'].update(version=card['stay_edit']['version'],
+                                    end=(self.departure + timedelta(days=10)).strftime('%Y-%m-%dT%H:%M'))
+        del self.changes['stay']['handover']
+        self.assertEqual(self._send_stay().status_code, 200)
+        self.current.refresh_from_db()
+        self.assertEqual(self.current.starts_at, self.transfer)
+        move_payload = {
+            'action': 'relocate', 'occupancy_id': self.current.pk, 'bed_stable_id': self.beds[1].stable_id,
+        }
+        warning = self.post_json('settlement_occupancy_create', move_payload)
+        self.assertEqual(warning.json()['code'], 'settlement.manual.shift_unconfirmed')
+        move_payload['category_exception'] = warning.json()['category_exception']
+        move = self.post_json('settlement_occupancy_create', move_payload)
+        self.assertIn(move.status_code, (200, 201), move.json())
+        moved = self.client.get(self.url).json()['resident']
+        self.assertEqual(moved['site_arrival'], card['site_arrival'])
+        self.assertNotEqual(moved['stay_period']['start'], card['stay_period']['start'])
+        report = self.client.get(reverse('settlement_current_housing_export'))
+        book = load_workbook(BytesIO(b''.join(report.streaming_content)))
+        rows = [row for sheet in book for row in sheet.values if self.candidate.full_name in row]
+        self.assertEqual(len(rows), 1)
+        self.assertIn(self.arrival.replace(tzinfo=None), rows[0])
+
+    def test_handover_requires_explicit_time_confirmation_and_current_version(self):
+        conflict = self._night_handover()
+        handover = {'at': self.transfer.strftime('%Y-%m-%dT%H:%M'), 'confirmed': True, 'token': conflict['token']}
+        for invalid in (
+            {}, {'at': ''}, {'confirmed': False}, {'confirmed': 1}, {'at': '19:45'},
+            {'at': (self.arrival - timedelta(minutes=1)).strftime('%Y-%m-%dT%H:%M')},
+            {'at': (self.departure + timedelta(minutes=1)).strftime('%Y-%m-%dT%H:%M')},
+            {'token': 'чужая запись'}, {'extra': True},
+        ):
+            self.changes['stay']['handover'] = {**handover, **invalid} if invalid else {}
+            self.assertIn(self._send_stay().status_code, (400, 409), invalid)
+            self._assert_stays_untouched()
+        self.changes['stay']['handover'] = handover
+        self.changes['revision'] += 1
+        self.assertEqual(self._send_stay().status_code, 409)
+        self._assert_stays_untouched()
+        self.changes['revision'] -= 1
+        self.departure -= timedelta(minutes=1)
+        self.previous.terminated_at = self.departure
+        self.previous.save(update_fields=['terminated_at'])
+        self.assertEqual(self._send_stay().status_code, 409)
+        self._assert_stays_untouched()
+
+    def test_handover_never_offered_for_conflicting_stay_of_same_employee(self):
+        conflict = self._night_handover(same_resident=True)
+        self.assertNotIn('token', conflict)
+        self._assert_stays_untouched()
+
+    def test_handover_rolls_back_both_stays_when_checkout_is_before_transfer(self):
+        conflict = self._night_handover()
+        self.changes['stay']['handover'] = {
+            'at': self.transfer.strftime('%Y-%m-%dT%H:%M'), 'confirmed': True, 'token': conflict['token'],
+        }
+        self.changes['checkout'] = {'at': (self.transfer - timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%M'),
+                                    'reason': '', 'confirmed': True}
+        self.assertEqual(self._send_stay().status_code, 400)
+        self._assert_stays_untouched()
+
+    def test_handover_at_boundary_does_not_invent_actual_departure_for_a_planned_end(self):
+        self._night_handover()
+        self.previous.ends_at, self.previous.terminated_at = self.departure, None
+        self.previous.save(update_fields=['ends_at', 'terminated_at'])
+        conflict = self._send_stay().json()['stay_conflict']
+        self.assertTrue(conflict['planned_only'])
+        self.changes['stay']['handover'] = {
+            'at': conflict['max'], 'confirmed': True, 'token': conflict['token'],
+        }
+        response = self._send_stay()
+        self.assertEqual(response.status_code, 200, response.json())
+        self.previous.refresh_from_db()
+        self.current.refresh_from_db()
+        self.assertEqual(self.previous.ends_at, self.current.starts_at)
+        self.assertIsNone(self.previous.terminated_at)
+        self.assertEqual(response.json()['resident']['bed_handover']['departure'], '')
+
+    def test_other_booking_cannot_be_bypassed_by_a_handover(self):
+        conflict = self._night_handover()
+        self.create_occupancy(resident=self.external_resident, bed=self.beds[0],
+                              starts_at=self.departure, ends_at=self.current.starts_at)
+        self.changes['stay']['handover'] = {
+            'at': self.transfer.strftime('%Y-%m-%dT%H:%M'), 'confirmed': True, 'token': conflict['token'],
+        }
+        response = self._send_stay()
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn('token', response.json()['stay_conflict'])
+        self._assert_stays_untouched()
+
     def test_correct_late_arrival_then_record_actual_checkout_without_changing_the_plan(self):
         from settlement.models import HousingPreparation
         from shifts.models import EmployeeWatchShiftChange
@@ -2068,6 +2232,8 @@ class TemporaryPlacementHttpTests(TemporaryPlacementBase):
             },
         }, args=[resident.pk])
         self.assertEqual(response.status_code, 409, response.json())
+        self.assertNotIn('token', response.json()['stay_conflict'])
+        self.assertIn(self.second_candidate.full_name, response.json()['stay_conflict']['rows'][0])
         occupancy.refresh_from_db()
         resident.refresh_from_db()
         self.assertEqual(occupancy.ends_at, end)

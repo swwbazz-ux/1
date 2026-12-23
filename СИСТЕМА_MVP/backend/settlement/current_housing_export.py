@@ -11,6 +11,7 @@ from .bed_availability import active_prepared_bed_ids, active_reserved_bed_ids
 from .housing_abk_excel import BedRow, ExtensionPeriod, build_abk_workbook
 from .intervals import occupancy_interval
 from .models import PhysicalBed, PhysicalRoom
+from .stay_dates import recorded_arrivals
 
 
 def _watch_file_label(label):
@@ -198,7 +199,7 @@ def _plan_row(place, extensions, *, carried=False, selected=False, unconfirmed=F
     )
 
 
-def _current_row(bed, extensions, *, selected, prepared, reserved):
+def _current_row(bed, extensions, *, selected, prepared, reserved, arrivals):
     if bed.active_occupancy:
         stay = bed.active_occupancy
         resident = stay.resident
@@ -212,7 +213,7 @@ def _current_row(bed, extensions, *, selected, prepared, reserved):
             equipment=bed.work_label if bed.work_caption == 'Техника' and bed.work_label != 'Не указано' else '',
             position=bed.position_label if resident.employee_id else resident.position_title,
             organization=resident.organization or 'Копперс',
-            starts=business_localtime(start).replace(tzinfo=None) if selected else None,
+            starts=business_localtime(arrivals.get(stay.pk, start)).replace(tzinfo=None) if selected else None,
             ends=ends if selected else None, personnel=bed.personnel_number,
             assignment=bed.assignment_type_label, extension=extension,
         )
@@ -239,6 +240,9 @@ def build_current_housing_export(rooms, moment, *, context, mode, active_listed,
     current_index = 1 if future_first else 0
     selected = 1 - current_index if future_selected else current_index
     bed_ids = [bed.pk for room in rooms for bed in room.beds.all()]
+    arrivals = {} if future_selected or mode == 'watch' else recorded_arrivals(
+        bed.active_occupancy for room in rooms for bed in room.beds.all()
+    )
     prepared = active_prepared_bed_ids(bed_ids=bed_ids, moment=moment)
     reserved = active_reserved_bed_ids(bed_ids=bed_ids)
     # A person can also have a permanent place on the other watch. Never share its extension flag.
@@ -260,7 +264,7 @@ def build_current_housing_export(rooms, moment, *, context, mode, active_listed,
                     current = _plan_row(bed.prepared_map_bed, active_extensions, selected=True)
                 else:
                     current = _current_row(bed, active_extensions, selected=not future_selected,
-                                           prepared=prepared, reserved=reserved)
+                                           prepared=prepared, reserved=reserved, arrivals=arrivals)
                 if future and (draft or future.beds):
                     place = bed.prepared_map_bed if future_selected else bed.other_watch_place
                     incoming = _plan_row(place, draft_extensions, selected=future_selected, carried=not draft)

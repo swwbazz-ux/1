@@ -3157,6 +3157,53 @@
         syncCheckout();
     }
 
+    function clearStayConflict() {
+        employeePanelBody.querySelector("[data-stay-conflict]")?.remove();
+    }
+
+    function showStayConflict(message, conflict) {
+        clearStayConflict();
+        const panel = element("section", "settlement-stay-conflict");
+        panel.dataset.stayConflict = "";
+        panel.tabIndex = -1;
+        panel.setAttribute("role", "alert");
+        panel.append(element("strong", "", message));
+        for (const row of conflict.rows) panel.append(element("div", "", row));
+        let target = panel;
+        if (conflict.token) {
+            const time = document.createElement("input");
+            time.id = "resident-handover-time";
+            time.type = "datetime-local";
+            time.min = conflict.min;
+            time.max = conflict.max;
+            time.required = true;
+            const label = element("label", "", "Дата и время передачи койки");
+            label.htmlFor = time.id;
+            const hint = element("div", "", conflict.range);
+            hint.id = "resident-handover-hint";
+            time.setAttribute("aria-describedby", hint.id);
+            const confirm = element("label", "settlement-checkout-confirm");
+            const check = document.createElement("input");
+            check.type = "checkbox";
+            check.required = true;
+            check.disabled = true;
+            time.addEventListener("input", function () {
+                check.checked = false;
+                check.disabled = !time.validity.valid;
+            });
+            confirm.append(check, "Подтверждаю передачу койки в указанное время");
+            panel.dataset.token = conflict.token;
+            panel.append(element("div", "", conflict.planned_only
+                ? "Плановый выезд предыдущего жильца сохранится."
+                : "Если жилец освободил койку перед сменой, укажите этот момент. Его выезд с вахты сохранится."),
+                label, time, hint, confirm);
+            target = time;
+        }
+        employeePanelBody.append(panel);
+        target.focus({preventScroll: true});
+        panel.scrollIntoView({block: "center"});
+    }
+
     function residentWatchShiftChange(watch, form, initialShift, initialDate) {
         if (!watch || !form.watch_shift_type || !form.watch_shift_start) return null;
         const periodId = watch.until_checkout || watch.until_move_out ? null :
@@ -3309,9 +3356,18 @@
         if (resident.stay_period) {
             var stay = editing && resident.stay_edit;
             var stayStart = stay && residentInput("stay_start", stay.start, {type: "datetime-local", required: true});
+            const arrivalLabel = resident.is_external ? "Фактический заезд" : "Фактический заезд на вахту";
+            fields.push([stay ? arrivalLabel + " по Владивостоку" : arrivalLabel,
+                resident.site_arrival || resident.stay_period.start, stayStart, stay ? "settlement-stay-time" : ""]);
+            if (resident.bed_handover) {
+                fields.push(["Передача койки", resident.bed_handover.at]);
+                if (resident.bed_handover.departure) {
+                    fields.push(["Выезд предыдущего жильца", resident.bed_handover.departure]);
+                }
+            } else if (resident.site_arrival && resident.site_arrival !== resident.stay_period.start) {
+                fields.push(["Заселение на койку", resident.stay_period.start]);
+            }
             fields.push(
-                [stay ? "Фактический заезд по Владивостоку" : "Заселение на койку", resident.stay_period.start,
-                    stayStart, stay ? "settlement-stay-time" : ""],
                 [stay ? "Плановый выезд по Владивостоку" : "Плановый выезд", resident.stay_period.end || "Дата не указана",
                     stay && stay.end_editable && residentInput("stay_end", stay.end, {
                         type: "datetime-local", required: stay.end_required
@@ -3378,7 +3434,11 @@
     async function fetchResidentCard(id, options) {
         var response = await fetch(residentCardUrl(id), options);
         var payload = await response.json();
-        if (!response.ok || !payload.ok) throw new Error(payload.error || "Не удалось загрузить данные жильца.");
+        if (!response.ok || !payload.ok) {
+            const error = new Error(payload.error || "Не удалось загрузить данные жильца.");
+            error.stayConflict = payload.stay_conflict;
+            throw error;
+        }
         return payload.resident;
     }
 
@@ -3429,6 +3489,9 @@
     }
 
     if (residentEditForm) {
+        residentEditForm.addEventListener("input", function (event) {
+            if (["stay_start", "stay_end"].includes(event.target.name)) clearStayConflict();
+        });
         residentBedActions.addEventListener("click", function () {
             var bed = residentSourceBed;
             if (!bed?.isConnected || Number(bed.dataset.residentId) !== openedResident?.id) return;
@@ -3485,6 +3548,14 @@
                         occupancy_id: oldStay.occupancy_id, version: oldStay.version,
                         start: changes.stay_start, end: end
                     };
+                    const transfer = employeePanelBody.querySelector("[data-stay-conflict][data-token]");
+                    if (transfer) {
+                        changes.stay.handover = {
+                            at: transfer.querySelector("input[type=datetime-local]").value,
+                            confirmed: transfer.querySelector("input[type=checkbox]").checked,
+                            token: transfer.dataset.token
+                        };
+                    }
                 }
                 delete changes.stay_start;
                 delete changes.stay_end;
@@ -3501,7 +3572,7 @@
                     headers: {"Content-Type": "application/json", "X-CSRFToken": csrfToken()},
                     body: JSON.stringify(changes)
                 });
-                var feedback = "Данные сохранены";
+                var feedback = changes.stay?.handover ? "Заезд и передача койки сохранены" : "Данные сохранены";
                 if (resident.checked_out) {
                     feedback = "Выезд оформлен " + resident.checked_out.at + " по Владивостоку. Койка освобождена.";
                     const bed = mapList.querySelector('[data-bed][data-occupancy-id="' + oldStay.occupancy_id + '"]');
@@ -3543,7 +3614,16 @@
                 showResidentCardFeedback(feedback);
                 residentEditButton.focus();
             } catch (error) {
-                if (request === residentCardRequest) showResidentCardFeedback(error.message, true);
+                if (request !== residentCardRequest) return;
+                if (error.stayConflict && changes.stay &&
+                    residentEditForm.elements.stay_start.value === changes.stay.start &&
+                    (residentEditForm.elements.stay_end?.value ?? oldStay.end) === changes.stay.end) {
+                    showResidentCardFeedback("");
+                    showStayConflict(error.message, error.stayConflict);
+                } else {
+                    showResidentCardFeedback(error.message, true);
+                    residentCardFeedback.scrollIntoView({block: "nearest"});
+                }
             } finally {
                 residentCardSaving = false;
                 syncResidentCardControls();

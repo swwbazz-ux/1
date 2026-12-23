@@ -54,6 +54,7 @@ from .residents import (
     build_settlement_resident_lock_plan,
     lock_settlement_residents_after_access,
 )
+from .stay_dates import carry_arrival
 from .services import (
     _bed_snapshot,
     _create_occupancy,
@@ -1026,6 +1027,7 @@ def relocate_temporary_occupancy(
         )
         current_occupancy.replaced_by_occupancy = occupancy
         current_occupancy.save(update_fields=['replaced_by_occupancy'])
+        carry_arrival(current_occupancy, occupancy, actor=owner_access, using=using)
         record_manual_category_exception(
             occupancy, actor_access=owner_access, conflict=accepted_conflict, using=using,
             previous_occupancy=current_occupancy if existing_room_id == target_room.pk else None,

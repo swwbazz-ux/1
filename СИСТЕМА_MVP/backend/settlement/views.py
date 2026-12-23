@@ -130,6 +130,7 @@ from .fund import (
     set_room_transfer_status,
 )
 from .intervals import occupancy_interval
+from .stay_dates import handover_summary, recorded_arrivals
 from .models import (
     EmployeeBedOccupancy,
     HousingPreparation,
@@ -2900,11 +2901,18 @@ def _resident_stay_fields(occupancy, *, editable=False):
         'residence': occupancy_residence_label(occupancy),
         'stay_period': _bed_stay_period(occupancy) if occupancy else None,
     }
-    if editable and occupancy and can_edit_stay(occupancy):
+    if not occupancy:
+        return fields
+    recorded = recorded_arrivals([occupancy]).get(occupancy.pk)
+    arrival = business_localtime(recorded or occupancy.starts_at)
+    fields['site_arrival'] = arrival.strftime('%d.%m.%Y %H:%M')
+    if recorded and editable:
+        fields['bed_handover'] = handover_summary(occupancy)
+    if editable and can_edit_stay(occupancy):
         fields['stay_edit'] = {
             'occupancy_id': occupancy.pk,
-            'version': resident_stay_version(occupancy),
-            'start': business_localtime(occupancy.starts_at).isoformat(timespec='minutes')[:16],
+            'version': resident_stay_version(occupancy, recorded),
+            'start': arrival.isoformat(timespec='minutes')[:16],
             'end': business_localtime(occupancy.ends_at).isoformat(timespec='minutes')[:16] if occupancy.ends_at else '',
             'end_editable': occupancy.assignment_type != EmployeeBedOccupancy.AssignmentType.TEMPORARY_UNAPPROVED,
             'end_required': occupancy.assignment_type == EmployeeBedOccupancy.AssignmentType.TEMPORARY,
@@ -3037,7 +3045,8 @@ def settlement_resident_detail_view(request, resident_id):
                     ).first()
                 if stay is not None:
                     if (
-                        not isinstance(stay, dict) or set(stay) != {'occupancy_id', 'version', 'start', 'end'}
+                        not isinstance(stay, dict) or set(stay) - {'handover'} != {'occupancy_id', 'version', 'start', 'end'}
+                        or ('handover' in stay and not isinstance(stay['handover'], dict))
                         or type(stay['occupancy_id']) is not int or stay['occupancy_id'] <= 0
                         or any(not isinstance(stay[key], str) for key in ('version', 'start', 'end'))
                     ):
@@ -3045,7 +3054,7 @@ def settlement_resident_detail_view(request, resident_id):
                     update_resident_stay(
                         resident_id=resident.pk, occupancy_id=stay['occupancy_id'],
                         version=stay['version'], starts_at=stay['start'], ends_at=stay['end'],
-                        control_context=control,
+                        control_context=control, handover=stay.get('handover'),
                     )
                 resident = update_resident_card(
                     resident_id=resident.pk, expected_revision=revision, control_context=control, watch_shift=watch_shift, **updates,
@@ -3069,7 +3078,10 @@ def settlement_resident_detail_view(request, resident_id):
                 'settlement.manual.occupancy_stale', 'settlement.manual.occupancy_not_found',
                 'settlement.bed.interval_overlap', 'settlement.employee.interval_overlap',
             ) else 400
-            return JsonResponse({'ok': False, 'error': ' '.join(error.messages)}, status=status)
+            body = {'ok': False, 'error': ' '.join(error.messages)}
+            if hasattr(error, 'stay_conflict'):
+                body['stay_conflict'] = error.stay_conflict
+            return JsonResponse(body, status=status)
     card = _resident_card_payload(resident)
     if checked_out:
         card['checked_out'] = checked_out
