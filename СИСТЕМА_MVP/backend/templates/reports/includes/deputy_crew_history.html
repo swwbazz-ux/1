@@ -1,0 +1,93 @@
+{% load tz %}
+<section class="crew-history" aria-label="История расстановок" data-date="{{ day|date:'Y-m-d' }}"
+         data-edition="{{ selected.key }}" data-version="{{ version }}" data-viewer="{{ access.pk }}">
+    <form method="get" class="history-tools" action="{% url 'deputy_mining_manager_reports' %}">
+        <div class="history-day">
+            <a data-previous href="?date={{ previous|date:'Y-m-d' }}" aria-label="Предыдущие сутки" title="Предыдущие сутки">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+            </a>
+            <input type="date" name="date" value="{{ day|date:'Y-m-d' }}" required min="1900-01-01"
+                   max="{{ today|date:'Y-m-d' }}" aria-label="Дата расстановки" title="Производственные сутки начинаются в 07:00">
+            <a data-next {% if following %}href="?date={{ following|date:'Y-m-d' }}"{% else %}aria-disabled="true"{% endif %}
+               aria-label="Следующие сутки" title="Следующие сутки">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            </a>
+        </div>
+        {% if editions|length > 1 %}
+        <select name="at" aria-label="Расстановка на время" title="Состояние на конец выбранной минуты">
+            {% for item in editions %}
+            <option value="{{ item.key }}"{% if item.key == selected.key %} selected{% endif %}>{% if forloop.first %}{% if today == day %}Последняя{% else %}Итог суток{% endif %} · {% endif %}{{ item.label }}</option>
+            {% endfor %}
+        </select>
+        {% endif %}
+        <noscript><button type="submit">Показать</button></noscript>
+        <div class="history-source">
+            {% if selected.watch %}<strong>{{ selected.watch }}</strong>{% endif %}
+            {% if published %}{% localtime off %}
+                {% if carried_from and carried_from < day %}
+                    <span title="Последняя публикация {{ published|date:'d.m.Y' }} в {{ published|date:'H:i' }}">Без изменений с {{ carried_from|date:"d.m.Y" }}</span>
+                {% elif editions|length == 1 or selected.key == 'start' %}
+                    <span>По публикации {{ published|date:"d.m.Y" }} в {{ published|date:"H:i" }}</span>
+                {% endif %}
+            {% endlocaltime %}{% endif %}
+        </div>
+        {% if rows %}
+        <div class="history-actions">
+            <a href="{{ export_url }}&amp;format=xlsx" data-excel title="Скачать расстановку в Excel">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H4v18h12V6l-3-3Zm-6 7 6 7m0-7-6 7M20 9v9m-3-3 3 3 3-3"/></svg>
+                Excel
+            </a>
+            <button type="button" data-max="{{ export_url }}" aria-label="Скопировать картинку для MAX" title="Скопировать картинку для MAX">
+                {% include "assignments/includes/deputy_max_icon.html" with size=21 only %}
+            </button>
+            <button type="button" data-print title="Распечатать расстановку" aria-label="Печать">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v7H6zM17 11.5h1"/></svg>
+                <span>Печать</span>
+            </button>
+        </div>
+        {% endif %}
+    </form>
+    {% if rows %}
+    <div class="history-grid" role="region" aria-label="Расстановка на {{ day|date:'d.m.Y' }}" tabindex="0">
+        <table>
+            <colgroup><col><col><col><col></colgroup>
+            <thead>
+                <tr class="history-print-heading"><th colspan="4">
+                    Расстановка на {{ day|date:"d.m.Y" }}{% if editions|length > 1 %} · {{ selected.label }}{% endif %}
+                    {% if selected.watch %}<span>{{ selected.watch }}</span>{% endif %}
+                </th></tr>
+                <tr>
+                    <th scope="col">Вид техники</th><th scope="col">№</th>
+                    <th scope="col"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>День</th>
+                    <th scope="col"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>Ночь</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr{% if row.first %} data-group{% endif %}{% if row.repair %} data-repair{% endif %}>
+                    <td>{{ row.type }}{% if row.repair %} <span>Ремонт</span>{% endif %}</td>
+                    <th scope="row">{{ row.number|default:"—" }}</th>
+                    {% for shift in row.shifts %}
+                        <td>{% if shift.main %}{{ shift.main }}{% elif not shift.partner %}<span>—</span>{% endif %}{% if shift.partner %}<small{% if shift.main %} data-paired{% endif %}>{{ shift.partner }}</small>{% endif %}</td>
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="history-empty">
+        {% if selected.plans %}
+            <strong>В публикации нет своей техники для отчёта</strong>
+        {% elif not first_day %}
+            <strong>Публикаций пока нет</strong>
+            <p>Здесь появится первая опубликованная расстановка.</p>
+        {% elif day < first_day %}
+            <strong>На {{ day|date:"d.m.Y" }} расстановки ещё нет</strong>
+            <a href="?date={{ first_day|date:'Y-m-d' }}">Открыть первую публикацию за {{ first_day|date:"d.m.Y" }}</a>
+        {% else %}
+            <strong>Для этой вахты пока нет опубликованной расстановки</strong>
+        {% endif %}
+    </div>
+    {% endif %}
+</section>

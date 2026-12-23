@@ -1,1 +1,6 @@
-СИСТЕМА_MVP/backend/reports/views.py
+СИСТЕМА_MVP/backend/assignments/crew_history.py
+СИСТЕМА_MVP/backend/assignments/deputy_views.py
+СИСТЕМА_MVP/backend/static/css/deputy-crew-history.css
+СИСТЕМА_MVP/backend/static/js/deputy-crew-history.js
+СИСТЕМА_MVP/backend/templates/reports/deputy_mining_manager_reports.html
+СИСТЕМА_MVP/backend/templates/reports/includes/deputy_crew_history.html

@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from functools import wraps
 from hashlib import sha256
 from itertools import accumulate
@@ -16,6 +16,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.functional import SimpleLazyObject
 from django.views.decorators.gzip import gzip_page
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST, require_safe
@@ -50,6 +51,7 @@ from users.work_profiles import (
 from rotations.arrival_roster_routing import deputy_arrival_roster_routing_queue
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, SECONDARY_LABELS, SECONDARY_SEATS, crew_equipment_number
+from .crew_history import earliest_day, editions_for_day, published_equipment
 from .crew_search import placement_people_index, placement_shift_conflicts
 from .crew_permissions import PlacementWatches, READ_ONLY_MESSAGE, require_current_crew
 from .crew_shift_swap import swap_crew_shifts
@@ -1344,17 +1346,36 @@ def _crew_export_rows(plan, *, include_contractors=False):
                 tractor_ids.add(equipment['id'])
             elif source.role.code == 'driver' and equipment['id'] in tractor_ids:
                 continue
-            category = equipment['type_label']
             slots = {slot['shift_type']: slot for slot in row['slots']}
-            in_repair = equipment['is_in_repair']
-            number = equipment.get('label')
-            if category == CREW_EXPORT_TYPES['crew_roller'] and number == category:
-                number = ''  # The unnumbered roller uses its type as the directory key.
-            yield {
-                'type': category, 'number': _excel_text(number), 'repair': in_repair,
-                'day': _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_1, {})),
-                'night': _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_2, {})),
-            }
+            yield _crew_report_row(equipment['type_label'], equipment.get('label'), equipment['is_in_repair'], slots)
+
+
+def _crew_report_row(category, number, in_repair, slots):
+    if category == CREW_EXPORT_TYPES['crew_roller'] and number == category:
+        number = ''  # The unnumbered roller uses its type as the directory key.
+    return {
+        'type': category, 'number': _excel_text(number), 'repair': in_repair,
+        'day': _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_1, {})),
+        'night': _crew_slot_excel_value(slots.get(WorkShiftType.SHIFT_2, {})),
+    }
+
+
+def _published_report_rows(edition, *, current):
+    machines = published_equipment(edition, current=current)
+    order = {label: rank for rank, label in enumerate(CREW_TRUCK_TYPES.values())}
+    for code in CREW_REPORT_ROLES:
+        group = sorted(machines.get(code, ()), key=lambda item: (
+            order.get(_crew_excel_type(code, item[0]), 0), _natural_equipment_sort_key(item[0]),
+        ))
+        for machine, shifts, repair in group:
+            slots = {}
+            for shift, (primary, partner) in shifts.items():
+                slots[shift] = {
+                    'employee': {'full_name': primary} if primary else None,
+                    'secondary_employee': {'full_name': partner} if partner else None,
+                    'secondary_label': SECONDARY_LABELS[SECONDARY_SEATS[code]],
+                }
+            yield _crew_report_row(_crew_excel_type(code, machine), crew_equipment_number(machine), repair, slots)
 
 
 def _crew_print_seat(value):
@@ -1427,8 +1448,12 @@ def _crew_print_layout(sheet, rows):
 
 def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     rows = list(_crew_export_rows(plan, include_contractors=include_contractors))
+    return _crew_report_workbook(rows, plan.work_date, plan.get_status_display(), actor)
+
+
+def _crew_report_workbook(rows, work_date, status, actor, *, time_label=''):
     workbook = Workbook()
-    workbook.properties.contentStatus = plan.get_status_display()
+    workbook.properties.contentStatus = status
     workbook.properties.creator = actor.full_name or 'Пользователь'
     sheet = workbook.active
     sheet.title = 'Расстановка'
@@ -1443,10 +1468,12 @@ def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
     table_border = Border(left=thin, right=thin, top=thin, bottom=thin)
     repair_fill = PatternFill('solid', fgColor='FFFFF1C4')
     sheet.merge_cells('A1:C1')
-    sheet['A1'] = plan.work_date
+    sheet['A1'] = work_date
     sheet['A1'].number_format = '"Расстановка на "dd.mm.yyyy'
+    if time_label:
+        sheet['A1'].number_format += f'" · {time_label}"'
     sheet['A1'].font = Font(name=font_name, size=15, bold=True)
-    sheet['A1'].alignment = Alignment(horizontal='left', vertical='center')
+    sheet['A1'].alignment = Alignment(horizontal='left', vertical='center', shrink_to_fit=bool(time_label))
     sheet['D1'] = business_localtime().replace(tzinfo=None, second=0, microsecond=0)
     sheet['D1'].number_format = '"Выгружено "dd.mm.yyyy" в "hh:mm'
     sheet['D1'].font = Font(name=font_name, size=11, italic=True, color='404040')
@@ -2268,10 +2295,7 @@ def deputy_mining_manager_temporary_transfer_request_view(request):
     })
 
 
-def deputy_mining_manager_reports_view(request):
-    access = deputy_access_from_request(request, watch_required=False)
-    if not access:
-        return redirect('role_home')
+def _recent_publications():
     publications = list(
         CrewPlan.objects
         .filter(status__in=[CrewPlanStatus.PUBLISHED, CrewPlanStatus.SUPERSEDED])
@@ -2303,11 +2327,93 @@ def deputy_mining_manager_reports_view(request):
                 'plan': publication.id,
             })
         )
-    return render(
-        request,
-        'reports/deputy_mining_manager_reports.html',
-        {'access': access, 'publications': publications},
-    )
+    return publications
+
+
+@never_cache
+@require_GET
+def deputy_mining_manager_reports_view(request):
+    access = deputy_access_from_request(request, watch_required=False)
+    if not access:
+        return redirect('role_home')
+    template = 'reports/deputy_mining_manager_reports.html'
+    allowed = bool(_deputy_brigades(access.employee))
+    fmt = request.GET.get('format', '')
+    if not allowed or request.GET.get('section') == 'publications':
+        if fmt:
+            raise PermissionDenied
+        # Keep the existing publications index accessible to observers.
+        return render(request, template, {
+            'access': access, 'publications': _recent_publications(), 'show_publications': True,
+            'history_allowed': allowed,
+        })
+    if fmt not in ('', 'fragment', 'image', 'xlsx'):
+        raise Http404
+    now = timezone.now()
+    today = production_work_date(now)
+    try:
+        day = date.fromisoformat(request.GET.get('date', today.isoformat()))
+    except ValueError:
+        return HttpResponse('Проверьте дату расстановки.', status=400)
+    if day.year < 1900 or day > today:
+        return HttpResponse('Выберите прошедшие или текущие производственные сутки.', status=400)
+    editions = editions_for_day(day, CREW_REPORT_ROLES, now=now, include_equipment=_crew_excel_equipment)
+    key = request.GET.get('at', '')
+    selected = next((item for item in editions if item.key == key), None)
+    if not selected:
+        return HttpResponse('Версия недоступна. Выберите дату заново.', status=409)
+    rows = list(_published_report_rows(selected, current=day == today and not key))
+    params = {'date': day.isoformat()}
+    if key:
+        params['at'] = key
+    version = sha256(json.dumps(
+        [access.pk, params, selected.watch, selected.plans, rows], sort_keys=True,
+    ).encode()).hexdigest()
+    params['snapshot'] = version
+    label = selected.label if len(editions) > 1 else ''
+    status = ' · '.join(filter(None, [selected.watch or 'Опубликовано', label]))
+    if fmt in ('xlsx', 'image'):
+        if not rows:
+            raise Http404
+        if request.GET.get('snapshot') != version:
+            return HttpResponse('Расстановка изменилась. Обновите отчёт.', status=409)
+        if fmt == 'image':
+            return JsonResponse({
+                'access_id': access.pk, 'plan_id': day.isoformat(), 'version': version,
+                'date': day.strftime('%d.%m.%Y'), 'status': status,
+                'generated': business_localtime(now).strftime('%d.%m.%Y в %H:%M'),
+                'columns': CREW_EXPORT_HEADERS, 'rows': rows,
+            })
+        workbook = _crew_report_workbook(rows, day, status, access.employee, time_label=label)
+        suffix = f'_{key}' if key else ''
+        return _crew_excel_response(
+            workbook, f'crew_{day.isoformat()}{suffix}.xlsx', f'Расстановка_{day:%d.%m.%Y}{suffix}.xlsx',
+        )
+
+    previous_type = None
+    for row in rows:
+        row['first'] = row['type'] != previous_type
+        previous_type = row['type']
+        row['shifts'] = []
+        for shift in ('day', 'night'):
+            lines = _crew_print_seat(row[shift]).splitlines()
+            partner = lines.pop() if lines and lines[-1].startswith(('Помощник:', 'Стажёр:')) else ''
+            row['shifts'].append({'main': lines[0] if lines else '', 'partner': partner})
+    context = {
+        'access': access, 'history_allowed': True, 'today': today, 'day': day,
+        'previous': day - timedelta(days=1), 'following': day + timedelta(days=1) if day < today else None,
+        'selected': selected, 'editions': editions, 'rows': rows, 'version': version,
+        'published': business_localtime(selected.published) if selected.published else None,
+        'carried_from': production_work_date(selected.published) if selected.published and not key else None,
+        'export_url': reverse('deputy_mining_manager_reports') + '?' + urlencode(params),
+        'first_day': earliest_day(CREW_REPORT_ROLES, now) if not selected.plans else None,
+    }
+    if fmt == 'fragment':
+        return render(request, 'reports/includes/deputy_crew_history.html', context)
+    # Keep the existing context contract without counting slots for the
+    # separate publications tab on every visit to the date report.
+    context['publications'] = SimpleLazyObject(_recent_publications)
+    return render(request, template, context)
 
 
 @require_GET

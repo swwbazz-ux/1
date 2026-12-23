@@ -6,20 +6,28 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261210-header">
+<link rel="stylesheet" href="{% static 'css/deputy-crew-history.css' %}?v=1">
 {% endblock %}
 
 {% block body %}
 <div class="admin-shell admin-exports-shell deputy-shell admin-day" data-admin-theme>
     {% include "includes/deputy_mining_manager_header.html" with active_section="reports" screen_title="Отчёты" screen_subtitle="История опубликованных расстановок по технике." %}
 
-    <main class="admin-console-page deputy-reports-page">
+    <main class="admin-console-page deputy-reports-page crew-reports">
+        <nav class="report-tabs" aria-label="Отчёты">
+            {% if history_allowed %}
+                <a href="{% url 'deputy_mining_manager_reports' %}"{% if not show_publications %} aria-current="page"{% endif %}>История расстановок</a>
+            {% endif %}
+            <a href="?section=publications"{% if show_publications %} aria-current="page"{% endif %}>Публикации<span>&nbsp;по видам</span></a>
+            <a href="{% url 'deputy_watch_arrivals' %}" aria-label="Проекты заезда по бригадам">Проекты заезда<span>&nbsp;по бригадам</span></a>
+        </nav>
+        {% if show_publications %}
         <section class="deputy-publications-card" aria-labelledby="deputy-publications-title">
             <header>
                 <div>
                     <span>История</span>
                     <h2 id="deputy-publications-title">Опубликованные расстановки</h2>
                 </div>
-                <a class="admin-button admin-button-secondary" href="{% url 'deputy_watch_arrivals' %}">Проекты заезда по бригадам</a>
             </header>
 
             {% if publications %}
@@ -59,9 +67,22 @@
                 </div>
             {% endif %}
         </section>
+        {% else %}
+        <div class="history-panel" data-history data-access="{{ access.pk }}">
+            {% include "reports/includes/deputy_crew_history.html" %}
+        </div>
+        <div class="history-message" role="status" aria-live="polite" hidden>
+            <span></span><button type="button" data-action hidden></button>
+            <button type="button" data-dismiss aria-label="Закрыть сообщение">×</button>
+        </div>
+        {% endif %}
     </main>
 </div>
 
 <script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20260904-1" defer></script>
+{% if not show_publications %}
+<script src="{% static 'js/deputy-crew-image.js' %}?v=1" defer></script>
+<script src="{% static 'js/deputy-crew-history.js' %}?v=1" defer></script>
+{% endif %}
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}
