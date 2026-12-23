@@ -146,6 +146,14 @@ class UnloadingWaitPageTests(TestCase):
         session['employee_access_id'] = self.access.pk
         session.save()
 
+    def test_truck_downtime_title_on_card_and_report(self):
+        title = 'Простои самосвалов'
+        home = self.client.get(reverse('dispatcher_reports'), {'date': DAY}, HTTP_HOST='localhost')
+        self.assertContains(home, f'<h2 id="report-unloading-wait">{title}</h2>', html=True)
+        page = self.client.get(self.url, {'date': DAY}, HTTP_HOST='localhost')
+        self.assertContains(page, f'<title>{title}</title>', html=True)
+        self.assertContains(page, f'<strong>{title}</strong>', html=True)
+
     def test_period_and_back_link_without_misleading_empty_totals(self):
         for value, expected in [('', ['day', 'night']), ('day', ['day']), ('night', ['night'])]:
             with self.subTest(shift=value):

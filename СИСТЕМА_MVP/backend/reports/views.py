@@ -242,6 +242,8 @@ SHIFT_TYPE_LABELS = {
     'night': 'Вторая смена',
 }
 
+UNLOADING_WAIT_REPORT_TITLE = 'Простои самосвалов'
+
 UNLOADING_WAITING_REASONS = {
     'ожидание разгрузки ккд': 'ККД',
     'ожидание разгрузки скдр': 'СКДР',
@@ -3523,12 +3525,12 @@ def dispatcher_reports_context(request, access):
             'view_url': reverse('dispatcher_shift_hourly_max'),
             'export_url': '',
         }, {
-            'title': 'Простои ККД и СКДР',
+            'title': UNLOADING_WAIT_REPORT_TITLE,
             'kind': 'unloading-wait',
             'status': 'application',
-            'primary': 'Самосвалы',
-            'secondary': 'Ожидание разгрузки за смену',
-            'readiness': 'Минуты по каждой машине, общее и среднее время по каждой точке',
+            'primary': 'Ожидание разгрузки',
+            'secondary': 'Минуты по каждому самосвалу за смену',
+            'readiness': 'Общее и среднее время ожидания по каждой точке',
             'view_url': reverse('dispatcher_unloading_wait'),
             'export_url': '',
         }]
@@ -3601,7 +3603,7 @@ def dispatcher_unloading_wait_view(request):
         'dispatcher_header': build_report_header_context(access, request, legacy_request=False),
         'filters': filters,
         'query_suffix': f'?{query}',
-        'report_title': 'Простои ККД и СКДР',
+        'report_title': UNLOADING_WAIT_REPORT_TITLE,
         'report': build_unloading_wait_report(filters['date'], filters['shift_type']),
     })
 

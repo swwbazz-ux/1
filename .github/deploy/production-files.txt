@@ -1,2 +1,1 @@
-СИСТЕМА_MVP/backend/reports/unloading_wait.py
-СИСТЕМА_MVP/backend/templates/reports/unloading_wait_sheet.html
+СИСТЕМА_MVP/backend/reports/views.py
