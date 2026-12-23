@@ -308,7 +308,14 @@ def _validate_crew_position(role, position):
         raise ValidationError('На этой технике только одно место.', code='invalid_crew_position')
 
 
-def _validate_crew_employee(employee, role, *, position=CREW_SLOT_POSITION_PRIMARY, check_live_booking=True):
+def _same_retyped_tractor(assignment, role, equipment_id):
+    """The target machine has already been checked against the live directory."""
+    return (role.code == 'crew_tractor' and assignment.equipment_id == equipment_id
+            and assignment.role.code == 'driver')
+
+
+def _validate_crew_employee(employee, role, *, position=CREW_SLOT_POSITION_PRIMARY, check_live_booking=True,
+                            equipment_id=None):
     if not employee.is_active or employee.status != Employee.Status.ACTIVE:
         raise ValidationError('Сотрудник неактивен.', code='inactive_employee')
     _validate_crew_position(role, position)
@@ -343,6 +350,11 @@ def _validate_crew_employee(employee, role, *, position=CREW_SLOT_POSITION_PRIMA
         .select_related('equipment__equipment_type')
         .first()
     )
+    # The directory may have moved this very machine from trucks to tractors.
+    # Only the same primary driver may re-confirm it under the new category.
+    if (other_assignment and position == CREW_SLOT_POSITION_PRIMARY
+            and _same_retyped_tractor(other_assignment, role, equipment_id)):
+        return
     if other_assignment:
         raise ValidationError(
             f'{employee.full_name} уже назначен: {other_assignment.equipment.equipment_type.name} '
@@ -372,7 +384,7 @@ def validate_employee_equipment_organization(employee, equipment):
         )
 
 
-def crew_bookings_on_other_equipment(plan, employee_ids=None):
+def crew_bookings_on_other_equipment(plan, employee_ids=None, *, equipment_id=None):
     """Other categories that reserve a worker on this production date, in any crew position."""
     bookings = {}
     if plan.housing_preparation_id:
@@ -384,6 +396,14 @@ def crew_bookings_on_other_equipment(plan, employee_ids=None):
         status=AssignmentStatus.ACCEPTED, ended_at__isnull=True, shift__isnull=True,
         role__isnull=False, shift_type__in=WorkShiftType.values,
     ).exclude(role_id=plan.role_id)
+    if plan.role.code == 'crew_tractor':
+        # Published truck snapshots are immutable. They must not reserve a seat
+        # that no longer exists on the truck board. Never compare garage numbers.
+        tractors = equipment_queryset_for_work_role(plan.role.code).order_by().values('pk')
+        if equipment_id is not None:
+            tractors = tractors.filter(pk=equipment_id)
+        slots = slots.exclude(plan__role__code='driver', equipment_id__in=tractors)
+        assignments = assignments.exclude(role__code='driver', equipment_id__in=tractors)
     if employee_ids is not None:
         employee_ids = set(employee_ids)
         if not employee_ids:
@@ -410,8 +430,8 @@ def crew_bookings_on_other_equipment(plan, employee_ids=None):
     return bookings
 
 
-def validate_other_crew_bookings(plan, employee_ids):
-    bookings = crew_bookings_on_other_equipment(plan, employee_ids)
+def validate_other_crew_bookings(plan, employee_ids, *, equipment_id=None):
+    bookings = crew_bookings_on_other_equipment(plan, employee_ids, equipment_id=equipment_id)
     if bookings:
         employee_id, location = next(iter(bookings.items()))
         name = Employee.objects.values_list('full_name', flat=True).get(pk=employee_id)
@@ -821,7 +841,8 @@ def update_crew_draft_slot(
             _save_crew_specialization(employee, role, position, specialization_id, actor)
         record_fact = reported_source is not None
         try:
-            _validate_crew_employee(employee, role, position=position, check_live_booking=not prepared)
+            _validate_crew_employee(employee, role, position=position, check_live_booking=not prepared,
+                                    equipment_id=equipment.pk)
         except ValidationError as error:
             if specialization_id is not None or not (
                 (allow_factual or record_fact) and position == CREW_SLOT_POSITION_PRIMARY
@@ -830,7 +851,7 @@ def update_crew_draft_slot(
                 raise
             record_fact = True
         validate_employee_equipment_organization(employee, equipment)
-        validate_other_crew_bookings(locked_plan, [employee.pk])
+        validate_other_crew_bookings(locked_plan, [employee.pk], equipment_id=equipment.pk)
         other_reports = locked_plan.slots.filter(reported_employee=employee)
         if reported_source is not None:
             reports = list(other_reports[:2])
@@ -906,12 +927,13 @@ def update_crew_draft_slot(
         if displaced_employee:
             if prepared and validate_new_employee is not None:
                 validate_new_employee(displaced_employee, locked_plan.work_date)
-            validate_other_crew_bookings(locked_plan, [displaced_employee.pk])
+            validate_other_crew_bookings(locked_plan, [displaced_employee.pk], equipment_id=source_slot.equipment_id)
             _validate_crew_employee(
                 displaced_employee,
                 role,
                 position=source_position,
                 check_live_booking=not prepared,
+                equipment_id=source_slot.equipment_id,
             )
             validate_employee_equipment_organization(
                 displaced_employee,
@@ -973,12 +995,14 @@ def _merge_watch_crew_slots(slots, current_assignments, watch_scope):
 
 
 def _crew_watch_terms(slot, *, watch_scope, current_assignments, work_date, moment, inherited=False,
-                      reconfirm_dates=False):
+                      reconfirm_dates=False, previous_assignment=None):
     from settlement.watch_arrival_transfer import personal_watch_end
 
     if inherited or not slot.employee_id:
         return None, None
     prior = next((item for item in current_assignments if item.employee_id == slot.employee_id and item.watch_period_id), None)
+    if previous_assignment and previous_assignment.watch_period_id:
+        prior = previous_assignment
     destination = next((item for item in current_assignments if item.watch_period_id and
                         (item.equipment_id, item.shift_type) == (slot.equipment_id, slot.shift_type)), None)
     existing = next((item for item in current_assignments if
@@ -1136,7 +1160,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             if not employee:
                 continue
             if position != CREW_SLOT_POSITION_PRIMARY or slot.pk not in inherited:
-                _validate_crew_employee(employee, role, position=position)
+                _validate_crew_employee(employee, role, position=position, equipment_id=slot.equipment_id)
                 validate_employee_equipment_organization(employee, slot.equipment)
             if employee.id in target_employee_ids or employee.id in reported_ids:
                 raise ValidationError(
@@ -1165,6 +1189,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
                     slot.employee,
                     role,
                     position=CREW_SLOT_POSITION_PRIMARY,
+                    equipment_id=slot.equipment_id,
                 )
                 validate_employee_equipment_organization(slot.employee, slot.equipment)
             if slot.secondary_employee_id:
@@ -1243,9 +1268,10 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         for slot in slots
         if slot.employee_id
     }
-    primary_employee_ids = {slot.employee_id for slot in slots if slot.employee_id}
-    other_role_employee_conflict = (
-        EquipmentAssignment.objects.select_for_update()
+    targets = {slot.employee_id: slot.equipment_id for slot in slots if slot.employee_id}
+    primary_employee_ids = set(targets)
+    other_role_assignments = (
+        EquipmentAssignment.objects.select_for_update(of=('self',))
         .filter(
             employee_id__in=primary_employee_ids,
             status=AssignmentStatus.ACCEPTED,
@@ -1255,13 +1281,18 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             shift_type__in=WorkShiftType.values,
         )
         .exclude(role=role)
-        .first()
+        .select_related('role', 'watch_period')
     )
-    if other_role_employee_conflict:
-        raise ValidationError(
-            'Один из сотрудников уже назначен по другой рабочей роли.',
-            code='assignment_conflict',
-        )
+    # Only explicit publication may replace a primary driver's binding on the
+    # same machine. Factual-only records, historical plans and shifts stay intact.
+    retyped = []
+    for assignment in other_role_assignments:
+        if not _same_retyped_tractor(assignment, role, targets[assignment.employee_id]):
+            raise ValidationError(
+                'Один из сотрудников уже назначен по другой рабочей роли.',
+                code='assignment_conflict',
+            )
+        retyped.append(assignment)
 
     outside_slot_assignments = list(
         EquipmentAssignment.objects.select_for_update()
@@ -1274,6 +1305,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             role__isnull=False,
         )
         .exclude(role=role)
+        .exclude(pk__in=[item.pk for item in retyped])
     )
     outside_slot_conflict = next(
         (
@@ -1320,8 +1352,11 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         )
         if actor_access is not None and not watch_scope else set()
     )
+    # Retain this driver's approved watch end without lending it to unrelated seats.
+    retyped_by_driver = {item.employee_id: item for item in retyped}
     watch_terms = {
         slot.pk: _crew_watch_terms(slot, watch_scope=watch_scope, current_assignments=current_role_assignments,
+                                  previous_assignment=retyped_by_driver.get(slot.employee_id),
                                   work_date=work_date, moment=now, inherited=slot.pk in inherited,
                                   reconfirm_dates=slot.employee_id in reconfirmed)
         for slot in desired_slots.values()
@@ -1358,6 +1393,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
              or (assignment.equipment_id, assignment.shift_type, assignment.employee_id) not in unchanged_triples)
     ]
 
+    assignments_to_close.extend(retyped)
     for assignment in assignments_to_close:
         if assignment.status == AssignmentStatus.PENDING:
             assignment.status = AssignmentStatus.CANCELLED

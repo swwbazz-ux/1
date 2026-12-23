@@ -674,6 +674,28 @@ def _crew_excel_type(role_code, equipment):
     return CREW_TRUCK_TYPES['belaz' if belaz else 'nhl']
 
 
+def _tractor_driver_candidates(candidates):
+    """Keep factual placement open to haul and cargo drivers, independently of app access."""
+    haul_drivers = eligible_crew_employee_ids('driver')
+    for employee in candidates:
+        position = employee.personnel_position
+        if position:
+            if position.code in {'position_001', 'position_003'} or employee.pk in haul_drivers:
+                yield employee
+            continue
+        # Older employee cards can have only a text position or a driver role.
+        title = ' '.join(employee.position.casefold().split())
+        if title:
+            if title.startswith(('водитель автомобиля грузового', 'водитель грузового автомобиля',
+                                 'водитель автомобиля, занятый на транспортировании горной массы',
+                                 'водитель самосвала', 'водитель белаз', 'водитель тягача')):
+                yield employee
+        elif employee.pk in haul_drivers or (
+            employee.base_specialization and employee.base_specialization.code == 'haul_truck_driver'
+        ):
+            yield employee
+
+
 def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_contractors=False,
                             saved_slots=None, watches=None, include_draft_facts=True):
     from settlement.watch_arrival_transfer import transferred_project, watch_publication_context
@@ -822,6 +844,8 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
                 employee for employee in employees_with_other_specialization
                 if employee.pk not in assigned_employee_ids and employee.pk not in other_bookings
             ]
+            if plan.role.code == 'crew_tractor':
+                factual_candidates = list(_tractor_driver_candidates(factual_candidates))
         current_watch_periods = list(
             WatchPeriod.objects.filter(
                 is_active=True,

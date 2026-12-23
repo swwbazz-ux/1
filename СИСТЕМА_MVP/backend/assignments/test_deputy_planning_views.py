@@ -1412,6 +1412,145 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(list(CrewPlanSlot.objects.order_by('pk').values()), before)
         self.assertFalse(CrewPlan.objects.filter(role__code='crew_tractor').exists())
 
+    def _retype_assigned_truck(self):
+        machine = self.truck_1
+        machine.garage_number = '53'
+        machine.save(update_fields=['garage_number'])
+        trucks = self.create_draft()
+        self.publish(trucks)
+        machine.equipment_type = EquipmentType.objects.create(name='Тягач')
+        machine.save(update_fields=['equipment_type'])
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        return trucks, get_or_create_crew_draft(role='crew_tractor', actor=self.deputy)[0]
+
+    def _tractor_picker(self):
+        response = self.client.get(reverse('deputy_mining_manager_placement_data'), {'role': 'crew_tractor'})
+        self.assertEqual(response.status_code, 200)
+        return response.json()['payload']
+
+    def test_tractor_picker_limits_factual_search_to_haul_and_cargo_drivers_of_this_watch(self):
+        self._add_tractor()
+        call_command('prepare_deputy_fleet', tractor_only=True)
+
+        def person(name, code=None, title='', rotation='График №12/1 Бригада 1'):
+            return Employee.objects.create(
+                full_name=name, status=Employee.Status.ACTIVE, rotation=rotation, position=title,
+                personnel_position=PersonnelPosition.objects.get(code=code) if code else None,
+            )
+
+        haul = person('Уряшев Тестовый', 'position_001')
+        cargo = person('Условный Грузовой', 'position_003')
+        legacy = person('Условный Водитель', title='Водитель автомобиля грузового')
+        excluded = [
+            person('Условный Табельщик', title='Табельщик'),
+            person('Условный Делопроизводитель', 'position_020', title='Водитель самосвала'),
+            person('Условный Слесарь', 'position_005'),
+            person('Условный Легковой', 'position_007'),
+            person('Условный Погрузчик', 'position_008'),
+            person('Условный Другой вахты', 'position_001', rotation='График №12 Бригада 1'),
+        ]
+        data = self._tractor_picker()
+        candidates = {p['id'] for p in data['factual_candidates'] + data['employees']}
+        self.assertTrue({haul.pk, cargo.pk, legacy.pk} <= candidates)
+        self.assertFalse(candidates.intersection(p.pk for p in excluded))
+
+    def test_retyped_truck_driver_can_be_found_and_recorded_without_changing_app_assignment(self):
+        trucks, plan = self._retype_assigned_truck()
+        self.driver.personnel_position = PersonnelPosition.objects.get(code='position_001')
+        self.driver.base_specialization = ProductionSpecialization.objects.get(code='haul_truck_driver')
+        self.driver.save(update_fields=['personnel_position', 'base_specialization'])
+        before = list(EquipmentAssignment.objects.order_by('pk').values())
+        old_slots = list(trucks.slots.order_by('pk').values())
+        for sync in (False, True):
+            if sync:
+                self.create_draft()
+            data = self._tractor_picker()
+            self.assertIn(self.driver.pk, {p['id'] for p in data['factual_candidates']})
+        body = dict(plan_id=plan.pk, expected_version=plan.version, equipment_id=self.truck_1.pk,
+                    shift_type='day', employee_id=self.driver.pk, factual=True)
+        response = self.client.post(reverse('deputy_mining_manager_slot'), body, content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()['payload']
+        self.assertEqual(data['summary']['conflict_count'], 0)
+        self.assertEqual(data['rows'][0]['slots'][0]['reported_name'], self.driver.full_name)
+        plan.refresh_from_db()
+        self.publish(plan)
+        self.assertEqual(list(trucks.slots.order_by('pk').values()), old_slots)
+        self.assertEqual(list(EquipmentAssignment.objects.order_by('pk').values()), before)
+        self.driver.refresh_from_db()
+        self.assertEqual(self.driver.base_specialization.code, 'haul_truck_driver')
+
+    def test_retyped_truck_does_not_release_driver_of_another_vehicle_with_same_number(self):
+        self.truck_1.garage_number = '53'
+        self.truck_1.save(update_fields=['garage_number'])
+        self.publish(self.create_draft())
+        tractor = self._add_tractor()
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        data = self._tractor_picker()
+        self.assertNotIn(self.driver.pk, {p['id'] for p in data['factual_candidates']})
+        body = dict(plan_id=data['plan']['id'], expected_version=data['plan']['version'], equipment_id=tractor.pk,
+                    shift_type='day', employee_id=self.driver.pk, factual=True)
+        response = self.client.post(reverse('deputy_mining_manager_slot'), body, content_type='application/json')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['code'], 'duplicate_employee')
+
+    def test_retyped_truck_with_new_specialization_replaces_only_own_assignment_on_publication(self):
+        trucks, plan = self._retype_assigned_truck()
+        self.driver.base_specialization = ProductionSpecialization.objects.get(code='cargo_tractor_driver')
+        self.driver.save(update_fields=['base_specialization'])
+        shift = EmployeeShift.objects.create(employee=self.driver, equipment=self.truck_1, shift_type='day',
+                                             opened_at=timezone.now(), opened_by=self.driver)
+        previous = EquipmentAssignment.objects.get(employee=self.driver, ended_at__isnull=True)
+        data = self._tractor_picker()
+        self.assertIn(self.driver.pk, {p['id'] for p in data['employees']})
+        people = self.client.get(reverse('deputy_placement_people')).json()['people']
+        person = next(p for p in people if p['id'] == self.driver.pk)
+        self.assertIn('crew_tractor', person['roles'])
+        self.assertEqual(person['places'], [])
+        _, plan = self.autosave_slot(plan, equipment=self.truck_1, shift_type='day', employee=self.driver)
+        previous.refresh_from_db()
+        self.assertIsNone(previous.ended_at)
+        self.publish(plan)
+        previous.refresh_from_db()
+        self.assertIsNotNone(previous.ended_at)
+        current = EquipmentAssignment.objects.get(employee=self.driver, ended_at__isnull=True)
+        self.assertEqual((current.equipment_id, current.role_id, current.shift_type),
+                         (self.truck_1.pk, plan.role_id, 'day'))
+        self.assertEqual(current.source_crew_plan_slot.plan_id, plan.pk)
+        self.assertTrue(trucks.slots.filter(employee=self.driver, equipment=self.truck_1).exists())
+        shift.refresh_from_db()
+        self.assertEqual((shift.closed_at, shift.equipment_id, shift.shift_type), (None, self.truck_1.pk, 'day'))
+
+    def test_retyped_truck_releases_old_factual_seat_but_preserves_a_real_reservation(self):
+        trucks, plan = self._retype_assigned_truck()
+        person, _ = self.create_employee_with_access(
+            'Водитель из фактической расстановки', self.driver_role, phone='+79000000531', access_code='210531',
+        )
+        trucks.slots.filter(equipment=self.truck_1, shift_type='night').update(reported_employee=person)
+        self.assertIn(person.pk, {p['id'] for p in self._tractor_picker()['factual_candidates']})
+        draft = self.create_draft()
+        draft.slots.filter(equipment=self.truck_2, shift_type='night').update(secondary_employee=person)
+        self.assertNotIn(person.pk, {p['id'] for p in self._tractor_picker()['factual_candidates']})
+        body = dict(plan_id=plan.pk, expected_version=plan.version, equipment_id=self.truck_1.pk,
+                    shift_type='night', employee_id=person.pk, factual=True)
+        response = self.client.post(reverse('deputy_mining_manager_slot'), body, content_type='application/json')
+        self.assertEqual(response.json()['code'], 'duplicate_employee')
+
+    def test_retyped_truck_cannot_displace_another_active_driver_on_publication(self):
+        _, plan = self._retype_assigned_truck()
+        other = Employee.objects.create(
+            full_name='Другой водитель', status=Employee.Status.ACTIVE, rotation='График №12/1 Бригада 1',
+            base_specialization=ProductionSpecialization.objects.get(code='cargo_tractor_driver'),
+        )
+        _, plan = self.autosave_slot(plan, equipment=self.truck_1, shift_type='day', employee=other)
+        before = list(EquipmentAssignment.objects.order_by('pk').values())
+        response = self.client.post(reverse('deputy_mining_manager_publish'),
+                                    dict(plan_id=plan.pk, expected_version=plan.version), content_type='application/json')
+        self.assertEqual(response.json()['code'], 'assignment_conflict')
+        self.assertEqual(list(EquipmentAssignment.objects.order_by('pk').values()), before)
+        plan.refresh_from_db()
+        self.assertEqual(plan.status, CrewPlanStatus.DRAFT)
+
     def test_tractor_export_keeps_both_shifts_and_distinguishes_same_number_truck(self):
         from .crew_excel_import import read_crew_excel
 

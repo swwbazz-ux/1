@@ -33,11 +33,18 @@ def _placement_locations(work_date, roles, *, current, include_drafts, housing=N
         slots = CrewPlanSlot.objects.filter(plan__housing_preparation=housing, plan__role__code__in=roles)
     seats = {}
     reserved_roles = defaultdict(set)
+
+    def former_truck(role, kind):
+        return (role == 'driver' and 'crew_tractor' in roles
+                and kind.casefold() == kinds['crew_tractor'].casefold())
+
     for role, status, equipment, number, kind, shift, primary, factual, secondary, active, kind_active in slots.order_by(
         'plan__revision'
     ).values_list('plan__role__code', 'plan__status', 'equipment_id', 'equipment__garage_number',
                   'equipment__equipment_type__name', 'shift_type', 'employee_id', 'reported_employee_id',
                   'secondary_employee_id', 'equipment__is_active', 'equipment__equipment_type__is_active'):
+        if (current or include_drafts or housing) and active and kind_active and former_truck(role, kind):
+            continue
         for person in (primary, factual, secondary):
             if person:
                 reserved_roles[person].add(role)
@@ -59,6 +66,10 @@ def _placement_locations(work_date, roles, *, current, include_drafts, housing=N
             'role__code', 'equipment_id', 'equipment__garage_number', 'equipment__equipment_type__name',
             'shift_type', 'employee_id', 'equipment__is_active', 'equipment__equipment_type__is_active',
         ):
+            if active and kind_active and former_truck(role, kind):
+                # The driver can confirm the same vehicle in its new category.
+                reserved_roles[person].add('crew_tractor')
+                continue
             reserved_roles[person].add(role)
             key = (role, equipment, shift)
             if key in baseline or not active or not kind_active or kind.casefold() != kinds[role].casefold():
