@@ -2158,6 +2158,11 @@ def deputy_mining_manager_watch_transfer_view(request, board_id):
             body = _json_payload(request)
             if not isinstance(body, dict):
                 raise ValidationError('Откройте обмен ещё раз.')
+            # An old PWA told its user it would only create drafts.
+            if exchange and body.get('publish_all') is not True:
+                raise ValidationError(
+                    'Обновите страницу и подтвердите публикацию всей вахты.', code='stale_version',
+                )
             operation = swap_crew_watches if exchange else transfer_housing_watch
             preview = operation(board_id, access=access, snapshot=body.get('snapshot'))
     except ValidationError as error:

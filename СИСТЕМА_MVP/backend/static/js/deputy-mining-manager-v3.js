@@ -2448,6 +2448,16 @@
         var dragType = "application/x-deputy-watch";
         var transfer;
         var opening = 0;
+        // The new watch opens on its next editable draft. Acknowledge the
+        // completed publication once in this tab, without storing crew data.
+        var noticeKey = "deputy:watch-published:" + categoryNav?.dataset.accessId;
+        try {
+            var until = sessionStorage.getItem(noticeKey);
+            if (until) sessionStorage.removeItem(noticeKey);
+            if (Number(until) > Date.now() && current?.getAttribute("aria-current") === "page") {
+                showToast("Расстановка всей вахты опубликована.");
+            }
+        } catch (_) { /* Storage may be disabled in the installed app. */ }
 
         var next = workspaces.querySelector('[aria-describedby="deputy-watch-instructions"]');
         if (next) {
@@ -2520,7 +2530,7 @@
                 } else if (!mutationAllowed()) {
                     status.textContent = "Приложение временно заблокировало изменения. Откройте его заново.";
                 } else {
-                    if (candidate.incoming !== sourceName || typeof candidate.snapshot !== "string"
+                    if (candidate.publish_all !== true || candidate.incoming !== sourceName || typeof candidate.snapshot !== "string"
                         || candidate.outgoing !== current.querySelector("strong").textContent) {
                         status.textContent = "Вахты изменились. Обновите расстановку.";
                         return;
@@ -2538,8 +2548,8 @@
                         status.appendChild(createElement("strong", "deputy-watch-empty",
                             "Останутся без экипажей: " + candidate.emptied.join(", ") + "."));
                     }
-                    status.append("В рабочем черновике останутся только назначения из нового плана. "
-                        + "Публикация выполняется отдельно.");
+                    status.append("Сразу опубликуем обе смены по всей технике (" + candidate.equipment_count
+                        + " ед.). Пустые места останутся свободными. Открытые смены продолжатся без изменений.");
                     transfer = candidate.snapshot;
                     confirm.hidden = false;
                 }
@@ -2582,9 +2592,12 @@
             saving = true;
             confirm.hidden = true;
             closeButtons.forEach(function (button) { button.disabled = true; });
-            status.textContent = "Меняем вахты местами…";
+            status.textContent = "Публикуем расстановку всей вахты…";
             try {
-                await postJson(source.dataset.watchTransferUrl, {snapshot: transfer});
+                await postJson(source.dataset.watchTransferUrl, {snapshot: transfer, publish_all: true});
+                try {
+                    sessionStorage.setItem(noticeKey, String(Date.now() + 60000));
+                } catch (_) { /* Navigation must still work without storage. */ }
                 location.assign(current.href);
             } catch (error) {
                 status.textContent = error.message || "Не удалось поменять вахты. Обновите расстановку.";

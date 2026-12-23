@@ -473,14 +473,14 @@
     <div class="deputy-dialog-head">
         <div>
             <span>Вся техника · День и ночь</span>
-            <h2 id="deputy-watch-transfer-title">Поменять вахты местами?</h2>
+            <h2 id="deputy-watch-transfer-title">Сменить вахту и опубликовать расстановку?</h2>
             <p data-deputy-watch-transfer-status role="status"></p>
         </div>
         <button type="button" class="deputy-dialog-close" data-deputy-watch-close aria-label="Закрыть" autofocus>×</button>
     </div>
     <div class="deputy-dialog-actions">
         <button type="button" class="admin-button admin-button-secondary" data-deputy-watch-close>Отмена</button>
-        <button type="button" class="admin-button admin-button-primary" data-deputy-watch-confirm hidden>Поменять вахты</button>
+        <button type="button" class="admin-button admin-button-primary" data-deputy-watch-confirm hidden>Сменить и опубликовать</button>
     </div>
 </dialog>
 {% endif %}
@@ -564,6 +564,6 @@
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
 <script src="{% static 'js/deputy-secondary-crew.js' %}?v=3" defer></script>
 <script src="{% static 'js/deputy-crew-image.js' %}?v=1" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261222-export-prm" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261224-watch-publish" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.staticfiles import finders
+from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import models
@@ -490,7 +491,148 @@ class DeputyPlanningViewTests(TestCase):
     def _swap_url(self, board):
         return reverse('deputy_mining_manager_watch_transfer', args=[board.pk]) + '?operation=swap'
 
-    def test_watch_swap_occupied_seats_and_unopened_category_preserve_outgoing_without_publishing(self):
+    def _confirm_watch(self, board):
+        url = self._swap_url(board)
+        preview = self.client.get(url).json()['payload']
+        self.assertTrue(preview['publish_all'])
+        return self.client.post(url, {'publish_all': True, 'snapshot': preview['snapshot']},
+                                content_type='application/json')
+
+    def test_watch_swap_legacy_confirmation_cannot_publish(self):
+        board, *_ = self._prepared_watch_with_two_crews()
+        url = self._swap_url(board)
+        preview = self.client.get(url).json()['payload']
+        self.assertEqual(preview['equipment_count'], 3)
+        self.assertContains(self.client.get(reverse('deputy_mining_manager_placement'), {'housing': board.pk}),
+                            'Сменить и опубликовать')
+        response = self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(CrewPlan.objects.filter(status='published').exists())
+        self.assertFalse(board.crew_plans.filter(preparation_transferred_at__isnull=False).exists())
+        self.assertIsNone(EquipmentAssignment.objects.get().ended_at)
+
+    def test_watch_swap_rolls_back_even_after_the_last_publication(self):
+        from .crew_watch_swap import saved_handover
+        from .services import _publish_crew_plan_once
+        from users.models import AdminActionLog
+
+        board, *_ = self._prepared_watch_with_two_crews()
+        self.create_draft()
+
+        def snapshot():
+            return [list(model.objects.order_by('pk').values()) for model in (
+                CrewPlan, CrewPlanSlot, EquipmentAssignment, EmployeeAccess, AdminActionLog, CrewOffEquipment,
+            )]
+
+        before = snapshot()
+        published = []
+
+        def fail_late(**kwargs):
+            plan = _publish_crew_plan_once(**kwargs)
+            published.append(plan.role.code)
+            if plan.role == self.excavator_role:
+                raise ValidationError('Проверка отката.', code='stale_baseline')
+            return plan
+
+        with patch('assignments.services._publish_crew_plan_once', side_effect=fail_late):
+            result = self._confirm_watch(board)
+        self.assertEqual(result.status_code, 409, result.content)
+        self.assertIn('Экскаваторы', result.json()['error'])
+        self.assertIn('driver', published)
+        self.assertIsNone(saved_handover(board))
+        self.assertEqual(before, snapshot())
+        self.assertEqual(self._confirm_watch(board).status_code, 200)
+
+    def test_watch_swap_keeps_open_shift_and_its_assignment_untouched(self):
+        board, *_ = self._prepared_watch_with_two_crews()
+        shift = EmployeeShift.objects.create(
+            employee=self.driver, equipment=self.truck_1, shift_type='day',
+            opened_at=timezone.now(), opened_by=self.driver,
+        )
+        attached = EquipmentAssignment.objects.create(
+            employee=self.driver, equipment=self.truck_1, role=self.driver_role, shift_type='day',
+            shift=shift, status=AssignmentStatus.ACCEPTED, assigned_by=self.deputy,
+        )
+        before = EmployeeShift.objects.values().get(pk=shift.pk), EquipmentAssignment.objects.values().get(pk=attached.pk)
+        response = self._confirm_watch(board)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(before, (EmployeeShift.objects.values().get(pk=shift.pk),
+                                  EquipmentAssignment.objects.values().get(pk=attached.pk)))
+        self.original_assignment.refresh_from_db()
+        self.assertIsNotNone(self.original_assignment.ended_at)
+
+    def test_watch_swap_one_history_edition_and_next_day_only_new_crew(self):
+        from .crew_watch_swap import saved_handover
+        from .deputy_views import CREW_REPORT_ROLES, _crew_excel_equipment, editions_for_day
+
+        board, prepared, other, excavator, operator = self._prepared_watch_with_two_crews()
+        self._add_auxiliary_crews(board)
+        # A recorded occupant must never turn into an official binding.
+        other.slots.filter(employee=operator).update(reported_employee=operator, employee=None)
+        result = self._confirm_watch(board)
+        self.assertEqual(result.status_code, 200, result.content)
+        receipt = saved_handover(board)
+        published = CrewPlan.objects.filter(status='published')
+        self.assertEqual(published.count(), 11)
+        self.assertEqual(set(published.values_list('published_at', flat=True)), {receipt.created_at})
+        self.assertFalse(EquipmentAssignment.objects.filter(employee=operator).exists())
+        editions = editions_for_day(production_work_date(), CREW_REPORT_ROLES, now=timezone.now(),
+                                    include_equipment=_crew_excel_equipment)
+        self.assertEqual(len(editions), 1)
+        self.assertEqual(set(editions[0].plans), set(CREW_REPORT_ROLES))
+        self.assertEqual(editions[0].fleet[excavator][1]['day'], (operator.pk, None))
+        self.assertEqual(editions[0].watch, receipt.new_value)
+        tomorrow = production_work_date() + timedelta(days=1)
+        fields = ('equipment_id', 'shift_type', 'employee_id', 'secondary_employee_id', 'reported_employee_id')
+        with patch('assignments.services.production_work_date', return_value=tomorrow):
+            for plan in board.crew_plans.select_related('role'):
+                next_day, _ = get_or_create_crew_draft(role=plan.role, actor=self.deputy)
+                self.assertEqual(set(plan.slots.values_list(*fields)), set(next_day.slots.values_list(*fields)),
+                                 plan.role.code)
+
+    def test_watch_swap_can_exchange_people_between_previously_published_categories(self):
+        from .services import publish_crew_plan
+
+        board, *_ = self._prepared_watch_with_two_crews()
+        self._add_auxiliary_crews(board)
+        dozer, wheel = [
+            board.crew_plans.get(role__code=code).slots.get(employee__isnull=False)
+            for code in ('crew_dozer', 'crew_wheel_dozer')
+        ]
+        previous = []
+        for seat, other in ((dozer, wheel), (wheel, dozer)):
+            daily, _ = get_or_create_crew_draft(role=seat.plan.role, actor=self.deputy)
+            daily.slots.filter(equipment=seat.equipment, shift_type=seat.shift_type).update(employee=other.employee)
+            previous.append(publish_crew_plan(plan=daily, expected_version=daily.version, actor=self.deputy))
+        response = self._confirm_watch(board)
+        self.assertEqual(response.status_code, 200, response.content)
+        for seat, old in zip((dozer, wheel), previous):
+            old.refresh_from_db()
+            self.assertEqual(old.status, CrewPlanStatus.SUPERSEDED)
+            current = get_active_equipment_assignment(seat.employee)
+            self.assertEqual((current.equipment_id, current.role_id, current.shift_type),
+                             (seat.equipment_id, seat.plan.role_id, seat.shift_type))
+            self.assertTrue(old.slots.filter(employee__isnull=False).exists())
+
+    def test_watch_swap_unprepared_category_replaces_previous_crew_with_empty_seats(self):
+        from .services import publish_crew_plan
+
+        board, _, other, excavator, operator = self._prepared_watch_with_two_crews()
+        other.delete()
+        old, _ = get_or_create_crew_draft(role=self.excavator_role, actor=self.deputy)
+        old.slots.filter(equipment=excavator, shift_type='day').update(employee=operator)
+        publish_crew_plan(plan=old, expected_version=old.version, actor=self.deputy)
+        response = self._confirm_watch(board)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn('Экскаваторы', response.json()['payload']['emptied'])
+        self.assertIsNone(get_active_equipment_assignment(operator))
+        published = CrewPlan.objects.get(role=self.excavator_role, status=CrewPlanStatus.PUBLISHED)
+        self.assertEqual(published.slots.filter(equipment=excavator, employee=None).count(), 2)
+        with patch('assignments.services.production_work_date', return_value=production_work_date() + timedelta(days=1)):
+            next_day, _ = get_or_create_crew_draft(role=self.excavator_role, actor=self.deputy)
+            self.assertFalse(next_day.slots.filter(employee__isnull=False).exists())
+
+    def test_watch_swap_occupied_seats_and_unopened_category_publish_together_and_preserve_outgoing(self):
         board, plan, _, excavator, operator = self._prepared_watch_with_two_crews()
         daily = self.create_draft()
         daily.slots.filter(equipment=self.truck_1, shift_type='day').update(employee=None)
@@ -505,7 +647,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(preview['outgoing_count'], 1)
         self.assertFalse(CrewPlan.objects.filter(status='draft', role=self.excavator_role).exists())
         self.assertEqual(daily.slots.get(equipment=self.truck_2, shift_type='night').employee, self.driver)
-        body = {'snapshot': preview['snapshot']}
+        body = {'publish_all': True, 'snapshot': preview['snapshot']}
         outgoing = Client()
         self.authenticate(outgoing, board.created_by)
         self.assertEqual(outgoing.post(url, body, content_type='application/json').status_code, 404)
@@ -514,9 +656,13 @@ class DeputyPlanningViewTests(TestCase):
         incoming = plan.slots.get(equipment=self.truck_2, shift_type='night')
         active = daily.slots.get(equipment=self.truck_2, shift_type='night')
         self.assertEqual((active.employee, active.secondary_employee), (incoming.employee, incoming.secondary_employee))
-        self.assertEqual(CrewPlanSlot.objects.get(plan__status='draft', equipment=excavator, shift_type='day').employee, operator)
-        self.assertEqual(self.original_assignment.employee_id, EquipmentAssignment.objects.get().employee_id)
-        self.assertFalse(CrewPlan.objects.filter(status='published').exists())
+        self.assertEqual(CrewPlanSlot.objects.get(plan__status='published', equipment=excavator, shift_type='day').employee, operator)
+        daily.refresh_from_db()
+        self.assertEqual(daily.status, CrewPlanStatus.PUBLISHED)
+        self.original_assignment.refresh_from_db()
+        self.assertIsNotNone(self.original_assignment.ended_at)
+        self.assertEqual(get_active_equipment_assignment(incoming.employee, 'driver').equipment, self.truck_2)
+        self.assertEqual(get_active_equipment_assignment(operator, 'excavator_operator').equipment, excavator)
         self.assertEqual(self.client.post(url, body, content_type='application/json').status_code, 400)
         url = reverse('deputy_mining_manager_placement')
         after = self.client.get(url)
@@ -573,10 +719,14 @@ class DeputyPlanningViewTests(TestCase):
         self.assertFalse(self.client.get(data).json()['payload']['plan']['editable'])
         url = self._swap_url(board)
         preview = self.client.get(url).json()['payload']
-        self.assertEqual(self.client.post(url, {'snapshot': preview['snapshot']},
+        self.assertEqual(self.client.post(url, {'publish_all': True, 'snapshot': preview['snapshot']},
                                           content_type='application/json').status_code, 200)
+        daily.refresh_from_db()
+        self.assertEqual(daily.status, CrewPlanStatus.PUBLISHED)
+        published = daily
+        daily = self.create_draft()
         after = old.get(data).json()['payload']
-        self.assertEqual(after['plan']['id'], before['plan']['id'])
+        self.assertNotEqual(after['plan']['id'], before['plan']['id'])
         self.assertFalse(after['plan']['editable'])
         self.assertEqual(after['endpoints'], {})
         self.assertTrue(self.client.get(data).json()['payload']['plan']['editable'])
@@ -620,7 +770,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(accepted.status_code, 200, accepted.content[:250])
         self.assertTrue(daily.slots.filter(equipment=self.truck_1, shift_type='day', employee=driver).exists())
         self.assertFalse(daily.slots.filter(equipment=self.truck_2, shift_type='night', employee=driver).exists())
-        self.assertFalse(CrewPlan.objects.filter(status=CrewPlanStatus.PUBLISHED).exists())
+        self.assertEqual(published.slots.get(equipment=self.truck_2, shift_type='night').employee, driver)
 
     def test_empty_incoming_plan_and_another_arrival_cannot_switch_the_daily_owner(self):
         _, board, _, _, outgoing, _ = self.housing_workspaces()
@@ -648,7 +798,7 @@ class DeputyPlanningViewTests(TestCase):
             activate_preparation(board_id=board.pk, revision=board.revision, access=outgoing)
             url = self._swap_url(board)
             preview = self.client.get(url).json()['payload']
-            response = self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
+            response = self.client.post(url, {'publish_all': True, 'snapshot': preview['snapshot']}, content_type='application/json')
             self.assertEqual(response.status_code, 200, response.content[:200])
             for access, editable in ((self.deputy_access, True), (outgoing, False)):
                 self.authenticate(self.client, access)
@@ -694,11 +844,11 @@ class DeputyPlanningViewTests(TestCase):
         for changed in (daily, other):
             snapshot = self.client.get(url).json()['payload']['snapshot']
             CrewPlan.objects.filter(pk=changed.pk).update(version=models.F('version') + 1)
-            result = self.client.post(url, {'snapshot': snapshot}, content_type='application/json')
+            result = self.client.post(url, {'publish_all': True, 'snapshot': snapshot}, content_type='application/json')
             self.assertEqual(result.status_code, 409, result.content)
-        other.slots.filter(employee=operator).update(reported_employee=operator, employee=None)
+        other.slots.filter(employee=operator).update(reported_employee=self.driver, employee=None)
         snapshot = self.client.get(url).json()['payload']['snapshot']
-        result = self.client.post(url, {'snapshot': snapshot}, content_type='application/json')
+        result = self.client.post(url, {'publish_all': True, 'snapshot': snapshot}, content_type='application/json')
         self.assertEqual(result.status_code, 400, result.content)
         self.assertFalse(CrewPlan.objects.filter(status='draft', role=self.excavator_role).exists())
         self.assertEqual(daily.slots.get(equipment=self.truck_1, shift_type='day').employee, self.driver)
@@ -713,17 +863,18 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(preview['emptied'], ['Самосвалы'])
         self.assertEqual(preview['outgoing_count'], 1)
         self.assertFalse(CrewPlan.objects.filter(status='draft').exists())
-        response = self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
+        response = self.client.post(url, {'publish_all': True, 'snapshot': preview['snapshot']}, content_type='application/json')
         self.assertEqual(response.status_code, 200, response.content)
-        current = CrewPlanSlot.objects.get(plan__status='draft', equipment=self.truck_1, shift_type='day')
+        current = CrewPlanSlot.objects.get(plan__status='published', equipment=self.truck_1, shift_type='day')
         self.assertEqual((current.employee_id, current.baseline_employee_id), (None, self.driver.pk))
-        self.assertIsNone(EquipmentAssignment.objects.get().ended_at)
+        self.assertFalse(EquipmentAssignment.objects.filter(ended_at__isnull=True, role=self.driver_role).exists())
+        self.assertFalse(self.create_draft().slots.filter(employee__isnull=False).exists())
 
     def test_watch_swap_saved_crew_initializes_only_a_new_matching_watch_and_keeps_manual_edits(self):
         board, plan, _, _, _ = self._prepared_watch_with_two_crews()
         url = self._swap_url(board)
         snapshot = self.client.get(url).json()['payload']['snapshot']
-        result = self.client.post(url, {'snapshot': snapshot}, content_type='application/json')
+        result = self.client.post(url, {'publish_all': True, 'snapshot': snapshot}, content_type='application/json')
         self.assertEqual(result.status_code, 200, result.content)
         future = HousingPreparation.objects.create(
             outgoing_deputy=board.incoming_deputy, incoming_deputy=board.outgoing_deputy,
@@ -744,7 +895,8 @@ class DeputyPlanningViewTests(TestCase):
         seat.refresh_from_db()
         self.assertIsNone(seat.employee_id)
         self.assertEqual(CrewPlan.objects.get(pk=plan.pk).housing_preparation_id, board.pk)
-        self.assertEqual(EquipmentAssignment.objects.get().employee_id, self.driver.pk)
+        self.assertFalse(EquipmentAssignment.objects.filter(employee=self.driver, ended_at__isnull=True).exists())
+        self.assertEqual(EquipmentAssignment.objects.filter(ended_at__isnull=True).count(), 2)
 
     def test_watch_swap_requires_activation_arrival_date_and_unchanged_implicit_seats(self):
         _, board, arriving, _, clerk_access, _ = self.housing_workspaces()
@@ -757,7 +909,7 @@ class DeputyPlanningViewTests(TestCase):
             self.assertIn('начала заезда', self.client.get(url).json()['payload']['reason'])
         snapshot = self.client.get(url).json()['payload']['snapshot']
         EquipmentAssignment.objects.filter(pk=self.original_assignment.pk).update(ended_at=timezone.now())
-        result = self.client.post(url, {'snapshot': snapshot}, content_type='application/json')
+        result = self.client.post(url, {'publish_all': True, 'snapshot': snapshot}, content_type='application/json')
         self.assertEqual(result.status_code, 409, result.content)
         self.assertFalse(CrewPlan.objects.filter(status='draft').exists())
         self.assertFalse(board.crew_plans.filter(preparation_transferred_at__isnull=False).exists())
@@ -768,14 +920,17 @@ class DeputyPlanningViewTests(TestCase):
         url = self._swap_url(board)
         preview = self.client.get(url).json()['payload']
         self.assertEqual((preview['category_count'], preview['assignment_count']), (11, 12))
-        result = self.client.post(url, {'snapshot': preview['snapshot']}, content_type='application/json')
+        result = self.client.post(url, {'publish_all': True, 'snapshot': preview['snapshot']}, content_type='application/json')
         self.assertEqual(result.status_code, 200, result.content)
         for plan in board.crew_plans.all():
-            daily = CrewPlan.objects.get(role=plan.role, status='draft')
+            daily = CrewPlan.objects.get(role=plan.role, status='published')
             self.assertTrue(plan.slots.filter(employee__isnull=False).exists())
             values = ('equipment_id', 'shift_type', 'employee_id', 'secondary_employee_id')
             self.assertEqual(list(plan.slots.values_list(*values)), list(daily.slots.values_list(*values)))
-        self.assertEqual(EquipmentAssignment.objects.count(), 1)
+        live = EquipmentAssignment.objects.filter(ended_at__isnull=True)
+        self.assertEqual(live.count(), 11)
+        self.assertTrue(all(a.source_crew_plan_slot.plan.status == 'published' for a in live))
+        self.assertFalse(live.filter(employee=self.driver).exists())
 
     def _add_tractor(self):
         kind, _ = EquipmentType.objects.get_or_create(name='Тягач')

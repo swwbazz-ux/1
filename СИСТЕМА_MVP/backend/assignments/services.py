@@ -1,4 +1,5 @@
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 import hashlib
 import logging
@@ -542,7 +543,9 @@ def _previous_daily_crew(plan, *, include_draft=False):
     if not last:
         return None
     since = last.created_at if last.status == CrewPlanStatus.DRAFT else last.published_at
-    if not since or AdminActionLog.objects.filter(action_code=SWAP_ACTION, created_at__gte=since).exists():
+    # All categories published by the handover share its exact timestamp.
+    # Only a later handover separates that publication from the next day.
+    if not since or AdminActionLog.objects.filter(action_code=SWAP_ACTION, created_at__gt=since).exists():
         return None
     return last
 
@@ -1072,9 +1075,54 @@ def _prepare_partner_access(plan, role, actor):
         )
 
 
+@dataclass(frozen=True)
+class _CrewHandover:
+    at: datetime
+    by_employee: dict[int, EquipmentAssignment]
+
+
 @transaction.atomic
-def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=None, watch_scope=None):
-    if actor_access is not None:
+def publish_crew_handover(plans, *, access, receipt):
+    """Replace the entire watch in one transaction, including empty categories."""
+    actor, access = _locked_deputy_publish_access(actor_access=access, actor=access.employee)
+    plans = sorted(plans, key=lambda p: p.role_id)
+    # Release the old bindings together: two people can trade categories in either
+    # order. Keep the locked rows for stale-draft checks, personal terms and events.
+    bindings = EquipmentAssignment.objects.filter(
+        role_id__in=[p.role_id for p in plans], status=AssignmentStatus.ACCEPTED,
+        ended_at__isnull=True, shift__isnull=True, shift_type__in=WorkShiftType.values,
+    )
+    _close_expired_watch_assignments(bindings, receipt.created_at)
+    previous = {
+        item.employee_id: item
+        for item in bindings.select_for_update(of=('self',)).select_related('watch_period').order_by('pk')
+    }
+    bindings.filter(pk__in=[a.pk for a in previous.values()]).update(
+        ended_at=receipt.created_at, ended_by=actor,
+    )
+    handover = _CrewHandover(receipt.created_at, previous)
+    published = []
+    try:
+        for plan in plans:
+            published.append(_publish_crew_plan_once(
+                plan=plan, expected_version=plan.version, actor=actor, actor_access=access,
+                handover=handover,
+            ))
+        # Until the last publication, a previous revision of another category
+        # can still reserve a person who has legitimately moved to this one.
+        for plan in published:
+            validate_plan_crew_bookings(plan)
+    except ValidationError as error:
+        raise ValidationError(
+            f'{CATEGORY_LABELS[plan.role.code]}. {error.messages[0]} Вахты не поменялись.',
+            code=getattr(error, 'code', None),
+        ) from error
+
+
+@transaction.atomic
+def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=None, watch_scope=None,
+                            handover=None):
+    if actor_access is not None and not handover:
         actor, actor_access = _locked_deputy_publish_access(
             actor_access=actor_access,
             actor=actor,
@@ -1083,7 +1131,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
     role = _crew_plan_role(locked_plan.role)
     if locked_plan.status != CrewPlanStatus.DRAFT:
         raise ValidationError('Этот план уже опубликован.', code='plan_not_draft')
-    now = timezone.now()
+    now = handover.at if handover else timezone.now()
     work_date = production_work_date(now)
     if watch_scope is None:
         from settlement.watch_arrival_transfer import transferred_project
@@ -1133,6 +1181,8 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         Q(role=role) | Q(equipment_id__in=active_equipment_ids)
         | Q(employee_id__in=[slot.employee_id for slot in slots if slot.employee_id]),
     )
+    if handover:
+        assignment_scope = assignment_scope.filter(shift__isnull=True)
     _close_expired_watch_assignments(assignment_scope, now)
     current_role_assignments = list(
         EquipmentAssignment.objects.select_for_update(of=('self',))
@@ -1143,6 +1193,8 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         .select_related('employee', 'watch_period')
         .order_by('-assigned_at', '-id')
     )
+    if handover and current_role_assignments:
+        raise ValidationError('Рабочие назначения изменились. Обновите расстановку.', code='stale_baseline')
     inherited = _merge_watch_crew_slots(slots, current_role_assignments, watch_scope) if watch_scope else set()
 
     reported_ids = [slot.reported_employee_id for slot in slots if slot.reported_employee_id]
@@ -1223,7 +1275,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
                 .values_list('equipment_id', 'shift_type', 'secondary_employee_id')
             )
         }
-    elif any(slot.baseline_secondary_employee_id for slot in slots):
+    elif not handover and any(slot.baseline_secondary_employee_id for slot in slots):
         # Check only inherited seats. Never populate a blank or manually edited draft on publish.
         primary = {(s.equipment_id, s.shift_type): s.baseline_employee_id for s in slots}
         carried = _carried_secondary_seats(locked_plan, primary)
@@ -1234,7 +1286,9 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             )
             for s in slots if s.baseline_secondary_employee_id
         }
-    if any(
+    # A handover checked yesterday's inherited seats in the signed preview.
+    # The receipt now blocks that inheritance. Still check a same-day publication.
+    if (current_published_plan or not handover) and any(
         current_secondary_by_slot.get((slot.equipment_id, slot.shift_type))
         != slot.baseline_secondary_employee_id
         for slot in slots
@@ -1245,7 +1299,9 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         )
 
     current_by_slot = {}
-    for assignment in current_role_assignments:
+    baseline = ([a for a in handover.by_employee.values() if a.role_id == role.pk]
+                if handover else current_role_assignments)
+    for assignment in baseline:
         current_by_slot.setdefault(
             (assignment.equipment_id, assignment.shift_type),
             assignment.employee_id,
@@ -1339,22 +1395,27 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         for assignment in current_scope_assignments
         if assignment.employee_id
     }
+    if handover:
+        current_semantic_triples.update(
+            (a.equipment_id, a.shift_type, a.employee_id) for a in baseline
+        )
     changed_semantic_triples = current_semantic_triples.symmetric_difference(
         desired_slots.keys()
     )
     from rotations.arrival_roster_routing import revised_watch_assignment_employee_ids
 
+    prior_assignments = handover.by_employee.values() if handover else current_role_assignments
     reconfirmed = (
         revised_watch_assignment_employee_ids(
-            assignment for assignment in current_role_assignments if assignment.employee_id in primary_employee_ids
+            assignment for assignment in prior_assignments if assignment.employee_id in primary_employee_ids
         )
         if actor_access is not None and not watch_scope else set()
     )
     # Retain this driver's approved watch end without lending it to unrelated seats.
-    retyped_by_driver = {item.employee_id: item for item in retyped}
+    prior_by_employee = handover.by_employee if handover else {item.employee_id: item for item in retyped}
     watch_terms = {
         slot.pk: _crew_watch_terms(slot, watch_scope=watch_scope, current_assignments=current_role_assignments,
-                                  previous_assignment=retyped_by_driver.get(slot.employee_id),
+                                  previous_assignment=prior_by_employee.get(slot.employee_id),
                                   work_date=work_date, moment=now, inherited=slot.pk in inherited,
                                   reconfirm_dates=slot.employee_id in reconfirmed)
         for slot in desired_slots.values()
@@ -1423,6 +1484,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
     ]
     if (
         actor_access is not None
+        and handover is None
         and watch_scope is None
         and preserve_unchanged
         and current_published_plan

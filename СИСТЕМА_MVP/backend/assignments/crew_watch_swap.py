@@ -1,4 +1,4 @@
-"""Hand over the deputy's working drafts without changing published crews or housing."""
+"""Archive the outgoing watch and publish the incoming fleet as one handover."""
 import json
 from datetime import date
 
@@ -24,7 +24,7 @@ from .models import CrewPlan, CrewPlanSlot, CrewPlanStatus
 from .off_equipment import blocked_off_equipment_ids, validate_off_equipment_assignment
 from .services import (
     _validate_crew_employee, crew_export_slots, get_or_create_crew_draft, production_work_date,
-    validate_employee_equipment_organization, validate_other_crew_bookings,
+    publish_crew_handover, validate_employee_equipment_organization,
 )
 
 
@@ -108,6 +108,8 @@ def _inspect(board, access, today, *, lock=False):
     for plan in prepared:
         incoming[plan.role.code] = _rows(plan.slots.all())
     preview.update(
+        publish_all=True,
+        equipment_count=sum(len({row[0] for row in rows}) for rows in outgoing.values()),
         incoming=board.incoming_watch_short_name,
         outgoing=board.watch_leader_name(incoming=False, short=True),
         outgoing_count=sum(map(_count, outgoing.values())),
@@ -161,35 +163,36 @@ def swap_crew_watches(board_id, *, access, snapshot):
     members = housing_crew_member_ids(board)
     validate_off_equipment_assignment(today, people)
 
-    # Clear all categories before validating cross-category moves. Any failure rolls back the entire swap.
+    # Empty incoming seats must explicitly replace the old ones, even on unopened tabs.
     CrewPlanSlot.objects.filter(plan_id__in=[plan.pk for plan in daily.values()]).update(
         **dict.fromkeys(OCCUPANT_FIELDS),
     )
     changes = []
     for role in roles:
-        booked = []
         for machine, shift, primary, secondary, reported in incoming.get(role.code, []):
             if not (primary or secondary or reported):
                 continue
             target = targets[role.code].get((machine, shift))
-            if not target or reported:
+            if not target:
                 raise ValidationError(f'{CATEGORY_LABELS[role.code]}. Проверьте технику и фактические назначения.')
-            for pk, position in ((primary, 'primary'), (secondary, 'secondary')):
+            for pk, position in ((primary, 'primary'), (secondary, 'secondary'), (reported, 'reported')):
                 if not pk:
                     continue
                 person = employees[pk]
                 if pk not in members:
                     raise ValidationError(f'{person.full_name} не входит в состав этой вахты. Обмен отменён.')
                 try:
-                    _validate_crew_employee(person, role, position=position)
+                    if position == 'reported':
+                        if not person.is_active or person.status != Employee.Status.ACTIVE:
+                            raise ValidationError('Сотрудник неактивен.')
+                    else:
+                        # The publisher checks live bookings after releasing the outgoing watch.
+                        _validate_crew_employee(person, role, position=position, check_live_booking=False)
                     validate_employee_equipment_organization(person, target.equipment)
                 except ValidationError as error:
                     raise ValidationError(f'{person.full_name}. {error.messages[0]} Обмен отменён.') from error
-                booked.append(pk)
-            target.employee_id, target.secondary_employee_id, target.reported_employee_id = primary, secondary, None
+            target.employee_id, target.secondary_employee_id, target.reported_employee_id = primary, secondary, reported
             changes.append(target)
-        if booked:
-            validate_other_crew_bookings(daily[role.pk], booked)
     CrewPlanSlot.objects.bulk_update(changes, OCCUPANT_FIELDS)
     now = timezone.now()
     for plan in daily.values():
@@ -199,12 +202,13 @@ def swap_crew_watches(board_id, *, access, snapshot):
     CrewPlan.objects.bulk_update(list(daily.values()), ['version', 'updated_by', 'updated_at'])
     CrewPlan.objects.filter(pk__in=[p.pk for p in prepared]).update(preparation_transferred_at=now)
     # The outgoing crew belongs to this handover, even before the clerk knows the next arrival date.
-    AdminActionLog.objects.create(
+    receipt = AdminActionLog.objects.create(
         actor=access.employee, action='Обмен расстановок вахт', action_code=SWAP_ACTION,
         object_type='HousingPreparation', object_id=str(board.pk), object_repr=f'{today:%d.%m.%Y}',
         old_value=preview['outgoing'], new_value=preview['incoming'],
         undo_payload={'date': today.isoformat(), 'seat': board.outgoing_watch_seat, 'rows': outgoing},
     )
+    publish_crew_handover(daily.values(), access=access, receipt=receipt)
     return preview
 
 
