@@ -1,0 +1,18 @@
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Расстановка · Коппер Рисорсез</title>
+    <link rel="stylesheet" href="{% static 'css/crew-viewer.css' %}">
+</head>
+<body>
+<main class="wrap empty">
+    <h1>Расстановка</h1>
+    <p>{{ message }}</p>
+    {% if reauthenticate %}<a href="{% url 'logout' %}">Выйти из этой учётной записи</a>
+    {% else %}<a href="{% url 'crew_viewer_history' %}">Вернуться к истории</a>{% endif %}
+</main>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{% load static %}
+<a class="app-catalog-card" href="{% url 'crew_viewer' %}" style="--app-accent: #45ac80" aria-label="Расстановка для сотрудников. Открыть просмотр">
+    <span class="app-catalog-card__icon-wrap" aria-hidden="true">
+        <img class="app-catalog-card__icon" src="{% static 'img/pwa/crew-192.png' %}" width="112" height="112" alt="">
+    </span>
+    <span class="app-catalog-card__name">Расстановка</span>
+    <span class="app-catalog-card__action">Для всех сотрудников <span aria-hidden="true">→</span></span>
+</a>

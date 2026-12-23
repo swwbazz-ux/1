@@ -1,5 +1,6 @@
 from django.urls import include, path
 
+from . import crew_viewer_views
 from .views import (
     mining_master_assignments_view,
     mining_master_assign_truck_view,
@@ -29,6 +30,10 @@ from .deputy_views import (
 
 urlpatterns = [
     path('', include('assignments.tablet_urls')),
+    path('crew/', crew_viewer_views.crew_viewer, name='crew_viewer'),
+    path('crew/history/', crew_viewer_views.crew_viewer, {'history': True}, name='crew_viewer_history'),
+    path('crew/app.webmanifest', crew_viewer_views.manifest, name='crew_viewer_manifest'),
+    path('crew/sw.js', crew_viewer_views.worker, name='crew_viewer_worker'),
     path('deputy-mining-manager.webmanifest', deputy_mining_manager_manifest_view, name='deputy_mining_manager_manifest'),
     path('deputy-mining-manager-sw.js', deputy_mining_manager_service_worker_view, name='deputy_mining_manager_service_worker'),
     path(

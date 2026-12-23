@@ -24,6 +24,9 @@ class Edition:
     cutoff: datetime
     plans: dict
     fleet: dict
+    effective_at: datetime | None = None
+    reported: frozenset = frozenset()
+    handover: bool = False
 
 
 def _last_per_category(query):
@@ -44,11 +47,14 @@ def _plan_seats(plans, include_equipment):
     ))
     equipment = Equipment.objects.select_related('equipment_type', 'model').in_bulk({slot[1] for slot in slots})
     seats = defaultdict(dict)
+    reports = defaultdict(set)
     for plan, machine_id, shift, primary, reported, secondary in slots:
         machine = equipment[machine_id]
         if include_equipment(machine, category[plan]):
             seats[plan].setdefault(machine, {})[shift] = (reported or primary, secondary)
-    return seats
+            if reported:
+                reports[plan].add((machine_id, shift, reported))
+    return seats, reports
 
 
 def _visible_crew(active, seats):
@@ -61,11 +67,12 @@ def _visible_crew(active, seats):
     }
 
 
-def editions_for_day(day, roles, *, now, include_equipment):
+def editions_for_day(day, roles, *, now, include_equipment, precise=False):
     """Start with at most one earlier revision per category. Replay just this day's changes.
 
     The time picker gives the state at the end of a minute, so importing several
     categories together does not normally produce a series of half-built reports.
+    The employee timeline also needs the exact order of changes within a minute.
     """
     start, end = production_day_bounds(day)
     stop = min(end, now + timedelta(microseconds=1))
@@ -91,8 +98,13 @@ def editions_for_day(day, roles, *, now, include_equipment):
         if next_swap:
             watch = next_swap['old_value']
 
-    seats = _plan_seats(previous + changes, include_equipment)
+    seats, reports = _plan_seats(previous + changes, include_equipment)
+
     active = {item['role__code']: item['pk'] for item in previous}
+
+    def active_reports():
+        return frozenset(item for plan in active.values() for item in reports[plan])
+
     published = previous[-1]['published_at'] if previous else None
     editions = []
     # Process a handover first when a publication has the exact same timestamp.
@@ -101,8 +113,8 @@ def editions_for_day(day, roles, *, now, include_equipment):
     events.sort(key=lambda event: event[0])
     if active and (not events or events[0][0] > start):
         editions.append(Edition('start', 'На начало суток', watch, published, start, active.copy(),
-                                _visible_crew(active, seats)))
-    for minute, group in groupby(events, key=lambda event: _minute(event[0])):
+                                _visible_crew(active, seats), reported=active_reports()))
+    for instant, group in groupby(events, key=lambda event: event[0] if precise else _minute(event[0])):
         handover = False
         for moment, item in group:
             if 'created_at' in item:
@@ -114,17 +126,24 @@ def editions_for_day(day, roles, *, now, include_equipment):
                 active[item['role__code']] = item['pk']
                 published = moment
         fleet = _visible_crew(active, seats)
-        if editions and not handover and fleet == editions[-1].fleet:
+        reported = active_reports()
+        if (editions and not handover and fleet == editions[-1].fleet
+                and (not precise or reported == editions[-1].reported)):
             continue
-        local = business_localtime(minute)
+        local = business_localtime(instant)
         label = local.strftime('%H:%M' if local.date() == day else '%d.%m в %H:%M')
-        editions.append(Edition(local.strftime('%H%M'), label, watch, published,
-                                min(stop, minute + timedelta(minutes=1)), active.copy(), fleet))
+        key = local.strftime('%H%M')
+        if precise and editions and editions[-1].effective_at and _minute(editions[-1].effective_at) == _minute(instant):
+            key = local.strftime('%H%M%S%f')
+            label += local.strftime(':%S.%f').rstrip('0').rstrip('.')
+        step = timedelta(microseconds=1) if precise else timedelta(minutes=1)
+        editions.append(Edition(key, label, watch, published, min(stop, instant + step),
+                                active.copy(), fleet, instant, reported, handover))
     if not editions:
         return [Edition('', '', watch, None, stop, {}, {})]
     # The default also reflects repairs made later than the final publication.
     editions[-1] = replace(editions[-1], key='', cutoff=stop)
-    return [editions[-1]] + [item for item in reversed(editions[:-1]) if item.plans]
+    return [editions[-1]] + [item for item in reversed(editions[:-1]) if item.plans or precise]
 
 
 def earliest_day(roles, now):
