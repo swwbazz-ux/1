@@ -20,14 +20,15 @@ from .services import open_driver_shift, open_driver_shift_from_device
 class PairedCrewTests(TestCase):
     def crew(self, code='driver'):
         self.role = Role.objects.create(code=code, name=code)
-        kind = EquipmentType.objects.create(name='Самосвал' if code == 'driver' else 'Экскаватор')
+        app_role = Role.objects.create(code='driver', name='Водитель') if code == 'crew_tractor' else self.role
+        kind = EquipmentType.objects.create(name={'driver': 'Самосвал', 'crew_tractor': 'Тягач'}.get(code, 'Экскаватор'))
         model = EquipmentModel.objects.create(equipment_type=kind, name=kind.name, fuel_capacity_limit_l=2000)
         self.machine = Equipment.objects.create(equipment_type=kind, model=model, garage_number='40')
         self.people = []
         self.clients = []
         for i, name in enumerate(['Основной', 'Второй', 'Посторонний']):
             person = Employee.objects.create(full_name=name, status=Employee.Status.ACTIVE)
-            access = EmployeeAccess.objects.create(employee=person, role=self.role, access_code=str(2310+i),
+            access = EmployeeAccess.objects.create(employee=person, role=app_role, access_code=str(2310+i),
                                                    status=EmployeeAccess.Status.ACTIVATED, is_active=True)
             client = Client()
             session = client.session
@@ -52,6 +53,55 @@ class PairedCrewTests(TestCase):
             readings=dict(start_fuel=Decimal(100), start_mileage=Decimal(20), start_engine_hours=Decimal(10)),
             client_action_id=key,
         )
+
+    def test_tractor_uses_personal_driver_access_and_only_one_active_seat(self):
+        self.crew('crew_tractor')
+        for client in self.clients[:2]:
+            state = client.get(reverse('driver_start_assignment')).json()
+            self.assertEqual((state['truck_id'], state['shift_type'], state['state'], state['crew_slot_id']),
+                             (self.machine.pk, 'day', 'assigned', self.slot.pk))
+        self.assertIsNone(get_field_assignment(self.other, 'driver'))
+        self.assertIsNone(get_field_assignment(self.main, 'excavator_operator'))
+        with self.assertRaisesMessage(ValidationError, 'при наличии связи'):
+            open_driver_shift_from_device(employee=self.second, equipment=self.machine, shift_type='day',
+                                          readings={}, opened_at=timezone.now(), client_action_id='local')
+        shift, created = self.start(self.second, 'tractor-partner')
+        self.assertTrue(created)
+        self.assertEqual(shift.workplace_code, 'driver')
+        with self.assertRaises(ValidationError):
+            self.start(self.main, 'tractor-primary')
+        self.assertEqual(EmployeeShift.objects.get(closed_at=None), shift)
+
+    def test_tractor_does_not_grant_driver_access_or_follow_another_equipment_type(self):
+        self.crew('crew_tractor')
+        self.second.accesses.update(is_active=False)
+        self.assertEqual(work_assignment_state(self.second, get_field_assignment(self.second, 'driver')),
+                         'access_inactive')
+        with self.assertRaises(ValidationError):
+            self.start(self.second, 'unauthorized-tractor')
+        self.assertFalse(EmployeeShift.objects.exists())
+        self.machine.equipment_type = EquipmentType.objects.create(name='КДМ')
+        self.machine.save(update_fields=['equipment_type'])
+        self.assertIsNone(get_field_assignment(self.main, 'driver'))
+        self.assertIsNone(get_field_assignment(self.second, 'driver'))
+
+    def test_tractor_device_start_requires_matching_published_assignment(self):
+        from core.offline_sync import OfflineEventProblem, _process_driver_shift_opened
+
+        self.crew('crew_tractor')
+        self.slot.secondary_employee = None
+        self.slot.save(update_fields=['secondary_employee'])
+        now = timezone.now()
+        event = dict(event_id='tractor-local', equipment_id=self.machine.pk, occurred_at=now,
+                     device_occurred_at=now, received_at=now,
+                     payload=dict(local_shift_id='tractor-local', start_fuel='100', start_mileage='20',
+                                  start_engine_hours='10', shift_type='night'))
+        with self.assertRaises(OfflineEventProblem):
+            _process_driver_shift_opened(self.other.accesses.get(), event)
+        self.assertFalse(EmployeeShift.objects.exists())
+        _process_driver_shift_opened(self.main.accesses.get(), event)
+        shift = EmployeeShift.objects.get(closed_at=None)
+        self.assertEqual((shift.employee_id, shift.equipment_id, shift.shift_type), (self.main.pk, self.machine.pk, 'day'))
 
     def test_driver_both_orders_and_replay(self):
         self.crew()

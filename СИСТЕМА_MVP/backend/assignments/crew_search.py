@@ -8,7 +8,7 @@ from users.models import Employee, Role, TemporaryWorkTransfer
 from users.newcomers import newcomer_labels
 from users.work_profiles import active_specializations_for_positions, effective_specializations_by_employee_id
 
-from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS
+from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, legacy_haul_profile
 from .housing_crew import housing_roster_with_extensions
 from .models import AssignmentStatus, CrewPlan, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment, WorkShiftType
 from .off_equipment import BLOCKING_STATUSES, booked_on_equipment_ids, off_equipment_on, off_equipment_workers
@@ -118,15 +118,24 @@ def free_candidate_roles(free, roles, *, allow_choices):
     if not free:
         return eligible, {}
     specs = effective_specializations_by_employee_id(free, infer_from_position=True)
-    for role in roles.intersection({'driver', 'excavator_operator'}):
-        for person in eligible_crew_employee_ids(role):
-            eligible[person].add(role)
+    if 'excavator_operator' in roles:
+        for person in eligible_crew_employee_ids('excavator_operator'):
+            eligible[person].add('excavator_operator')
+    if roles.intersection({'driver', 'crew_tractor'}):
+        drivers = eligible_crew_employee_ids('driver')
+        for worker in free:
+            if worker.pk not in drivers:
+                continue
+            if 'driver' in roles:
+                eligible[worker.pk].add('driver')
+            if 'crew_tractor' in roles and legacy_haul_profile(worker, specs[worker.pk]):
+                eligible[worker.pk].add('crew_tractor')
     for person, spec in specs.items():
         if spec and spec.is_active:
             if spec.code == 'assistant_excavator_operator' and 'excavator_operator' in roles:
                 eligible[person].add('excavator_operator')
             eligible[person].update(role for role, category in AUXILIARY_CATEGORIES.items()
-                                    if role in roles and category.specialization == spec.code)
+                                    if role in roles and category.accepts_profile(spec))
 
     options = {}
     if allow_choices:

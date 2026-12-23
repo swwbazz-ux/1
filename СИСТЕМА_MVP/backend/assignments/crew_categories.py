@@ -8,6 +8,22 @@ class CrewCategory:
     equipment_type: str
     specialization: str
     numbers: tuple[str, ...]
+    legacy_specialization: str | None = None
+
+    def accepts_profile(self, spec):
+        # Existing cards remain valid, but only the current profile is offered for new choices.
+        return bool(spec and spec.is_active and spec.code in (self.specialization, self.legacy_specialization))
+
+
+def legacy_haul_profile(employee, specialization):
+    """Only fall back to the old driver role on cards without an official profile."""
+    if employee.personnel_position_id or specialization:
+        return False
+    title = ' '.join(employee.position.casefold().split())
+    return not title or title.startswith((
+        'водитель самосвала', 'водитель белаз', 'водитель тягача',
+        'водитель автомобиля, занятый на транспортировании горной массы',
+    ))
 
 
 AUXILIARY_CATEGORIES = {
@@ -15,13 +31,18 @@ AUXILIARY_CATEGORIES = {
     'crew_kdm': CrewCategory('КДМ', 'КДМ', 'cargo_kdm_driver', ('055', '003', '207', '061')),
     'crew_prm': CrewCategory('ПРМ', 'ПРМ', 'cargo_prm_driver', ('035',)),
     # Tractors come from the live directory, never from a fixed list of numbers.
-    'crew_tractor': CrewCategory('Тягачи', 'Тягач', 'cargo_tractor_driver', ()),
+    'crew_tractor': CrewCategory('Тягачи', 'Тягач', 'haul_truck_driver', (), legacy_specialization='cargo_tractor_driver'),
     'crew_planner': CrewCategory('Планировщики', 'Планировщик', 'excavator_operator', ('8803', '8804', '8805', '8806')),
     'crew_dozer': CrewCategory('Бульдозеры', 'Бульдозер', 'bulldozer_operator', ('1', '2', '3', '4')),
     'crew_wheel_dozer': CrewCategory('Колёсники', 'Колёсный бульдозер', 'bulldozer_operator', ('1', '2')),
     'crew_grader': CrewCategory('Грейдеры', 'Автогрейдер', 'grader_operator', ('1', '2')),
     'crew_roller': CrewCategory('Катки', 'Каток', 'roller_operator', ('',)),
 }
+
+
+def is_tractor(equipment):
+    return equipment.equipment_type.name.casefold() == AUXILIARY_CATEGORIES['crew_tractor'].equipment_type.casefold()
+
 
 CATEGORY_LABELS = {
     'driver': 'Самосвалы',

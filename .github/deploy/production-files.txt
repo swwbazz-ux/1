@@ -1,3 +1,6 @@
+СИСТЕМА_MVP/backend/assignments/crew_categories.py
 СИСТЕМА_MVP/backend/assignments/crew_search.py
-СИСТЕМА_MVP/backend/assignments/deputy_views.py
+СИСТЕМА_MVP/backend/assignments/management/commands/prepare_deputy_fleet.py
 СИСТЕМА_MVP/backend/assignments/services.py
+СИСТЕМА_MVP/backend/core/offline_sync.py
+СИСТЕМА_MVP/backend/shifts/services.py

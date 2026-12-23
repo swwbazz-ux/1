@@ -1361,9 +1361,7 @@ class DeputyPlanningViewTests(TestCase):
         for _ in range(2):
             call_command('prepare_deputy_fleet', tractor_only=True)
         self.assertEqual(set(Role.objects.values_list('code', flat=True)) - roles, {'crew_tractor'})
-        spec = ProductionSpecialization.objects.get(code='cargo_tractor_driver')
-        self.assertIsNone(spec.access_role_id)
-        self.assertTrue(spec.personnel_positions.filter(code='position_003').exists())
+        self.assertFalse(ProductionSpecialization.objects.filter(code='cargo_tractor_driver').exists())
         self.assertEqual(snapshot(), before)
         call_command('prepare_deputy_fleet')
         self.assertEqual(list(Equipment.objects.filter(garage_number='53')), [machine])
@@ -1454,7 +1452,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertTrue({haul.pk, cargo.pk, legacy.pk} <= candidates)
         self.assertFalse(candidates.intersection(p.pk for p in excluded))
 
-    def test_retyped_truck_driver_can_be_found_and_recorded_without_changing_app_assignment(self):
+    def test_retyped_haul_driver_is_a_regular_tractor_driver_and_keeps_profile_on_save(self):
         trucks, plan = self._retype_assigned_truck()
         self.driver.personnel_position = PersonnelPosition.objects.get(code='position_001')
         self.driver.base_specialization = ProductionSpecialization.objects.get(code='haul_truck_driver')
@@ -1465,20 +1463,58 @@ class DeputyPlanningViewTests(TestCase):
             if sync:
                 self.create_draft()
             data = self._tractor_picker()
-            self.assertIn(self.driver.pk, {p['id'] for p in data['factual_candidates']})
+            candidate = next(p for p in data['employees'] if p['id'] == self.driver.pk)
+            self.assertEqual(set(candidate['eligible_positions']), {'primary', 'secondary'})
+            self.assertNotIn(self.driver.pk, {p['id'] for p in data['factual_candidates']})
         body = dict(plan_id=plan.pk, expected_version=plan.version, equipment_id=self.truck_1.pk,
-                    shift_type='day', employee_id=self.driver.pk, factual=True)
+                    shift_type='day', employee_id=self.driver.pk)
         response = self.client.post(reverse('deputy_mining_manager_slot'), body, content_type='application/json')
         self.assertEqual(response.status_code, 200, response.content)
         data = response.json()['payload']
         self.assertEqual(data['summary']['conflict_count'], 0)
-        self.assertEqual(data['rows'][0]['slots'][0]['reported_name'], self.driver.full_name)
-        plan.refresh_from_db()
-        self.publish(plan)
+        slot = data['rows'][0]['slots'][0]
+        self.assertEqual(slot['employee']['id'], self.driver.pk)
+        self.assertFalse(slot['reported_name'])
+        self.assertIsNone(slot['specialization_review'])
         self.assertEqual(list(trucks.slots.order_by('pk').values()), old_slots)
         self.assertEqual(list(EquipmentAssignment.objects.order_by('pk').values()), before)
         self.driver.refresh_from_db()
         self.assertEqual(self.driver.base_specialization.code, 'haul_truck_driver')
+
+    def test_existing_factual_haul_driver_on_tractor_has_no_warning_and_is_not_rewritten(self):
+        _, plan = self._retype_assigned_truck()
+        self.driver.personnel_position = PersonnelPosition.objects.get(code='position_001')
+        self.driver.base_specialization = ProductionSpecialization.objects.get(code='haul_truck_driver')
+        self.driver.save(update_fields=['personnel_position', 'base_specialization'])
+        plan.slots.filter(equipment=self.truck_1, shift_type='day').update(reported_employee=self.driver)
+        before = list(plan.slots.order_by('pk').values())
+        data = self._tractor_picker()
+        slot = data['rows'][0]['slots'][0]
+        self.assertEqual(slot['reported_name'], self.driver.full_name)
+        self.assertFalse(slot['specialization_review']['warning'])
+        self.assertTrue(slot['specialization_review']['can_assign'])
+        self.assertEqual(slot['specialization_review']['required'], self.driver.base_specialization.name)
+        self.assertNotIn(self.driver.pk, {p['id'] for p in data['employees'] + data['factual_candidates']})
+        self.assertEqual(list(plan.slots.order_by('pk').values()), before)
+        _, plan = self.autosave_slot(plan, equipment=self.truck_1, shift_type='day', employee=self.driver)
+        confirmed = plan.slots.get(equipment=self.truck_1, shift_type='day')
+        self.assertEqual(confirmed.employee_id, self.driver.pk)
+        self.assertIsNone(confirmed.reported_employee_id)
+
+    def test_existing_legacy_tractor_profile_remains_valid_but_is_not_offered(self):
+        self._add_tractor()
+        legacy = ProductionSpecialization.objects.create(code='cargo_tractor_driver', name='Водитель тягача')
+        cargo = PersonnelPosition.objects.get(code='position_003')
+        cargo.allowed_specializations.add(legacy)
+        person = Employee.objects.create(full_name='Старый Водитель', status=Employee.Status.ACTIVE,
+                                         rotation=self.driver.rotation, base_specialization=legacy)
+        undecided = Employee.objects.create(full_name='Грузовой Водитель', status=Employee.Status.ACTIVE,
+                                            rotation=self.driver.rotation, personnel_position=cargo)
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        data = self._tractor_picker()
+        self.assertIn(person.pk, {p['id'] for p in data['employees']})
+        item = next(p for p in data['factual_candidates'] if p['id'] == undecided.pk)
+        self.assertNotIn(legacy.pk, {choice['id'] for choice in item['specialization_choices']})
 
     def test_retyped_truck_does_not_release_driver_of_another_vehicle_with_same_number(self):
         self.truck_1.garage_number = '53'
@@ -1487,16 +1523,23 @@ class DeputyPlanningViewTests(TestCase):
         tractor = self._add_tractor()
         call_command('prepare_deputy_fleet', tractor_only=True)
         data = self._tractor_picker()
-        self.assertNotIn(self.driver.pk, {p['id'] for p in data['factual_candidates']})
+        self.assertNotIn(self.driver.pk, {p['id'] for p in data['employees'] + data['factual_candidates']})
         body = dict(plan_id=data['plan']['id'], expected_version=data['plan']['version'], equipment_id=tractor.pk,
                     shift_type='day', employee_id=self.driver.pk, factual=True)
         response = self.client.post(reverse('deputy_mining_manager_slot'), body, content_type='application/json')
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()['code'], 'duplicate_employee')
+        # A regular driver is checked against the live assignment before draft duplicates.
+        self.assertEqual(response.json()['code'], 'assignment_conflict')
+        target = CrewPlanSlot.objects.get(plan_id=body['plan_id'], equipment=tractor, shift_type='day')
+        self.assertIsNone(target.employee_id)
+        self.assertIsNone(target.reported_employee_id)
+        self.assertTrue(EquipmentAssignment.objects.filter(
+            employee=self.driver, equipment=self.truck_1, ended_at__isnull=True,
+        ).exists())
 
-    def test_retyped_truck_with_new_specialization_replaces_only_own_assignment_on_publication(self):
+    def test_retyped_truck_with_same_specialization_replaces_only_own_assignment_on_publication(self):
         trucks, plan = self._retype_assigned_truck()
-        self.driver.base_specialization = ProductionSpecialization.objects.get(code='cargo_tractor_driver')
+        self.driver.base_specialization = ProductionSpecialization.objects.get(code='haul_truck_driver')
         self.driver.save(update_fields=['base_specialization'])
         shift = EmployeeShift.objects.create(employee=self.driver, equipment=self.truck_1, shift_type='day',
                                              opened_at=timezone.now(), opened_by=self.driver)
@@ -1518,6 +1561,10 @@ class DeputyPlanningViewTests(TestCase):
                          (self.truck_1.pk, plan.role_id, 'day'))
         self.assertEqual(current.source_crew_plan_slot.plan_id, plan.pk)
         self.assertTrue(trucks.slots.filter(employee=self.driver, equipment=self.truck_1).exists())
+        self.authenticate(self.client, self.driver_access)
+        state = self.client.get(reverse('driver_start_assignment')).json()
+        self.assertEqual((state['truck_id'], state['truck_number'], state['shift_type'], state['state']),
+                         (self.truck_1.pk, '53', 'day', 'assigned'))
         shift.refresh_from_db()
         self.assertEqual((shift.closed_at, shift.equipment_id, shift.shift_type), (None, self.truck_1.pk, 'day'))
 
@@ -1527,20 +1574,41 @@ class DeputyPlanningViewTests(TestCase):
             'Водитель из фактической расстановки', self.driver_role, phone='+79000000531', access_code='210531',
         )
         trucks.slots.filter(equipment=self.truck_1, shift_type='night').update(reported_employee=person)
-        self.assertIn(person.pk, {p['id'] for p in self._tractor_picker()['factual_candidates']})
+        self.assertIn(person.pk, {p['id'] for p in self._tractor_picker()['employees']})
         draft = self.create_draft()
         draft.slots.filter(equipment=self.truck_2, shift_type='night').update(secondary_employee=person)
-        self.assertNotIn(person.pk, {p['id'] for p in self._tractor_picker()['factual_candidates']})
+        data = self._tractor_picker()
+        self.assertNotIn(person.pk, {p['id'] for p in data['employees'] + data['factual_candidates']})
         body = dict(plan_id=plan.pk, expected_version=plan.version, equipment_id=self.truck_1.pk,
                     shift_type='night', employee_id=person.pk, factual=True)
         response = self.client.post(reverse('deputy_mining_manager_slot'), body, content_type='application/json')
         self.assertEqual(response.json()['code'], 'duplicate_employee')
 
+    def test_legacy_driver_role_only_does_not_make_office_staff_eligible_for_tractors(self):
+        self._add_tractor()
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        driver, _ = self.create_employee_with_access(
+            'Водитель без профиля', self.driver_role, phone='+79000000532', access_code='210532',
+            position='Водитель самосвала',
+        )
+        clerk, _ = self.create_employee_with_access(
+            'Табельщик с прежним доступом', self.driver_role, phone='+79000000533', access_code='210533',
+            position='Табельщик',
+        )
+        data = self._tractor_picker()
+        self.assertIn(driver.pk, {p['id'] for p in data['employees']})
+        self.assertNotIn(clerk.pk, {p['id'] for p in data['employees'] + data['factual_candidates']})
+        people = self.client.get(reverse('deputy_placement_people')).json()['people']
+        self.assertIn('crew_tractor', next(p for p in people if p['id'] == driver.pk)['roles'])
+        self.assertNotIn('crew_tractor', next(p for p in people if p['id'] == clerk.pk)['roles'])
+        plan = CrewPlan.objects.get(pk=data['plan']['id'])
+        self.autosave_slot(plan, equipment=Equipment.objects.get(garage_number='53'), shift_type='day', employee=driver)
+
     def test_retyped_truck_cannot_displace_another_active_driver_on_publication(self):
         _, plan = self._retype_assigned_truck()
         other = Employee.objects.create(
             full_name='Другой водитель', status=Employee.Status.ACTIVE, rotation='График №12/1 Бригада 1',
-            base_specialization=ProductionSpecialization.objects.get(code='cargo_tractor_driver'),
+            base_specialization=ProductionSpecialization.objects.get(code='haul_truck_driver'),
         )
         _, plan = self.autosave_slot(plan, equipment=self.truck_1, shift_type='day', employee=other)
         before = list(EquipmentAssignment.objects.order_by('pk').values())
@@ -1558,7 +1626,7 @@ class DeputyPlanningViewTests(TestCase):
         Equipment.objects.create(equipment_type=self.truck_type, garage_number='53')
         call_command('prepare_deputy_fleet', tractor_only=True)
         plan, _ = get_or_create_crew_draft(role='crew_tractor', actor=self.deputy)
-        spec = ProductionSpecialization.objects.get(code='cargo_tractor_driver')
+        spec = ProductionSpecialization.objects.get(code='haul_truck_driver')
         for shift, name in [('day', 'Дневной Иван Иванович'), ('night', 'Ночной Иван Иванович')]:
             driver = Employee.objects.create(full_name=name, status=Employee.Status.ACTIVE, base_specialization=spec)
             plan.slots.filter(equipment=tractor, shift_type=shift).update(employee=driver)

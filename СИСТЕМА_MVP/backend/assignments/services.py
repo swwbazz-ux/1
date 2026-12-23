@@ -27,7 +27,7 @@ from users.work_profiles import (
     active_specializations_for_positions, effective_specialization, effective_specializations_by_employee_id,
     eligible_employee_ids_for_work_role, employee_has_effective_access_role, legacy_work_category_for_specialization,
 )
-from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, SECONDARY_SEATS
+from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, SECONDARY_SEATS, is_tractor, legacy_haul_profile
 from .off_equipment import blocked_off_equipment_ids, clear_assigned_reserves, validate_off_equipment_assignment
 
 from .complex_transfer import invalidate_complex_transfer
@@ -201,12 +201,9 @@ def employee_matches_work_role(employee, role, *, infer_from_position=False):
     category = AUXILIARY_CATEGORIES.get(role.code)
     if category:
         specialization = effective_specialization(employee, infer_from_position=infer_from_position)
-        return bool(
-            employee.contractor_access_is_valid()
-            and specialization
-            and specialization.is_active
-            and specialization.code == category.specialization
-        )
+        if role.code == 'crew_tractor' and legacy_haul_profile(employee, specialization):
+            return employee_has_effective_access_role(employee, 'driver')
+        return employee.contractor_access_is_valid() and category.accepts_profile(specialization)
     return employee_has_effective_access_role(
         employee, role.code, infer_from_position=infer_from_position,
     )
@@ -219,12 +216,13 @@ def eligible_crew_employee_ids(role_code):
     employees = Employee.objects.filter(
         Employee.work_eligibility_q(), is_active=True, status=Employee.Status.ACTIVE,
     ).select_related('base_specialization')
-    return {
-        employee_id for employee_id, spec in effective_specializations_by_employee_id(
-            employees, infer_from_position=True,
-        ).items()
-        if spec and spec.is_active and spec.code == category.specialization
-    }
+    profiles = effective_specializations_by_employee_id(employees, infer_from_position=True)
+    eligible = {pk for pk, spec in profiles.items() if category.accepts_profile(spec)}
+    if role_code == 'crew_tractor':
+        legacy = {person.pk for person in employees if legacy_haul_profile(person, profiles[person.pk])}
+        if legacy:
+            eligible.update(legacy & eligible_employee_ids_for_work_role('driver'))
+    return eligible
 
 
 def is_excavator_assistant_specialization(specialization):
@@ -1630,8 +1628,21 @@ def published_pairs(role_code):
 
 def get_field_assignment(employee, role_code):
     """Project both published seats onto one assignment. Never transfer its ownership."""
+    assignment = _field_assignment_for_category(employee, role_code)
+    if assignment or role_code != 'driver':
+        return assignment
+    # Separate fleet boards share the driver app. Never grant app access here.
+    tractor = _field_assignment_for_category(employee, 'crew_tractor')
+    if (tractor and tractor.source_kind == EquipmentAssignment.SourceKind.DEPUTY_PUBLISHED_PLAN
+            and tractor.source_crew_plan_slot_id and tractor.equipment.is_active
+            and tractor.equipment.equipment_type.is_active and is_tractor(tractor.equipment)):
+        return tractor
+    return None
+
+
+def _field_assignment_for_category(employee, role_code):
     primary = get_active_equipment_assignment(employee, role_code)
-    if role_code not in ('driver', 'excavator_operator'):
+    if role_code not in ('driver', 'excavator_operator', 'crew_tractor'):
         return primary
     pairs = published_pairs(role_code)
     if primary:
@@ -1686,8 +1697,11 @@ def work_assignment_state(employee, assignment):
         return 'no_active_assignment'
     if not employee.is_active:
         return 'employee_inactive'
+    if not assignment.role_id:
+        return 'access_inactive'
+    access_code = 'driver' if assignment.role.code == 'crew_tractor' else assignment.role.code
     if not employee.accesses.filter(
-        role=assignment.role,
+        role__code=access_code,
         is_active=True,
     ).exclude(status='deactivated').exists():
         return 'access_inactive'

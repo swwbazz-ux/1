@@ -685,7 +685,7 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
                 .filter(
                     pk=work_assignment.pk,
                     employee_id=work_assignment.employee_id,
-                    role__code='driver',
+                    role__code__in=('driver', 'crew_tractor'),
                     status=AssignmentStatus.ACCEPTED,
                     ended_at__isnull=True,
                     shift__isnull=True,
@@ -752,7 +752,7 @@ def open_driver_shift(*, employee, work_assignment, readings, client_action_id, 
                 employee=employee,
                 equipment=equipment,
                 shift_type=locked_assignment.shift_type,
-                role_code='driver',
+                role_code=locked_assignment.role.code,
                 opened_at=opened_at,
             )
             shift = EmployeeShift.objects.create(
@@ -863,11 +863,18 @@ def open_driver_shift_from_device(
         equipment = (
             Equipment.objects
             .select_for_update(of=('self',))
-            .select_related('model')
+            .select_related('model', 'equipment_type')
             .get(pk=equipment.pk)
         )
-        from assignments.services import published_pairs
-        if published_pairs('driver').filter(
+        from assignments.services import get_field_assignment, published_pairs
+        from assignments.crew_categories import is_tractor
+        category = 'driver'
+        if is_tractor(equipment):
+            category = 'crew_tractor'
+            current = get_field_assignment(employee, 'driver')
+            if not current or current.equipment_id != equipment.pk or current.shift_type != shift_type:
+                raise ValidationError('Назначение на тягач изменилось. Обновите экран перед началом смены.')
+        if published_pairs(category).filter(
             Q(equipment=equipment, shift_type=shift_type) | Q(secondary_employee=employee)
         ).exists():
             raise ValidationError('Для экипажа из двух человек начните смену при наличии связи.')
@@ -912,7 +919,7 @@ def open_driver_shift_from_device(
             employee=employee,
             equipment=equipment,
             shift_type=shift_type,
-            role_code='driver',
+            role_code=category,
             opened_at=opened_at,
         )
         shift = EmployeeShift.objects.create(

@@ -3702,8 +3702,10 @@ def _process_driver_shift_opened(access, normalized):
         _invalid('local_shift_id_invalid', 'Локальный ID смены должен совпадать с ID открытия.')
     equipment_id = _positive_int(normalized['equipment_id'], field='equipment_id')
     truck = Equipment.objects.select_related('equipment_type').filter(pk=equipment_id).first()
-    if not truck or truck.equipment_type.name != 'Самосвал':
-        _invalid('shift_equipment_invalid', 'Техника открытия смены не найдена или это не самосвал.')
+    from assignments.crew_categories import is_tractor
+    tractor = truck and is_tractor(truck)
+    if not truck or (truck.equipment_type.name != 'Самосвал' and not tractor):
+        _invalid('shift_equipment_invalid', 'Для смены водителя нужен самосвал или тягач.')
     # Время начала берём с телефона даже при быстрой отправке. При ненадёжных
     # часах остаётся проверенное время из нормализованного события.
     opened_at = normalized['occurred_at']
@@ -3714,11 +3716,17 @@ def _process_driver_shift_opened(access, normalized):
     ):
         opened_at = device_opened_at
     payload = normalized['payload']
-    assignment = get_active_equipment_assignment(access.employee, 'driver')
+    if tractor:
+        from assignments.services import get_field_assignment
+        assignment = get_field_assignment(access.employee, 'driver')
+        if not assignment or assignment.equipment_id != truck.pk:
+            _invalid('shift_equipment_invalid', 'Нет действующего назначения на этот тягач.')
+    else:
+        assignment = get_active_equipment_assignment(access.employee, 'driver')
     # За время без связи могла смениться вахта, в том числе день на ночь
     # на том же самосвале. Используем закрытое назначение только при точном
     # совпадении водителя, машины и интервала [принято, завершено).
-    if not assignment or (assignment.accepted_at or assignment.assigned_at) > opened_at:
+    if not tractor and (not assignment or (assignment.accepted_at or assignment.assigned_at) > opened_at):
         previous = (
             EquipmentAssignment.objects.within_watch(opened_at)
             .filter(
