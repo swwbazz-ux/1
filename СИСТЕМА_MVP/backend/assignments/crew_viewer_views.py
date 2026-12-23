@@ -13,6 +13,7 @@ from django.views.decorators.http import require_safe
 from core.production_time import business_localtime, production_shift_context
 from users.active_role import role_session_state
 from users.excavator_machine_access import BOARD_ACTOR_PREFIX, MACHINE_ACTOR_PREFIX
+from users.role_apps import ROLE_ICON_VERSION
 
 from .crew_activity import CrewActivity
 from .crew_excel_import import CREW_EXPORT_HEADERS
@@ -104,9 +105,12 @@ def manifest(request):
         'description': 'Фактическая расстановка сотрудников по технике и история по датам.',
         'theme_color': '#ffffff', 'background_color': '#ffffff',
         'icons': [
-            {'src': static(f'img/pwa/crew-{size}.png'), 'sizes': f'{size}x{size}',
-             'type': 'image/png', 'purpose': 'any maskable'}
-            for size in (192, 512)
+            {'src': static(f'img/pwa/crew-{variant}.png') + f'?v={ROLE_ICON_VERSION}',
+             'sizes': f'{size}x{size}', 'type': 'image/png', 'purpose': purpose}
+            for variant, size, purpose in (
+                ('180', 180, 'any'), ('192', 192, 'any'), ('512', 512, 'any'),
+                ('maskable-512', 512, 'maskable'),
+            )
         ],
         'shortcuts': [{'name': 'История расстановок', 'url': reverse('crew_viewer_history')}],
     }, content_type='application/manifest+json')

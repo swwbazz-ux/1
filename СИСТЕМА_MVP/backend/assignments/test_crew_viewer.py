@@ -12,6 +12,7 @@ from core.production_time import production_day_bounds
 from references.models import Equipment, EquipmentModel, EquipmentType
 from shifts.models import EmployeeShift
 from users.active_role import ACTIVE_ROLE_GENERATION_SESSION_KEY
+from users.role_apps import ROLE_ICON_VERSION
 from users.models import AdminActionLog, Employee, EmployeeAccess, Role
 
 from .crew_excel_import import CREW_EXPORT_HEADERS
@@ -437,8 +438,12 @@ class CrewViewerTests(TestCase):
         manifest = Client().get(reverse('crew_viewer_manifest')).json()
         for key in ('id', 'start_url', 'scope'):
             self.assertEqual(manifest[key], self.home)
+        self.assertEqual(len(manifest['icons']), 4)
+        self.assertEqual(manifest['icons'][-1]['purpose'], 'maskable')
         for icon in manifest['icons']:
-            self.assertTrue(finders.find(icon['src'].removeprefix('/static/')))
+            src = urlsplit(icon['src'])
+            self.assertEqual(src.query, f'v={ROLE_ICON_VERSION}')
+            self.assertTrue(finders.find(src.path.removeprefix('/static/')))
         worker = Client().get(reverse('crew_viewer_worker'))
         self.assertEqual(worker['Service-Worker-Allowed'], self.home)
         self.assertNotContains(worker, 'caches.open')

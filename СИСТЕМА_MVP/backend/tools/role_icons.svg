@@ -249,6 +249,18 @@
         <circle cx="66" cy="64" r="18" stroke="#182532" stroke-width="3.2" fill="url(#burnish)"/>
         <path d="m57 64 6 6 12-13" stroke="#132334" fill="none" stroke-width="4.6"/>
       </g>
+      <g id="crew" aria-label="Расстановка">
+        <path fill="url(#edge)" d="M10 63v-5q0-9 13-12l10 3 6 14Zm76 0v-5q0-9-13-12l-10 3-6 14Z"/>
+        <path fill="url(#steel)" d="M15 35h17c0 12-17 13-17 0Zm49 0h17c0 13-17 12-17 0Z"/>
+        <path fill="url(#burnish)" d="M14 31q1-9 9-9t9 9h2v4H12v-4Zm50 0q1-9 9-9t9 9h2v4H62v-4Z"/>
+        <path fill="#182634" d="M33 35a15 15 0 0 1 30 0v11l-4 7q16 4 16 17v2H21v-2q0-13 16-17l-4-7Z"/>
+        <path fill="url(#edge)" d="M37 39h22c0 16-22 16-22 0Z"/>
+        <path fill="url(#burnish)" d="M35 32q0-12 13-13t13 13h3v5H32v-5Z"/>
+        <path stroke="#AC572B" stroke-width="2.2" d="M45 21v8m6-8v8"/>
+        <path fill="url(#steel)" d="M25 75v-6q0-10 16-14l7 6 7-6q16 4 16 14v6Z"/>
+        <path fill="url(#burnish)" d="M33 58l7-3 5 20h-8Zm30 0-7-3-5 20h8Z"/>
+        <path stroke="#5B788D" stroke-width="2.5" d="M48 62v12"/>
+      </g>
       <g id="oup" aria-label="ОУП">
         <path d="M30 13 44 35h9L39 13Z" fill="#AC5522"/>
         <path d="M56 13 42 35h10l14-22Z" fill="url(#burnish)"/>
