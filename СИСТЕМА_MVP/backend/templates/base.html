@@ -5,12 +5,17 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1{% block viewport_extra %}{% endblock %}">
     {% if role_session_authenticated and not observer_mode or observer_control %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}
+    {% if request.resolver_match.url_name == 'crew_viewer_login' or request.resolver_match.url_name == 'crew_viewer_activate' %}
+    <title>Расстановка · Коппер Рисорсез</title>
+    {% include "includes/crew_pwa_head.html" %}
+    {% else %}
     <title>{% block title %}MVP учетной системы{% endblock %}</title>
     {% firstof login_role_app.icon_192_url activation_role_app.icon_192_url app_icon_192_url as page_icon %}
     {% if page_icon %}
     <link rel="icon" type="image/png" sizes="192x192" href="{{ page_icon }}">
     {% else %}
     <link rel="icon" href="{% static 'favicon.ico' %}">
+    {% endif %}
     {% endif %}
     <link rel="stylesheet" href="{% static 'css/app.css' %}?v={{ static_asset_release }}">
     {% include "includes/credential_visibility_assets.html" %}

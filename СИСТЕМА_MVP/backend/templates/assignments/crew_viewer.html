@@ -8,9 +8,7 @@
     <meta name="color-scheme" content="only light">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <title>{% if history %}История расстановок{% else %}Расстановка{% endif %} · Коппер Рисорсез</title>
-    <link rel="manifest" href="{% url 'crew_viewer_manifest' %}">
-    <link rel="icon" type="image/png" sizes="192x192" href="{% static 'img/pwa/crew-192.png' %}?v={{ role_icon_version }}">
-    <link rel="apple-touch-icon" href="{% static 'img/pwa/crew-180.png' %}?v={{ role_icon_version }}">
+    {% include "includes/crew_pwa_head.html" %}
     <link rel="stylesheet" href="{% static 'css/crew-viewer.css' %}?v={{ shell_version }}">
     <script defer src="{% static 'js/crew-viewer.js' %}?v={{ shell_version }}"></script>
 </head>
@@ -18,12 +16,7 @@
 <header class="topbar">
     <div class="wrap topbar-inner">
         <a class="brand" href="{% url 'crew_viewer' %}">
-            <svg class="brand-mark" viewBox="0 0 44 44" aria-hidden="true">
-                <circle cx="30" cy="12" r="5.5" fill="#ffbf66" stroke="none"/>
-                <path d="m5 15 16 1.5 3.5-4.5H28l-6 13H11z" fill="#c4eee5"/>
-                <path d="M7 28h3m8 0h8m8 0h3v-4l-4-6h-5l-3 7h-3M29 19v5h7"/>
-                <circle cx="14" cy="29" r="3.7"/><circle cx="30" cy="29" r="3.7"/>
-            </svg>
+            <img class="brand-mark" src="{% static 'img/pwa/crew-192.png' %}?v={{ role_icon_version }}" width="46" height="46" alt="">
             <span>Расстановка<small>Коппер Рисорсез</small></span>
         </a>
         <nav aria-label="Расстановка">
@@ -37,10 +30,17 @@
             </a>
         </nav>
         <div class="account">
+            {% if crew_install_url %}
+            <a class="square" href="{{ crew_install_url }}" target="_blank" rel="noopener noreferrer"
+               title="Установить «Расстановку» отдельно" aria-label="Установить «Расстановку» отдельно">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+            </a>
+            {% else %}
             <button type="button" class="install" data-install hidden title="Установить приложение">
                 <svg class="desktop-only" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
                 Установить
             </button>
+            {% endif %}
             <span title="{{ viewer }}">{{ viewer }}</span>
             {% if show_app_switch %}
             <a class="square" href="{% url 'app_choose' %}" title="Мои приложения" aria-label="Мои приложения">

@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .access_auth import find_unactivated_accesses_by_phone
-from .app_catalog import android_install_url, employee_login_url
+from .app_catalog import android_install_url, crew_install_url, employee_login_url
 from .forms import is_valid_russian_mobile_phone
 from .models import AdminActionLog, Employee, EmployeeAccess, EmployeeApplicationSettings, Role
 from .role_apps import ROLE_APPS
@@ -117,7 +117,7 @@ def application_panel(request, employee, items, actor):
             if not option['selected'] or not app_role_matches_profile(employee, code, allow_pending_access=True):
                 continue
             if code == CREW:
-                url = _personal_link(request, 'crew_viewer')
+                url = crew_install_url(request)
             else:
                 url = android_install_url(request, code) or employee_login_url(request, code)
             links.append({'code': code, 'label': option['label'], 'url': url})

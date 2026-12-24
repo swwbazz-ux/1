@@ -16,6 +16,13 @@
     let running = false;
     let lastUpdated = Date.now();
 
+    // Keep an installed /crew/ app on its original host. New installs use
+    // the separate origin even when following an old shared link.
+    if (entry && !standalone && page.dataset.installUrl) {
+        window.location.replace(page.dataset.installUrl);
+        return;
+    }
+
     if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register(page.dataset.worker, {scope: page.dataset.scope}).catch(() => {});
     }
@@ -27,7 +34,7 @@
         return;
     }
 
-    if (!standalone) {
+    if (!standalone && install) {
         let prompt;
         let installed = false;
         const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)

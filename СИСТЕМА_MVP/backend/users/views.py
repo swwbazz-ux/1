@@ -131,6 +131,7 @@ from .app_catalog import (
     app_catalog_public_url,
     app_catalog_items,
     android_install_url,
+    crew_install_url,
     employee_login_url,
     role_app_qr_asset_path,
 )
@@ -1199,6 +1200,7 @@ def app_catalog_view(request):
             'catalog_apps': catalog_apps,
             'selected_app': selected_app,
             'crew_allowed': not current_access or can_view_crew(current_access.employee),
+            'crew_install_url': '' if current_access else crew_install_url(request),
             # Вошедшему сотруднику — прямой путь в свои приложения без QR.
             'own_apps_url': reverse('app_choose') if current_access else '',
         },

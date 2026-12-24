@@ -1,5 +1,6 @@
 {% load static %}
-<a class="app-catalog-card" href="{% url 'crew_viewer' %}" style="--app-accent: #FFA15D" aria-label="Расстановка для сотрудников. Открыть просмотр">
+{% url 'crew_viewer' as crew_home %}
+<a class="app-catalog-card" href="{{ crew_install_url|default:crew_home }}" style="--app-accent: #FFA15D" aria-label="Расстановка для сотрудников. Открыть просмотр">
     <span class="app-catalog-card__icon-wrap" aria-hidden="true">
         <img class="app-catalog-card__icon" src="{% static 'img/pwa/crew-192.png' %}?v={{ role_icon_version }}" width="112" height="112" alt="">
     </span>

@@ -107,7 +107,7 @@ select {
 }
 .topbar-inner { min-height: 70px; gap: 24px; justify-content: space-between; }
 .brand { color: var(--ink); gap: 12px; font-size: 20px; font-weight: 610; line-height: 1.2; letter-spacing: -.032em; }
-.brand-mark { width: 46px; height: 46px; background: var(--mint); color: var(--accent); border-radius: 15px; }
+.brand-mark { flex: none; width: 46px; height: 46px; border-radius: 23%; }
 .brand small { margin-top: 2px; letter-spacing: 0; font-size: 12px; }
 nav { align-self: stretch; gap: 30px; }
 nav a {
@@ -275,7 +275,7 @@ tbody td:nth-child(n+3) { text-align: left; }
     .wrap { width: calc(100% - 24px); }
     .topbar-inner { flex-wrap: wrap; gap: 4px 8px; padding-top: 9px; }
     .brand { gap: 10px; font-size: 19px; }
-    .brand-mark { width: 40px; height: 40px; border-radius: 13px; }
+    .brand-mark { width: 40px; height: 40px; }
     .account { gap: 4px; }
     .install { min-height: 40px; font-size: 13px; padding: 0 11px; }
     nav { width: 100%; gap: 12px; order: 3; }
@@ -333,7 +333,7 @@ tbody td:nth-child(n+3) { text-align: left; }
 @media (max-width: 375px) {
     .brand { font-size: 17px; gap: 6px; }
     .brand small { font-size: 11px; }
-    .brand-mark { width: 34px; height: 34px; border-radius: 11px; }
+    .brand-mark { width: 34px; height: 34px; }
     .install { padding-inline: 7px; font-size: 12px; }
     .controls { margin-inline: 8px; }
     .summary { padding: 10px 8px; }
@@ -386,7 +386,7 @@ tbody td:nth-child(n+3) { text-align: left; }
     .brand {
         grid-area: brand; padding: 12px var(--gap); font-size: 18px; gap: 10px;
     }
-    .brand-mark { width: 36px; height: 36px; border-radius: 10px; }
+    .brand-mark { width: 36px; height: 36px; }
     nav {
         grid-area: nav; gap: 3px; padding: 3px; margin-inline: var(--gap);
         border-radius: 10px; background: #e8eff1;

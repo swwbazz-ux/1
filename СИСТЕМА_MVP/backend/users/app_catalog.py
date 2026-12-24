@@ -113,6 +113,11 @@ def _main_site_url(request, path):
     return f'https://www.driverform.ru{path}'
 
 
+def crew_install_url(request):
+    # Driver Form already owns the root scope on driverform.ru.
+    return _main_site_url(request, reverse('crew_viewer'))
+
+
 def role_app_public_url(request, role_code):
     app = get_role_app(role_code)
     if app is None or role_code not in PUBLIC_APP_CATALOG_ROLE_CODES:

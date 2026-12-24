@@ -633,7 +633,11 @@ _is_native_app в users/context_processors.py — метка в User-Agent).
         <h1>{% if login_step == 'pin' %}Введите PIN{% elif login_step == 'consent' %}Подтвердите согласие{% else %}Вход в приложение{% endif %}</h1>
         <p class="mobile-role-login__lead">{% if login_step == 'pin' %}Для этого номера PIN уже создан{% elif login_step == 'consent' %}Только один раз для текущей редакции Политики{% else %}Введите номер — система сама определит следующий шаг{% endif %}</p>
         {% elif not login_role_app %}
+        {% if request.resolver_match.url_name == 'crew_viewer_login' %}
+        <p class="login-v2__kicker"><img src="{% static 'img/pwa/crew-192.png' %}?v={{ role_icon_version }}" width="36" height="36" alt="" style="border-radius:23%;vertical-align:middle;margin-right:8px">Расстановка</p>
+        {% else %}
         <p class="login-v2__kicker">Единый вход</p>
+        {% endif %}
         <h1>{% if login_step == 'pin' %}Введите PIN{% else %}Вход в систему{% endif %}</h1>
         <p class="login-v2__lead">{% if login_step == 'pin' %}Шесть цифр, которые вы придумали при первом входе. Номер и PIN одни для всех ваших ролей.{% else %}Номер телефона из вашей карточки сотрудника — дальше система сама определит следующий шаг.{% endif %}</p>
         {% else %}

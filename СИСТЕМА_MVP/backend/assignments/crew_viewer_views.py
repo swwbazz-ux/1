@@ -13,6 +13,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from core.production_time import business_localtime, production_day_bounds, production_shift_context
 from users import views as user_views
 from users.active_role import role_session_state
+from users.app_catalog import crew_install_url
 from users.employee_applications import managed_selection
 from users.excavator_machine_access import BOARD_ACTOR_PREFIX, MACHINE_ACTOR_PREFIX
 from users.role_apps import ROLE_ICON_VERSION
@@ -25,7 +26,7 @@ from .crew_viewer import crew_groups
 from .deputy_views import CREW_REPORT_ROLES, _crew_excel_equipment, _employee_short_name
 
 
-SHELL_VERSION = 'crew-viewer-v12'
+SHELL_VERSION = 'crew-viewer-v13'
 MIN_DAY = date(1900, 1, 1)
 
 
@@ -83,13 +84,20 @@ def crew_logout(request):
 def crew_viewer(request, *, history=False):
     state = getattr(request, 'role_session_state', None) or role_session_state(request)
     access = state.get('access')
+    # Keep host-only sessions on their original host. Only installation needs
+    # to leave the scope of the legacy Driver Form application.
+    install_url = crew_install_url(request) if request.get_host().lower().split(':')[0] == 'driverform.ru' else ''
     if not access:
         if history:
             query = urlencode({'next': _crew_destination(request.get_full_path())})
             return redirect(f"{reverse('crew_viewer')}?{query}")
-        query = urlencode({'form': '1', 'next': _crew_destination(request.GET.get('next', ''))})
+        destination = _crew_destination(request.GET.get('next', ''))
+        query = urlencode({'form': '1', 'next': destination})
+        if install_url and destination != reverse('crew_viewer'):
+            install_url += '?' + urlencode({'next': destination})
         return render(request, 'assignments/crew_viewer_install.html', {
             'shell_version': SHELL_VERSION,
+            'crew_install_url': install_url,
             'login_url': f"{reverse('crew_viewer_login')}?{query}",
         })
     if (
@@ -153,6 +161,7 @@ def crew_viewer(request, *, history=False):
                          activity=activity, reserved_ids=reserved_ids)
     return render(request, 'assignments/crew_viewer.html', {
         'viewer': _employee_short_name(access.employee.full_name),
+        'crew_install_url': install_url,
         'show_app_switch': bool(policy and user_views._own_catalog_apps(access.employee, managed=True)),
         'shell_version': SHELL_VERSION,
         'history': history,
@@ -181,7 +190,7 @@ def manifest(request):
     home = reverse('crew_viewer')
     response = JsonResponse({
         'id': home, 'start_url': home, 'scope': home, 'display': 'standalone',
-        'name': 'Расстановка · Коппер Рисорсез', 'short_name': 'Расстановка', 'lang': 'ru',
+        'name': 'Расстановка', 'short_name': 'Расстановка', 'lang': 'ru',
         'description': 'Фактическая расстановка сотрудников по технике и история по датам.',
         'theme_color': '#ffffff', 'background_color': '#ffffff',
         'icons': [

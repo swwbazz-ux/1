@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.staticfiles import finders
 from django.db import connection
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -237,7 +237,10 @@ class CrewViewerTests(TestCase):
         guest = Client()
         login = guest.post(reverse('crew_viewer_login'), data, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
         self.assertEqual(login.json()['redirect_url'], reverse('crew_viewer_activate'))
-        self.assertContains(guest.get(reverse('crew_viewer_activate')), 'name="new_access_code"')
+        activation = guest.get(reverse('crew_viewer_activate'))
+        self.assertContains(activation, 'name="new_access_code"')
+        self.assertContains(activation, 'href="/crew/app.webmanifest"')
+        self.assertContains(activation, 'img/pwa/crew-192.png')
         done = guest.post(reverse('crew_viewer_activate'), {
             'new_access_code': '864286', 'confirm_access_code': '864286',
         })
@@ -657,15 +660,61 @@ class CrewViewerTests(TestCase):
             self.assertEqual(self.client.get(self.history, {'date': day}).status_code, 400)
         self.assertEqual(self.client.get(self.history, {'at': 'bogus'}).status_code, 409)
 
+    @override_settings(ALLOWED_HOSTS=['driverform.ru', 'www.driverform.ru'])
+    def test_installation_avoids_driver_form_without_moving_an_active_session(self):
+        guest = Client()
+        bare = dict(HTTP_HOST='driverform.ru', secure=True)
+        separate = dict(HTTP_HOST='www.driverform.ru', secure=True)
+        home = 'https://www.driverform.ru/crew/'
+        old = guest.get(self.home, {'next': '//example.org/', 'phone': '123'}, **bare)
+        self.assertContains(old, f'data-install-url="{home}"')
+        day = self.history + '?date=2026-12-20&at=published'
+        history = guest.get(self.home, {'next': day + '&phone=123'}, **bare)
+        target = urlsplit(history.context['crew_install_url'])
+        self.assertEqual((target.scheme, target.netloc, target.path), ('https', 'www.driverform.ru', self.home))
+        self.assertEqual(parse_qs(target.query), {'next': [day]})
+        public = guest.get(self.home, {'next': day}, **separate)
+        self.assertNotContains(public, 'data-install-url')
+        self.assertContains(public, 'data-install-label')
+        self.assertEqual(parse_qs(urlsplit(public.context['login_url']).query)['next'], [day])
+        with patch('users.app_catalog.android_apk_for_role', return_value=None):
+            self.assertContains(guest.get('/apps/', **bare), f'href="{home}"')
+            self.assertContains(self.client.get('/apps/', **bare), 'href="/crew/"')
+        board = self.client.get(self.home, **bare)
+        self.assertContains(board, 'data-board')
+        self.assertContains(board, f'href="{home}" target="_blank"')
+        self.assertNotContains(board, 'data-install hidden')
+        self.assertContains(self.client.get(self.home, **separate), 'data-install hidden')
+
+    def test_crew_brand_from_sign_in_to_both_boards_is_scoped_to_crew(self):
+        icon = f'/static/img/pwa/crew-192.png?v={ROLE_ICON_VERSION}'
+        guest = Client()
+        pages = [guest.get(self.home), guest.get(reverse('crew_viewer_login'), {'form': 1}),
+                 self.client.get(self.home), self.client.get(self.history)]
+        for page in pages:
+            self.assertContains(page, 'href="/crew/app.webmanifest"', count=1)
+            self.assertContains(page, f'href="{icon}"', count=1)
+            self.assertContains(page, f'src="{icon}"')
+            self.assertNotContains(page, '/static/favicon.ico')
+        for page in pages[2:]:
+            self.assertContains(page, '<img class="brand-mark"')
+            self.assertNotContains(page, '<svg class="brand-mark"')
+        other = guest.get(reverse('login'), {'form': 1})
+        self.assertNotContains(other, 'crew-192.png')
+        self.assertNotContains(other, '/crew/app.webmanifest')
+
     def test_installable_separate_scope_and_no_response_cache(self):
         manifest = Client().get(reverse('crew_viewer_manifest')).json()
         self.assertEqual(manifest['display'], 'standalone')
+        self.assertEqual(manifest['name'], 'Расстановка')
+        self.assertEqual(manifest['short_name'], 'Расстановка')
         for key in ('id', 'start_url', 'scope'):
             self.assertEqual(manifest[key], self.home)
         self.assertEqual(len(manifest['icons']), 4)
         self.assertEqual(manifest['icons'][-1]['purpose'], 'maskable')
         for icon in manifest['icons']:
             src = urlsplit(icon['src'])
+            self.assertTrue(src.path.startswith('/static/img/pwa/crew-'))
             self.assertEqual(src.query, f'v={ROLE_ICON_VERSION}')
             self.assertTrue(finders.find(src.path.removeprefix('/static/')))
         worker = Client().get(reverse('crew_viewer_worker'))

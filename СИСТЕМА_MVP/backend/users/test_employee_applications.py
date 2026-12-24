@@ -54,9 +54,9 @@ class EmployeeApplicationTests(TestCase):
         self.assertEqual(self.client.get('/').url, '/system-admin/')
         self.assertContains(self.staff.get('/crew/'), 'data-board')
         self.pending()
-        self.assertEqual([link['url'] for link in self.panel()['links']], ['https://driverform.ru/crew/'])
+        self.assertEqual([link['url'] for link in self.panel()['links']], ['https://www.driverform.ru/crew/'])
         response = self.client.get(self.card, HTTP_HOST='admin.driverform.ru', secure=True)
-        self.assertContains(response, 'data-login-url="https://driverform.ru/crew/"')
+        self.assertContains(response, 'data-login-url="https://www.driverform.ru/crew/"')
         self.assertNotContains(response, 'data-login-url="https://www.driverform.ru/"')
         links = response.content.decode().split('data-app-links>')[1].split('data-app-dirty')[0]
         self.assertNotIn(self.person.phone, links)
