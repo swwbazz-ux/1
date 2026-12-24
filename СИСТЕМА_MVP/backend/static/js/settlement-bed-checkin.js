@@ -29,7 +29,7 @@ window.createSettlementBedCheckin = function (form, applied) {
 
     function updateActions() {
         submit.hidden = Boolean(categoryException);
-        submit.disabled = saving || checking || Boolean(categoryException) || Boolean(project && !projectCanSave);
+        submit.disabled = !subject || saving || checking || Boolean(categoryException) || Boolean(project && !projectCanSave);
         override.hidden = !categoryException;
         override.disabled = saving || checking || Boolean(project && !projectCanSave);
     }
@@ -59,6 +59,8 @@ window.createSettlementBedCheckin = function (form, applied) {
             subject, bed_stable_id: target.dataset.bedId,
             ...(project ? {arrival_project: project.token} : {}),
             arrival: fields.arrival.value, departure: fields.departure.value,
+            ...(!project ? {arrival_time: fields.arrival_time.value} : {}),
+            ...(!project && fields.departure.value ? {departure_time: fields.departure_time.value} : {}),
             basis: fields.basis.disabled ? "" : fields.basis.value,
             confirm_itr: !fields.confirm_itr.disabled && fields.confirm_itr.checked
         };
@@ -114,9 +116,17 @@ window.createSettlementBedCheckin = function (form, applied) {
         const arrival = fields.arrival.value;
         const departure = fields.departure.value;
         const today = project ? project.today : fields.arrival.max;
-        const start = !arrival && project ? "Выберите дату" :
-            !arrival || arrival === today ? "Сегодня" : arrival.split("-").reverse().join(".");
-        period.textContent = [start, departure && "до " + departure.split("-").reverse().join(".")].filter(Boolean).join(" · ");
+        fields.departure_time.disabled = Boolean(project) || !departure;
+        if (fields.departure_time.disabled) fields.departure_time.value = "";
+        const from = fields.arrival_time.value;
+        const format = value => value.split("-").reverse().join(".");
+        let start = from ? "Сегодня " + from : "Сейчас";
+        if (!arrival && project) start = "Укажите заезд";
+        else if (arrival && arrival < today) start = format(arrival) + " " + (from || "07:00");
+        else if (arrival > today) start = format(arrival);
+        let end = project ? "Укажите выезд" : "до выселения";
+        if (departure) end = "до " + format(departure) + " " + (fields.departure_time.value || "07:00");
+        period.textContent = start + " · " + end;
     }
 
     function selectPerson(person) {
@@ -129,17 +139,20 @@ window.createSettlementBedCheckin = function (form, applied) {
         if (subject.startsWith("employee:")) selection.append(window.settlementSearchProfile(person.category_label, person.position_label));
         selection.hidden = false;
         if (subject.startsWith("employee:")) checkRoom();
-        else notify("");
+        else {
+            resetCheck();
+            notify("");
+        }
     }
 
     function search() {
         clearResults();
+        if (card.hidden) subject = "";
         resetCheck();
         selection.hidden = true;
         name.setCustomValidity("");
         notify("");
         if (!card.hidden) return;
-        subject = "";
         const query = name.value.trim();
         if (!target || query.length < 2) return;
         const version = request;
@@ -169,13 +182,15 @@ window.createSettlementBedCheckin = function (form, applied) {
                         meta.textContent = detail;
                         button.append(meta);
                     }
-                    button.addEventListener("click", () => selectPerson(person));
+                    button.addEventListener("click", event => {
+                        selectPerson(person);
+                        if (!event.detail) name.focus({preventScroll: true});
+                    });
                     results.append(button);
                 }
                 results.hidden = !data.results.length;
-                notify(data.results.length
-                    ? "Нажмите на ФИО в списке, чтобы выбрать жильца."
-                    : "Совпадений нет. Проверьте ФИО или выберите «Новый жилец».");
+                notify(!data.results.length ? "Проверьте ФИО или выберите «Новый внешний жилец»."
+                    : data.results.length === 1 ? "Выбрать жильца · Enter" : "Выберите жильца из списка.");
             } catch {
                 if (version === request) notify("Не удалось проверить справочник. Повторите поиск.", true);
             }
@@ -183,10 +198,33 @@ window.createSettlementBedCheckin = function (form, applied) {
     }
 
     name.addEventListener("input", search);
+    name.addEventListener("keydown", event => {
+        if (event.isComposing || project || !card.hidden || saving) return;
+        if (event.key === "Enter" && event.repeat) {
+            event.preventDefault();
+            return;
+        }
+        if (subject || !["Enter", "ArrowDown"].includes(event.key)) return;
+        event.preventDefault();
+        if (results.hidden) return;
+        if (event.key === "Enter" && results.childElementCount === 1) results.firstElementChild.click();
+        else results.firstElementChild.focus();
+    });
+    results.addEventListener("keydown", event => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+        if (event.key === "ArrowUp") {
+            event.preventDefault();
+            (event.target.previousElementSibling || name).focus();
+        } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            event.target.nextElementSibling?.focus();
+        }
+    });
     form.addEventListener("invalid", function (event) {
         const field = event.target;
         if (field !== form.querySelector("input:invalid, select:invalid")) return;
-        if (dates.contains(field)) dates.open = true;
+        const section = field.closest("details");
+        if (section) section.open = true;
         if (field.type === "radio") {
             notify(field.name === "sex" ? "Выберите пол жильца." : "Выберите тип жильца.", true);
         } else {
@@ -221,7 +259,7 @@ window.createSettlementBedCheckin = function (form, applied) {
     async function save(confirmed = false) {
         if (!target || saving || checking || form.hidden || (project && !projectCanSave) || (!confirmed && categoryException)) return;
         if (!subject) {
-            notify("Нажмите на ФИО в результатах поиска. Если человека нет в справочнике, выберите «Новый жилец».", true);
+            notify("Выберите жильца в результатах поиска или нажмите «Новый внешний жилец».", true);
             name.focus();
             return;
         }
@@ -277,7 +315,7 @@ window.createSettlementBedCheckin = function (form, applied) {
             target = bed;
             project = proposal;
             form.reset();
-            dates.open = false;
+            form.querySelectorAll("details").forEach(section => { section.open = false; });
             toggleCard(false);
             form.dataset.targetBed = bed ? bed.dataset.bedId : "";
             form.toggleAttribute("data-from-arrival-project", Boolean(project));
@@ -288,12 +326,16 @@ window.createSettlementBedCheckin = function (form, applied) {
             findButton.disabled = newButton.disabled = Boolean(project);
             fields.arrival.readOnly = Boolean(project?.arrival);
             fields.departure.readOnly = Boolean(project?.departure);
+            fields.arrival_time.disabled = Boolean(project);
+            form.querySelectorAll("[data-checkin-clock]").forEach(node => { node.hidden = Boolean(project); });
             fields.arrival.required = fields.departure.required = Boolean(project);
             fields.arrival.min = project?.min_arrival || "";
             fields.departure.max = project?.max_departure || "";
             if (!bed) return;
-            form.querySelector("[data-checkin-place]").textContent = bed.dataset.bedNumber;
             const room = bed.closest("[data-room-card]");
+            const address = room.dataset.roomNumber + bed.dataset.bedNumber.replace(/(\d+)$/, "-$1");
+            form.querySelector("[data-checkin-place]").textContent = "КИС-" + room.dataset.dormitory + " · " + address;
+            submit.textContent = "Заселить на " + address;
             const reserve = Boolean(room.querySelector('[data-room-anchor="reserve"]'));
             const protectedRoom = Boolean(room.querySelector('[data-room-anchor="protected"]'));
             const capacity = Number(room.dataset.roomCapacity) || room.querySelectorAll("[data-bed]").length;
@@ -314,7 +356,7 @@ window.createSettlementBedCheckin = function (form, applied) {
                 name.value = project.name;
                 selection.replaceChildren(window.settlementPersonnelNumber(project.personnel_number));
                 selection.hidden = false;
-                dates.open = true;
+                dates.open = !project.arrival || !project.departure;
                 fields.arrival.max = project.arrival > project.today ? project.arrival : project.today;
                 fields.arrival.value = project.arrival;
                 fields.departure.value = project.departure;
@@ -323,9 +365,15 @@ window.createSettlementBedCheckin = function (form, applied) {
                     ? "Данные из проекта заезда. Подтвердите заселение в день приезда."
                     : !project.arrival || !project.departure
                         ? "Укажите недостающие даты проживания из списка заезда."
-                        : "Жилец и даты из утверждённого проекта заезда.";
+                        : "По утверждённому списку заезда";
                 checkRoom();
+            } else {
+                // openRoom focuses the heading first. A planned resident may also be selected by the map.
+                queueMicrotask(() => {
+                    if (target === bed && !form.hidden && !subject) name.focus({preventScroll: true});
+                });
             }
+            updateActions();
             updatePeriod();
         }
     };

@@ -35,6 +35,42 @@ test("the resident card submits an explicit date change even for the same shift,
     assert.equal(change(calendar, {...form, watch_shift_period: "8"}, "day", "2026-12-14").watch_id, 8);
 });
 
+test("resident corrections preserve unrelated dates, and checkout requires its own button", () => {
+    const source = MAP_JS.slice(MAP_JS.indexOf("function residentWatchShiftChange("),
+        MAP_JS.indexOf("function renderResidentPanel("));
+    const onSubmit = MAP_JS.indexOf('residentEditForm.addEventListener("submit"');
+    const body = MAP_JS.slice(MAP_JS.indexOf("event.preventDefault();", onSubmit),
+        MAP_JS.indexOf("residentCardSaving = true;", onSubmit));
+    const confirmCheckout = {};
+    const stay = {occupancy_id: 8, version: 3, start: "2026-12-15T11:39", end: "2027-01-14T10:00"};
+    const run = (fields, mode, submitter) => require("node:vm").runInNewContext(
+        source + "(function () {" + body + "return JSON.stringify(changes);})()", {
+            event: {preventDefault() {}, submitter}, confirmCheckout,
+            residentEditForm: {dataset: {mode}}, residentCardActions: {hidden: false},
+            residentCardRequest: 1, residentCardSaving: false, controlHeld: true,
+            FormData: function () { return Object.entries(fields); },
+            openedResident: {revision: 2, stay_edit: stay, watch_shift_edit: {revision: 5}},
+            employeePanelBody: {
+                querySelector: () => null,
+                querySelectorAll: selector => selector.includes(":not([data-changed])") ? [{
+                    querySelectorAll: () => ["stay_end", "watch_shift_type", "watch_shift_start", "phone"]
+                        .map(name => ({name}))
+                }] : []
+            }
+        });
+    const correction = {stay_start: "2026-12-13T14:39", stay_end: "", phone: "",
+        watch_shift_type: "night", watch_shift_start: "2026-12-13"};
+    assert.deepEqual(JSON.parse(run(correction, "ready", {})), {
+        revision: 2, stay: {...stay, start: correction.stay_start}
+    });
+    const departure = {checkout_at: "2026-12-21T06:30"};
+    assert.equal(run(departure, "checkout", null), undefined);
+    assert.equal(run(departure, "ready", confirmCheckout), undefined);
+    assert.deepEqual(JSON.parse(run(departure, "checkout", confirmCheckout)), {
+        revision: 2, stay, checkout: {at: departure.checkout_at, reason: "", confirmed: true}
+    });
+});
+
 test("room warnings distinguish shared shifts and category exceptions from missing crew data", () => {
     const source = MAP_JS.slice(MAP_JS.indexOf("function assignmentIssue("), MAP_JS.indexOf("const issueSignatures"));
     const {assignmentIssue, placementIssues} = require("node:vm").runInNewContext(
@@ -442,8 +478,8 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.match(TEMPLATE, /settlement-turnover\.js[^\n]*-v1">/);
     assert.match(TEMPLATE, /settlement-turnover\.css[^\n]*-v1">/);
     assert.match(TEMPLATE, /settlement-housing-watch\.css[^\n]*-v23-watch-controls/);
-    assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v9-live-pick-newcomer/);
-    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v87-bed-handover/);
+    assert.match(TEMPLATE, /settlement-bed-checkin\.js[^\n]*-checkin-v10-quick/);
+    assert.match(TEMPLATE, /settlement-clerk\.js[^\n]*-settlement-map-v88-resident/);
     assert.match(TEMPLATE, /settlement-floor-fit\.css[^\n]*-floor-fit-v1">/);
     assert.ok(TEMPLATE.indexOf("settlement-floor-fit.css") > TEMPLATE.indexOf("newcomer_assets.html"));
     assert.match(TEMPLATE, /Вне списка заезда <b data-preparation-watch-count>/);

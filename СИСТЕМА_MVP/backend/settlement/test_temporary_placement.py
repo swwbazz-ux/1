@@ -504,6 +504,39 @@ class BedCheckinTests(TemporaryPlacementBase):
     def checkin(self, **changes):
         return self.post_json('settlement_bed_checkin', {**self.payload, **changes})
 
+    def test_clerk_enters_exact_times_in_one_checkin(self):
+        from core.production_time import business_localtime
+
+        self.acquire()
+        response = self.checkin(arrival_time='14:39', departure_time='10:15')
+        self.assertEqual(response.status_code, 201, response.json())
+        occupancy = EmployeeBedOccupancy.objects.get(physical_bed=self.beds[0])
+        self.assertEqual(business_localtime(occupancy.starts_at).strftime('%Y-%m-%d %H:%M'),
+                         self.payload['arrival'] + ' 14:39')
+        self.assertEqual(business_localtime(occupancy.ends_at).strftime('%Y-%m-%d %H:%M'),
+                         self.payload['departure'] + ' 10:15')
+
+    def test_bad_checkin_times_never_create_a_resident(self):
+        self.acquire()
+        for changes in ({'arrival_time': '25:60'}, {'departure': '', 'departure_time': '09:00'}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.checkin(**changes).status_code, 400)
+        self.assertFalse(SettlementResident.objects.filter(full_name=self.payload['full_name']).exists())
+
+    def test_default_and_future_checkin_times(self):
+        from settlement.views import BedCheckinForm
+        from core.production_time import BUSINESS_TIME_ZONE, business_localtime
+
+        now = timezone.now().astimezone(BUSINESS_TIME_ZONE).replace(hour=11, minute=0)
+        today = now.date().isoformat()
+        self.assertEqual(BedCheckinForm({'arrival': today}).stay(now=now)[1], now)
+        with self.assertRaisesMessage(ValidationError, 'Время заезда ещё не наступило'):
+            BedCheckinForm({'arrival': today, 'arrival_time': '11:01'}).stay(now=now)
+        with self.assertRaisesMessage(ValidationError, 'сроки из плана'):
+            BedCheckinForm({'arrival_project': 'signed', 'arrival_time': '08:00'}).stay(now=now)
+        _, start, end = BedCheckinForm(self.payload).stay(now=now)
+        self.assertEqual([business_localtime(t).strftime('%H:%M') for t in (start, end)], ['07:00', '07:00'])
+
     def test_new_resident_without_position_or_dates_keeps_selected_shift(self):
         from core.production_time import business_localtime
 

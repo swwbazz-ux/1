@@ -1377,10 +1377,11 @@
                 <span>Жилец</span>
                 <h2 id="settlement-employee-panel-title" data-employee-panel-title>Карточка жильца</h2>
                 <div class="settlement-resident-card-header-actions" role="group" aria-label="Действия с жильцом">
-                    <button type="button" class="settlement-bed-prep-secondary" data-resident-card-edit hidden>Редактировать данные</button>
+                    <button type="button" class="settlement-place-button" data-resident-begin hidden>Начать работу</button>
                     <button type="button" class="settlement-bed-prep-secondary" data-resident-move hidden>Переселить</button>
                     <button type="button" class="settlement-bed-prep-secondary" data-resident-swap hidden>Поменять местами</button>
-                    <button type="button" class="settlement-bed-prep-secondary" data-resident-bed-actions hidden>Действия с койкой</button>
+                    <button type="button" class="settlement-bed-prep-secondary" data-resident-checkout hidden>Оформить выезд</button>
+                    <button type="button" class="settlement-bed-prep-secondary" data-resident-bed-actions hidden>Комната и койка</button>
                 </div>
             </div>
             <button type="button" class="settlement-room-panel-close" data-employee-panel-close aria-label="Закрыть карточку жильца">×</button>
@@ -1388,11 +1389,12 @@
         <div class="settlement-employee-panel-body">
             <p class="settlement-resident-card-feedback" data-resident-card-feedback role="status" hidden></p>
             <div class="settlement-map-issues" data-resident-issues role="status" hidden></div>
-            <p class="settlement-resident-card-hint" data-resident-work-hint hidden>Чтобы переселить жильца или обменять койки, начните работу на карте.</p>
+            <p class="settlement-resident-card-hint" data-resident-work-hint hidden>Для изменений нажмите «Начать работу».</p>
             <form class="settlement-resident-card-form" data-resident-card-form>
                 <div data-employee-panel-body></div>
                 <div class="settlement-resident-card-actions" data-resident-card-actions hidden>
                     <button type="submit" class="settlement-place-button">Сохранить</button>
+                    <button type="submit" class="settlement-place-button" data-confirm-checkout hidden>Подтвердить выезд</button>
                     <button type="button" class="settlement-place-button" data-resident-card-start hidden>Начать работу</button>
                     <button type="button" class="settlement-bed-prep-secondary" data-resident-card-cancel>Отмена</button>
                 </div>
@@ -1513,8 +1515,8 @@
 {% endblock %}
 
 {% block clerk_scripts %}
-<script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v9-live-pick-newcomer"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v87-bed-handover"></script>
+<script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v10-quick"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v88-resident"></script>
 <script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v26-watch-issue-help"></script>
 <script src="{% static 'js/settlement-turnover.js' %}?v={{ static_asset_release }}-v1"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>

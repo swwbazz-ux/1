@@ -3351,7 +3351,9 @@ body.settlement-auto-preview-modal-open {
     gap: 6px;
 }
 .settlement-resident-card-header-actions:has(button:not([hidden])) { margin-top: 10px; }
-.settlement-resident-card-header-actions button { min-height: 36px; width: auto; }
+.settlement-resident-card-header-actions button { min-height: 36px; width: auto; padding: 6px 9px; }
+.settlement-resident-card-header-actions button:disabled { opacity: .55; }
+.settlement-checkin:not([hidden]) ~ [data-placement-panel] > .settlement-room-panel-section-title { display: none; }
 .settlement-resident-shift-choices {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3450,6 +3452,104 @@ body.settlement-auto-preview-modal-open {
 
 @media (max-width: 480px) {
     .settlement-resident-card-form .settlement-employee-panel-details { grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr); }
+}
+
+.settlement-resident-card-form [data-employee-panel-body] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+}
+.settlement-resident-location {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    padding-bottom: 6px;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+.settlement-resident-location strong { order: -1; }
+.settlement-resident-clock {
+    color: var(--admin-muted);
+    font-size: 12px;
+    grid-row: 3;
+    text-align: right;
+}
+.settlement-resident-section {
+    min-width: 0;
+    border: 1px solid var(--admin-line);
+    border-radius: 8px;
+    background: var(--admin-panel);
+    font-size: 14px;
+}
+.settlement-resident-section > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    min-height: 42px;
+    cursor: pointer;
+    list-style: none;
+    color: var(--admin-ink);
+}
+.settlement-resident-section > summary::-webkit-details-marker { display: none; }
+.settlement-resident-section > summary::after {
+    content: "";
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border: solid var(--admin-muted);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-2px) rotate(45deg);
+}
+.settlement-resident-section[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+.settlement-resident-section > summary:focus-visible { outline: 2px solid var(--admin-green); }
+.settlement-resident-section > summary > span {
+    flex: 1;
+    color: var(--admin-muted);
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    padding-inline: 5px;
+}
+.settlement-resident-section[open] > summary > span { white-space: normal; overflow-wrap: anywhere; }
+.settlement-resident-section > :is(dl, p) { margin: 0; padding: 4px 12px 12px; }
+.settlement-resident-section > textarea { display: block; }
+.settlement-resident-card-form .settlement-employee-panel-details dt { font-size: 13px; }
+.settlement-resident-warning {
+    margin: 0;
+    padding: 10px 12px;
+    background: var(--admin-yellow-soft);
+    color: var(--admin-ink);
+    font-size: 14px;
+    border-radius: 6px;
+}
+.settlement-resident-card-actions {
+    position: sticky;
+    bottom: 0;
+    background: var(--admin-panel);
+    padding: 6px;
+    border-radius: 8px;
+    z-index: 1;
+}
+.settlement-resident-card-actions [data-confirm-checkout] { background: var(--admin-red); color: white; }
+.settlement-resident-card-header-actions [data-resident-checkout] { color: var(--admin-red); }
+.settlement-resident-card-header-actions [data-resident-move] { color: var(--admin-green); }
+.settlement-resident-card-header-actions button[hidden] { display: none; }
+.settlement-resident-card-form input { scroll-margin-block: 50px 90px; }
+@media (max-width: 540px) {
+    .settlement-employee-panel-body { padding: 12px; }
+    .settlement-employee-panel .settlement-room-panel-header { padding: 10px 12px; gap: 8px; }
+    .settlement-employee-panel .settlement-room-panel-header h2 { font-size: 18px; overflow-wrap: anywhere; }
+    .settlement-resident-card-header-actions button { padding: 5px 8px; font-size: 12px; }
+    .settlement-resident-card-form .settlement-employee-panel-details:has(input, select) {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 5px;
+    }
+    .settlement-resident-card-form .settlement-stay-time input[type="datetime-local"] { flex-basis: 145px; }
+    .settlement-resident-card-form .settlement-resident-card-actions button { min-width: 0; padding: 7px; }
 }
 
 .settlement-occupied-actions {

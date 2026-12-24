@@ -4608,6 +4608,8 @@ def _bed_checkin_resident(payload, control):
 
 
 class BedCheckinForm(forms.Form):
+    arrival_time = forms.TimeField(input_formats=['%H:%M'], required=False)
+    departure_time = forms.TimeField(input_formats=['%H:%M'], required=False)
     arrival = forms.DateField(input_formats=['%Y-%m-%d'], required=False)
     departure = forms.DateField(input_formats=['%Y-%m-%d'], required=False)
     work_shift = forms.ChoiceField(choices=DAY_NIGHT_LABELS.items(), required=False)
@@ -4621,9 +4623,19 @@ class BedCheckinForm(forms.Form):
         arrival = self.cleaned_data['arrival'] or today
         if arrival > today:
             raise ValidationError('Для будущего заезда выберите «Подготовить место».')
-        start = now if arrival == today else datetime.combine(arrival, DAY_SHIFT_START, BUSINESS_TIME_ZONE)
+        arrival_time = self.cleaned_data['arrival_time']
+        departure_time = self.cleaned_data['departure_time']
+        if self.data.get('arrival_project') and (arrival_time or departure_time):
+            raise ValidationError('Для заезда по проекту используются сроки из плана.')
+        start = now if arrival == today and not arrival_time else datetime.combine(
+            arrival, arrival_time or DAY_SHIFT_START, BUSINESS_TIME_ZONE,
+        )
+        if start > now:
+            raise ValidationError('Время заезда ещё не наступило. Проверьте время по Владивостоку.')
         departure = self.cleaned_data['departure']
-        end = datetime.combine(departure, DAY_SHIFT_START, BUSINESS_TIME_ZONE) if departure else None
+        if departure_time and not departure:
+            raise ValidationError('Для времени выезда укажите дату.')
+        end = datetime.combine(departure, departure_time or DAY_SHIFT_START, BUSINESS_TIME_ZONE) if departure else None
         if end is not None and end <= now:
             raise ValidationError('Выезд должен быть позже текущего времени.')
         return arrival, start, end

@@ -3,14 +3,14 @@
       data-preview-url="{% url 'settlement_bed_checkin_preview' %}"
       aria-labelledby="bed-checkin-title" hidden>
     {% csrf_token %}
-    <h3 id="bed-checkin-title">Заселение на койку <span data-checkin-place></span></h3>
+    <h3 id="bed-checkin-title">Заселение · <span data-checkin-place></span></h3>
     <p class="settlement-placement-hint" data-checkin-project-hint hidden></p>
     <div class="settlement-checkin-modes" role="group" aria-label="Как выбрать жильца">
-        <button type="button" data-checkin-find aria-pressed="true">Поиск жильца</button>
-        <button type="button" data-checkin-new aria-pressed="false">Новый жилец</button>
+        <button type="button" data-checkin-find aria-pressed="true">Найти жильца</button>
+        <button type="button" data-checkin-new aria-pressed="false">Новый внешний жилец</button>
     </div>
     <label class="settlement-employee-search">
-        <span>ФИО жильца</span>
+        <span>Кого заселить</span>
         <input name="full_name" type="search" required maxlength="255" placeholder="Фамилия или табельный номер" autocomplete="off">
     </label>
     <div class="settlement-employee-results" data-checkin-results aria-label="Найденные люди" hidden></div>
@@ -31,11 +31,7 @@
                 <label><input type="radio" name="sex" value="female" required><span><b aria-hidden="true">♀</b> Женский</span></label>
             </div>
         </fieldset>
-        <div class="settlement-checkin-fields">
-            <label class="settlement-employee-search"><span>Организация</span><input name="organization" required maxlength="255"></label>
-            <label class="settlement-employee-search"><span>Должность или профессия · необязательно</span><input name="position_title" maxlength="255"></label>
-            <label class="settlement-employee-search"><span>Телефон · необязательно</span><input name="phone" type="tel" maxlength="32"></label>
-        </div>
+        <label class="settlement-employee-search"><span>Организация</span><input name="organization" required maxlength="255"></label>
         <fieldset class="settlement-checkin-choice">
             <legend>Смена</legend>
             <div class="settlement-checkin-options">
@@ -44,13 +40,23 @@
                 <label><input type="radio" name="work_shift" value="" checked><span>Не указана</span></label>
             </div>
         </fieldset>
+        <details class="settlement-checkin-dates">
+            <summary>Должность и телефон · необязательно</summary>
+            <div class="settlement-checkin-fields">
+                <label class="settlement-employee-search"><span>Должность или профессия</span><input name="position_title" maxlength="255"></label>
+                <label class="settlement-employee-search"><span>Телефон</span><input name="phone" type="tel" maxlength="32"></label>
+            </div>
+        </details>
     </fieldset>
     <details class="settlement-checkin-dates" data-checkin-dates>
-        <summary><span>Даты проживания</span><strong data-checkin-period></strong></summary>
+        <summary><span>Заезд и выезд</span><strong data-checkin-period></strong></summary>
         <div class="settlement-checkin-fields">
-            <label class="settlement-employee-search"><span>Дата заселения · по умолчанию сегодня</span><input name="arrival" type="date"></label>
-            <label class="settlement-employee-search"><span>Выезд в 07:00 · если известен</span><input name="departure" type="date"></label>
+            <label class="settlement-employee-search"><span>Заезд</span><input name="arrival" type="date"></label>
+            <label class="settlement-employee-search" data-checkin-clock><span>Время заезда</span><input name="arrival_time" type="time"></label>
+            <label class="settlement-employee-search"><span>Плановый выезд</span><input name="departure" type="date"></label>
+            <label class="settlement-employee-search" data-checkin-clock><span>Время выезда</span><input name="departure_time" type="time" disabled></label>
         </div>
+        <p class="settlement-placement-hint" data-checkin-clock>Время по Владивостоку. По умолчанию заезд сегодня — сейчас, заезд задним числом и выезд — в 07:00.</p>
     </details>
     <div class="settlement-checkin-room" data-checkin-room hidden>
         <p class="settlement-placement-hint" data-checkin-room-rule hidden></p>
@@ -58,7 +64,7 @@
         <label class="settlement-checkin-confirm" data-checkin-itr hidden><input type="checkbox" name="confirm_itr"> <span>Подтверждаю категорию ИТР</span></label>
     </div>
     <p id="bed-checkin-message" data-checkin-message role="status" class="settlement-placement-feedback" hidden></p>
-    <button type="submit" class="settlement-place-button">Заселить</button>
+    <button type="submit" class="settlement-place-button" disabled>Заселить</button>
     <button type="button" class="settlement-place-button settlement-checkin-override" data-checkin-override
             aria-describedby="bed-checkin-message" hidden>Заселить с нарушением</button>
 </form>
