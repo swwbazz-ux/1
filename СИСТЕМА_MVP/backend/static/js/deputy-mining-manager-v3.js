@@ -739,6 +739,17 @@
         return positions.indexOf(position) !== -1;
     }
 
+    function availableReserve(employee) {
+        return employee.is_reserve === true && !employee.busy && !employee.disabled
+            && !sourceForEmployee(employee).source_equipment_id && inDeputyRoster(employee);
+    }
+
+    function currentWatchBoard() {
+        return state.plan.id && state.plan.work_date && state.plan.work_date === categoryNav?.dataset.currentDate
+            && !state.plan.housing_preparation && !state.plan.return_for && !state.plan.watch_read_only
+            && !root.hasAttribute("data-deputy-snapshot");
+    }
+
     function seatOccupant(target) {
         return target.position === "secondary" ? target.slot.secondary_employee
             : target.slot.employee || reportedOccupant(target.slot)
@@ -965,6 +976,9 @@
         });
         if (choice?.factual) {
             appendFactualNotice(content, choice.employee);
+        } else if (choice?.employee?.is_reserve && !state.plan.housing_preparation) {
+            content.appendChild(createElement("p", "deputy-seat-write-note",
+                "Изменение сохранится в черновике. Сотрудник останется в резерве, пока назначение не вступит в силу."));
         } else {
             content.appendChild(createElement("p", "deputy-seat-write-note",
                 state.plan.housing_preparation ? "Изменение сохранится в плане вахты." : "Изменение сохранится в черновике. Для ввода в работу опубликуйте его."));
@@ -990,7 +1004,16 @@
         var action = seatVerb(choice, target);
         var source = sourceForEmployee(employee);
         source.move_reported = Boolean(employee.reported);
+        if (target.position === "primary" && target.slot.employee?.id && !choice.factual
+                && !choice.specializationId && availableReserve(employee) && currentWatchBoard()) {
+            source.replace_person = target.slot.employee.id;
+            source.replace_date = state.plan.work_date;
+        }
         function commit() {
+            if (source.replace_person && !state.employees.some(item => item.id === employee.id && availableReserve(item))) {
+                showNotice("Сотрудник недоступен для этой подмены. Выберите другого сотрудника.");
+                return;
+            }
             setActiveEquipmentRow(target.row);
             saveSlot(target.row, target.slot, employee.id, source, target.position, choice.factual,
                 choice.specializationId, employeeName(employee) + " → " + seatLabel(target));
@@ -1095,15 +1118,18 @@
     function updateRecordDutyFields() {
         var fields = recordDutyForm.elements;
         var status = fields.status.value;
-        fields.shift_type.required = status === "reserve";
+        var reserve = status === "reserve";
+        [fields.shift_type, fields.location].forEach(function (field) {
+            if (reserve) field.value = "";
+            field.disabled = !status || reserve;
+            field.closest("label").hidden = field.disabled;
+        });
         fields.location.required = status === "other_work";
-        var shiftHint = fields.shift_type.required ? "обязательно" : "можно уточнить позже";
         var locationHint = fields.location.required ? "обязательно" : "по желанию";
-        recordDutyForm.querySelector("[data-duty-shift-hint]").textContent = status ? shiftHint : "";
-        recordDutyForm.querySelector("[data-duty-location-hint]").textContent = status ? locationHint : "";
+        recordDutyForm.querySelector("[data-duty-shift-hint]").textContent = fields.shift_type.disabled ? "" : "можно уточнить позже";
+        recordDutyForm.querySelector("[data-duty-location-hint]").textContent = fields.location.disabled ? "" : locationHint;
         var prompt = "";
         if (!status) prompt = "Выберите состояние для перевода.";
-        else if (fields.shift_type.required && !fields.shift_type.value) prompt = "Укажите смену для резерва.";
         else if (fields.location.required && !fields.location.value.trim()) prompt = "Укажите, где и чем занят сотрудник.";
         if (recordDutyPrompt.textContent !== prompt) recordDutyPrompt.textContent = prompt;
         recordDutyPrompt.hidden = !prompt;
@@ -1133,7 +1159,7 @@
         var date = recordAssignment.querySelector("time");
         date.dateTime = state.plan.work_date;
         date.textContent = state.plan.work_date_label || state.plan.work_date;
-        recordAssignment.querySelector("[data-record-posting]").textContent = assignmentLabel || "Свободен";
+        recordAssignment.querySelector("[data-record-posting]").textContent = assignmentLabel || (employee.is_reserve ? "Резерв" : "Свободен");
         recordAssignment.querySelector("[data-record-brigade]").textContent = employee.brigade_label || "Не указана";
         var rotation = textValue(employee.rotation_label).trim();
         if (rotation.toLocaleLowerCase("ru") === textValue(employee.brigade_label).trim().toLocaleLowerCase("ru")) rotation = "";
@@ -1628,6 +1654,7 @@
             }
         }
         var positionLabel = employeeMeta(employee) || "Сотрудник";
+        if (employee.is_reserve) positionLabel = "Резерв · " + positionLabel;
         var position = createElement("small", "", positionLabel);
         position.title = positionLabel;
         main.appendChild(position);
@@ -1846,6 +1873,7 @@
         if (!candidateList || !currentSlot) return;
         var query = normalizeSearch(candidateSearchInput && candidateSearchInput.value);
         var visibleEmployees = candidateEmployees.filter(employeeMatchesBrigade);
+        var reserves = new Set(visibleEmployees.filter(availableReserve));
         var factualOnly = new Set();
         state.factual_candidates.filter(employeeMatchesBrigade).forEach(function (employee) {
             if (choicesForCrewPosition(employee, currentSlot.position).length) {
@@ -1859,6 +1887,9 @@
         var candidates = rankedEmployeeMatches(visibleEmployees, query).map(function (match) {
             return match.employee;
         });
+        if (reserves.size && seatOccupant(currentSlot)) {
+            candidates.sort((a, b) => Number(reserves.has(b)) - Number(reserves.has(a)));
+        }
         candidateList.replaceChildren();
         if (candidateCount) {
             candidateCount.textContent = query
@@ -1874,7 +1905,8 @@
             var main = createElement("span", "deputy-employee-main");
             main.appendChild(createElement("strong", "", employeeName(employee)));
             var detail = employee.busy_reason || employee.assigned_label || employeeMeta(employee) || "Сотрудник";
-            if (phone?.active && !button.disabled && !employee.assigned_label && !employee.busy_reason &&
+            if (reserves.has(employee)) detail = "Резерв · " + detail;
+            else if (phone?.active && !button.disabled && !employee.assigned_label && !employee.busy_reason &&
                     state.employees.includes(employee)) detail = "Свободен · " + detail;
             main.appendChild(createElement("small", "", detail));
             appendEmployeeBadges(main, employee);
@@ -1997,6 +2029,47 @@
             return true;
         });
         return matched;
+    }
+
+    function openRequestedReplacement() {
+        // The app contract can still be checking the server when this page first renders.
+        if (!/^#reserve-/.test(location.hash) || !contractAllowsMutation()) return;
+        var url = new URL(location.href);
+        var params = url.searchParams;
+        var candidate = /^#reserve-([1-9][0-9]*)$/.exec(url.hash);
+        var equipment = params.get("replace_equipment");
+        var shift = params.get("replace_shift");
+        var person = params.get("replace_person");
+        var date = params.get("replace_date");
+        var keys = ["replace_equipment", "replace_shift", "replace_person", "replace_date"];
+        var unique = keys.every(key => params.getAll(key).length === 1);
+        keys.forEach(key => params.delete(key));
+        history.replaceState(history.state, "", url.pathname + url.search);
+
+        if (!candidate || !unique || !["day", "night"].includes(shift)
+                || !currentWatchBoard() || date !== state.plan.work_date
+                || params.has("housing") || params.has("plan") || params.has("return_for")
+                || (params.has("role") && params.get("role") !== state.role.code)
+                || (params.has("date") && params.get("date") !== date)
+                || !planEditable() || !seatConfirmDialog) {
+            showNotice("Откройте подбор замены заново в действующей расстановке своей вахты.");
+            return;
+        }
+        if (saving || categoryRequest || pickedSeat || dragPayload || currentQuery() || document.querySelector("dialog[open]")) return;
+        // Never pass a vacant seat to requestSeatChange. On desktop that would assign immediately.
+        var target = findSlot(equipment, shift, "primary");
+        if (!target?.slot.employee?.id || textValue(target.slot.employee.id) !== person
+                || !inDeputyRoster(target.slot.employee) || target.slot.reported_name) {
+            showNotice("Состав экипажа изменился. Выберите выбывшего сотрудника заново.");
+            return;
+        }
+        var employee = state.employees.find(item => textValue(item.id) === candidate[1]);
+        if (!employee || !availableReserve(employee) || !employeeMatchesBrigade(employee)
+                || !employeeCanFillPosition(employee, "primary")) {
+            showNotice("Сотрудник недоступен для этой подмены. Выберите другого сотрудника.");
+            return;
+        }
+        requestSeatChange({employee: employee, source: null}, target);
     }
 
     function reportedOccupant(slot) {
@@ -2369,6 +2442,10 @@
         if (source && source.move_reported) body.move_reported = true;
         if (source && source.source_equipment_id) body.source_equipment_id = source.source_equipment_id;
         if (source && source.source_shift_type) body.source_shift_type = source.source_shift_type;
+        if (source?.replace_person) {
+            body.replace_person = source.replace_person;
+            body.replace_date = source.replace_date;
+        }
         var focusedControl = document.activeElement;
         var hadBoardFocus = Boolean(focusedControl && board && board.contains(focusedControl));
         try {
@@ -2422,8 +2499,8 @@
                 work_date: selection.workDate,
                 employee_id: Number(selection.employeeId),
                 status: fields.get("status"),
-                shift_type: fields.get("shift_type"),
-                location: fields.get("location")
+                shift_type: fields.get("shift_type") || "",
+                location: fields.get("location") || ""
             });
             closeDialog(recordDialog);
             applyPayload(payload, true);
@@ -3278,6 +3355,7 @@
         updateSeatTargets();
         updatePublishButton();
         updateTemporaryTransferButton();
+        if (allowed) openRequestedReplacement();
     }
 
     window.addEventListener(
@@ -3295,6 +3373,7 @@
 
     updateAutosave("saved", savedPlacementLabel());
     renderAll();
+    openRequestedReplacement();
 
     var requestedPerson = /^#pick-([1-9][0-9]*)$/.exec(location.hash);
     if (requestedPerson && peopleSearch && !new URL(location.href).searchParams.has("plan")) {

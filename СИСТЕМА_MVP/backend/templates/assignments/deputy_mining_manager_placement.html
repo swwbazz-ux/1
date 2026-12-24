@@ -441,7 +441,7 @@
     <form class="deputy-record-duty deputy-record-form" data-record-duty data-record-duty-form hidden>
         <fieldset class="deputy-duty-options">
             <legend>Перевод в раздел «Без техники»</legend>
-            <label><input type="radio" name="status" value="reserve" required><span><strong>Резерв</strong><small>На выбранную смену</small></span></label>
+            <label><input type="radio" name="status" value="reserve" required><span><strong>Резерв</strong><small>До выхода на работу</small></span></label>
             <label><input type="radio" name="status" value="other_work" required><span><strong>Работа без техники</strong><small>На производственные сутки</small></span></label>
             <label><input type="radio" name="status" value="suspended" required><span><strong>Отстранён от управления</strong><small>До подтверждения возврата</small></span></label>
         </fieldset>
@@ -559,11 +559,11 @@
 {% else %}
     {{ planning_payload|json_script:"deputy-planning-data" }}
 {% endif %}
-<script src="{% static 'js/deputy-people-search.js' %}?v=12" defer></script>
+<script src="{% static 'js/deputy-people-search.js' %}?v=13" defer></script>
 <script src="{% static 'js/deputy-placement-phone.js' %}?v=3" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
 <script src="{% static 'js/deputy-secondary-crew.js' %}?v=3" defer></script>
-<script src="{% static 'js/deputy-crew-image.js' %}?v=1" defer></script>
-<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261224-crew-access" defer></script>
+<script src="{% static 'js/deputy-crew-image.js' %}?v=2" defer></script>
+<script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261224-reserve" defer></script>
 <script src="{% static 'js/deputy-mining-manager-pwa-v1.js' %}" defer></script>
 {% endblock %}

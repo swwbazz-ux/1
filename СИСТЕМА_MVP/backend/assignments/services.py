@@ -30,12 +30,11 @@ from users.work_profiles import (
     eligible_employee_ids_for_work_role, employee_has_effective_access_role, legacy_work_category_for_specialization,
 )
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, SECONDARY_SEATS, is_tractor, legacy_haul_profile
-from .off_equipment import blocked_off_equipment_ids, clear_assigned_reserves, validate_off_equipment_assignment
+from .off_equipment import blocked_off_equipment_ids, clear_assigned_reserves, off_equipment_on, validate_off_equipment_assignment
 
 from .complex_transfer import invalidate_complex_transfer
 from .models import (
     AssignmentStatus,
-    CrewOffEquipment,
     CrewPlan,
     CrewPlanSlot,
     CrewPlanStatus,
@@ -788,6 +787,7 @@ def update_crew_draft_slot(
     specialization_id=None,
     watch_edit_until=None,
     allow_preparation=False,
+    reserve_replacement=None,
 ):
     if specialization_id is not None and (not employee or reported_source is not None):
         raise ValidationError('Выберите сотрудника для сохранения специализации.')
@@ -831,6 +831,12 @@ def update_crew_draft_slot(
         raise ValidationError('Слот техники не найден в черновике.', code='slot_not_found') from error
 
     employee = _crew_plan_employee(employee)
+    if reserve_replacement is not None:
+        from .reserve import validate_replacement
+        validate_replacement(
+            locked_plan, target_slot, employee, reserve_replacement, position=position,
+            manual_override=allow_factual or reported_source is not None or specialization_id is not None,
+        )
     if employee:
         employee = (
             Employee.objects.select_for_update(of=('self',))
@@ -1551,10 +1557,9 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             (slot.equipment_id, slot.shift_type, slot.employee_id, slot.secondary_employee_id, slot.reported_employee_id)
             for slot in slots
         }
-        if published_crew == draft_crew and not CrewOffEquipment.objects.filter(
-            work_date=work_date, employee_id__in=active_targets if occupied_ids else set(),
-            status=OffEquipmentStatus.RESERVE,
-        ).exists():
+        if published_crew == draft_crew and not off_equipment_on(
+            work_date, employee_ids=active_targets if occupied_ids else set(),
+        ).filter(status=OffEquipmentStatus.RESERVE).exists():
             _prepare_crew_access(current_published_plan, role, actor)
             return current_published_plan
 

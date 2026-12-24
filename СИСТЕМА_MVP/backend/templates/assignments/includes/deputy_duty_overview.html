@@ -19,6 +19,10 @@
         {% endfor %}
     </nav>
     <div class="duty-panel">
+        <p class="duty-request-error" data-duty-request-error role="alert" hidden></p>
+        {% if reserve_board %}
+        {% include 'assignments/includes/deputy_reserve.html' %}
+        {% else %}
         <form class="duty-toolbar" method="get" action="{{ duty_url }}" data-duty-filters>
             {% if housing %}<input type="hidden" name="housing" value="{{ housing.pk }}">{% endif %}
             <label class="duty-field">Поиск сотрудника
@@ -32,7 +36,6 @@
             <button type="submit" class="admin-button admin-button-secondary duty-find">Найти</button>
             <a class="duty-reset" data-duty-reset href="{{ duty_url }}{% if housing %}?housing={{ housing.pk }}{% endif %}"{% if not query and not active_profession and active_filter == 'all' %} hidden{% endif %}>Сбросить фильтры</a>
         </form>
-        <p class="duty-request-error" data-duty-request-error role="alert" hidden></p>
         <div class="duty-results" data-duty-results>
             {% if error %}<p class="duty-feedback is-error" role="alert">{{ error }}</p>{% endif %}
             {% for message in messages %}<p class="duty-feedback" role="status">{{ message }}</p>{% endfor %}
@@ -48,7 +51,7 @@
                     {% if row.editable %}<details{% if row.employee.pk|stringformat:"s" == editing_employee_id %} open{% endif %}><summary class="duty-row-head">{% else %}<div class="duty-row-head">{% endif %}
                         <span class="duty-person">{% if row.unconfirmed and housing.state == 'draft' %}<button type="button" class="arrival-name" data-arrival-person="{{ row.employee.pk }}" data-arrival-revision="{{ housing.revision }}" data-arrival-job="{{ row.profession }}" data-arrival-number="{{ row.employee.personnel_number|default:'' }}" data-declined="{{ row.declined|yesno:'1,0' }}">{{ row.employee.full_name }}</button>{% else %}<strong>{{ row.employee.full_name }}</strong>{% endif %}{% newcomer row.employee.pk %}<small>{{ row.profession|default:"Должность не указана" }}{% if row.employee.personnel_number %} · Таб. {{ row.employee.personnel_number }}{% endif %}</small>{% if row.declined %}<small>Не заезжает</small>{% elif row.unconfirmed %}<small class="arrival-label">Нет в списке заезда</small>{% endif %}{% if row.outside_roster and not housing %}<small class="duty-outside">Вне списка суток</small>{% endif %}</span>
                         <span class="duty-badge duty-{{ row.status }}"><svg aria-hidden="true"><use href="{{ duty_icons }}#{{ row.status }}"/></svg>{{ row.label }}</span>
-                        <span class="duty-shift">{% if row.shift %}{{ row.shift_label }}{% else %}Смена не указана{% endif %}{% if row.entry.location %}<small>{{ row.entry.location }}</small>{% endif %}</span>
+                        <span class="duty-shift"{% if row.status == 'reserve' %} aria-hidden="true"{% endif %}>{% if row.status != 'reserve' %}{% if row.shift %}{{ row.shift_label }}{% else %}Смена не указана{% endif %}{% if row.entry.location %}<small>{{ row.entry.location }}</small>{% endif %}{% endif %}</span>
                         {% if row.editable %}<span class="duty-edit"><svg aria-hidden="true"><use href="{{ duty_icons }}#edit"/></svg>{% if row.entry %}Изменить статус{% else %}Указать статус{% endif %}</span></summary>
                         <div class="duty-editor">
                             <form method="post" class="duty-edit-form">
@@ -59,10 +62,10 @@
                                 <label class="duty-field">Состояние<select name="status" required>
                                     <option value="">Выберите состояние</option>{% for value,label in row.choices %}<option value="{{ value }}"{% if value == row.form_status %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                 </select></label>
-                                <label class="duty-field">Смена<select name="shift_type">
+                                <label class="duty-field" data-duty-work{% if row.form_status == 'reserve' %} hidden{% endif %}>Смена<select name="shift_type"{% if row.form_status == 'reserve' %} disabled{% endif %}>
                                     <option value="">Требует уточнения</option>{% for value,label in shift_choices %}<option value="{{ value }}"{% if value == row.form_shift %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                 </select></label>
-                                <label class="duty-field">Где и чем занят<input name="location" value="{{ row.form_location }}" maxlength="180" placeholder="Например, помогает слесарям"></label>
+                                <label class="duty-field" data-duty-work{% if row.form_status == 'reserve' %} hidden{% endif %}>Где и чем занят<input name="location" value="{{ row.form_location }}" maxlength="180" placeholder="Например, помогает слесарям"{% if row.form_status == 'reserve' %} disabled{% endif %}></label>
                                 <button type="submit" class="admin-button admin-button-primary">Опубликовать статус</button>
                             </form>
                             {% if row.entry %}
@@ -87,5 +90,6 @@
             </div>
             {% endif %}
         </div>
+        {% endif %}
     </div>
 </section>

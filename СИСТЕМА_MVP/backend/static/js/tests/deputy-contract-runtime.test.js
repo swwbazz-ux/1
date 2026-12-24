@@ -108,10 +108,11 @@ function matchesSelector(element, selector) {
         return element.getAttribute("id") === selector.slice(1);
     }
     const attributeMatch = selector.match(
-        /^(?:([a-zA-Z0-9_-]+))?\[([a-zA-Z0-9_-]+)(?:=['"]([^'"]*)['"])?\]$/
+        /^(?:([a-zA-Z0-9_-]+))?\[([a-zA-Z0-9_-]+)(?:=(?:['"]([^'"]*)['"]|([a-zA-Z0-9_-]+)))?\]$/
     );
     if (attributeMatch) {
-        const [, tagName, attributeName, attributeValue] = attributeMatch;
+        const [, tagName, attributeName, quoted, unquoted] = attributeMatch;
+        const attributeValue = quoted ?? unquoted;
         if (
             tagName
             && element.nodeName.toLowerCase() !== tagName.toLowerCase()
@@ -402,6 +403,11 @@ function createDeputyRuntime(options = {}) {
     }
     const root = appendRootNode(document, "data-deputy-planning-root", "main");
     appendDataNode(document, options.payload || planningPayload());
+    if (options.currentDate) {
+        const nav = root.appendChild(new ElementStub("nav", {"data-category-nav": ""}));
+        nav.dataset.currentDate = options.currentDate;
+    }
+    options.setupDocument?.(document);
 
     const searchInput = new ElementStub("input", {"data-planning-search": ""});
     const employeePool = new ElementStub("section", {"data-employee-pool-drop": ""});
@@ -482,7 +488,7 @@ function createDeputyRuntime(options = {}) {
         innerWidth: 1280,
         innerHeight: 720,
         fetch: fetchStub,
-        location: {href: "https://localhost/deputy-mining-manager/", hash: "", reload() {}},
+        location: new URL(options.href || "https://localhost/deputy-mining-manager/"),
         getComputedStyle() {
             return {getPropertyValue() { return ""; }};
         },
@@ -500,6 +506,7 @@ function createDeputyRuntime(options = {}) {
         "    window.__deputyContractTestHooks = {"
             + " postJson: postJson,"
             + " saveSlot: saveSlot,"
+            + " prepareRecordDuty: prepareRecordDuty,"
             + " planEditable: planEditable"
             + " };\n"
             + "    updateAutosave(\"saved\", savedPlacementLabel());\n    renderAll();"
@@ -515,6 +522,10 @@ function createDeputyRuntime(options = {}) {
             window,
             document,
             location: window.location,
+            history: {replaceState(_state, _title, url) {
+                window.location.href = new URL(url, window.location.href).href;
+            }},
+            FormData: options.FormData,
             navigator: {},
             console,
             URL,
@@ -1093,6 +1104,191 @@ test("phone candidate search previews a night transfer and cancel discards the p
     confirmation.querySelector("[data-seat-confirm-submit]").dispatchEvent({type: "click"});
     assert.equal(fetchCalls.length, 0);
     assert.equal(board.querySelector('[data-seat-key="day:primary"]').getAttribute("data-search-employee"), "101");
+});
+
+const reserveDay = "2026-07-26";
+const reserveLink = "https://localhost/deputy-mining-manager/?role=driver"
+    + "&replace_equipment=501&replace_shift=day&replace_person=101&replace_date=" + reserveDay + "#reserve-105";
+
+function reservePayload() {
+    const payload = planningPayload({assigned: true});
+    payload.plan.work_date = reserveDay;
+    payload.brigades = ["1", "2"];
+    payload.rows[0].slots[0].employee.in_deputy_watch = true;
+    payload.employees = [
+        {id: 102, full_name: "Антонов Михаил", in_deputy_watch: true},
+        {id: 103, full_name: "Другая Вахта", is_reserve: true, in_deputy_watch: false},
+        {id: 104, full_name: "Только Помощник", is_reserve: true, in_deputy_watch: true, eligible_positions: ["secondary"]},
+        {id: 105, full_name: "Яковлев Антон", is_reserve: true, in_deputy_watch: true, position_label: "Водитель"},
+    ];
+    return payload;
+}
+
+test("replacement puts eligible reserves first and keeps the watch, job and name filters", () => {
+    for (const phone of [undefined, phoneStub()]) {
+        const {board, candidates, confirmation, fetchCalls} = createDeputyRuntime({
+            payload: reservePayload(), locked: false, phone, currentDate: reserveDay,
+        });
+        board.querySelector(".deputy-slot-edit").dispatchEvent({type: "click"});
+        const people = () => candidates.querySelectorAll(".deputy-candidate");
+        assert.deepEqual(people().map(button => button.querySelector("strong").textContent),
+            ["Яковлев Антон", "Антонов Михаил", "Иванов Иван"]);
+        assert.equal(people()[0].querySelector("small").textContent, "Резерв · Водитель");
+        const search = candidates.querySelector("[data-candidate-search]");
+        search.value = "антонов";
+        search.dispatchEvent({type: "input"});
+        assert.equal(people().length, 1);
+        assert.equal(people()[0].querySelector("strong").textContent, "Антонов Михаил");
+        search.value = "";
+        search.dispatchEvent({type: "input"});
+        people()[0].dispatchEvent({type: "click"});
+        assert.equal(confirmation.open, true);
+        confirmation.querySelector("[data-seat-confirm-cancel]").dispatchEvent({type: "click"});
+        assert.equal(fetchCalls.length, 0);
+    }
+});
+
+test("reserve links wait for app readiness, show both people and cancel without changing the crew", () => {
+    const runtime = createDeputyRuntime({payload: reservePayload(), currentDate: reserveDay, href: reserveLink});
+    const {board, confirmation, fetchCalls, window} = runtime;
+    assert.equal(confirmation.open, false);
+    runtime.setLocked(false);
+    window.dispatchEvent({type: "app-pwa-contract-state"});
+    assert.equal(confirmation.open, true);
+    const outcomes = confirmation.querySelectorAll(".deputy-seat-outcome");
+    assert.deepEqual(outcomes.map(row => row.querySelector("strong").textContent), ["Яковлев Антон", "Иванов Иван"]);
+    assert.match(outcomes[0].querySelector("span").textContent, /501.*День.*Водител/);
+    assert.match(confirmation.querySelector(".deputy-seat-write-note").textContent, /черновике.*останется в резерве/);
+    assert.equal(window.location.href, reserveLink.split("&replace_")[0]);
+    confirmation.querySelector("[data-seat-confirm-cancel]").dispatchEvent({type: "click"});
+    confirmation.querySelector("[data-seat-confirm-submit]").dispatchEvent({type: "click"});
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(board.querySelector('[data-seat-key="day:primary"]').getAttribute("data-search-employee"), "101");
+});
+
+test("manual confirmation of a night replacement posts exactly one guarded draft change", async () => {
+    const payload = reservePayload();
+    const [day, night] = payload.rows[0].slots;
+    night.employee = day.employee;
+    day.employee = null;
+    const {confirmation, fetchCalls} = createDeputyRuntime({
+        payload, locked: false, currentDate: reserveDay, phone: phoneStub(),
+        href: reserveLink.replace("shift=day", "shift=night"),
+    });
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(confirmation.open, true);
+    const submit = confirmation.querySelector("[data-seat-confirm-submit]");
+    submit.dispatchEvent({type: "click"});
+    submit.dispatchEvent({type: "click"});
+    await flushPromises();
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, payload.endpoints.slot);
+    assert.deepEqual(JSON.parse(fetchCalls[0].init.body), {
+        plan_id: 7, expected_version: 1, equipment_id: 501, shift_type: "night", employee_id: 105,
+        position: "primary", replace_person: 101, replace_date: reserveDay,
+    });
+});
+
+test("an extension expiring while the reserve confirmation is open blocks the draft change", () => {
+    const payload = reservePayload();
+    const deadline = "2026-07-27T07:00:00+10:00";
+    let now = Date.parse(deadline) - 1000;
+    Object.assign(payload.employees[3], {
+        in_deputy_watch: false, extension_until: "26.07.2026", extension_expires_at: deadline,
+    });
+    const {confirmation, fetchCalls} = createDeputyRuntime({
+        payload, locked: false, currentDate: reserveDay, href: reserveLink, Date: {now: () => now, parse: Date.parse},
+    });
+    assert.equal(confirmation.open, true);
+    now += 1000;
+    confirmation.querySelector("[data-seat-confirm-submit]").dispatchEvent({type: "click"});
+    assert.equal(fetchCalls.length, 0);
+});
+
+test("employee transfer clears and hides shift and work on reserve, preserving the removal warning", async () => {
+    const payload = reservePayload();
+    payload.endpoints.off_equipment_transfer = "/deputy-mining-manager/off-equipment/transfer/";
+    let form, removal, submit;
+    const runtime = createDeputyRuntime({
+        payload, locked: false,
+        setupDocument(document) {
+            form = appendRootNode(document, "data-record-duty-form", "form");
+            form.reset = () => {};
+            form.elements = {status: {value: ""}};
+            for (const name of ["shift_type", "location"]) {
+                const label = form.appendChild(new ElementStub("label"));
+                const field = label.appendChild(new ElementStub(name === "location" ? "input" : "select"));
+                field.closest = () => label;
+                form.elements[name] = field;
+            }
+            appendRootNode(document, "data-record-duty-prompt");
+            appendRootNode(document, "data-record-duty-error");
+            removal = appendRootNode(document, "data-record-duty-removal");
+            form.appendChild(new ElementStub("small", {"data-duty-shift-hint": ""}));
+            form.appendChild(new ElementStub("small", {"data-duty-location-hint": ""}));
+            submit = form.appendChild(new ElementStub("button", {type: "submit"}));
+        },
+        FormData: class {
+            constructor(node) { this.fields = node.elements; }
+            get(name) { return this.fields[name].disabled ? null : this.fields[name].value; }
+        },
+    });
+    runtime.hooks.prepareRecordDuty(101, "day");
+    const setStatus = value => {
+        form.elements.status.value = value;
+        form.dispatchEvent({type: "input"});
+    };
+    setStatus("other_work");
+    assert.equal(submit.disabled, true);
+    assert.equal(form.elements.shift_type.value, "day");
+    form.elements.location.value = "Мастерская";
+    setStatus("reserve");
+    for (const field of [form.elements.shift_type, form.elements.location]) {
+        assert.equal(field.parentNode.hidden, true);
+        assert.equal(field.disabled, true);
+        assert.equal(field.value, "");
+    }
+    assert.equal(removal.hidden, false);
+    assert.equal(submit.disabled, false);
+    setStatus("other_work");
+    assert.equal(form.elements.location.parentNode.hidden, false);
+    assert.equal(submit.disabled, true);
+    setStatus("reserve");
+    form.dispatchEvent({type: "submit", preventDefault() {}});
+    await flushPromises();
+    assert.equal(runtime.fetchCalls.length, 1);
+    assert.deepEqual(JSON.parse(runtime.fetchCalls[0].init.body), {
+        plan_id: 7, expected_plan_version: 1, work_date: reserveDay,
+        employee_id: 101, status: "reserve", shift_type: "", location: "",
+    });
+});
+
+test("stale, unavailable or mismatched reserve links never assign to a vacant or different seat", () => {
+    const scenarios = [
+        options => {options.currentDate = "2026-07-27";},
+        options => {options.payload.plan.work_date = "2026-07-27";},
+        options => {options.payload.plan.housing_preparation = 7;},
+        options => {options.payload.plan.watch_read_only = true;},
+        options => {options.payload.plan.editable = false;},
+        options => {options.payload.rows[0].slots[0].employee = null;},
+        options => {options.payload.rows[0].slots[0].employee.in_deputy_watch = false;},
+        options => {options.payload.rows[0].slots[0].reported_name = "Фактический работник";},
+        options => {options.payload.employees[3].busy = true;},
+        options => {options.href = reserveLink.replace("person=101", "person=102");},
+        options => {options.href = reserveLink.replace("shift=day", "shift=night");},
+        options => {options.href = reserveLink.replace("equipment=501", "equipment=999");},
+        options => {options.href = reserveLink.replace("#reserve", "&replace_person=101#reserve");},
+        options => {options.href = reserveLink.replace("#reserve", "&date=2026-07-27#reserve");},
+        options => {options.href = reserveLink.replace("role=driver", "role=crew_bus");},
+        ...[102, 103, 104, 999].map(id => options => {options.href = reserveLink.replace("105", id);}),
+    ];
+    for (const change of scenarios) {
+        const options = {payload: reservePayload(), locked: false, currentDate: reserveDay, href: reserveLink};
+        change(options);
+        const {confirmation, fetchCalls} = createDeputyRuntime(options);
+        assert.equal(confirmation.open, false, options.href);
+        assert.equal(fetchCalls.length, 0, options.href);
+    }
 });
 
 function otherSpecializationPicker({phone, occupied = false, missing = false} = {}) {

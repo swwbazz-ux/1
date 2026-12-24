@@ -5,7 +5,8 @@
 {% block extra_head %}
 {% include "includes/deputy_mining_manager_pwa_head.html" %}
 <link rel="stylesheet" href="{% static 'css/deputy-mining-manager-v3.css' %}?v=20261214-icons">
-<link rel="stylesheet" href="{% static 'css/deputy-duty-overview.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'css/deputy-duty-overview.css' %}?v=5">
+{% if not housing %}<link rel="stylesheet" href="{% static 'css/deputy-reserve.css' %}?v=1">{% endif %}
 {% include "users/includes/newcomer_assets.html" only %}
 {% endblock %}
 
@@ -42,5 +43,9 @@
 </div>
 <script src="{% static 'js/deputy-mining-manager-v3.js' %}?v=20261128-employee-duty" defer></script>
 <script src="{% static 'js/deputy-arrival.js' %}?v=1" defer></script>
-<script src="{% static 'js/deputy-duty-overview.js' %}?v=20261213" defer></script>
+{% if not housing %}
+<script src="{% static 'js/deputy-crew-image.js' %}?v=2" defer></script>
+<script src="{% static 'js/deputy-reserve.js' %}?v=1" defer></script>
+{% endif %}
+<script src="{% static 'js/deputy-duty-overview.js' %}?v=20261224" defer></script>
 {% endblock %}

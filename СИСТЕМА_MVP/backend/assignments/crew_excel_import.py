@@ -251,6 +251,9 @@ def _read_exported_crew_excel(sheet, *, compact):
         number, label, *assignments = [_text(cell.value) for cell in cells]
         if type_column == 'A':
             label, number = number, label
+        if compact and label == 'Резерв' and not number and not any(assignments):
+            # Весь следующий раздел содержит только профессии и фамилии для печати.
+            break
         if not number and not any(assignments) and not (compact and label):
             break
         if row_number >= MAX_ROWS + start:

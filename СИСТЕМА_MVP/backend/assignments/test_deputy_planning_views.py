@@ -1317,7 +1317,8 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(people[self.driver.pk]['places'][0]['shift'], 'day')
         self.assertEqual(people[reserve.pk]['newcomer'], 'Первая вахта')
         self.assertEqual(people[reserve.pk]['off_equipment'], 'Резерв')
-        self.assertEqual(people[reserve.pk]['off_equipment_shift'], 'night')
+        self.assertTrue(people[reserve.pk]['is_reserve'])
+        self.assertEqual(people[reserve.pk]['off_equipment_shift'], '')
         self.assertEqual(people[reserve.pk]['places'], [])
         self.assertEqual(people[reserve.pk]['newcomer_group'], 'waiting')
         self.assertFalse(CrewPlan.objects.exists())
@@ -1896,7 +1897,9 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(changes[worker.pk]['shift_label'], 'День')
         overview = self.client.get(reverse('deputy_off_equipment'), {'q': worker.personnel_number})
         row, = [item for item in overview.context['rows'] if item['employee'].pk == worker.pk]
-        self.assertEqual(row['shift'], 'day')
+        # The timetable and the old record keep their own shift. Standby has no shift.
+        self.assertEqual(row['shift'], '')
+        self.assertEqual(row['shift_label'], '')
         self.assertEqual(row['entry'].shift_type, 'night')
 
     def test_people_search_finds_off_equipment_without_changing_assignability(self):

@@ -325,6 +325,9 @@ window.deputyPeopleSearch = function (ui) {
             if (place) {
                 machine.textContent = ui.categoryLabel(place.role) + (place.number ? " · № " + place.number : "");
                 if (place.position === "secondary") detail = place.role === "excavator_operator" ? "Помощник машиниста" : "Стажёр";
+            } else if (person.is_reserve) {
+                machine.textContent = person.off_equipment;
+                detail = person.position_label;
             } else if (person.needs_specialization) {
                 machine.textContent = "Уточнить специализацию";
                 detail = person.position_label;
@@ -343,7 +346,8 @@ window.deputyPeopleSearch = function (ui) {
             const shift = document.createElement("span");
             const code = place ? place.shift : person.off_equipment_shift;
             shift.dataset.shift = code || "";
-            shift.textContent = code === "day" ? "День" : code === "night" ? "Ночь" : "Не указана";
+            shift.textContent = person.is_reserve && !place ? "" :
+                code === "day" ? "День" : code === "night" ? "Ночь" : "Не указана";
             row.append(name, badge, machine, shift);
             row.addEventListener("click", () => {
                 dialog.close();

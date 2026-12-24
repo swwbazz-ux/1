@@ -33,25 +33,27 @@ def off_equipment_workers(work_date, entry_ids, *, assigned_employee_id=None):
     )
 
 
-def off_equipment_on(work_date, *, employee_ids=None):
+def off_equipment_on(work_date, *, employee_ids=None, include_reserve=True):
     latest = CrewOffEquipment.objects.filter(
         employee_id=OuterRef('employee_id'), work_date__lte=work_date,
     ).order_by('-work_date').values('pk')[:1]
-    entries = CrewOffEquipment.objects.filter(pk=Subquery(latest)).filter(
-        Q(work_date=work_date) | Q(status=OffEquipmentStatus.SUSPENDED),
-    ).exclude(status=OffEquipmentStatus.CLEARED)
+    entries = CrewOffEquipment.objects.filter(pk=Subquery(latest))
     if employee_ids is not None:
         entries = entries.filter(employee_id__in=employee_ids)
-    return entries
+    valid = Q(work_date=work_date, status=OffEquipmentStatus.OTHER_WORK) | Q(status=OffEquipmentStatus.SUSPENDED)
+    if include_reserve:
+        from .reserve_period import reserve_ids_on
+        valid |= Q(status=OffEquipmentStatus.RESERVE, pk__in=reserve_ids_on(entries, work_date))
+    return entries.filter(valid)
 
 
 def blocked_off_equipment_ids(work_date):
-    return set(off_equipment_on(work_date).filter(status__in=BLOCKING_STATUSES).values_list('employee_id', flat=True))
+    return set(off_equipment_on(work_date, include_reserve=False).values_list('employee_id', flat=True))
 
 
 def validate_off_equipment_assignment(work_date, employee_ids):
     blocked = (
-        off_equipment_on(work_date, employee_ids=employee_ids)
+        off_equipment_on(work_date, employee_ids=employee_ids, include_reserve=False)
         .filter(status__in=BLOCKING_STATUSES).select_related('employee').order_by('employee_id').first()
     )
     if blocked:
@@ -100,6 +102,16 @@ def publish_off_equipment(*, employee_id, work_date, status, shift_type, locatio
         raise ValidationError('Сначала снимите сотрудника с техники и опубликуйте расстановку.')
     if status == OffEquipmentStatus.CLEARED and not previous:
         return
+    if status == OffEquipmentStatus.RESERVE:
+        from .reserve import validate_carried_seats
+        from .reserve_period import reserve_snapshot
+        if EmployeeShift.objects.filter(employee=employee, closed_at__isnull=True).exists():
+            raise ValidationError('У сотрудника открыта смена. Сначала завершите её.')
+        validate_carried_seats(work_date, employee.pk)
+        shift_type = location = ''
+        if previous and previous.status == OffEquipmentStatus.RESERVE and not previous.shift_type and not previous.location:
+            return
+        snapshot = reserve_snapshot(employee, work_date)
     if previous and previous.work_date == work_date and (
         previous.status, previous.shift_type, previous.location
     ) == (status, shift_type, location):
@@ -113,6 +125,8 @@ def publish_off_equipment(*, employee_id, work_date, status, shift_type, locatio
         action_code='crew_off_equipment_published', object_type='CrewOffEquipment', object_id=str(entry.pk),
         object_repr=str(employee), old_value=previous.get_status_display() if previous else '',
         new_value=entry.get_status_display(),
+        undo_payload=({'reserve': {**snapshot, 'version': entry.updated_at.isoformat()}}
+                      if status == OffEquipmentStatus.RESERVE else {}),
     )
     bump_operational_state(
         'CrewOffEquipment:published', event_type='personnel_assignment_changed',
@@ -121,6 +135,13 @@ def publish_off_equipment(*, employee_id, work_date, status, shift_type, locatio
 
 
 def clear_assigned_reserves(work_date, employee_ids, actor):
-    CrewOffEquipment.objects.filter(
-        work_date=work_date, employee_id__in=employee_ids, status=OffEquipmentStatus.RESERVE,
-    ).update(status=OffEquipmentStatus.CLEARED, shift_type='', location='', updated_by=actor, updated_at=timezone.now())
+    # Publication already holds employee locks. Never overwrite the previous day's history.
+    reserves = off_equipment_on(work_date, employee_ids=employee_ids).filter(status=OffEquipmentStatus.RESERVE)
+    carried = list(reserves.filter(work_date__lt=work_date).values_list('employee_id', flat=True))
+    reserves.filter(work_date=work_date).update(
+        status=OffEquipmentStatus.CLEARED, shift_type='', location='', updated_by=actor, updated_at=timezone.now(),
+    )
+    CrewOffEquipment.objects.bulk_create([
+        CrewOffEquipment(work_date=work_date, employee_id=pk, status=OffEquipmentStatus.CLEARED, updated_by=actor)
+        for pk in carried
+    ])

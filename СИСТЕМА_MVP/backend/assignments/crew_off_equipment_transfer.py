@@ -6,7 +6,7 @@ from django.db import transaction
 from shifts.models import EmployeeShift
 from users.models import Employee
 
-from .models import CrewPlanSlot, CrewPlanStatus
+from .models import CrewPlanSlot, CrewPlanStatus, OffEquipmentStatus
 from .off_equipment import off_equipment_on, publish_off_equipment
 from .services import (
     _crew_plan_instance,
@@ -94,7 +94,8 @@ def transfer_off_equipment(
         plan, _ = get_or_create_crew_draft(role=plan.role, work_date=work_date, actor=actor)
         slots = list(plan.slots.select_for_update().order_by('equipment_id', 'shift_type'))
 
-    if _set_occupants(slots, edited_draft) or not was_published:
+    free_to_reserve = not belongs_to_crew and status == OffEquipmentStatus.RESERVE
+    if _set_occupants(slots, edited_draft) or (not was_published and not free_to_reserve):
         plan.version += 1
         plan.updated_by = actor
         plan.save(update_fields=['version', 'updated_by', 'updated_at'])

@@ -10,7 +10,7 @@ from users.work_profiles import active_specializations_for_positions, effective_
 
 from .crew_categories import AUXILIARY_CATEGORIES, CATEGORY_LABELS, legacy_haul_profile
 from .housing_crew import housing_roster_with_extensions
-from .models import AssignmentStatus, CrewPlan, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment, WorkShiftType
+from .models import AssignmentStatus, CrewPlan, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment, OffEquipmentStatus, WorkShiftType
 from .off_equipment import BLOCKING_STATUSES, booked_on_equipment_ids, off_equipment_on, off_equipment_workers
 from .services import (WORK_ASSIGNMENT_ROLE_EQUIPMENT_TYPES, crew_specialization_choices,
                        eligible_crew_employee_ids, production_work_date)
@@ -209,7 +209,7 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
         if future_roles:
             roles = roles.intersection(future_roles)
         entries = {entry.employee_id: entry for entry in off_equipment_on(
-            max(work_date, today), employee_ids=member_ids,
+            max(work_date, today), employee_ids=member_ids, include_reserve=current,
         )}
         unavailable_ids = set(locations) | {pk for pk, entry in entries.items() if entry.status in BLOCKING_STATUSES}
         workers = Employee.objects.filter(
@@ -243,14 +243,16 @@ def placement_people_index(work_date, *, visible_candidate, extension_lookup, ho
                            if not (reserved_roles[employee.pk] - {role}))
         choices = sorted(options.get(employee.pk, ())) if current and not reserved_roles[employee.pk] else []
         duty = duty_shift = ''
+        entry = None
         if not places and employee.pk in off_equipment and (employee.pk in entries or not (available or choices)):
             entry = entries.get(employee.pk)
             duty = entry.get_status_display() if entry else 'Требует уточнения'
-            duty_shift = entry.shift_type if entry else ''
+            duty_shift = entry.shift_type if entry and entry.status in BLOCKING_STATUSES else ''
         if not (places or available or choices or duty):
             continue
         result.append(dict(id=employee.pk, full_name=employee.full_name, personnel_number=employee.personnel_number,
                            places=places, roles=available, choice_roles=choices, off_equipment=duty,
-                           off_equipment_shift=duty_shift))
+                           off_equipment_shift=duty_shift,
+                           is_reserve=bool(entry and entry.status == OffEquipmentStatus.RESERVE)))
     _add_newcomer_details(result, options, entries, extensions)
     return result

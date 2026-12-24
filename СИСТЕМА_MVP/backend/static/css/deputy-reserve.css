@@ -1,0 +1,231 @@
+/* Резерв — список по профессиям на месте обычного фильтра «Без техники». */
+.reserve-board {
+    --reserve-sub: color-mix(in srgb, var(--admin-muted) 70%, var(--admin-ink));
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    color: var(--admin-ink);
+    font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.reserve-board * { min-width: 0; }
+.reserve-board :is(button, a) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: auto;
+    min-height: 36px;
+    padding: 4px 12px;
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    color: var(--admin-ink);
+    background: var(--admin-panel);
+    font: inherit;
+    font-weight: 500;
+    line-height: 1.3;
+    text-decoration: none;
+    overflow-wrap: normal;
+}
+.reserve-board :is(button, a):hover:not(:disabled) {
+    background: var(--admin-green-soft);
+    color: var(--duty-green);
+    filter: none;
+}
+.reserve-board .reserve-primary, .reserve-board .reserve-primary:hover:not(:disabled) {
+    background: #14654b;
+    color: white;
+    border-color: #14654b;
+    font-weight: 600;
+}
+.reserve-board .reserve-primary:hover:not(:disabled) { background: #10513c; }
+.reserve-board :is(button, a, input):focus-visible { outline: 2px solid var(--duty-green); outline-offset: -2px; }
+.reserve-board .reserve-primary:focus-visible { outline: 2px solid white; outline-offset: -4px; }
+.reserve-heading, .reserve-actions, .reserve-toolbar, .reserve-tabs, .reserve-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.reserve-heading, .reserve-toolbar { justify-content: space-between; }
+.reserve-heading { padding: 12px 16px; }
+.reserve-heading h3, .reserve-dialog h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.3; }
+.reserve-context { font-size: 13px; color: var(--reserve-sub); }
+.reserve-toolbar { padding: 0 16px; border-block: 1px solid var(--admin-line); background: var(--admin-panel-soft); }
+.reserve-tabs { gap: 16px; flex-wrap: nowrap; }
+.reserve-tabs button {
+    min-height: 48px;
+    padding: 4px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--reserve-sub);
+}
+.reserve-tabs button[aria-pressed="true"] { color: var(--duty-green); box-shadow: inset 0 -3px var(--duty-green); font-weight: 600; }
+.reserve-tabs button.is-target { background: var(--admin-green-soft); box-shadow: inset 0 0 0 2px var(--duty-green); }
+.reserve-toolbar label { margin: 0; width: clamp(240px, 36%, 360px); font-weight: 400; }
+.reserve-toolbar .duty-search input {
+    min-height: 36px;
+    padding: 4px 8px 4px 32px;
+    border: 1px solid var(--admin-line);
+    border-radius: 6px;
+    background: var(--admin-panel);
+    color: var(--admin-ink);
+    font: inherit;
+}
+.reserve-toolbar input::placeholder { color: var(--reserve-sub); opacity: 1; }
+.reserve-note { min-height: 44px; padding: 4px 16px; background: var(--admin-green-soft); border-bottom: 1px solid var(--admin-line); }
+.reserve-note > span { flex: 1 1 10rem; }
+.reserve-note.is-error { background: var(--admin-red-soft); }
+.reserve-list, .reserve-sheet { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.reserve-group { display: grid; grid-template-columns: 30% minmax(0, 1fr); border-bottom: 1px solid var(--admin-line); }
+.reserve-group h4 {
+    margin: 0;
+    padding: 12px 16px;
+    background: var(--admin-panel-soft);
+    border-right: 1px solid var(--admin-line-soft);
+    font-size: 14px;
+    font-weight: 600;
+}
+.reserve-group h4 span { display: inline-block; margin-left: 8px; color: var(--reserve-sub); font-weight: 400; font-size: 13px; }
+.reserve-person {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+    padding: 4px 12px 4px 16px;
+}
+.reserve-person + .reserve-person { border-top: 1px solid var(--admin-line-soft); }
+.reserve-person[draggable="true"] { cursor: grab; }
+.reserve-person.is-dragging { opacity: .5; }
+.reserve-person.is-marked { background: var(--admin-green-soft); box-shadow: inset 3px 0 var(--duty-green); }
+.reserve-worker { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.reserve-worker svg { color: var(--reserve-sub); width: 12px; }
+.reserve-person:not([draggable]) .reserve-worker svg { visibility: hidden; }
+.reserve-person button { min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.reserve-person .reserve-remove {
+    display: block;
+    background: transparent;
+    color: var(--reserve-sub);
+    border-color: transparent;
+    text-decoration: underline;
+    text-decoration-color: var(--admin-line);
+    text-underline-offset: 3px;
+}
+.reserve-extension {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    color: var(--duty-amber);
+    background: var(--admin-yellow-soft);
+}
+.reserve-pending { font-size: 13px; color: var(--reserve-sub); }
+.reserve-list .duty-empty { color: var(--reserve-sub); gap: 12px; }
+.reserve-sheet { padding: 0 16px 16px; }
+.reserve-sheet table { table-layout: fixed; }
+.reserve-sheet :is(th, td) { padding: 8px 12px; border: 1px solid var(--admin-line); color: inherit; }
+.reserve-sheet th { font-size: inherit; font-weight: 600; background: var(--admin-panel-soft); }
+.reserve-sheet th:first-child { width: 44px; }
+.reserve-sheet :is(th, td):first-child { text-align: center; }
+.reserve-dialog {
+    margin: auto;
+    width: min(440px, 94vw);
+    max-height: 94dvh;
+    padding: 20px;
+    border-radius: 12px;
+    border: 1px solid var(--admin-line);
+    color: var(--admin-ink);
+    background: var(--admin-panel);
+}
+.reserve-dialog::backdrop { background: rgb(11 22 17 / 48%); }
+.reserve-dialog p { margin: 8px 0 12px; color: var(--reserve-sub); }
+.reserve-dialog dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; margin: 12px 0; }
+.reserve-dialog dt { color: var(--reserve-sub); }
+.reserve-dialog dd { margin: 0; font-weight: 500; }
+.reserve-dialog .reserve-actions { justify-content: flex-end; margin-top: 16px; }
+.reserve-dialog .reserve-actions button:first-child:not(:last-child) { margin-right: auto; }
+.reserve-dialog .reserve-choice {
+    display: block;
+    width: 100%;
+    text-align: left;
+    min-height: 44px;
+    padding: 8px 12px;
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+}
+.reserve-choice small { display: block; color: var(--reserve-sub); margin-top: 4px; font-size: 13px; font-weight: 400; }
+.reserve-shifts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.reserve-shifts button { min-height: 48px; }
+.reserve-shifts button:last-child { background: #34414f; color: white; }
+
+@media (max-width: 1180px), (max-height: 580px) {
+    .deputy-duty-screen:has(.reserve-board) { overflow: auto; }
+    .deputy-shell:has(.reserve-board) { overflow: clip; }
+    .deputy-shell .deputy-duty-page:has(.reserve-board) { height: auto; overflow: visible; }
+    .duty-panel:has(.reserve-board), .reserve-list, .reserve-sheet { overflow: visible; }
+    .reserve-controls { position: sticky; top: 0; z-index: 1; }
+    .reserve-note { background: color-mix(in srgb, var(--admin-panel) 92%, var(--duty-green)); }
+    .reserve-note.is-error { background: color-mix(in srgb, var(--admin-panel) 90%, var(--duty-red)); }
+    .reserve-person { scroll-margin-block-start: 112px; }
+}
+@media (max-width: 760px) {
+    .reserve-heading { padding: 8px 12px; }
+    .reserve-toolbar { padding-inline: 12px; }
+    .reserve-tabs { gap: 8px; }
+    .reserve-person { padding-inline: 12px; gap: 8px; }
+    .reserve-worker svg { display: none; }
+    .reserve-extension { display: table; margin: 4px 0 0; }
+    .reserve-heading :is(button, a), .reserve-dialog .reserve-actions :is(button, a) { padding-inline: 8px; font-size: 13px; }
+}
+@media (max-width: 640px) {
+    .reserve-heading .reserve-actions { flex: 1 1 100%; }
+    .reserve-heading :is(button, a) { flex: 1 0 auto; }
+    .reserve-toolbar { padding: 0 12px 8px; gap: 4px; }
+    .reserve-toolbar label, .reserve-tabs { width: 100%; }
+    .reserve-tabs button { flex: 1; min-height: 44px; }
+    .reserve-note { padding-inline: 8px; font-size: 13px; }
+    .reserve-group { display: block; }
+    .reserve-group h4 { padding: 8px 12px; border: 0; border-bottom: 1px solid var(--admin-line-soft); font-size: 13px; }
+    .reserve-person .reserve-remove span { display: none; }
+    .reserve-person { scroll-margin-block-start: 164px; }
+    .reserve-sheet { padding: 0 8px 8px; }
+    .reserve-sheet :is(th, td) { padding: 4px; font-size: 12px; }
+    .reserve-sheet th:first-child { width: 28px; }
+    .reserve-dialog { padding: 16px; }
+    .reserve-dialog .reserve-actions { gap: 4px; }
+}
+@media (max-width: 360px) {
+    .reserve-heading svg { display: none; }
+}
+@media (pointer: coarse), (max-width: 640px) {
+    .reserve-board :is(button, a), .reserve-person button { min-height: 44px; }
+    .reserve-toolbar .duty-search input { font-size: 16px; min-height: 44px; }
+    .reserve-worker svg { display: none; }
+    .reserve-person[draggable="true"] { cursor: auto; }
+}
+@media print {
+    body.deputy-duty-screen:has(.reserve-sheet:not([hidden])),
+    .deputy-duty-screen:has(.reserve-sheet:not([hidden])) :is(.deputy-shell, .deputy-duty-page, .duty-overview, .duty-panel, .reserve-board, .reserve-sheet) {
+        display: block;
+        height: auto;
+        min-height: 0;
+        width: 100%;
+        margin: 0;
+        padding: 0;
+        border: none;
+        overflow: visible;
+        background: white;
+        color: black;
+        zoom: 1;
+    }
+    .deputy-duty-screen:has(.reserve-sheet:not([hidden])) :is(.deputy-console-header, .deputy-duty-navigation, .duty-heading, .duty-metrics, .duty-feedback, .duty-request-error, .reserve-actions, .reserve-controls) { display: none; }
+    .reserve-heading { padding: 0 0 12px; }
+    .reserve-context, .reserve-sheet :is(th, td) { color: black; background: white; border-color: #888; }
+    .reserve-sheet tr { break-inside: avoid; }
+}

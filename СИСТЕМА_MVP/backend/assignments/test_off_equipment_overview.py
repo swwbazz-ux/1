@@ -111,12 +111,12 @@ class OffEquipmentOverviewTests(TestCase):
     def test_validation_error_preserves_the_selected_row_input(self):
         response = self.client.post(self.url, {
             'employee_id': self.review.pk, 'work_date': self.day.isoformat(),
-            'status': 'reserve', 'shift_type': '', 'location': 'Участок проверки', 'expected_version': '',
+            'status': 'other_work', 'shift_type': 'night', 'location': '', 'expected_version': '',
         })
         self.assertEqual(response.status_code, 400)
         row = next(row for row in response.context['rows'] if row['employee'].pk == self.review.pk)
         self.assertEqual((row['form_status'], row['form_shift'], row['form_location']),
-                         ('reserve', '', 'Участок проверки'))
+                         ('other_work', 'night', ''))
         self.assertFalse(CrewOffEquipment.objects.filter(employee=self.review).exists())
 
     def test_empty_brigade_keeps_zero_counts_and_can_find_no_foreign_employee(self):
@@ -144,5 +144,5 @@ class OffEquipmentOverviewTests(TestCase):
         })
         self.assertContains(response, 'Статус уже изменился', status_code=400)
         row = next(row for row in response.context['rows'] if row['employee'].pk == self.reserve.pk)
-        self.assertEqual((row['form_status'], row['form_shift'], row['form_location']), ('reserve', 'day', ''))
+        self.assertEqual((row['form_status'], row['form_shift'], row['form_location']), ('reserve', '', ''))
         self.assertEqual(CrewOffEquipment.objects.get(employee=self.reserve).status, OffEquipmentStatus.RESERVE)

@@ -87,6 +87,7 @@ from .models import (
     WorkShiftType,
 )
 from .off_equipment import blocked_off_equipment_ids
+from .reserve_exports import reserve_groups, reserve_lines
 from .services import (
     CREW_SLOT_POSITION_PRIMARY,
     CREW_SLOT_POSITION_SECONDARY,
@@ -470,7 +471,8 @@ def _extension_badge_payload(extension):
     }
 
 
-def _employee_payload(employee, *, brigades, profiles, newcomers=None, presence=None, eligible_positions=None, extension=None):
+def _employee_payload(employee, *, brigades, profiles, newcomers=None, presence=None, eligible_positions=None,
+                      extension=None, is_reserve=False):
     if not employee:
         return None
     photo_url = ''
@@ -489,6 +491,7 @@ def _employee_payload(employee, *, brigades, profiles, newcomers=None, presence=
     )
     payload = {
         'in_deputy_watch': _in_deputy_roster(employee, brigades, (), profiles),
+        **({'is_reserve': True} if is_reserve else {}),
         **({'newcomer': newcomers[employee.pk]} if newcomers and newcomers.get(employee.pk) else {}),
         'id': employee.id,
         'full_name': employee.full_name or '',
@@ -696,7 +699,7 @@ def _tractor_driver_candidates(candidates):
 
 
 def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_contractors=False,
-                            saved_slots=None, watches=None, include_draft_facts=True):
+                            saved_slots=None, watches=None, include_draft_facts=True, export_employee_ids=None):
     from settlement.watch_arrival_transfer import transferred_project, watch_publication_context
 
     housing = plan.housing_preparation if plan and plan.housing_preparation_id else None
@@ -761,8 +764,15 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
         # Project inherited crews without opening or synchronizing another watch's draft.
         slots = crew_export_slots(plan, slots)
     if for_export:
+        slots = crew_export_slots(plan, slots, include_draft_facts=include_draft_facts)
+        if export_employee_ids is not None:
+            # Учитываем и перенесённых участников до фильтров техники, в том числе ПРМ.
+            export_employee_ids.update(
+                pk for slot in slots
+                for pk in (slot.employee_id, slot.secondary_employee_id, slot.reported_employee_id) if pk
+            )
         slots = [
-            slot for slot in crew_export_slots(plan, slots, include_draft_facts=include_draft_facts)
+            slot for slot in slots
             if _crew_excel_equipment(slot.equipment, plan.role.code, include_contractors=include_contractors)
         ]
         if not slots:
@@ -1109,6 +1119,10 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
     if for_export:
         return {'rows': rows, 'summary': summary}
 
+    reserve_ids = set()
+    if editable and not housing and plan.work_date == today:
+        from .reserve import available_reserve_ids
+        reserve_ids = available_reserve_ids(today, [employee.pk for employee in eligible_employees])
     factual_specializations = effective_specializations_by_employee_id(factual_candidates, infer_from_position=True)
     brigade_filters = list(ALL_BRIGADES)
     if brigades != ALL_BRIGADES:
@@ -1167,6 +1181,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
         'employees': [
             _employee_payload(
                 employee,
+                is_reserve=employee.pk in reserve_ids,
                 brigades=brigades, profiles=profiles, newcomers=newcomers,
                 presence=presence_by_employee.get(employee.id),
                 extension=extensions.get(employee.id),
@@ -1324,15 +1339,20 @@ def _crew_export_plans(plan, *, role_codes=CATEGORY_LABELS):
             )
 
 
-def _crew_export_rows(plan, *, include_contractors=False):
+def _crew_export_rows(plan, *, include_contractors=False, export_employee_ids=None):
     # A truck published before a type change may still be in today's snapshot.
     # Prefer the tractor row for the same machine, never match on garage number.
     tractor_ids = set()
-    for source in _crew_export_plans(plan, role_codes=CREW_REPORT_ROLES):
+    roles = CREW_REPORT_ROLES
+    if export_employee_ids is not None:
+        roles += tuple(code for code in CATEGORY_LABELS if code not in roles)
+    for source in _crew_export_plans(plan, role_codes=roles):
         payload = build_crew_plan_payload(
             source, for_export=True, include_contractors=include_contractors,
-            include_draft_facts=plan.status == CrewPlanStatus.DRAFT,
+            include_draft_facts=plan.status == CrewPlanStatus.DRAFT, export_employee_ids=export_employee_ids,
         )
+        if source.role.code not in CREW_REPORT_ROLES:
+            continue
         if source.role.code == 'driver':
             # Stable sort keeps the board's natural garage-number order within each family.
             order = {label: rank for rank, label in enumerate(CREW_TRUCK_TYPES.values())}
@@ -1345,6 +1365,26 @@ def _crew_export_rows(plan, *, include_contractors=False):
                 continue
             slots = {slot['shift_type']: slot for slot in row['slots']}
             yield _crew_report_row(equipment['type_label'], equipment.get('label'), equipment['is_in_repair'], slots)
+
+
+def _current_reserve_groups(work_date, occupied, actor):
+    from .reserve import reserve_export_rows
+
+    watch = PlacementWatches.load()
+    if not watch.can_edit_current(actor):
+        return []
+    return reserve_groups(reserve_export_rows(
+        work_date=work_date, watch=watch, exclude_ids=occupied,
+    ))
+
+
+def _crew_export_data(plan, *, actor, include_contractors=False):
+    # У старых редакций и подготовки следующей вахты нет снимка сегодняшнего резерва.
+    current = (plan.work_date == production_work_date() and not plan.housing_preparation_id
+               and plan.status in (CrewPlanStatus.DRAFT, CrewPlanStatus.PUBLISHED))
+    occupied = set() if current else None
+    rows = list(_crew_export_rows(plan, include_contractors=include_contractors, export_employee_ids=occupied))
+    return rows, _current_reserve_groups(plan.work_date, occupied, actor) if current else []
 
 
 def _crew_report_row(category, number, in_repair, slots):
@@ -1386,9 +1426,8 @@ def _crew_print_lines(value, width):
     return sum(len(wrap(line, width)) or 1 for line in value.split('\n'))
 
 
-def _crew_print_layout(sheet, rows):
+def _crew_print_layout(sheet, rows, reserve, header):
     """Balance two A4 print ranges without splitting any machine or changing the data rows."""
-    header = DEPUTY_XLSX_TABLE_HEADER_ROW
     margins = sheet.page_margins
     titles = sum(sheet.row_dimensions[i].height for i in range(1, header + 1))
     # Allow 1% for Excel's rounding of row heights to screen pixels. Each range fits one page.
@@ -1398,7 +1437,8 @@ def _crew_print_layout(sheet, rows):
     # Long pairs retain two lines, as do roles other than the two known inline labels.
     line_spacing = 1.28
     explicit_lines = sum(max(value.count('\n') + 1 for value in pair) for pair in seats)
-    compact = explicit_lines > len(rows) and explicit_lines * 10.5 * line_spacing > 2 * budget
+    reserve_count = 1 + sum(1 for _ in reserve_lines(reserve, 56)) if reserve else 0
+    compact = explicit_lines > len(rows) and (explicit_lines + reserve_count) * 10.5 * line_spacing > 2 * budget
     if compact:
         for i, pair in enumerate(seats):
             inline = tuple(re.sub(r'\n(?=(?:Стажёр|Помощник): )', ' · ', value) for value in pair)
@@ -1407,30 +1447,50 @@ def _crew_print_layout(sheet, rows):
     widths = (20, 6, 37, 37) if compact else (27, 7, 33, 33)
     for column, width in zip('ABCD', widths):
         sheet.column_dimensions[column].width = width
-    if not rows:
+    sheet.print_title_rows = f'1:{header}'
+    if not rows and not reserve:
         sheet.print_area = f'A1:D{header}'
-        return seats, 13, 0
+        return seats, 13, 0, []
 
     # Try half-point sizes, largest first. Smaller Cyrillic text fits more letters per line.
     for half_points in range(22 if compact else 27, 9, -1):
         size = half_points / 2
         width = int(23 * 13.5 / size * widths[2] / 33)
         lines = [max(_crew_print_lines(value, width) for value in pair) for pair in seats]
+        extra = [('Резерв', ''), *reserve_lines(reserve, 2 * width - 2)] if reserve else []
+        types = [row['type'] for row in rows] + [label for label, _ in extra]
+        profession_width = int(width * sum(widths[:2]) / widths[2])
+        # A long profession is printed once, even when its names span many rows.
+        for offset, (label, _) in enumerate(extra):
+            repeated = offset and label == extra[offset - 1][0]
+            lines.append(1 if repeated else len(wrap(label, profession_width)) or 1)
         totals = list(accumulate(lines, initial=0))
-        # Prefer an equipment boundary when two splits fill the pages equally well.
-        split = min(range(1, len(rows)), key=lambda i: (
-            abs(2 * totals[i] - totals[-1]), rows[i - 1]['type'] == rows[i]['type'], -i,
-        ), default=len(rows))
+        # Keep the reserve together if it fits. Never strand its heading on page one.
+        if extra and (totals[-1] - totals[len(rows)]) * size * line_spacing <= budget:
+            breaks = range(1, len(rows) + 1)
+        else:
+            breaks = (i for i in range(1, len(lines)) if i != len(rows) + 1)
+        split = min(breaks, key=lambda i: (
+            abs(2 * totals[i] - totals[-1]), types[i - 1] == types[i], -i,
+        ), default=len(lines))
+        if len(rows) + 1 < split < len(lines) and types[split] == types[split - 1]:
+            # A very large group continues on the back of the sheet with its label repeated.
+            lines[split] = len(wrap(types[split], profession_width)) or 1
+            totals = list(accumulate(lines, initial=0))
         page_lines = totals[split], totals[-1] - totals[split]
         if max(page_lines) * size * line_spacing <= budget:
             break
 
-    # Repeating title rows are outside BOTH ranges, or Excel budgets for the title twice.
+    # A reserve-only second page repeats the date, without machine or shift headings.
+    reserve_page = bool(rows and extra and split >= len(rows))
+    if reserve_page:
+        sheet.print_title_rows = '1:1'
     areas = []
-    for start, end, count in ((0, split, page_lines[0]), (split, len(rows), page_lines[1])):
+    for start, end, count in ((0, split, page_lines[0]), (split, len(lines), page_lines[1])):
         if not count:
             continue
-        areas.append(f'A{header + start + 1}:D{header + end}')
+        first = header if reserve_page and not start else header + start + 1
+        areas.append(f'A{first}:D{header + end}')
         # Round cumulative positions to whole pixels (0.75 pt), not each row separately.
         # This avoids losing up to one pixel per row when a print engine rounds down.
         pixels_per_line = min(42, max(size * line_spacing, budget / count) / .75)
@@ -1440,15 +1500,15 @@ def _crew_print_layout(sheet, rows):
             sheet.row_dimensions[header + i + 1].height = min(409, (bottom - previous) * .75)
             previous = bottom
     sheet.print_area = areas
-    return seats, size, split
+    return seats, size, split, extra
 
 
 def build_deputy_crew_plan_workbook(plan, *, actor, include_contractors=False):
-    rows = list(_crew_export_rows(plan, include_contractors=include_contractors))
-    return _crew_report_workbook(rows, plan.work_date, plan.get_status_display(), actor)
+    rows, reserve = _crew_export_data(plan, actor=actor, include_contractors=include_contractors)
+    return _crew_report_workbook(rows, plan.work_date, plan.get_status_display(), actor, reserve=reserve)
 
 
-def _crew_report_workbook(rows, work_date, status, actor, *, time_label=''):
+def _crew_report_workbook(rows, work_date, status, actor, *, time_label='', reserve=()):
     workbook = Workbook()
     workbook.properties.contentStatus = status
     workbook.properties.creator = actor.full_name or 'Пользователь'
@@ -1477,16 +1537,18 @@ def _crew_report_workbook(rows, work_date, status, actor, *, time_label=''):
     sheet['D1'].alignment = Alignment(horizontal='right', vertical='center')
     sheet.row_dimensions[1].height = 22
 
-    for column, header in enumerate(CREW_EXPORT_HEADERS, start=1):
-        cell = sheet.cell(DEPUTY_XLSX_TABLE_HEADER_ROW, column, header)
-        cell.font = heading
-        cell.alignment = centered
-        cell.border = table_border
-    sheet.row_dimensions[DEPUTY_XLSX_TABLE_HEADER_ROW].height = 20
+    header = DEPUTY_XLSX_TABLE_HEADER_ROW if rows or not reserve else 1
+    if header == DEPUTY_XLSX_TABLE_HEADER_ROW:
+        for column, label in enumerate(CREW_EXPORT_HEADERS, start=1):
+            cell = sheet.cell(header, column, label)
+            cell.font = heading
+            cell.alignment = centered
+            cell.border = table_border
+        sheet.row_dimensions[header].height = 20
 
-    data_start_row = DEPUTY_XLSX_TABLE_HEADER_ROW + 1
+    data_start_row = header + 1
     _portrait_print_setup(sheet, color=any(row['repair'] for row in rows), pages_tall=1)
-    seats, size, split = _crew_print_layout(sheet, rows)
+    seats, size, split, extra = _crew_print_layout(sheet, rows, reserve, header)
     regular = Font(name=font_name, size=size)
     bold = Font(name=font_name, size=size, bold=True)
     for index, row in enumerate(rows):
@@ -1513,11 +1575,26 @@ def _crew_report_workbook(rows, work_date, status, actor, *, time_label=''):
                 top=medium if first else thin, bottom=medium if last else thin,
             )
 
-    last_row = max(DEPUTY_XLSX_TABLE_HEADER_ROW, sheet.max_row)
-
-    sheet.freeze_panes = f'C{data_start_row}'
-    sheet.auto_filter.ref = f'A{DEPUTY_XLSX_TABLE_HEADER_ROW}:D{last_row}'
-    sheet.print_title_rows = f'1:{DEPUTY_XLSX_TABLE_HEADER_ROW}'
+    # Keep sorting and filters inside the original fleet table only.
+    if header == DEPUTY_XLSX_TABLE_HEADER_ROW:
+        sheet.freeze_panes = f'C{data_start_row}'
+        sheet.auto_filter.ref = f'A{header}:D{header + len(rows)}'
+    for offset, (profession, people) in enumerate(extra):
+        index = len(rows) + offset
+        row_index = index + data_start_row
+        first = offset == 0 or index == split or profession != extra[offset - 1][0]
+        last = index + 1 == split or offset + 1 == len(extra) or profession != extra[offset + 1][0]
+        cells = [(1, 4, profession)] if not offset else [(1, 2, profession if first else ''), (3, 4, people)]
+        for start, end, value in cells:
+            cell = sheet.cell(row_index, start, _excel_text(value))
+            cell.font = bold if start == 1 else regular
+            cell.alignment = centered if not offset else names if start == 1 else inline_names
+            cell.border = Border(
+                left=medium if start == 1 else thin, right=medium if end == 4 else thin,
+                top=medium if not offset or index == split else thin if first else None,
+                bottom=medium if offset + 1 == len(extra) or index + 1 == split else thin if last else None,
+            )
+            sheet.merge_cells(start_row=row_index, end_row=row_index, start_column=start, end_column=end)
     return workbook
 
 
@@ -1830,13 +1907,14 @@ def deputy_mining_manager_export_view(request, plan_id):
         if plan.preparation_transferred_at:
             raise Http404
         # The image always uses the own-fleet export, even if a contractor flag was supplied.
+        rows, reserve = _crew_export_data(plan, actor=access.employee)
         response = JsonResponse({
             'access_id': access.pk, 'plan_id': plan.pk, 'version': plan.version,
             'date': plan.work_date.strftime('%d.%m.%Y'),
             'status': plan.get_status_display(),
             'generated': business_localtime().strftime('%d.%m.%Y в %H:%M'),
             'columns': CREW_EXPORT_HEADERS,
-            'rows': list(_crew_export_rows(plan)),
+            'rows': rows, 'reserve': reserve,
         })
         response['Cache-Control'] = 'private, no-store, max-age=0'
         return response
@@ -2091,6 +2169,8 @@ def deputy_mining_manager_slot_view(request):
                 position=payload.get('position') or CREW_SLOT_POSITION_PRIMARY,
                 allow_factual=payload.get('factual') is True,
                 validate_new_employee=validate,
+                reserve_replacement=(int(payload['replace_person']), payload.get('replace_date'))
+                if 'replace_person' in payload else None,
                 reported_source=(
                     int(payload.get('source_equipment_id')), payload.get('source_shift_type')
                 ) if employee and payload.get('move_reported') is True else None,
@@ -2364,12 +2444,19 @@ def deputy_mining_manager_reports_view(request):
     selected = next((item for item in editions if item.key == key), None)
     if not selected:
         return HttpResponse('Версия недоступна. Выберите дату заново.', status=409)
-    rows = list(_published_report_rows(selected, current=day == today and not key))
+    current = day == today and not key
+    rows = list(_published_report_rows(selected, current=current))
+    reserve = []
+    if current and rows:
+        seats = CrewPlanSlot.objects.filter(plan_id__in=selected.plans.values()).order_by().values_list(
+            'employee_id', 'reported_employee_id', 'secondary_employee_id',
+        )
+        reserve = _current_reserve_groups(day, {pk for slot in seats for pk in slot if pk}, access.employee)
     params = {'date': day.isoformat()}
     if key:
         params['at'] = key
     version = sha256(json.dumps(
-        [access.pk, params, selected.watch, selected.plans, rows], sort_keys=True,
+        [access.pk, params, selected.watch, selected.plans, rows, reserve], sort_keys=True,
     ).encode()).hexdigest()
     params['snapshot'] = version
     label = selected.label if len(editions) > 1 else ''
@@ -2384,9 +2471,9 @@ def deputy_mining_manager_reports_view(request):
                 'access_id': access.pk, 'plan_id': day.isoformat(), 'version': version,
                 'date': day.strftime('%d.%m.%Y'), 'status': status,
                 'generated': business_localtime(now).strftime('%d.%m.%Y в %H:%M'),
-                'columns': CREW_EXPORT_HEADERS, 'rows': rows,
+                'columns': CREW_EXPORT_HEADERS, 'rows': rows, 'reserve': reserve,
             })
-        workbook = _crew_report_workbook(rows, day, status, access.employee, time_label=label)
+        workbook = _crew_report_workbook(rows, day, status, access.employee, time_label=label, reserve=reserve)
         suffix = f'_{key}' if key else ''
         return _crew_excel_response(
             workbook, f'crew_{day.isoformat()}{suffix}.xlsx', f'Расстановка_{day:%d.%m.%Y}{suffix}.xlsx',

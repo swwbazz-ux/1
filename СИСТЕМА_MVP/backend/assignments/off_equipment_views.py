@@ -31,6 +31,7 @@ from .deputy_views import (
 from .housing_crew import get_housing_workspace, housing_roster_with_extensions, housing_crew_shifts, housing_crew_url
 from .models import OffEquipmentStatus, WorkShiftType
 from .off_equipment import booked_on_equipment_ids, off_equipment_on, off_equipment_workers, publish_off_equipment
+from .reserve import change_reserve, export_board, reserve_board, visible_reserve_ids
 from .services import production_work_date
 
 
@@ -45,10 +46,8 @@ class OffEquipmentForm(forms.Form):
     def clean(self):
         data = super().clean()
         status = data.get('status')
-        if status == OffEquipmentStatus.CLEARED:
+        if status in (OffEquipmentStatus.CLEARED, OffEquipmentStatus.RESERVE):
             data.update(shift_type='', location='')
-        if status == OffEquipmentStatus.RESERVE and not data.get('shift_type'):
-            self.add_error('shift_type', 'Для резерва укажите смену.')
         if status == OffEquipmentStatus.OTHER_WORK and not data.get('location'):
             self.add_error('location', 'Укажите, где и чем занят сотрудник.')
         return data
@@ -156,18 +155,34 @@ def deputy_off_equipment_view(request):
     moment = timezone.now()
     work_date = production_work_date(moment)
     housing = get_housing_workspace(access, request.GET['housing']) if 'housing' in request.GET else None
-    watch_read_only = not housing and not PlacementWatches.load(
-        lock=request.method == 'POST',
-    ).can_edit_current(access.employee)
+    watches = None if housing else PlacementWatches.load(lock=request.method == 'POST')
+    watch_read_only = bool(watches and not watches.can_edit_current(access.employee))
     if watch_read_only and request.method == 'POST':
         return HttpResponseForbidden(READ_ONLY_MESSAGE)
     if housing and request.method == 'POST':
         return HttpResponseForbidden('Подготовительная расстановка: просмотр состояний сотрудников.')
+    show_reserve = not housing and not watch_read_only and request.GET.get('status') == OffEquipmentStatus.RESERVE
+    quick_action = request.method == 'POST' and request.headers.get('X-Reserve-Action') == '1'
+    seats = None
+    if quick_action:
+        if not show_reserve:
+            return JsonResponse({'ok': False, 'error': READ_ONLY_MESSAGE}, status=403)
+        try:
+            seats = change_reserve(watch=watches, day=work_date, access=access, data=request.POST)
+        except ValidationError as exc:
+            return JsonResponse({'ok': False, 'error': exc.messages[0]}, status=409)
+    if request.method == 'GET' and 'format' in request.GET:
+        if not show_reserve:
+            return HttpResponseForbidden(READ_ONLY_MESSAGE)
+        return export_board(reserve_board(watches, work_date, access, for_export=True), work_date,
+                            request.GET['format'], request.GET.get('version'))
     if housing:
         work_date = housing.arrival_from
         status_date = max(production_work_date(moment), work_date)
         member_ids, confirmed, extensions = housing_roster_with_extensions(housing, include_declined=True)
-        entries = {entry.employee_id: entry for entry in off_equipment_on(status_date, employee_ids=member_ids)}
+        entries = {entry.employee_id: entry for entry in off_equipment_on(
+            status_date, employee_ids=member_ids, include_reserve=False,
+        )}
         workers = Employee.objects.filter(
             Employee.work_eligibility_q(work_date), pk__in=member_ids, is_active=True, status=Employee.Status.ACTIVE,
         )
@@ -176,6 +191,9 @@ def deputy_off_equipment_view(request):
         brigades = _deputy_brigades(access.employee)
         extensions = _deputy_extensions(access.employee, work_date, include_clerk=True)
         entries = {entry.employee_id: entry for entry in off_equipment_on(work_date)}
+        reserve_ids = {pk for pk, entry in entries.items() if entry.status == OffEquipmentStatus.RESERVE}
+        for pk in reserve_ids - visible_reserve_ids(watches, work_date, reserve_ids):
+            del entries[pk]
         workers = off_equipment_workers(work_date, entries.keys())
     options = [(key, label) for key, label in OffEquipmentStatus.choices if key != OffEquipmentStatus.CLEARED]
     filters = [('all', 'Все'), ('review', 'Требует уточнения'), *options]
@@ -186,7 +204,7 @@ def deputy_off_equipment_view(request):
     active_profession = request.GET.get('profession', '').strip()[:255]
     error = ''
     form = OffEquipmentForm(request.POST or None)
-    if request.method == 'POST':
+    if request.method == 'POST' and not quick_action:
         if form.is_valid() and form.cleaned_data['work_date'] == work_date:
             def validate_worker(employee):
                 _validate_worker(employee, workers, brigades, extensions, work_date)
@@ -238,7 +256,9 @@ def deputy_off_equipment_view(request):
         if active_filter != 'all' and status != active_filter:
             continue
         change = watch_shifts.get(employee.pk)
-        if change:
+        if status == OffEquipmentStatus.RESERVE:
+            shift = ''
+        elif change:
             shift = change.shift_type
         elif entry and entry.work_date == work_date:
             shift = entry.shift_type
@@ -263,7 +283,8 @@ def deputy_off_equipment_view(request):
             'unconfirmed': bool(housing and employee.pk not in confirmed),
             'declined': bool(housing and housing.arrival_decisions.get(str(employee.pk), {}).get('coming') is False),
             'label': entry.get_status_display() if entry else 'Требует уточнения',
-            'shift': shift, 'shift_label': dict(WorkShiftType.choices).get(shift, 'Смена требует уточнения'),
+            'shift': shift, 'shift_label': ('' if status == OffEquipmentStatus.RESERVE
+                                           else dict(WorkShiftType.choices).get(shift, 'Смена требует уточнения')),
             'version': version,
             'form_status': form.data.get('status') if restore_input else (entry.status if entry else ''),
             'form_shift': form.data.get('shift_type') if restore_input else shift,
@@ -288,9 +309,16 @@ def deputy_off_equipment_view(request):
         for key, label in filters
     ]
     fragment = request.method == 'GET' and request.headers.get('X-Duty-Overview') == '1'
+    board = None
+    if show_reserve:
+        board = reserve_board(watches, work_date, access, entries=entries, seats=seats)
+        board['status_cards'] = status_cards
+        if quick_action:
+            return JsonResponse({'ok': True, 'board': board})
     template = 'assignments/includes/deputy_duty_overview.html' if fragment else 'assignments/deputy_off_equipment.html'
     return render(request, template, {
         'access': access, 'work_date': work_date, 'housing': housing, 'watch_read_only': watch_read_only,
+        'reserve_board': board,
         'categories': [] if fragment else _crew_category_navigation(work_date, housing=housing),
         'rows': rows, 'filters': filters, 'active_filter': active_filter, 'query': query,
         'summary_total': summary_total, 'status_counts': status_counts, 'status_cards': status_cards,

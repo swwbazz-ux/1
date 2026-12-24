@@ -1,0 +1,69 @@
+<section class="reserve-board" data-reserve-board data-date="{{ work_date|date:'Y-m-d' }}"
+         aria-label="Резерв вахты">
+    {{ reserve_board|json_script:"deputy-reserve-data" }}
+    {% if reserve_board.editable %}{% csrf_token %}{% endif %}
+    {% if error %}<p class="duty-feedback is-error" role="alert">{{ error }}</p>{% endif %}
+    {% for message in messages %}<p class="duty-feedback" role="status">{{ message }}</p>{% endfor %}
+    <header class="reserve-heading">
+        <div>
+            <h3 data-reserve-title>Резерв вахты</h3>
+            <span class="reserve-context"><span data-reserve-watch>{{ reserve_board.watch_name }}</span> · {{ work_date|date:"d.m.Y" }}</span>
+        </div>
+        <div class="reserve-actions" data-reserve-actions>
+            <button type="button" data-reserve-preview>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 9v11"/></svg>
+                Список резерва
+            </button>
+            {% if reserve_board.editable %}<button type="button" class="reserve-primary" data-reserve-replace>Найти замену</button>{% endif %}
+        </div>
+        <div class="reserve-actions" data-reserve-exports hidden>
+            <button type="button" data-reserve-back>К резерву</button>
+            <button type="button" data-reserve-print>Печать</button>
+            <a data-reserve-excel hidden>Excel</a>
+            <button type="button" data-reserve-max hidden>Копировать для MAX</button>
+        </div>
+    </header>
+    <div class="reserve-controls">
+        <div class="reserve-toolbar" data-reserve-toolbar>
+            <div class="reserve-tabs" role="group" aria-label="Списки сотрудников">
+                <button type="button" data-reserve-tab="reserve" aria-pressed="true">Резерв <span></span></button>
+                <button type="button" data-reserve-tab="free" aria-pressed="false">Свободные <span></span></button>
+            </div>
+            <label class="duty-search">
+                <svg aria-hidden="true"><use href="{{ duty_icons }}#search"/></svg>
+                <input data-reserve-search type="search" aria-label="Фамилия или профессия" placeholder="Фамилия или профессия" maxlength="100" autocomplete="off">
+            </label>
+        </div>
+        <div class="reserve-note" data-reserve-note hidden>
+            <span role="status"></span>
+            <button type="button" data-reserve-undo hidden>Отменить</button>
+            <button type="button" data-reserve-refresh hidden>Обновить список</button>
+        </div>
+    </div>
+    <div class="reserve-list" data-reserve-list role="region" aria-label="Сотрудники по профессиям" tabindex="0">
+        <noscript>Чтобы открыть список резерва, включите JavaScript.</noscript>
+    </div>
+    <div class="reserve-sheet" data-reserve-sheet hidden>
+        <table aria-label="Список резервистов">
+            <thead><tr><th scope="col">№</th><th scope="col">Сотрудник</th><th scope="col">Профессия</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <template data-reserve-person>
+        <div class="reserve-person">
+            <div class="reserve-worker">
+                {% if reserve_board.editable %}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M7 5h.01M7 12h.01M7 19h.01M16 5h.01M16 12h.01M16 19h.01"/></svg>
+                {% endif %}
+                <span><span data-reserve-name></span><small class="reserve-extension" hidden></small></span>
+            </div>
+            {% if reserve_board.editable %}<button type="button" data-reserve-move></button>{% endif %}
+        </div>
+    </template>
+    <dialog class="reserve-dialog" aria-labelledby="reserve-question">
+        <h3 id="reserve-question"></h3>
+        <p data-reserve-detail></p>
+        <div data-reserve-choices></div>
+        <div class="reserve-actions" data-reserve-dialog-actions></div>
+    </dialog>
+</section>
