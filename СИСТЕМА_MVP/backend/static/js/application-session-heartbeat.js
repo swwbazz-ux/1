@@ -189,6 +189,12 @@
         var body = new URLSearchParams();
         if (window.DispatcherDutyRecorder) window.DispatcherDutyRecorder.attach(body);
         body.set("path", window.location.pathname);
+        if (window.SettlementMapDiagnostics) {
+            try {
+                var layout = window.SettlementMapDiagnostics.measure();
+                if (layout) body.set("settlement_layout", JSON.stringify(layout));
+            } catch (error) { /* Optional measurements must not interrupt presence. */ }
+        }
         var sentInteraction = 0;
         if (tabletScreen) {
             body.set("tablet_usage", "1");

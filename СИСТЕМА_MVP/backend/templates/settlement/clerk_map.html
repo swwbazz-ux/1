@@ -1516,7 +1516,9 @@
     </section>
 {% endblock %}
 
+{% block heartbeat_asset_suffix %}-clerk-layout-v1{% endblock %}
 {% block clerk_scripts %}
+{% if not observer_mode %}<script src="{% static 'js/settlement-map-diagnostics.js' %}?v={{ static_asset_release }}-v1"></script>{% endif %}
 {{ housing_preparation.clock_presets|json_script:"settlement-clock-presets" }}
 <script src="{% static 'js/settlement-time-presets.js' %}?v={{ static_asset_release }}-clock-v1"></script>
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v11-clock"></script>

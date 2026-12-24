@@ -93,6 +93,20 @@
                             </div>
                         </dl>
 
+                        {% for layout in row.map_layouts %}
+                            <dl class="admin-live-person-facts" data-settlement-layout>
+                                <div>
+                                    <dt>Карта · {{ layout.received_at|date:"d.m H:i" }}</dt>
+                                    <dd>{% if layout.view == 'next' %}Следующий заезд{% elif layout.view == 'saved' %}План вахты{% else %}Действующая вахта{% endif %}</dd>
+                                </div>
+                                <div><dt>Экран в CSS-пикселях</dt><dd>{{ layout.screen_w }} × {{ layout.screen_h }}</dd></div>
+                                <div><dt>Окно · масштаб</dt><dd title="Эффективный масштаб экрана и браузера">{{ layout.window_w }} × {{ layout.window_h }} · {{ layout.scale }}%</dd></div>
+                                <div><dt>План этажа</dt><dd>{{ layout.map_w }} × {{ layout.map_h }}{% if layout.clipped %} · обрезан{% endif %}</dd></div>
+                                <div><dt>Кнопки · {{ layout.bar_h }} пикс.</dt><dd>{% if layout.wrapped %}Есть перенос{% elif layout.compact %}В меню{% else %}В один ряд{% endif %}</dd></div>
+                                <div><dt>Прокрутка</dt><dd>{% if layout.scroll_x and layout.scroll_y %}В обе стороны{% elif layout.scroll_x %}По горизонтали{% elif layout.scroll_y %}По вертикали{% else %}Нет{% endif %}</dd></div>
+                            </dl>
+                        {% endfor %}
+
                         <div class="admin-live-person-actions">
                             {% if row.can_probe_connection %}
                                 <form method="post" action="{% url 'system_admin_probe_connection' row.access.id %}" class="admin-live-probe-form">

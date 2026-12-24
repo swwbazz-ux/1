@@ -1,7 +1,12 @@
+import json
 from datetime import timedelta
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.core.cache import cache
+from django.core.management import call_command
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -117,6 +122,74 @@ class LiveMonitorPresenceTests(TestCase):
             self.assertEqual(current.background_seen_at, initial.background_seen_at)
             self.assertIsNotNone(current.foreground_seen_at)
             self.assertEqual(current.path, path)
+
+    @staticmethod
+    def _layout(**changes):
+        return json.dumps(dict({
+            'view': 'current', 'screen_w': 1536, 'screen_h': 960,
+            'window_w': 1536, 'window_h': 870, 'scale': 125,
+            'map_w': 1509, 'map_h': 605, 'bar_h': 50,
+            'scroll_x': False, 'scroll_y': False, 'wrapped': False,
+            'clipped': False, 'compact': False,
+        }, **changes))
+
+    def test_map_dimensions_follow_clerk_session_and_last_update_only(self):
+        access = self._make_access('Тестовый делопроизводитель', '+79990000304', 'settlement_clerk')
+        clerk = Client()
+        self._authorize(clerk, access)
+        url = reverse('application_session_heartbeat')
+
+        def reports(**kwargs):
+            output = StringIO()
+            call_command('settlement_map_diagnostics', stdout=output, **kwargs)
+            self.assertNotIn(clerk.session.session_key, output.getvalue())
+            self.assertNotIn('Тестовый', output.getvalue())
+            return json.loads(output.getvalue())
+
+        with TemporaryDirectory() as folder, self.settings(PORTAL_PRIVATE_MEDIA_ROOT=Path(folder)):
+            payload = {'path': reverse('settlement_map'), 'settlement_layout': self._layout()}
+            self.assertEqual(clerk.post(url, payload).status_code, 204)
+            self.assertEqual(reports()[0]['scale'], 125)
+            self.assertEqual(reports(access_id=self.admin_access.pk), [])
+            payload['settlement_layout'] = self._layout(
+                view='next', window_w=1200, map_w=1170, scroll_y=True, wrapped=True, clipped=True,
+            )
+            self.assertEqual(clerk.post(url, payload).status_code, 204)
+            self.assertEqual(clerk.post(url, {'path': payload['path']}).status_code, 204)
+            rows = reports(access_id=access.pk)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]['window_w'], 1200)
+            response = self._monitor()
+            self.assertContains(response, 'data-settlement-layout', count=1)
+            for label in ('Следующий заезд', '1200 × 870 · 125%', 'Есть перенос', 'По вертикали', 'обрезан'):
+                self.assertContains(response, label)
+            self.assertNotIn(b'data-settlement-layout', clerk.get(reverse('system_admin_live_monitor')).content)
+            self.assertEqual(self.admin.post(url, {
+                'path': reverse('clerk_home'), 'settlement_layout': self._layout(scale=100),
+            }).status_code, 204)
+            self.assertEqual({row['role']: row['scale'] for row in reports()}, {
+                'settlement_clerk': 125, 'admin': 100,
+            })
+            with patch('users.settlement_layout.timezone.now', return_value=timezone.now() + timedelta(days=2)):
+                self.assertEqual(reports(), [])
+
+    def test_map_layout_rejects_unexpected_data_without_affecting_presence(self):
+        url = reverse('application_session_heartbeat')
+        path = reverse('clerk_home')
+        payload = {'path': path, 'settlement_layout': self._layout()}
+        with patch('users.settlement_layout._store') as store:
+            self.assertEqual(Client().post(url, payload).status_code, 401)
+            self.assertEqual(self.driver.post(url, payload).status_code, 401)
+            self.assertEqual(self.driver.post(url, dict(payload, path='/driver/')).status_code, 204)
+            for raw in ('{', '[]', ' ' * 520 + self._layout(), self._layout(name='лишнее'),
+                        self._layout(view='ввод'), self._layout(scale=True), self._layout(window_w=0),
+                        self._layout(wrapped=1), self._layout(map_h=999999)):
+                self.assertEqual(self.admin.post(url, dict(payload, settlement_layout=raw)).status_code, 204)
+            store.assert_not_called()
+            store.side_effect = OSError('cache unavailable')
+            with self.assertLogs('users.settlement_layout', level='WARNING'):
+                self.assertEqual(self.admin.post(url, payload).status_code, 204)
+            self.assertEqual(self._monitor().status_code, 200)
 
     def test_admin_visiting_clerk_workplace_reports_own_role_and_actual_app(self):
         url = reverse('application_session_heartbeat')

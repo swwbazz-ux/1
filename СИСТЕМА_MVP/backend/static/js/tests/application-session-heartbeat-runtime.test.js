@@ -78,6 +78,27 @@ function runHeartbeat({
 }
 async function settle() {for (let i = 0; i < 12; i++) await Promise.resolve();}
 
+test("clerk measurement rides the foreground clock and a failed measurement never breaks presence", async () => {
+    const r = runHeartbeat({pathname: "/clerk/settlement/", appRoleCode: "settlement_clerk"});
+    assert.equal(r.requests[0].body.has("settlement_layout"), false);
+    await settle();
+    let width = 1536;
+    r.window.SettlementMapDiagnostics = {measure: () => ({window_w: width})};
+    for (width of [1536, 1240]) {
+        r.advance(30000);
+        r.runTimers(30000);
+        await settle();
+        assert.equal(JSON.parse(r.requests.at(-1).body.get("settlement_layout")).window_w, width);
+    }
+    r.window.SettlementMapDiagnostics.measure = () => {throw new Error("no visible map");};
+    r.advance(30000);
+    r.runTimers(30000);
+    await settle();
+    assert.equal(r.requests.length, 4);
+    assert.equal(r.requests[3].body.has("settlement_layout"), false);
+    assert.equal(r.pendingTimers(30000), 1);
+});
+
 test("native APK heartbeat waits for shared Android identity and reports canonical versions", async () => {
     const r = runHeartbeat({
         userAgent: "Mozilla/5.0 (Linux; Android 14)",

@@ -483,7 +483,10 @@ test("check-in, map, watch plan, preparation and clerk shift assets are versione
     assert.ok(checkinIndex >= 0 && checkinIndex < mapIndex);
     assert.ok(mapIndex < watchIndex && watchIndex < turnoverIndex && turnoverIndex < prepIndex && prepIndex < shiftIndex);
     const versionedScripts = TEMPLATE.match(/<script src="{% static 'js\/[^']+\.js' %\}\?v=\{\{ static_asset_release \}\}-[a-z0-9-]+">/g);
-    assert.equal(versionedScripts?.length, 10);
+    assert.equal(versionedScripts?.length, 11);
+    const diagnosticsIndex = TEMPLATE.indexOf("js/settlement-map-diagnostics.js");
+    assert.ok(diagnosticsIndex > 0 && diagnosticsIndex < mapIndex);
+    assert.ok(TEMPLATE.includes("{% block heartbeat_asset_suffix %}-clerk-layout-v1"));
     const timeIndex = TEMPLATE.indexOf("js/settlement-time-presets.js");
     assert.ok(timeIndex > 0 && timeIndex < checkinIndex);
     assert.match(TEMPLATE, /settlement-time-presets\.js[^\n]*-clock-v1/);

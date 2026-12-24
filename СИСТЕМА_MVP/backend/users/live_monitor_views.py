@@ -30,6 +30,7 @@ from .context_processors import parse_native_app_marker
 from .models import AdminActionLog, EmployeeAccess, NativePushDevice
 from .native_push import native_app_ids_for_role
 from .role_apps import ROLE_APPS, get_role_app
+from .settlement_layout import layouts_by_session, record_map_layout
 from .views import require_admin_access
 
 
@@ -63,6 +64,7 @@ def application_session_heartbeat_view(request):
         return HttpResponse(status=401)
     record_foreground_heartbeat(request)
     record_tablet_usage(request)
+    record_map_layout(request)
     response = HttpResponse(status=204)
     response['Cache-Control'] = 'private, no-store'
     return response
@@ -104,6 +106,11 @@ def _active_accesses_for_employees(employee_ids):
 def build_live_monitor_context(request, access):
     now = timezone.now()
     sessions = list(recent_application_sessions(now=now))
+    try:
+        layouts = layouts_by_session(sessions)
+    except Exception:
+        # Монитор остаётся доступен при сбое диагностики.
+        layouts = {}
     open_shifts = list(
         EmployeeShift.objects
         .select_related('employee', 'equipment', 'equipment__equipment_type', 'equipment__model')
@@ -203,6 +210,11 @@ def build_live_monitor_context(request, access):
                 presence_by_access.get(target_access.pk, empty_application_presence())
                 if target_access else empty_application_presence()
             )
+            if app.role_code == 'settlement_clerk':
+                row['map_layouts'] = sorted(
+                    (layouts[s.pk] for s in row['sessions'] if s.pk in layouts),
+                    key=lambda item: item['received_at'], reverse=True,
+                )
             row.update(presence)
             row['presence'] = presence
             row.pop('_client_badges', None)
