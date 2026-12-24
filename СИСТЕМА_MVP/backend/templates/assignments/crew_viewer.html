@@ -259,14 +259,20 @@
                 {% if reserve %}
                 <section class="reserve" data-reserve aria-labelledby="reserve-title">
                     <h2 id="reserve-title">Резерв вахты <span data-reserve-count>{{ reserve_count }}</span>{% if history and not selected_key and day != today %}<small>На конец суток</small>{% endif %}</h2>
-                    <dl>
-                        {% for group in reserve %}
-                        <div>
-                            <dt>{{ group.profession }}</dt>
-                            <dd>{% for name in group.names %}<span>{{ name }}</span>{% endfor %}</dd>
-                        </div>
-                        {% endfor %}
-                    </dl>
+                    <table aria-labelledby="reserve-title">
+                        <colgroup><col class="reserve-job"><col></colgroup>
+                        <thead>
+                            <tr><th scope="col">Должность</th><th scope="col">Сотрудник</th></tr>
+                        </thead>
+                        <tbody>
+                            {% for person in reserve_rows %}
+                            <tr data-reserve-person>
+                                <th scope="row"{% if person.full_job != person.job %} title="{{ person.full_job }}"{% endif %}>{{ person.job }}</th>
+                                <td>{{ person.name }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
                 </section>
                 {% endif %}
             </div>

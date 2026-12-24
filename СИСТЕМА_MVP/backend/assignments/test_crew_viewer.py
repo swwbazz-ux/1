@@ -100,6 +100,22 @@ class CrewViewerTests(TestCase):
         self.assertEqual(next_day.context['reserve_count'], 1)
         self.assertContains(next_day, 'Панфилов Е.Н.')
 
+    def test_reserve_has_individual_rows_and_short_haul_driver_label_only_in_viewer(self):
+        long_title = 'Водитель автомобиля, занятый на транспортировании горной массы в технологическом процессе'
+        for person, job in ((self.first, long_title), (self.second, long_title),
+                            (self.viewer, 'Водитель автосамосвала'), (self.other, 'Водитель автобуса')):
+            self.reserve_mark(person, self.start + timedelta(minutes=10), job=job)
+        page = self.archive()
+        self.assertContains(page, 'data-reserve-person', count=4)
+        self.assertContains(page, '<th scope="col">Должность</th>', html=True)
+        self.assertContains(page, '<th scope="col">Сотрудник</th>', html=True)
+        self.assertContains(page, '>Водитель а/с</th>', count=3)
+        self.assertContains(page, 'title="' + long_title + '"', count=2)
+        self.assertContains(page, '>Водитель автобуса</th>', count=1)
+        for name in ('Иванов П.С.', 'Панфилов Е.Н.', 'Петров И.О.', 'Орлов А.Ф.'):
+            self.assertContains(page, '<td>' + name + '</td>', count=1)
+        self.assertIn(long_title, [group['profession'] for group in page.context['reserve']])
+
     def test_day_only_mark_does_not_invent_an_event_or_override_earlier_publication(self):
         self.publish(self.first)
         row = CrewOffEquipment.objects.create(employee=self.other, work_date=self.day, status='reserve')

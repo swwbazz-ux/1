@@ -107,9 +107,9 @@
     } catch { /* Storage is optional in private windows. */ }
 
     // Move the existing rows, so filters, exports and selected history events
-    // always operate on one copy of each machine in the original order.
+    // always operate on one copy of each machine or person in the original order.
     function joinTables(pane) {
-        const [left, right] = pane.querySelectorAll('table');
+        const [left, right] = pane.querySelectorAll(':scope > table');
         if (right) {
             const tail = right.querySelector('[data-continuation]');
             if (tail) {
@@ -148,10 +148,11 @@
     function layoutTables() {
         const pane = board.querySelector('[data-table-pane]');
         if (!pane) return;
-        const left = joinTables(pane);
-        if (!left) return;
+        const sections = [pane, ...pane.querySelectorAll('[data-reserve]')];
+        const tables = sections.map(joinTables).filter(table => table && !table.hidden && !table.parentElement.hidden);
         const controls = board.querySelector('[data-layout]');
-        controls.hidden = !document.fullscreenElement && (!wide.matches || left.hidden);
+        if (!controls) return;
+        controls.hidden = !document.fullscreenElement && (!wide.matches || !tables.length);
         const expand = controls.querySelector('[data-fullscreen]');
         expand.hidden = !document.fullscreenEnabled;
         expand.title = document.fullscreenElement ? 'Выйти из полноэкранного режима (Esc)' : 'На весь экран';
@@ -159,24 +160,22 @@
         for (const button of controls.querySelectorAll('[data-columns]')) {
             button.setAttribute('aria-pressed', String(button.dataset.columns === columns));
         }
-        if (controls.hidden || left.hidden || columns !== '2' || printing || printMedia.matches) return;
-        const rows = left.querySelectorAll('[data-machine]:not([hidden])');
-        if (rows.length > 1) pairTables(pane, left, rows);
+        if (!wide.matches || columns !== '2' || printing || printMedia.matches) return;
+        for (const table of tables) {
+            const rows = table.querySelectorAll('tbody tr:not([hidden])');
+            if (rows.length > 1) pairTables(table.parentElement, table, rows);
+        }
     }
 
     function filterReserve(query, include) {
         const reserve = board.querySelector('[data-reserve]');
         if (!reserve) return 0;
         let found = 0;
-        for (const group of reserve.querySelectorAll('dl > div')) {
-            const all = normalize(group.querySelector('dt').textContent).includes(query);
-            let count = 0;
-            for (const name of group.querySelectorAll('dd span')) {
-                name.hidden = !include || !(all || normalize(name.textContent).includes(query));
-                if (!name.hidden) count++;
-            }
-            group.hidden = !count;
-            found += count;
+        for (const row of reserve.querySelectorAll('[data-reserve-person]')) {
+            const [job, name] = row.cells;
+            row.hidden = !include || ![job.textContent, job.title, name.textContent]
+                .some(value => normalize(value).includes(query));
+            if (!row.hidden) found++;
         }
         reserve.hidden = !found;
         reserve.querySelector('[data-reserve-count]').textContent = found;
@@ -233,7 +232,7 @@
             group.hidden = !count;
             found += count;
         }
-        const table = pane.querySelector('table');
+        const table = pane.querySelector(':scope > table');
         if (table) table.hidden = !found;
         const reserved = filterReserve(query, !repairsOnly && !byNumber && (!category || category === 'reserve'));
         const empty = !found && !reserved;
@@ -555,8 +554,7 @@
     });
     window.addEventListener('beforeprint', () => {
         printing = true;
-        const pane = board.querySelector('[data-table-pane]');
-        if (pane) joinTables(pane);
+        layoutTables();
     });
     window.addEventListener('afterprint', () => {
         printing = false;

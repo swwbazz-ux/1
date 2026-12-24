@@ -25,8 +25,21 @@ from .crew_viewer import crew_groups
 from .deputy_views import CREW_REPORT_ROLES, _crew_excel_equipment, _employee_short_name
 
 
-SHELL_VERSION = 'crew-viewer-v11'
+SHELL_VERSION = 'crew-viewer-v12'
 MIN_DAY = date(1900, 1, 1)
+
+
+def _reserve_rows(groups):
+    """Keep HR titles and the deputy's export intact. Only abbreviate haul truck drivers here."""
+    for group in groups:
+        title = group['profession']
+        normalized = ' '.join(title.casefold().split()).replace('автомобиля,', 'автомобиля')
+        haul_driver = normalized.startswith((
+            'водитель автомобиля занятый на транспортировании горной массы',
+            'водитель автосамосвала', 'водитель самосвала', 'водитель белаз',
+        ))
+        for name in group['names']:
+            yield {'job': 'Водитель а/с' if haul_driver else title, 'full_job': title, 'name': name}
 
 
 def _crew_destination(value):
@@ -157,6 +170,7 @@ def crew_viewer(request, *, history=False):
         'published_label': business_localtime(edition.published).strftime('%d.%m.%Y в %H:%M') if edition.published else '',
         'groups': groups,
         'reserve': reserve,
+        'reserve_rows': list(_reserve_rows(reserve)),
         'reserve_count': len(reserved_ids),
         'count': sum(len(group['rows']) for group in groups),
     })
