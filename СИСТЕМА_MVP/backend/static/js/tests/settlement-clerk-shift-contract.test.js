@@ -17,6 +17,13 @@ const CSS = read("../../css/settlement-clerk.css");
 const JS = read("../settlement-clerk-shift.js");
 const MAP_JS = read("../settlement-clerk.js");
 
+test("the desktop watch toolbar sizes the control group to its visible actions before wrapping", () => {
+    const header = read("../../css/settlement-map-header.css");
+    const desktop = header.slice(header.indexOf("@media (min-width: 1280px) {"));
+    assert.match(desktop, /\.settlement-map-entry \.settlement-control-panel\s*\{[^}]*flex:\s*1 1 min-content;/);
+    assert.doesNotMatch(desktop, /\.settlement-control-panel\s*\{[^}]*flex:\s*1 1 \d+px/);
+});
+
 test("the resident card submits an explicit date change even for the same shift, never an unrelated edit", () => {
     const source = MAP_JS.slice(MAP_JS.indexOf("function residentWatchShiftChange("),
         MAP_JS.indexOf("function renderResidentPanel("));

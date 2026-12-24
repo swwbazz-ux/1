@@ -674,7 +674,8 @@
 
 @media (min-width: 1280px) {
     .settlement-map-entry .settlement-control-panel {
-        flex: 1 1 510px;
+        /* Size the group from its visible buttons before the outer flex row wraps. */
+        flex: 1 1 min-content;
         flex-wrap: nowrap;
         min-width: 0;
         justify-content: end;
@@ -683,9 +684,10 @@
         flex: 0 0 auto;
         flex-wrap: nowrap;
     }
+    .settlement-map-entry .settlement-control-indicator { flex-shrink: 0; }
     .settlement-map-entry .settlement-control-copy {
-        flex: 0 1 40ch;
-        min-width: 0;
+        flex: 0 1 auto;
+        min-inline-size: 10.25rem;
         max-inline-size: 40ch;
     }
 }
@@ -700,6 +702,48 @@
         padding-inline: 7px;
         font-size: 13px;
     }
+}
+
+@media (min-width: 1280px) and (max-width: 1780px) {
+    .settlement-page .settlement-map-entry { gap: 4px; padding-inline: 5px; }
+    .settlement-map-entry .settlement-control-panel { gap: 4px; }
+    .settlement-map-entry .settlement-clerk-shift { padding-inline-start: 4px; }
+    .settlement-map-entry .settlement-map-entry__excel { padding-inline-start: 4px; gap: 3px; }
+    .settlement-page .settlement-map-entry .settlement-housing-watch-cards [data-map-mode] {
+        min-inline-size: 7.5rem;
+        padding-inline-start: 5px;
+        font-size: 13px;
+    }
+    .settlement-page .settlement-housing-watch-cards [data-map-mode][draggable="true"] { padding-inline-end: 16px; }
+    .settlement-page .settlement-map-entry :is(
+        .settlement-map-links a, .settlement-live-housing, .settlement-shift-info summary,
+        .settlement-control-actions button, .settlement-clerk-shift-actions button,
+        .settlement-template-trigger, .settlement-watch-activation-shortcut
+    ) {
+        font-size: var(--map-action-size, 13px);
+        padding-inline: var(--map-action-padding, 5px);
+    }
+    .settlement-map-entry:has([data-control-state="busy"], .settlement-clerk-shift-actions button:not([hidden])) {
+        --map-template-width: 6.75em;
+        --map-action-padding: 3px;
+    }
+    .settlement-map-entry .settlement-template-trigger {
+        max-width: var(--map-template-width, none);
+        padding-block: 2px;
+        white-space: normal;
+    }
+}
+
+@media (min-width: 1280px) and (max-width: 1530px) {
+    .settlement-page .settlement-map-entry {
+        --bar-control-size: 32px;
+        --map-action-size: 12px;
+        --map-action-padding: 3px;
+        --map-template-width: 6.75em;
+        gap: 3px;
+    }
+    .settlement-map-entry .settlement-control-copy strong { font-size: 12px; }
+    .settlement-map-entry .settlement-control-copy small { line-height: 1.1; }
 }
 
 @media (max-width: 1180px) {
