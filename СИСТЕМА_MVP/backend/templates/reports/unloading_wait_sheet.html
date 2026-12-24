@@ -2,7 +2,7 @@
     {% if report.from_app or not report.has_data %}
     <p class="wait-notice" role="status">
         {% if report.from_app %}<strong>Из приложения</strong>{% endif %}
-        {% if report.has_data %}По состоянию на {{ report.as_of|date:"d.m.Y H:i" }}{% else %}За выбранный период нет записей об ожидании разгрузки.{% endif %}
+        {% if report.has_data %}По состоянию на {{ report.as_of|date:"d.m.Y H:i" }}{% elif report.ofr %}За выбранный период нет записей об ОФР (отсутствии фронта работ).{% else %}За выбранный период нет записей об ожидании разгрузки.{% endif %}
     </p>
     {% endif %}
     {% for shift in report.shifts %}
@@ -13,7 +13,7 @@
             {{ shift.meta.label }}
             <span>{{ shift.meta.time_range }}</span>
         </h2>
-        <table class="wait-totals" aria-label="Итоги по точкам разгрузки">
+        <table class="wait-totals" aria-label="{% if report.ofr %}Итоги по ОФР{% else %}Итоги по точкам разгрузки{% endif %}">
             <thead>
                 <tr>
                     <th scope="col" rowspan="2">Причина простоя</th>
@@ -26,7 +26,7 @@
             <tbody>
                 {% for point in shift.totals %}
                 <tr>
-                    <th scope="row">Ожидание разгрузки {{ point.point }}</th>
+                    <th scope="row">{% if report.ofr %}Отсутствие фронта работ{% else %}Ожидание разгрузки {{ point.point }}{% endif %}</th>
                     <td>{{ point.count }}</td>
                     <td>{{ point.minutes|floatformat:"-2" }}</td><td>{{ point.hours }}</td>
                     <td>{{ point.avg_minutes|default_if_none:"—" }}</td><td>{{ point.avg_hours|default_if_none:"—" }}</td>
@@ -37,7 +37,7 @@
         {% if shift.lists %}
         <div class="wait-lists">
             {% for group in shift.lists %}
-            <table class="wait-trucks" aria-label="Ожидание по самосвалам{% if not forloop.first or not forloop.last %}, часть {{ forloop.counter }}{% endif %}">
+            <table class="wait-trucks" aria-label="{% if report.ofr %}ОФР{% else %}Ожидание{% endif %} по самосвалам{% if not forloop.first or not forloop.last %}, часть {{ forloop.counter }}{% endif %}">
                 <thead>
                     <tr>
                         <th scope="col">Самосвал</th>

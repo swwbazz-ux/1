@@ -98,7 +98,7 @@
     border-radius: 8px;
     background: var(--gd-panel-soft);
 }
-.gd-report-shifts button[data-shift] {
+.gd-report-shifts button:is([data-shift], [data-wait-mode]) {
     height: 40px;
     border-radius: 4px;
     background: transparent;
@@ -175,6 +175,44 @@
     position: relative;
     z-index: 2;
     gap: 8px;
+}
+.gd-reports .gd-wait-tile {
+    grid-template-rows: auto auto repeat(2, minmax(44px, 1fr));
+}
+.gd-reports .gd-wait-tile > a {
+    position: static;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 8px 16px;
+    border: 1px solid var(--gd-line);
+    border-radius: 6px;
+    color: var(--gd-ink);
+    background: var(--gd-panel-soft);
+    font-size: 20px;
+    font-weight: 700;
+    text-decoration: none;
+}
+/* Вне кнопок вся карточка, как и прежде, открывает ожидание разгрузки. */
+.gd-wait-tile .gd-report-link::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+.gd-reports .gd-wait-tile .gd-ofr-link { position: relative; z-index: 2; }
+.gd-wait-tile a span { font-size: 17px; font-weight: 500; }
+.gd-wait-tile a svg {
+    margin-left: auto;
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+}
+.gd-reports .gd-wait-tile > a:is(:hover, :focus-visible) {
+    color: var(--gd-cyan);
+    border-color: currentColor;
 }
 .gd-reports .dispatcher-report-hub-card {
     grid-area: 3 / 3;
@@ -411,7 +449,7 @@
     }
     .gd-reports .dispatcher-reports-home-board :is(.dispatcher-topbar, .gd-asu, .gd-report-empty,
         .gd-asu-dialog, .gd-report-output, [data-day-step], [aria-pressed=false], .gd-report-period-error,
-        .gd-report-link, .dispatcher-report-actions-row, svg) { display: none; }
+        .gd-report-link, .gd-ofr-link, .dispatcher-report-actions-row, svg) { display: none; }
     .gd-reports .dispatcher-reports-home-board,
     .gd-reports .dispatcher-reports-home-board * {
         background: white !important;

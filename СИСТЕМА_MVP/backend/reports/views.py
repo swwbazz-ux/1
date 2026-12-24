@@ -3528,9 +3528,7 @@ def dispatcher_reports_context(request, access):
             'title': UNLOADING_WAIT_REPORT_TITLE,
             'kind': 'unloading-wait',
             'status': 'application',
-            'primary': 'Ожидание разгрузки',
-            'secondary': 'Минуты по каждому самосвалу за смену',
-            'readiness': 'Общее и среднее время ожидания по каждой точке',
+            'secondary': 'Время по каждой машине, сумма и среднее за смену',
             'view_url': reverse('dispatcher_unloading_wait'),
             'export_url': '',
         }]
@@ -3604,7 +3602,9 @@ def dispatcher_unloading_wait_view(request):
         'filters': filters,
         'query_suffix': f'?{query}',
         'report_title': UNLOADING_WAIT_REPORT_TITLE,
-        'report': build_unloading_wait_report(filters['date'], filters['shift_type']),
+        'report': build_unloading_wait_report(
+            filters['date'], filters['shift_type'], ofr=request.GET.get('mode') == 'ofr',
+        ),
     })
 
 

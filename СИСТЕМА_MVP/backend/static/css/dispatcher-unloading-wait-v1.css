@@ -5,6 +5,14 @@
     align-content: start;
     height: auto;
 }
+@media screen {
+    .gd-reports .gd-report-period {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+    }
+    .gd-reports .gd-report-period-error { flex-basis: 100%; }
+}
 .wait-sheet {
     width: min(100%, 1440px);
     min-width: 0;
@@ -105,7 +113,7 @@
     .wait-totals thead th[rowspan]:nth-child(2) { width: 20%; }
 }
 @media print {
-    .gd-reports .gd-report-period::before { content: "Простои ККД и СКДР"; }
+    .gd-reports .gd-report-period::before { content: "Простои самосвалов"; }
     .wait-shift { border: 0; padding: 0; }
     .wait-shift:not([hidden]) + .wait-shift { break-before: page; }
     .wait-sheet tr { break-inside: avoid; }

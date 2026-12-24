@@ -1,4 +1,4 @@
-"""Форма заказчика по ожиданию разгрузки. Вход — минуты по смене и месту."""
+"""Простои самосвалов по сменам. Ожидание разгрузки по точкам или ОФР."""
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -8,6 +8,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from core.production_time import production_shift_bounds
+from downtimes.defaults import normalize_reason_name
 from downtimes.driver_workflow import driver_downtime_required_dump_point_key
 from downtimes.models import DowntimeEvent
 from shifts.equipment_plan_groups import equipment_is_truck
@@ -17,6 +18,8 @@ from .dispatcher_shift_forms import equipment_label, natural_key, shift_meta
 
 
 POINTS = ('ККД', 'СКДР')
+OFR = 'ОФР'
+OFR_REASONS = {'ожидание фронта работ', 'отсутствие фронта работ', 'офр'}
 SHIFTS = (ShiftType.DAY, ShiftType.NIGHT)
 
 
@@ -29,7 +32,7 @@ class UnloadingWait:
     minutes: int | Decimal
 
 
-def _application_waits(day, shifts, now):
+def _application_waits(day, shifts, now, *, ofr):
     """Ожидания из журнала простоев, в том числе начатые в предыдущую смену."""
     windows = {shift: production_shift_bounds(day, shift) for shift in shifts}
     start = windows[shifts[0]][0]
@@ -44,9 +47,17 @@ def _application_waits(day, shifts, now):
     last_end = {}
     labels = {}
     for event in events:
-        # У общего «Ожидания разгрузки» точка неизвестна. Маршрут мог уже измениться.
-        point = driver_downtime_required_dump_point_key(event.reason).upper()
-        if point not in POINTS or not equipment_is_truck(event.equipment):
+        if ofr:
+            # В справочнике «Ожидание фронта работ», в бланке заказчика «Отсутствие».
+            if normalize_reason_name(event.reason.name).casefold() not in OFR_REASONS:
+                continue
+            point = OFR
+        else:
+            # У общего «Ожидания разгрузки» точка неизвестна. Маршрут мог уже измениться.
+            point = driver_downtime_required_dump_point_key(event.reason).upper()
+            if point not in POINTS:
+                continue
+        if not equipment_is_truck(event.equipment):
             continue
         labels[event.equipment_id] = equipment_label(event.equipment)
         for shift, (left, right) in windows.items():
@@ -85,7 +96,7 @@ def _point_totals(point, trucks):
 
 def _shift_sheet(day, shift, by_point):
     # Итоги и колонки машин строим по одним точкам. Запись с нулём тоже считается данными.
-    points = [point for point in POINTS if by_point[point]]
+    points = [point for point, times in by_point.items() if times]
     # В итогах машина учитывается отдельно на каждой точке, в списке за смену — один раз.
     trucks = {truck for times in by_point.values() for truck, minutes in times.items() if minutes}
     ordered = sorted(trucks, key=lambda truck: (natural_key(truck.rpartition('№')[2]), truck))
@@ -101,24 +112,28 @@ def _shift_sheet(day, shift, by_point):
     }
 
 
-def build_unloading_wait_report(day, shift_type='', entries=None, *, now=None):
+def build_unloading_wait_report(day, shift_type='', entries=None, *, now=None, ofr=False):
     """Без отдельного набора данных используем журнал приложения. Источники не складываем."""
     shifts = (shift_type,) if shift_type else SHIFTS
+    points = (OFR,) if ofr else POINTS
     from_app = entries is None
     if from_app:
         now = now or timezone.now()
-        entries = _application_waits(day, shifts, now)
-    groups = {shift: {point: Counter() for point in POINTS} for shift in shifts}
+        entries = _application_waits(day, shifts, now, ofr=ofr)
+    groups = {shift: {point: Counter() for point in points} for shift in shifts}
     for entry in entries:
         if entry.production_date != day or entry.shift not in shifts:
             continue
         truck = entry.truck.strip()
-        if entry.point not in POINTS or not truck or entry.minutes < 0:
-            raise ValueError('Проверьте точку разгрузки, самосвал и минуты ожидания.')
+        if entry.point not in (*POINTS, OFR) or not truck or entry.minutes < 0:
+            raise ValueError('Проверьте вид простоя, самосвал и минуты.')
+        if entry.point not in points:
+            continue
         groups[entry.shift][entry.point][truck] += entry.minutes
     sheets = [_shift_sheet(day, shift, groups[shift]) for shift in shifts]
     return {
         'day': day,
+        'ofr': ofr,
         'from_app': from_app,
         'as_of': now if from_app else None,
         'has_data': any(sheet['totals'] for sheet in sheets),

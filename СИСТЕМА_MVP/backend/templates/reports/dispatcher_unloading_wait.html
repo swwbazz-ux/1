@@ -3,7 +3,15 @@
 
 {% block title %}{{ report_title }}{% endblock %}
 {% block report_assets %}
-<link rel="stylesheet" href="{% static 'css/dispatcher-unloading-wait-v1.css' %}?v={{ static_asset_release }}">
+<link rel="stylesheet" href="{% static 'css/dispatcher-unloading-wait-v1.css' %}?v={{ static_asset_release }}-ofr-1">
+{% endblock %}
+
+{% block report_modes %}
+<div class="gd-report-shifts" role="group" aria-label="Вид простоя">
+    <input type="hidden" name="mode" value="{% if report.ofr %}ofr{% else %}unloading{% endif %}">
+    <button type="button" data-wait-mode="unloading" aria-pressed="{{ report.ofr|yesno:'false,true' }}">Ожидание разгрузки</button>
+    <button type="button" data-wait-mode="ofr" aria-pressed="{{ report.ofr|yesno:'true,false' }}" title="Отсутствие фронта работ">ОФР</button>
+</div>
 {% endblock %}
 
 {% block report_actions %}

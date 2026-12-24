@@ -4,18 +4,20 @@
     if (!form) return;
 
     const date = form.elements.date;
-    const shift = form.elements.shift_type;
     const output = form.querySelector(".gd-report-output");
     const linkSelector = output.querySelector("[data-reports-back]") ? "[data-reports-back]" : "[data-summary-export]";
     const error = form.querySelector("[role=alert]");
-    const buttons = form.querySelectorAll("[data-shift]");
+    const groups = form.querySelectorAll(".gd-report-shifts");
     const results = () => document.querySelector(".gd-reports .dispatcher-reports-layout");
     let applied = new URLSearchParams(new FormData(form));
     let pending;
 
-    function selectShift(value) {
-        shift.value = value;
-        buttons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.shift === value)));
+    function selectOption(group, value) {
+        group.querySelector("input").value = value;
+        for (const button of group.querySelectorAll("button")) {
+            const option = button.dataset.shift ?? button.dataset.waitMode;
+            button.setAttribute("aria-pressed", String(option === value));
+        }
     }
 
     function setBusy(busy) {
@@ -64,8 +66,8 @@
         } catch (_) {
             if (pending !== request) return;
             date.value = applied.get("date");
-            selectShift(applied.get("shift_type"));
-            error.textContent = "Не удалось обновить отчёты. Сохранён предыдущий период.";
+            for (const group of groups) selectOption(group, applied.get(group.querySelector("input").name));
+            error.textContent = "Не удалось обновить отчёты. Сохранены предыдущие настройки.";
         } finally {
             clearTimeout(timer);
             if (pending === request) {
@@ -87,9 +89,11 @@
             applyPeriod();
         });
     }
-    for (const button of buttons) {
-        button.addEventListener("click", () => {
-            selectShift(button.dataset.shift);
+    for (const group of groups) {
+        group.addEventListener("click", event => {
+            const button = event.target.closest("button");
+            if (!button) return;
+            selectOption(group, button.dataset.shift ?? button.dataset.waitMode);
             applyPeriod();
         });
     }

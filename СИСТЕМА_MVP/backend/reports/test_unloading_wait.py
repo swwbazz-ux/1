@@ -133,6 +133,51 @@ class ApplicationWaitTests(TestCase):
         self.assertFalse(report['from_app'])
         self.assertEqual(report['shifts'][0]['totals'][0]['minutes'], 40)
 
+    def test_ofr_counts_actual_minutes_once_across_shift_boundaries(self):
+        reason = 'Ожидание фронта работ'
+        boundary = START + timedelta(hours=12)
+        register_wait(self.first, reason, START - timedelta(minutes=20), boundary + timedelta(minutes=8))
+        register_wait(self.first, reason, boundary - timedelta(minutes=20))
+        register_wait(self.second, reason, START, START + timedelta(minutes=30))
+        register_wait(self.second, reason, START + timedelta(hours=1), START + timedelta(hours=1, minutes=10))
+        register_wait(self.second, 'Ожидание разгрузки ККД', START + timedelta(hours=2), boundary)
+        excavator = Equipment.objects.create(
+            equipment_type=EquipmentType.objects.create(name='Экскаватор'), garage_number='5',
+        )
+        register_wait(excavator, reason, START, END)
+        with self.assertNumQueries(1):
+            report = build_unloading_wait_report(DAY, ofr=True, now=boundary + timedelta(minutes=15))
+        self.assertTrue(report['from_app'])
+        day, night = report['shifts']
+        self.assertEqual(day['lists'], [[('№10', [720]), ('№30', [40])]])
+        self.assertEqual(day['totals'], [{
+            'point': 'ОФР', 'count': 2, 'minutes': 760, 'hours': '12,7',
+            'avg_minutes': '380,00', 'avg_hours': '6,33',
+        }])
+        self.assertEqual(night['lists'], [[('№10', [15])]])
+        self.assertEqual(build_unloading_wait_report(DAY, 'day', now=END)['shifts'][0]['lists'], [[('№30', [600])]])
+
+    def test_only_exact_ofr_reasons_count(self):
+        for name in ('ОФР', 'Отсутствие  фронта работ', 'ОФР отменено'):
+            DowntimeReason.objects.create(name=name)
+        for i, name in enumerate(('ОФР', 'Отсутствие  фронта работ', 'ОФР отменено', 'Ожидание погрузки')):
+            start = START + timedelta(hours=i)
+            register_wait(self.first, name, start, start + timedelta(minutes=10))
+        self.assertEqual(build_unloading_wait_report(DAY, 'day', ofr=True, now=END)['shifts'][0]['lists'],
+                         [[('№10', [20])]])
+
+    def test_ofr_prepared_data_has_priority_even_if_empty(self):
+        register_wait(self.first, 'Ожидание фронта работ', START, END)
+        entries = [UnloadingWait(DAY, 'day', 'ОФР', '№30', 15), UnloadingWait(DAY, 'day', 'ККД', '№10', 6)]
+        with self.assertNumQueries(0):
+            ofr = build_unloading_wait_report(DAY, 'day', entries, ofr=True)
+            wait = build_unloading_wait_report(DAY, 'day', entries)
+            empty = build_unloading_wait_report(DAY, 'day', [], ofr=True)
+        self.assertFalse(ofr['from_app'])
+        self.assertEqual(ofr['shifts'][0]['lists'], [[('№30', [15])]])
+        self.assertEqual(wait['shifts'][0]['lists'], [[('№10', [6])]])
+        self.assertFalse(empty['has_data'])
+
 
 class UnloadingWaitPageTests(TestCase):
     def setUp(self):
@@ -164,7 +209,7 @@ class UnloadingWaitPageTests(TestCase):
                 self.assertContains(page, 'За выбранный период нет записей', count=1)
                 self.assertNotContains(page, 'Шаблон')
                 release = page.context['static_asset_release']
-                self.assertContains(page, f'dispatcher-report-period-v1.js?v={release}-wait-1')
+                self.assertContains(page, f'dispatcher-report-period-v1.js?v={release}-ofr-1')
                 self.assertNotContains(page, 'class="wait-shift"')
                 self.assertNotContains(page, 'class="wait-totals"')
                 self.assertNotContains(page, 'class="wait-trucks"')
@@ -218,6 +263,34 @@ class UnloadingWaitPageTests(TestCase):
         self.assertContains(page, '<td>40</td>', count=2)
         self.assertContains(page, '<td>8</td>', count=2)
         self.assertNotContains(page, 'нет записей')
+
+    @patch('reports.unloading_wait.timezone.now', return_value=END)
+    def test_ofr_card_period_and_mode_are_separate_from_unloading(self, _now):
+        filters = {'date': DAY, 'shift_type': 'night'}
+        home = self.client.get(reverse('dispatcher_reports'), filters, HTTP_HOST='localhost')
+        link = f'{self.url}?date={DAY}&amp;shift_type=night'
+        self.assertContains(home, f'href="{link}"')
+        self.assertContains(home, f'href="{link}&amp;mode=ofr"')
+        truck = Equipment.objects.create(
+            equipment_type=EquipmentType.objects.create(name='Самосвал'), garage_number='52',
+        )
+        register_wait(truck, 'Ожидание разгрузки ККД', END - timedelta(minutes=45), END - timedelta(minutes=25))
+        filters['mode'] = 'ofr'
+        page = self.client.get(self.url, filters, HTTP_HOST='localhost')
+        self.assertContains(page, 'нет записей об ОФР')
+        self.assertNotContains(page, 'class="wait-shift"')
+        register_wait(truck, 'Ожидание фронта работ', END - timedelta(minutes=25), END)
+        page = self.client.get(self.url, filters, HTTP_HOST='localhost')
+        self.assertContains(page, 'data-wait-mode="ofr" aria-pressed="true"')
+        self.assertContains(page, 'data-shift="night" aria-pressed="true"')
+        self.assertContains(page, 'ОФР, мин')
+        self.assertContains(page, '<td>25</td>', count=2)
+        self.assertNotContains(page, 'ККД, мин')
+        self.assertContains(page, f'{reverse("dispatcher_reports")}?date={DAY}&amp;shift_type=night')
+        filters['mode'] = 'unloading'
+        page = self.client.get(self.url, filters, HTTP_HOST='localhost')
+        self.assertContains(page, 'ККД, мин')
+        self.assertNotContains(page, 'ОФР, мин')
 
     def test_read_only_and_dispatcher_only(self):
         self.assertEqual(self.client.post(self.url, HTTP_HOST='localhost').status_code, 405)
