@@ -207,7 +207,7 @@ class CrewViewerTests(TestCase):
             with self.subTest(route=route):
                 result = self.client.get(route)
                 self.assertContains(result, f'<thead><tr>{headers}</tr></thead>', html=True)
-                self.assertContains(result, '<th scope="row">Самосвал БелАЗ<br>В РЕМОНТЕ</th>', html=True)
+                self.assertContains(result, '<th scope="row">Самосвал БелАЗ <br><span class="repair-label">В РЕМОНТЕ</span></th>', html=True)
                 self.assertContains(result, 'class="repair"', count=1)
                 self.assertContains(result, '<span class="partner-role">Стажёр:</span> Петров И.О.')
                 self.assertContains(result, '<td>003</td>', html=True)
@@ -363,6 +363,20 @@ class CrewViewerTests(TestCase):
         response = self.client.get(self.history, {'at': gap['key']})
         self.assertFalse(any(row['seats'][0]['name'] for row in response.context['groups'][0]['rows']))
         self.assertFalse(CrewPlan.objects.exists())
+
+    def test_overview_distinguishes_shift_opening_from_day_boundary(self):
+        self.assign(self.first, self.start - timedelta(days=1), accepted_at=self.start - timedelta(hours=4))
+        other = Equipment.objects.create(equipment_type=self.truck.equipment_type, garage_number='47')
+        self.record(self.other, other, 0)
+        page = self.client.get(self.history)
+        self.assertContains(page, 'data-times', count=1)
+        rows = page.context['groups'][0]['rows']
+        assignment, shift = [row['seats'][0]['periods'][0] for row in rows]
+        self.assertEqual((assignment['started'], assignment['time']), ('', 'с 07:00'))
+        self.assertEqual((shift['started'], shift['time']), ('07:00', 'с 07:00'))
+        self.assertContains(page, 'Назначение · с 07:00')
+        self.assertContains(page, 'class="period-note"', count=1)
+        self.assertNotContains(self.client.get(self.home), 'data-times')
 
     def test_accepted_changes_use_acceptance_and_end_times_without_claiming_work(self):
         other = Equipment.objects.create(equipment_type=self.truck.equipment_type, garage_number='47')

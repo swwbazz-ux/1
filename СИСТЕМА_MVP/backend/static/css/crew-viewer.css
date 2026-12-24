@@ -169,7 +169,9 @@ nav a[aria-current]::after {
 .event-description { overflow-wrap: anywhere; }
 .event-description strong { font-weight: 580; }
 [data-entry=move] strong { color: var(--accent); }
-.event-description > span { display: block; color: var(--muted); }
+.event-description > span:not(.event-person) { display: block; color: var(--muted); }
+.event-person::before { content: " · "; }
+.period-note, .row-time { display: none; }
 [data-journal-empty] { padding-block: 18px; color: var(--muted); }
 
 /* Same 1000-unit sheet as sheetPng in deputy-crew-image.js. Scale the typography
@@ -479,7 +481,7 @@ tbody td:nth-child(n+3) { text-align: left; }
         font: 14px/1.35 Onest, "Segoe UI", sans-serif;
     }
     .summary > * { padding: 0; }
-    .summary h1 { font-size: clamp(17px, 1.32vw, 21px); font-weight: 620; letter-spacing: -.025em; }
+    .summary h1 { font-size: clamp(17px, 1.25vw, 21px); font-weight: 600; }
     .summary strong { font-size: 14px; font-weight: 520; color: var(--accent); }
     .summary .meta { font-size: 13px; margin-left: auto; }
     .table-layout {
@@ -505,62 +507,126 @@ tbody td:nth-child(n+3) { text-align: left; }
         color: var(--muted); font: 13px/1.35 Onest, "Segoe UI", sans-serif; justify-content: space-between;
     }
     .filter-info button { background: transparent; min-height: 28px; padding: 0 2px; }
-    .table-pane { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-    .table-pane table {
-        font-size: clamp(15px, 1.14vw, 18px); line-height: 1.18;
-        --row-inset: 3px;
+    .table-pane {
+        min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+        scrollbar-gutter: stable; scroll-padding-top: 40px;
+        --row-line: #bfcdd5;
+        --col-line: #d3dee4;
     }
+    .table-pane table {
+        font: 400 clamp(15px, 1.05vw, 18px)/1.35 "Segoe UI", Arial, sans-serif;
+        font-variant-numeric: tabular-nums;
+        text-rendering: auto;
+        color: #172936;
+    }
+    table::after { display: none; }
     .equipment { width: 25%; }
     .number { width: 9%; }
-    tbody td:nth-child(2) { padding-inline: .2em; }
-    thead th { height: 1.95em; padding-block: 0; }
-    .repair th { text-wrap: balance; }
+    .table-pane tr > * {
+        padding: 6px 10px;
+        border-left: 1px solid var(--col-line);
+        border-bottom: 1px solid var(--row-line);
+    }
+    .table-pane tr > :last-child { border-right: 1px solid var(--col-line); }
+    .table-pane thead th {
+        height: 38px; padding-block: 4px; background: #eaf0f3; color: #263d4c;
+        font-weight: 600; box-shadow: inset 0 -1px #91a6b0;
+    }
+    .table-pane thead th:nth-child(3) { background: #fff0c8; color: #513913; }
+    .table-pane thead th:last-child { background: #394d60; color: white; }
+    .table-pane tbody tr {
+        height: clamp(34px, 2.35vw, 40px);
+        scroll-margin-block: 2px;
+        cursor: pointer;
+    }
+    .table-pane tbody tr:not([hidden]) > * { border-top: 0; padding-block: 6px; }
+    .table-pane tbody tr:nth-child(1 of :not([hidden])) > * { border-top: 1px solid #879ba8; }
+    .table-pane tbody:first-of-type tr:nth-child(1 of :not([hidden])) > * { border-top: 0; }
+    .table-pane tbody th { color: #344b5a; font-weight: 400; }
+    .table-pane tr > :nth-child(2) { padding-inline: 3px; font-weight: 600; }
+    .table-pane tbody td:nth-child(2) { position: relative; }
+    .table-pane tbody td:nth-child(n+3) { text-align: left; }
+    .table-pane tbody tr:has(.second) > * { vertical-align: top; }
+    .table-pane .repair > * { background: #fff1bd; border-bottom-color: #dacba3; }
+    .table-pane .repair th { color: #604414; }
+    .repair-label { display: block; font-size: .88em; font-weight: 600; color: #754700; text-transform: lowercase; }
+    .repair-label::first-letter { text-transform: uppercase; }
     .repair th br, .period br { display: none; }
-    tbody tr:not(.repair):hover > * { background: #effaf8; }
-    tbody tr.at-event > * { box-shadow: inset 0 2px var(--accent), inset 0 -2px var(--accent); }
-    tbody tr.at-event > :first-child { border-left: 3px solid var(--accent); }
-    tbody tr.at-event > :last-child { border-right: 3px solid var(--accent); }
-    .sheet td small {
-        display: inline-block; margin-left: .55em;
-        font-size: inherit; line-height: 1.2;
+    .table-pane tbody tr:hover > *, .table-pane tbody tr:has(:focus-visible) > * { background: #e0eff8; }
+    .table-pane tbody tr.repair:hover > *, .table-pane tbody tr.repair:has(:focus-visible) > * { background: #ffe295; }
+    .table-pane tbody tr.marked > *, .table-pane:not(:has(.marked)) tbody tr.at-event > * {
+        box-shadow: inset 0 2px #007a70, inset 0 -2px #007a70;
+        background: #ccf2e9;
     }
-    .period + .period { margin-top: 3px; padding-top: 3px; }
-    /* A single type size for a given window, regardless of record count,
-       column, filter or date. Only the space between rows is fitted. */
-    @media (min-width: 1100px) {
-        .table-pane table {
-            font-size: clamp(12px, min(.95vw, 1.75vh), 18px);
-            font-size: clamp(12px, round(down, min(.95vw, 1.75vh), 1px), 18px);
-        }
+    .table-pane tbody tr.repair.marked > *, .table-pane:not(:has(.marked)) tbody tr.repair.at-event > * { background: #ffe295; }
+    .table-pane tbody tr.marked > :nth-child(2), .table-pane:not(:has(.marked)) tbody tr.at-event > :nth-child(2) {
+        background: #006d64; color: white;
     }
-    /* Two independent table headers share one scroll area. Stable gutters
-       keep the measured line breaks when the second table is in place. */
+    .sheet td small, .second, .period-note {
+        color: #526977;
+        font-size: max(.88em, 12px);
+        line-height: 1.35;
+    }
+    .sheet td small { display: inline-block; margin-left: .4em; }
+    .period + .period { margin-top: 4px; padding-top: 4px; border-color: #cdd9df; }
+    .sheet .period small { display: block; margin: 0; }
+    .sheet .worked small, .worked .period-note { color: #006c61; }
+    .period-note::before, .sheet td > small::before, .sheet td > span:not(.period) small::before { content: "· "; }
+    .summary .source-key {
+        display: none; gap: 0 16px; margin-left: auto;
+        color: #506674; font-size: 12px; line-height: 1.3; text-align: right;
+    }
+    .source-key span:first-child { color: #006c61; }
+    .overview:has(.worked) .source-key span:first-child,
+    .overview:has(.assigned) .source-key span:last-child { display: block; }
+    .source-key span { display: none; }
+    .summary .time-toggle {
+        min-height: 32px; padding: 0 8px; border-radius: 6px; gap: 6px;
+        background: transparent; color: #415e6d; font-size: 13px;
+    }
+    .time-toggle svg { width: 16px; height: 16px; }
+    .summary .time-toggle:hover, .summary .time-toggle[aria-pressed=true] {
+        background: var(--mint); color: #00665c;
+    }
+    .overview .meta:not(.return-day) { display: none; }
+    .overview .source-key { display: flex; }
+    @media (max-width: 1499px) {
+        .overview .source-key { flex-direction: column; align-items: flex-end; }
+    }
+    .overview tr:not(.show-time) .period-note { display: inline-block; max-width: 100%; vertical-align: baseline; }
+    .overview tr:not(.show-time) .period small {
+        position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
+    }
+    .overview tr:not(.show-time) .period + .period { margin: 0; padding: 0; border: 0; }
+    .crew-workspace .table-pane .row-time {
+        display: block; position: absolute; inset: 0; width: 100%; height: 100%;
+        min-height: 0; padding: 0; background: none; border-radius: 0;
+    }
+    .row-time:focus-visible { outline-offset: -2px; }
     .table-pane.paired {
         flex: 1;
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: clamp(8px, .75vw, 16px);
+        gap: clamp(16px, 1.4vw, 28px);
         align-items: start;
         align-content: start;
-        scrollbar-gutter: stable;
     }
-    .crew-workspace:not([data-live]):has(.paired) { --rail: clamp(280px, 21vw, 338px); }
-    .sheet:has(.paired) .summary { min-height: 38px; padding-block: 3px; }
-    .paired table { line-height: 1; }
-    .paired .equipment { width: 27.5%; }
-    .paired .number { width: 7.3%; }
-    .paired thead th { padding: 0 .15em; height: 1.65em; }
-    .paired table tbody tr > * {
-        border-top-width: 1px;
-        padding: var(--pair-padding, 0px) .23em;
-        letter-spacing: -.01em;
-    }
-    .paired table tbody tr > th { letter-spacing: -.02em; }
-    .paired tbody tr > td:nth-child(2) { padding-inline: .1em; }
-    .paired td small { line-height: inherit; margin-left: .22em; }
+    .crew-workspace:not([data-live]):has(.paired) { --rail: clamp(256px, 18.5vw, 312px); }
+    .sheet:has(.paired) .summary { min-height: 48px; padding-block: 6px; }
+    .paired .equipment { width: 26%; }
+    .paired .number { width: 9%; }
+    .paired th { padding-inline: 6px; }
     .paired .partner-role, .paired abbr { display: inline; }
     .paired .full-label { display: none; }
-    .paired .period + .period { margin-top: 1px; padding-top: 1px; }
+    @media (max-width: 1399px) {
+        .paired tr > * { padding-inline: 6px; }
+        .summary { gap: 8px; }
+    }
+    @media (max-width: 1199px) {
+        .summary .meta .zone, .summary:has(.time-toggle) > strong:not(:has(+ .return-day)) { display: none; }
+        .table-layout button { padding-inline: 5px; }
+        .table-layout [data-columns] svg { display: none; }
+    }
     .sheet .empty { font-family: Onest, "Segoe UI", sans-serif; overflow: auto; }
     .changes summary {
         position: sticky; top: 0; z-index: 1; background: var(--rail-bg);
@@ -575,14 +641,17 @@ tbody td:nth-child(n+3) { text-align: left; }
         background: var(--rail-bg);
     }
     [data-moves] { min-height: 30px; color: var(--ink); font-size: 14px; }
-    .changes li a { padding: 8px 4px; gap: 8px; border-color: var(--edge); }
-    .event-clock { flex-basis: 4.65em; }
-    .event-description { min-width: 0; }
-    .changes li svg { flex: none; width: 15px; }
+    .changes li a { padding: 10px 0; align-items: flex-start; gap: 8px; border-color: var(--edge); font-size: 13px; }
+    .event-clock { flex-basis: 5em; }
+    .event-description { flex: 1; min-width: 0; }
+    .event-person { display: block; }
+    .event-person::before { content: none; }
+    .changes li svg { display: none; }
     @media (max-width: 1199px) {
         .crew-workspace { --gap: 9px; --rail: 218px; }
-        .paired .number { width: 8.3%; }
-        .paired .equipment { width: 26.5%; }
+        .paired .equipment { width: 28.5%; }
+        .paired .number { width: 48px; }
+        .paired tr > * { padding-inline: 4px; }
         .changes li svg { display: none; }
         .changes summary { gap: 5px; }
         .summary { gap: 2px 10px; }

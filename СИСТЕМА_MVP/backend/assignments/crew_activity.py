@@ -275,13 +275,16 @@ class CrewActivity:
             for pk, row in extra.items():
                 machines[pk] = (row.code, row.equipment, {}, repairs.get(pk, False))
 
-    def _time_label(self, period):
+    def _time_labels(self, period):
         detailed = bool(self.selected or (period.end and period.end - period.start < timedelta(minutes=1)))
         begin = _clock(max(period.start, self.start) if not period.worked else period.start,
                        self.day, seconds=detailed)
+        # A standing assignment is clipped at the day boundary. That clock
+        # time is not the start of a shift, even in the night column.
+        started = begin if period.worked or period.start > self.start or (period.end and not self.selected) else ''
         if self.selected or not period.end:
-            return f'с {begin}'
-        return f'{begin} – {_clock(period.end, self.day, seconds=detailed)}'
+            return started, f'с {begin}'
+        return started, f'{begin} – {_clock(period.end, self.day, seconds=detailed)}'
 
     def decorate(self, seat, equipment, shift, ids, viewer_id):
         """The day view keeps every stint, including a return to the same machine."""
@@ -311,10 +314,11 @@ class CrewActivity:
         seat['periods'] = []
         for period in visible:
             partner = period.person_id == secondary_id
+            started, interval = self._time_labels(period)
             seat['periods'].append({
                 'name': period.name, 'mine': period.person_id == viewer_id,
                 'role': seat['secondary_label'] if partner else '',
-                'time': self._time_label(period), 'worked': period.worked,
+                'time': interval, 'started': started, 'worked': period.worked,
                 'unfinished': period.worked and not period.end and not self.selected and self.now >= self.end,
             })
         if (secondary_id and all(p.person_id == secondary_id for p in visible)

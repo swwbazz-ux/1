@@ -100,6 +100,7 @@
     const layoutKey = 'crew-viewer-columns';
     const wide = matchMedia('(min-width: 1100px)');
     const printMedia = matchMedia('print');
+    let printing = false;
     let columns = '2';
     try {
         if (localStorage.getItem(layoutKey) === '1') columns = '1';
@@ -119,33 +120,12 @@
             right.remove();
         }
         pane.classList.remove('paired');
-        pane.style.removeProperty('--pair-padding');
         return left;
     }
 
     function pairTables(pane, left, rows) {
         pane.classList.add('paired');
-        // Both sides use one font and the same row padding. Measure at half
-        // width before adding space, including wrapped names and transfers.
-        const top = rows[0].getBoundingClientRect().top;
-        const bottom = rows[rows.length - 1].getBoundingClientRect().bottom;
-        const available = pane.clientHeight - left.tHead.getBoundingClientRect().height - 1;
-        let cut = 1;
-        let best = -Infinity;
-        for (let i = 1; i < rows.length; i++) {
-            const edge = rows[i].getBoundingClientRect().top;
-            const before = available - (edge - top);
-            const after = available - (bottom - edge);
-            // Prefer a balanced overflow to shrinking text on long shifts.
-            const space = Math.min(before, after);
-            const score = space < 0 ? space : Math.min(before / i, after / (rows.length - i));
-            if (score > best) {
-                best = score;
-                cut = i;
-            }
-        }
-        const padding = Math.max(0, Math.min(3, Math.floor(best * 2) / 4));
-        pane.style.setProperty('--pair-padding', padding + 'px');
+        const cut = Math.ceil(rows.length / 2);
 
         const right = left.cloneNode(false);
         right.append(left.querySelector('colgroup').cloneNode(true), left.tHead.cloneNode(true));
@@ -178,7 +158,7 @@
         for (const button of controls.querySelectorAll('[data-columns]')) {
             button.setAttribute('aria-pressed', String(button.dataset.columns === columns));
         }
-        if (controls.hidden || left.hidden || columns !== '2' || printMedia.matches) return;
+        if (controls.hidden || left.hidden || columns !== '2' || printing || printMedia.matches) return;
         const rows = left.querySelectorAll('[data-machine]:not([hidden])');
         if (rows.length > 1) pairTables(pane, left, rows);
     }
@@ -186,6 +166,8 @@
     function filterRows() {
         const input = board.querySelector('[data-search]');
         const query = normalize(input?.value || '');
+        // A garage number must not match an interval or a journal clock.
+        const byNumber = /^\d+$/.test(query);
         const category = board.querySelector('[data-category]')?.value || '';
         const journal = board.querySelector('.changes');
         if (journal) {
@@ -197,7 +179,9 @@
             for (const row of journal.querySelectorAll('[data-entry]')) {
                 row.hidden = (movesOnly && row.dataset.entry !== 'move')
                     || (category && category !== row.dataset.code && category !== row.dataset.from)
-                    || !normalize(row.textContent).includes(query);
+                    || (byNumber
+                        ? ![row.dataset.target, row.dataset.previous].some(name => normalize(name || '').includes(query))
+                        : !normalize(row.textContent).includes(query));
                 if (!row.hidden) {
                     total++;
                     if (row.dataset.entry === 'move') movesFound++;
@@ -219,7 +203,8 @@
             let count = 0;
             for (const row of group.querySelectorAll('[data-machine]')) {
                 totalRows++;
-                const match = (!category || category === group.dataset.group) && normalize(row.textContent).includes(query);
+                const match = (!category || category === group.dataset.group)
+                    && normalize(byNumber ? row.cells[1].textContent : row.textContent).includes(query);
                 const repair = row.classList.contains('repair');
                 if (match && repair) repairs++;
                 row.hidden = !match || (repairsOnly && !repair);
@@ -242,7 +227,51 @@
         layoutTables();
     }
 
+    let markedMachine = '';
+
+    function markRow(row, marked) {
+        const button = row.querySelector('.row-time');
+        row.classList.toggle('marked', marked);
+        button.setAttribute('aria-pressed', String(marked));
+        if (row.closest('.overview') && row.querySelector('.period')) {
+            row.classList.toggle('show-time', marked);
+            button.setAttribute('aria-expanded', String(marked));
+        } else {
+            row.classList.remove('show-time');
+            button.removeAttribute('aria-expanded');
+        }
+    }
+
+    function selectRow(row) {
+        const previous = board.querySelector('tr.marked');
+        if (previous) markRow(previous, false);
+        markedMachine = row?.dataset.machine || '';
+        if (row) {
+            markRow(row, true);
+            row.querySelector('.row-time').focus({preventScroll: true});
+            row.scrollIntoView({block: 'nearest'});
+        }
+    }
+
     function prepareBoard() {
+        const times = board.querySelector('[data-times]');
+        if (times) {
+            const sheet = times.closest('.sheet');
+            const periods = sheet.querySelectorAll('.period');
+            times.hidden = !periods.length;
+            // An unannotated period always means an assignment, never an
+            // opened shift. Keep the original text for print and screen readers.
+            if (periods.length) sheet.classList.add('overview');
+        }
+        for (const row of board.querySelectorAll('[data-machine]')) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'row-time';
+            const action = row.querySelector('.period') ? 'Выделить строку и показать время' : 'Выделить строку';
+            button.setAttribute('aria-label', action + ' · ' + row.dataset.machine);
+            row.cells[1].append(button);
+            markRow(row, row.dataset.machine === markedMachine);
+        }
         const tools = board.querySelector('[data-tools]');
         if (tools) {
             tools.hidden = false;
@@ -309,6 +338,7 @@
     }
 
     function applyFilters() {
+        if (markedMachine) selectRow(null);
         filterRows();
         const pane = board.querySelector('[data-table-pane]');
         if (pane) pane.scrollTop = 0;
@@ -403,6 +433,23 @@
         if (event.target.matches('[data-search], [data-category], [data-repairs], [data-moves] input')) applyFilters();
     });
     board.addEventListener('click', event => {
+        const times = event.target.closest('[data-times]');
+        if (times) {
+            const sheet = times.closest('.sheet');
+            const compact = sheet.classList.toggle('overview');
+            times.setAttribute('aria-pressed', String(!compact));
+            times.title = compact ? 'Показать интервалы по Владивостоку. Для одной машины нажмите на строку' : 'Вернуться к сводной таблице';
+            for (const row of sheet.querySelectorAll('[data-machine]')) markRow(row, false);
+            markedMachine = '';
+            layoutTables();
+            sheet.querySelector('.at-event')?.scrollIntoView({block: 'center'});
+            return;
+        }
+        const row = event.target.closest('[data-machine]');
+        if (row && desktop.matches && (!event.detail || window.getSelection()?.isCollapsed)) {
+            selectRow(row.classList.contains('marked') ? null : row);
+            return;
+        }
         if (event.target.closest('[data-fullscreen]')) {
             const action = document.fullscreenElement
                 ? document.exitFullscreen() : document.documentElement.requestFullscreen();
@@ -444,6 +491,14 @@
         }
     });
     document.addEventListener('keydown', event => {
+        if (desktop.matches && event.key === 'Escape' && markedMachine) selectRow(null);
+        if (desktop.matches && event.target.matches('.row-time') && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+            const rows = [...event.target.closest('table').querySelectorAll('[data-machine]:not([hidden])')];
+            const next = rows.indexOf(event.target.closest('tr')) + (event.key === 'ArrowDown' ? 1 : -1);
+            event.preventDefault();
+            if (rows[next]) selectRow(rows[next]);
+            return;
+        }
         if (!desktop.matches || document.fullscreenElement || event.key !== '/' || event.ctrlKey || event.altKey || event.metaKey ||
                 event.target.closest('input, select, textarea, [contenteditable]')) return;
         const input = board.querySelector('[data-search]');
@@ -460,10 +515,14 @@
         resizeFrame = requestAnimationFrame(layoutTables);
     });
     window.addEventListener('beforeprint', () => {
+        printing = true;
         const pane = board.querySelector('[data-table-pane]');
         if (pane) joinTables(pane);
     });
-    window.addEventListener('afterprint', layoutTables);
+    window.addEventListener('afterprint', () => {
+        printing = false;
+        layoutTables();
+    });
     printMedia.addEventListener('change', layoutTables);
     document.addEventListener('fullscreenchange', layoutTables);
     desktop.addEventListener('change', arrangeWorkspace);

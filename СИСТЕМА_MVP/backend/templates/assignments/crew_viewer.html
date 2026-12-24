@@ -135,7 +135,7 @@
         {% if activity.events %}
         <details class="changes" id="changes">
             <summary>
-                <span>Изменения за сутки <b data-total>{{ activity.events|length }}</b></span>
+                <span>Изменения <b data-total>{{ activity.events|length }}</b></span>
                 {% if activity.moves %}<span class="move-total">Пересадок <b data-move-total>{{ activity.moves }}</b></span>{% endif %}
             </summary>
             <div class="journal-head">
@@ -144,11 +144,11 @@
             </div>
             <ol>
                 {% for event in activity.events %}
-                <li data-entry="{{ event.kind }}" data-code="{{ event.category }}" data-from="{{ event.from_category }}" data-target="{{ event.machine }}">
+                <li data-entry="{{ event.kind }}" data-code="{{ event.category }}" data-from="{{ event.from_category }}" data-target="{{ event.machine }}"{% if event.previous %} data-previous="{{ event.previous }}"{% endif %}>
                     <a href="?date={{ day|date:'Y-m-d' }}&amp;at={{ event.key }}#sheet-title"{% if selected_key == event.key %} aria-current="true"{% endif %}>
                         <span class="event-clock">{{ event.time }}<small>{{ event.shift }}</small></span>
                         <span class="event-description">
-                            <strong>{{ event.title }}</strong>{% if event.name %} · {{ event.name }}{% endif %}
+                            <strong>{{ event.title }}</strong>{% if event.name %}<span class="event-person">{{ event.name }}</span>{% endif %}
                             {% if event.machine %}<span>{% if event.previous %}{{ event.previous }} → {% endif %}{{ event.machine }}{% if event.replaced %} · вместо {{ event.replaced }}{% endif %}{% if event.manual %} · время публикации{% endif %}</span>{% endif %}
                         </span>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
@@ -167,7 +167,7 @@
                 <a class="meta return-day" href="?date={{ day|date:'Y-m-d' }}">За все сутки</a>
                 {% elif activity and groups %}
                 <strong>{% if activity.periods or edition.reported %}Факт за сутки{% else %}По расстановке{% endif %}</strong>
-                <span class="meta">{% if activity.periods %}Время Владивостока{% elif published_label %}Опубликовано {{ published_label }}{% endif %}</span>
+                <span class="meta">{% if activity.periods %}<span class="zone">Время Владивостока</span>{% elif published_label %}Опубликовано {{ published_label }}{% endif %}</span>
                 {% elif history %}
                 <strong>{% if not groups %}Нет данных{% elif edition.key == 'start' %}На начало суток{% elif edition.key %}Версия на {{ edition.label }}{% elif day == today %}Последняя версия{% else %}Итог суток{% endif %}</strong>
                 <span class="meta">{% if published_label %}Опубликовано {{ published_label }}{% endif %}</span>
@@ -176,6 +176,13 @@
                 <span class="meta">Обновлено {{ now_label }}</span>
                 {% endif %}
                 {% if groups %}
+                {% if activity.periods %}
+                <span class="source-key desktop-only"><span>Время — начало смены</span><span>Без пометки — назначение</span></span>
+                <button type="button" class="time-toggle desktop-only" data-times aria-pressed="false" hidden title="Показать интервалы по Владивостоку. Для одной машины нажмите на строку">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                    Все интервалы
+                </button>
+                {% endif %}
                 <div class="table-layout desktop-only" data-layout hidden role="group" aria-label="Вид расстановки">
                     <button type="button" data-columns="1" aria-pressed="false">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18"/></svg>
@@ -213,15 +220,16 @@
                     <tbody data-group="{{ group.code }}">
                         {% for row in section.list %}
                         <tr data-machine="{{ row.kind }}{% if row.number %} № {{ row.number }}{% endif %}"{% if row.repair %} class="repair"{% endif %}>
-                            <th scope="row">{{ row.kind }}{% if row.repair %} <br>В РЕМОНТЕ{% endif %}</th>
+                            <th scope="row">{{ row.kind }}{% if row.repair %} <br><span class="repair-label">В РЕМОНТЕ</span>{% endif %}</th>
                             <td>{{ row.number }}</td>
                             {% for seat in row.seats %}
                             <td>
                                 {% if seat.periods %}
                                 {% if seat.planned_primary %}<span>{{ seat.planned_primary }}<small><span class="full-label">По расстановке</span><abbr title="По расстановке">план</abbr></small></span>{% endif %}
                                 {% for period in seat.periods %}
-                                <span class="period">
+                                <span class="period {% if period.worked %}worked{% else %}assigned{% endif %}">
                                     {% if period.role %}{{ period.role }}: <br>{% endif %}{{ period.name }}{% if period.mine %}<span class="me">Вы</span>{% endif %}
+                                    {% if period.started %}<span class="period-note" aria-hidden="true" title="{% if period.worked %}Смена{% else %}Назначение{% endif %} · {{ period.time }}">{% if not period.worked %}назнач. {% endif %}{{ period.started }}{% if period.unfinished %} · нет закрытия{% endif %}</span>{% endif %}
                                     <small>{% if not period.worked %}Назначение · {% endif %}{{ period.time }}{% if period.unfinished %} · нет закрытия{% endif %}</small>
                                 </span>
                                 {% endfor %}

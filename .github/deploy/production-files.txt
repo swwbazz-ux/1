@@ -1,2 +1,5 @@
-СИСТЕМА_MVP/backend/static/css/settlement-map-header.css
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
+СИСТЕМА_MVP/backend/assignments/crew_activity.py
+СИСТЕМА_MVP/backend/assignments/crew_viewer_views.py
+СИСТЕМА_MVP/backend/static/css/crew-viewer.css
+СИСТЕМА_MVP/backend/static/js/crew-viewer.js
+СИСТЕМА_MVP/backend/templates/assignments/crew_viewer.html
