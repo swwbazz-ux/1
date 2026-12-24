@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-one-button-v1.css' %}?v={{ static_asset_release }}-settlement-one-button-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-special-fund-v1.css' %}?v={{ static_asset_release }}-settlement-special-fund-v1">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-import.css' %}?v={{ static_asset_release }}-excel-toolbar-v3-operator">
-<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v25-fit">
+<link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v26-laptop">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v23-watch-controls">
 <link rel="stylesheet" href="{% static 'css/settlement-turnover.css' %}?v={{ static_asset_release }}-v2">
@@ -142,11 +142,13 @@
                      data-control-panel
                      data-control-state="free"
                      aria-label="Управление расселением">
-                <i class="settlement-control-indicator" aria-hidden="true"></i>
-                <div class="settlement-control-copy" role="status" aria-live="polite" aria-atomic="true">
-                    <strong data-control-status>Управление не начато</strong>
-                    <small data-control-message>Проверяем состояние текущей сессии…</small>
-                    <small class="settlement-control-feedback" data-control-feedback hidden></small>
+                <div class="settlement-control-summary">
+                    <i class="settlement-control-indicator" aria-hidden="true"></i>
+                    <div class="settlement-control-copy" role="status" aria-live="polite" aria-atomic="true">
+                        <strong data-control-status>Управление не начато</strong>
+                        <small data-control-message>Проверяем состояние текущей сессии…</small>
+                        <small class="settlement-control-feedback" data-control-feedback hidden></small>
+                    </div>
                 </div>
                 <div class="settlement-control-actions">
                     <button type="button" data-control-acquire disabled>Начать работу</button>

@@ -19,7 +19,9 @@ const MAP_JS = read("../settlement-clerk.js");
 
 test("the desktop watch toolbar sizes the control group to its visible actions before wrapping", () => {
     const header = read("../../css/settlement-map-header.css");
-    const desktop = header.slice(header.indexOf("@media (min-width: 1280px) {"));
+    const desktop = header.slice(header.indexOf("@media (min-width: 1021px) and (min-height: 531px) {"));
+    assert.match(TEMPLATE, /class="settlement-control-summary">\s*<i class="settlement-control-indicator"[^>]*><\/i>\s*<div class="settlement-control-copy" role="status"/);
+    assert.match(desktop, /\.settlement-control-summary\s*\{[^}]*flex:\s*1 0 100%;/);
     assert.match(desktop, /\.settlement-map-entry \.settlement-control-panel\s*\{[^}]*flex:\s*1 1 min-content;/);
     assert.doesNotMatch(desktop, /\.settlement-control-panel\s*\{[^}]*flex:\s*1 1 \d+px/);
 });

@@ -672,7 +672,7 @@
     outline-offset: -2px;
 }
 
-@media (min-width: 1280px) {
+@media (min-width: 1021px) and (min-height: 531px) {
     .settlement-map-entry .settlement-control-panel {
         /* Size the group from its visible buttons before the outer flex row wraps. */
         flex: 1 1 min-content;
@@ -704,7 +704,7 @@
     }
 }
 
-@media (min-width: 1280px) and (max-width: 1780px) {
+@media (min-width: 1021px) and (min-height: 531px) and (max-width: 1780px) {
     .settlement-page .settlement-map-entry { gap: 4px; padding-inline: 5px; }
     .settlement-map-entry .settlement-control-panel { gap: 4px; }
     .settlement-map-entry .settlement-clerk-shift { padding-inline-start: 4px; }
@@ -734,7 +734,7 @@
     }
 }
 
-@media (min-width: 1280px) and (max-width: 1530px) {
+@media (min-width: 1021px) and (min-height: 531px) and (max-width: 1530px) {
     .settlement-page .settlement-map-entry {
         --bar-control-size: 32px;
         --map-action-size: 12px;
@@ -744,6 +744,62 @@
     }
     .settlement-map-entry .settlement-control-copy strong { font-size: 12px; }
     .settlement-map-entry .settlement-control-copy small { line-height: 1.1; }
+}
+
+.settlement-control-summary { display: contents; }
+
+/* Narrow workstation windows can fit the actions side by side if their
+   captions break at spaces before an entire action group changes rows. */
+@media (min-width: 1021px) and (max-width: 1410px) and (min-height: 531px) {
+    .settlement-page .settlement-map-entry :is(
+        .settlement-control-actions button, .settlement-clerk-shift-actions button, .settlement-shift-info summary
+    ) {
+        max-inline-size: 7em;
+        text-align: center;
+        white-space: normal;
+        line-height: 1.1;
+        padding-block: 2px;
+    }
+    .settlement-map-entry :is(.settlement-control-actions, .settlement-clerk-shift) { min-inline-size: max-content; }
+}
+
+@media (min-width: 1021px) and (max-width: 1340px) and (min-height: 531px) {
+    [data-settlement-root] .clerk-workplace-header { gap: 6px; padding-inline: 8px; }
+    [data-settlement-root] .admin-console-nav :is(a, button) { font-size: 13px; padding-inline: 5px; }
+    .settlement-page .settlement-map-entry .settlement-map-links a { max-inline-size: 3.75em; }
+    .settlement-page .settlement-map-entry .settlement-map-links .settlement-live-housing {
+        max-inline-size: 7.25em;
+        white-space: normal;
+        padding-block: 2px;
+        line-height: 1.15;
+    }
+    .settlement-page .settlement-map-entry .settlement-housing-watch-cards [data-map-mode] {
+        min-inline-size: 7rem;
+        font-size: 12px;
+    }
+}
+
+@media (min-width: 1021px) and (max-width: 1240px) and (min-height: 531px) {
+    /* Keep all actions in the first row and the live status together below them. */
+    .settlement-map-entry .settlement-control-panel { display: contents; }
+    .settlement-map-entry .settlement-control-actions { margin-inline-start: auto; }
+    .settlement-map-entry .settlement-control-summary {
+        order: 1;
+        flex: 1 0 100%;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .settlement-map-entry .settlement-control-copy {
+        display: flex;
+        flex-wrap: wrap;
+        max-inline-size: none;
+        gap: 2px 8px;
+        align-items: baseline;
+    }
+    .settlement-page .settlement-map-entry :is(.settlement-control-actions button, .settlement-clerk-shift-actions button) { max-inline-size: 6.25em; }
+    .settlement-page .settlement-map-entry .settlement-housing-watch-cards [data-map-mode] { min-inline-size: 6.6rem; }
+    .settlement-map-entry .settlement-housing-watch-cards [data-map-mode] small { font-size: 10px; }
 }
 
 @media (max-width: 1180px) {
