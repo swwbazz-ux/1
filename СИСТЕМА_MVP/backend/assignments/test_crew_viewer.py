@@ -69,6 +69,8 @@ class CrewViewerTests(TestCase):
             editions.assert_not_called()
         self.assertTemplateUsed(response, 'assignments/crew_viewer_install.html')
         self.assertContains(response, 'Установить приложение')
+        self.assertContains(response, 'data-pc')
+        self.assertContains(response, 'Chrome или Edge')
         self.assertContains(response, 'Войти в браузере')
         self.assertContains(response, f'rel="manifest" href="{reverse("crew_viewer_manifest")}"')
         self.assertContains(response, f'data-worker="{reverse("crew_viewer_worker")}"')
@@ -162,6 +164,26 @@ class CrewViewerTests(TestCase):
                 ('INSERT', 'UPDATE', 'DELETE')) for q in queries))
         self.assertEqual(self.client.post(self.home).status_code, 405)
         self.assertEqual(self.client.get(reverse('deputy_mining_manager_reports')).status_code, 302)
+
+    def test_dispatcher_uses_the_same_read_only_sheet_and_history_in_the_installed_app(self):
+        dispatcher, _ = Role.objects.get_or_create(code='dispatcher', defaults={'name': 'Диспетчер'})
+        EmployeeAccess.objects.filter(pk=self.access.pk).update(role=dispatcher)
+        self.publish(self.first)
+        guest = Client()
+        login = guest.post(reverse('crew_viewer_login'), {
+            'phone': self.viewer.phone, 'access_code': self.access.access_code, 'device_kind': 'personal',
+        })
+        self.assertRedirects(login, self.home)
+        current = guest.get(self.home)
+        self.assertContains(current, 'data-fleet-code="driver"')
+        self.assertContains(current, 'data-repairs')
+        for page in [current, guest.get(self.history)]:
+            self.assertContains(page, 'data-table-pane', count=1)
+            self.assertContains(page, 'data-machine="Самосвал № 43"', count=1)
+            self.assertContains(page, 'data-print')
+            self.assertNotContains(page, '/deputy-mining-manager/')
+        self.assertEqual(self.viewer.accesses.count(), 1)
+        self.assertEqual(guest.post(self.history).status_code, 405)
 
     def test_both_sheets_follow_deputy_columns_family_order_and_repair_rows(self):
         plan = self.publish(self.first, secondary=self.viewer)
@@ -331,6 +353,8 @@ class CrewViewerTests(TestCase):
         self.assertEqual(len([e for e in activity.events if e['kind'] == 'replacement']), 1)
         for event, expected in [(moves[0], ['', 'Иванов П.С.']), (moves[1], ['Иванов П.С.', ''])]:
             response = self.client.get(self.history, {'at': event['key']})
+            self.assertContains(response, f'data-target="{event["machine"]}"')
+            self.assertContains(response, f'data-machine="{event["machine"]}"', count=1)
             self.assertEqual([row['seats'][0]['name'] for row in response.context['groups'][0]['rows']], expected)
         gap = next(event for event in activity.events if event['time'] == '08:00:20')
         response = self.client.get(self.history, {'at': gap['key']})
@@ -505,6 +529,7 @@ class CrewViewerTests(TestCase):
 
     def test_installable_separate_scope_and_no_response_cache(self):
         manifest = Client().get(reverse('crew_viewer_manifest')).json()
+        self.assertEqual(manifest['display'], 'standalone')
         for key in ('id', 'start_url', 'scope'):
             self.assertEqual(manifest[key], self.home)
         self.assertEqual(len(manifest['icons']), 4)

@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="{% static 'css/crew-viewer.css' %}?v={{ shell_version }}">
     <script defer src="{% static 'js/crew-viewer.js' %}?v={{ shell_version }}"></script>
 </head>
-<body data-worker="{% url 'crew_viewer_worker' %}" data-scope="{% url 'crew_viewer' %}" {% if not history %}data-live{% endif %}>
+<body class="crew-workspace" data-worker="{% url 'crew_viewer_worker' %}" data-scope="{% url 'crew_viewer' %}" {% if not history %}data-live{% endif %}>
 <header class="topbar">
     <div class="wrap topbar-inner">
         <a class="brand" href="{% url 'crew_viewer' %}">
@@ -37,7 +37,10 @@
             </a>
         </nav>
         <div class="account">
-            <button type="button" class="install" data-install hidden>Установить</button>
+            <button type="button" class="install" data-install hidden>
+                <svg class="desktop-only" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+                Установить
+            </button>
             <span>{{ viewer }}</span>
             <a class="square" href="{% url 'crew_viewer_logout' %}" title="Выйти" aria-label="Выйти">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M14 7l5 5-5 5M8 12h11"/></svg>
@@ -83,6 +86,7 @@
                 <label class="search">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
                     <input type="search" placeholder="Фамилия или номер" aria-label="Фамилия или номер техники" autocomplete="off" data-search>
+                    <kbd class="desktop-only" aria-hidden="true">/</kbd>
                 </label>
                 <label class="fleet-filter">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/></svg>
@@ -92,6 +96,10 @@
                     </select>
                 </label>
             </section>
+            <button type="button" class="desktop-only print" data-print hidden title="Печать" aria-label="Печать">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 15h12v6H6zM17 12h1"/></svg>
+                Печать
+            </button>
             {% endif %}
             {% if not history %}
             <a class="refresh square" data-refresh href="{% url 'crew_viewer' %}" aria-label="Обновить расстановку" title="Обновить расстановку">
@@ -100,6 +108,22 @@
             {% endif %}
         </div>
 
+        {% if groups and not history %}
+        <aside class="fleet-panel desktop-only" aria-label="Техника" data-fleet hidden>
+            <h2>Техника</h2>
+            <div class="fleet-list">
+                <button type="button" data-fleet-code="" aria-pressed="true">Вся техника <b>{{ count }}</b></button>
+                {% for group in groups %}
+                <button type="button" data-fleet-code="{{ group.code }}" aria-pressed="false">{{ group.label }} <b>{{ group.rows|length }}</b></button>
+                {% endfor %}
+            </div>
+            <label class="repairs-only">
+                <input type="checkbox" data-repairs>
+                В ремонте
+                <b data-repair-count></b>
+            </label>
+        </aside>
+        {% endif %}
         {% if activity.events %}
         <details class="changes" id="changes">
             <summary>
@@ -112,7 +136,7 @@
             </div>
             <ol>
                 {% for event in activity.events %}
-                <li data-entry="{{ event.kind }}" data-code="{{ event.category }}" data-from="{{ event.from_category }}">
+                <li data-entry="{{ event.kind }}" data-code="{{ event.category }}" data-from="{{ event.from_category }}" data-target="{{ event.machine }}">
                     <a href="?date={{ day|date:'Y-m-d' }}&amp;at={{ event.key }}#sheet-title"{% if selected_key == event.key %} aria-current="true"{% endif %}>
                         <span class="event-clock">{{ event.time }}<small>{{ event.shift }}</small></span>
                         <span class="event-description">
@@ -149,44 +173,50 @@
                 <h2>В таблице совпадений нет</h2>
                 <button type="button" data-clear>Сбросить фильтры</button>
             </div>
-            <table aria-labelledby="sheet-title">
-                <colgroup><col class="equipment"><col class="number"><col><col></colgroup>
-                <thead>
-                    <tr>{% for column in columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr>
-                </thead>
-                {% for group in groups %}
-                {% regroup group.rows by kind as sections %}
-                {% for section in sections %}
-                <tbody data-group="{{ group.code }}">
-                    {% for row in section.list %}
-                    <tr data-machine{% if row.repair %} class="repair"{% endif %}>
-                        <th scope="row">{{ row.kind }}{% if row.repair %}<br>В РЕМОНТЕ{% endif %}</th>
-                        <td>{{ row.number }}</td>
-                        {% for seat in row.seats %}
-                        <td>
-                            {% if seat.periods %}
-                            {% if seat.planned_primary %}<span>{{ seat.planned_primary }}<small>По расстановке</small></span>{% endif %}
-                            {% for period in seat.periods %}
-                            <span class="period">
-                                {% if period.role %}{{ period.role }}:<br>{% endif %}{{ period.name }}{% if period.mine %}<span class="me">Вы</span>{% endif %}
-                                <small>{% if not period.worked %}Назначение · {% endif %}{{ period.time }}{% if period.unfinished %} · нет закрытия{% endif %}</small>
-                            </span>
+            <div class="filter-info desktop-only" data-filter-info hidden>
+                <span data-found role="status"></span>
+                <button type="button" data-clear>Сбросить фильтры</button>
+            </div>
+            <div class="table-pane" data-table-pane>
+                <table aria-labelledby="sheet-title">
+                    <colgroup><col class="equipment"><col class="number"><col><col></colgroup>
+                    <thead>
+                        <tr>{% for column in columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr>
+                    </thead>
+                    {% for group in groups %}
+                    {% regroup group.rows by kind as sections %}
+                    {% for section in sections %}
+                    <tbody data-group="{{ group.code }}">
+                        {% for row in section.list %}
+                        <tr data-machine="{{ row.kind }}{% if row.number %} № {{ row.number }}{% endif %}"{% if row.repair %} class="repair"{% endif %}>
+                            <th scope="row">{{ row.kind }}{% if row.repair %}<br>В РЕМОНТЕ{% endif %}</th>
+                            <td>{{ row.number }}</td>
+                            {% for seat in row.seats %}
+                            <td>
+                                {% if seat.periods %}
+                                {% if seat.planned_primary %}<span>{{ seat.planned_primary }}<small>По расстановке</small></span>{% endif %}
+                                {% for period in seat.periods %}
+                                <span class="period">
+                                    {% if period.role %}{{ period.role }}:<br>{% endif %}{{ period.name }}{% if period.mine %}<span class="me">Вы</span>{% endif %}
+                                    <small>{% if not period.worked %}Назначение · {% endif %}{{ period.time }}{% if period.unfinished %} · нет закрытия{% endif %}</small>
+                                </span>
+                                {% endfor %}
+                                {% elif seat.name %}
+                                <span{% if not history %} title="{{ seat.label }}"{% endif %}>{{ seat.name }}{% if seat.mine %}<span class="me">Вы</span>{% endif %}</span>
+                                {% if activity.periods or activity and edition.reported %}<small>{{ seat.label }}</small>{% endif %}
+                                {% endif %}
+                                {% if seat.secondary %}
+                                <span class="second"{% if seat.secondary_status %} title="{{ seat.secondary_status }}"{% endif %}>{{ seat.secondary_label }}:<br>{{ seat.secondary }}{% if seat.secondary_mine %}<span class="me">Вы</span>{% endif %}</span>
+                                {% endif %}
+                            </td>
                             {% endfor %}
-                            {% elif seat.name %}
-                            <span{% if not history %} title="{{ seat.label }}"{% endif %}>{{ seat.name }}{% if seat.mine %}<span class="me">Вы</span>{% endif %}</span>
-                            {% if activity.periods or activity and edition.reported %}<small>{{ seat.label }}</small>{% endif %}
-                            {% endif %}
-                            {% if seat.secondary %}
-                            <span class="second"{% if seat.secondary_status %} title="{{ seat.secondary_status }}"{% endif %}>{{ seat.secondary_label }}:<br>{{ seat.secondary }}{% if seat.secondary_mine %}<span class="me">Вы</span>{% endif %}</span>
-                            {% endif %}
-                        </td>
+                        </tr>
                         {% endfor %}
-                    </tr>
+                    </tbody>
                     {% endfor %}
-                </tbody>
-                {% endfor %}
-                {% endfor %}
-            </table>
+                    {% endfor %}
+                </table>
+            </div>
             {% else %}
             <div class="empty">
                 <h2>{% if history %}На {{ day|date:"d.m.Y" }} расстановки нет{% else %}На эти сутки данных пока нет{% endif %}</h2>

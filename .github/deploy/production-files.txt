@@ -1,8 +1,5 @@
-СИСТЕМА_MVP/backend/reports/unloading_wait.py
-СИСТЕМА_MVP/backend/reports/views.py
-СИСТЕМА_MVP/backend/static/css/dispatcher-report-slots-v1.css
-СИСТЕМА_MVP/backend/static/css/dispatcher-unloading-wait-v1.css
-СИСТЕМА_MVP/backend/static/js/dispatcher-report-period-v1.js
-СИСТЕМА_MVP/backend/templates/reports/dispatcher_reports.html
-СИСТЕМА_MVP/backend/templates/reports/dispatcher_unloading_wait.html
-СИСТЕМА_MVP/backend/templates/reports/unloading_wait_sheet.html
+СИСТЕМА_MVP/backend/assignments/crew_viewer_views.py
+СИСТЕМА_MVP/backend/static/css/crew-viewer.css
+СИСТЕМА_MVP/backend/static/js/crew-viewer.js
+СИСТЕМА_MVP/backend/templates/assignments/crew_viewer.html
+СИСТЕМА_MVP/backend/templates/assignments/crew_viewer_install.html
