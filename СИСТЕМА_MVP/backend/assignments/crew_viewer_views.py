@@ -24,7 +24,7 @@ from .crew_viewer import crew_groups
 from .deputy_views import CREW_REPORT_ROLES, _crew_excel_equipment, _employee_short_name
 
 
-SHELL_VERSION = 'crew-viewer-v8'
+SHELL_VERSION = 'crew-viewer-v9'
 MIN_DAY = date(1900, 1, 1)
 
 

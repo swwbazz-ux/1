@@ -218,7 +218,8 @@ tbody td:nth-child(2) { font-weight: bold; }
 tbody td:nth-child(n+3) { text-align: left; }
 .repair > * { background: #ffe680; }
 .repair th { font-weight: bold; color: #583500; }
-.second { display: block; }
+.second, .partner-role { display: block; }
+.sheet abbr { display: none; text-decoration: none; }
 .me {
     position: absolute; width: 1px; height: 1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;
@@ -481,6 +482,24 @@ tbody td:nth-child(n+3) { text-align: left; }
     .summary h1 { font-size: clamp(17px, 1.32vw, 21px); font-weight: 620; letter-spacing: -.025em; }
     .summary strong { font-size: 14px; font-weight: 520; color: var(--accent); }
     .summary .meta { font-size: 13px; margin-left: auto; }
+    .table-layout {
+        padding: 2px; gap: 2px; background: #e8eff1; border-radius: 8px;
+    }
+    .table-layout button {
+        display: flex; align-items: center; gap: 5px;
+        min-height: 28px; padding: 0 9px; font-size: 13px;
+        color: #435d69; background: transparent; border-radius: 6px;
+    }
+    .table-layout svg { width: 16px; height: 16px; }
+    .table-layout button[aria-pressed=true] {
+        color: var(--accent); background: white; box-shadow: 0 1px 3px #162c391c;
+    }
+    .table-layout button:hover { color: var(--accent); }
+    html:not(:fullscreen) [data-fullscreen] svg:last-child,
+    html:fullscreen [data-fullscreen] svg:first-child { display: none; }
+    html:fullscreen .crew-workspace .topbar,
+    html:fullscreen .controls, html:fullscreen .fleet-panel, html:fullscreen .changes { display: none; }
+    html:fullscreen .sheet { grid-column: 1 / -1; border: 0; }
     .filter-info {
         margin-bottom: 5px; padding: 0 10px; background: var(--field); border-radius: 6px;
         color: var(--muted); font: 13px/1.35 Onest, "Segoe UI", sans-serif; justify-content: space-between;
@@ -503,9 +522,45 @@ tbody td:nth-child(n+3) { text-align: left; }
     tbody tr.at-event > :last-child { border-right: 3px solid var(--accent); }
     .sheet td small {
         display: inline-block; margin-left: .55em;
-        font-size: max(.8em, 12px); line-height: 1.2;
+        font-size: inherit; line-height: 1.2;
     }
     .period + .period { margin-top: 3px; padding-top: 3px; }
+    /* A single type size for a given window, regardless of record count,
+       column, filter or date. Only the space between rows is fitted. */
+    @media (min-width: 1100px) {
+        .table-pane table {
+            font-size: clamp(12px, min(.95vw, 1.75vh), 18px);
+            font-size: clamp(12px, round(down, min(.95vw, 1.75vh), 1px), 18px);
+        }
+    }
+    /* Two independent table headers share one scroll area. Stable gutters
+       keep the measured line breaks when the second table is in place. */
+    .table-pane.paired {
+        flex: 1;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: clamp(8px, .75vw, 16px);
+        align-items: start;
+        align-content: start;
+        scrollbar-gutter: stable;
+    }
+    .crew-workspace:not([data-live]):has(.paired) { --rail: clamp(280px, 21vw, 338px); }
+    .sheet:has(.paired) .summary { min-height: 38px; padding-block: 3px; }
+    .paired table { line-height: 1; }
+    .paired .equipment { width: 27.5%; }
+    .paired .number { width: 7.3%; }
+    .paired thead th { padding: 0 .15em; height: 1.65em; }
+    .paired table tbody tr > * {
+        border-top-width: 1px;
+        padding: var(--pair-padding, 0px) .23em;
+        letter-spacing: -.01em;
+    }
+    .paired table tbody tr > th { letter-spacing: -.02em; }
+    .paired tbody tr > td:nth-child(2) { padding-inline: .1em; }
+    .paired td small { line-height: inherit; margin-left: .22em; }
+    .paired .partner-role, .paired abbr { display: inline; }
+    .paired .full-label { display: none; }
+    .paired .period + .period { margin-top: 1px; padding-top: 1px; }
     .sheet .empty { font-family: Onest, "Segoe UI", sans-serif; overflow: auto; }
     .changes summary {
         position: sticky; top: 0; z-index: 1; background: var(--rail-bg);
@@ -526,6 +581,8 @@ tbody td:nth-child(n+3) { text-align: left; }
     .changes li svg { flex: none; width: 15px; }
     @media (max-width: 1199px) {
         .crew-workspace { --gap: 9px; --rail: 218px; }
+        .paired .number { width: 8.3%; }
+        .paired .equipment { width: 26.5%; }
         .changes li svg { display: none; }
         .changes summary { gap: 5px; }
         .summary { gap: 2px 10px; }

@@ -96,6 +96,93 @@
         return value.toLocaleLowerCase('ru').replace(/ё/g, 'е').replace(/[\s.№-]/g, '');
     }
 
+    // The preference belongs to this browser. Never persist the roster.
+    const layoutKey = 'crew-viewer-columns';
+    const wide = matchMedia('(min-width: 1100px)');
+    const printMedia = matchMedia('print');
+    let columns = '2';
+    try {
+        if (localStorage.getItem(layoutKey) === '1') columns = '1';
+    } catch { /* Storage is optional in private windows. */ }
+
+    // Move the existing rows, so filters, exports and selected history events
+    // always operate on one copy of each machine in the original order.
+    function joinTables(pane) {
+        const [left, right] = pane.querySelectorAll('table');
+        if (right) {
+            const tail = right.querySelector('[data-continuation]');
+            if (tail) {
+                left.lastElementChild.append(...tail.rows);
+                tail.remove();
+            }
+            left.append(...right.tBodies);
+            right.remove();
+        }
+        pane.classList.remove('paired');
+        pane.style.removeProperty('--pair-padding');
+        return left;
+    }
+
+    function pairTables(pane, left, rows) {
+        pane.classList.add('paired');
+        // Both sides use one font and the same row padding. Measure at half
+        // width before adding space, including wrapped names and transfers.
+        const top = rows[0].getBoundingClientRect().top;
+        const bottom = rows[rows.length - 1].getBoundingClientRect().bottom;
+        const available = pane.clientHeight - left.tHead.getBoundingClientRect().height - 1;
+        let cut = 1;
+        let best = -Infinity;
+        for (let i = 1; i < rows.length; i++) {
+            const edge = rows[i].getBoundingClientRect().top;
+            const before = available - (edge - top);
+            const after = available - (bottom - edge);
+            // Prefer a balanced overflow to shrinking text on long shifts.
+            const space = Math.min(before, after);
+            const score = space < 0 ? space : Math.min(before / i, after / (rows.length - i));
+            if (score > best) {
+                best = score;
+                cut = i;
+            }
+        }
+        const padding = Math.max(0, Math.min(3, Math.floor(best * 2) / 4));
+        pane.style.setProperty('--pair-padding', padding + 'px');
+
+        const right = left.cloneNode(false);
+        right.append(left.querySelector('colgroup').cloneNode(true), left.tHead.cloneNode(true));
+        const first = rows[cut];
+        const section = first.parentElement;
+        const sections = Array.from(left.tBodies);
+        const following = sections.slice(sections.indexOf(section) + 1);
+        if (first.previousElementSibling) {
+            const tail = section.cloneNode(false);
+            tail.dataset.continuation = '';
+            tail.append(...Array.from(section.rows).slice(first.sectionRowIndex));
+            right.append(tail);
+        } else {
+            right.append(section);
+        }
+        right.append(...following);
+        pane.append(right);
+    }
+
+    function layoutTables() {
+        const pane = board.querySelector('[data-table-pane]');
+        if (!pane) return;
+        const left = joinTables(pane);
+        const controls = board.querySelector('[data-layout]');
+        controls.hidden = !document.fullscreenElement && (!wide.matches || left.hidden);
+        const expand = controls.querySelector('[data-fullscreen]');
+        expand.hidden = !document.fullscreenEnabled;
+        expand.title = document.fullscreenElement ? 'Выйти из полноэкранного режима (Esc)' : 'На весь экран';
+        expand.setAttribute('aria-label', expand.title);
+        for (const button of controls.querySelectorAll('[data-columns]')) {
+            button.setAttribute('aria-pressed', String(button.dataset.columns === columns));
+        }
+        if (controls.hidden || left.hidden || columns !== '2' || printMedia.matches) return;
+        const rows = left.querySelectorAll('[data-machine]:not([hidden])');
+        if (rows.length > 1) pairTables(pane, left, rows);
+    }
+
     function filterRows() {
         const input = board.querySelector('[data-search]');
         const query = normalize(input?.value || '');
@@ -121,6 +208,8 @@
             journal.querySelector('[data-journal-empty]').hidden = !!total;
         }
         if (!input) return;
+        const pane = board.querySelector('[data-table-pane]');
+        if (pane.classList.contains('paired')) joinTables(pane);
         const fleet = board.querySelector('[data-fleet]');
         const repairsOnly = desktop.matches && fleet?.querySelector('[data-repairs]').checked;
         let repairs = 0;
@@ -150,6 +239,7 @@
             }
             fleet.querySelector('[data-repair-count]').textContent = repairs;
         }
+        layoutTables();
     }
 
     function prepareBoard() {
@@ -180,8 +270,10 @@
     }
 
     function warn(message) {
+        const changed = notice.hidden !== !message;
         notice.hidden = !message;
         notice.textContent = message;
+        if (changed) layoutTables();
     }
 
     // Both layouts share the same search and equipment selection. Never keep
@@ -311,6 +403,21 @@
         if (event.target.matches('[data-search], [data-category], [data-repairs], [data-moves] input')) applyFilters();
     });
     board.addEventListener('click', event => {
+        if (event.target.closest('[data-fullscreen]')) {
+            const action = document.fullscreenElement
+                ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+            action.catch(() => warn('Браузер не разрешил полноэкранный режим.'));
+            return;
+        }
+        const choice = event.target.closest('[data-columns]');
+        if (choice && choice.dataset.columns !== columns) {
+            columns = choice.dataset.columns;
+            try { localStorage.setItem(layoutKey, columns); } catch { /* Use this page only. */ }
+            layoutTables();
+            const pane = board.querySelector('[data-table-pane]');
+            pane.scrollTop = 0;
+            pane.querySelector('.at-event')?.scrollIntoView({block: 'center'});
+        }
         const link = event.target.closest('[data-entry] a');
         if (link) {
             const moves = board.querySelector('[data-moves] input')?.checked;
@@ -337,7 +444,7 @@
         }
     });
     document.addEventListener('keydown', event => {
-        if (!desktop.matches || event.key !== '/' || event.ctrlKey || event.altKey || event.metaKey ||
+        if (!desktop.matches || document.fullscreenElement || event.key !== '/' || event.ctrlKey || event.altKey || event.metaKey ||
                 event.target.closest('input, select, textarea, [contenteditable]')) return;
         const input = board.querySelector('[data-search]');
         if (input) {
@@ -347,6 +454,18 @@
     });
     prepareBoard();
     arrangeWorkspace();
+    let resizeFrame;
+    window.addEventListener('resize', () => {
+        cancelAnimationFrame(resizeFrame);
+        resizeFrame = requestAnimationFrame(layoutTables);
+    });
+    window.addEventListener('beforeprint', () => {
+        const pane = board.querySelector('[data-table-pane]');
+        if (pane) joinTables(pane);
+    });
+    window.addEventListener('afterprint', layoutTables);
+    printMedia.addEventListener('change', layoutTables);
+    document.addEventListener('fullscreenchange', layoutTables);
     desktop.addEventListener('change', arrangeWorkspace);
     if (!live) window.addEventListener('hashchange', arrangeWorkspace);
     window.addEventListener('pageshow', event => {

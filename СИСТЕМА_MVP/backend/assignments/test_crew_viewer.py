@@ -179,6 +179,9 @@ class CrewViewerTests(TestCase):
         self.assertContains(current, 'data-repairs')
         for page in [current, guest.get(self.history)]:
             self.assertContains(page, 'data-table-pane', count=1)
+            self.assertContains(page, 'data-columns="1"', count=1)
+            self.assertContains(page, 'data-columns="2"', count=1)
+            self.assertContains(page, 'data-fullscreen', count=1)
             self.assertContains(page, 'data-machine="Самосвал № 43"', count=1)
             self.assertContains(page, 'data-print')
             self.assertNotContains(page, '/deputy-mining-manager/')
@@ -206,7 +209,7 @@ class CrewViewerTests(TestCase):
                 self.assertContains(result, f'<thead><tr>{headers}</tr></thead>', html=True)
                 self.assertContains(result, '<th scope="row">Самосвал БелАЗ<br>В РЕМОНТЕ</th>', html=True)
                 self.assertContains(result, 'class="repair"', count=1)
-                self.assertContains(result, 'Стажёр:<br>Петров И.О.')
+                self.assertContains(result, '<span class="partner-role">Стажёр:</span> Петров И.О.')
                 self.assertContains(result, '<td>003</td>', html=True)
                 self.assertContains(result, '<td></td>', html=True, count=2)
                 rows = result.context['groups'][0]['rows']
