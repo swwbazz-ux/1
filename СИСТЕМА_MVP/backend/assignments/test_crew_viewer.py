@@ -14,11 +14,12 @@ from references.models import Equipment, EquipmentModel, EquipmentType
 from shifts.models import EmployeeShift
 from users.active_role import ACTIVE_ROLE_GENERATION_SESSION_KEY
 from users.role_apps import ROLE_ICON_VERSION
-from users.models import AdminActionLog, Employee, EmployeeAccess, Role
+from users.models import AdminActionLog, DeputySeat, Employee, EmployeeAccess, Role
 
 from .crew_excel_import import CREW_EXPORT_HEADERS
 from .crew_watch_swap import SWAP_ACTION
-from .models import AssignmentStatus, CrewPlan, CrewPlanSlot, CrewPlanStatus, EquipmentAssignment
+from .models import (AssignmentStatus, CrewOffEquipment, CrewPlan, CrewPlanSlot, CrewPlanStatus,
+                     EquipmentAssignment, OffEquipmentStatus)
 from .services import clear_active_equipment_assignment, set_active_equipment_assignment
 
 
@@ -60,6 +61,102 @@ class CrewViewerTests(TestCase):
             status=AssignmentStatus.ACCEPTED, **kwargs,
         )
         EquipmentAssignment.objects.filter(pk=row.pk).update(assigned_at=at)
+
+    def reserve_mark(self, person, at, *, day=None, until='', job='Слесарь', watch='a:0'):
+        row, _ = CrewOffEquipment.objects.update_or_create(
+            employee=person, work_date=day or self.day, defaults={'status': OffEquipmentStatus.RESERVE},
+        )
+        CrewOffEquipment.objects.filter(pk=row.pk).update(updated_at=at)
+        row.refresh_from_db()
+        receipt = AdminActionLog.objects.create(
+            action='Резерв', action_code='crew_off_equipment_published', object_type='CrewOffEquipment',
+            object_id=str(row.pk), new_value=OffEquipmentStatus.RESERVE.label,
+            undo_payload={'reserve': {'employee': person.pk, 'watch': watch, 'profession': job, 'extension': False,
+                                      'version': row.updated_at.isoformat(), 'until': until}},
+        )
+        AdminActionLog.objects.filter(pk=receipt.pk).update(created_at=at)
+        return row
+
+    def archive(self, **params):
+        self.clock.now.return_value = self.end + timedelta(days=10)
+        return self.client.get(self.history, {'date': self.day.isoformat(), **params})
+
+    def test_reserve_without_equipment_uses_its_own_day_and_no_live_watch(self):
+        row = CrewOffEquipment.objects.create(employee=self.first, work_date=self.day, status='reserve')
+        CrewOffEquipment.objects.filter(pk=row.pk).update(updated_at=self.start + timedelta(minutes=5))
+        self.reserve_mark(self.other, self.start - timedelta(hours=4), day=self.day - timedelta(days=1),
+                          until=self.day.isoformat(), job='Электрослесарь')
+        self.reserve_mark(self.second, self.end + timedelta(hours=1), day=self.day + timedelta(days=1))
+        with patch('assignments.crew_reserve.current_watch', side_effect=AssertionError), CaptureQueriesContext(connection) as queries:
+            page = self.archive()
+        self.assertEqual(page.context['count'], 0)
+        self.assertEqual(page.context['reserve_count'], 2)
+        for value in ('Электрослесарь', 'Иванов П.С.', 'Орлов А.Ф.', 'data-print', 'data-search'):
+            self.assertContains(page, value)
+        for value in ('Панфилов', 'Нет данных', 'расстановки нет', 'data-machine=', 'data-layout'):
+            self.assertNotContains(page, value)
+        self.assertFalse(any(q['sql'].lstrip().startswith(('INSERT', 'UPDATE', 'DELETE')) for q in queries))
+        next_day = self.archive(date=(self.day + timedelta(days=1)).isoformat())
+        self.assertEqual(next_day.context['reserve_count'], 1)
+        self.assertContains(next_day, 'Панфилов Е.Н.')
+
+    def test_day_only_mark_does_not_invent_an_event_or_override_earlier_publication(self):
+        self.publish(self.first)
+        row = CrewOffEquipment.objects.create(employee=self.other, work_date=self.day, status='reserve')
+        CrewOffEquipment.objects.filter(pk=row.pk).update(updated_at=self.end + timedelta(days=1))
+        page = self.archive()
+        self.assertEqual(page.context['reserve_count'], 1)
+        self.assertNotContains(page, 'data-entry="reserve"')
+        self.assertEqual(self.archive(at='published').context['reserve_count'], 0)
+        self.assertEqual(self.archive(date=(self.day + timedelta(days=1)).isoformat()).context['reserve_count'], 0)
+
+    def test_reserve_timeline_survives_reassignment_and_watch_change(self):
+        DeputySeat.objects.update_or_create(code='a', defaults={'employee': self.first})
+        first = self.start + timedelta(hours=2)
+        self.reserve_mark(self.viewer, self.start + timedelta(minutes=10))
+        with patch('django.utils.timezone.now', return_value=first + timedelta(milliseconds=100)):
+            set_active_equipment_assignment(employee=self.viewer, equipment=self.truck, role=self.role,
+                                            shift_type='day', assigned_by=self.first, now=first)
+        clear_active_equipment_assignment(employee=self.viewer, assigned_by=self.first, now=first + timedelta(hours=1))
+        self.reserve_mark(self.viewer, first + timedelta(hours=2))
+        swap = AdminActionLog.objects.create(action='Смена вахты', action_code=SWAP_ACTION,
+                                             object_type='HousingPreparation', new_value='Вторая вахта')
+        AdminActionLog.objects.filter(pk=swap.pk).update(created_at=first + timedelta(hours=4))
+        self.reserve_mark(self.second, first + timedelta(hours=5), watch=f'b:{swap.pk}')
+        result = self.archive()
+        self.assertEqual(result.context['reserve'], [{'profession': 'Слесарь', 'names': ['Панфилов Е.Н.']}])
+        events = result.context['activity'].events
+        changes = [e for e in events if e.get('category') == 'reserve']
+        self.assertEqual([e['kind'] for e in changes], ['reserve', 'reserve_end', 'reserve', 'reserve'])
+        self.assertEqual(changes[1]['moment'], first)
+        for event, expected in zip(changes, [1, 0, 1, 1]):
+            page = self.archive(at=event['key'])
+            self.assertEqual(page.context['reserve_count'], expected)
+        at_swap = self.archive(at=next(e['key'] for e in events if e['kind'] == 'handover'))
+        self.assertEqual(at_swap.context['reserve'], [])
+        self.assertEqual(self.archive(date=(self.day + timedelta(days=1)).isoformat()).context['reserve'],
+                         result.context['reserve'])
+
+    def test_reserve_at_publication_excludes_all_seats_and_later_edits(self):
+        for worker in (self.first, self.viewer, self.second):
+            self.reserve_mark(worker, self.start + timedelta(minutes=10))
+        plan = self.publish(self.first, at=self.start + timedelta(hours=1), secondary=self.viewer)
+        CrewPlanSlot.objects.create(plan=plan, equipment=self.truck, shift_type='night', reported_employee=self.second)
+        self.reserve_mark(self.other, self.start + timedelta(hours=2))
+        self.assertEqual(self.archive(at='published').context['reserve'], [])
+        result = self.archive()
+        self.assertEqual(result.context['reserve'], [{'profession': 'Слесарь', 'names': ['Орлов А.Ф.']}])
+        self.assertEqual(result.context['count'], 1)
+
+    def test_old_automatic_release_preserves_earlier_reserve_without_inventing_later_periods(self):
+        row = self.reserve_mark(self.first, self.end - timedelta(hours=4))
+        CrewOffEquipment.objects.filter(pk=row.pk).update(status='cleared', updated_at=self.end - timedelta(minutes=5))
+        result = self.archive()
+        self.assertEqual(result.context['reserve'], [])
+        enter, leave = result.context['activity'].events
+        self.assertEqual(leave['moment'], self.end - timedelta(minutes=5))
+        self.assertEqual(self.archive(at=enter['key']).context['reserve_count'], 1)
+        self.assertEqual(self.archive(at=leave['key']).context['reserve_count'], 0)
 
     def test_guest_can_install_without_reading_any_schedule(self):
         guest = Client()

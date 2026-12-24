@@ -142,13 +142,14 @@
             right.append(section);
         }
         right.append(...following);
-        pane.append(right);
+        left.after(right);
     }
 
     function layoutTables() {
         const pane = board.querySelector('[data-table-pane]');
         if (!pane) return;
         const left = joinTables(pane);
+        if (!left) return;
         const controls = board.querySelector('[data-layout]');
         controls.hidden = !document.fullscreenElement && (!wide.matches || left.hidden);
         const expand = controls.querySelector('[data-fullscreen]');
@@ -161,6 +162,25 @@
         if (controls.hidden || left.hidden || columns !== '2' || printing || printMedia.matches) return;
         const rows = left.querySelectorAll('[data-machine]:not([hidden])');
         if (rows.length > 1) pairTables(pane, left, rows);
+    }
+
+    function filterReserve(query, include) {
+        const reserve = board.querySelector('[data-reserve]');
+        if (!reserve) return 0;
+        let found = 0;
+        for (const group of reserve.querySelectorAll('dl > div')) {
+            const all = normalize(group.querySelector('dt').textContent).includes(query);
+            let count = 0;
+            for (const name of group.querySelectorAll('dd span')) {
+                name.hidden = !include || !(all || normalize(name.textContent).includes(query));
+                if (!name.hidden) count++;
+            }
+            group.hidden = !count;
+            found += count;
+        }
+        reserve.hidden = !found;
+        reserve.querySelector('[data-reserve-count]').textContent = found;
+        return found;
     }
 
     function filterRows() {
@@ -206,18 +226,24 @@
                 const match = (!category || category === group.dataset.group)
                     && normalize(byNumber ? row.cells[1].textContent : row.textContent).includes(query);
                 const repair = row.classList.contains('repair');
-                if (match && repair) repairs++;
+                if (repair && (match || category === 'reserve')) repairs++;
                 row.hidden = !match || (repairsOnly && !repair);
                 if (!row.hidden) count++;
             }
             group.hidden = !count;
             found += count;
         }
-        board.querySelector('table').hidden = !found;
-        board.querySelector('[data-missing]').hidden = !!found;
-        board.querySelector('[data-print]').disabled = !found;
-        board.querySelector('[data-filter-info]').hidden = !found || !(category || query || repairsOnly);
-        board.querySelector('[data-found]').textContent = 'Показано ' + found + ' из ' + totalRows;
+        const table = pane.querySelector('table');
+        if (table) table.hidden = !found;
+        const reserved = filterReserve(query, !repairsOnly && !byNumber && (!category || category === 'reserve'));
+        const empty = !found && !reserved;
+        board.querySelector('[data-missing]').hidden = !empty;
+        board.querySelector('[data-print]').disabled = empty;
+        board.querySelector('[data-filter-info]').hidden = empty || !(category || query || repairsOnly);
+        board.querySelector('[data-found]').textContent = [
+            found ? 'Показано ' + found + ' из ' + totalRows : '',
+            reserved ? 'В резерве ' + reserved : '',
+        ].filter(Boolean).join(' · ');
         if (fleet) {
             for (const button of fleet.querySelectorAll('[data-fleet-code]')) {
                 button.setAttribute('aria-pressed', String(category === button.dataset.fleetCode));
@@ -329,6 +355,9 @@
             }
             selected.scrollIntoView({block: 'center'});
             const target = selected.closest('[data-entry]').dataset.target;
+            if (selected.closest('[data-entry]').dataset.entry === 'reserve') {
+                board.querySelector('[data-reserve]:not([hidden])')?.scrollIntoView({block: 'center'});
+            }
             const row = Array.from(board.querySelectorAll('[data-machine]')).find(el => el.dataset.machine === target);
             if (row) {
                 row.classList.add('at-event');
@@ -386,7 +415,7 @@
             const scrollTop = oldPane?.scrollTop;
             // A new partner or repair can change the height of rows above
             // the one being read. Anchor the first visible machine.
-            const headerBottom = oldPane?.querySelector('thead').getBoundingClientRect().height || 0;
+            const headerBottom = oldPane?.querySelector('thead')?.getBoundingClientRect().height || 0;
             const top = scrollTop && oldPane.getBoundingClientRect().top + headerBottom;
             const anchor = scrollTop && Array.from(oldPane.querySelectorAll('[data-machine]:not([hidden])'))
                 .find(row => row.getBoundingClientRect().bottom > top);
@@ -405,7 +434,8 @@
                     newCategory.value = category.value;
                     if (!newCategory.value) newCategory.selectedIndex = 0;
                     if (focused === search) newSearch.focus({preventScroll: true});
-                    if (repairsOnly) board.querySelector('[data-repairs]').checked = true;
+                    const repairs = board.querySelector('[data-repairs]');
+                    if (repairs) repairs.checked = !!repairsOnly;
                 }
             }
             prepareBoard();
@@ -430,6 +460,13 @@
     }
 
     board.addEventListener('input', event => {
+        if (event.target.matches('[data-repairs]') && board.querySelector('[data-category]').value === 'reserve') {
+            board.querySelector('[data-category]').value = '';
+        }
+        if (event.target.matches('[data-category]') && event.target.value === 'reserve') {
+            const repairs = board.querySelector('[data-repairs]');
+            if (repairs) repairs.checked = false;
+        }
         if (event.target.matches('[data-search], [data-category], [data-repairs], [data-moves] input')) applyFilters();
     });
     board.addEventListener('click', event => {
@@ -469,11 +506,13 @@
         if (link) {
             const moves = board.querySelector('[data-moves] input')?.checked;
             const index = Array.from(link.closest('ol').children).indexOf(link.parentElement);
-            link.hash = desktop.matches ? 'entry-' + index + (moves ? '-moves' : '') : 'sheet-title';
+            const anchor = link.closest('[data-entry]').dataset.entry === 'reserve' ? 'reserve-title' : 'sheet-title';
+            link.hash = desktop.matches ? 'entry-' + index + (moves ? '-moves' : '') : anchor;
         }
         const group = event.target.closest('[data-fleet-code]');
         if (group) {
             board.querySelector('[data-category]').value = group.dataset.fleetCode;
+            if (group.dataset.fleetCode === 'reserve') board.querySelector('[data-repairs]').checked = false;
             applyFilters();
         }
         if (event.target.closest('[data-print]')) window.print();

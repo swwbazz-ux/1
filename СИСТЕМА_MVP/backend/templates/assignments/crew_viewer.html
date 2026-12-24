@@ -89,17 +89,18 @@
             <span class="shift">{% if current_shift == 'day' %}Дневная{% else %}Ночная{% endif %} смена</span>
             {% endif %}
             {% if edition.watch %}<span class="watch">{{ edition.watch }}</span>{% endif %}
-            {% if groups %}
+            {% if groups or reserve %}
             <section class="tools" aria-label="Поиск и фильтры" data-tools hidden>
                 <label class="search">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
-                    <input type="search" placeholder="Фамилия или номер" aria-label="Фамилия или номер техники" autocomplete="off" data-search>
+                    <input type="search" placeholder="{% if groups %}Фамилия или номер{% else %}Фамилия или профессия{% endif %}" aria-label="Поиск по фамилии, профессии или номеру техники" autocomplete="off" data-search>
                     <kbd class="desktop-only" aria-hidden="true">/</kbd>
                 </label>
-                <label class="fleet-filter">
+                <label class="fleet-filter"{% if not groups %} hidden{% endif %}>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/></svg>
-                    <select data-category aria-label="Вид техники" title="Вид техники">
-                        <option value="">Вся техника ({{ count }})</option>
+                    <select data-category aria-label="Вид техники{% if reserve %} или резерв{% endif %}" title="Вид техники{% if reserve %} или резерв{% endif %}">
+                        <option value="">{% if reserve %}Вся расстановка{% else %}Вся техника ({{ count }}){% endif %}</option>
+                        {% if reserve %}<option value="reserve">Резерв вахты ({{ reserve_count }})</option>{% endif %}
                         {% for group in groups %}<option value="{{ group.code }}">{{ group.label }} ({{ group.rows|length }})</option>{% endfor %}
                     </select>
                 </label>
@@ -117,10 +118,11 @@
         </div>
 
         {% if groups and not history %}
-        <aside class="fleet-panel desktop-only" aria-label="Техника" data-fleet hidden>
-            <h2>Техника</h2>
+        <aside class="fleet-panel desktop-only" aria-label="Состав расстановки" data-fleet hidden>
+            <h2>Техника{% if reserve %} и резерв{% endif %}</h2>
             <div class="fleet-list">
-                <button type="button" data-fleet-code="" aria-pressed="true">Вся техника <b>{{ count }}</b></button>
+                <button type="button" data-fleet-code="" aria-pressed="true">{% if reserve %}Вся расстановка <b>{{ count }} ед.</b>{% else %}Вся техника <b>{{ count }}</b>{% endif %}</button>
+                {% if reserve %}<button type="button" data-fleet-code="reserve" aria-pressed="false">Резерв вахты <b>{{ reserve_count }}</b></button>{% endif %}
                 {% for group in groups %}
                 <button type="button" data-fleet-code="{{ group.code }}" aria-pressed="false">{{ group.label }} <b>{{ group.rows|length }}</b></button>
                 {% endfor %}
@@ -165,11 +167,11 @@
                 {% if activity.selected %}
                 <strong>На {{ activity.selected.time }}</strong>
                 <a class="meta return-day" href="?date={{ day|date:'Y-m-d' }}">За все сутки</a>
-                {% elif activity and groups %}
-                <strong>{% if activity.periods or edition.reported %}Факт за сутки{% else %}По расстановке{% endif %}</strong>
+                {% elif activity and groups or activity and reserve %}
+                <strong>{% if activity.periods or edition.reported or reserve %}Факт за сутки{% else %}По расстановке{% endif %}</strong>
                 <span class="meta">{% if activity.periods %}<span class="zone">Время Владивостока</span>{% elif published_label %}Опубликовано {{ published_label }}{% endif %}</span>
                 {% elif history %}
-                <strong>{% if not groups %}Нет данных{% elif edition.key == 'start' %}На начало суток{% elif edition.key %}Версия на {{ edition.label }}{% elif day == today %}Последняя версия{% else %}Итог суток{% endif %}</strong>
+                <strong>{% if not groups and not reserve %}Нет данных{% elif edition.key == 'start' %}На начало суток{% elif edition.key %}Версия на {{ edition.label }}{% elif day == today %}Последняя версия{% else %}Итог суток{% endif %}</strong>
                 <span class="meta">{% if published_label %}Опубликовано {{ published_label }}{% endif %}</span>
                 {% else %}
                 <strong>Фактическая</strong>
@@ -199,7 +201,7 @@
                 </div>
                 {% endif %}
             </header>
-            {% if groups %}
+            {% if groups or reserve %}
             <div class="empty" data-missing hidden>
                 <h2>В таблице совпадений нет</h2>
                 <button type="button" data-clear>Сбросить фильтры</button>
@@ -209,6 +211,7 @@
                 <button type="button" data-clear>Сбросить фильтры</button>
             </div>
             <div class="table-pane" data-table-pane>
+                {% if groups %}
                 <table aria-labelledby="sheet-title">
                     <colgroup><col class="equipment"><col class="number"><col><col></colgroup>
                     <thead>
@@ -252,10 +255,24 @@
                     {% endfor %}
                     {% endfor %}
                 </table>
+                {% endif %}
+                {% if reserve %}
+                <section class="reserve" data-reserve aria-labelledby="reserve-title">
+                    <h2 id="reserve-title">Резерв вахты <span data-reserve-count>{{ reserve_count }}</span>{% if history and not selected_key and day != today %}<small>На конец суток</small>{% endif %}</h2>
+                    <dl>
+                        {% for group in reserve %}
+                        <div>
+                            <dt>{{ group.profession }}</dt>
+                            <dd>{% for name in group.names %}<span>{{ name }}</span>{% endfor %}</dd>
+                        </div>
+                        {% endfor %}
+                    </dl>
+                </section>
+                {% endif %}
             </div>
             {% else %}
             <div class="empty">
-                <h2>{% if history %}На {{ day|date:"d.m.Y" }} расстановки нет{% else %}На эти сутки данных пока нет{% endif %}</h2>
+                <h2>{% if activity.selected %}На этот момент назначений и резервистов нет{% elif history %}На {{ day|date:"d.m.Y" }} расстановки нет{% else %}На эти сутки данных пока нет{% endif %}</h2>
                 {% if history %}<p>Выберите другую дату в календаре.</p>
                 {% else %}<a href="{% url 'crew_viewer_history' %}">Открыть историю</a>{% endif %}
             </div>

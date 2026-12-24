@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_safe
 
-from core.production_time import business_localtime, production_shift_context
+from core.production_time import business_localtime, production_day_bounds, production_shift_context
 from users import views as user_views
 from users.active_role import role_session_state
 from users.employee_applications import managed_selection
@@ -20,11 +20,12 @@ from users.role_apps import ROLE_ICON_VERSION
 from .crew_activity import CrewActivity
 from .crew_excel_import import CREW_EXPORT_HEADERS
 from .crew_history import editions_for_day
+from .crew_reserve import ReserveHistory, sheet_reserve
 from .crew_viewer import crew_groups
 from .deputy_views import CREW_REPORT_ROLES, _crew_excel_equipment, _employee_short_name
 
 
-SHELL_VERSION = 'crew-viewer-v10'
+SHELL_VERSION = 'crew-viewer-v11'
 MIN_DAY = date(1900, 1, 1)
 
 
@@ -114,11 +115,12 @@ def crew_viewer(request, *, history=False):
     editions = editions_for_day(day, CREW_REPORT_ROLES, now=now, include_equipment=_crew_excel_equipment,
                                 precise=history)
     key = request.GET.get('at', '') if history else ''
+    reserve_history = ReserveHistory(day, now, editions) if history else None
     activity = None
     if not history or key == 'published':
         edition = editions[0]
     elif not key or key.startswith('event-'):
-        activity = CrewActivity(day, now, editions)
+        activity = CrewActivity(day, now, editions, reserve_events=reserve_history.events)
         edition = activity.select(key)
     else:
         edition = next((item for item in editions if item.key == key), None)
@@ -126,8 +128,16 @@ def crew_viewer(request, *, history=False):
         return render(request, 'assignments/crew_viewer_error.html', {
             'message': 'Эта версия недоступна. Выберите дату ещё раз.',
         }, status=409)
+    cutoff = None
+    if key:
+        # The last edition's repair cutoff extends to 07:00 or now. For a
+        # publication, the reserve must instead match the instant of publication.
+        moment = activity.selected['moment'] if activity else edition.effective_at or production_day_bounds(day)[0]
+        cutoff = moment + timedelta(microseconds=1)
+    reserve, reserved_ids = sheet_reserve(day, edition, activity, history=reserve_history if key or day != today else None,
+                                          cutoff=cutoff)
     groups = crew_groups(edition, day=day, now=now, current=not history, viewer_id=access.employee_id,
-                         activity=activity)
+                         activity=activity, reserved_ids=reserved_ids)
     return render(request, 'assignments/crew_viewer.html', {
         'viewer': _employee_short_name(access.employee.full_name),
         'show_app_switch': bool(policy and user_views._own_catalog_apps(access.employee, managed=True)),
@@ -146,6 +156,8 @@ def crew_viewer(request, *, history=False):
         'edition': edition,
         'published_label': business_localtime(edition.published).strftime('%d.%m.%Y в %H:%M') if edition.published else '',
         'groups': groups,
+        'reserve': reserve,
+        'reserve_count': len(reserved_ids),
         'count': sum(len(group['rows']) for group in groups),
     })
 

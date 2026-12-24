@@ -185,7 +185,7 @@ def _publication_events(day, editions):
         yield event
 
 
-def _journal(day, periods, editions):
+def _journal(day, periods, editions, reserve_events):
     start, _ = production_day_bounds(day)
     events = []
     last_person = {}
@@ -219,6 +219,7 @@ def _journal(day, periods, editions):
             if edition.published:
                 events.append(_event(day, edition.effective_at, 'published', 'Опубликована расстановка'))
     events.extend(_publication_events(day, editions))
+    events.extend(reserve_events)
     # A release and a takeover may occur in the same transaction. Both refer to its final state.
     events.sort(key=lambda event: event['moment'])
     return events
@@ -227,14 +228,14 @@ def _journal(day, periods, editions):
 class CrewActivity:
     """One day of work. Build once per request, including the times between publications."""
 
-    def __init__(self, day, now, editions):
+    def __init__(self, day, now, editions, *, reserve_events=()):
         self.day = day
         self.start, self.end = production_day_bounds(day)
         self.now = now
         self.editions = editions
         handovers = [e.effective_at for e in editions if e.handover]
         self.periods = sorted(_periods(day, now, handovers), key=lambda period: period.start)
-        self.events = _journal(day, self.periods, editions)
+        self.events = _journal(day, self.periods, editions, reserve_events)
         self.moves = sum(event['kind'] == 'move' for event in self.events)
         self.selected = None
         self.by_seat = defaultdict(list)

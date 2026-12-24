@@ -103,7 +103,7 @@ def publish_off_equipment(*, employee_id, work_date, status, shift_type, locatio
     if status == OffEquipmentStatus.CLEARED and not previous:
         return
     if status == OffEquipmentStatus.RESERVE:
-        from .reserve import validate_carried_seats
+        from .reserve import _profession, validate_carried_seats
         from .reserve_period import reserve_snapshot
         if EmployeeShift.objects.filter(employee=employee, closed_at__isnull=True).exists():
             raise ValidationError('У сотрудника открыта смена. Сначала завершите её.')
@@ -112,6 +112,7 @@ def publish_off_equipment(*, employee_id, work_date, status, shift_type, locatio
         if previous and previous.status == OffEquipmentStatus.RESERVE and not previous.shift_type and not previous.location:
             return
         snapshot = reserve_snapshot(employee, work_date)
+        snapshot['profession'] = _profession(employee)
     if previous and previous.work_date == work_date and (
         previous.status, previous.shift_type, previous.location
     ) == (status, shift_type, location):
@@ -134,14 +135,28 @@ def publish_off_equipment(*, employee_id, work_date, status, shift_type, locatio
     )
 
 
-def clear_assigned_reserves(work_date, employee_ids, actor):
+def clear_assigned_reserves(work_date, employee_ids, actor, *, effective_at=None):
     # Publication already holds employee locks. Never overwrite the previous day's history.
-    reserves = off_equipment_on(work_date, employee_ids=employee_ids).filter(status=OffEquipmentStatus.RESERVE)
-    carried = list(reserves.filter(work_date__lt=work_date).values_list('employee_id', flat=True))
-    reserves.filter(work_date=work_date).update(
-        status=OffEquipmentStatus.CLEARED, shift_type='', location='', updated_by=actor, updated_at=timezone.now(),
+    reserves = list(off_equipment_on(work_date, employee_ids=employee_ids).filter(status=OffEquipmentStatus.RESERVE))
+    if not reserves:
+        return
+    today = [row for row in reserves if row.work_date == work_date]
+    stamp = timezone.now()
+    CrewOffEquipment.objects.filter(pk__in=[row.pk for row in today]).update(
+        status=OffEquipmentStatus.CLEARED, shift_type='', location='', updated_by=actor, updated_at=stamp,
     )
-    CrewOffEquipment.objects.bulk_create([
-        CrewOffEquipment(work_date=work_date, employee_id=pk, status=OffEquipmentStatus.CLEARED, updated_by=actor)
-        for pk in carried
+    carried = CrewOffEquipment.objects.bulk_create([
+        CrewOffEquipment(work_date=work_date, employee_id=row.employee_id, status=OffEquipmentStatus.CLEARED,
+                         updated_by=actor)
+        for row in reserves if row.work_date < work_date
+    ])
+    # A second reserve entry on the same day reuses this row. Keep the exact
+    # assignment instant in the journal, in the caller's publication transaction.
+    AdminActionLog.objects.bulk_create([
+        AdminActionLog(
+            actor=actor, action='Выход из резерва при назначении на технику',
+            action_code='crew_off_equipment_published', object_type='CrewOffEquipment', object_id=str(row.pk),
+            old_value=OffEquipmentStatus.RESERVE.label, new_value=OffEquipmentStatus.CLEARED.label,
+            undo_payload={'reserve_ended_at': (effective_at or stamp).isoformat()},
+        ) for row in today + carried
     ])

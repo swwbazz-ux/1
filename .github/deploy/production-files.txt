@@ -1,8 +1,9 @@
-СИСТЕМА_MVP/backend/static/js/application-session-heartbeat.js
-СИСТЕМА_MVP/backend/static/js/settlement-map-diagnostics.js
-СИСТЕМА_MVP/backend/templates/base.html
-СИСТЕМА_MVP/backend/templates/settlement/clerk_map.html
-СИСТЕМА_MVP/backend/templates/users/includes/system_admin_live_monitor_grid.html
-СИСТЕМА_MVP/backend/users/live_monitor_views.py
-СИСТЕМА_MVP/backend/users/settlement_layout.py
-СИСТЕМА_MVP/backend/users/management/commands/settlement_map_diagnostics.py
+СИСТЕМА_MVP/backend/assignments/crew_activity.py
+СИСТЕМА_MVP/backend/assignments/crew_reserve.py
+СИСТЕМА_MVP/backend/assignments/crew_viewer.py
+СИСТЕМА_MVP/backend/assignments/crew_viewer_views.py
+СИСТЕМА_MVP/backend/assignments/off_equipment.py
+СИСТЕМА_MVP/backend/assignments/services.py
+СИСТЕМА_MVP/backend/static/css/crew-viewer.css
+СИСТЕМА_MVP/backend/static/js/crew-viewer.js
+СИСТЕМА_MVP/backend/templates/assignments/crew_viewer.html

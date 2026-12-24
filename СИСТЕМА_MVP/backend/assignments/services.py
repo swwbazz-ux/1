@@ -1640,7 +1640,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             actor_access=actor_access,
         )
     _prepare_crew_access(locked_plan, role, actor, inherited=inherited)
-    clear_assigned_reserves(work_date, active_targets if occupied_ids else set(), actor)
+    clear_assigned_reserves(work_date, active_targets if occupied_ids else set(), actor, effective_at=now)
     bump_operational_state(
         'CrewPlan:published',
         event_type='personnel_assignment_changed',
@@ -1921,7 +1921,7 @@ def set_active_equipment_assignment(*, employee, role, equipment, shift_type, as
         )
     except IntegrityError as error:
         raise ValidationError('Назначение конфликтует с другим активным назначением. Обновите страницу.') from error
-    clear_assigned_reserves(production_work_date(now), [employee.pk], assigned_by)
+    clear_assigned_reserves(production_work_date(now), [employee.pk], assigned_by, effective_at=now)
     _emit_work_assignment_changed(assignment, 'assigned')
     return assignment, True
 

@@ -230,6 +230,35 @@ tbody td:nth-child(n+3) { text-align: left; }
 .empty h2 { font-size: 20px; font-weight: 540; margin-bottom: 14px; }
 .empty p { color: var(--muted); margin: 14px 0; }
 .empty a { font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
+.reserve {
+    grid-column: 1 / -1;
+    min-width: 0;
+    font-size: clamp(14px, 2cqw, 20px);
+    border: 1px solid #b3bfc5;
+    overflow-wrap: anywhere;
+}
+.table-pane:not(.paired) table:not([hidden]) + .reserve { margin-top: 16px; }
+.reserve h2 {
+    font: inherit; font-weight: 600;
+    display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+    padding: 8px 12px; margin: 0;
+    background: #eaf0f3; color: #263d4c;
+    border-bottom: 1px solid #91a6b0;
+}
+.reserve h2 span, .reserve h2 small { color: #526977; font-weight: 400; }
+.reserve h2 small { margin-left: auto; font-size: .9em; }
+.reserve dl, .reserve dd { margin: 0; }
+.reserve dl > div { display: grid; grid-template-columns: 25% 1fr; }
+.reserve dl > div:not([hidden]) ~ div { border-top: 1px solid #bfcdd5; }
+.reserve dt, .reserve dd { min-width: 0; padding: 8px 12px; }
+.reserve dt { color: #344b5a; border-right: 1px solid #d3dee4; }
+.reserve dd { display: flex; flex-wrap: wrap; gap: 4px .4em; align-content: start; }
+.reserve dd span:has(~ span:not([hidden]))::after { content: ","; }
+@media screen and (max-width: 680px) {
+    .reserve dl > div { display: block; }
+    .reserve dt { font-weight: 600; padding-bottom: 0; border: 0; }
+    .reserve dd { padding-top: 4px; }
+}
 .notice { padding: 12px 16px; background: var(--amber); color: var(--warm); margin-top: 16px; border-radius: 12px; }
 @media (hover: hover) {
     .square:hover, button:hover { color: var(--accent); background: var(--mint); }
@@ -513,7 +542,7 @@ tbody td:nth-child(n+3) { text-align: left; }
         --row-line: #bfcdd5;
         --col-line: #d3dee4;
     }
-    .table-pane table {
+    .table-pane table, .table-pane .reserve {
         font: 400 clamp(15px, 1.05vw, 18px)/1.35 "Segoe UI", Arial, sans-serif;
         font-variant-numeric: tabular-nums;
         text-rendering: auto;
@@ -590,6 +619,7 @@ tbody td:nth-child(n+3) { text-align: left; }
     }
     .overview .meta:not(.return-day) { display: none; }
     .overview .source-key { display: flex; }
+    .sheet:has(table[hidden]) :is(.source-key, .time-toggle) { display: none; }
     @media (max-width: 1499px) {
         .overview .source-key { flex-direction: column; align-items: flex-end; }
     }
@@ -660,7 +690,7 @@ tbody td:nth-child(n+3) { text-align: left; }
     @media (max-width: 999px) {
         .crew-workspace { --rail: 212px; }
         .crew-workspace:not([data-live]) { --rail: 265px; }
-        .table-pane table { font-size: 14px; }
+        .table-pane table, .table-pane .reserve { font-size: 14px; }
         tbody td:nth-child(n+3) { padding-inline: .4em; }
         .changes summary { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; height: 44px; }
         .changes summary::after { position: absolute; right: 4px; top: 20px; }
@@ -686,5 +716,8 @@ tbody td:nth-child(n+3) { text-align: left; }
     .filter-info:not([hidden]) { display: block; font-size: 10pt; padding-bottom: 5px; }
     .filter-info button { display: none; }
     thead th { position: static; }
+    .reserve { font-size: 2cqw; }
+    .reserve h2 { break-after: avoid; }
+    .reserve dl > div { break-inside: avoid; }
     tr { break-inside: avoid; }
 }

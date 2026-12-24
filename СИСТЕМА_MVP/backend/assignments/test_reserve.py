@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from core.production_time import production_work_date
+from core.production_time import production_day_bounds, production_work_date
 from shifts.models import EmployeeShift, WatchPeriod
 from users.models import AdminActionLog, Employee, WatchComposition, WorkSchedule
 
@@ -99,6 +99,43 @@ class ReserveTests(TestCase):
         shift.refresh_from_db()
         self.assertIsNone(shift.closed_at)
 
+    def test_employee_sheet_matches_deputy_export_without_management_fields(self):
+        namesake = self.worker('Соловьёв Аркадий Олегович')
+        board = self.change(self.read(), self.fitter)
+        board = self.change(board, namesake)
+        board = self.change(board, self.backup)
+        expected = self.client.get(board['max_url']).json()['reserve']
+        self.assertEqual(expected[1]['names'], ['Соловьёв А.О.', 'Соловьёв А.О.'])
+        for name in ('crew_viewer', 'crew_viewer_history'):
+            sheet = self.client.get(reverse(name))
+            self.assertEqual(sheet.status_code, 200)
+            self.assertEqual(sheet.context['reserve'], expected)
+            self.assertEqual(sheet.context['reserve_count'], 3)
+            self.assertContains(sheet, 'id="reserve-title"', count=1)
+            for value in (self.fitter.full_name, self.backup.phone, board['token'], 'Найти замену'):
+                self.assertNotContains(sheet, value)
+        self.assertFalse(CrewPlan.objects.exists())
+
+    def test_return_after_closed_shift_matches_reserve_and_keeps_history(self):
+        start, _ = production_day_bounds(self.day)
+        closed = start + timedelta(hours=2)
+        EmployeeShift.objects.create(employee=self.backup, equipment=self.truck_2, shift_type='day',
+                                     workplace_code='driver', opened_at=start, closed_at=closed)
+        with patch('django.utils.timezone.now', return_value=closed + timedelta(minutes=10)):
+            before = self.client.get(reverse('crew_viewer'))
+            self.assertContains(before, 'Резервов Б.Ю.')
+            self.change(self.read(), self.backup)
+            current = self.client.get(reverse('crew_viewer'))
+            self.assertContains(current, 'Резервов Б.Ю.', count=1)
+            self.assertEqual(current.context['count'], before.context['count'])
+            self.assertEqual(current.context['reserve_count'], 1)
+            day = self.client.get(reverse('crew_viewer_history'))
+            self.assertEqual(day.context['reserve'], current.context['reserve'])
+            self.assertContains(day, '07:00 – 09:00')
+            opened = next(e for e in day.context['activity'].events if e['kind'] == 'open')
+            during = self.client.get(reverse('crew_viewer_history'), {'at': opened['key']})
+            self.assertEqual(during.context['reserve_count'], 0)
+
     def test_period_limit_actual_handover_and_past_status(self):
         composition = WatchComposition.objects.create(code='watch_qa', name='Состав для проверки')
         self.fitter = self.worker('Сотрудник Списка', watch_composition=composition)
@@ -174,10 +211,21 @@ class ReserveTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content[:230])
         self.assertTrue(self.reserved(self.backup))
         self.assertTrue(next(p['pending'] for p in self.read()['people'] if p['id'] == self.backup.pk))
+        self.assertEqual(self.client.get(reverse('crew_viewer')).context['reserve_count'], 1)
         draft.refresh_from_db()
         self.publish(draft)
         self.assertFalse(self.reserved(self.backup))
         self.assertFalse(self.reserved(self.backup, 1))
+        self.assertEqual(self.client.get(reverse('crew_viewer')).context['reserve_count'], 0)
+        draft.refresh_from_db()
+        history = self.client.get(reverse('crew_viewer_history'))
+        events = [event for event in history.context['activity'].events if event.get('category') == 'reserve']
+        self.assertEqual([event['kind'] for event in events], ['reserve', 'reserve_end', 'reserve', 'reserve_end'])
+        self.assertEqual(events[-1]['moment'], draft.published_at)
+        before = self.client.get(reverse('crew_viewer_history'), {'at': events[-2]['key']})
+        after = self.client.get(reverse('crew_viewer_history'), {'at': events[-1]['key']})
+        self.assertEqual(before.context['reserve_count'], 1)
+        self.assertEqual(after.context['reserve_count'], 0)
 
     def test_old_daily_reserve_does_not_spill_into_another_day(self):
         CrewOffEquipment.objects.create(employee=self.fitter, work_date=self.day, status='reserve', shift_type='night')

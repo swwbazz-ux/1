@@ -38,7 +38,7 @@ def _current_events(day, now):
             yield item, Occupant(item.employee, 'Смена открыта', 'open', item.opened_at)
 
 
-def _live_seats(day, now, machines):
+def _live_seats(day, now, machines, reserved_ids):
     live = {}
     for item, occupant in _current_events(day, now):
         eq = item.equipment
@@ -51,6 +51,8 @@ def _live_seats(day, now, machines):
             continue
         if eq.pk not in machines or machines[eq.pk][0] != code:
             machines[eq.pk] = (code, eq, {}, eq.is_in_repair)
+        if occupant.state == 'closed' and occupant.person.pk in reserved_ids:
+            continue
         live[key] = occupant
     # Keep one current seat after a move. Earlier closed stints belong to history.
     latest = {}
@@ -99,14 +101,14 @@ def _seat(names, ids, code, machine_id, shift, live, locations, viewer_id, repor
     }
 
 
-def crew_groups(edition, *, day, now, current, viewer_id, activity=None):
+def crew_groups(edition, *, day, now, current, viewer_id, activity=None, reserved_ids=()):
     published = published_equipment(edition, current=current)
     machines = {
         equipment.pk: (code, equipment, slots, repair)
         for code, rows in published.items() for equipment, slots, repair in rows
         if not current or (equipment.is_active and equipment.equipment_type.is_active)
     }
-    live, locations = _live_seats(day, now, machines) if current else ({}, {})
+    live, locations = _live_seats(day, now, machines, reserved_ids) if current else ({}, {})
     if activity:
         activity.add_machines(machines, edition.cutoff)
     groups = defaultdict(list)
