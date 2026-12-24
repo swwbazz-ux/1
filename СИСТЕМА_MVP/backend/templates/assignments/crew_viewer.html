@@ -37,11 +37,11 @@
             </a>
         </nav>
         <div class="account">
-            <button type="button" class="install" data-install hidden>
+            <button type="button" class="install" data-install hidden title="Установить приложение">
                 <svg class="desktop-only" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
                 Установить
             </button>
-            <span>{{ viewer }}</span>
+            <span title="{{ viewer }}">{{ viewer }}</span>
             {% if show_app_switch %}
             <a class="square" href="{% url 'app_choose' %}" title="Мои приложения" aria-label="Мои приложения">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -197,7 +197,7 @@
                     <tbody data-group="{{ group.code }}">
                         {% for row in section.list %}
                         <tr data-machine="{{ row.kind }}{% if row.number %} № {{ row.number }}{% endif %}"{% if row.repair %} class="repair"{% endif %}>
-                            <th scope="row">{{ row.kind }}{% if row.repair %}<br>В РЕМОНТЕ{% endif %}</th>
+                            <th scope="row">{{ row.kind }}{% if row.repair %} <br>В РЕМОНТЕ{% endif %}</th>
                             <td>{{ row.number }}</td>
                             {% for seat in row.seats %}
                             <td>
@@ -205,7 +205,7 @@
                                 {% if seat.planned_primary %}<span>{{ seat.planned_primary }}<small>По расстановке</small></span>{% endif %}
                                 {% for period in seat.periods %}
                                 <span class="period">
-                                    {% if period.role %}{{ period.role }}:<br>{% endif %}{{ period.name }}{% if period.mine %}<span class="me">Вы</span>{% endif %}
+                                    {% if period.role %}{{ period.role }}: <br>{% endif %}{{ period.name }}{% if period.mine %}<span class="me">Вы</span>{% endif %}
                                     <small>{% if not period.worked %}Назначение · {% endif %}{{ period.time }}{% if period.unfinished %} · нет закрытия{% endif %}</small>
                                 </span>
                                 {% endfor %}
