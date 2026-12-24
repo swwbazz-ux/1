@@ -14,7 +14,7 @@ from users.models import AdminActionLog, Employee, PersonnelPosition
 from assignments.models import AssignmentStatus, EquipmentAssignment, WorkShiftType
 
 from .intervals import intervals_overlap, occupancy_interval
-from .stay_dates import carry_arrival, record_arrival, recorded_arrivals, resolve_stay_overlap
+from .stay_dates import carry_arrival, handover_event, record_arrival, recorded_arrivals, resolve_stay_overlap
 from .models import (
     AccommodationAnchor,
     AccommodationAnchorBedAssignment,
@@ -1476,9 +1476,13 @@ def update_resident_stay(*, resident_id, occupancy_id, version, starts_at, ends_
     end = _stay_input(ends_at, occupancy.ends_at, required=False)
     if arrival > now:
         raise ValidationError('Заезд на вахту не может быть в будущем.')
-    # Once the bed has been handed over or the resident has moved, a correction
-    # to the site arrival must never move that physical boundary backwards.
+    # Correcting an arrival must not move a later relocation or occupy the bed
+    # before its handover. On the original bed a late arrival can leave a gap.
     start = occupancy.starts_at if previous_arrival else arrival
+    if previous_arrival and previous_arrival != arrival:
+        event = handover_event(occupancy, using=using)
+        if event and (event.get('shift') in ('day', 'night') or event.get('released_before_arrival')):
+            start = max(datetime.fromisoformat(event['handed_over_at']), arrival)
     if arrival > start:
         raise ValidationError('Заезд на вахту не может быть позже заселения на койку. Проверьте дату заезда.')
     if handover is None and (start, end) == occupancy_interval(occupancy) and arrival == (previous_arrival or start):
@@ -1564,6 +1568,7 @@ def _create_occupancy(
     ends_at,
     settled_by,
     using,
+    settled_at=None,
     source_kind=EmployeeBedOccupancy.SourceKind.MANUAL,
     source_application=None,
     source_preview_placement=None,
@@ -1595,7 +1600,7 @@ def _create_occupancy(
         shift_selected_by_access=shift_selected_by_access,
         shift_selected_at=shift_selected_at,
         shift_selection_basis=shift_selection_basis,
-        settled_at=starts_at,
+        settled_at=settled_at or starts_at,
         starts_at=starts_at,
         ends_at=ends_at,
         terminated_at=None,

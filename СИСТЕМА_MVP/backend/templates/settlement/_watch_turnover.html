@@ -1,5 +1,40 @@
-<section class="turnover" data-count="{{ review.rows|length }}" data-revision="{{ board.revision }}" data-group="{{ review.group|length }}">
+<section class="turnover" data-count="{{ review.count }}" data-revision="{{ board.revision }}" data-group="{{ review.group|length }}">
   <input type="hidden" name="turnover_signature" value="{{ review.signature }}">
+  {% if review.waves %}
+    <p class="turnover-wave-guide">Отметьте места и сверьте фактическое время по Владивостоку. Автобус указан по расписанию. Записанный выезд сохранится.</p>
+    {% for wave in review.waves %}
+      <section class="turnover-wave" data-wave="{{ wave.key }}" data-ready="{{ wave.ready|yesno:'yes,no' }}">
+        <div class="turnover-wave-title">
+          <strong>{{ wave.title }} · {{ wave.date }}</strong>
+          <span>Автобус · {{ wave.bus }}</span>
+          <label><input type="checkbox" data-select-wave disabled> Все места <b data-wave-count>0 из {{ wave.rows|length }}</b></label>
+        </div>
+        <div class="turnover-wave-time">
+          <label>Освободили койки <input type="time" name="wave_release_{{ wave.key }}" value="{{ wave.release }}" disabled></label>
+          <label>Приехали на вахту <input type="time" name="wave_arrival_{{ wave.key }}" value="{{ wave.arrival }}" data-wave-arrival disabled></label>
+        </div>
+        {% if not wave.ready %}<p class="turnover-wave-notice">Время передачи ещё не наступило. Откройте сверку после {{ wave.release }} {{ wave.date }}.</p>{% endif %}
+        <div class="turnover-wave-options">
+          {% if wave.can_free %}
+            <label><input type="checkbox" data-wave-only name="wave_only_{{ wave.key }}" value="yes" disabled> Только освободить места</label>
+          {% endif %}
+          <details>
+            <summary>Список жильцов · {{ wave.rows|length }}</summary>
+            <div class="turnover-scroll">
+              {% for item in wave.rows %}
+                <label class="turnover-wave-row">
+                  <input type="checkbox" name="wave_bed" value="{{ item.code }}" disabled>
+                  <strong>{{ item.address }}</strong>
+                  <span><small>Освободил</small> {{ item.resident }}</span>
+                  <span><small>По плану</small> {{ item.planned }}</span>
+                </label>
+              {% endfor %}
+            </div>
+          </details>
+        </div>
+      </section>
+    {% endfor %}
+  {% endif %}
   {% if review.rows %}
     <div class="turnover-tools">
       <strong>Проверить · {{ review.rows|length }}</strong>
@@ -33,7 +68,7 @@
       {% endfor %}
       <p data-turnover-empty hidden>Совпадений нет.</p>
     </div>
-  {% else %}
+  {% elif not review.waves %}
     <p>Нет отдельных мест для проверки.</p>
   {% endif %}
   {% if review.group %}
@@ -46,7 +81,7 @@
     <label><input type="checkbox" name="departure_board" value="{{ review.previous }}">
       Подтверждаю выезд всех из раздела «Выезд предыдущей вахты»</label>
   {% endif %}
-  {% if review.rows or review.group %}
+  {% if review.rows or review.group or review.waves %}
     <div class="turnover-confirm">
       <label><input type="checkbox" name="reviewed" value="yes" required>
         <span data-turnover-summary>Сверил места. Без отметки проживание сохранится.</span>

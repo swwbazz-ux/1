@@ -589,10 +589,10 @@ def activate_preparation(*, board_id, revision, access, departure_board='', turn
     if departure_board and (not previous or departure_board != f'{previous.pk}:{previous.revision}'):
         raise ValidationError('Предыдущая вахта изменилась. Проверьте карту перед выездом.')
     review = turnover_review(board, timezone.now(), lock=True)
-    departed = 0
+    departed, transfers = 0, {}
     if turnover is not None:
-        departed, _ = confirm_turnover(board, review, turnover, control)
-    elif review['departures']:
+        departed, _, transfers = confirm_turnover(board, review, turnover, control)
+    elif review['departures'] or review['waves']:
         raise ValidationError('Остались временные жильцы. Перед активацией откройте сверку мест.')
     HousingPreparation.objects.filter(state=HousingPreparation.State.ACTIVE).update(
         state=HousingPreparation.State.ARCHIVED,
@@ -603,7 +603,7 @@ def activate_preparation(*, board_id, revision, access, departure_board='', turn
     board.activated_by = access
     board.checkin_stats, board.checkin_problems = check_in_watch(
         board, actor=access, moment=board.activated_at, previous=previous,
-        departures=[r['id'] for r in review['group']] if departure_board else (),
+        departures=[r['id'] for r in review['group']] if departure_board else (), transfers=transfers,
     )
     if departed:
         board.checkin_stats['departed'] = board.checkin_stats.get('departed', 0) + departed

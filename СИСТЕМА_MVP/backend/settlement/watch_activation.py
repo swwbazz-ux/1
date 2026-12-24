@@ -18,6 +18,7 @@ from .models import (
 )
 from .preparation_extensions import preparation_extension_review, preparation_extension_storage
 from .residents import get_or_create_employee_resident
+from .turnover_waves import apply_waves
 from .watch_turnover import confirm_turnover, managed_departures, turnover_review
 from .services import (
     _create_occupancy, _locked_related_occupancies, _validate_occupancy_conflicts,
@@ -70,7 +71,8 @@ def _finish_previous(previous, board, actor, moment, extensions, approved_ids):
     return closed
 
 
-def _check_in(board, actor, seat, bed, moment, reason):
+def _check_in(board, actor, seat, bed, moment, reason, *, bed_start=None):
+    start = bed_start or moment
     if seat.get('employee'):
         resident, _ = get_or_create_employee_resident(employee_id=seat['employee'])
     else:
@@ -84,13 +86,13 @@ def _check_in(board, actor, seat, bed, moment, reason):
         resident=resident, status=SettlementBedPreparation.Status.PREPARED, hold_until__gt=moment,
     ).exists():
         raise ValidationError('Для жильца уже подготовлена койка.')
-    _validate_room_sex(resident=resident, room=bed.room, starts_at=moment, ends_at=None, using='default')
+    _validate_room_sex(resident=resident, room=bed.room, starts_at=start, ends_at=None, using='default')
     kind = EmployeeBedOccupancy.AssignmentType.PERMANENT
     validate_placement_input_contract(
         resident=resident, bed_stable_id=bed.stable_id, assignment_type=kind, starts_at=moment, checked_at=moment,
     )
     _validate_occupancy_conflicts(
-        resident_id=resident.pk, bed=bed, starts_at=moment, ends_at=None,
+        resident_id=resident.pk, bed=bed, starts_at=start, ends_at=None,
         persisted_occupancies=_locked_related_occupancies(resident_id=resident.pk, bed_ids=(bed.pk,), using='default'),
     )
     shift = seat.get('shift')
@@ -103,14 +105,14 @@ def _check_in(board, actor, seat, bed, moment, reason):
             shift_selected_at=moment, shift_selection_basis=reason,
         )
     stay = _create_occupancy(
-        resident=resident, bed=bed, assignment_type=kind, starts_at=moment, ends_at=None,
-        settled_by=actor.employee, using='default', placement_reason=reason, **evidence,
+        resident=resident, bed=bed, assignment_type=kind, starts_at=start, ends_at=None,
+        settled_by=actor.employee, settled_at=moment, using='default', placement_reason=reason, **evidence,
     )
     _record(board, actor, stay, reason, 'check_in')
     return stay
 
 
-def check_in_watch(board, *, actor, moment, previous=None, reconcile=False, departures=(), only_codes=None):
+def check_in_watch(board, *, actor, moment, previous=None, reconcile=False, departures=(), only_codes=None, transfers=None):
     """Called under the board lock. Each expected placement error rolls back its own writes."""
     if not transaction.get_connection().in_atomic_block or board.state != HousingPreparation.State.ACTIVE or not board.activated_at:
         raise ValidationError('Для заселения нужна действующая вахта.')
@@ -127,6 +129,14 @@ def check_in_watch(board, *, actor, moment, previous=None, reconcile=False, depa
         pk__in={b.room_id for b in beds.values()}, transfer_status=PhysicalRoom.TransferStatus.TRANSFERRED,
     ).order_by('pk').values_list('pk', flat=True))
     blocked = planned_blocked_bed_ids(bed_ids=[b.pk for b in beds.values()], moment=moment, for_update=True)
+    transfers = transfers or {}
+    if transfers:
+        for code, row in transfers.items():
+            bed = beds.get(code)
+            if (not bed or bed.room_id not in rooms or bed.pk in blocked or row['target'] not in staff
+                    or row['target'] in extensions or row['employee'] in extensions):
+                raise ValidationError('Место, состав вахты или продление изменилось. Сверьте заново.')
+        apply_waves(board, transfers, actor, moment, beds, _check_in)
     departing = 0
     if previous and not reconcile and departures:
         departing = _finish_previous(previous, board, actor, moment, extensions, departures)
@@ -148,7 +158,13 @@ def check_in_watch(board, *, actor, moment, previous=None, reconcile=False, depa
     managed = {s['watch_stay'] for s in previous.beds.values() if s.get('watch_managed')} if previous else set()
     stats = Counter()
     problems = []
+    if transfers:
+        stats['transfers'] = len(transfers)
+        stats['created'] = sum(bool(t['arrival_at'] and not t['new']) for t in transfers.values())
+        stats['corrected'] = sum(bool(t['new']) for t in transfers.values())
     for code, seat in board.beds.items():
+        if code in transfers:
+            continue
         if only_codes is not None and code not in only_codes:
             continue
         key = _identity(seat)
@@ -211,18 +227,19 @@ def reconcile_active_watch(*, board_id, revision, access, turnover=None, control
     ).first()
     if not board:
         raise ValidationError('Действующая вахта изменилась. Обновите карту.')
-    selected, departed = None, 0
+    selected, departed, transfers = None, 0, {}
     if turnover is not None:
         review = turnover_review(board, timezone.now(), lock=True)
-        departed, selected = confirm_turnover(board, review, turnover, control)
+        departed, selected, transfers = confirm_turnover(board, review, turnover, control)
     board.checkin_stats, board.checkin_problems = check_in_watch(
-        board, actor=access, moment=timezone.now(), reconcile=True, only_codes=selected,
+        board, actor=access, moment=timezone.now(), reconcile=True, only_codes=selected, transfers=transfers,
     )
-    if selected and board.checkin_stats.get('created', 0) != len(selected):
+    required = len(selected or ()) + sum(bool(t['arrival_at'] and not t['new']) for t in transfers.values())
+    if selected and board.checkin_stats.get('created', 0) != required:
         raise ValidationError(['Сверка отменена. Изменения не сохранены.', *board.checkin_problems])
     if departed:
         board.checkin_stats['departed'] = departed
-    if departed or board.checkin_stats.get('created') or board.checkin_stats.get('existing'):
+    if transfers or departed or board.checkin_stats.get('created') or board.checkin_stats.get('existing'):
         board.revision += 1
         board.save(update_fields=['beds', 'revision'])
     return board

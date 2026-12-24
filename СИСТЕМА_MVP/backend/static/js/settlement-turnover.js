@@ -19,14 +19,35 @@
             const group = form.elements.departure_board?.checked ? Number(review.dataset.group) : 0;
             const left = group + review.querySelectorAll("[name=left_stay]:checked").length;
             const arrived = review.querySelectorAll("[name=arrived_bed]:checked").length;
+            let released = 0, incoming = 0;
+            if (!held && form.elements.reviewed) form.elements.reviewed.checked = false;
+            for (const box of form.querySelectorAll('input[type="checkbox"]')) box.disabled = !held;
+            for (const wave of review.querySelectorAll("[data-wave]")) {
+                const enabled = held && wave.dataset.ready === "yes";
+                const boxes = wave.querySelectorAll("[name=wave_bed]");
+                const selected = wave.querySelectorAll("[name=wave_bed]:checked").length;
+                const only = wave.querySelector("[data-wave-only]")?.checked;
+                const all = wave.querySelector("[data-select-wave]");
+                all.indeterminate = selected > 0 && selected < boxes.length;
+                all.checked = selected > 0 && selected === boxes.length;
+                wave.querySelector("[data-wave-count]").textContent = selected + " из " + boxes.length;
+                for (const field of wave.querySelectorAll("input")) {
+                    field.disabled = !enabled || Boolean(only && field.hasAttribute("data-wave-arrival"));
+                    if (field.type === "time") field.required = selected > 0 && !field.disabled;
+                }
+                if (!enabled) continue;
+                released += selected;
+                if (!only) incoming += selected;
+            }
             const summary = review.querySelector("[data-turnover-summary]");
             if (summary) {
-                summary.textContent = "Сверил места. Подтверждаю выезд — " + left +
+                summary.textContent = released ? "Подтверждаю освобождение мест — " + released +
+                    ", заезд — " + (incoming + arrived) + (left ? ", выезд — " + left : "") +
+                    ". Фактическое время сверено." : "Сверил места. Подтверждаю выезд — " + left +
                     (active ? ", заезд — " + arrived : "") + ". Без отметки проживание сохранится.";
             }
             review.querySelector("[data-turnover-hint]").hidden = held;
-            for (const box of form.querySelectorAll('input[type="checkbox"]')) box.disabled = !held;
-            submit.disabled = !held || (active && !left && !arrived) ||
+            submit.disabled = !held || (active && !left && !arrived && !released) ||
                 Boolean(form.elements.reviewed && !form.elements.reviewed.checked);
         }
 
@@ -87,10 +108,19 @@
             if (dialog.open) update();
         }).observe(root, {attributes: true, attributeFilter: ["class"]});
         form.addEventListener("change", event => {
+            if (event.target.matches("[data-select-wave]")) {
+                const wave = event.target.closest("[data-wave]");
+                for (const box of wave.querySelectorAll("[name=wave_bed]:enabled")) box.checked = event.target.checked;
+            }
             if (event.target.name !== "reviewed" && form.elements.reviewed) form.elements.reviewed.checked = false;
             update();
         });
         host.addEventListener("input", event => {
+            if (event.target.matches('[data-wave] input[type="time"]')) {
+                form.elements.reviewed.checked = false;
+                update();
+                return;
+            }
             if (!event.target.matches("[data-turnover-filter]")) return;
             const key = text => text.toLowerCase().replaceAll("ё", "е").replace(/[\s\-·№]/g, "");
             const term = key(event.target.value);

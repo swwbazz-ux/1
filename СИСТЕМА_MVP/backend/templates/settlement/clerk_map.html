@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="{% static 'css/settlement-map-header.css' %}?v={{ static_asset_release }}-map-header-v24-issue-help">
 <link rel="stylesheet" href="{% static 'css/settlement-floor-heading.css' %}?v={{ static_asset_release }}-floor-heading-v2">
 <link rel="stylesheet" href="{% static 'css/settlement-housing-watch.css' %}?v={{ static_asset_release }}-v23-watch-controls">
-<link rel="stylesheet" href="{% static 'css/settlement-turnover.css' %}?v={{ static_asset_release }}-v1">
+<link rel="stylesheet" href="{% static 'css/settlement-turnover.css' %}?v={{ static_asset_release }}-v2">
 {% include "users/includes/newcomer_assets.html" with dynamic=True only %}
 <link rel="stylesheet" href="{% static 'css/settlement-floor-fit.css' %}?v={{ static_asset_release }}-floor-fit-v1">
 {% endblock %}
@@ -667,7 +667,7 @@
                 <h2 id="housing-watch-confirm-title">Активировать вахту и заселить людей?</h2>
                 <p><strong>{{ housing_preparation.next_label }}</strong> · Заезд {{ housing_preparation.draft.arrival_from|date:"d.m" }}–{{ housing_preparation.draft.arrival_until|date:"d.m.Y" }}</p>
                 <p>Мест по плану — <strong data-preparation-confirm-count>{{ housing_preparation.draft.beds|length }}</strong></p>
-                <p>При активации система заселит людей по плану на доступные места. Выезд отмеченных жильцов оформится сразу.</p>
+                <p>На свободные места заселятся люди по плану. Для занятых коек выберите, кто уже освободил место.</p>
                 <div data-turnover-url="{% url 'settlement_turnover' housing_preparation.draft.pk %}?state=draft" aria-live="polite"></div>
                 <div class="settlement-housing-watch__actions">
                     <button class="settlement-place-button" type="submit" name="confirm" value="1" disabled>Активировать</button>
@@ -1516,9 +1516,9 @@
 
 {% block clerk_scripts %}
 <script src="{% static 'js/settlement-bed-checkin.js' %}?v={{ static_asset_release }}-checkin-v10-quick"></script>
-<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v88-resident"></script>
+<script src="{% static 'js/settlement-clerk.js' %}?v={{ static_asset_release }}-settlement-map-v89-handover"></script>
 <script src="{% static 'js/settlement-housing-watch.js' %}?v={{ static_asset_release }}-v26-watch-issue-help"></script>
-<script src="{% static 'js/settlement-turnover.js' %}?v={{ static_asset_release }}-v1"></script>
+<script src="{% static 'js/settlement-turnover.js' %}?v={{ static_asset_release }}-v2"></script>
 <script src="{% static 'js/settlement-temporary-placement.js' %}?v={{ static_asset_release }}-settlement-map-v41-shared-map"></script>
 <script src="{% static 'js/settlement-clerk-shift.js' %}?v={{ static_asset_release }}-settlement-map-v41-operator-shift"></script>
 <script src="{% static 'js/settlement-external-residents.js' %}?v={{ static_asset_release }}-settlement-map-v41-plan-guests"></script>

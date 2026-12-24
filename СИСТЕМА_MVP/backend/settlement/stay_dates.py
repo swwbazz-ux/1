@@ -8,8 +8,9 @@ from datetime import datetime
 from django.core import signing
 from django.core.exceptions import ValidationError
 
-from core.production_time import business_localtime
+from core.production_time import BUSINESS_TIME_ZONE, business_localtime
 from .intervals import occupancy_interval
+from .turnover_rules import calendar, handover_offer, stamp
 from .models import EmployeeBedOccupancy, SettlementPlacementEvent
 
 
@@ -77,17 +78,22 @@ def _token_state(previous, current, actor, version, arrival, end):
     }
 
 
-def handover_summary(current):
-    """Keep the former occupant's recorded departure visible after the handover."""
-    event = SettlementPlacementEvent.objects.filter(
+def handover_event(current, *, using='default'):
+    return SettlementPlacementEvent.objects.using(using).filter(
         event_type=SettlementPlacementEvent.EventType.CONFIRMED, physical_bed_id=current.physical_bed_id,
         payload__watch_action='bed_handover', payload__next_occupancy_id=current.pk,
     ).order_by('-pk').values_list('payload', flat=True).first()
+
+
+def handover_summary(current):
+    """Keep the former occupant's recorded departure visible after the handover."""
+    event = handover_event(current)
     if not event:
         return None
     return {
         'at': _local(datetime.fromisoformat(event['handed_over_at'])),
-        'departure': _local(datetime.fromisoformat(event['departure_at'])) if event['departure_at'] else '',
+        'departure': _local(datetime.fromisoformat(event['departure_at'])) if event.get('departure_at') else '',
+        'bus': _local(datetime.fromisoformat(event['bus_at'])) if event.get('bus_at') else '',
     }
 
 
@@ -114,6 +120,24 @@ def resolve_stay_overlap(error, *, related, current, actor, version, arrival, en
         previous = rows[0]
         finish = occupancy_interval(previous)[1]
         state = _token_state(previous, current, actor, version, arrival, end)
+        offer = handover_offer(previous, arrival, finish, using=using)
+        if offer.get('protected'):
+            reason = 'Есть продление или решение на проверке. Сначала сверьте продлёнщиков.'
+            problem = ValidationError(reason, code='settlement.bed.interval_overlap')
+            problem.stay_conflict = details
+            raise problem from error
+        state['offer'] = offer
+        release = datetime.fromisoformat(offer['release']).replace(tzinfo=BUSINESS_TIME_ZONE) if offer else arrival
+        bus = datetime.fromisoformat(offer['bus']).replace(tzinfo=BUSINESS_TIME_ZONE) if offer else None
+        earliest = min(arrival, release)
+        # An absent roster is not evidence of a particular shift. Leave the input
+        # empty, but let the clerk confirm the morning handover before a late bus.
+        day = business_localtime(arrival).date()
+        if not offer and day.day == 14 and business_localtime(finish).date() == day:
+            morning = calendar(day)['day'][1]
+            if previous.starts_at < morning < arrival:
+                earliest = morning
+        state['earliest'] = stamp(earliest)
         if handover:
             try:
                 token = signing.loads(handover['token'], salt=_HANDOVER, max_age=1800)
@@ -122,8 +146,8 @@ def resolve_stay_overlap(error, *, related, current, actor, version, arrival, en
             if token != state:
                 raise ValidationError('Данные передачи изменились. Откройте карточку заново.',
                                       code='settlement.manual.occupancy_stale')
-            if transfer < arrival or transfer > finish:
-                raise ValidationError('Передача койки должна быть между заездом и окончанием предыдущего проживания.')
+            if transfer < earliest or transfer <= previous.starts_at or transfer > finish:
+                raise ValidationError('Проверьте время освобождения койки в указанном интервале.')
             # Only the physical bed interval changes. Keep the original departure
             # separately and never end the previous employee's work shift early.
             if transfer < finish:
@@ -135,17 +159,21 @@ def resolve_stay_overlap(error, *, related, current, actor, version, arrival, en
                 actor_access=actor, reason='Передача койки до выезда с вахты',
                 payload={'watch_action': 'bed_handover', 'occupancy_id': previous.pk,
                          'next_occupancy_id': current.pk, 'handed_over_at': transfer.isoformat(),
-                         'departure_at': state['departure_at'], 'planned_end': state['planned_end']},
+                         'departure_at': state['departure_at'], 'planned_end': state['planned_end'],
+                         'bus_at': bus.isoformat() if bus else None, 'shift': offer.get('shift'),
+                         'released_before_arrival': transfer < arrival},
             )
-            return transfer
+            # A day worker can leave the bed at 06:00, hours before the next arrival.
+            return max(transfer, arrival)
         details.update({
             'token': signing.dumps(state, salt=_HANDOVER),
-            'min': business_localtime(arrival).strftime('%Y-%m-%dT%H:%M'),
-            'max': business_localtime(finish).strftime('%Y-%m-%dT%H:%M'),
-            'range': f'С {_local(arrival)} до {_local(finish)} по Владивостоку',
+            'min': stamp(earliest), 'max': stamp(finish),
+            'range': f'С {_local(earliest)} до {_local(finish)} по Владивостоку',
+            'offer': offer,
             'planned_only': previous.terminated_at is None,
         })
-        message = 'Для этого заезда укажите точное время передачи койки.'
+        message = ('Перевахтовка. Подтвердите время освобождения койки.' if offer
+                   else 'Для этого заезда укажите точное время передачи койки.')
     elif any(row.starts_at > current.starts_at for row in rows):
         message = 'На этот срок уже есть размещение. Проверьте плановый выезд и даты следующего заселения.'
     elif any(row.resident_id == current.resident_id for row in rows):

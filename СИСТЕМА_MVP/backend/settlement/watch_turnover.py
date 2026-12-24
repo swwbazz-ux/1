@@ -9,6 +9,8 @@ from core.production_time import business_localtime, production_work_date
 from rotations.services import approved_watch_extensions_on
 from users.models import Employee
 
+from .turnover_waves import wave_options, selected_waves
+from .turnover_extensions import protected_employee_ids
 from .bed_availability import planned_blocked_bed_ids
 from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementPlacementEvent
 from .preparation_extensions import preparation_extension_review, preparation_extension_storage
@@ -85,9 +87,15 @@ def turnover_review(board, moment, *, lock=False):
     occupied = {stay.physical_bed.stable_id: stay for stay in stays}
     living = {s.resident.employee_id: s for s in occupied.values() if s.resident.employee_id}
     protected = protected_extensions(board, moment, set(living))
+    if board.arrival_until.day == 14:
+        protected.update(protected_employee_ids(set(living) | set(planned), board.arrival_until))
+    waves = wave_options(board, previous, occupied, by_code, planned, people, protected, blocked, moment, lock=lock)
+    paired = {row['code'] for wave in waves for row in wave['rows']}
     managed = managed_departures(previous, board, protected)
     rows, group = [], []
     for code, bed in by_code.items():
+        if code in paired:
+            continue
         stay = occupied.get(code)
         seat = board.beds.get(code, {})
         target = seat.get('employee')
@@ -144,8 +152,9 @@ def turnover_review(board, moment, *, lock=False):
             'other_address': _place(other.physical_bed) if other else '',
         })
     rows.sort(key=lambda r: (not r['can_leave'], not r['stay'], r['address']))
-    signature = json.dumps([board.pk, board.state, board.revision, rows, group, sorted(protected)], sort_keys=True)
+    signature = json.dumps([board.pk, board.state, board.revision, rows, group, waves, sorted(protected)], sort_keys=True)
     return {
+        'waves': waves, 'count': len(rows) + len(paired),
         'rows': rows, 'signature': sha256(signature.encode()).hexdigest(),
         'departures': sum(r['can_leave'] for r in rows),
         'arrivals': sum(r['can_arrive'] for r in rows),
@@ -163,9 +172,10 @@ def confirm_turnover(board, review, data, control):
     if (data.get('turnover_signature') != review['signature'] or not leaving <= eligible.keys()
             or not arriving <= vacant):
         raise ValidationError('Состав жильцов, план или продления изменились. Сверьте места заново.')
-    if (leaving or arriving or review['rows'] or review['group']) and data.get('reviewed') != 'yes':
+    transfers = selected_waves(board, review, data)
+    if (leaving or arriving or review['rows'] or review['group'] or review['waves']) and data.get('reviewed') != 'yes':
         raise ValidationError('Сверьте места и подтвердите выбранные действия.')
-    if board.state == HousingPreparation.State.ACTIVE and not (leaving or arriving):
+    if board.state == HousingPreparation.State.ACTIVE and not (leaving or arriving or transfers):
         raise ValidationError('Отметьте, кто фактически выехал или заехал.')
     for key in sorted(leaving, key=int):
         row = eligible[key]
@@ -180,4 +190,4 @@ def confirm_turnover(board, review, data, control):
                 reason='Подтверждён выезд предыдущей вахты при сверке мест',
                 payload={'watch_board': board.pk, 'watch_action': 'departure', 'occupancy_id': stay.pk},
             )
-    return len(leaving), arriving
+    return len(leaving), arriving, transfers

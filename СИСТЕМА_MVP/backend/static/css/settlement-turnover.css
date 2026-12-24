@@ -22,7 +22,7 @@
 .turnover-dialog p { margin: 0; }
 .turnover-dialog .settlement-housing-watch__actions { display: flex; flex-wrap: wrap; margin-top: 0; }
 .turnover-dialog .settlement-housing-watch__actions button { width: auto; }
-.turnover { display: grid; gap: 10px; font-size: 14px; }
+.turnover { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; font-size: 14px; }
 .turnover-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .turnover-dialog .turnover-tools input[type="search"] {
     width: min(100%, 240px);
@@ -55,7 +55,55 @@
 .turnover-row:has(:checked) { background: var(--admin-green-soft); }
 .turnover-confirm { font-weight: 600; }
 .turnover [data-turnover-empty] { padding: 12px; }
+.turnover-wave-guide, .turnover-wave-notice { line-height: 1.4; }
+.turnover-wave { border: 1px solid var(--admin-line); border-radius: 8px; padding: 6px 10px; }
+.turnover-wave-title, .turnover-wave-time, .turnover-wave-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+}
+.turnover-wave-title strong { font-size: 15px; }
+.turnover-wave-title span, .turnover-wave-row small { font-size: 13px; color: var(--admin-muted); }
+.turnover-wave-title label { margin-inline-start: auto; }
+.turnover-wave label, .turnover-wave summary { min-height: 34px; margin-block: 0; }
+.turnover-wave-row span { font-weight: 500; }
+.turnover-wave-row small { font-weight: 600; }
+.turnover-wave label:has(input:disabled) { color: var(--admin-muted); cursor: default; }
+.turnover-wave-time { padding-block: 4px; }
+.turnover-wave-time input[type="time"] {
+    box-sizing: border-box;
+    width: 110px;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 34px;
+    margin: 0;
+    padding: 4px 6px;
+    font: inherit;
+    font-weight: 600;
+}
+.turnover-wave-options details { min-width: 0; }
+.turnover-wave-options details[open] { flex: 1 0 100%; }
+.turnover-wave summary { line-height: 34px; font-weight: 600; color: var(--admin-green); }
+.turnover-dialog .turnover-wave-row {
+    display: grid;
+    grid-template-columns: 20px 115px repeat(2, minmax(0, 1fr));
+    padding: 6px 8px;
+    overflow-wrap: anywhere;
+}
+.turnover-wave-row small { display: block; }
+.turnover-wave-row + .turnover-wave-row { border-top: 1px solid var(--admin-line); }
+.turnover-wave-row:has(:checked) { background: var(--admin-green-soft); }
+.turnover-wave:has([name="wave_bed"]:checked) { border-color: var(--admin-green); }
 @media (max-width: 640px) {
+    .turnover-wave-title { gap: 0 8px; }
+    .turnover-wave-title label { width: 100%; }
+    .turnover-wave-time { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .turnover-wave-time label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; font-size: 13px; }
+    .turnover-wave-time input[type="time"] { width: 100%; font-size: 16px; }
+    .turnover-dialog .turnover-wave-row { grid-template-columns: 20px minmax(0, 1fr); gap: 4px; }
+    .turnover-wave-row span { grid-column: 2; }
+    .turnover-wave-row small { display: inline-block; min-width: 65px; }
     .turnover-row { grid-template-columns: minmax(0, 1fr) 106px; }
     .turnover-names { grid-column: 1 / -1; grid-row: 2; }
     .turnover-dialog .turnover-tools input[type="search"] { width: 100%; }

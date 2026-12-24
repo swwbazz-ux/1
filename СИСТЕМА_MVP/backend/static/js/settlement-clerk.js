@@ -3163,7 +3163,15 @@
             const check = document.createElement("input");
             check.type = "checkbox";
             check.required = true;
-            check.disabled = true;
+            const offer = conflict.offer;
+            if (offer?.release) {
+                const label = offer.shift === "night" ? "Ночная смена" : "Дневная смена";
+                const local = value => value.slice(0, 10).split("-").reverse().join(".") + " " + value.slice(11);
+                panel.append(element("div", "", label + " · освобождение " + local(offer.release)
+                    + " · автобус " + local(offer.bus) + ". Если время отличается, исправьте его."));
+                time.value = offer.release;
+            }
+            check.disabled = !time.validity.valid;
             time.addEventListener("input", function () {
                 check.checked = false;
                 check.disabled = !time.validity.valid;
@@ -3278,6 +3286,10 @@
         if (resident.bed_handover) {
             fields.push(["Передача койки", resident.bed_handover.at]);
             if (resident.bed_handover.departure) fields.push(["Выезд предыдущего жильца", resident.bed_handover.departure]);
+            else if (resident.bed_handover.bus) fields.push(["Автобус по расписанию", resident.bed_handover.bus]);
+            if (resident.stay_period.start !== resident.bed_handover.at) {
+                fields.push(["Заселение на койку", resident.stay_period.start]);
+            }
         } else if (resident.site_arrival && resident.site_arrival !== resident.stay_period.start) {
             fields.push(["Заселение на койку", resident.stay_period.start]);
         }

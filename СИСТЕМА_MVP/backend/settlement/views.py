@@ -2738,7 +2738,7 @@ def settlement_preparation_activate_view(request, board_id):
     if board_id >= 2**63 or action not in ('', 'check_in_active', 'turnover'):
         return HttpResponse('Недопустимое действие.', status=400)
     turnover = request.POST if action == 'turnover' or 'turnover_signature' in request.POST else None
-    if turnover is None and any(key in request.POST for key in ('left_stay', 'arrived_bed', 'departure_board')):
+    if turnover is None and any(key in request.POST for key in ('left_stay', 'arrived_bed', 'departure_board', 'wave_bed')):
         messages.error(request, 'Обновите карту и сверьте выезд перед активацией.')
         return redirect(reverse('settlement_map') + '?mode=next')
     if action == 'check_in_active' and turnover is not None:
@@ -2769,6 +2769,8 @@ def settlement_preparation_activate_view(request, board_id):
     stats = getattr(board, 'checkin_stats', None)
     if stats is not None:
         summary = f"{watch_label(board)} действует. Заселено {stats.get('created', 0)}, уже проживали {stats.get('existing', 0)}."
+        if stats.get('transfers'):
+            summary += f" Перевахтовка · подтверждено мест — {stats['transfers']}."
         if stats.get('departed'):
             summary += f" Оформлен выезд — {stats['departed']}."
         if stats.get('excluded'):

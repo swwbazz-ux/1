@@ -9,7 +9,7 @@ from .models import EmployeeBedOccupancy as Stay, SettlementPlacementEvent as Ev
 from .residents import get_or_create_employee_resident
 
 
-class TurnoverTests(TestCase, watches.HousingWatchScenario):
+class TurnoverFixture(watches.HousingWatchScenario):
     create_board = watches.HousingPreparationTests.create_board
     extension_upload = watches.HousingPreparationTests.extension_upload
 
@@ -55,6 +55,8 @@ class TurnoverTests(TestCase, watches.HousingWatchScenario):
         self.board.refresh_from_db()
         self.stay.refresh_from_db()
 
+
+class TurnoverTests(TurnoverFixture, TestCase):
     def test_preview_required_and_confirmed_departure_allows_planned_check_in(self):
         self.assertEqual(Client().get(self.preview, {'state': 'draft'}).status_code, 403)
         self.assertEqual(self.client.get(self.preview, {'state': 'active'}).status_code, 409)
