@@ -141,6 +141,10 @@ from .active_role import (
     activate_role_session,
     role_session_state,
 )
+from .employee_applications import (
+    PERSONAL, WORKPLACES, activate_granted_apps, application_panel,
+    can_view_crew, first_pending_access, managed_selection, update_applications,
+)
 from .excavator_machine_access import is_machine_actor, personnel_accesses_only, personnel_only
 from .protected_cards import (
     PROTECTED_WRITE_CODE,
@@ -1071,8 +1075,11 @@ def _phone_access_conflict_response(
     )
 
 
-def _own_catalog_apps(employee, *, include_admin_workplaces=True):
+def _own_catalog_apps(employee, *, include_admin_workplaces=True, managed=False):
     """Доступные приложения сотрудника и запись для входа в каждое из них."""
+    codes = PUBLIC_APP_CATALOG_ROLE_CODES
+    if managed:
+        codes = tuple(dict.fromkeys((*codes, *WORKPLACES)))
     accesses = {
         access.role.code: access
         for access in EmployeeAccess.objects
@@ -1082,7 +1089,9 @@ def _own_catalog_apps(employee, *, include_admin_workplaces=True):
             is_active=True,
             status=EmployeeAccess.Status.ACTIVATED,
             role__is_active=True,
-            role__code__in=PUBLIC_APP_CATALOG_ROLE_CODES,
+            role__code__in=codes,
+            blocked_at__isnull=True,
+            deactivated_at__isnull=True,
         )
         if app_role_matches_profile(access.employee, access.role.code)
     }
@@ -1091,11 +1100,26 @@ def _own_catalog_apps(employee, *, include_admin_workplaces=True):
         accesses.setdefault('settlement_clerk', accesses['admin'])
         accesses.setdefault('oup', accesses['admin'])
     result = []
-    for role_code in PUBLIC_APP_CATALOG_ROLE_CODES:
+    for role_code in codes:
         app = get_role_app(role_code)
         if app is not None and role_code in accesses:
             result.append((app, accesses[role_code]))
     return result
+
+
+def _common_landing(access, *, include_admin_workplaces=True, fresh_login=False):
+    """Keep legacy landing pages until an administrator saves a selection."""
+    policy = managed_selection(access.employee)
+    if policy and access.role.code != 'admin':
+        apps = _own_catalog_apps(access.employee, include_admin_workplaces=include_admin_workplaces, managed=True)
+        if policy.crew_allowed and not apps:
+            return reverse('crew_viewer')
+        if len(apps) + int(policy.crew_allowed) > 1 or (apps and access.role.code == PERSONAL):
+            return reverse('app_choose')
+    elif fresh_login and len(_own_catalog_apps(
+            access.employee, include_admin_workplaces=include_admin_workplaces)) > 1:
+        return reverse('app_choose')
+    return _role_landing_url(access)
 
 
 def app_choose_view(request):
@@ -1109,7 +1133,9 @@ def app_choose_view(request):
     access = get_current_access(request)
     if not access:
         return redirect(f"{reverse('login')}?form=1&next={reverse('app_choose')}")
-    own_apps = _own_catalog_apps(access.employee)
+    policy = managed_selection(access.employee)
+    own_apps = _own_catalog_apps(access.employee, managed=bool(policy))
+    crew_allowed = not policy or policy.crew_allowed
     if request.method == 'POST':
         role_code = (request.POST.get('role_code') or '').strip()
         selected = next((item for item in own_apps if item[0].role_code == role_code), None)
@@ -1129,7 +1155,7 @@ def app_choose_view(request):
             return redirect('app_choose')
         request.session.cycle_key()
         return redirect(app.start_url)
-    if not own_apps:
+    if not own_apps and not crew_allowed:
         return redirect(_role_landing_url(access))
     response = render(
         request,
@@ -1137,6 +1163,8 @@ def app_choose_view(request):
         {
             'employee': access.employee,
             'current_role_code': access.role.code,
+            'crew_allowed': crew_allowed,
+            'managed_apps': bool(policy),
             'own_apps': [
                 {
                     'role_code': app.role_code,
@@ -1170,6 +1198,7 @@ def app_catalog_view(request):
         {
             'catalog_apps': catalog_apps,
             'selected_app': selected_app,
+            'crew_allowed': not current_access or can_view_crew(current_access.employee),
             # Вошедшему сотруднику — прямой путь в свои приложения без QR.
             'own_apps_url': reverse('app_choose') if current_access else '',
         },
@@ -1342,6 +1371,8 @@ def login_view(
     ):
         if role_app and role_app.role_code == 'oup' and current_access.role.code == 'admin':
             return redirect(next_url or reverse('oup_employees'))
+        if not next_url and not role_app and not allowed_role_codes:
+            return redirect(_common_landing(current_access))
         return redirect(next_url or _role_landing_url(current_access))
     if (
         request.method == 'GET'
@@ -1451,7 +1482,7 @@ def login_view(
                     invalid=(login_action == 'consent'),
                 )
         if pending and not already_registered:
-            access = pending[0]
+            access = first_pending_access(pending)
             request.session.cycle_key()
             request.session['pending_activation_access_id'] = access.id
             request.session['pending_activation_role_code'] = access.role.code
@@ -1637,10 +1668,14 @@ def login_view(
                         .select_related('employee', 'role')
                         .get(pk=access.pk)
                     )
+                    if (not locked_access.is_active or locked_access.role_id != access.role_id
+                            or locked_access.status != access.status or locked_access.access_code != access.access_code):
+                        raise ValidationError('Доступ изменился. Войдите заново.')
                     if locked_access.status == EmployeeAccess.Status.NOT_ACTIVATED:
                         locked_access.status = EmployeeAccess.Status.ACTIVATED
                         locked_access.activated_at = timezone.now()
                         locked_access.save(update_fields=['status', 'activated_at'])
+                        activate_granted_apps(locked_access)
                         if locked_employee.status == Employee.Status.NOT_ACTIVATED:
                             locked_employee.status = Employee.Status.ACTIVE
                             locked_employee.is_active = True
@@ -1667,13 +1702,10 @@ def login_view(
             landing_url = next_url or _role_landing_url(access)
             # Вход по телефону предлагает все рабочие места. Старый вход
             # только по коду сохраняет стартовый экран своей назначенной роли.
-            if (
-                not next_url
-                and role_app is None
-                and not allowed_role_codes
-                and len(_own_catalog_apps(locked_access.employee, include_admin_workplaces=bool(phone))) > 1
-            ):
-                landing_url = reverse('app_choose')
+            if not next_url and role_app is None and not allowed_role_codes:
+                landing_url = _common_landing(
+                    locked_access, include_admin_workplaces=bool(phone), fresh_login=True,
+                )
             response = _login_redirect_response(request, landing_url)
             return _attach_mobile_privacy_consent_cookie(
                 response,
@@ -1715,7 +1747,7 @@ def login_view(
             if conflict is not None:
                 return conflict
         if first_time:
-            pending_access = first_time[0]
+            pending_access = first_pending_access(first_time)
             privacy_consent_accepted_now = False
             if combined_mobile_login:
                 consent_ready, privacy_consent_accepted_now = (
@@ -1924,12 +1956,15 @@ def activate_access_view(request):
                             pk=access.pk,
                             is_active=True,
                             status=EmployeeAccess.Status.NOT_ACTIVATED,
+                            role_id=access.role_id,
+                            primary_code_issued_at=access.primary_code_issued_at,
                         )
                     )
                     locked_access.access_code = form.cleaned_data['new_access_code']
                     locked_access.status = EmployeeAccess.Status.ACTIVATED
                     locked_access.activated_at = timezone.now()
                     locked_access.save(update_fields=['access_code', 'status', 'activated_at'])
+                    activate_granted_apps(locked_access)
                     if locked_employee.status == Employee.Status.NOT_ACTIVATED:
                         locked_employee.status = Employee.Status.ACTIVE
                         locked_employee.is_active = True
@@ -1967,6 +2002,8 @@ def activate_access_view(request):
                 )
             next_url = _validated_next_url(request, request.session.pop('post_activation_next', ''))
             login_succeeded(request, journal_app, access, stage='activation')
+            if not next_url and not activation_role_app:
+                return redirect(_common_landing(access))
             return redirect(next_url or _role_landing_url(access))
         login_denied(request, journal_app, employee=access.employee, stage='activation', reason='activation')
     else:
@@ -3971,10 +4008,13 @@ def system_admin_employee_detail_view(request, employee_id):
     )
     if current_role_access and selected_id == str(current_role_access.pk):
         employee_accesses.sort(key=lambda item: item.pk != current_role_access.pk)
+    panel = application_panel(request, employee, employee_accesses, access)
     for employee_access in employee_accesses:
         role_code = employee_access.role.code
         employee_access.android_install_url = android_install_url(request, role_code)
         employee_access.login_url = employee_access.android_install_url or employee_login_url(request, role_code)
+        if role_code == PERSONAL and panel['links']:
+            employee_access.login_url = panel['links'][0]['url']
     role_form_initial = {'role': current_role_access.role_id} if current_role_access else None
     active_equipment_assignment = get_active_equipment_assignment(employee)
     effective_employee_specialization = effective_specialization(employee)
@@ -4003,6 +4043,7 @@ def system_admin_employee_detail_view(request, employee_id):
             'role_form': AdminAccessRoleForm(initial=role_form_initial),
             'block_form': AdminAccessBlockForm(),
             'employee_accesses': employee_accesses,
+            'application_panel': panel,
             'current_role_access': current_role_access,
             'employee_presence': application_presence_by_employee_ids([employee.pk]).get(employee.pk),
             'active_equipment_assignment': active_equipment_assignment,
@@ -4040,6 +4081,27 @@ def _redirect_to_edited_access(request, employee_access):
     url = reverse('system_admin_employee_detail', args=[employee_access.employee_id],
                   query={'edit_access': employee_access.pk})
     return redirect_after_admin_action(request, url)
+
+
+@require_POST
+def system_admin_employee_applications_view(request, employee_id):
+    access = require_admin_access(request)
+    if not access:
+        return redirect('role_home')
+    state = role_session_state(request, access)
+    if not state['authenticated'] or not state['is_active'] or state.get('observer_mode'):
+        return redirect('role_home')
+    employee = get_object_or_404(personnel_only(Employee.objects.all()), pk=employee_id)
+    try:
+        with editing_own_protected_card(access, employee):
+            update_applications(
+                employee.pk, access, request.POST.getlist('applications'), request.POST.get('revision', ''),
+            )
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, 'Список приложений сохранён.')
+    return redirect('system_admin_employee_detail', employee_id=employee_id)
 
 
 def system_admin_generate_access_view(request, employee_id):

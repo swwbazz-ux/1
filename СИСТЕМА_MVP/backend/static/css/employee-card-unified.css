@@ -791,6 +791,63 @@ summary.employee-card-section-heading {
     font-size: 18px;
 }
 
+.employee-apps {
+    grid-column: 1 / -1;
+}
+
+.employee-apps form,
+.employee-apps-links:not([hidden]) {
+    display: grid;
+    gap: 8px;
+}
+
+.employee-apps summary {
+    cursor: pointer;
+    padding: 9px 0;
+    color: var(--employee-text);
+    font-weight: 600;
+}
+
+.employee-apps .employee-card-checkline {
+    margin: 0;
+}
+
+.employee-apps details .employee-card-checkline + .employee-card-checkline {
+    margin-top: 5px;
+}
+
+.employee-apps .employee-card-checkline:has(:checked) {
+    background: var(--employee-primary-soft);
+}
+
+.employee-apps-links {
+    margin-top: 14px;
+    font-size: 14px;
+}
+
+.employee-apps-links [data-login-share] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px;
+    border-top: 1px solid var(--employee-border);
+    padding-top: 8px;
+    align-items: center;
+}
+
+.employee-apps-links button {
+    grid-area: 1 / 2 / 3;
+}
+
+.employee-apps-links [data-login-share-text] {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    color: var(--employee-info);
+}
+
+.employee-apps-links small {
+    color: var(--employee-muted);
+}
+
 .employee-card-checkline {
     display: flex;
     align-items: flex-start;

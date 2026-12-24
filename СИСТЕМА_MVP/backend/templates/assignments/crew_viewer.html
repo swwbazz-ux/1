@@ -42,6 +42,14 @@
                 Установить
             </button>
             <span>{{ viewer }}</span>
+            {% if show_app_switch %}
+            <a class="square" href="{% url 'app_choose' %}" title="Мои приложения" aria-label="Мои приложения">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+                    <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+                </svg>
+            </a>
+            {% endif %}
             <a class="square" href="{% url 'crew_viewer_logout' %}" title="Выйти" aria-label="Выйти">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M14 7l5 5-5 5M8 12h11"/></svg>
             </a>

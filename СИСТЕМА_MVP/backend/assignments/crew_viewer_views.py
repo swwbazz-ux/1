@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 from urllib.parse import parse_qsl, urlencode
 
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
@@ -13,6 +13,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from core.production_time import business_localtime, production_shift_context
 from users import views as user_views
 from users.active_role import role_session_state
+from users.employee_applications import managed_selection
 from users.excavator_machine_access import BOARD_ACTOR_PREFIX, MACHINE_ACTOR_PREFIX
 from users.role_apps import ROLE_ICON_VERSION
 
@@ -23,7 +24,7 @@ from .crew_viewer import crew_groups
 from .deputy_views import CREW_REPORT_ROLES, _crew_excel_equipment, _employee_short_name
 
 
-SHELL_VERSION = 'crew-viewer-v6'
+SHELL_VERSION = 'crew-viewer-v7'
 MIN_DAY = date(1900, 1, 1)
 
 
@@ -86,6 +87,15 @@ def crew_viewer(request, *, history=False):
             'reauthenticate': True,
         }, status=403)
 
+    policy = managed_selection(access.employee)
+    if policy and not policy.crew_allowed:
+        return render(request, 'assignments/crew_viewer_error.html', {
+            'message': 'Просмотр расстановки отключён. Обратитесь к администратору.',
+            'access_denied': True,
+        }, status=403)
+    if request.method == 'HEAD':
+        return HttpResponse()
+
     now = timezone.now()
     shift = production_shift_context(now)
     today = shift.production_date
@@ -120,6 +130,7 @@ def crew_viewer(request, *, history=False):
                          activity=activity)
     return render(request, 'assignments/crew_viewer.html', {
         'viewer': _employee_short_name(access.employee.full_name),
+        'show_app_switch': bool(policy and user_views._own_catalog_apps(access.employee, managed=True)),
         'shell_version': SHELL_VERSION,
         'history': history,
         'day': day,

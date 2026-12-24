@@ -4,7 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#0b1722">
+    <meta name="theme-color" content="{% if managed_apps %}#f5f9f8{% else %}#0b1722{% endif %}">
     <title>Выбор приложения · Коппер Рисорсез</title>
     <link rel="icon" href="{% static 'favicon.ico' %}">
     <link rel="stylesheet" href="{% static 'css/app-catalog-v1.css' %}?v=7">
@@ -35,6 +35,32 @@
         }
         .app-choose-links a { color: var(--catalog-text); }
         .app-choose-message { margin: 0 0 16px; color: #ffb4a8; font-weight: 600; }
+        {% if managed_apps %}
+        :root {
+            color-scheme: light;
+            --catalog-text: #173537;
+            --catalog-muted: #526a6f;
+            --catalog-border: #cfdfdc;
+            --catalog-copper: #087768;
+            --catalog-bg: #f5f9f8;
+        }
+        body.app-catalog-page { background: var(--catalog-bg); }
+        .app-catalog-shell { max-width: 1000px; }
+        .app-catalog-header { grid-template-columns: 1fr; gap: 25px; }
+        .app-catalog-heading h1 { font-size: clamp(26px, 4vw, 36px); }
+        .app-choose-note { margin: 8px 0 0; }
+        .app-catalog-grid { flex: 0 0 auto; grid-auto-rows: auto; }
+        .app-catalog-card, .app-catalog-card:hover, .app-catalog-card:focus-visible {
+            min-height: 158px;
+            padding-block: 20px;
+            background: white;
+            box-shadow: 0 3px 14px rgb(23 53 55 / 5%);
+        }
+        .app-catalog-card::after { display: none; }
+        .app-catalog-card__action, .app-choose-message.success { color: var(--catalog-copper); }
+        .app-choose-message { color: #9c3e2e; }
+        .app-catalog-footer { display: flex; justify-content: flex-start; }
+        {% endif %}
     </style>
 </head>
 <body class="app-catalog-page">
@@ -50,12 +76,12 @@
         <div class="app-catalog-heading">
             <p class="app-catalog-eyebrow">{{ employee.full_name }}</p>
             <h1>Выберите приложение</h1>
-            <p class="app-choose-note">Одно нажатие — и вы в работе. Номер и PIN вводить больше не нужно; сюда можно вернуться, чтобы переключиться на другое приложение.</p>
+            <p class="app-choose-note">Откройте нужное приложение. Для переключения вернитесь к этому списку.</p>
         </div>
     </header>
 
     {% if messages %}
-        {% for message in messages %}<p class="app-choose-message">{{ message }}</p>{% endfor %}
+        {% for message in messages %}<p class="app-choose-message {{ message.tags }}">{{ message }}</p>{% endfor %}
     {% endif %}
 
     <section class="app-catalog-grid" aria-label="Ваши приложения">
@@ -81,7 +107,7 @@
             </button>
         </form>
         {% endfor %}
-        {% include "includes/crew_viewer_card.html" %}
+        {% if crew_allowed %}{% include "includes/crew_viewer_card.html" %}{% endif %}
     </section>
 
     <footer class="app-catalog-footer">

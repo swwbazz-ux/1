@@ -1,0 +1,45 @@
+<section class="employee-card-side-panel employee-apps" data-employee-apps>
+    <div class="employee-card-side-heading">
+        <span>Выбрано <b data-app-count>{{ application_panel.selected_count }}</b></span>
+        <h2>Разрешённые приложения</h2>
+    </div>
+    <form method="post" action="{% url 'system_admin_employee_applications' employee.pk %}">
+        {% csrf_token %}
+        <input type="hidden" name="revision" value="{{ application_panel.revision }}">
+        {% for app in application_panel.options %}
+            {% if app.code == 'crew_viewer' or app.selected %}
+                {% include "users/includes/employee_application_option.html" %}
+            {% endif %}
+        {% endfor %}
+        {% if application_panel.editable %}
+            {% if application_panel.has_other_apps %}
+                <details>
+                    <summary>Другие приложения</summary>
+                    {% for app in application_panel.options %}
+                        {% if app.code != 'crew_viewer' and not app.selected %}
+                            {% include "users/includes/employee_application_option.html" %}
+                        {% endif %}
+                    {% endfor %}
+                </details>
+            {% endif %}
+            <button type="submit" class="employee-card-button is-primary full">Сохранить приложения</button>
+        {% else %}
+            <p class="employee-card-side-note">Изменение доступов в этой карточке недоступно.</p>
+        {% endif %}
+    </form>
+    {% if application_panel.links %}
+        <div class="employee-apps-links" data-app-links>
+            <strong>Ссылки для сотрудника</strong>
+            {% for link in application_panel.links %}
+                <div data-login-share>
+                    <span>{{ link.label }}</span>
+                    <div data-login-share-text><span>{{ link.url }}</span></div>
+                    <button class="employee-card-button is-secondary" type="button" data-login-copy
+                            aria-label="Скопировать ссылку «{{ link.label }}»">Скопировать</button>
+                </div>
+            {% endfor %}
+            <small>Копируется только ссылка, без телефона и PIN.</small>
+        </div>
+        <p hidden data-app-dirty class="employee-card-side-note">Сохраните выбор, чтобы обновить ссылки.</p>
+    {% endif %}
+</section>

@@ -1,0 +1,9 @@
+<label class="employee-card-checkline">
+    <input type="checkbox" name="applications" value="{{ app.code }}"
+           {% if app.selected %}checked{% endif %} {% if app.locked or not application_panel.editable %}disabled{% endif %}>
+    <span>
+        <strong>{{ app.label }}</strong>
+        {% if app.locked %}<small>{{ app.locked }}</small>
+        {% elif app.code == 'crew_viewer' %}<small>Текущая смена и история по датам</small>{% endif %}
+    </span>
+</label>

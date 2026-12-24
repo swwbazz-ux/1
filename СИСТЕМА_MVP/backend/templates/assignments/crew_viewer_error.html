@@ -12,6 +12,8 @@
     <h1>Расстановка</h1>
     <p>{{ message }}</p>
     {% if reauthenticate %}<a href="{% url 'crew_viewer_logout' %}">Выйти из этой учётной записи</a>
+    {% elif access_denied %}<a href="{% url 'app_choose' %}">Мои приложения</a>
+    <a href="{% url 'crew_viewer_logout' %}">Выйти</a>
     {% else %}<a href="{% url 'crew_viewer_history' %}">Вернуться к истории</a>{% endif %}
 </main>
 </body>

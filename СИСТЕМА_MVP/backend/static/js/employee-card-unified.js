@@ -521,5 +521,17 @@
         initWorkSchedule();
         initAssignment();
         initLoginShare();
+        var apps = document.querySelector("[data-employee-apps]");
+        if (apps) {
+            apps.addEventListener("change", function () {
+                var boxes = Array.from(apps.querySelectorAll("input[name=applications]"));
+                apps.querySelector("[data-app-count]").textContent = boxes.filter(box => box.checked).length;
+                var links = apps.querySelector("[data-app-links]");
+                if (links) {
+                    links.hidden = boxes.some(box => box.checked !== box.defaultChecked);
+                    apps.querySelector("[data-app-dirty]").hidden = !links.hidden;
+                }
+            });
+        }
     });
 })();

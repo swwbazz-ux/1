@@ -68,7 +68,7 @@
             {% endif %}
         </div>
         {% endfor %}
-        <div class="app-catalog-item">{% include "includes/crew_viewer_card.html" %}</div>
+        {% if crew_allowed %}<div class="app-catalog-item">{% include "includes/crew_viewer_card.html" %}</div>{% endif %}
     </section>
 
     <footer class="app-catalog-footer">

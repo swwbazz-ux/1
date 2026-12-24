@@ -846,6 +846,17 @@ class EmployeeAccess(models.Model):
         return f'{self.employee} - {self.role}'
 
 
+class EmployeeApplicationSettings(models.Model):
+    """Only store preferences not already represented by a role access."""
+
+    employee = models.OneToOneField(
+        Employee, primary_key=True, on_delete=models.CASCADE, related_name='application_settings',
+    )
+    crew_allowed = models.BooleanField('Просмотр расстановки', default=True)
+    # Freeze the exact pending access records issued together, never a PIN.
+    activation_group = models.JSONField(default=dict, editable=False)
+
+
 class ActiveApplicationSession(models.Model):
     class ClientKind(models.TextChoices):
         ANDROID_APK = 'android_apk', 'APK Android'

@@ -353,7 +353,26 @@
         if (event.persisted) window.location.reload();
     });
     window.addEventListener('offline', () => warn('Нет связи. Показаны данные с последней загрузки.'));
-    if (!live) window.addEventListener('online', () => warn(''));
+    if (!live) {
+        // Check the open archive without reloading or recalculating a historical shift.
+        const checkHistoryAccess = async () => {
+            if (document.hidden || !navigator.onLine) return;
+            try {
+                const result = await fetch(window.location.href, {
+                    method: 'HEAD', cache: 'no-store', redirect: 'manual'
+                });
+                if (result.type === 'opaqueredirect' || [401, 403].includes(result.status)) {
+                    board.hidden = true;
+                    window.location.reload();
+                } else if (result.ok) warn('');
+            } catch {
+                warn('Нет связи. Показаны данные с последней загрузки.');
+            }
+        };
+        window.addEventListener('online', checkHistoryAccess);
+        document.addEventListener('visibilitychange', checkHistoryAccess);
+        window.setInterval(checkHistoryAccess, 60000);
+    }
     if (live) {
         window.addEventListener('online', refresh);
         window.setInterval(refresh, 60000);

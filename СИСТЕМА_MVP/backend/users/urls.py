@@ -82,6 +82,7 @@ from .views import (
     system_admin_registration_dashboard_view,
     system_admin_employee_create_view,
     system_admin_employee_detail_view,
+    system_admin_employee_applications_view,
     system_admin_employee_export_view,
     system_admin_employee_status_action_view,
     system_admin_employees_view,
@@ -211,6 +212,8 @@ urlpatterns = [
     path('system-admin/employees/create/', system_admin_employee_create_view, name='system_admin_employee_create'),
     path('system-admin/employees/<int:employee_id>/deputy-seat/', system_admin_deputy_seat_view, name='system_admin_employee_deputy_seat'),
     path('system-admin/employees/<int:employee_id>/', system_admin_employee_detail_view, name='system_admin_employee_detail'),
+    path('system-admin/employees/<int:employee_id>/applications/', system_admin_employee_applications_view,
+         name='system_admin_employee_applications'),
     path(
         'system-admin/employees/<int:employee_id>/dismiss/',
         oup_employee_dismiss_view, {'from_admin': True}, name='system_admin_employee_dismiss',
