@@ -5117,6 +5117,7 @@ class SettlementMapAccessTests(TestCase):
             'settlement-floor-heading.css',
         )
         scripts = (
+            'settlement-time-presets.js',
             'settlement-bed-checkin.js',
             'settlement-clerk.js',
             'settlement-temporary-placement.js',

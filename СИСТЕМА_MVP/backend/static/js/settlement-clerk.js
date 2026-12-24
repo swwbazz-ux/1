@@ -3131,6 +3131,9 @@
             field.dispatchEvent(new Event("input", {bubbles: true}));
         });
         field.after(now);
+        window.settlementTimes?.mount(field, fillNow ? "checkout" : "arrival", {
+            after: now, bedStart: openedResident?.stay_edit?.bed_start, busy: () => residentCardSaving
+        });
     }
 
     function clearStayConflict() {
@@ -3183,6 +3186,11 @@
                 ? "Укажите, когда жилец освободил койку. Плановый выезд сохранится."
                 : "Если жилец освободил койку перед сменой, укажите этот момент. Его выезд с вахты сохранится."),
                 label, time, hint, confirm);
+            if (conflict.choices?.length) {
+                window.settlementTimes?.mount(time, "handover", {
+                    choices: conflict.choices, min: conflict.min, max: conflict.max, busy: () => residentCardSaving
+                });
+            }
             target = time;
         }
         employeePanelBody.append(panel);
@@ -3300,6 +3308,7 @@
             const group = residentSection("Плановый выезд", plan, "plan");
             const end = residentInput("stay_end", stay.end, {type: "datetime-local", required: stay.end_required});
             group.append(residentDetails([["Дата и время", "", end]]));
+            window.settlementTimes?.mount(end, "plan", {bedStart: stay.bed_start, busy: () => residentCardSaving});
             group.open = stay.end_required && !stay.end;
         } else if (resident.stay_period.end) {
             employeePanelBody.append(residentDetails([["Плановый выезд", plan]]));
@@ -3676,6 +3685,9 @@
                     headers: {"Content-Type": "application/json", "X-CSRFToken": csrfToken()},
                     body: JSON.stringify(changes)
                 });
+                if (controlHeld && changes.stay && changes.stay.start !== oldStay.start && !resident.is_external) {
+                    window.settlementTimes?.remember(changes.stay.start);
+                }
                 var feedback = changes.stay?.handover ? "Заезд и передача койки сохранены" : "Данные сохранены";
                 if (resident.checked_out) {
                     feedback = "Выезд оформлен " + resident.checked_out.at + " по Владивостоку. Койка освобождена.";
@@ -4074,6 +4086,7 @@
         if (controlMessage) controlMessage.textContent = message || "";
         if (previouslyHeld !== controlHeld) {
             if (!controlHeld) {
+                window.settlementTimes?.clear();
                 clearDragState();
                 endMovePicker();
             }

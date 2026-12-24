@@ -10,7 +10,7 @@ from django.core.exceptions import ValidationError
 
 from core.production_time import BUSINESS_TIME_ZONE, business_localtime
 from .intervals import occupancy_interval
-from .turnover_rules import calendar, handover_offer, stamp
+from .turnover_rules import calendar, handover_choices, handover_offer, stamp
 from .models import EmployeeBedOccupancy, SettlementPlacementEvent
 
 
@@ -169,7 +169,7 @@ def resolve_stay_overlap(error, *, related, current, actor, version, arrival, en
             'token': signing.dumps(state, salt=_HANDOVER),
             'min': stamp(earliest), 'max': stamp(finish),
             'range': f'С {_local(earliest)} до {_local(finish)} по Владивостоку',
-            'offer': offer,
+            'offer': offer, 'choices': handover_choices(previous, earliest, finish, offer),
             'planned_only': previous.terminated_at is None,
         })
         message = ('Перевахтовка. Подтвердите время освобождения койки.' if offer

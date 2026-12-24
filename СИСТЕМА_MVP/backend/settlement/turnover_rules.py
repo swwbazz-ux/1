@@ -6,6 +6,10 @@ from core.production_time import BUSINESS_TIME_ZONE, business_localtime
 from . import turnover_shift, turnover_extensions
 
 
+ARRIVAL_HOUR = 14
+BUS_HOURS = (10, 22)
+
+
 def stamp(value):
     return business_localtime(value).strftime('%Y-%m-%dT%H:%M')
 
@@ -20,9 +24,32 @@ def calendar(change):
         return datetime.combine(day, time(hour), BUSINESS_TIME_ZONE)
 
     return {
-        'night': (at(first, 14), at(first, 18), at(change, 10)),
-        'day': (at(change, 14), at(change, 6), at(change, 22)),
+        'night': (at(first, ARRIVAL_HOUR), at(first, 18), at(change, BUS_HOURS[0])),
+        'day': (at(change, ARRIVAL_HOUR), at(change, 6), at(change, BUS_HOURS[1])),
     }
+
+
+def clock_presets(active, following):
+    """Offer the active watch's actual arrival dates, never dates from the other crew."""
+    dates = []
+    if active:
+        dates = sorted({active.arrival_from.isoformat(), active.arrival_until.isoformat()})
+    return {
+        'dates': dates, 'arrival': f'{ARRIVAL_HOUR:02d}:00',
+        'buses': [f'{hour:02d}:00' for hour in BUS_HOURS],
+        'planned': following.arrival_until.isoformat() if active and following else '',
+    }
+
+
+def handover_choices(previous, earliest, finish, offer):
+    """No clock is a statement of fact. Only list valid options within this overlap."""
+    if offer:
+        return [offer['release']]
+    day = business_localtime(earliest).date()
+    if day.day not in (13, 14):
+        return []
+    return [stamp(release) for _, release, _ in calendar(day.replace(day=14)).values()
+            if earliest <= release <= finish and previous.starts_at < release]
 
 
 def outgoing_shifts(ids, change, *, using='default'):

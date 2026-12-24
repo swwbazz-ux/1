@@ -19,6 +19,7 @@ from .preparation_people import preparation_employee_profiles, preparation_exclu
 from .models import EmployeeBedOccupancy, HousingPreparation, PhysicalBed, PhysicalRoom, SettlementResident
 from .personnel_categories import resident_profile_labels
 from .preparation_extensions import preparation_extension_review, preparation_extension_storage
+from .turnover_rules import clock_presets
 from .watch_activation import check_in_watch
 from .watch_turnover import confirm_turnover, turnover_review
 
@@ -313,6 +314,7 @@ def preparation_context(rooms, *, employee_photo_url, export_mode=None, preview_
             room.prepared_free = len(room.beds.all()) - room.prepared_occupied
     return {
         'draft': draft, 'active': active, 'current_label': current_label, 'next_label': next_label,
+        'clock_presets': clock_presets(active, draft or returning),
         'saved': saved, 'returning': returning, 'return_error': return_error, 'export': export,
         'setup_form': PreparationSetupForm(initial=initial) if not draft and not export_mode else None,
     }

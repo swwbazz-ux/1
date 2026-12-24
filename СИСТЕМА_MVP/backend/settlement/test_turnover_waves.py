@@ -14,6 +14,7 @@ from . import test_watch_turnover as base
 from .models import EmployeeBedOccupancy as Stay, HousingPreparation, SettlementPlacementEvent as Event
 from .residents import get_or_create_employee_resident
 from .stay_dates import recorded_arrivals, handover_summary
+from .turnover_rules import clock_presets
 from .watch_turnover import turnover_review
 
 
@@ -54,6 +55,19 @@ class ScheduledTurnoverTests(base.TurnoverFixture, TestCase):
             CrewPlanSlot.objects.create(plan=plan, shift_type=shift, employee=employee, equipment=truck)
         self.times = dict(wave_release_night='18:00', wave_release_day='06:00',
                           wave_arrival_night='14:39', wave_arrival_day='14:15')
+
+    def test_quick_clock_dates_are_scoped_to_the_active_watch(self):
+        from types import SimpleNamespace
+        following = SimpleNamespace(arrival_until=datetime(2027, 1, 14).date())
+        presets = clock_presets(self.board, following)
+        self.assertEqual(presets['dates'], ['2026-12-13', '2026-12-14'])
+        self.assertEqual(presets['arrival'], '14:00')
+        self.assertEqual(presets['planned'], '2027-01-14')
+        self.assertEqual(presets['buses'], ['10:00', '22:00'])
+        self.assertEqual(clock_presets(None, following)['dates'], [])
+        self.assertEqual(clock_presets(None, following)['planned'], '')
+        self.board.arrival_from = self.board.arrival_until
+        self.assertEqual(clock_presets(self.board, None)['dates'], ['2026-12-14'])
 
     def test_bulk_confirmation_preserves_arrivals_buses_gap_and_previous_plan(self):
         review = self.review()
@@ -189,6 +203,7 @@ class ScheduledTurnoverTests(base.TurnoverFixture, TestCase):
         self.assertEqual(response.status_code, 409, response.content)
         conflict = response.json()['stay_conflict']
         self.assertFalse(conflict['offer'])
+        self.assertEqual(conflict['choices'], ['2026-12-14T06:00'])
         self.assertEqual(conflict['min'], '2026-12-14T06:00')
         data['stay']['handover'] = dict(token=conflict['token'], confirmed=True, at='2026-12-14T06:08')
         self.assertEqual(self.client.post(url, data, content_type='application/json').status_code, 200)
@@ -211,6 +226,7 @@ class ScheduledTurnoverTests(base.TurnoverFixture, TestCase):
         self.assertEqual(response.status_code, 409, response.content)
         conflict = response.json()['stay_conflict']
         self.assertEqual(conflict['offer']['release'], '2026-12-13T18:00')
+        self.assertEqual(conflict['choices'], ['2026-12-13T18:00'])
         data['stay']['handover'] = dict(token=conflict['token'], confirmed=True, at=conflict['offer']['release'])
         with patch('settlement.turnover_shift.turnover_shifts', return_value={}):
             self.assertEqual(self.client.post(url, data, content_type='application/json').status_code, 409)

@@ -12,6 +12,7 @@ window.createSettlementBedCheckin = function (form, applied) {
     const newButton = form.querySelector("[data-checkin-new]");
     const dates = form.querySelector("[data-checkin-dates]");
     const period = form.querySelector("[data-checkin-period]");
+    const clockHint = form.querySelector("[data-checkin-clock-hint]");
     const submit = form.querySelector('[type="submit"]');
     const override = form.querySelector("[data-checkin-override]");
     const projectHint = form.querySelector("[data-checkin-project-hint]");
@@ -26,6 +27,19 @@ window.createSettlementBedCheckin = function (form, applied) {
     let checking = false;
     let checkVersion = 0;
     let checkTimer;
+    let clearTimes = [];
+    function mountTimes() {
+        for (const clear of clearTimes) clear();
+        clearTimes = [];
+        if (project || !target || !window.settlementTimes) return;
+        for (const [kind, field, timeField] of [
+            ["arrival", fields.arrival, fields.arrival_time], ["plan", fields.departure, fields.departure_time]
+        ]) {
+            clearTimes.push(window.settlementTimes.mount(field, kind, {
+                timeField, after: timeField.closest("label"), busy: () => saving || !target || project
+            }));
+        }
+    }
 
     function updateActions() {
         submit.hidden = Boolean(categoryException);
@@ -127,6 +141,12 @@ window.createSettlementBedCheckin = function (form, applied) {
         let end = project ? "Укажите выезд" : "до выселения";
         if (departure) end = "до " + format(departure) + " " + (fields.departure_time.value || "07:00");
         period.textContent = start + " · " + end;
+        if (!project && clockHint) {
+            const hints = ["Время по Владивостоку."];
+            if (!from && arrival && arrival < today) hints.push("Без указания времени заезд оформится в 07:00.");
+            if (departure && !fields.departure_time.value) hints.push("Плановый выезд без времени — в 07:00.");
+            clockHint.textContent = hints.join(" ");
+        }
     }
 
     function selectPerson(person) {
@@ -285,6 +305,9 @@ window.createSettlementBedCheckin = function (form, applied) {
                 if (target === bed && version === checkVersion) categoryException = result.category_exception || "";
                 throw new Error(result.error || "Сервер не подтвердил заселение. Проверьте койку на карте.");
             }
+            if (target === bed && !project && payload.subject.startsWith("employee:") && payload.arrival_time) {
+                window.settlementTimes?.remember(payload.arrival + "T" + payload.arrival_time);
+            }
             applied(result, bed);
         } catch (error) {
             if (target === bed && version === checkVersion) notify(error instanceof TypeError
@@ -315,6 +338,7 @@ window.createSettlementBedCheckin = function (form, applied) {
             target = bed;
             project = proposal;
             form.reset();
+            mountTimes();
             form.querySelectorAll("details").forEach(section => { section.open = false; });
             toggleCard(false);
             form.dataset.targetBed = bed ? bed.dataset.bedId : "";

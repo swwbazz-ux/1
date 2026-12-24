@@ -2915,6 +2915,7 @@ def _resident_stay_fields(occupancy, *, editable=False):
             'occupancy_id': occupancy.pk,
             'version': resident_stay_version(occupancy, recorded),
             'start': arrival.isoformat(timespec='minutes')[:16],
+            'bed_start': business_localtime(occupancy.starts_at).isoformat(timespec='minutes')[:16],
             'end': business_localtime(occupancy.ends_at).isoformat(timespec='minutes')[:16] if occupancy.ends_at else '',
             'end_editable': occupancy.assignment_type != EmployeeBedOccupancy.AssignmentType.TEMPORARY_UNAPPROVED,
             'end_required': occupancy.assignment_type == EmployeeBedOccupancy.AssignmentType.TEMPORARY,

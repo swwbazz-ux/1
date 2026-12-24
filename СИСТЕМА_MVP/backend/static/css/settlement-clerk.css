@@ -3416,6 +3416,32 @@ body.settlement-auto-preview-modal-open {
     width: auto;
     padding: 4px 8px;
 }
+.settlement-time-presets:not([hidden]) {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    grid-column: 1 / -1;
+    gap: 5px;
+    min-width: 0;
+}
+.settlement-time-presets[hidden] { display: none; }
+.settlement-resident-section input + .settlement-time-presets { margin-top: 6px; }
+.settlement-resident-card-form .settlement-time-presets button,
+.settlement-checkin .settlement-time-presets button {
+    flex: 1 1 auto;
+    min-height: 34px;
+    width: auto;
+    padding: 5px 8px;
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.settlement-time-presets button[aria-pressed="true"] {
+    border-color: var(--admin-green);
+    background: var(--admin-green-soft);
+    color: var(--admin-green);
+}
 .settlement-resident-card-form .settlement-checkout-confirm:not([hidden]) {
     display: flex;
     align-items: center;
