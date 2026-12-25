@@ -30,6 +30,30 @@ class ExcavatorDeletionTests(WorkAssignmentFixtureMixin, TestCase):
             follow=follow,
         )
 
+    def test_equipment_registration_number_is_independent_searchable_and_optional(self):
+        machine = self.machine
+        params = {
+            'record_id': machine.pk, 'garage_number': machine.garage_number,
+            'equipment_type': machine.equipment_type_id, 'model': machine.model_id or '',
+            'vin': 'SERIAL-001', 'is_own': 'on', 'is_active': 'on',
+        }
+        plate = '0031ХА27'
+        response = self.admin_client.post(self.card(machine), dict(params, registration_number=plate))
+        self.assertEqual(response.status_code, 302)
+        machine.refresh_from_db()
+        self.assertEqual(machine.registration_number, plate)
+        self.assertEqual(machine.vin, params['vin'])
+        self.assertEqual(machine.garage_number, params['garage_number'])
+        self.assertContains(self.admin_client.get(self.card(machine)), f'value="{plate}"')
+        self.assertContains(self.admin_client.get(self.catalog, {'q': plate}), plate)
+        # Старая форма без нового поля не должна стирать номер.
+        self.admin_client.post(self.card(machine), params)
+        machine.refresh_from_db()
+        self.assertEqual(machine.registration_number, plate)
+        self.admin_client.post(self.card(machine), dict(params, registration_number=''))
+        machine.refresh_from_db()
+        self.assertEqual(machine.registration_number, '')
+
     def test_repair_is_independent_of_disabling_and_preserved_on_card_save(self):
         for machine in (self.machine, self.truck_1):
             with self.subTest(machine=machine):

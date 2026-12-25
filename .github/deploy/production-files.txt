@@ -1,13 +1,4 @@
-СИСТЕМА_MVP/backend/assignments/crew_viewer_views.py
-СИСТЕМА_MVP/backend/static/css/crew-viewer.css
-СИСТЕМА_MVP/backend/static/js/crew-viewer.js
-СИСТЕМА_MVP/backend/templates/assignments/crew_viewer.html
-СИСТЕМА_MVP/backend/templates/assignments/crew_viewer_error.html
-СИСТЕМА_MVP/backend/templates/assignments/crew_viewer_install.html
-СИСТЕМА_MVP/backend/templates/base.html
-СИСТЕМА_MVP/backend/templates/includes/crew_pwa_head.html
-СИСТЕМА_MVP/backend/templates/includes/crew_viewer_card.html
-СИСТЕМА_MVP/backend/templates/users/login.html
-СИСТЕМА_MVP/backend/users/app_catalog.py
-СИСТЕМА_MVP/backend/users/employee_applications.py
+СИСТЕМА_MVP/backend/references/admin.py
+СИСТЕМА_MVP/backend/references/models.py
+СИСТЕМА_MVP/backend/references/migrations/0016_equipment_registration_number.py
 СИСТЕМА_MVP/backend/users/views.py

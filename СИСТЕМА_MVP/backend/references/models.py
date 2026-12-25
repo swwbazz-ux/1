@@ -41,6 +41,7 @@ class Equipment(models.Model):
     equipment_type = models.ForeignKey(EquipmentType, verbose_name='Вид техники', on_delete=models.PROTECT)
     model = models.ForeignKey(EquipmentModel, verbose_name='Модель', on_delete=models.PROTECT, null=True, blank=True)
     garage_number = models.CharField('Гаражный номер', max_length=64)
+    registration_number = models.CharField('Госномер', max_length=32, blank=True, default='', db_default='')
     vin = models.CharField('VIN/серийный номер', max_length=128, blank=True)
     is_own = models.BooleanField('Своя техника', default=True)
     contractor_organization = models.ForeignKey(
