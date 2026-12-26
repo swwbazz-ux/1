@@ -7,7 +7,7 @@
         {% csrf_token %}
         <input type="hidden" name="revision" value="{{ application_panel.revision }}">
         {% for app in application_panel.options %}
-            {% if app.code == 'crew_viewer' or app.selected %}
+            {% if app.code == 'crew_viewer' or app.selected or app.suggested and application_panel.editable %}
                 {% include "users/includes/employee_application_option.html" %}
             {% endif %}
         {% endfor %}
@@ -16,7 +16,7 @@
                 <details>
                     <summary>Другие приложения</summary>
                     {% for app in application_panel.options %}
-                        {% if app.code != 'crew_viewer' and not app.selected %}
+                        {% if app.code != 'crew_viewer' and not app.selected and not app.suggested %}
                             {% include "users/includes/employee_application_option.html" %}
                         {% endif %}
                     {% endfor %}
@@ -27,10 +27,30 @@
             <p class="employee-card-side-note">Изменение доступов в этой карточке недоступно.</p>
         {% endif %}
     </form>
-    {% if application_panel.links %}
+    {% with invite=application_panel.mechanic_invite %}
+        {% if invite %}
+            <section id="mechanic-invite" class="mechanic-invite" data-mechanic-invite>
+                {% if invite.problem %}
+                    <strong>Проверьте доступ к «Механику»</strong>
+                    <p>{{ invite.problem }}</p>
+                {% else %}
+                    <div data-login-share>
+                        <strong>{{ invite.title }} · {{ invite.phone }}</strong>
+                        <button type="button" class="employee-card-button is-primary full" data-login-copy data-copy-max>Скопировать для MAX</button>
+                        <small role="status" aria-live="polite" data-invite-status>Вставьте сообщение в личный чат сотрудника.</small>
+                        <details>
+                            <summary>Текст сообщения</summary>
+                            <div data-login-share-text>{% for line in invite.lines %}<span>{{ line }}</span>{% endfor %}</div>
+                        </details>
+                    </div>
+                {% endif %}
+            </section>
+        {% endif %}
+    {% endwith %}
+    {% if application_panel.other_links %}
         <div class="employee-apps-links" data-app-links>
             <strong>Ссылки для сотрудника</strong>
-            {% for link in application_panel.links %}
+            {% for link in application_panel.other_links %}
                 <div data-login-share>
                     <span>{{ link.label }}</span>
                     <div data-login-share-text><span>{{ link.url }}</span></div>
@@ -40,6 +60,6 @@
             {% endfor %}
             <small>Копируется только ссылка, без телефона и PIN.</small>
         </div>
-        <p hidden data-app-dirty class="employee-card-side-note">Сохраните выбор, чтобы обновить ссылки.</p>
     {% endif %}
+    <p hidden data-app-dirty class="employee-card-side-note">Сохраните выбор, чтобы обновить ссылки.</p>
 </section>

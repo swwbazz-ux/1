@@ -1,0 +1,11 @@
+<fieldset class="mechanic-level" data-mechanic-level{% if not app %} data-mechanic-role="{{ mechanic_role_id }}" hidden disabled{% elif not app.selected %} hidden disabled{% endif %}>
+    <legend>Доступ к «Механику»</legend>
+    <label>
+        <input type="radio" name="mechanic_level" value="field"{% if creation %} form="employee-card-form"{% endif %}{% if not app.senior and chosen_level != 'senior' %} checked{% endif %}>
+        <span><strong>Полевой механик</strong><small>Телефон · свои дефектовки</small></span>
+    </label>
+    <label>
+        <input type="radio" name="mechanic_level" value="senior"{% if creation %} form="employee-card-form"{% endif %}{% if app.senior or chosen_level == 'senior' %} checked{% endif %}>
+        <span><strong>Старший механик</strong><small>Телефон и кабинет · проверка и утверждение актов всего парка</small></span>
+    </label>
+</fieldset>

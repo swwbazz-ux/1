@@ -227,6 +227,10 @@
         var fields = specialization.form.elements;
         var accessRole = fields.namedItem("role") || fields.namedItem("access_role");
         var issueAccess = fields.namedItem("generate_access") || fields.namedItem("issue_access");
+        var mechanicLevel = document.querySelector("[data-mechanic-role]");
+        function selectedMechanic() {
+            return mechanicLevel && accessRole && accessRole.value === mechanicLevel.dataset.mechanicRole;
+        }
 
         var catalog = {};
         try {
@@ -258,7 +262,7 @@
                 specialization.value = "";
                 specialization.disabled = true;
                 updateSpecializationSuggestion(null);
-                if (issueAccess) {
+                if (issueAccess && !selectedMechanic()) {
                     issueAccess.checked = false;
                     issueAccess.dispatchEvent(new Event("change"));
                 }
@@ -276,7 +280,7 @@
                 accessRole.value = accessRoleId;
                 accessRole.dispatchEvent(new Event("change"));
             }
-            if (issueAccess && !accessRoleId) {
+            if (issueAccess && !accessRoleId && !selectedMechanic()) {
                 issueAccess.checked = false;
                 issueAccess.dispatchEvent(new Event("change"));
             }
@@ -437,11 +441,17 @@
             var copyButton = container.querySelector("[data-login-copy]");
             var shareButton = container.querySelector("[data-login-share-button]");
             var message = loginMessage(container);
+            var feedback = container.querySelector("[data-invite-status]");
 
             function copyLogin(success) {
                 copyText(message).then(function () {
+                    if (feedback) feedback.textContent = success;
                     showNotice(success);
                 }).catch(function () {
+                    if (feedback) {
+                        container.querySelector("details").open = true;
+                        feedback.textContent = "Скопируйте выделенный текст вручную.";
+                    }
                     var selection = window.getSelection();
                     if (selection) selection.selectAllChildren(container.querySelector("[data-login-share-text]"));
                     showNotice("Скопируйте выделенный текст вручную.", "error");
@@ -521,17 +531,74 @@
         initWorkSchedule();
         initAssignment();
         initLoginShare();
+        document.querySelectorAll("[data-mechanic-role]").forEach(function (level) {
+            var role = level.parentElement.querySelector("select[name=role]");
+            if (!role) return;
+            var issue = level.parentElement.querySelector("[data-first-grant]");
+            var issueLabel = issue && issue.textContent;
+            var editor = level.closest("[data-admin-assignment-editor]");
+            var first = editor && document.querySelector("input[name=generate_access]");
+            if (first) {
+                var opt = first.closest("label");
+                var hint = opt.querySelector("small");
+                var original = hint.textContent;
+                opt.after(level);
+                first.addEventListener("change", syncRole);
+            }
+            function syncRole() {
+                var selected = role.value === level.dataset.mechanicRole;
+                level.hidden = level.disabled = !selected || !!(first && !first.checked);
+                if (first) {
+                    editor.classList.toggle("mechanic-selected", selected);
+                    hint.textContent = selected ? "После сохранения можно скопировать приглашение для MAX." : original;
+                }
+                if (issue) issue.textContent = level.hidden ? issueLabel : "Выдать доступ к «Механику»";
+            }
+            syncRole();
+            role.addEventListener("change", syncRole);
+        });
         var apps = document.querySelector("[data-employee-apps]");
         if (apps) {
-            apps.addEventListener("change", function () {
+            var invite = apps.querySelector("[data-mechanic-invite]");
+            var jump = document.querySelector("[data-invite-link]");
+            var save = apps.querySelector("button[type=submit]");
+            var phone = document.querySelector("#employee-card-form input[name=phone]");
+            if (invite) {
+                var details = invite.querySelector("details");
+                if (details) details.addEventListener("toggle", function () {
+                    if (details.open) invite.scrollIntoView({block: "center", behavior: "instant"});
+                });
+            }
+            function syncApplications(event) {
                 var boxes = Array.from(apps.querySelectorAll("input[name=applications]"));
                 apps.querySelector("[data-app-count]").textContent = boxes.filter(box => box.checked).length;
                 var links = apps.querySelector("[data-app-links]");
-                if (links) {
-                    links.hidden = boxes.some(box => box.checked !== box.defaultChecked);
-                    apps.querySelector("[data-app-dirty]").hidden = !links.hidden;
+                var mechanic = boxes.find(box => box.value === "mechanic");
+                var level = apps.querySelector("[data-mechanic-level]");
+                if (level && mechanic) level.hidden = level.disabled = !mechanic.checked;
+                var changed = boxes.some(box => box.checked !== box.defaultChecked)
+                    || !!(level && !level.disabled && Array.from(level.elements).some(r => r.checked !== r.defaultChecked));
+                var phoneChanged = !!(phone && mechanic && mechanic.checked &&
+                    phone.value.replace(/\D/g, "").replace(/^8(?=\d{10}$)/, "7") !==
+                    phone.defaultValue.replace(/\D/g, "").replace(/^8(?=\d{10}$)/, "7"));
+                if (links) links.hidden = changed;
+                if (invite) invite.hidden = changed || phoneChanged;
+                if (jump) jump.hidden = changed || phoneChanged;
+                if (save && level) save.disabled = phoneChanged || (!!invite && !changed);
+                var notice = apps.querySelector("[data-app-dirty]");
+                if (notice) {
+                    notice.hidden = !changed && !phoneChanged;
+                    notice.textContent = phoneChanged ? "Сначала сохраните новый номер в карточке сотрудника."
+                        : "Сохраните выбор, чтобы обновить ссылки.";
                 }
-            });
+                // Keep both role options and their own save button above the sticky card footer.
+                if (save && event && (event.target === mechanic || event.target.name === "mechanic_level")) {
+                    save.scrollIntoView({block: "nearest", behavior: "instant"});
+                }
+            }
+            apps.addEventListener("change", syncApplications);
+            if (phone) phone.addEventListener("input", syncApplications);
+            syncApplications();
         }
     });
 })();

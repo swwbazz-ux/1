@@ -6,10 +6,12 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from .access_auth import find_unactivated_accesses_by_phone
 from .app_catalog import android_install_url, crew_install_url, employee_login_url
 from .forms import is_valid_russian_mobile_phone
+from . import mechanic_invite
 from .models import AdminActionLog, Employee, EmployeeAccess, EmployeeApplicationSettings, Role
 from .role_apps import ROLE_APPS
 from .work_profiles import PRODUCTION_APP_ROLE_CODES, app_role_matches_profile
@@ -72,8 +74,10 @@ def first_pending_access(pending):
 def _snapshot(employee, items, settings):
     return [
         employee.pk, employee.status, employee.is_active, employee.is_protected,
+        salted_hmac(SALT, employee.phone or '', algorithm='sha256').hexdigest(),
+        employee.personnel_position_id, employee.personnel_department_id,
         settings.crew_allowed if settings else None,
-        sorted([a.pk, _pending_key(a), a.status, a.is_active, a.role.is_active, bool(a.blocked_at),
+        sorted([a.pk, _pending_key(a), a.mechanic_office, a.status, a.is_active, a.role.is_active, bool(a.blocked_at),
                 bool(a.deactivated_at)] for a in items),
     ]
 
@@ -99,7 +103,9 @@ def _options(employee, items, crew):
         elif (not selected and code in PRODUCTION_APP_ROLE_CODES and employee.personnel_position_id
               and not app_role_matches_profile(employee, code, allow_pending_access=True)):
             locked = 'Требуется специализация'
-        result.append(dict(code=code, label=LABELS[code], selected=selected, locked=locked, role=role))
+        result.append(dict(code=code, label=LABELS[code], selected=selected, locked=locked, role=role,
+                           suggested=code == 'mechanic' and mechanic_invite.has_mechanic_position(employee),
+                           senior=code == 'mechanic' and selected and any(a.mechanic_office for a in records)))
     return result
 
 
@@ -109,6 +115,12 @@ def application_panel(request, employee, items, actor):
     enabled = (employee.is_active and employee.status in {Employee.Status.ACTIVE, Employee.Status.NOT_ACTIVATED}
                and employee.contractor_access_is_valid())
     editable = enabled and (not employee.is_protected or employee.pk == actor.employee_id)
+    mechanic = next((o for o in options if o['code'] == 'mechanic'), None)
+    invite = None
+    if (mechanic and mechanic['selected'] and not mechanic['locked'] and enabled
+            and not employee.is_protected and actor.role.code == 'admin' and not getattr(request, 'observer_mode', False)):
+        item = next(a for a in items if a.role.code == 'mechanic' and _usable(a))
+        invite = mechanic_invite.invitation(employee, item)
     links = []
     if enabled and any(_usable(item) and app_role_matches_profile(employee, item.role.code, allow_pending_access=True)
                        for item in items):
@@ -118,14 +130,20 @@ def application_panel(request, employee, items, actor):
                 continue
             if code == CREW:
                 url = crew_install_url(request)
+            elif code == 'mechanic':
+                # The dedicated invitation includes both destinations where appropriate.
+                if not invite or invite.get('problem'):
+                    continue
+                url = mechanic_invite.INSTALL
             else:
                 url = android_install_url(request, code) or employee_login_url(request, code)
             links.append({'code': code, 'label': option['label'], 'url': url})
         if len(links) > 1:
             links.insert(0, {'code': 'choose', 'label': 'Мои приложения', 'url': _personal_link(request, 'app_choose')})
     return {
-        'editable': editable, 'options': options, 'links': links,
-        'has_other_apps': any(o['code'] != CREW and not o['selected'] for o in options),
+        'editable': editable, 'options': options, 'links': links, 'mechanic_invite': invite,
+        'other_links': [link for link in links if link['code'] != 'mechanic'],
+        'has_other_apps': any(o['code'] != CREW and not o['selected'] and not o['suggested'] for o in options),
         'selected_count': sum(o['selected'] for o in options),
         'revision': signing.dumps(_snapshot(employee, items, settings), salt=SALT, compress=True),
     }
@@ -167,7 +185,7 @@ def _revoke(employee, access, actor, now):
 
 
 @transaction.atomic
-def update_applications(employee_id, actor, submitted, revision):
+def update_applications(employee_id, actor, submitted, revision, *, mechanic_level=None):
     from shifts.models import EmployeeShift
     from .excavator_machine_access import personnel_only
     from .protected_cards import raise_protected
@@ -194,6 +212,14 @@ def update_applications(employee_id, actor, submitted, revision):
     current = {code for code, option in changes.items() if option['selected']}
     add = chosen - current - {CREW}
     remove = current - chosen - {CREW}
+    old_office = any(a.role.code == 'mechanic' and _usable(a) and a.mechanic_office for a in items)
+    office = old_office
+    if mechanic_level is not None:
+        if 'mechanic' not in chosen or mechanic_level not in {'field', 'senior'}:
+            raise ValidationError('Выберите один вариант доступа к «Механику».')
+        office = mechanic_level == 'senior'
+        if (office and not old_office) or 'mechanic' in add:
+            mechanic_invite.check_level(employee, actor, mechanic_level)
     if (add or remove) and EmployeeShift.objects.filter(employee=employee, closed_at__isnull=True).exists():
         raise ValidationError('Сначала закройте текущую смену сотрудника. Выбор приложений не изменён.')
 
@@ -228,6 +254,11 @@ def update_applications(employee_id, actor, submitted, revision):
         if code not in existing:
             items.append(access)
 
+    if 'mechanic' in chosen and office != old_office:
+        mechanic = next(a for a in items if a.role.code == 'mechanic')
+        mechanic.mechanic_office = office
+        mechanic.save(update_fields=['mechanic_office'])
+
     policy = settings or EmployeeApplicationSettings(employee=employee)
     policy.crew_allowed = CREW in chosen
     # Bind first activation to only the approved, still-pending rows. A
@@ -239,8 +270,10 @@ def update_applications(employee_id, actor, submitted, revision):
     AdminActionLog.objects.create(
         actor=actor.employee, action='Изменены разрешённые приложения сотрудника',
         action_code='employee_applications_updated', object_type='Employee', object_id=str(employee.pk),
-        object_repr=str(employee), old_value=', '.join(LABELS[c] for c in sorted(current)),
-        new_value=', '.join(LABELS[c] for c in sorted(chosen)),
+        object_repr=str(employee), old_value=', '.join(
+            mechanic_invite.SENIOR if c == 'mechanic' and old_office else LABELS[c] for c in sorted(current)),
+        new_value=', '.join(
+            mechanic_invite.SENIOR if c == 'mechanic' and office else LABELS[c] for c in sorted(chosen)),
     )
 
 

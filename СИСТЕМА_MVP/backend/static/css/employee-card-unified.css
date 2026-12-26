@@ -808,6 +808,62 @@ summary.employee-card-section-heading {
     font-weight: 600;
 }
 
+.mechanic-level,
+.mechanic-invite {
+    min-width: 0;
+    margin: 8px 0 0;
+    padding: 12px;
+    border: 1px solid var(--employee-border);
+    border-radius: 6px;
+    color: var(--employee-text);
+    font-size: 14px;
+    line-height: 1.4;
+}
+.mechanic-level[hidden], .mechanic-invite[hidden] { display: none; }
+.employee-card-assignment-editor.mechanic-selected .employee-card-field:not([data-employee-assignment-role]),
+.employee-card-assignment-editor.mechanic-selected .employee-work-assignment-meta:not(.is-warning) {
+    display: none;
+}
+.mechanic-level legend { padding: 0 4px; font-size: 13px; font-weight: 600; }
+.employee-card-side .mechanic-level label {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+    padding: 5px 0;
+    cursor: pointer;
+    color: inherit;
+}
+.employee-card-side .mechanic-level input[type=radio] {
+    flex: none;
+    width: 18px;
+    min-height: 0;
+    height: 18px;
+    margin: 2px 0 0;
+    accent-color: var(--employee-primary);
+}
+.mechanic-level small, .mechanic-invite small {
+    display: block;
+    color: var(--employee-muted);
+    font-size: 13px;
+    font-weight: 400;
+}
+.mechanic-invite {
+    background: var(--employee-primary-soft);
+    scroll-margin-top: 100px;
+    overflow-wrap: anywhere;
+}
+.mechanic-invite button { margin: 10px 0 6px; }
+.mechanic-invite summary { font-size: 13px; }
+.mechanic-invite [data-login-share-text] span { display: block; margin: 5px 0; }
+.mechanic-invite p { margin: 4px 0; }
+.employee-apps button[type=submit]:disabled {
+    background: var(--employee-surface-muted);
+    border-color: var(--employee-border);
+    color: var(--employee-muted);
+    cursor: default;
+}
+.employee-card-side [data-invite-link][hidden] { display: none; }
+
 .employee-apps .employee-card-checkline {
     margin: 0;
 }
@@ -1488,6 +1544,12 @@ summary.employee-card-section-heading {
 }
 
 @media screen and (min-width: 1181px) {
+    .employee-card-context-admin .employee-card-side:has([data-mechanic-level]) {
+        scroll-padding-bottom: 60px;
+    }
+    .employee-card-context-admin .employee-card-side:has([data-mechanic-level]) .employee-apps button[type=submit] {
+        scroll-margin-bottom: 36px;
+    }
     .employee-card-context-admin .employee-card-side > .side-submit {
         position: sticky;
         z-index: 1;

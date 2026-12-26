@@ -142,6 +142,7 @@ from .active_role import (
     activate_role_session,
     role_session_state,
 )
+from . import mechanic_invite
 from .employee_applications import (
     PERSONAL, WORKPLACES, activate_granted_apps, application_panel,
     can_view_crew, first_pending_access, managed_selection, update_applications,
@@ -3800,6 +3801,12 @@ def system_admin_employee_create_view(request):
                     employee.is_active = True
                     employee.dismissed_at = None
                     employee.save()
+                    office = False
+                    if role and role.code == 'mechanic':
+                        if not form.cleaned_data['generate_access']:
+                            role = None
+                        elif 'mechanic_level' in request.POST:
+                            office = _mechanic_level(request, employee, access)
                     code = ''
                     if role and form.cleaned_data['generate_access']:
                         code = generate_unique_access_code()
@@ -3809,6 +3816,7 @@ def system_admin_employee_create_view(request):
                             access_code=code,
                             status=EmployeeAccess.Status.NOT_ACTIVATED,
                             primary_code_issued_at=timezone.now(),
+                            mechanic_office=office,
                         )
                     elif role:
                         EmployeeAccess.objects.create(
@@ -3816,13 +3824,14 @@ def system_admin_employee_create_view(request):
                             role=role,
                             access_code='',
                             status=EmployeeAccess.Status.NOT_ACTIVATED,
+                            mechanic_office=office,
                         )
                     work_assignment = form.save_work_assignment(
                         employee=employee,
                         assigned_by=access.employee,
                     )
             except ValidationError as error:
-                form.add_error('assignment_equipment', error)
+                form.add_error('role' if role and role.code == 'mechanic' else 'assignment_equipment', error)
             else:
                 assignment_label = (
                     f'{work_assignment.work_shift_label}; {work_assignment.equipment}'
@@ -3846,6 +3855,10 @@ def system_admin_employee_create_view(request):
                         new_value=f'Доступ: {role or "не требуется"}; назначение: {assignment_label}',
                     )
                 messages.success(request, 'Сотрудник создан.')
+                if role and role.code == 'mechanic':
+                    if office:
+                        log_admin_action(access.employee, 'Назначен старший механик', employee)
+                    return _mechanic_invite_redirect(employee.pk)
                 return redirect_after_admin_action(request, 'system_admin_employee_detail', employee_id=employee.id)
     else:
         form = AdminEmployeeForm(initial={
@@ -3860,6 +3873,7 @@ def system_admin_employee_create_view(request):
             'access': access,
             'form': form,
             'title': 'Создать сотрудника',
+            'mechanic_role_id': Role.objects.filter(code='mechanic', is_active=True).values_list('pk', flat=True).first(),
             'page_mode': 'create',
             'employee_card_context': 'admin',
             'can_submit_employee_card': True,
@@ -3924,6 +3938,7 @@ def _correct_employee_card_schedule(employee, cleaned_data, actor):
                      if previous_rotation and previous_rotation != old_label else '')
 
 
+@never_cache
 def system_admin_employee_detail_view(request, employee_id):
     from .deputy_seat_views import deputy_panel
     from .oup_views import can_admin_dismiss_employee
@@ -4043,6 +4058,7 @@ def system_admin_employee_detail_view(request, employee_id):
                                        for error in form.non_field_errors().as_data()),
             'can_submit_employee_card': True,
             'role_form': AdminAccessRoleForm(initial=role_form_initial),
+            'mechanic_role_id': next((o['role'].pk for o in panel['options'] if o['code'] == 'mechanic'), None),
             'block_form': AdminAccessBlockForm(),
             'employee_accesses': employee_accesses,
             'application_panel': panel,
@@ -4079,6 +4095,18 @@ def system_admin_employee_detail_view(request, employee_id):
     )
 
 
+def _mechanic_invite_redirect(employee_id):
+    return redirect(reverse('system_admin_employee_detail', args=[employee_id], fragment='mechanic-invite'))
+
+
+def _mechanic_level(request, employee, actor):
+    levels = request.POST.getlist('mechanic_level')
+    if (len(levels) != 1 or getattr(request, 'observer_mode', False)
+            or not role_session_state(request, actor)['is_active']):
+        raise ValidationError('Проверьте вид доступа и активность сеанса администратора.')
+    return mechanic_invite.check_level(employee, actor, levels[0])
+
+
 def _redirect_to_edited_access(request, employee_access):
     url = reverse('system_admin_employee_detail', args=[employee_access.employee_id],
                   query={'edit_access': employee_access.pk})
@@ -4095,14 +4123,20 @@ def system_admin_employee_applications_view(request, employee_id):
         return redirect('role_home')
     employee = get_object_or_404(personnel_only(Employee.objects.all()), pk=employee_id)
     try:
+        levels = request.POST.getlist('mechanic_level')
+        if len(levels) > 1:
+            raise ValidationError('Выберите один вариант доступа к «Механику».')
         with editing_own_protected_card(access, employee):
             update_applications(
                 employee.pk, access, request.POST.getlist('applications'), request.POST.get('revision', ''),
+                mechanic_level=levels[0] if levels else None,
             )
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
     else:
         messages.success(request, 'Список приложений сохранён.')
+        if levels:
+            return _mechanic_invite_redirect(employee_id)
     return redirect('system_admin_employee_detail', employee_id=employee_id)
 
 
@@ -4138,11 +4172,22 @@ def system_admin_generate_access_view(request, employee_id):
                         'system_admin_employee_detail',
                         employee_id=employee.id,
                     )
+                extra = {}
+                if role.code == 'mechanic' and 'mechanic_level' in request.POST:
+                    if employee.accesses.filter(role=role).exists():
+                        messages.error(request, 'Доступ уже есть. Проверьте его в разделе «Разрешённые приложения».')
+                        return redirect('system_admin_employee_detail', employee_id=employee_id)
+                    try:
+                        extra['mechanic_office'] = _mechanic_level(request, employee, access)
+                    except ValidationError as error:
+                        messages.error(request, ' '.join(error.messages))
+                        return redirect('system_admin_employee_detail', employee_id=employee_id)
                 code = generate_unique_access_code()
                 employee_access, _created = EmployeeAccess.objects.update_or_create(
                     employee=employee,
                     role=role,
                     defaults={
+                        **extra,
                         'access_code': code,
                         'status': EmployeeAccess.Status.NOT_ACTIVATED,
                         'is_active': True,
@@ -4154,6 +4199,11 @@ def system_admin_generate_access_view(request, employee_id):
                     },
                 )
                 log_admin_action(access.employee, 'Выдан новый первичный пинкод', employee_access, new_value='PIN изменён')
+                if extra.get('mechanic_office'):
+                    log_admin_action(access.employee, 'Назначен старший механик', employee_access)
+            if role.code == 'mechanic':
+                messages.success(request, 'Доступ к «Механику» сохранён.')
+                return _mechanic_invite_redirect(employee.pk)
             messages.success(request, f'Новый первичный пинкод: {code}')
             return _redirect_to_edited_access(request, employee_access)
     return redirect_after_admin_action(request, 'system_admin_employee_detail', employee_id=employee.id)
@@ -4219,13 +4269,19 @@ def system_admin_change_access_role_view(request, access_id):
             return redirect_after_admin_action(request, 'system_admin_employee_detail', employee_id=employee_id)
 
         old_role = employee_access.role
+        if new_role.code == 'mechanic' and 'mechanic_level' in request.POST:
+            try:
+                employee_access.mechanic_office = _mechanic_level(request, locked_employee, admin_access)
+            except ValidationError as error:
+                messages.error(request, ' '.join(error.messages))
+                return redirect('system_admin_employee_detail', employee_id=employee_id)
         cleared_assignments = clear_active_equipment_assignment(
             employee=locked_employee,
             assigned_by=admin_access.employee,
             role_code=old_role.code,
         )
         employee_access.role = new_role
-        employee_access.save(update_fields=['role'])
+        employee_access.save(update_fields=['role', 'mechanic_office'])
         # Смена прав — новый вход: старые сессии этого доступа больше не действуют.
         force_end_access_sessions(access=employee_access)
 
@@ -4234,7 +4290,7 @@ def system_admin_change_access_role_view(request, access_id):
         'Изменена роль доступа сотрудника',
         employee_access,
         old_value=old_role.name,
-        new_value=new_role.name,
+        new_value=mechanic_invite.SENIOR if employee_access.mechanic_office else new_role.name,
         comment='PIN, пароль и статус доступа сохранены.',
     )
     assignment_note = ' Старое назначение на технику снято.' if cleared_assignments else ''
@@ -4242,6 +4298,8 @@ def system_admin_change_access_role_view(request, access_id):
         request,
         f'Роль изменена: {old_role.name} → {new_role.name}. PIN и пароль сохранены.{assignment_note}',
     )
+    if new_role.code == 'mechanic' and employee_access.is_active:
+        return _mechanic_invite_redirect(employee_id)
     return _redirect_to_edited_access(request, employee_access)
 
 
@@ -4571,7 +4629,8 @@ def system_admin_employee_status_action_view(request, employee_id, action):
             if action == 'deactivate':
                 employee.status = Employee.Status.DEACTIVATED
                 employee.is_active = False
-                employee.accesses.update(status=EmployeeAccess.Status.DEACTIVATED, is_active=False, deactivated_at=timezone.now())
+                employee.accesses.update(status=EmployeeAccess.Status.DEACTIVATED, is_active=False,
+                                         deactivated_at=timezone.now(), mechanic_office=False)
                 for employee_access in employee.accesses.select_related('role'):
                     force_end_access_sessions(access=employee_access)
                 clear_active_equipment_assignment(employee=employee, assigned_by=access.employee)
@@ -4580,7 +4639,8 @@ def system_admin_employee_status_action_view(request, employee_id, action):
             elif action == 'archive':
                 employee.status = Employee.Status.ARCHIVED
                 employee.is_active = False
-                employee.accesses.update(status=EmployeeAccess.Status.DEACTIVATED, is_active=False, deactivated_at=timezone.now())
+                employee.accesses.update(status=EmployeeAccess.Status.DEACTIVATED, is_active=False,
+                                         deactivated_at=timezone.now(), mechanic_office=False)
                 for employee_access in employee.accesses.select_related('role'):
                     force_end_access_sessions(access=employee_access)
                 clear_active_equipment_assignment(employee=employee, assigned_by=access.employee)

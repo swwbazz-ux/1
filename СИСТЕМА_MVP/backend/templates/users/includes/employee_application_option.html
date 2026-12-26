@@ -2,8 +2,11 @@
     <input type="checkbox" name="applications" value="{{ app.code }}"
            {% if app.selected %}checked{% endif %} {% if app.locked or not application_panel.editable %}disabled{% endif %}>
     <span>
-        <strong>{{ app.label }}</strong>
+        <strong>{% if app.code == 'mechanic' %}Механик{% else %}{{ app.label }}{% endif %}</strong>
         {% if app.locked %}<small>{{ app.locked }}</small>
         {% elif app.code == 'crew_viewer' %}<small>Текущая смена и история по датам</small>{% endif %}
     </span>
 </label>
+{% if app.code == 'mechanic' and application_panel.editable and not app.locked and not employee.is_protected %}
+    {% include "users/includes/mechanic_level.html" %}
+{% endif %}

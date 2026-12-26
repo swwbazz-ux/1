@@ -816,6 +816,10 @@ class EmployeeAccess(models.Model):
     access_code = models.CharField('Код доступа', max_length=128)
     status = models.CharField('Статус доступа', max_length=32, choices=Status.choices, default=Status.NOT_ACTIVATED)
     primary_code_issued_at = models.DateTimeField('Первичный пинкод выдан', null=True, blank=True)
+    # Older, isolated clients can still create an ordinary field access.
+    mechanic_office = models.BooleanField(
+        'Кабинет старшего механика', default=False, db_default=False, editable=False,
+    )
     activated_at = models.DateTimeField('Активирован', null=True, blank=True)
     last_login_at = models.DateTimeField('Последний вход', null=True, blank=True)
     blocked_at = models.DateTimeField('Заблокирован', null=True, blank=True)
@@ -836,6 +840,17 @@ class EmployeeAccess(models.Model):
     def save(self, *args, **kwargs):
         # Доступ — часть защищённой карточки: сняв его, владельца запрут снаружи.
         guard_access_write(self.employee_id, Employee, kwargs.get('update_fields'))
+        changed = kwargs.get('update_fields')
+        affects_grant = changed is None or not set(changed).isdisjoint({
+            'role', 'role_id', 'status', 'is_active', 'blocked_at', 'deactivated_at', 'mechanic_office',
+        })
+        if affects_grant and self.mechanic_office and (
+            self.role.code != 'mechanic' or not self.is_active or self.blocked_at or self.deactivated_at
+            or self.status not in {self.Status.ACTIVATED, self.Status.NOT_ACTIVATED}
+        ):
+            self.mechanic_office = False
+            if kwargs.get('update_fields') is not None:
+                kwargs['update_fields'] = set(kwargs['update_fields']) | {'mechanic_office'}
         return super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
