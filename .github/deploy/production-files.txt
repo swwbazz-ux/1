@@ -1,4 +1,11 @@
-СИСТЕМА_MVP/backend/references/admin.py
-СИСТЕМА_MVP/backend/references/models.py
-СИСТЕМА_MVP/backend/references/migrations/0016_equipment_registration_number.py
+СИСТЕМА_MVP/backend/static/css/employee-card-unified.css
+СИСТЕМА_MVP/backend/static/js/employee-card-unified.js
+СИСТЕМА_MVP/backend/templates/users/employee_card.html
+СИСТЕМА_MVP/backend/templates/users/includes/employee_application_option.html
+СИСТЕМА_MVP/backend/templates/users/includes/employee_applications.html
+СИСТЕМА_MVP/backend/templates/users/includes/mechanic_level.html
+СИСТЕМА_MVP/backend/users/employee_applications.py
+СИСТЕМА_MVP/backend/users/mechanic_invite.py
+СИСТЕМА_MVP/backend/users/migrations/0036_employeeaccess_mechanic_office.py
+СИСТЕМА_MVP/backend/users/models.py
 СИСТЕМА_MVP/backend/users/views.py
